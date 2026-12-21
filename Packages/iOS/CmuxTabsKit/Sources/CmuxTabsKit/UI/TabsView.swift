@@ -173,6 +173,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var zoomDriver = TabZoomDriver()
     /// Swipe-to-close offsets of the grid's cards.
     @State private var cardSwipes = CardSwipeState()
+    /// What the grid's cards and controls do, set again on every run of this body: the grid keeps
+    /// forwarding closures into it, so it need not run again to have this run's (`TabOverview.==`).
+    @State private var overviewActions = OverviewActions()
     /// Tab the zoom shows: the active tab, a tapped card, or a created tab.
     @State private var zoomTabId: String?
     /// The grid's scroll offset and content origin, written on every scroll
@@ -395,6 +398,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
             if zoomState.phase != .overview {
+            // Held still while the zoom moves (`DormantGate`), as the page is: it only fades (the
+            // opacity below), and given this body's closures on every frame of the zoom it ran
+            // again on each. What it reads of `chrome` (expanding as the zoom heads to the page)
+            // it observes on its own.
+            DormantGate(dormant: zoomState.phase == .animating || zoomState.phase == .interactive) {
             TabsToolbar(chrome: chrome, tab: activeTab, bandScheme: bandScheme, size: size,
                         safeTop: safeTop, safeBottom: safeBottom,
                         safeLeading: safeLeading, safeTrailing: safeTrailing, keyboard: keyboard,
@@ -421,6 +429,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
                                                          follow: stripFollow) : nil)
+            }
+                .equatable()
                 .opacity((1 - overviewShown) * chrome.drawerChrome)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
@@ -740,11 +750,20 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The tab grid, kept mounted (hidden) so opening it does not pay for
     /// building it on the first animation frame.
     @ViewBuilder private var overview: some View {
-        // While it is hidden it is dormant: a change on the page (the toolbar collapsing, a
-        // tab's title) does not re-run it (`DormantGate`).
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
-        DormantGate(dormant: !overviewVisible) {
-        TabOverview(source: source, selecting: $selectingTabs, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome,
+        let actions = bindOverviewActions()
+        let pending = newTabSlot?.showsPlaceholder(in: tabs.map(\.id)) == true ? pendingNewTab : nil
+        let swipeInteractive = zoomState.phase == .animating && zoomState.headingToOverview
+        let controlsInteractive = overviewVisible && zoomState.headingToOverview
+        // The grid runs again only when what it is given changed (`OverviewInputs`), not on
+        // every frame of the zoom, which re-runs this body to move the page; while hidden it is
+        // dormant: a change on the page (the toolbar collapsing, a tab's title) does not re-run it.
+        let inputs = OverviewInputs(source: ObjectIdentifier(source), layout: overviewLayout, hiddenTabId: hidden,
+                                    gridInteractive: zoomState.gridInteractive, swipeInteractive: swipeInteractive,
+                                    controlsInteractive: controlsInteractive, pending: pending, selecting: selectingTabs,
+                                    isVisible: overviewVisible, isSettled: zoomState.phase == .overview, transition: zoomState.motion)
+        DormantGate(dormant: !overviewVisible, inputs: inputs) {
+        TabOverview(source: source, selecting: $selectingTabs, layout: overviewLayout, zoom: zoomDriver,
                     swipes: cardSwipes,
                     // On phones the page layer normally draws the active
                     // tab's card live on the settled grid. On the
@@ -753,23 +772,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // every token under the page).
                     hiddenTabId: hidden,
                     gridInteractive: zoomState.gridInteractive,
-                    swipeInteractive: zoomState.phase == .animating && zoomState.headingToOverview,
-                    controlsInteractive: overviewVisible && zoomState.headingToOverview,
+                    swipeInteractive: swipeInteractive,
+                    controlsInteractive: controlsInteractive,
                     scroll: gridScroll, position: $overviewPosition,
-                    onSelect: { closeOverview(selecting: $0) },
-                    onClose: { id in await closeFromGrid(id) },
-                    onNewTab: newTabFromOverview,
-                    onDone: { closeOverview(selecting: activeID) },
-                    onCloseAll: { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) },
-                    pending: newTabSlot?.showsPlaceholder(in: tabs.map(\.id)) == true ? pendingNewTab : nil,
-                    onScrolling: { source.overviewScrollingChanged($0) },
-                    onQueueSelect: {
-                        // Opened when the page it leaves is on its card, not after the
-                        // zoom's settling tail (Safari opens a card tapped here at once).
-                        queuedOpen = $0
-                        zoomDriver.endOnArrival()
-                    },
-                    onPressChanged: { pressedCard = $0 },
+                    onSelect: { actions.select($0) },
+                    onClose: { id in await actions.close(id) },
+                    onNewTab: { actions.newTab($0) },
+                    onDone: { actions.done() },
+                    onCloseAll: { actions.closeAll() },
+                    pending: pending,
+                    onScrolling: { actions.scrolling($0) },
+                    onQueueSelect: { actions.queueSelect($0) },
+                    onPressChanged: { actions.pressChanged($0) },
                     isVisible: overviewVisible,
                     isSettled: zoomState.phase == .overview,
                     transition: zoomState.motion)
@@ -778,6 +792,25 @@ struct TabsScreen<Source: TabsDataSource>: View {
             .opacity(overviewVisible ? 1 : 0)
             .allowsHitTesting(overviewVisible)
             .accessibilityHidden(!zoomState.gridInteractive)
+    }
+
+    /// This run's grid actions, in the box the grid forwards to (`overviewActions`).
+    private func bindOverviewActions() -> OverviewActions {
+        let actions = overviewActions
+        actions.select = { closeOverview(selecting: $0) }
+        actions.close = { id in await closeFromGrid(id) }
+        actions.newTab = newTabFromOverview
+        actions.done = { closeOverview(selecting: activeID) }
+        actions.closeAll = { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
+        actions.scrolling = { source.overviewScrollingChanged($0) }
+        actions.queueSelect = {
+            // Opened when the page it leaves is on its card, not after the
+            // zoom's settling tail (Safari opens a card tapped here at once).
+            queuedOpen = $0
+            zoomDriver.endOnArrival()
+        }
+        actions.pressChanged = { pressedCard = $0 }
+        return actions
     }
 
     // MARK: Page
@@ -2129,13 +2162,54 @@ final class ContentPagingBox {
 /// re-running it for every change on the page. Waking (the grid starting
 /// to show) compares unequal and the grid gets the current values at once.
 /// The grid's own observation (its tabs, its cards' content) still applies.
+/// The grid's actions (`TabsScreen.bindOverviewActions`): a box the screen fills on every run, so the
+/// grid, which runs less often, calls this run's closures.
+@MainActor
+final class OverviewActions {
+    var select: (String) -> Void = { _ in }
+    var close: (String) async -> Bool = { _ in false }
+    var newTab: (TabsKitNewTabOption) -> Void = { _ in }
+    var done: () -> Void = {}
+    var closeAll: () -> Void = {}
+    var scrolling: (Bool) -> Void = { _ in }
+    var queueSelect: (String) -> Void = { _ in }
+    var pressChanged: (String?) -> Void = { _ in }
+}
+
+/// What the grid is given besides its actions (`OverviewActions`) and the references it reads on
+/// its own (the zoom, the swipes, the scroll): the grid runs again when one of these changed.
+struct OverviewInputs: Equatable, Sendable {
+    var source: ObjectIdentifier
+    var layout: OverviewLayout
+    var hiddenTabId: String?
+    var gridInteractive: Bool
+    var swipeInteractive: Bool
+    var controlsInteractive: Bool
+    var pending: TabsKitNewTabOption?
+    var selecting: Bool
+    var isVisible: Bool
+    var isSettled: Bool
+    var transition: TabTransitionVariant
+}
+
+/// Holds `content` still: while `dormant` it does not run again at all; awake, only when `inputs`
+/// changed (nil: on every run of its parent, as any view).
 struct DormantGate<Content: View>: View, Equatable {
     let dormant: Bool
-    @ViewBuilder let content: Content
+    let inputs: OverviewInputs?
+    let content: Content
+
+    init(dormant: Bool, inputs: OverviewInputs? = nil, @ViewBuilder content: () -> Content) {
+        self.dormant = dormant
+        self.inputs = inputs
+        self.content = content()
+    }
 
     var body: some View { content }
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.dormant && rhs.dormant }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        (lhs.dormant && rhs.dormant) || (lhs.inputs != nil && lhs.inputs == rhs.inputs)
+    }
 }
 
 /// The live page's mask: all of it on the page; toward the grid (`shown`, 0 on the page, 1 on

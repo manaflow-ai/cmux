@@ -18,7 +18,7 @@ import XCTest
 /// Transitions (the acceptance's names), each at least 10 times per shape and fixture:
 /// T1 Tabs (page -> grid), T2 Done (grid -> page), T3 card tap (a terminal, a chat, a web page, and
 /// on S a card deep in the scrolled grid), T4 pinch from the page released toward the grid and
-/// back to the page, T5 reversal (Tabs, then Tabs again mid-flight) and a card tapped while the
+/// back to the page, T5 reversal (Tabs then Done mid-flight, Done then Tabs) and a card tapped while the
 /// grid still arrives, T6 close (✕ and swipe), T7 New Terminal from the grid's (+), T8 the first
 /// grid of a workspace not shown yet this launch.
 ///
@@ -103,10 +103,16 @@ final class TabZoomStressUITests: XCTestCase {
             measure("T2", "done-after-pinch", rep, toOverview: false) { tap(donePoint) }
             measure("T4", "pinch-back", rep, toOverview: false, phase: "page") { pinch(from: 300, to: 250, seconds: 0.3, hold: 0.25) }
         }
-        // T5: Tabs, then Tabs again 120 ms later (the zoom turns back to the page).
+        // T5: Tabs, then Done 120 ms later (the zoom turns back to the page); and Done, then Tabs
+        // 120 ms later (back to the grid).
         for rep in 0..<Self.reps {
-            measure("T5", "reverse", rep, toOverview: true, phase: "page", reversal: true) {
-                taps([(tabsPoint, 0), (tabsPoint, 0.12)])
+            measure("T5", "reverse-to-page", rep, toOverview: true, phase: "page", reversal: true) {
+                taps([(tabsPoint, 0), (donePoint, 0.12)])
+            }
+        }
+        for rep in 0..<Self.reps {
+            measure("T5", "reverse-to-grid", rep, toOverview: false, phase: "overview", reversal: true) {
+                taps([(donePoint, 0), (tabsPoint, 0.12)])
             }
         }
         // T5: Tabs, then a card tapped while the grid still arrives (0.18 s in): it opens when the

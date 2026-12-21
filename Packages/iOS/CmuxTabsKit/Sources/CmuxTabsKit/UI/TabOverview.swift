@@ -126,10 +126,9 @@ struct TabCard<Content: View>: View {
     /// Select Tabs: whether the card is selected (nil outside the mode). The card's element then
     /// says so and its action toggles it (`onOpen`); it offers no Open or Close.
     var selected: Bool? = nil
-    /// Close buttons and title rows (`CardChrome`).
-    var closeOpacity: Double
-    var titleOpacity: Double
-    var titleOffset: CGFloat = 0
+    /// Close buttons and title rows (`CardChrome`), read by the card's title row and close button
+    /// alone: the chrome changes on every frame of its fade, and only those two views draw it.
+    var chrome: CardChromeSource
     /// The zoom draws this card's content and close button; its title row
     /// stays here and fades in with the others.
     var contentHidden = false
@@ -158,19 +157,7 @@ struct TabCard<Content: View>: View {
                 // cost an offscreen pass per card on every scroll frame.
                 .background { CardShadow(radius: radius) }
                 .opacity(contentHidden ? 0 : 1)
-            HStack(spacing: 6) {
-                Image(tabsSymbol: systemImage).font(.system(size: 14))
-                    .foregroundStyle(theme.colors.secondaryLabel)
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.colors.label)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(width: width, height: m.titleRow)
-            .padding(.top, 2)
-            .offset(y: titleOffset)
-            .opacity(titleOpacity)
+            CardTitleRow(title: title, systemImage: systemImage, width: width, height: m.titleRow, chrome: chrome)
         }
         .frame(width: width, alignment: .top)
         // One element per card, framed to the card and its title row, with
@@ -192,23 +179,124 @@ struct TabCard<Content: View>: View {
         // Safari's (it was folded into the card's element).
         .overlay(alignment: .topTrailing) {
             if showsClose {
-                Button(action: onClose) {
-                    CardCloseGlyph()
-                        .padding(OverviewLayout.closeInset)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                // Past Safari's 4 pt (a rounder corner), the button moves in, its hit area the same.
-                .padding([.top, .trailing], closeInset - OverviewLayout.closeInset)
-                .opacity(closeOpacity * (contentHidden ? 0 : 1))
-                .allowsHitTesting(closeOpacity > 0.5 && !contentHidden)
-                .accessibilityLabel("Close")
-                .accessibilityHint(Text("Closes \(title)"))
-                .accessibilityHidden(closeOpacity < 0.5)
-                .accessibilitySortPriority(-1)
+                CardCloseButton(title: title, closeInset: closeInset, contentHidden: contentHidden, chrome: chrome, onClose: onClose)
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Where the grid's cards read their close buttons' and title rows' fade (`CardChrome`): the zoom's
+/// driver, read only by `CardTitleRow` and `CardCloseButton`, so a frame of the fade re-runs those
+/// small views and not every card (with its content) on the grid.
+@MainActor
+protocol CardChromeSource: AnyObject {
+    var chrome: CardChrome { get }
+}
+
+extension TabZoomDriver: CardChromeSource {}
+
+/// A card's title row, fading in with the chrome's title channel.
+struct CardTitleRow: View {
+    var title: String
+    var systemImage: String
+    var width: CGFloat
+    var height: CGFloat
+    var chrome: CardChromeSource
+
+    @Environment(\.tabsKitTheme) private var theme
+
+    var body: some View {
+        let c = chrome.chrome
+        HStack(spacing: 6) {
+            Image(tabsSymbol: systemImage).font(.system(size: 14))
+                .foregroundStyle(theme.colors.secondaryLabel)
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(theme.colors.label)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(width: width, height: height)
+        .padding(.top, 2)
+        .offset(y: c.titleOffset)
+        .opacity(c.titleOpacity)
+    }
+}
+
+/// A card's close button, fading in with the chrome's close channel.
+struct CardCloseButton: View {
+    var title: String
+    var closeInset: CGFloat
+    var contentHidden: Bool
+    var chrome: CardChromeSource
+    var onClose: () -> Void
+
+    var body: some View {
+        let closeOpacity = chrome.chrome.closeOpacity
+        Button(action: onClose) {
+            CardCloseGlyph()
+                .padding(OverviewLayout.closeInset)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // Past Safari's 4 pt (a rounder corner), the button moves in, its hit area the same.
+        .padding([.top, .trailing], closeInset - OverviewLayout.closeInset)
+        .opacity(closeOpacity * (contentHidden ? 0 : 1))
+        .allowsHitTesting(closeOpacity > 0.5 && !contentHidden)
+        .accessibilityLabel("Close")
+        .accessibilityHint(Text("Closes \(title)"))
+        .accessibilityHidden(closeOpacity < 0.5)
+        .accessibilitySortPriority(-1)
+    }
+}
+
+/// The grid's settle (`TabTransitionVariant.gridScale`, `gridBlur`), read from the zoom on every
+/// frame here, around the grid built once: the grid's own body does not run for a frame of the zoom.
+struct GridZoomEffect<Content: View>: View {
+    var zoom: TabZoomDriver
+    var transition: TabTransitionVariant
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let shown = zoom.shown
+        content
+            .scaleEffect(transition.gridScale(shown: shown))
+            .blur(radius: transition.gridBlur(shown: shown))
+    }
+}
+
+/// The grid's controls, fading with the zoom (`shown`). Glass ignores inherited opacity, so the
+/// hidden controls are parked off screen instead of fading: building their glass in the zoom's
+/// first frames made those frames late. They leave the hierarchy only on a settled page (no zoom
+/// heading to the grid): parked there, `accessibilityHidden` did not keep controls drawn in glass
+/// or as menus out of the page's accessibility tree (full verify 2026-10-19 D7, T-TABS-14: "More",
+/// "New", "Done").
+struct GridControlsLayer<Top: View, Bottom: View>: View {
+    var zoom: TabZoomDriver
+    /// Kept in the hierarchy while parked (a zoom heading to the grid, or the grid taking touches).
+    var kept: Bool
+    var topInteractive: Bool
+    var bottomInteractive: Bool
+    var parkedOffset: CGFloat
+    @ViewBuilder var top: Top
+    @ViewBuilder var bottom: Bottom
+
+    var body: some View {
+        let shown = zoom.shown
+        let parked = shown <= 0
+        if !parked || kept {
+            Group {
+                top
+                    .opacity(shown)
+                    .allowsHitTesting(topInteractive)
+                bottom
+                    .opacity(shown)
+                    .allowsHitTesting(bottomInteractive)
+            }
+            .offset(y: parked ? parkedOffset : 0)
+            .accessibilityHidden(parked)
+        }
     }
 }
 
@@ -220,9 +308,11 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// tab's too (`TabsScreen.gridDrawsActive`), so each has the same mark and none a close button.
     @Binding var selecting: Bool
     var layout: OverviewLayout
-    /// 0 while the page is full screen, 1 with the grid at rest.
-    var shown: Double
-    var chrome: CardChrome
+    /// The zoom: how far the grid shows (0 on the page, 1 at rest) and the cards' chrome, read only
+    /// by the views that draw them (`GridZoomEffect`, `GridControlsLayer`, `CardTitleRow`,
+    /// `CardCloseButton`). Passed as values, every frame of the zoom re-ran this body and every
+    /// built card's (with its content: a streaming chat's card re-rendered each frame).
+    var zoom: TabZoomDriver
     /// Swipe-to-close offsets (shared with the live page layer).
     var swipes: CardSwipeState
     /// Card hidden while the zooming page stands in for it.
@@ -283,6 +373,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
+            GridZoomEffect(zoom: zoom, transition: transition) {
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
                     Color.clear.frame(width: layout.size.width, height: layout.contentHeight)
@@ -293,8 +384,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                         let r = layout.card(tabs.count)
                         TabCard(title: pending.title, systemImage: pending.systemImage, pageSize: layout.size,
                                 shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
-                                radius: layout.cardRadius, showsClose: false, closeOpacity: chrome.closeOpacity,
-                                titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset, onClose: {}) {
+                                radius: layout.cardRadius, showsClose: false, chrome: zoom, onClose: {}) {
                             theme.colors.pageBackground
                         }
                         .offset(x: r.minX, y: r.minY)
@@ -366,35 +456,20 @@ struct TabOverview<Source: TabsDataSource>: View {
                 BottomEdgeFade(color: theme.colors.overviewBottom, height: edges.bottom + BottomEdgeFade.lead)
                     .ignoresSafeArea()
             }
-            .scaleEffect(transition.gridScale(shown: shown))
-            .blur(radius: transition.gridBlur(shown: shown))
+            }
             .allowsHitTesting(gridInteractive || swipeInteractive)
 
-            // Glass ignores inherited opacity, so the hidden controls are
-            // parked off screen instead of fading: building their glass in
-            // the zoom's first frames made those frames late. They leave the
-            // hierarchy only on a settled page (no zoom heading to the grid):
-            // parked there, `accessibilityHidden` did not keep controls drawn
-            // in glass or as menus out of the page's accessibility tree (full
-            // verify 2026-10-19 D7, T-TABS-14: "More", "New", "Done").
-            let parked = shown <= 0
-            if !parked || controlsInteractive || swipeInteractive || gridInteractive {
-            Group {
-                Group {
-                    // A host bar draws the grid's More as its own item (`TabsView`'s overviewRequest).
-                    if selecting { selectControls } else if !(theme.metrics.hostBar && theme.metrics.barEdge == .top) { topControls }
-                }
-                    .opacity(shown)
-                    .allowsHitTesting(gridInteractive)
+            // Parked off screen while hidden (`GridControlsLayer`).
+            GridControlsLayer(zoom: zoom, kept: controlsInteractive || swipeInteractive || gridInteractive,
+                              topInteractive: gridInteractive, bottomInteractive: controlsInteractive,
+                              parkedOffset: layout.size.height * 2) {
+                // A host bar draws the grid's More as its own item (`TabsView`'s overviewRequest).
+                if selecting { selectControls } else if !(theme.metrics.hostBar && theme.metrics.barEdge == .top) { topControls }
+            } bottom: {
                 // Safari's bottom bar, (+), "N Tabs" and Done, in every toolbar placement (Aziz,
                 // 2026-12-04: "the position of the + shouldn't have been changed; it should remain
                 // in the bottom left"; "there was an N tabs label and checkmark").
                 bottomBar(count: tabs.count)
-                    .opacity(shown)
-                    .allowsHitTesting(controlsInteractive)
-            }
-            .offset(y: parked ? layout.size.height * 2 : 0)
-            .accessibilityHidden(parked)
             }
         }
         .frame(width: layout.size.width, height: layout.size.height)
@@ -494,8 +569,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
                 shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
                 radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting,
-                selected: selecting ? selection.contains(tab.id) : nil, closeOpacity: chrome.closeOpacity,
-                titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
+                selected: selecting ? selection.contains(tab.id) : nil, chrome: zoom,
                 contentHidden: tab.id == hiddenTabId,
                 onOpen: { if selecting { selection.toggle(tab.id) } else { onSelect(tab.id) } },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
