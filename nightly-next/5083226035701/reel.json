@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "5083226035701",
+  "notes": "notes/5083226035701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87627,
+      "title": "ci: reuse workflow YAML parsing and restore top-level map guard",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87624,
+      "title": "ci: probe terminal controller static verdict before checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87634,
+      "title": "ci: refresh api-registry.json and trim cmux-next-ios/CLAUDE.md under budget",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87634/hv-d31c93c0aa74-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87626,
+      "title": "ci: let cold Swift seed producers finish publishing",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
