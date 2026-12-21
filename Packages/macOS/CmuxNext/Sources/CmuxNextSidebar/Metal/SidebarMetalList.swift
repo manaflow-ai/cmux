@@ -46,6 +46,9 @@ final class SidebarMetalList {
     /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
     private(set) var realizesRows = false
     private var hasRows = false
+    /// The rows that draw sections as blocks (the top band, Pinned): their tiles take presses and drags themselves
+    /// (`SidebarRegionView`), so they keep their views.
+    private var blockKeys: [SidebarRowKey] = []
     private var flushObserver: MainRunLoopObserver?
     private var flushScheduled = false
 
@@ -67,10 +70,11 @@ final class SidebarMetalList {
     // MARK: Switch
 
     /// Attaches or detaches `list`'s Metal list to match the switch (`SidebarMetalSwitch`). Needs the list in its
-    /// scroll view; `SidebarTunablesWatch` runs it again when `sidebar.metalList` changes.
-    static func sync(_ list: SidebarListView) {
+    /// scroll view; `SidebarTunablesWatch` runs it again when `sidebar.metalList` changes. `on` overrides the switch
+    /// (the old-and-Metal behavior tests run one case on both).
+    static func sync(_ list: SidebarListView, on override: Bool? = nil) {
         SidebarTunablesWatch.shared.metalLists.add(list)
-        let on = SidebarMetalSwitch.isOn() && list.enclosingScrollView != nil
+        let on = (override ?? SidebarMetalSwitch.isOn()) && list.enclosingScrollView != nil
         if on, list.metal == nil, let made = SidebarMetalList(list: list) {
             list.metal = made
             made.attach(to: list)
@@ -193,6 +197,7 @@ final class SidebarMetalList {
             engine.motion = SidebarMetalMotion.motion(in: list.window)
             let snapshot = SidebarMetalSnapshot.make(list)
             hasRows = !list.displayed.rows.isEmpty
+            blockKeys = list.displayed.rows.compactMap { if case .block = $0.key { $0.key } else { nil } }
             engine.contentInsetTop = Double(list.displayed.rows.first?.y ?? 0)
             view.apply(snapshot, animated: animated)
         }
@@ -221,7 +226,7 @@ final class SidebarMetalList {
     /// The rows that keep a view while the Metal list draws: what a person can touch now.
     func keptKeys(_ list: SidebarListView) -> [SidebarRowKey] {
         [list.hoveredKey, list.selectedRowKey, list.inlineRename.session?.key,
-         list.groupEditor.shownGroup.map(SidebarRowKey.group), list.stuckHeader?.key].compactMap { $0 }
+         list.groupEditor.shownGroup.map(SidebarRowKey.group), list.stuckHeader?.key].compactMap { $0 } + blockKeys
     }
 
     func keeps(_ key: SidebarRowKey) -> Bool { list.map { keptKeys($0).contains(key) } ?? false }
