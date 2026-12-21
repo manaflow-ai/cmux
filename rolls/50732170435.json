@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50732170435",
+  "recorded_at": "2026-12-21T05:15:30Z",
+  "reason": "cmux-tui 5439691e08b1 changes the image's cmux-tui (pinned 479f207c8d9b)",
+  "dry_run": false,
+  "cmux_tui": "5439691e08b176f9e747419e0ad6d64864d7e6fb",
+  "fixes": [
+    {
+      "sha": "5439691e08b176f9e747419e0ad6d64864d7e6fb",
+      "mergedAt": "2026-12-20T20:43:24-08:00",
+      "subject": "fix(accounts): per-account Antigravity usage, single sign-in tab, and cleaner add-account form (#87466)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T05:15:30Z",
+    "snapshot_id": "sh-427a877b1a674d8089444fababe9eb44",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50732170435): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fd24071b5d655850468010d4d9202e1f18f64441",
+    "image": "cloud-native-auto-5439691e-50732170435-1",
+    "revision": "ci-50732170435-1",
+    "at": "2026-12-21T05:15:30Z"
+  },
+  "rolled_back": false
+}
