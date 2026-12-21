@@ -74,7 +74,7 @@ enum MainMenu {
         let helpMenu = submenu(Strings.menuHelp, items: helpPlacements(registry))
         mainMenu.addItem(helpMenu)
         NSApp.helpMenu = helpMenu.submenu
-        MainMenuShortcutSync.start(menu: mainMenu, registry: registry)
+        MenuShortcutSync.start(menu: mainMenu, registry: registry)
         return mainMenu
     }
 

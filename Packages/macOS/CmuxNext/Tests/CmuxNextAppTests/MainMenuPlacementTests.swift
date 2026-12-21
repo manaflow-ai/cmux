@@ -108,7 +108,7 @@ import Testing
 
     /// A rebind reaches the menu bar's key equivalents (feedback: Cmd-B moved to another action still toggled the
     /// sidebar, because AppKit matched the menu's stale Cmd-B before the key router). `MainMenu.make` installs
-    /// ``MainMenuShortcutSync``; the refresh comes one main-actor hop after the change.
+    /// ``MenuShortcutSync``; the refresh comes one main-actor hop after the change.
     @Test(.timeLimit(.minutes(1))) func menuKeyEquivalentsRefreshWhenRegistryShortcutsChange() async throws {
         _ = NSApplication.shared
         let registry = ActionRegistry.standard()

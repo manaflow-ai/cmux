@@ -1,10 +1,9 @@
-import AppKit
-import CmuxNextActions
+public import AppKit
 import CmuxNextCompat
 
 /// Keeps the menu bar's key equivalents on the registry's current shortcuts.
 ///
-/// `MainMenu.make` copies each row's shortcut into its `NSMenuItem` once. A rebind (Settings > Keyboard, a
+/// The App's `MainMenu.make` copies each row's shortcut into its `NSMenuItem` once. A rebind (Settings > Keyboard, a
 /// `cmux.json` reload) changes the registry, which the key router reads live, but the menu kept the old owner's
 /// key equivalent: AppKit matches menu key equivalents before the key router sees the event, so Cmd-B moved to
 /// another action still ran Toggle Sidebar from the menu. It looked intermittent because only a key the menu
@@ -12,9 +11,9 @@ import CmuxNextCompat
 ///
 /// It observes the inputs of ``ActionRegistry/effectiveShortcut(for:)`` and rewrites the rows in place, so an
 /// open menu stays open. One settings reload that rebinds many actions is one walk of the menu, not one per action.
-enum MainMenuShortcutSync {
+public enum MenuShortcutSync {
     /// Starts following `registry` for `menu`. The task ends at the first change after `menu` is gone.
-    static func start(menu: NSMenu, registry: ActionRegistry) {
+    public static func start(menu: NSMenu, registry: ActionRegistry) {
         // task-owner: lives as long as the menu (weak); event-driven (Observation)
         Task { [weak menu, weak registry] in
             for await _ in ObservationStream({ [weak registry] in
@@ -34,7 +33,7 @@ enum MainMenuShortcutSync {
     /// ``ActionRegistry/makeMenuItem(for:)`` sets them. Every row is written, so a shortcut that was unbound or
     /// moved to another action leaves no stale equivalent. Rows with an argument (``ActionMenuPayload``, such as
     /// a reopen-closed row) keep their own keys.
-    static func refresh(_ menu: NSMenu, registry: ActionRegistry) {
+    public static func refresh(_ menu: NSMenu, registry: ActionRegistry) {
         for item in menu.items {
             if let rawID = item.representedObject as? String {
                 let id = ActionID(rawValue: rawID)
