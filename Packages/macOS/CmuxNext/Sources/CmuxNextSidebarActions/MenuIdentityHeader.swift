@@ -10,10 +10,12 @@ import CmuxNextDesign
 /// removes the color leaves the menu for the first swatch, No Color (Lawrence 2026-10-22).
 /// The workspace menu's Edit and Clear Workspace Description rows become a Description field under the
 /// name (classic's row menu edited the description; the Menu Redesign keeps it in the header, not a folder).
+// lint:allow namespace-type — moved unchanged in shape out of CmuxNextApp (arch-ratchet app_lines), where its
+// stateless install over a built menu was internal; its 30 call sites keep their spelling.
 @MainActor
-enum MenuIdentityHeader {
+public enum MenuIdentityHeader {
     /// The rows that remove a color: each becomes the No Color swatch.
-    static let clearActions: Set<ActionID> = ["palette.resetWorkspaceColor", "workspaceGroup.clearColor", "space.clearColor"]
+    public static let clearActions: Set<ActionID> = ["palette.resetWorkspaceColor", "workspaceGroup.clearColor", "space.clearColor"]
 
     /// Puts the header at the top of `menu`. `rename` is the menu's rename action: given a `name`, its
     /// row leaves the menu for the field; with no `name` (a multi-row selection) the row stays and the
@@ -24,7 +26,7 @@ enum MenuIdentityHeader {
     /// `describe` (the workspace menu's Edit Workspace Description) and `clearDescription`: with a `name`, and
     /// `describe`'s row in the menu and able to run, both rows leave the menu for a Description field holding
     /// `description`; a changed text runs `describe` with it, an emptied one runs `clearDescription`.
-    static func install(in menu: NSMenu, registry: ActionRegistry, target: ActionTargetRef, name: String?, rename: ActionID,
+    public static func install(in menu: NSMenu, registry: ActionRegistry, target: ActionTargetRef, name: String?, rename: ActionID,
                         description: String? = nil, describe: ActionID? = nil, clearDescription: ActionID? = nil,
                         current: GroupColor? = nil, noColor: Bool = false, drawn: Bool = DesignSettings.shared.sidebarDrawnMenus) {
         // A rename that can't run on this target (no daemon support yet) keeps its disabled row, not a dead field.
@@ -120,7 +122,7 @@ enum MenuIdentityHeader {
 
     /// The group color a menu row sets: a choices row's `color` argument (Set Workspace Color) or a
     /// group's per-color action (`workspaceGroup.color.<color>`).
-    static func color(of item: NSMenuItem) -> GroupColor? {
+    public static func color(of item: NSMenuItem) -> GroupColor? {
         guard let run = ActionRegistry.menuRun(of: item) else { return nil }
         if let raw = run.arguments["color"]?.stringValue { return GroupColor(rawValue: raw) }
         guard let prefix = ["workspaceGroup.color.", "space.color."].first(where: run.id.rawValue.hasPrefix) else { return nil }

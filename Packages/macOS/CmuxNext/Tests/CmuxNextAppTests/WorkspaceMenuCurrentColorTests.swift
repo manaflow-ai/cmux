@@ -3,6 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 @testable import CmuxNextDesign
+import CmuxNextSidebarActions
 import Foundation
 import Testing
 
