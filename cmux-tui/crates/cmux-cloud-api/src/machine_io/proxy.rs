@@ -59,7 +59,9 @@ pub(super) async fn run(client: &reqwest::Client, request: &Request) -> Answer {
     if let Some(team) = &request.team {
         builder = builder.header(TEAM_HEADER, team);
     }
-    if let Some(backend) = crate::parse_cloud_backend(request.cloud_backend.as_deref()) {
+    if let Some(backend) =
+        crate::effective_cloud_backend(request.cloud_backend.as_deref(), &request.api, "machine.io")
+    {
         builder = builder.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
     }
     let response = match builder.send().await {
@@ -81,22 +83,7 @@ pub(super) async fn run(client: &reqwest::Client, request: &Request) -> Answer {
     let status = response.status().as_u16();
     let code =
         response.headers().get("x-cmux-vm-error").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let backend_diagnostics = crate::parse_cloud_backend(
-        response.headers().get("x-cmux-resolved-cloud-backend").and_then(|v| v.to_str().ok()),
-    )
-    .map(|resolved| {
-        let cohort_reason = response
-            .headers()
-            .get("x-cmux-cloud-cohort-reason")
-            .and_then(|v| v.to_str().ok())
-            .map(|r| r.trim().to_owned())
-            .filter(|r| !r.is_empty());
-        crate::CloudBackendDiagnostics {
-            resolved_backend: resolved.to_owned(),
-            cohort_reason,
-            status_code: status,
-        }
-    });
+    let backend_diagnostics = crate::diagnostics_from_headers(response.headers(), status);
     let body = match crate::http::bounded_body(response, crate::MAX_ANSWER_BYTES).await {
         Err(crate::http::BodyError::TooLarge(limit)) => {
             return Answer::error(

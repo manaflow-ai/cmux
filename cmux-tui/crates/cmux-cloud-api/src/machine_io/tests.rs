@@ -289,8 +289,12 @@ fn the_cache_trusts_the_shorter_of_the_servers_expiry_and_its_own_clock() {
         token: "t".into(),
         api_base_url: "u".into(),
     };
-    let entry = Entry::Session { grant: grant.clone(), use_until_ms: T0 + 900_000 };
-    assert_eq!(session::decide(Some(&entry), T0), Use::Direct(grant));
+    let entry = Entry::Session {
+        grant: grant.clone(),
+        use_until_ms: T0 + 900_000,
+        backend_diagnostics: None,
+    };
+    assert_eq!(session::decide(Some(&entry), T0), Use::Direct(grant, None));
     assert_eq!(session::decide(Some(&entry), T0 + 900_000 - session::RENEW_MARGIN_MS), Use::Mint);
     assert_eq!(session::decide(Some(&Entry::ProxyUntil { until_ms: T0 + 1 }), T0), Use::Proxy);
     assert_eq!(session::decide(Some(&Entry::ProxyUntil { until_ms: T0 }), T0), Use::Mint);

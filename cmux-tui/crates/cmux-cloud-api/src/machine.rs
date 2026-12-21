@@ -16,6 +16,10 @@ use crate::session::secure_origin;
 
 /// `machine.io` on a Worker machines client: `args` is machine-io's request without the person's
 /// fields (`op`, `machine`, `path`, `data_base64`, `mode`, `command`, `timeout_ms`; a `cache_dir` is dropped).
+pub(crate) async fn worker(request: &Request) -> Result<Value, Failure> {
+    worker_with_diagnostics(request).await.0
+}
+
 pub(crate) async fn worker_with_diagnostics(
     request: &Request,
 ) -> (Result<Value, Failure>, Option<crate::CloudBackendDiagnostics>) {
@@ -34,7 +38,9 @@ pub(crate) async fn worker_with_diagnostics(
     if let Some(version) = &request.app_version {
         fields.insert("app_version".into(), json!(version));
     }
-    if let Some(backend) = crate::parse_cloud_backend(request.cloud_backend.as_deref()) {
+    if let Some(backend) =
+        crate::effective_cloud_backend(request.cloud_backend.as_deref(), &api, &request.call)
+    {
         fields.insert("cloud_backend".into(), json!(backend));
     } else {
         fields.remove("cloud_backend");

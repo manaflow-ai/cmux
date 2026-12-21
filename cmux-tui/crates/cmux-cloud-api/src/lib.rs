@@ -122,15 +122,11 @@ pub use http::{Auth, Failure};
 pub const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 use session::redact;
 
-/// Debug-only Cloud VM backend request header (`"v1"` or `"v3"`).
 pub const CLOUD_BACKEND_REQUEST_HEADER: &str = "X-Cmux-Cloud-Backend";
-/// Diagnostic response header naming the backend that served a Cloud request.
 pub const CLOUD_BACKEND_RESOLVED_HEADER: &str = "X-Cmux-Resolved-Cloud-Backend";
-/// Optional diagnostic response header explaining why the cohort router picked that backend.
 pub const CLOUD_COHORT_REASON_HEADER: &str = "X-Cmux-Cloud-Cohort-Reason";
 
-/// Parses a Cloud backend selector token (`"v1"` or `"v3"`, case-insensitive).
-/// Empty or unrecognized values fail closed to `None`.
+/// Parses `"v1"` or `"v3"` (case-insensitive); empty or unrecognized values fail closed to `None`.
 pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
     let trimmed = raw?.trim();
     if trimmed.eq_ignore_ascii_case("v1") {
@@ -140,6 +136,54 @@ pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Whether `api` targets a production cmux origin (or fails to parse).
+pub fn is_production_api_origin(raw: &str) -> bool {
+    let Some(host) = reqwest::Url::parse(raw.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    else {
+        return true;
+    };
+    host == "cmux.com"
+        || host.ends_with(".cmux.com")
+        || matches!(
+            host.as_str(),
+            "cloud-api.cmux.dev" | "api.cmux.dev" | "vm.cmux.dev" | "platform.cmux.dev"
+        )
+}
+
+/// Whether `call` is a Cloud VM/machine API call eligible for a Debug backend override.
+pub fn is_cloud_vm_call(call: &str) -> bool {
+    call.starts_with("machine.") || call.starts_with("vm.")
+}
+
+/// Effective Debug Cloud backend override (`"v1"` or `"v3"`), failing closed for production origins,
+/// non-VM calls, or unrecognized tokens.
+pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Option<&'static str> {
+    (is_cloud_vm_call(call) && !is_production_api_origin(api))
+        .then(|| parse_cloud_backend(raw))
+        .flatten()
+}
+
+pub(crate) fn diagnostics_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    status_code: u16,
+) -> Option<CloudBackendDiagnostics> {
+    let resolved = parse_cloud_backend(
+        headers.get("x-cmux-resolved-cloud-backend").and_then(|v| v.to_str().ok()),
+    )?;
+    let cohort_reason = headers
+        .get("x-cmux-cloud-cohort-reason")
+        .and_then(|v| v.to_str().ok())
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty());
+    Some(CloudBackendDiagnostics {
+        resolved_backend: resolved.to_owned(),
+        cohort_reason,
+        status_code,
+    })
 }
 
 /// Server-reported Cloud backend resolution captured from response headers.

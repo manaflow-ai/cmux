@@ -45,14 +45,6 @@ import Testing
         #expect(configuration.cloudBackendOverride(environment: emptyEnv) == nil)
         #expect(configuration.cloudVMClientBaseURL(environment: emptyEnv) == selection.apiOrigin)
         #expect(configuration.ownerAPIBaseURL(environment: emptyEnv) == selection.apiOrigin)
-        #expect(
-            CloudDaemon.cacheRouteKey(
-                baseURL: selection.apiOrigin,
-                backend: nil,
-                isDebugBuild: true,
-                isProductionAuth: false
-            ) == "\(selection.apiOrigin.absoluteString)|default"
-        )
     }
 
     @Test func debugNonProductionBuildOptsIntoV3BackendAndScopedBridgeURL() throws {
@@ -65,28 +57,6 @@ import Testing
 
         #expect(configuration.cloudBackendOverride(environment: env) == .v3)
         #expect(configuration.cloudVMClientBaseURL(environment: env) == bridgeURL)
-
-        var request = URLRequest(url: bridgeURL.appending(path: "v1/cloud/machines/vm_test/exec"))
-        let applied = CloudDaemon.applyCloudBackendHeader(
-            to: &request,
-            selection: .v3,
-            isDebugBuild: true,
-            isProductionAuth: false
-        )
-        #expect(applied == .v3)
-        #expect(request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v3")
-
-        // Explicit per-request header is preserved in Debug non-production builds.
-        var explicit = URLRequest(url: bridgeURL)
-        explicit.setValue("v1", forHTTPHeaderField: CloudBackendSelection.requestHeader)
-        let preserved = CloudDaemon.applyCloudBackendHeader(
-            to: &explicit,
-            selection: .v3,
-            isDebugBuild: true,
-            isProductionAuth: false
-        )
-        #expect(preserved == .v1)
-        #expect(explicit.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v1")
         #expect(selection.apiOrigin != bridgeURL)
     }
 
@@ -119,28 +89,6 @@ import Testing
         #expect(prodDebugConfig.isProductionAuth == true)
         #expect(prodDebugConfig.cloudBackendOverride(environment: env) == nil)
         #expect(prodDebugConfig.cloudVMClientBaseURL(environment: env) == prodSelection.apiOrigin)
-
-        // Pre-existing override headers are stripped in Release and production-auth contexts.
-        for (isDebug, isProd) in [(false, false), (true, true), (false, true)] {
-            var request = URLRequest(url: fallback)
-            request.setValue("v3", forHTTPHeaderField: CloudBackendSelection.requestHeader)
-            let applied = CloudDaemon.applyCloudBackendHeader(
-                to: &request,
-                selection: .v3,
-                isDebugBuild: isDebug,
-                isProductionAuth: isProd
-            )
-            #expect(applied == nil)
-            #expect(request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
-            #expect(
-                CloudDaemon.cacheRouteKey(
-                    baseURL: fallback,
-                    backend: .v3,
-                    isDebugBuild: isDebug,
-                    isProductionAuth: isProd
-                ) == "\(fallback.absoluteString)|default"
-            )
-        }
     }
 
     @Test func invalidBackendTokensAndUnsafeBridgeURLsFailClosedCleanly() throws {
@@ -164,8 +112,12 @@ import Testing
             "ftp://127.0.0.1:7338",
             "http://remote.standin.invalid:7338",
             "https://user:pass@bridge.standin.invalid",
+            "http://127.0.0.1:7338/v1/bridge",
+            "https://v3-bridge.standin.invalid/api",
             "http://127.0.0.1:7338?token=secret",
             "http://127.0.0.1:7338#frag",
+            "http://127.0.0.1:7338\r\nX-Injected: 1",
+            "http://127.0.0.1:7338\n",
         ]
         for badURL in unsafeBridgeURLs {
             #expect(
@@ -178,8 +130,13 @@ import Testing
             )
         }
 
-        // Valid loopback HTTP and remote HTTPS bridge URLs succeed in Debug non-prod.
-        for validURL in ["http://127.0.0.1:7338", "http://localhost:7338/", "https://v3-bridge.standin.invalid/"] {
+        // Valid bare loopback HTTP (IPv4, localhost, IPv6) and remote HTTPS origins succeed in Debug non-prod.
+        for validURL in [
+            "http://127.0.0.1:7338",
+            "http://localhost:7338/",
+            "http://[::1]:7338",
+            "https://v3-bridge.standin.invalid/",
+        ] {
             let resolved = CloudConfiguration.resolvedCloudVMClientBaseURL(
                 environment: [CloudBackendSelection.vmBridgeBaseURLEnvVar: validURL],
                 isDebugBuild: true,
@@ -288,9 +245,8 @@ import Testing
         #expect(await diagnostics.latest == nil)
     }
 
-    @Test func defaultWorkerDaemonOmitsCloudBackendKeyAndIsolatesCacheRouteKeys() async throws {
+    @Test func defaultWorkerDaemonOmitsCloudBackendKey() async throws {
         let defaultURL = try #require(URL(string: "https://api.standin.invalid"))
-        let bridgeURL = try #require(URL(string: "http://127.0.0.1:7338"))
         actor Recorder {
             var input: Data?
             func set(_ data: Data) { input = data }
@@ -312,11 +268,5 @@ import Testing
         let captured = try #require(JSONSerialization.jsonObject(with: capturedInput) as? [String: Any])
         #expect(captured["api"] as? String == defaultURL.absoluteString)
         #expect(captured["cloud_backend"] == nil)
-
-        let defaultKey = CloudDaemon.cacheRouteKey(baseURL: defaultURL, backend: nil, isDebugBuild: true, isProductionAuth: false)
-        let v1Key = CloudDaemon.cacheRouteKey(baseURL: defaultURL, backend: .v1, isDebugBuild: true, isProductionAuth: false)
-        let v3Key = CloudDaemon.cacheRouteKey(baseURL: defaultURL, backend: .v3, isDebugBuild: true, isProductionAuth: false)
-        let bridgeV3Key = CloudDaemon.cacheRouteKey(baseURL: bridgeURL, backend: .v3, isDebugBuild: true, isProductionAuth: false)
-        #expect(Set([defaultKey, v1Key, v3Key, bridgeV3Key]).count == 4)
     }
 }

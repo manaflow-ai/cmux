@@ -11,7 +11,8 @@ use crate::machine_io::{self, Op, Route, RouteChoice};
 use crate::{
     Auth, CLOUD_BACKEND_REQUEST_HEADER, CLOUD_BACKEND_RESOLVED_HEADER, CLOUD_COHORT_REASON_HEADER,
     CloudBackendDiagnostics, Request, answer_line, answer_line_with_diagnostics,
-    parse_cloud_backend, perform_with_diagnostics,
+    effective_cloud_backend, is_cloud_vm_call, is_production_api_origin, parse_cloud_backend,
+    perform_with_diagnostics,
 };
 
 #[derive(Debug, Clone)]
@@ -267,4 +268,144 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
     assert_eq!(calls[3].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v3"));
     assert!(calls[4].path.ends_with("/exec"));
     assert_eq!(calls[4].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v3"));
+}
+
+#[test]
+fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
+    for prod in [
+        "https://cmux.com",
+        "https://api.cmux.com",
+        "https://vm.cmux.com",
+        "https://cloud-api.cmux.dev",
+        "https://api.cmux.dev",
+        "https://vm.cmux.dev",
+        "https://platform.cmux.dev",
+        "not-a-url",
+    ] {
+        assert!(is_production_api_origin(prod), "{prod} must be treated as production");
+        assert_eq!(effective_cloud_backend(Some("v3"), prod, "machine.io"), None);
+        assert_eq!(effective_cloud_backend(Some("v3"), prod, "vm.scp_endpoint"), None);
+    }
+
+    for dev in [
+        "http://127.0.0.1:7338",
+        "http://localhost:7338",
+        "http://[::1]:7338",
+        "https://vm-staging.cmux.dev",
+        "https://api.standin.invalid",
+    ] {
+        assert!(!is_production_api_origin(dev), "{dev} should allow Debug dev override");
+        assert_eq!(effective_cloud_backend(Some("v3"), dev, "machine.io"), Some("v3"));
+        assert_eq!(effective_cloud_backend(Some("v3"), dev, "vm.scp_endpoint"), Some("v3"));
+        for non_vm in ["owner.handoffs", "owner.account", "artifacts.read", "previews.refresh"] {
+            assert!(!is_cloud_vm_call(non_vm));
+            assert_eq!(effective_cloud_backend(Some("v3"), dev, non_vm), None);
+        }
+    }
+
+    // Wire proof: non-VM call (`owner.handoffs`) against a local dev server MUST NOT send X-Cmux-Cloud-Backend.
+    let (origin, seen) =
+        spawn_fake_server(|_| (200, vec![], r#"{"handoffs":[],"nextCursor":null}"#.into()));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let owner_req = Request {
+        call: "owner.handoffs".into(),
+        auth: Auth::Owner,
+        args: Map::new(),
+        ..test_request(&origin, Some("v3"))
+    };
+    let (res, _) = rt.block_on(perform_with_diagnostics(&owner_req, Zeroizing::new(vec![])));
+    assert_eq!(res.unwrap(), json!([]));
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(!calls[0].headers.contains_key("x-cmux-cloud-backend"));
+}
+
+#[test]
+fn direct_machine_io_propagates_minted_and_cached_backend_diagnostics() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let origin_for_server = origin.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let origin_for_conn = origin_for_server.clone();
+            thread::spawn(move || {
+                let mut stream = stream;
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let path = raw
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or_default();
+                let (headers, body) = if path.ends_with("/client-session") {
+                    (
+                        format!(
+                            "{CLOUD_BACKEND_RESOLVED_HEADER}: v3\r\n{CLOUD_COHORT_REASON_HEADER}: direct_mint\r\n"
+                        ),
+                        json!({
+                            "ok": true,
+                            "value": {
+                                "machine": "vm_0123456789abcdefghij",
+                                "vm_id": "vm-direct-1",
+                                "linux_user": "cmux",
+                                "token": "direct-token-1",
+                                "expires_at": 2_000_000_u64,
+                                "api_base_url": origin_for_conn,
+                                "ssh": null
+                            }
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        String::new(),
+                        json!({ "statusCode": 0, "stdout": "hi", "stderr": "" }).to_string(),
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let client = machine_io::http_client().unwrap();
+    let req = machine_io::Request {
+        api: origin,
+        credential: "test-token".into(),
+        team: Some("team_test".into()),
+        machine: "vm_0123456789abcdefghij".into(),
+        op: Op::Exec,
+        path: None,
+        data_base64: None,
+        mode: None,
+        command: Some("echo hi".into()),
+        timeout_ms: Some(5_000),
+        cache_dir: Some(dir.path().to_path_buf()),
+        route: RouteChoice::Auto,
+        app_version: Some("cmux-next".into()),
+        local_only: false,
+        max_bytes: None,
+        answer_within_ms: None,
+        cloud_backend: Some("v3".into()),
+    };
+
+    let expected = Some(CloudBackendDiagnostics {
+        resolved_backend: "v3".into(),
+        cohort_reason: Some("direct_mint".into()),
+        status_code: 200,
+    });
+    // Fresh direct mint carries diagnostics.
+    let (route1, ans1) = rt.block_on(machine_io::perform(&client, &req, || 1_000_000));
+    assert_eq!(route1, Route::Direct);
+    assert_eq!(ans1.backend_diagnostics, expected);
+    // Cached direct session still carries diagnostics.
+    let (route2, ans2) = rt.block_on(machine_io::perform(&client, &req, || 1_005_000));
+    assert_eq!(route2, Route::Direct);
+    assert_eq!(ans2.backend_diagnostics, expected);
 }

@@ -218,7 +218,11 @@ impl Http {
             team: request.team.clone().filter(|t| !t.is_empty()),
             app_version: request.app_version.clone().unwrap_or_else(|| "cmux-next".into()),
             local_only: request.local_only,
-            cloud_backend: crate::parse_cloud_backend(request.cloud_backend.as_deref()),
+            cloud_backend: crate::effective_cloud_backend(
+                request.cloud_backend.as_deref(),
+                &request.api,
+                &request.call,
+            ),
             diagnostics: std::sync::Mutex::new(None),
         })
     }
@@ -384,19 +388,10 @@ impl Http {
         let retry_after = header(reqwest::header::RETRY_AFTER.as_str());
         let content_type = header(reqwest::header::CONTENT_TYPE.as_str());
         let commit = header("x-artifacts-commit");
-        if let Some(resolved) =
-            crate::parse_cloud_backend(header("x-cmux-resolved-cloud-backend").as_deref())
-        {
-            let cohort_reason = header("x-cmux-cloud-cohort-reason")
-                .map(|r| r.trim().to_owned())
-                .filter(|r| !r.is_empty());
+        if let Some(diag) = crate::diagnostics_from_headers(response.headers(), status) {
             let mut slot =
                 self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            *slot = Some(crate::CloudBackendDiagnostics {
-                resolved_backend: resolved.to_owned(),
-                cohort_reason,
-                status_code: status,
-            });
+            *slot = Some(diag);
         }
         let read = async {
             match mode {

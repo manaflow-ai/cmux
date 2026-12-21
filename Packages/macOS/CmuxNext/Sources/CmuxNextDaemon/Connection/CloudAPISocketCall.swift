@@ -99,6 +99,10 @@ public struct CloudAPISocketCall {
                 } else {
                     body = .null
                 }
+            } else if case .object(let fields) = result,
+                      fields["__cmux_cloud_api_envelope"] == .bool(true) {
+                body = fields["value"] ?? .null
+                diagnostics = fields["cloud_backend_diagnostics"]
             }
             var answer: [String: JSONValue] = ["ok": .bool(true), "body": body]
             if let diagnostics, diagnostics != .null { answer["cloud_backend_diagnostics"] = diagnostics }

@@ -77,45 +77,6 @@ extension CloudDaemon {
         }
     }
 
-    /// Attaches `X-Cmux-Cloud-Backend` to a `URLRequest` only in Debug non-production builds when an
-    /// explicit backend selection is active. Release and production-auth builds strip any existing
-    /// override header and fail closed to `nil`.
-    @discardableResult
-    public static func applyCloudBackendHeader(
-        to request: inout URLRequest,
-        selection: CloudBackendSelection?,
-        isDebugBuild: Bool,
-        isProductionAuth: Bool
-    ) -> CloudBackendSelection? {
-        guard isDebugBuild, !isProductionAuth else {
-            request.setValue(nil, forHTTPHeaderField: CloudBackendSelection.requestHeader)
-            return nil
-        }
-        if request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil,
-           let selection {
-            request.setValue(selection.rawValue, forHTTPHeaderField: CloudBackendSelection.requestHeader)
-        }
-        return CloudBackendSelection.parse(
-            request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader)
-        )
-    }
-
-    /// Route isolation key for shared reads, caches, and cooldown tracking so switching between
-    /// `.v3`, `.v1`, and default (or between a local bridge URL and the default API origin) never
-    /// bleeds cached responses or 429 cooldowns across backends.
-    public static func cacheRouteKey(
-        baseURL: URL,
-        backend: CloudBackendSelection?,
-        isDebugBuild: Bool,
-        isProductionAuth: Bool
-    ) -> String {
-        let normalizedURL = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard isDebugBuild, !isProductionAuth, let backend else {
-            return "\(normalizedURL)|default"
-        }
-        return "\(normalizedURL)|\(backend.rawValue)"
-    }
-
     /// Strips `selection` unconditionally in Release builds (`#if !DEBUG`).
     static func debugCloudBackend(_ selection: CloudBackendSelection?) -> CloudBackendSelection? {
         #if DEBUG
@@ -125,32 +86,17 @@ extension CloudDaemon {
         #endif
     }
 
-    /// Extracts server-reported `cloud_backend_diagnostics` synchronously into `Sendable` values
-    /// before crossing the `CloudBackendDiagnosticState` actor boundary.
-    static func parseCloudBackendDiagnostics(
-        from object: [String: Any]
-    ) -> (resolved: String, reason: String?, statusCode: Int)? {
-        guard let diagnostics = object["cloud_backend_diagnostics"] as? [String: Any],
-              let resolved = diagnostics["resolved_backend"] as? String else {
-            return nil
-        }
-        let reason = diagnostics["cohort_reason"] as? String
-        let statusCode = (diagnostics["status_code"] as? Int) ?? 200
-        return (resolved, reason, statusCode)
+    /// Extracts server-reported `cloud_backend_diagnostics` into `Sendable` values before actor hop.
+    static func parseCloudBackendDiagnostics(from object: [String: Any]) -> (resolved: String, reason: String?, statusCode: Int)? {
+        guard let d = object["cloud_backend_diagnostics"] as? [String: Any],
+              let resolved = d["resolved_backend"] as? String else { return nil }
+        return (resolved, d["cohort_reason"] as? String, (d["status_code"] as? Int) ?? 200)
     }
 
-    /// Records a parsed server-reported diagnostic tuple into `cloudBackendDiagnostics`.
-    func recordCloudBackendDiagnostics(
-        _ parsed: (resolved: String, reason: String?, statusCode: Int)?,
-        call: String
-    ) async {
+    /// Records a parsed diagnostic tuple into `cloudBackendDiagnostics`.
+    func recordCloudBackendDiagnostics(_ parsed: (resolved: String, reason: String?, statusCode: Int)?, call: String) async {
         guard let parsed else { return }
-        await cloudBackendDiagnostics.record(
-            resolvedBackend: parsed.resolved,
-            cohortReason: parsed.reason,
-            requestedBackend: cloudBackend,
-            route: "cloud.\(call)",
-            statusCode: parsed.statusCode
-        )
+        await cloudBackendDiagnostics.record(resolvedBackend: parsed.resolved, cohortReason: parsed.reason,
+                                             requestedBackend: cloudBackend, route: "cloud.\(call)", statusCode: parsed.statusCode)
     }
 }

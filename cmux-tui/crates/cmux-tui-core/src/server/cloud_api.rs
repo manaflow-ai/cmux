@@ -333,16 +333,23 @@ mod calls {
                 .decode(encoded.as_bytes())
                 .map_err(|_| invalid("key_base64", "key_base64 is not base64"))?,
         );
+        let api_trimmed = api.trim().to_owned();
+        let cloud_backend = cmux_cloud_api::effective_cloud_backend(
+            text(fields, "cloud_backend").as_deref(),
+            &api_trimmed,
+            call,
+        )
+        .map(str::to_owned);
         let request = Request {
             call: call.to_owned(),
-            api: api.trim().to_owned(),
+            api: api_trimmed,
             auth,
             credential,
             refresh: text(fields, "refresh_token"),
             team: text(fields, "team"),
             app_version: text(fields, "app_version"),
             local_only: fields.get("local_only").and_then(Value::as_bool).unwrap_or(false),
-            cloud_backend: text(fields, "cloud_backend"),
+            cloud_backend,
             args,
         };
         Ok((request, key))
@@ -380,7 +387,14 @@ mod calls {
                 }
                 Ok(reply)
             }
-            Ok(body) => Ok(body),
+            Ok(body) => match diagnostics {
+                Some(diagnostics) => Ok(json!({
+                    "__cmux_cloud_api_envelope": true,
+                    "value": body,
+                    "cloud_backend_diagnostics": diagnostics,
+                })),
+                None => Ok(body),
+            },
             Err(failure) => {
                 Err(refusal_with_diagnostics(operation, request, &failure, diagnostics.as_ref()))
             }

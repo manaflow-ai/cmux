@@ -88,11 +88,17 @@ pub(super) fn params(request: &Request, key: &[u8], session: Option<&str>) -> Ma
         ("refresh_token", &request.refresh),
         ("team", &request.team),
         ("app_version", &request.app_version),
-        ("cloud_backend", &request.cloud_backend),
     ] {
         if let Some(value) = value {
             params.insert(name.to_owned(), json!(value));
         }
+    }
+    if let Some(backend) = cmux_cloud_api::effective_cloud_backend(
+        request.cloud_backend.as_deref(),
+        &request.api,
+        &request.call,
+    ) {
+        params.insert("cloud_backend".into(), json!(backend));
     }
     if !key.is_empty() {
         let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(key));
@@ -101,27 +107,23 @@ pub(super) fn params(request: &Request, key: &[u8], session: Option<&str>) -> Ma
     params
 }
 
-/// Sends `request` to the daemon of `global`'s session and reads its answer and optional backend diagnostics.
+/// Sends `request` to the daemon of `global`'s session and reads its answer and optional diagnostics.
 fn call_with_diagnostics(
     global: &GlobalArgs,
     request: &Request,
     key: &[u8],
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
     if global.machine.is_some() {
-        return (
-            Err(Failure::Transport(
-                "cmux cloud api runs on this Mac's daemon; drop --machine".into(),
-            )),
-            None,
-        );
+        let err =
+            Failure::Transport("cmux cloud api runs on this Mac's daemon; drop --machine".into());
+        return (Err(err), None);
     }
-    let (socket, derived) = match super::wire::resolve_socket_with_origin(global)
-        .map_err(|e| Failure::Transport(super::wire::resolve_failure_message(&e)))
-    {
-        Ok(resolved) => resolved,
-        Err(err) => return (Err(err), None),
-    };
-    call_socket_with_diagnostics(&socket, derived, global.session.as_deref(), request, key)
+    match super::wire::resolve_socket_with_origin(global) {
+        Ok((socket, derived)) => {
+            call_socket_with_diagnostics(&socket, derived, global.session.as_deref(), request, key)
+        }
+        Err(e) => (Err(Failure::Transport(super::wire::resolve_failure_message(&e))), None),
+    }
 }
 
 /// [`call_with_diagnostics`] on the daemon at `socket`, as the `cloud.<call>` operation.
@@ -143,35 +145,24 @@ pub(super) fn call_socket_with_diagnostics(
     request: &Request,
     key: &[u8],
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
-    let wire = format!("cloud.{}", request.call);
-    let operation: ResourceOperation = match serde_json::from_value(json!(wire))
-        .map_err(|_| Failure::Transport(format!("no cloud api call {:?}", request.call)))
-    {
-        Ok(op) => op,
-        Err(err) => return (Err(err), None),
+    let connect = || -> Result<(BufReader<std::os::unix::net::UnixStream>, ResourceOperation, Option<String>, Option<String>), Failure> {
+        let operation: ResourceOperation = serde_json::from_value(json!(format!("cloud.{}", request.call)))
+            .map_err(|_| Failure::Transport(format!("no cloud api call {:?}", request.call)))?;
+        let stream = cmux_tui_core::server::connect_session_socket(socket, derived)
+            .map_err(|e| Failure::Transport(format!("the cmux daemon could not be reached: {e}")))?;
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+        let _ = stream.set_read_timeout(Some(cmux_cloud_api::longest(request).saturating_add(REPLY_MARGIN)));
+        let mut reader = BufReader::new(stream);
+        let credential = super::launch_credential::for_connection(&mut reader, socket);
+        let idempotency_key = operation
+            .is_mutation()
+            .then(|| super::wire::random_idempotency_key().map_err(|e| Failure::Transport(format!("cmux: {e}"))))
+            .transpose()?;
+        Ok((reader, operation, credential, idempotency_key))
     };
-    let stream = match cmux_tui_core::server::connect_session_socket(socket, derived)
-        .map_err(|e| Failure::Transport(format!("the cmux daemon could not be reached: {e}")))
-    {
-        Ok(stream) => stream,
+    let (mut reader, operation, credential, idempotency_key) = match connect() {
+        Ok(parts) => parts,
         Err(err) => return (Err(err), None),
-    };
-    let wait = cmux_cloud_api::longest(request).saturating_add(REPLY_MARGIN);
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_read_timeout(Some(wait));
-    let mut reader = BufReader::new(stream);
-    let credential = super::launch_credential::for_connection(&mut reader, socket);
-    let idempotency_key = if operation.is_mutation() {
-        Some(
-            match super::wire::random_idempotency_key()
-                .map_err(|e| Failure::Transport(format!("cmux: {e}")))
-            {
-                Ok(key) => key,
-                Err(err) => return (Err(err), None),
-            },
-        )
-    } else {
-        None
     };
     let answer = super::resolve::call_as(
         &mut reader,
@@ -180,30 +171,24 @@ pub(super) fn call_socket_with_diagnostics(
         idempotency_key.as_deref(),
         credential.as_deref(),
     );
-    let diagnostics_from = |value: &Value, pointer: &str| -> Option<CloudBackendDiagnostics> {
-        value.pointer(pointer).cloned().and_then(|v| serde_json::from_value(v).ok())
-    };
+    let diag =
+        |v: &Value, ptr: &str| v.pointer(ptr).cloned().and_then(|x| serde_json::from_value(x).ok());
     match answer {
-        Ok(mut result) if operation.is_mutation() => {
-            let diagnostics = diagnostics_from(&result, "/cloud_backend_diagnostics");
-            let value = result.get_mut("value").map(Value::take).unwrap_or(Value::Null);
-            (Ok(value), diagnostics)
+        Ok(mut result)
+            if operation.is_mutation()
+                || result.get("__cmux_cloud_api_envelope") == Some(&Value::Bool(true)) =>
+        {
+            let diagnostics = diag(&result, "/cloud_backend_diagnostics");
+            (Ok(result.get_mut("value").map(Value::take).unwrap_or(Value::Null)), diagnostics)
         }
         Ok(result) => (Ok(result), None),
-        Err(super::resolve::Failure::Resource(error)) => (
-            Err(from_error(&error)),
-            diagnostics_from(&error, "/details/extra/cloud_backend_diagnostics"),
-        ),
-        Err(super::resolve::Failure::Transport(message)) => {
-            (Err(Failure::Transport(message)), None)
-        }
+        Err(
+            super::resolve::Failure::Resource(e) | super::resolve::Failure::Local { error: e, .. },
+        ) => (Err(from_error(&e)), diag(&e, "/details/extra/cloud_backend_diagnostics")),
+        Err(super::resolve::Failure::Transport(msg)) => (Err(Failure::Transport(msg)), None),
         Err(super::resolve::Failure::Refused) => {
             (Err(Failure::Transport("the cmux daemon refused the connection".into())), None)
         }
-        Err(super::resolve::Failure::Local { error, .. }) => (
-            Err(from_error(&error)),
-            diagnostics_from(&error, "/details/extra/cloud_backend_diagnostics"),
-        ),
         Err(super::resolve::Failure::AppAction { action, .. }) => (
             Err(Failure::Transport(format!("cloud.{} is the app's ({action})", request.call))),
             None,
