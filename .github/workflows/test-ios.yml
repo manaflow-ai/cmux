@@ -48,6 +48,11 @@ on:
   # (the newest push); superseded waiting pushes drop out.
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   workflow_dispatch:
     inputs:
       ref:
@@ -194,9 +199,9 @@ jobs:
     # token, when the pool picker E2E uses (e2e_runner_pool.py, pull request
     # CI's rule, with CI_PR_POOL_QUEUE_ROUNDS) places its two jobs on the
     # owned pool within the queue rounds and CI_OWNED_POOL_SLOTS'
-    # glaeda-ios-sim entry leaves one simulator mini free per requested
+    # iOS simulator entry leaves one simulator mini free per requested
     # device family. The build job then asks for
-    # the pool label with glaeda-ios-sim, the label glaeda puts on minis with
+    # the pool label with the iOS simulator capability, the label put on minis with
     # an iOS 26.x simulator runtime. Otherwise, and for an ios_version run, the
     # default holds. `owned` forces the owned pool for a proof run. A job an
     # owned Mac leaves queued or refuses is re-run by ci-owned-pool-rescue.yml
@@ -214,7 +219,7 @@ jobs:
       # the GitHub-hosted image, as each job's own fork branch does.
       label: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || steps.pool.outputs.label }}
       retry_label: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || steps.pool.outputs.retry_label }}
-      # runs-on as JSON: a label, or an owned pool label with glaeda-ios-sim.
+      # runs-on as JSON: a label, or an owned pool label with the iOS simulator capability.
       runs_on: ${{ steps.pool.outputs.runs_on }}
       # ios-simulator-build's own: glaeda's sim-first label alone when an owned run sees one of those runners
       # idle (glaeda#2057 admits the build there), else runs_on (ios_runner_pool.py, Build placement).
@@ -378,7 +383,7 @@ jobs:
           path: ${{ steps.marker.outputs.path }}
           retention-days: 1  # retention-class: handoff
 
-      # The simulator jobs the run will hold, for the janitor's glaeda-ios-sim
+      # The simulator jobs the run will hold, for the janitor's iOS simulator
       # count (queue_janitor.capability_marker), before those jobs exist.
       - name: Upload the simulator capacity marker
         if: ${{ steps.marker.outputs.path != '' && steps.pool.outputs.sim_jobs != '0' }}

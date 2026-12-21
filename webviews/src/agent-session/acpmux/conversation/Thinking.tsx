@@ -23,6 +23,7 @@ import { Tooltip } from "../../../ui/Tooltip";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
+import { AgentNamesContext } from "./agentNames";
 import { agentStartLook } from "./agentStart.experiment";
 import { compactingLine } from "./compactingLine.experiment";
 import { liveLineTimes } from "./liveLineTimes.experiment";
@@ -655,7 +656,9 @@ function ThinkingLine({
     () => thinkingVerbs ?? statusVerbLabels(t, statusVerbConfig),
     [t, statusVerbConfig, thinkingVerbs],
   );
-  const sendName = useSubsessionInfo(sendSession)?.name ?? sendTo;
+  const agentNames = useContext(AgentNamesContext);
+  const sendName =
+    useSubsessionInfo(sendSession)?.name ?? (sendSession ? agentNames.get(sendSession) : undefined) ?? sendTo;
   const waitsOnAgents = liveState === "subagents" && liveAgents > 0;
   const writing = liveState === "writing" && stillWriting;
   // A compaction has its own clock, never "Thinking" or a token count (Leo, 2026-11-07: "You're not thinking during this time. So it shouldn't be

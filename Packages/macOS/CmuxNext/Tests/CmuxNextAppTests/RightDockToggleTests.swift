@@ -89,7 +89,9 @@ struct RightDockToggleTests {
             let halfway = dock.frame
             #expect(!dock.isHidden && halfway.width == open.width)
             #expect(halfway.minX > open.minX && halfway.minX < host.bounds.maxX)
-            #expect(f.controller.content?.contentView.frame.maxX == halfway.minX - WindowController.multiViewGap)
+            // Placement rounds both edges to whole points, while the design gap can be fractional.
+            let stage = try #require(f.controller.content?.contentView)
+            #expect(abs(halfway.minX - stage.frame.maxX - WindowController.multiViewGap) <= 0.5)
             f.controller.toggleDock(.right, cwd: nil)
             #expect(dock.frame == halfway)
             _ = animation.motionStep(Motion.sidebar.duration(.appear, in: host.window) / 2)
@@ -113,7 +115,7 @@ struct RightDockToggleTests {
 
             // Classic migration docks the restored Dock on the right, hidden by default.
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
-            f.controller.frameDockWhenReported("k0", at: .right, hidden: true)
+            f.controller.frameDockWhenReported("k0", at: .right, hidden: true, isSidebarPanel: false)
             f.frame()
             f.controller.root.rightDockMotion.animation.motionSettle()
 

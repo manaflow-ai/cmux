@@ -5,7 +5,7 @@
 //! it inline on every device. A link to a local media file stays a link and is attached too. A
 //! file that is missing or not a picture or video stays text and is not read.
 
-mod common;
+use crate::common;
 
 use std::io::Cursor;
 

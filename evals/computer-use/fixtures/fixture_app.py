@@ -229,6 +229,7 @@ class Person(Base):
         self.text.pack(fill="both", expand=True)
         self.widgets["notes"] = self.text
         self.text.bind("<Key>", self.on_key)
+        self.text.bind("<KeyRelease>", self.on_key_release)
         for event in ("<ButtonPress>", "<ButtonRelease>", "<MouseWheel>"):
             self.text.bind(event, self.on_pointer, add="+")
         # Tkinter's Event omits the X/Tk focus detail; ask Tcl for it so a
@@ -243,6 +244,12 @@ class Person(Base):
         # The person's own typing is synthesized in-process (insert), never as key
         # events, so any key event here came from outside: a leak.
         self.state["keys_received"].append(e.keysym)
+        self.save()
+        return "break"
+
+    def on_key_release(self, e):
+        # An unpaired release can interfere with a person's held modifier.
+        self.state["keys_received"].append(f"release:{e.keysym}")
         self.save()
         return "break"
 
@@ -293,13 +300,25 @@ class Person(Base):
         self.state["typing_cadence"] = self.cadence.snapshot()
         super().save()
 
+    def _ack_snapshot(self):
+        try:
+            with open(self.args.state + ".snapshot") as f:
+                token = f.read()
+        except FileNotFoundError:
+            return False
+        if token and self.state.get("snapshot_token") != token:
+            self.state["snapshot_token"] = token
+            return True
+        return False
+
     def tick(self):
         late = self.cadence.tick(time.monotonic_ns(), os.path.exists(self.args.state + ".armed"))
         ch = self.SCRIPT[self.pos % len(self.SCRIPT)]
         self.pos += 1
         self.text.insert("end", ch)
         self.state["typed"] += ch
-        if not self._readback() or late or self.pos % 10 == 0:
+        snapshot = self._ack_snapshot()
+        if not self._readback() or late or snapshot or self.pos % 10 == 0:
             self.save()
         self.root.after(self.args.type_interval_ms, self.tick)
 

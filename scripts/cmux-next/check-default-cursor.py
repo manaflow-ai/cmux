@@ -22,10 +22,13 @@ Exit 0 clean, 1 with findings (each names the file and line), 2 on a usage error
 """
 from __future__ import annotations
 
+import multiprocessing
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import threading
 
 ALLOWLIST = "scripts/cmux-next/pointer-cursor-allowlist.txt"
 SWIFT_SCOPES = ("Packages/macOS", "Packages/Shared")
@@ -36,49 +39,129 @@ WEB_POINTER = re.compile(r"cursor\s*:\s*[\"']?pointer\b|(?<![\w-])(?:[\w-]+:)*cu
 WEB_TEST = re.compile(r"\.test\.tsx?$")
 
 
+_LINE_COMMENT_RE = re.compile(r"//.*$")
+_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_NON_NL_RE = re.compile(r"[^\n]")
+_CURSOR_ROOT = ""
+
+
+def _walk_scope(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> list[str]:
+    base = root / scope
+    if not base.is_dir():
+        return []
+    files = sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file())
+    return [f for f in files if f.endswith(suffixes)]
+
+
 def tracked(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> list[str]:
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "--", scope],
-                             check=True, capture_output=True, text=True).stdout
+                             check=True, capture_output=True, text=True, timeout=60).stdout
         files = [line for line in out.splitlines() if line]
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
         # Not a git checkout (the guard's self-test): every file on disk.
-        base = root / scope
-        files = sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file()) if base.is_dir() else []
+        return _walk_scope(root, scope, suffixes)
     return [f for f in files if f.endswith(suffixes)]
+
+
+def _tracked_work(root: pathlib.Path) -> list[tuple[str, bool]]:
+    all_scopes = (*SWIFT_SCOPES, WEB_SCOPE)
+    swift_prefixes = tuple(scope.rstrip("/") + "/" for scope in SWIFT_SCOPES)
+    web_prefix = WEB_SCOPE.rstrip("/") + "/"
+    try:
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *all_scopes],
+                             check=True, capture_output=True, timeout=60).stdout
+        listed = [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
+        work: list[tuple[str, bool]] = []
+        for scope in SWIFT_SCOPES:
+            for path in _walk_scope(root, scope, (".swift",)):
+                if "/Tests/" not in path:
+                    work.append((path, True))
+        for path in _walk_scope(root, WEB_SCOPE, (".css", ".ts", ".tsx")):
+            if not WEB_TEST.search(path):
+                work.append((path, False))
+        return work
+    swift_work: list[tuple[str, bool]] = []
+    web_work: list[tuple[str, bool]] = []
+    for path in listed:
+        if path.startswith(swift_prefixes):
+            if path.endswith(".swift") and "/Tests/" not in path:
+                swift_work.append((path, True))
+        elif path.startswith(web_prefix):
+            if path.endswith((".css", ".ts", ".tsx")) and not WEB_TEST.search(path):
+                web_work.append((path, False))
+    return swift_work + web_work
 
 
 def strip_swift_comments(text: str) -> str:
     """Blanks `//` line comments so a doc comment that mentions the hand is not a finding."""
-    return "\n".join(re.sub(r"//.*$", "", line) for line in text.split("\n"))
+    if "//" not in text:
+        return text
+    return "\n".join(_LINE_COMMENT_RE.sub("", line) for line in text.split("\n"))
 
 
 def strip_block_comments(text: str) -> str:
-    return re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    if "/*" not in text:
+        return text
+    return _BLOCK_COMMENT_RE.sub(lambda m: _NON_NL_RE.sub(" ", m.group(0)), text)
+
+
+def _scan_cursor_chunk(chunk: list[tuple[str, bool]]) -> list[tuple[str, list[int]]]:
+    root_str = _CURSOR_ROOT
+    out: list[tuple[str, list[int]]] = []
+    for path, is_swift in chunk:
+        with open(os.path.join(root_str, path), "rb") as handle:
+            raw_b = handle.read()
+        if is_swift:
+            if b"pointingHand" not in raw_b and b"pointerStyle(" not in raw_b:
+                continue
+        else:
+            if b"cursor" not in raw_b or b"pointer" not in raw_b:
+                continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = strip_block_comments(text)
+        if is_swift or path.endswith((".ts", ".tsx")):
+            text = strip_swift_comments(text)
+        pattern = SWIFT_POINTER if is_swift else WEB_POINTER
+        lines = [number for number, line in enumerate(text.split("\n"), start=1) if pattern.search(line)]
+        if lines:
+            out.append((path, lines))
+    return out
 
 
 def hits(root: pathlib.Path) -> dict[str, list[int]]:
+    global _CURSOR_ROOT
+    work = _tracked_work(root)
+    workers = min(os.cpu_count() or 1, 8)
+    _CURSOR_ROOT = str(root)
+    try:
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_cursor_chunk", None) is _scan_cursor_chunk
+        ):
+            chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_cursor_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_cursor_chunk(work)]
+        else:
+            parts = [_scan_cursor_chunk(work)]
+    finally:
+        _CURSOR_ROOT = ""
     found: dict[str, list[int]] = {}
-
-    def scan(path: str, text: str, pattern: re.Pattern[str]) -> None:
-        for number, line in enumerate(text.split("\n"), start=1):
-            if pattern.search(line):
-                found.setdefault(path, []).append(number)
-
-    for scope in SWIFT_SCOPES:
-        for path in tracked(root, scope, (".swift",)):
-            if "/Tests/" in path:
-                continue
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
-            scan(path, strip_swift_comments(strip_block_comments(text)), SWIFT_POINTER)
-    for path in tracked(root, WEB_SCOPE, (".css", ".ts", ".tsx")):
-        if WEB_TEST.search(path):
-            continue
-        text = (root / path).read_text(encoding="utf-8", errors="replace")
-        text = strip_block_comments(text)
-        if path.endswith((".ts", ".tsx")):
-            text = strip_swift_comments(text)
-        scan(path, text, WEB_POINTER)
+    for part in parts:
+        for path, lines in part:
+            found.setdefault(path, []).extend(lines)
     return found
 
 

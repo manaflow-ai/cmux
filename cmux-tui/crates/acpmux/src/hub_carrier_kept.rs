@@ -31,11 +31,33 @@ impl HubCarrier {
                         }
                         // Parallel dials wait here on this one open, not on one each. Never a
                         // plain dial beside it: a service hello can ask the far machine's owner
-                        // for consent, and one dial asks once.
+                        // for consent, and one dial asks once. Gate relay allocations under the
+                        // slot lock so queued waiters see an active cooldown immediately without
+                        // bursting the relay or double-bumping the shared streak.
+                        if matches!(path, Path::Relay)
+                            && self.capacity.remaining(daemon, lane, Instant::now()).is_some()
+                        {
+                            return KeptOpen::Failed(capacity::COOLDOWN_ACTIVE_ERR.into());
+                        }
                         let (mux, said, mut stages) = match self.open_kept(daemon, lane, path).await
                         {
-                            Ok(opened) => opened,
-                            Err(e) => return KeptOpen::Failed(e),
+                            Ok(opened) => {
+                                if matches!(path, Path::Relay) {
+                                    self.capacity.record_success(daemon, lane);
+                                }
+                                opened
+                            }
+                            Err(e) => {
+                                if matches!(path, Path::Relay) && capacity::capacity_refusal(&e) {
+                                    self.capacity.record_refusal(
+                                        daemon,
+                                        lane,
+                                        &capacity::CAPACITY_WAITS,
+                                        Instant::now(),
+                                    );
+                                }
+                                return KeptOpen::Failed(e);
+                            }
                         };
                         // This dial's OPEN goes right behind the `mux` hello, not after its
                         // answer: a new kept circuit costs no more round trips than a plain one.

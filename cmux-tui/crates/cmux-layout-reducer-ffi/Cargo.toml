@@ -2,6 +2,7 @@
 name = "cmux-layout-reducer-ffi"
 version = "0.1.0"
 edition = "2024"
+autotests = false
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
@@ -48,3 +49,75 @@ serde_json = "1"
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_qualifications = "warn"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "bookmarks_apply"
+path = "tests/bookmarks_apply.rs"
+
+[[test]]
+name = "cloud_bootstrap"
+path = "tests/cloud_bootstrap.rs"
+
+[[test]]
+name = "cloud_config"
+path = "tests/cloud_config.rs"
+
+[[test]]
+name = "cloud_handler"
+path = "tests/cloud_handler.rs"
+
+[[test]]
+name = "cloud_handoff"
+path = "tests/cloud_handoff.rs"
+
+[[test]]
+name = "cloud_hybrid"
+path = "tests/cloud_hybrid.rs"
+
+[[test]]
+name = "cloud_machine"
+path = "tests/cloud_machine.rs"
+
+[[test]]
+name = "cloud_move"
+path = "tests/cloud_move.rs"
+
+[[test]]
+name = "cloud_start"
+path = "tests/cloud_start.rs"
+
+[[test]]
+name = "drop_rules"
+path = "tests/drop_rules.rs"
+
+[[test]]
+name = "notification_notices"
+path = "tests/notification_notices.rs"
+
+[[test]]
+name = "notification_rings"
+path = "tests/notification_rings.rs"
+
+[[test]]
+name = "onboarding"
+path = "tests/onboarding.rs"
+
+[[test]]
+name = "onboarding_first_run"
+path = "tests/onboarding_first_run.rs"
+
+[[test]]
+name = "onboarding_steps"
+path = "tests/onboarding_steps.rs"
+
+[[test]]
+name = "window_rules"
+path = "tests/window_rules.rs"
+
+[[test]]
+name = "window_rules_desktop"
+path = "tests/window_rules_desktop.rs"

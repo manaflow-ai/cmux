@@ -22,7 +22,9 @@
 //! Without a catalog entry the harness keeps today's lists.
 
 use super::*;
-use crate::catalog::{Catalog, CatalogHarness, CatalogService, HarnessModel};
+use crate::catalog::{
+    Catalog, CatalogHarness, CatalogService, HarnessModel, is_specialized_variant, release_line,
+};
 use crate::config::HarnessKind;
 use crate::live_models::LiveModel;
 use cmux_json::JsonSet as _;
@@ -211,7 +213,11 @@ fn offered(
     // A newer release of a family it already runs shows even when this CLI predates it.
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {
-        if !picks || lists(reported, model) || newer.contains(&model.id) {
+        if picks {
+            if lists(reported, model) || newer.contains(&model.id) {
+                out.push(curated_row(model, catalog, reported));
+            }
+        } else if !is_specialized_variant(model, curated, catalog) {
             out.push(curated_row(model, catalog, reported));
         }
     }
@@ -292,20 +298,6 @@ fn newer_than_menu(
         .collect()
 }
 
-/// A model id without its version: "gpt-6.1-sol" and "gpt-6.2-sol" are both "gpt-sol". A newer
-/// release continues a line the menu lists, so a variant the feed files under the same family and
-/// dates later is not one: "gpt-6.1-sol-healthcare" (models.dev, 2026-11-24, family gpt-sol) is
-/// line "gpt-sol-healthcare", and an older Codex that lists GPT-6.1 Sol does not get it leading
-/// its menu as the newest Sol.
-fn release_line(id: &str) -> String {
-    let id = id.rsplit('/').next().unwrap_or(id);
-    let parts: Vec<&str> = id
-        .split('-')
-        .filter(|part| !part.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        .collect();
-    parts.join("-")
-}
-
 /// Preserve the harness's own picker order independently of the catalog's metadata order.
 /// An alias maps to the release row in `models`; repeated ids never add a second menu row.
 fn picker_models(reported: &[(String, String)], models: &[Value]) -> Vec<String> {
@@ -339,6 +331,18 @@ fn current(reported: &[(String, String)], live: Option<&[LiveModel]>) -> Vec<(St
     reported.iter().filter(|(id, _)| !upgraded(id)).cloned().collect()
 }
 
+// A client reading local provider settings cannot distinguish a missing
+// model from one deliberately hidden by this daemon. Never publish the
+// disabled IDs or backend errors. When any exclusions apply, only the
+// daemon's own list is authoritative.
+fn allows_profile_models(
+    name: &str,
+    disabled: &[String],
+    refused: &std::collections::HashMap<(String, String), String>,
+) -> bool {
+    name == "opencode" && disabled.is_empty() && !refused.keys().any(|(harness, _)| harness == name)
+}
+
 /// The harness-level catalog fields a picker shows.
 fn harness_catalog_json(curated: &CatalogHarness) -> Value {
     let mut v = json!({"id": curated.id, "name": curated.name, "brand": curated.brand, "families": curated.families, "modelSource": curated.model_source});
@@ -353,6 +357,8 @@ fn harness_catalog_json(curated: &CatalogHarness) -> Value {
 impl Hub {
     /// Every configured harness with the models known for it, and the catalog in use.
     pub async fn models_catalog(&self) -> Value {
+        #[cfg(unix)]
+        self.retry_chief_model().await;
         // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
@@ -470,6 +476,9 @@ impl Hub {
                 };
             let mut entry = json!({"harness": name, "kind": profile.kind, "isDefault": cfg.default_harness.as_deref() == Some(name), "models": models});
             if let Some(top) = top {
+                if !top.is_empty() && allows_profile_models(name, disabled, &refused) {
+                    entry.set("allowProfileModels", json!(true));
+                }
                 entry.set("topModels", json!(top));
             }
             let (probe_error, confirmed, checking) = self.probe_view(name);

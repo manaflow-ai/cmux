@@ -1,0 +1,605 @@
+/* Let the body own scrolling on short windows. Its scrollbar sits in the
+   right gutter, clear of the previews. The footer already provides a gap. */
+.sm-main[data-step="makeItYours"] .sm-body {
+  padding-bottom: var(--ds-space-1);
+}
+.sm-appearance-stage {
+  flex: none;
+  padding-top: var(--ds-space-2);
+}
+.sm-appearance-stage .sm-options-scroll {
+  overflow: visible;
+}
+
+/* Keep the size buttons under a stationary pointer while the type changes. */
+.sm-appearance-stage .sm-preview-heading .imm-card-title {
+  line-height: 30px;
+}
+.sm-appearance-stage .sm-preview-heading .imm-card-sub {
+  max-width: 100%;
+}
+.sm-appearance-stage .sm-preview-heading .imm-card-sub,
+.sm-window-caption,
+.sm-appearance-controls .ui-size-rail-label,
+.sm-appearance-controls .sm-appearance-row > span {
+  line-height: 22px;
+}
+
+@media (max-width: 900px), (max-height: 666px) {
+  .sm-appearance-stage {
+    padding-top: 0;
+    gap: var(--sm-gap-12);
+  }
+}
+
+/* The setup page has its own ink scale, shared by the controls and the three window samples. */
+.sm-appearance {
+  --ap-ink: #ededf0; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-label: #d6d6da; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-secondary: #a3a3ac; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-muted: #888891; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-fill: color-mix(in srgb, white 5%, transparent);
+  --ap-hover: var(--imm-fill-08);
+  --ap-raised: #363739; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-edge: color-mix(in srgb, white 11%, transparent);
+  --ap-ring: color-mix(in srgb, white 70%, transparent);
+  --ap-window: #101115; /* colour-allow: approved Customize cmux window illustration */
+  --ap-pane: #2c2e33; /* colour-allow: approved Customize cmux window illustration */
+  --ap-section-gap: 18px;
+  --ap-gutter: var(--sm-gap-10);
+  --ap-preview-height: 104px;
+  --ap-art-shadow: 0 3px 14px color-mix(in srgb, black 13%, transparent);
+  --ap-swatch-height: var(--ds-space-48);
+  --ap-swatch-radius: 7px;
+  --ap-video-fill: color-mix(in srgb, var(--ap-light-ink) 75%, transparent);
+  --ap-ease: var(--cmux-motion-micro) var(--cmux-ease-out);
+  font: 400 var(--text-body)/var(--text-body--line-height) var(--font-ui);
+  color: var(--ap-ink);
+  letter-spacing: 0;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+}
+
+.sm-appearance-label,
+.sm-appearance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sm-gap-12);
+  color: var(--ap-ink);
+  font-weight: var(--weight-emphasis);
+}
+
+.sm-appearance label {
+  position: relative;
+  min-width: 0;
+  transition:
+    background-color var(--ap-ease),
+    color var(--ap-ease);
+}
+.sm-appearance input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  z-index: var(--layer-raised);
+}
+.sm-appearance :is(label:not(.ui-size-rail-stop):has(:focus-visible), button:focus-visible) {
+  outline: 2px solid var(--ap-ink);
+  outline-offset: 2px;
+}
+
+/* Match the lighter line art in the miniature windows and the selected checkmarks. */
+.sm-appearance svg path[stroke] {
+  stroke-width: 1.5;
+}
+
+.sm-appearance svg[data-icon="status.check"] path[stroke],
+.sm-work svg[data-icon="status.check"] path[stroke] {
+  stroke-width: 2.2;
+}
+
+/* Two background swatches fit under each window and its controls. */
+.sm-window-options,
+.sm-appearance-controls,
+.sm-appearance > .sm-appearance-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ap-gutter);
+}
+.sm-window-options {
+  margin-top: var(--ds-space-1);
+}
+.sm-window-choice {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--imm-rad-9);
+}
+.sm-window-well {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  height: var(--ap-preview-height);
+  border-radius: inherit;
+  container-type: size;
+  box-shadow: var(--ap-art-shadow);
+}
+.sm-window-well::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--imm-stroke-17);
+  transition: box-shadow var(--ap-ease);
+}
+.sm-window-choice:hover:not(:has(:checked)) .sm-window-well::after {
+  box-shadow: inset 0 0 0 1px var(--ap-muted);
+}
+.sm-window-choice:has(:checked) .sm-window-well {
+  outline: 1.5px solid var(--ap-ring);
+  outline-offset: 2px;
+}
+.sm-window-caption {
+  margin-top: var(--imm-gap-9);
+  color: var(--ap-label);
+  font-weight: var(--weight-emphasis);
+}
+.sm-window-choice:is(:hover, :has(:checked)) .sm-window-caption {
+  color: var(--ap-ink);
+}
+.sm-window-detail,
+.sm-backdrop-name {
+  color: var(--imm-ink-58);
+  font-size: var(--text-detail);
+  font-weight: 400;
+  line-height: var(--text-detail--line-height);
+}
+.sm-window-detail {
+  margin-top: var(--sm-gap-2);
+  line-height: 20px;
+}
+
+/* The card is the window. Keep its controls on one scale as the column narrows. */
+.sm-window-preview {
+  clip-path: inset(0 round var(--imm-rad-9));
+  --unit: min(100cqw / 178, 100cqh / 104);
+  --gap: calc(4 * var(--unit));
+  --tab-radius: calc(3.5 * var(--unit));
+  --row: calc(11 * var(--unit));
+  --strip: calc(18 * var(--unit));
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 24% minmax(0, 1fr);
+  grid-template-rows: var(--strip) 1fr;
+  isolation: isolate;
+  background: var(--ap-window);
+  color: var(--ap-secondary);
+  pointer-events: none;
+}
+.sm-window-preview[data-density="compact"] {
+  --row: calc(10 * var(--unit));
+  --strip: calc(16 * var(--unit));
+}
+.sm-window-preview[data-density="comfortable"] {
+  --row: calc(12 * var(--unit));
+  --strip: calc(20 * var(--unit));
+}
+.sm-window-art {
+  position: absolute;
+  inset: -4%;
+  width: 108%;
+  height: 108%;
+  object-fit: cover;
+  filter: blur(1px);
+  z-index: var(--layer-backdrop);
+  opacity: 0.36;
+}
+.sm-window-preview[data-material="none"] .sm-window-art {
+  filter: none;
+  opacity: 0.24;
+}
+.sm-window-preview[data-material="glass"] .sm-window-art {
+  opacity: 0.45;
+}
+.sm-window-preview[data-material="glass-clear"] .sm-window-art {
+  opacity: 0.51;
+}
+.sm-window-sidebar {
+  grid-row: span 2;
+  padding-inline: var(--gap);
+}
+.sm-window-preview[data-style="flat"] .sm-window-sidebar {
+  box-shadow: inset -1px 0 var(--ap-edge);
+}
+.sm-window-lights,
+.sm-window-line,
+.sm-window-tabs,
+.sm-window-tabs > div {
+  display: flex;
+  align-items: center;
+}
+.sm-window-lights {
+  height: var(--strip);
+  gap: calc(3 * var(--unit));
+  padding-left: var(--gap);
+}
+.sm-window-lights i {
+  width: calc(4.5 * var(--unit));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ed7773; /* colour-allow: macOS close button in the illustration */
+}
+.sm-window-lights i:nth-child(2) {
+  background: #edbd57; /* colour-allow: macOS minimize button in the illustration */
+}
+.sm-window-lights i:nth-child(3) {
+  background: #4eb968; /* colour-allow: macOS zoom button in the illustration */
+}
+.sm-window-preview svg {
+  width: calc(8 * var(--unit));
+  height: auto;
+  flex: none;
+}
+.sm-window-line,
+.sm-window-tabs > div {
+  gap: calc(2 * var(--unit));
+  height: var(--row);
+  border-radius: var(--tab-radius);
+  padding-inline: calc(3 * var(--unit));
+}
+.sm-window-line {
+  margin-top: var(--gap);
+}
+.sm-window-line:nth-child(2) {
+  background: var(--ap-edge);
+  color: var(--ap-ink);
+}
+.sm-window-line i,
+.sm-window-tabs i {
+  width: 53%;
+  height: calc(2 * var(--unit));
+  border-radius: var(--tab-radius);
+  background: currentColor;
+  opacity: 0.68;
+}
+.sm-window-line:nth-child(3) i {
+  width: 64%;
+}
+.sm-window-line:nth-child(4) i {
+  width: 37%;
+}
+.sm-window-line:nth-child(5) i {
+  width: 49%;
+}
+.sm-window-tabs {
+  padding-inline: var(--gap) calc(10 * var(--unit));
+  gap: var(--gap);
+}
+.sm-window-tabs > div {
+  width: 37%;
+  padding-inline: calc(5 * var(--unit));
+}
+.sm-window-tabs > div:first-child {
+  background: var(--ap-pane);
+  color: var(--ap-ink);
+}
+.sm-window-tabs > svg {
+  margin-left: auto;
+}
+.sm-window-preview:not([data-style="flat"]) .sm-window-pane {
+  margin: 0 var(--gap) var(--gap);
+  background: var(--ap-pane);
+  border-radius: calc(5 * var(--unit));
+  box-shadow: inset 0 0 0 0.5px var(--ap-edge);
+}
+/* Join the active tab to its pane without moving its icon or label. */
+.sm-window-preview[data-style="connected-tab-sheet"] .sm-window-tabs > div:first-child {
+  --join: calc(5 * var(--unit));
+  position: relative;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
+}
+.sm-window-preview[data-style="connected-tab-sheet"] .sm-window-tabs > div:first-child::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: calc(-1 * var(--join));
+  bottom: calc((var(--row) - var(--strip)) / 2 - 1px);
+  height: calc(var(--join) + 1px);
+  background: radial-gradient(circle at top right, transparent calc(var(--join) - 0.5px), var(--ap-pane) var(--join));
+}
+.sm-window-preview[data-style="connected-tab-sheet"] .sm-window-pane {
+  border-top-left-radius: 0;
+  box-shadow: none;
+}
+
+/* Density, text size and surface blur */
+.sm-appearance-controls {
+  margin-top: var(--ap-section-gap);
+}
+.sm-appearance-controls .sm-appearance-row:first-child,
+.sm-appearance > .sm-appearance-row .sm-segments {
+  grid-column: span 2;
+}
+.sm-appearance-controls .ui-size-rail:only-child {
+  grid-column: 1 / -1;
+}
+.sm-appearance-controls .sm-appearance-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-space-2);
+}
+.sm-appearance-controls .ui-size-rail {
+  --size-ink: var(--ap-ink);
+  --size-muted: var(--ap-secondary);
+  --size-surface: var(--imm-yours-bg);
+}
+.sm-appearance-controls .ui-size-rail-value {
+  line-height: 22px;
+}
+.sm-segments {
+  display: flex;
+  align-items: center;
+  padding: var(--sm-seg-pad);
+  height: var(--ds-control-primary);
+  font-weight: var(--weight-regular);
+  background: var(--ap-fill);
+  color: var(--ap-secondary);
+  border-radius: var(--ds-radius-lg);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  width: 100%;
+  gap: var(--sm-gap-2);
+}
+.sm-segments label {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  border-radius: calc(var(--ds-radius-lg) - var(--sm-seg-pad));
+  flex: 1;
+}
+.sm-segments label:hover:not(:has(:checked)) {
+  color: var(--ap-ink);
+}
+.sm-appearance > .sm-appearance-row .sm-segments label {
+  min-width: max-content;
+  padding-inline: var(--ds-space-1);
+  white-space: nowrap;
+}
+.sm-segments label:has(:checked) {
+  background: var(--ap-raised);
+  font-weight: var(--weight-emphasis);
+  color: var(--ap-ink);
+}
+/* Background swatches */
+.sm-backdrop-head {
+  padding-top: var(--ap-section-gap);
+}
+.sm-backdrop-name {
+  line-height: var(--text-body--line-height);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sm-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ap-gutter);
+  margin-top: var(--sm-gap-10);
+}
+.sm-bg-grid + .sm-appearance-row {
+  margin-top: var(--sm-gap-14);
+}
+.sm-bg-tile {
+  display: grid;
+  place-items: center;
+  height: var(--ap-swatch-height);
+  background: var(--ap-fill);
+  border-radius: var(--ap-swatch-radius);
+  isolation: isolate;
+}
+.sm-bg-tile img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.sm-bg-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 1px var(--imm-fill-10);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.sm-bg-tile:hover:not(:has(:checked))::after {
+  box-shadow: inset 0 0 0 1px var(--ap-ring);
+}
+.sm-bg-tile:has(:checked)::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--imm-gap-3));
+  border: 1.5px solid var(--ap-ring);
+  border-radius: var(--imm-rad-10);
+  pointer-events: none;
+}
+.sm-bg-none {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: var(--ds-space-4);
+  border-radius: 50%;
+  --slash-weight: 1.3px;
+  box-shadow: inset 0 0 0 var(--slash-weight) currentColor;
+  color: var(--ap-secondary);
+}
+.sm-bg-none::before {
+  content: "";
+  background: currentColor;
+  width: 14px;
+  height: var(--slash-weight);
+  transform: rotate(-45deg);
+}
+.sm-bg-fallback {
+  padding-inline: var(--ds-space-1);
+  width: 100%;
+  overflow: hidden;
+  font-size: var(--text-detail);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sm-live-icon,
+.sm-bg-check {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.sm-live-icon {
+  left: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
+  background: var(--ap-video-fill);
+  color: white;
+}
+.sm-bg-check svg {
+  width: 81.25%;
+  height: 81.25%;
+}
+
+.sm-live-icon svg {
+  width: var(--sm-gap-10);
+  height: var(--sm-gap-10);
+}
+.sm-bg-check {
+  top: 4px;
+  right: 4px;
+  width: 16px;
+  height: var(--ds-space-4);
+  background: white;
+  color: var(--imm-bg-surface);
+}
+
+@media (max-width: 818px) {
+  .sm-window-detail,
+  .sm-segments {
+    font-size: var(--text-caption);
+  }
+}
+@media (max-width: 694px) {
+  .sm-appearance-controls,
+  .sm-appearance > .sm-appearance-row {
+    display: flex;
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .sm-window-detail,
+  .sm-window-tabs > div:nth-child(2) {
+    display: none;
+  }
+
+  .sm-segments label {
+    flex: 1 0 max-content;
+  }
+}
+@media (max-height: 666px) {
+  .sm-appearance {
+    --ap-section-gap: var(--sm-gap-14);
+    --ap-preview-height: 80px;
+    --ap-swatch-height: var(--ds-space-40);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sm-appearance label,
+  .sm-window-well::after {
+    transition: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root .sm-scrim:has(.sm-appearance) .sm-appearance {
+    --ap-secondary: var(--ap-ink);
+    --ap-edge: var(--ap-label);
+    --ap-ring: var(--ap-ink);
+  }
+  .sm-segments label:has(:checked) {
+    outline: 1px solid currentColor;
+  }
+}
+
+/* Keep both preview steps on the same light palette. The illustrations retain their own ink. */
+:root[data-theme="light"] .sm-scrim:has(.sm-appearance, .sm-work) {
+  --ap-light-ink: #121316; /* colour-allow: approved light setup ink, shared across the illustration and controls */
+  --imm-white: #212126; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --imm-ink-on-light: white;
+  --imm-yours-bg: white;
+  --imm-yours-shadow: 0 12px 48px color-mix(in srgb, black 13%, transparent);
+  --sm-rail-divider: color-mix(in srgb, black 7.5%, transparent);
+  --imm-ink-96: color-mix(in srgb, var(--ap-light-ink) 96%, transparent);
+  --imm-ink-94: color-mix(in srgb, var(--ap-light-ink) 94%, transparent);
+  --imm-ink-82: color-mix(in srgb, var(--ap-light-ink) 82%, transparent);
+  --imm-ink-72: color-mix(in srgb, var(--ap-light-ink) 72%, transparent);
+  --imm-ink-68: color-mix(in srgb, var(--ap-light-ink) 68%, transparent);
+  --imm-ink-58: color-mix(in srgb, var(--ap-light-ink) 58%, transparent);
+  --imm-ink-52: color-mix(in srgb, var(--ap-light-ink) 52%, transparent);
+  --imm-fill-025: color-mix(in srgb, var(--ap-light-ink) 2.5%, transparent);
+  --imm-fill-055: color-mix(in srgb, var(--ap-light-ink) 5.5%, transparent);
+  --imm-fill-06: color-mix(in srgb, var(--ap-light-ink) 6%, transparent);
+  --imm-fill-08: color-mix(in srgb, var(--ap-light-ink) 8%, transparent);
+  --imm-fill-10: color-mix(in srgb, var(--ap-light-ink) 10%, transparent);
+  --imm-fill-13: color-mix(in srgb, var(--ap-light-ink) 13%, transparent);
+  --imm-fill-14: color-mix(in srgb, var(--ap-light-ink) 14%, transparent);
+  --imm-stroke-09: color-mix(in srgb, var(--ap-light-ink) 9%, transparent);
+  --imm-stroke-12: color-mix(in srgb, var(--ap-light-ink) 12%, transparent);
+  --imm-stroke-17: color-mix(in srgb, var(--ap-light-ink) 17%, transparent);
+  --sm-scrim-fill: rgb(24 26 32 / 20%); /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-caption: #6a6a72; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-primary: #202023; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  --ap-cap-fill: color-mix(in srgb, white 15%, transparent);
+  --ap-cap-ink: color-mix(in srgb, white 80%, transparent);
+  --ap-segment-shadow: 0 1px 3px color-mix(in srgb, black 13%, transparent), 0 0 0 1px color-mix(in srgb, black 2%, transparent);
+  background: var(--sm-scrim-fill);
+
+  & .sm-rail-item-sub {
+    color: var(--ap-caption);
+  }
+  & .sm-primary-cta {
+    background: var(--ap-primary);
+    color: white;
+  }
+  @media (hover: hover) {
+    & .sm-primary-cta:enabled:hover {
+      background: color-mix(in srgb, var(--ap-primary) 84%, white);
+    }
+  }
+  & .imm-enter-cap {
+    background: var(--ap-cap-fill);
+    color: var(--ap-cap-ink);
+  }
+  & .imm-quiet-link:hover {
+    color: var(--imm-white);
+  }
+  & .sm-appearance {
+    --ap-ink: #1d1d21; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+    --ap-label: #39393d; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+    --ap-secondary: #63646c; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+    --ap-muted: #74757c; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+    --ap-fill: color-mix(in srgb, black 4%, transparent);
+    --ap-hover: color-mix(in srgb, black 6%, transparent);
+    --ap-raised: white;
+    --ap-window: #edeef1; /* colour-allow: approved Customize cmux window illustration */
+    --ap-pane: white;
+    --ap-edge: color-mix(in srgb, black 10%, transparent);
+    --ap-ring: #2c2c2f; /* colour-allow: approved Customize cmux palette, independent of the workspace theme */
+  }
+  & .sm-segments label:has(:checked) {
+    box-shadow: var(--ap-segment-shadow);
+  }
+}

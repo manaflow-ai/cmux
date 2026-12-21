@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890" as const;
+export const SDK_IR_SHA256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -66,6 +66,36 @@ export const COMMAND_METADATA = {
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
+    ]
+  },
+  "api-describe": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-describe-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers the cmux.api/1 per-method contract: strict JSON Schema 2020-12 input, open output and stream schemas, reachable $defs, metadata and resource error schemas for one mux command or resource-api-v2 operation. See spec/commands.md."
+    ]
+  },
+  "api-list": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-list-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers the cmux.api/1 list: describe-api's {registry, surfaces} plus envelope \"cmux.api/1\", each mux section's methods [{name, since, capability, authority, stream}] and events [{name, since, capability, streams}], and each resource-api-v2 section's methods [{name, class}], read from this build's sdk-schema.json and resource-operations-v2.json. See spec/commands.md."
+    ]
+  },
+  "api-llms": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-list-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers {envelope: \"cmux.api/1\", format: \"text/markdown\", text}: api-list as Markdown, one line per method (request fields, gate, first constraint), event and operation, for an agent to call from. See spec/commands.md."
     ]
   },
   "apply-layout": {
@@ -546,7 +576,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 9,
     "capability": null,
-    "fields": {},
+    "fields": {
+      "tab": {
+        "since": 12,
+        "capability": "terminal-by-tab-v1"
+      }
+    },
     "stream": null,
     "constraints": []
   },
@@ -1413,6 +1448,16 @@ export const COMMAND_METADATA = {
       "See spec/commands.md for the result object."
     ]
   },
+  "describe-api": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-describe-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers {registry, surfaces: [{id, protocol, version, min_version, capabilities, digest, counts}]} for the api-registry surfaces this daemon serves (mux and resource-api-v2); digest and counts are cmux-tui/spec/api-registry.json's. See spec/commands.md."
+    ]
+  },
   "detach-attached-view": {
     "authority": "frontend",
     "since": 10,
@@ -1841,6 +1886,10 @@ export const COMMAND_METADATA = {
       "after": {
         "since": 12,
         "capability": "list-workspaces-page-v1"
+      },
+      "have": {
+        "since": 12,
+        "capability": "list-workspaces-have-v1"
       },
       "known": {
         "since": 12,
@@ -2968,7 +3017,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 9,
     "capability": null,
-    "fields": {},
+    "fields": {
+      "tab": {
+        "since": 12,
+        "capability": "terminal-by-tab-v1"
+      }
+    },
     "stream": null,
     "constraints": []
   },
@@ -3062,9 +3116,9 @@ export const COMMAND_METADATA = {
         "since": null,
         "capability": "send-expect-foreground-v1"
       },
-      "key": {
+      "input_id": {
         "since": null,
-        "capability": "send-key-v1"
+        "capability": "send-input-id-v1"
       },
       "paste": {
         "since": 7,
@@ -3503,6 +3557,16 @@ export const COMMAND_METADATA = {
     "fields": {},
     "stream": null,
     "constraints": []
+  },
+  "set-workspace-label": {
+    "authority": "control",
+    "since": 12,
+    "capability": "workspace-label-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "See spec/commands.md for the result object."
+    ]
   },
   "set-workspace-metadata": {
     "authority": "control",
@@ -9486,6 +9550,37 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     },
     "kind": "object"
   },
+  "ListWorkspacesHave": {
+    "additional_properties": false,
+    "fields": {
+      "digests": {
+        "constraints": [
+          "The h of each of those rows, 20 characters each, in the order of ids."
+        ],
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "ids": {
+        "constraints": [
+          "The id of each workspace row the client holds."
+        ],
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "items": {
+            "kind": "ref",
+            "name": "Id"
+          },
+          "kind": "array"
+        }
+      }
+    },
+    "kind": "object"
+  },
   "ListWorkspacesKnown": {
     "additional_properties": false,
     "fields": {
@@ -11358,6 +11453,19 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "string"
+        }
+      },
+      "tabs": {
+        "capability": "terminal-by-tab-v1",
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "items": {
+            "kind": "scalar",
+            "name": "string"
+          },
+          "kind": "array"
         }
       },
       "terminal_id": {
@@ -17366,6 +17474,19 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "kind": "array"
         }
       },
+      "held": {
+        "capability": "list-workspaces-have-v1",
+        "constraints": [
+          "True when the reply answers have: a delta against the rows the client said it holds."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
       "lines_written_before_read": {
         "description": "How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.",
         "nullable": false,
@@ -17448,6 +17569,38 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
             "name": "Id"
           },
           "kind": "array"
+        }
+      },
+      "renumbered": {
+        "capability": "list-workspaces-have-v1",
+        "constraints": [
+          "With held: for each row the client named whose digest has the same first 12 characters (always, whether or not its numbers changed: a client addresses terminals and panes by them), the workspace id and then its slot numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "items": {
+            "items": {
+              "kind": "ref",
+              "name": "Id"
+            },
+            "kind": "array"
+          },
+          "kind": "array"
+        }
+      },
+      "renumbered_h": {
+        "capability": "list-workspaces-have-v1",
+        "constraints": [
+          "With held: the last 8 characters of the digest (h) each renumbered row has now, in renumbered's order. A row's first 12 characters are the ones the client holds."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
         }
       },
       "seq": {
@@ -17753,6 +17906,16 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "name": "string"
         }
       },
+      "h": {
+        "description": "The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.",
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
       "icon": {
         "description": "The workspace icon.",
         "nullable": true,
@@ -17808,6 +17971,16 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
             "home",
             "app"
           ]
+        }
+      },
+      "label": {
+        "description": "workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.",
+        "nullable": true,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
         }
       },
       "marked_unread": {
@@ -18322,6 +18495,51 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "kind": "ref",
       "name": "TabGroupOutcome"
+    }
+  },
+  "api-describe": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "method": {
+          "constraints": [
+            "The mux command name from sdk-schema.json or resource-api-v2 operation name from resource-operations-v2.json to describe."
+          ],
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "api-list": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "api-llms": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
     }
   },
   "apply-layout": {
@@ -19819,7 +20037,8 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "constraints": [
-        "origin and mutation_id are either both present or both absent."
+        "origin and mutation_id are either both present or both absent.",
+        "Exactly one of terminal_id or tab is present; tab needs capability terminal-by-tab-v1."
       ],
       "fields": {
         "expected_generation": {
@@ -19861,9 +20080,27 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "string"
           }
         },
+        "tab": {
+          "capability": "terminal-by-tab-v1",
+          "constraints": [
+            {
+              "format": "public tab resource id (tab_resource_id); needs capability terminal-by-tab-v1",
+              "pattern": "^tab_[0-9a-f]{32}$"
+            }
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "terminal_id": {
-          "nullable": false,
-          "presence": "required",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
           "type": {
             "kind": "scalar",
             "name": "string"
@@ -24247,6 +24484,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
       "name": "JsonValue"
     }
   },
+  "describe-api": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
   "detach-attached-view": {
     "request": {
       "additional_properties": false,
@@ -25601,6 +25849,20 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "uint64"
+          }
+        },
+        "have": {
+          "capability": "list-workspaces-have-v1",
+          "constraints": [
+            "With limit, from a connection that declared list-workspaces-slim-v2 and list-workspaces-row-digest-v1: the rows the client holds, whatever daemon run it read them from. The result is delta: true and held: true with the rows that differ from them (changed), the ids that are gone (removed), the slot numbers of the rows that differ only in those (renumbered, renumbered_h), groups, order, and the epoch and seq to send in since next. since_stale: true when the connection reads no digests or the reply would pass the catch-up's size. Takes precedence over since and known."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "ref",
+            "name": "ListWorkspacesHave"
           }
         },
         "known": {
@@ -29978,7 +30240,27 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
   "resolve-terminal": {
     "request": {
       "additional_properties": false,
+      "constraints": [
+        "Exactly one of terminal_id or tab is present; tab needs capability terminal-by-tab-v1."
+      ],
       "fields": {
+        "tab": {
+          "capability": "terminal-by-tab-v1",
+          "constraints": [
+            {
+              "format": "public tab resource id (tab_resource_id); needs capability terminal-by-tab-v1",
+              "pattern": "^tab_[0-9a-f]{32}$"
+            }
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "terminal_id": {
           "constraints": [
             {
@@ -29986,8 +30268,9 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
               "pattern": "^(term_)?[0-9a-f]{32}$"
             }
           ],
-          "nullable": false,
-          "presence": "required",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
           "type": {
             "kind": "scalar",
             "name": "string"
@@ -30330,7 +30613,7 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
         "Exactly one of surface and terminal_id; terminal_id (terminal-input-while-creating-v1) is the host terminal id, also of a terminal still being created, and has the semantics of terminal.input.write.",
         "expect_foreground (send-expect-foreground-v1) needs surface: the write happens only while the surface's foreground executable equals it, else the request fails with nothing written.",
         "expect_agent and submit (send-expect-agent-v1) need surface: with expect_agent the write happens only while the agent of the surface's own terminal is idle in expect_agent.session (required), else the request fails with 'agent not waiting' and nothing written; submit writes Return after the payload in the same request.",
-        "key (send-key-v1) is 1 to 128 bytes: a send whose key the daemon already applied (within 10 minutes, among its last 1024 keys) returns the same success and writes nothing; a send refused with nothing written forgets its key."
+        "input_id (send-input-id-v1) is a client-chosen string of 1 to 128 UTF-8 bytes. A repeat of an accepted id within the terminal's deduplication window writes nothing and succeeds with duplicate:true."
       ],
       "fields": {
         "bytes": {
@@ -30376,8 +30659,8 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "uint64"
           }
         },
-        "key": {
-          "capability": "send-key-v1",
+        "input_id": {
+          "capability": "send-input-id-v1",
           "default": null,
           "nullable": true,
           "presence": "optional",
@@ -30440,6 +30723,16 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "additional_properties": false,
       "fields": {
+        "duplicate": {
+          "capability": "send-input-id-v1",
+          "default": false,
+          "nullable": false,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "boolean"
+          }
+        },
         "queued": {
           "capability": "terminal-input-while-creating-v1",
           "default": false,
@@ -31959,6 +32252,45 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "kind": "ref",
       "name": "EmptyResult"
+    }
+  },
+  "set-workspace-label": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "key": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "label": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "workspace": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "Id"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
     }
   },
   "set-workspace-metadata": {

@@ -7,12 +7,24 @@
 #                               design/cmux-icon-chevron.png: pixels with alpha >= 200 are the
 #                               chevron (Liquid Glass), the rest its glow.
 #                               Laid back over each other they are that artwork, pixel for pixel.
+#                               Also writes chevron-tinted.png and glow-tinted.png, the layers the
+#                               tinted and clear appearances draw (see tinted_layers).
 #   export-app-icon.sh badges   Rebuild the Mac's badged icons (AppIcon-Nightly.icon, AppIcon-Debug.icon,
 #                               AppIcon-RC.icon): AppIcon.icon's layers plus a flat badge layer on
 #                               top, the band and its white text taken from the flat badged icon set
 #                               of the same name (Assets.xcassets/<name>.appiconset/512@2x.png): the
 #                               band redrawn in its exact colour, the text's coverage recovered from
 #                               the band, both mapped from the flat icon's shape onto the canvas.
+#   export-app-icon.sh pinned   Rebuild the iPhone's pinned alternate icons in cmux-next-ios/AppIcons/:
+#                               AppIcon-Light.icon and AppIcon-Dark.icon are AppIcon.icon with one
+#                               look specialized for every appearance (fill and specular), so a dark
+#                               Home Screen keeps the light icon and the other way round;
+#                               AppIcon-Tinted, -TintedDark, -Clear and -ClearDark are AppIcon.icon's
+#                               tinted and clear looks as Icon Composer draws them, kept in every
+#                               appearance (see flat_look); AppIcon-Mono.icon is design/AppIcon-Mono.icon.
+#   export-app-icon.sh previews Render the Settings > App Icon previews (CmuxMobileSettings'
+#                               AppIconPreviews.xcassets): each icon the picker offers in its light and
+#                               dark looks, as the Home Screen draws them.
 #   export-app-icon.sh check    Check that the layers still recompose to the flat artwork, that the
 #                               marketing icon has no alpha channel, and that the Mac app's asset
 #                               catalog (the icon plus the flat Assets.xcassets/AppIcon.appiconset
@@ -20,7 +32,7 @@
 #   export-app-icon.sh export   Write cmux-next-ios/AppStoreReview/app-icon/ (README.md there
 #                               says what each file is for).
 #
-# Usage: cmux-next-ios/scripts/app-icon/export-app-icon.sh layers|check|export
+# Usage: cmux-next-ios/scripts/app-icon/export-app-icon.sh layers|badges|pinned|previews|check|export
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -44,9 +56,33 @@ core='a >= 200/255 - 1e-6'
 split_layers() {  # <dir>: writes chevron.png and glow.png there
   magick "$shared" -channel RGBA -fx "$core ? u : 0" "$1/chevron.png"
   magick "$shared" -channel RGBA -fx "$core ? 0 : u" "$1/glow.png"
+  tinted_layers "$1"
+}
+
+# Tinted and clear icons are drawn from each layer's luminance. The chevron's blue gradient spans
+# little luminance (cyan and blue are close), so drawn from chevron.png those looks are nearly flat.
+# chevron-tinted.png keeps the chevron's alpha and maps its luminance, over the opaque pixels, onto
+# 0.55..1: the same gradient, the same direction, legible once tinted. glow-tinted.png is the glow
+# in white with the same alpha, so the halo keeps its shape. icon.json picks these for "tinted".
+tinted_layers() {  # <dir>: writes chevron-tinted.png and glow-tinted.png from the layers there
+  local lum='(0.2126*u.r+0.7152*u.g+0.0722*u.b)' lo hi
+  lo=$(magick "$1/chevron.png" -fx "u.a > 0.9 ? $lum : 1" -format '%[fx:minima.r]' info:)
+  hi=$(magick "$1/chevron.png" -fx "u.a > 0.9 ? $lum : 0" -format '%[fx:maxima.r]' info:)
+  magick "$1/chevron.png" -alpha off -fx "min(1, max(0, 0.55 + ($lum - $lo) / ($hi - $lo) * 0.45))" \
+    \( "$1/chevron.png" -alpha extract \) -compose CopyOpacity -composite PNG32:"$1/chevron-tinted.png"
+  magick "$1/glow.png" -fill white -colorize 100 PNG32:"$1/glow-tinted.png"
 }
 
 check_layers() {
+  mkdir -p "$tmp/tinted"
+  cp "$icon/Assets/chevron.png" "$icon/Assets/glow.png" "$tmp/tinted/"
+  tinted_layers "$tmp/tinted"
+  local layer
+  for layer in chevron-tinted glow-tinted; do
+    [[ $(magick compare -metric AE "$tmp/tinted/$layer.png" "$icon/Assets/$layer.png" null: 2>&1 | awk '{print $1}') == 0 ]] \
+      || fail "$layer.png is stale: run '$0 layers'"
+  done
+  echo "layers: the tinted layers match chevron.png and glow.png"
   magick "$icon/Assets/glow.png" "$icon/Assets/chevron.png" -compose over -composite "$tmp/recomposed.png"
   local diff
   diff=$(magick compare -metric AE "$tmp/recomposed.png" "$shared" null: 2>&1 | awk '{print $1}')
@@ -148,7 +184,7 @@ make_badges() {
   local name dir
   for name in "${badges[@]}"; do
     dir="$repo/$name.icon"; mkdir -p "$dir/Assets"
-    cp "$icon/Assets/chevron.png" "$icon/Assets/glow.png" "$dir/Assets/"
+    cp "$icon/Assets"/{chevron,glow,chevron-tinted,glow-tinted}.png "$dir/Assets/"
     badge_layer "$repo/Assets.xcassets/$name.appiconset/512@2x.png" \
       "$repo/Assets.xcassets/AppIcon.appiconset/512@2x.png" "$dir/Assets/badge.png"
     python3 -Ic 'import json, sys
@@ -163,12 +199,139 @@ json.dump(doc, open(sys.argv[2], "w"), indent=2); open(sys.argv[2], "a").write("
 
 check_badges() {
   local name
+  local layer
   for name in "${badges[@]}"; do
-    cmp -s "$icon/Assets/chevron.png" "$repo/$name.icon/Assets/chevron.png" \
-      && cmp -s "$icon/Assets/glow.png" "$repo/$name.icon/Assets/glow.png" \
-      || fail "$name.icon's chevron or glow differ from AppIcon.icon's: run '$0 badges'"
+    for layer in chevron glow chevron-tinted glow-tinted; do
+      cmp -s "$icon/Assets/$layer.png" "$repo/$name.icon/Assets/$layer.png" \
+        || fail "$name.icon's $layer.png differs from AppIcon.icon's: run '$0 badges'"
+    done
   done
   echo "badges: each badged icon has AppIcon.icon's layers"
+}
+
+# The iPhone's alternate icons (Settings > App Icon, AppIconChoice.swift; project.yml's
+# ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES), in the picker's order, all in cmux-next-ios/AppIcons.
+pinned_dir="$ios/AppIcons"
+alternates=()
+for name in Light Dark Mono Tinted TintedDark Clear ClearDark; do
+  alternates+=("AppIcon-$name:$pinned_dir/AppIcon-$name.icon")
+done
+# The tinted and clear looks: alternate name and the ictool rendition it keeps.
+flat_looks=(Tinted:TintedLight TintedDark:TintedDark Clear:ClearLight ClearDark:ClearDark)
+previews="$ios/CmuxMobileKit/Sources/CmuxMobileSettings/Resources/AppIconPreviews.xcassets"
+
+# AppIcon.icon with one look in every appearance: <light|dark> <out.icon>. The light look is the
+# automatic light fill (sampled from ictool's Default rendition) with the specular highlight; the dark
+# look the automatic dark fill with none, as AppIcon.icon's own dark specialization has.
+pin_look() {
+  rm -rf "$2"; mkdir -p "$2/Assets"
+  cp "$icon"/Assets/*.png "$2/Assets/"
+  python3 -Ic 'import json, sys
+look, src, dst = sys.argv[1:4]
+doc = json.load(open(src))
+stops = {"light": ["srgb:1.00000,1.00000,0.99902,1.00000", "srgb:0.96143,0.96143,0.96338,1.00000"],
+         "dark": ["srgb:0.11765,0.11765,0.11373,1.00000", "srgb:0.05490,0.05490,0.05882,1.00000"]}[look]
+fill = {"linear-gradient": stops, "orientation": {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}}}
+doc.pop("fill", None)
+doc["fill-specializations"] = [{"value": fill}, {"appearance": "dark", "value": fill}]
+for group in doc["groups"]:
+    if "specular-specializations" in group:
+        group["specular-specializations"] = [{"value": look == "light"}, {"appearance": "dark", "value": look == "light"}]
+json.dump(doc, open(dst, "w"), indent=2); open(dst, "a").write("\n")' "$1" "$icon/icon.json" "$2/icon.json"
+}
+
+# One of AppIcon.icon's tinted or clear looks, kept in every appearance: <ictool rendition> <out.icon>.
+# The look is ictool's 1024 pt rendition of AppIcon.icon as one flat layer (no glass, no specular, no
+# shadow: the rendition already has them) over a solid fill of its own edge colour, so the icon is the
+# system's tinted or clear drawing whatever the Home Screen is set to. A tinted or clear Home Screen
+# still restyles it, as it does every icon.
+flat_look() {
+  rm -rf "$2"; mkdir -p "$2/Assets"
+  "$ictool" "$icon" --export-image --output-file "$tmp/look.png" --platform iOS --rendition "$1" \
+    --width 1024 --height 1024 --scale 1 >/dev/null
+  magick "$tmp/look.png" -depth 8 -strip PNG32:"$2/Assets/look.png"
+  python3 -Ic 'import json, sys
+rgb, dst = sys.argv[1], sys.argv[2]
+fill = {"solid": "srgb:" + ",".join("%.5f" % float(c) for c in rgb.split()) + ",1.00000"}
+doc = {"fill": fill, "groups": [{"name": "Look", "layers": [{"glass": False, "image-name": "look.png", "name": "look",
+  "position": {"scale": 1, "translation-in-points": [0, 0]}}], "shadow": {"kind": "none", "opacity": 0.5},
+  "specular": False, "translucency": {"enabled": False, "value": 0.5}}],
+  "supported-platforms": {"circles": ["watchOS"], "squares": "shared"}}
+json.dump(doc, open(dst, "w"), indent=2); open(dst, "a").write("\n")' \
+    "$(magick "$2/Assets/look.png" -format '%[fx:p{512,60}.r] %[fx:p{512,60}.g] %[fx:p{512,60}.b]' info:)" "$2/icon.json"
+}
+
+make_pinned() {
+  local entry
+  pin_look light "$pinned_dir/AppIcon-Light.icon"
+  pin_look dark "$pinned_dir/AppIcon-Dark.icon"
+  for entry in "${flat_looks[@]}"; do flat_look "${entry#*:}" "$pinned_dir/AppIcon-${entry%%:*}.icon"; done
+  rm -rf "$pinned_dir/AppIcon-Mono.icon"; cp -R "$repo/design/AppIcon-Mono.icon" "$pinned_dir/AppIcon-Mono.icon"
+  echo "pinned: wrote ${#alternates[@]} icons in $pinned_dir"
+}
+
+check_pinned() {
+  local look entry
+  for look in Light Dark; do
+    pin_look "$(tr 'A-Z' 'a-z' <<<"$look")" "$tmp/AppIcon-$look.icon"
+    diff -r "$tmp/AppIcon-$look.icon" "$pinned_dir/AppIcon-$look.icon" >/dev/null \
+      || fail "AppIcon-$look.icon is not AppIcon.icon pinned to its look: run '$0 pinned'"
+  done
+  for entry in "${flat_looks[@]}"; do
+    flat_look "${entry#*:}" "$tmp/AppIcon-${entry%%:*}.icon"
+    diff -r "$tmp/AppIcon-${entry%%:*}.icon" "$pinned_dir/AppIcon-${entry%%:*}.icon" >/dev/null \
+      || fail "AppIcon-${entry%%:*}.icon is not AppIcon.icon's ${entry#*:} look: run '$0 pinned'"
+  done
+  diff -r "$repo/design/AppIcon-Mono.icon" "$pinned_dir/AppIcon-Mono.icon" >/dev/null \
+    || fail "AppIcons/AppIcon-Mono.icon differs from design/AppIcon-Mono.icon: run '$0 pinned'"
+  echo "pinned: Light and Dark are AppIcon.icon pinned, the tinted and clear looks its renditions, Mono is design's"
+}
+
+# The iPhone catalog the app build compiles: AppIcon plus every alternate, with no warnings, each icon
+# layered in light, dark and tinted.
+check_iphone_alternates() {
+  local dir="$tmp/iphone-alt" args=() files=() entry
+  mkdir -p "$dir"
+  for entry in "${alternates[@]}"; do args+=(--alternate-app-icon "${entry%%:*}"); files+=("${entry#*:}"); done
+  xcrun actool --compile "$dir" --platform iphoneos --minimum-deployment-target 18.0 \
+    --target-device iphone --target-device ipad --app-icon AppIcon "${args[@]}" --include-all-app-icons \
+    --output-partial-info-plist "$dir.plist" --errors --warnings --notices \
+    --output-format human-readable-text "$icon" "${files[@]}" > "$dir.log" 2>&1 \
+    || { cat "$dir.log"; fail "actool failed for the iPhone's alternate icons"; }
+  grep -q "warning:\|error:" "$dir.log" && { cat "$dir.log"; fail "actool warned on the iPhone's alternate icons"; }
+  plutil -extract CFBundleIcons.CFBundleAlternateIcons json -o - "$dir.plist" | python3 -Ic 'import json, sys
+have = set(json.load(sys.stdin)); want = set(sys.argv[1:])
+sys.exit(0 if have == want else f"alternate icons {sorted(have)} != {sorted(want)}")' $(for e in "${alternates[@]}"; do echo "${e%%:*}"; done)
+  echo "iphone: AppIcon and its ${#alternates[@]} alternates compile with no warnings"
+}
+
+# One preview image set: <name> <.icon>. 60 pt at 3x, light and dark (luminosity) renditions.
+preview_set() {
+  local set="$previews/AppIconPreview-$1.imageset"
+  mkdir -p "$set"
+  "$ictool" "$2" --export-image --output-file "$set/light.png" --platform iOS --rendition Default \
+    --width 60 --height 60 --scale 3 >/dev/null
+  "$ictool" "$2" --export-image --output-file "$set/dark.png" --platform iOS --rendition Dark \
+    --width 60 --height 60 --scale 3 >/dev/null
+  magick "$set/light.png" -depth 8 -strip "$set/light.png"; magick "$set/dark.png" -depth 8 -strip "$set/dark.png"
+  cat > "$set/Contents.json" <<'JSON'
+{
+  "images" : [
+    { "filename" : "light.png", "idiom" : "universal", "scale" : "3x" },
+    { "appearances" : [ { "appearance" : "luminosity", "value" : "dark" } ], "filename" : "dark.png", "idiom" : "universal", "scale" : "3x" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+JSON
+}
+
+make_previews() {
+  local entry
+  rm -rf "$previews"; mkdir -p "$previews"
+  printf '{\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n' > "$previews/Contents.json"
+  preview_set AppIcon "$icon"
+  for entry in "${alternates[@]}"; do preview_set "${entry%%:*}" "${entry#*:}"; done
+  echo "previews: wrote $previews"
 }
 
 render() {  # <rendition> <px> <file>
@@ -184,9 +347,17 @@ case ${1:-} in
   badges)
     make_badges
     ;;
+  pinned)
+    make_pinned
+    ;;
+  previews)
+    make_previews
+    ;;
   check)
     check_layers
     check_badges
+    check_pinned
+    check_iphone_alternates
     flattened "$tmp/flat"
     check_marketing "$tmp/flat/AppStore-1024-light.png"
     echo "marketing: 1024 x 1024, opaque sRGB, no alpha"
@@ -212,5 +383,5 @@ case ${1:-} in
     done
     echo "wrote $out"
     ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

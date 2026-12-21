@@ -40,7 +40,8 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
     private static func pickEffort(_ app: XCUIApplication, _ item: String) -> String? {
         C.steps([
             { C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort chip") },
-            { C.tap(row(app, item), item) },
+            // Its row may be marked "(Default)".
+            { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch, item) },
             { C.pause(0.8); return nil },
         ])
     }

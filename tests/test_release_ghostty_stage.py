@@ -10,6 +10,13 @@ from unittest.mock import patch
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("stage", ROOT / "scripts/cmux-next/release_ghostty_stage.py")
 stage = importlib.util.module_from_spec(SPEC)
@@ -17,7 +24,7 @@ SPEC.loader.exec_module(stage)
 
 
 def steps(workflow, job):
-    doc = yaml.safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text())
+    doc = _safe_load_yaml((ROOT / f".github/workflows/{workflow}.yml").read_text())
     return {step.get("name"): step for step in doc["jobs"][job]["steps"]}
 
 
@@ -132,6 +139,17 @@ class ReleaseGhosttyStage(unittest.TestCase):
                 stage.pull(self.inputs)
             self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
 
+    def test_host_without_store_is_a_clean_miss(self):
+        out = Path("github-output")
+        out.write_text("")
+        with patch.object(stage, "STORE", Path("no-such-store")), \
+                patch.object(stage, "inputs", return_value=self.inputs), \
+                patch.dict(os.environ, GITHUB_OUTPUT=str(out.resolve())):
+            self.assertEqual(stage.main("restore"), 0)
+        self.assertNotIn("hit=true", out.read_text())
+        self.assertFalse(stage.DEST.exists())
+        self.assertFalse(Path("no-such-store").exists())
+
     def test_wrong_signer_never_installs(self):
         doc = json.loads(stage.MANIFEST.read_bytes())
         doc["producer"] = "release"
@@ -156,12 +174,28 @@ class ReleaseGhosttyStage(unittest.TestCase):
         for name, body in [("scripts/build-ghostty-cli-helper.sh", fake_build), ("lipo", 'echo "$3"')]:
             Path(name).write_text("#!/bin/sh\n" + body + "\n")
             Path(name).chmod(0o755)
-        for hit in ("true", "false", ""):
-            run = build["run"].replace("${{ steps.rc-verify.outputs.hit }}", hit)
-            env = dict(os.environ, CMUX_SKIP_ZIG_BUILD="1", CMUX_DISABLE_GHOSTTY_HELPER_CACHE="0",
-                       PATH=f"{Path.cwd()}:{os.environ['PATH']}")
-            result = subprocess.check_output(["bash", "-c", run], text=True, env=env)
-            self.assertEqual(result.splitlines(), ([] if hit == "true" else ["build"]) + ["arm64", "x86_64"])
+        self.assertEqual(release["Checkout"]["with"]["submodules"], False)
+        self.assertIn("Reuse resident universal Ghostty CLI helper", release)
+        for gated in (
+            "Initialize Ghostty submodule (on resident helper miss)",
+            "Install zig",
+            "Cache Zig packages",
+            "Cache Zig packages (restore only off base branches)",
+            "Verify the RC helper inputs, attestation and slices",
+        ):
+            self.assertIn("steps.resident-helper.outputs.hit != 'true'", str(release[gated].get("if", "")))
+        for res_hit in ("true", "false", ""):
+            for rc_hit in ("true", "false", ""):
+                run = (
+                    build["run"]
+                    .replace("${{ steps.resident-helper.outputs.hit }}", res_hit)
+                    .replace("${{ steps.rc-verify.outputs.hit }}", rc_hit)
+                )
+                env = dict(os.environ, CMUX_SKIP_ZIG_BUILD="1", CMUX_DISABLE_GHOSTTY_HELPER_CACHE="0",
+                           PATH=f"{Path.cwd()}:{os.environ['PATH']}")
+                result = subprocess.check_output(["bash", "-c", run], text=True, env=env)
+                skipped = res_hit == "true" or rc_hit == "true"
+                self.assertEqual(result.splitlines(), ([] if skipped else ["build"]) + ["arm64", "x86_64"])
 
 
 if __name__ == "__main__":

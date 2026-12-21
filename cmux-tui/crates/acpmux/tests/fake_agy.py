@@ -88,7 +88,11 @@ if os.environ.get("FAKE_AGY_NO_LOG") != "1":
         f.write("I1210 server.go:1486] Language server listening on random port at %d for HTTP\n"
                 % server.server_port)
 
+STEER_MODE = os.environ.get("FAKE_AGY_STEER") in ("1", "text")
+STREAM_MODE = os.environ.get("FAKE_AGY_STREAM_MODE", "")
+STREAM_GATE = os.environ.get("FAKE_AGY_STREAM_GATE", "")
 pending = []
+seen = []
 for line in sys.stdin:
     try:
         msg = json.loads(line)
@@ -102,10 +106,148 @@ for line in sys.stdin:
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-1"}})
     elif method == "session/prompt":
+        blocks = msg.get("params", {}).get("prompt", [])
+        text = " ".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+        seen.append(text)
+        if STREAM_MODE == "queue_after_turn":
+            if len(seen) == 1:
+                pending.append(mid)
+                update1 = {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {
+                        "type": "text",
+                        "text": "Froze immediately on exit with **0 µs guest CPU over",
+                    },
+                }
+                send({"jsonrpc": "2.0", "method": "session/update",
+                      "params": {"sessionId": "agy-1", "update": update1}})
+                def finish_stream(prompt_id):
+                    while STREAM_GATE and not os.path.exists(STREAM_GATE):
+                        time.sleep(0.01)
+                    update2 = {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": " 2s** • POST /hint"},
+                    }
+                    send({"jsonrpc": "2.0", "method": "session/update",
+                          "params": {"sessionId": "agy-1", "update": update2}})
+                    send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}})
+                    if prompt_id in pending:
+                        pending.remove(prompt_id)
+                threading.Thread(target=finish_stream, args=(mid,), daemon=True).start()
+            else:
+                record("turn2 " + text)
+                update = {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "Addressing " + text},
+                }
+                send({"jsonrpc": "2.0", "method": "session/update",
+                      "params": {"sessionId": "agy-1", "update": update}})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if STREAM_MODE == "midstream_handoff":
+            if pending:
+                while pending:
+                    send({"jsonrpc": "2.0", "id": pending.pop(0), "result": {"stopReason": "end_turn"}})
+                record("steer " + text)
+                # Mirror real `agy acp`: Gemini finishes its in-flight sentence first, then thinks
+                # (cuts_reply), then replies to the steer.
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": " 2s** • POST /hint"},
+                    },
+                }})
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_thought_chunk",
+                        "content": {"type": "text", "text": "considering " + text},
+                    },
+                }})
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Addressing " + text},
+                    },
+                }})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            else:
+                pending.append(mid)
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {
+                            "type": "text",
+                            "text": "Froze immediately on exit with **0 µs guest CPU over",
+                        },
+                    },
+                }})
+            continue
+        if STREAM_MODE == "after_usage_steer":
+            if pending:
+                while pending:
+                    send({"jsonrpc": "2.0", "id": pending.pop(0), "result": {"stopReason": "end_turn"}})
+                record("steer " + text)
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Addressing " + text},
+                    },
+                }})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            else:
+                pending.append(mid)
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {
+                            "type": "text",
+                            "text": "Launching Wave 60B and waiting on subagents.",
+                        },
+                    },
+                }})
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "usage_update",
+                        "used": 12000,
+                        "size": 1000000,
+                        "_meta": {"antigravity": {"turnUsage": {"inputTokens": 12000, "outputTokens": 250}}},
+                    },
+                }})
+            continue
+        if STEER_MODE and pending:
+            # Mirror real `agy acp` mid-turn steering: immediately resolve the earlier open
+            # prompt with `end_turn` and keep the running turn open under the newest prompt.
+            while pending:
+                send({"jsonrpc": "2.0", "id": pending.pop(0), "result": {"stopReason": "end_turn"}})
+            record("steer " + text)
         pending.append(mid)
-        update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
-        send({"jsonrpc": "2.0", "method": "session/update",
-              "params": {"sessionId": "agy-1", "update": update}})
+        if STEER_MODE and "FINISH" in text:
+            reply = "done:" + ",".join(seen)
+            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
+            send({"jsonrpc": "2.0", "id": pending.pop(), "result": {"stopReason": "end_turn"}})
+            seen.clear()
+        else:
+            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
+            if os.environ.get("FAKE_AGY_STEER") == "1":
+                tool = {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "work-%d" % len(seen),
+                    "title": "work",
+                    "status": "in_progress",
+                }
+                send({"jsonrpc": "2.0", "method": "session/update",
+                      "params": {"sessionId": "agy-1", "update": tool}})
     elif method == "session/cancel":
         record("session/cancel")
         if IGNORE_SESSION_CANCEL:

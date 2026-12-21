@@ -221,12 +221,11 @@ public struct SetupFlow: View {
     private func framed(_ step: Step) -> some View {
         page(step)
             .toolbar {
-                ToolbarItem(placement: .principal) {
+                CmuxMobileToolbarItem(placement: .principal, hidden: true) {
                     if let progress = Self.progress(of: step, in: plan ?? steps) {
                         SetupProgressBar(count: progress.count, index: progress.index)
                     }
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
     }
 

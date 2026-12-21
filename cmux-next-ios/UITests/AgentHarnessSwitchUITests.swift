@@ -143,7 +143,7 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(own.waitForExistence(timeout: 5), "the chat's provider\n\(app.debugDescription)")
         pause(0.6)
         attach(app, "started-\(look)-1-providers")
-        let selected = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", current)).firstMatch
+        let selected = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND selected == true AND identifier != %@", current, "agentChat.composer.model")).firstMatch
         XCTAssertTrue(selected.exists, "the model in force is the menu's first row, checked\n\(app.debugDescription)")
         XCTAssertLessThan(selected.frame.minY, own.frame.minY, "above the providers")
         XCTAssertTrue(provider(app, "Codex").exists, "Codex is a provider row too\n\(app.debugDescription)")

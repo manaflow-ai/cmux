@@ -67,6 +67,16 @@ impl Hub {
         &self,
         run: &RunRecord,
     ) -> Result<WorkflowToolSnapshot> {
+        Ok(self.workflow_inputs(run, false).await?.0)
+    }
+
+    /// Resolve launch routing and the tools ceiling from the same session
+    /// profile. A read of the ceiling alone stays available offline.
+    async fn workflow_inputs(
+        &self,
+        run: &RunRecord,
+        launch: bool,
+    ) -> Result<(WorkflowToolSnapshot, Option<BTreeMap<String, String>>)> {
         let owner = self.resolve(&run.owner_session_id).map_err(|e| anyhow::anyhow!(e.message))?;
         let meta = owner.meta();
         let profile = self.workflow_tool_profile(&meta).await?;
@@ -79,12 +89,43 @@ impl Hub {
             }
         };
 
+        let route = if launch && meta.preset.is_some() && !meta.remote_origin {
+            #[cfg(unix)]
+            {
+                let preset = meta.preset.clone();
+                let remote = meta.remote_origin;
+                let requested = profile.env.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::config::chief_builtins::kept_route(preset.as_deref(), remote, &requested)
+                })
+                .await?
+                .map_err(anyhow::Error::msg)?
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        } else {
+            None
+        };
+        // The serialized upstreams override the runner's environment,
+        // including the shared helper. Fold them from the exact same
+        // owner pins, never a socket supplied in a session's profile.
+        let mut profile = profile;
+        if let Some(pins) = &route {
+            for key in crate::config::chief_builtins::ROUTE_KEYS {
+                profile.env.remove(*key);
+            }
+            profile.env.extend(pins.clone());
+        }
         let env = &profile.env;
         let upstreams = if crate::agent_tools::left_out(meta.remote_origin, env, &profile.argv) {
             "[]".into()
         } else {
+            let family = crate::agent_tools::harness_family(&meta, Some(&profile));
             let config = crate::agent_tools::current()
                 .scoped(env)
+                .for_family(family.as_deref())
                 .without_off(env)
                 .for_session(&run.owner_session_id)
                 .folded()
@@ -101,7 +142,7 @@ impl Hub {
             .iter()
             .filter_map(|spec| spec.get("name").and_then(Value::as_str).map(str::to_owned))
             .collect();
-        Ok(WorkflowToolSnapshot { allowed_tools, upstreams, upstream_names })
+        Ok((WorkflowToolSnapshot { allowed_tools, upstreams, upstream_names }, route))
     }
 
     async fn workflow_tool_profile(
@@ -122,7 +163,7 @@ impl Hub {
             (profile, config.defaults_for(&meta.harness))
         };
         let mut profile = self
-            .spawn_profile_for(meta, &profile, &defaults.env)
+            .read_profile_for(meta, &profile, &defaults.env)
             .await
             .map_err(|error| anyhow::anyhow!(error.message))?;
         tokio::task::spawn_blocking(move || {
@@ -288,7 +329,7 @@ impl Hub {
 
     async fn workflow_spawn(self: &Arc<Self>, run: &RunRecord) -> Result<()> {
         let mut command = workflow_runner_command()?;
-        let tools = self.workflow_tool_snapshot(run).await?;
+        let (tools, owner_route) = self.workflow_inputs(run, true).await?;
         let Some(token) = self.workflow_runs.issue_runner(run)? else {
             return Ok(());
         };
@@ -300,12 +341,7 @@ impl Hub {
             "--generation",
             &run.generation.to_string(),
         ]);
-        command.env_clear();
-        for key in RUNNER_ENV {
-            if let Some(value) = std::env::var_os(key) {
-                command.env(key, value);
-            }
-        }
+        runner_environment(&mut command, owner_route.as_ref());
         command.envs(super::person::caller_env(&run.owner_session_id));
         // The runner may outlive this daemon run: the next one knows it by this token too.
         self.caller_issued(&run.owner_session_id);
@@ -398,6 +434,32 @@ fn workflow_subagent_mark(run: &RunRecord) -> Option<String> {
 /// Cloud calls in the daemon's build space.
 const RUNNER_ENV: [&str; 7] =
     ["PATH", "HOME", "USER", "TMPDIR", "XDG_RUNTIME_DIR", "ACPMUX_HOME", "CMUX_BUILD_SPACE"];
+
+fn runner_environment(
+    command: &mut tokio::process::Command,
+    owner: Option<&BTreeMap<String, String>>,
+) {
+    command.env_clear();
+    for key in RUNNER_ENV {
+        if key == cmux_build_space::ENV && owner.is_some() {
+            continue;
+        }
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    // Never copy the owner's full profile, launcher credentials or
+    // internal markers. A shared Nightly has no build-space variable.
+    if let Some(owner) = owner {
+        for key in
+            crate::config::chief_builtins::ROUTE_KEYS.iter().copied().chain([cmux_build_space::ENV])
+        {
+            if let Some(value) = owner.get(key) {
+                command.env(key, value);
+            }
+        }
+    }
+}
 
 fn workflow_runner_command() -> Result<tokio::process::Command> {
     let own = crate::self_command::SelfCommand::current()?;

@@ -39,7 +39,7 @@ public struct PaneToolbarItem: Equatable, Sendable {
 public final class PaneToolbarView: NSView {
     /// A non-interactive host glass surface behind a native row control. Native controls remain the
     /// hit target while the experiment borrows the App's shared chrome material.
-    @MainActor private final class NativeGlassSurfaceView: NSView {
+    @MainActor final class NativeGlassSurfaceView: NSView {
         let surface = Glass.makeHostSurface(level: .chrome)
 
         override init(frame: NSRect) {
@@ -63,7 +63,7 @@ public final class PaneToolbarView: NSView {
     public var onNativeTool: ((String, String?) -> Void)?
     /// Owner-checked URL selection, paired with the tab-row event publication.
     public var onNativeToolURL: ((String, String?, URL) -> Void)?
-    public var onNativeToolPopup: ((String, NSRect) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
+    public var onNativeToolPopup: ((String, NSRect, [String]) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
     var pagePopup: (id: String, hold: HoverReveal.Hold?)?
     /// Opens a validated native menu URL. Injectable for tests; production uses AppKit's workspace.
     public var openURL: (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }
@@ -84,10 +84,12 @@ public final class PaneToolbarView: NSView {
     /// Buttons' room the bar keeps even while fewer show (``show(_:zoomed:reserving:nativeItems:)``).
     public private(set) var reservedCount = 0
     public private(set) var buttons: [TitlebarBandButton] = []
-    public private(set) var nativeItems: [PaneTabRowTool] = []
-    public private(set) var nativeButtons: [TitlebarBandButton] = []
-    private var nativeGlass = false
-    private var nativeGlassSurfaces: [NativeGlassSurfaceView] = []
+    public internal(set) var nativeItems: [PaneTabRowTool] = []
+    public internal(set) var nativeButtons: [TitlebarBandButton] = []
+    var nativeGlass = false
+    var nativeGlassSurfaces: [NativeGlassSurfaceView] = []
+    var lastNativeItems: [PaneTabRowTool] = []
+    var fadingOutNativeViews: [NSView] = []
     /// Each tab's room at the row's trailing end, so its pane's strip ends in one place whichever tab is selected.
     public private(set) var trailingSlots = PaneTrailingSlots()
 #if DEBUG
@@ -159,14 +161,15 @@ public final class PaneToolbarView: NSView {
     ///   strip's width (and every tab's) does not follow the selected tab.
     /// - Parameter zoomed: the pane is zoomed: ``zoomButton`` shows in the trailing slot.
     public func show(_ items: [PaneToolbarItem] = [], zoomed: Bool = false, reserving: Int = 0,
-                     nativeItems: [PaneTabRowTool] = []) {
-        let glassChanged = nativeItems.contains(where: \.glass) != self.nativeGlass
+                     nativeItems: [PaneTabRowTool] = [], awaitingNativeTools: Bool = false) {
+        let resolvedNative = resolveNativeItems(nativeItems, awaiting: awaitingNativeTools)
+        let glassChanged = resolvedNative.contains(where: \.glass) != self.nativeGlass
         guard items != self.items || zoomed != self.zoomed || reserving != reservedCount
-            || nativeItems != self.nativeItems || glassChanged else { return }
+            || resolvedNative != self.nativeItems || glassChanged else { return }
         reservedCount = reserving
-        self.nativeGlass = nativeItems.contains(where: \.glass)
+        self.nativeGlass = resolvedNative.contains(where: \.glass)
         if items != self.items { setButtons(items) }
-        if nativeItems != self.nativeItems || glassChanged { setNativeButtons(nativeItems) }
+        if resolvedNative != self.nativeItems || glassChanged { setNativeButtons(resolvedNative) }
         applyButtonStyle()
         self.zoomed = zoomed
         zoomButton.isHidden = !zoomed
@@ -199,77 +202,6 @@ public final class PaneToolbarView: NSView {
         }
     }
 
-    /// A cmux pack icon name the web side sends where no SF Symbol fits (the Session Info toggle's
-    /// two-row `view.list.short`, Leo 2026-11-04: "make our session info button 2 rows too"); nil
-    /// leaves an SF Symbol name to TitlebarBandButton, so the other tools keep their symbols.
-    private static func packGlyph(_ name: String, _ side: CGFloat) -> NSImage? {
-        guard NSImage(systemSymbolName: name, accessibilityDescription: nil) == nil else { return nil }
-        let icon = IconName(name)
-        return IconPack.bundled.drawing(for: icon) == nil ? nil : NSImage.icon(icon, size: side)
-    }
-
-    private func setNativeButtons(_ items: [PaneTabRowTool]) {
-        nativeButtons.forEach { reveal.remove($0); $0.removeFromSuperview() }
-        nativeGlassSurfaces.forEach { $0.removeFromSuperview() }
-        nativeGlassSurfaces = []
-        // A chat's own menu ("chat-menu") is a tool like the others, last in the row.
-        nativeItems = items
-        nativeButtons = items.enumerated().map { index, item in
-            let button = TitlebarBandButton(symbol: item.symbol, text: item.text)
-            button.roundsAsTabBarControl = true
-            PaneToolbarHeaderGlyph.style(button, fallback: Self.packGlyph)
-            button.tag = index
-            button.setAccessibilityLabel(item.label)
-            button.setAccessibilityIdentifier("cmux.pane.native-toolbar.\(item.id)")
-            button.themedToolTip = item.label
-            button.state = item.toggled ? .on : .off
-            button.isEnabled = item.enabled
-            button.badge = item.badge
-            if item.menu.isEmpty {
-                button.target = self
-                button.action = #selector(pressNative(_:))
-            } else {
-                button.target = self
-                button.action = #selector(pressNative(_:))
-                button.pressMenu = { [weak self, weak button] in self?.pressMenu(item, button) }
-#if DEBUG
-                let present = button.presentMenu
-                button.presentMenu = { [weak self] menu, source in
-                    self?.nativeMenuPresentationObserver?(menu)
-                    if let override = self?.nativeMenuPresenterOverride {
-                        override(menu, source)
-                    } else {
-                        present(menu, source)
-                    }
-                }
-#endif
-            }
-            if !item.contextMenu.isEmpty {
-                button.menuProvider = { [weak self] in self?.contextMenu(for: item) }
-            }
-            if !item.menu.isEmpty || !item.contextMenu.isEmpty {
-                var menuHold: HoverReveal.Hold?
-                button.onMenuOpenChange = { [weak self] open in
-                    guard let self else { return }
-                    if open {
-                        menuHold = self.reveal.hold()
-                    } else {
-                        menuHold?.release()
-                        menuHold = nil
-                    }
-                }
-            }
-            if nativeGlass {
-                let surface = NativeGlassSurfaceView(frame: .zero)
-                nativeGlassSurfaces.append(surface)
-                addSubview(surface)
-            }
-            addSubview(button)
-            reveal.add(button)
-            return button
-        }
-    }
-
     func menu(for tool: PaneTabRowTool) -> NSMenu? {
         menu(for: tool, only: nil)
     }
@@ -293,8 +225,8 @@ public final class PaneToolbarView: NSView {
         if tool.id == "chat-menu", menuItemID == nil {
             let overflow = nativeOverflowItems()
             if !overflow.isEmpty {
-                if !menu.items.isEmpty { menu.addItem(.separator()) }
-                overflow.forEach { menu.addItem($0) }
+                if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+                overflow.reversed().forEach { menu.insertItem($0, at: 0) }
             }
         }
         return menu
@@ -318,7 +250,7 @@ public final class PaneToolbarView: NSView {
         nativeButtons[index].presentMenu(menu, nativeButtons[index])
     }
 
-    private func contextMenu(for tool: PaneTabRowTool) -> NSMenu? {
+    func contextMenu(for tool: PaneTabRowTool) -> NSMenu? {
         guard !tool.contextMenu.isEmpty else { return nil }
         let menu = NSMenu(title: tool.label)
         menu.autoenablesItems = false
@@ -335,9 +267,9 @@ public final class PaneToolbarView: NSView {
     public func nativeOverflowItems() -> [NSMenuItem] {
         let invoke = onNativeTool
         let invokeURL = onNativeToolURL
-        layoutSubtreeIfNeeded()
-        return zip(nativeItems, nativeButtons).compactMap { tool, button in button.isHidden ? tool : nil }.map { tool in
+        return foldedNativeTools().map { tool in
             let row = NSMenuItem(title: tool.text ?? tool.label, action: nil, keyEquivalent: "")
+            row.image = Self.menuGlyph(tool.symbol)
             row.isEnabled = tool.enabled
             row.state = tool.toggled ? .on : .off
             let invoker = NativeMenuInvoker(enabled: { [weak self] in
@@ -420,7 +352,7 @@ public final class PaneToolbarView: NSView {
     /// The bar's width in a pane `width` wide, which gives it at most half: `sharing`, beside a chat's tools in the row
     /// (``tabRowWidth(fitting:)``, only the buttons that still show), else what the strip keeps for it (``fittedWidth(cap:)``).
     public func paneWidth(in width: CGFloat, sharing: Bool) -> CGFloat {
-        sharing ? tabRowWidth(fitting: width / 2) : fittedWidth(cap: width / 2)
+        sharing ? tabRowWidth(fitting: cap(in: width)) : fittedWidth(cap: width / 2)
     }
 
     /// The bar's width beside its tab alone in a pane that gives it at most `cap`: its intrinsic width (with the room kept
@@ -540,7 +472,7 @@ public final class PaneToolbarView: NSView {
     }
 
     /// How much of the narrowing button's glyph still shows (1: all), for its fade.
-    private var shrinkLeft: (index: Int, left: CGFloat)?
+    var shrinkLeft: (index: Int, left: CGFloat)?
 
     /// The gap between the pane's tool buttons: a look's `appearance.metrics.toolbarButtonGap` (its header buttons'
     /// pitch less their size), else half a `space1`.
@@ -766,7 +698,7 @@ public final class PaneToolbarView: NSView {
         onPerform?(items[sender.tag].id)
     }
 
-    @objc private func pressNative(_ sender: TitlebarBandButton) {
+    @objc func pressNative(_ sender: TitlebarBandButton) {
         guard sender.isEnabled, nativeItems.indices.contains(sender.tag) else { return }
         if !nativeItems[sender.tag].menu.isEmpty {
             sender.performPressMenu()

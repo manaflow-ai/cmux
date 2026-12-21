@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار ردود الوكيل"
+            "value" : "ردود الوكيل"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži odgovore agenta"
+            "value" : "Odgovori agenta"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis agentens svar"
+            "value" : "Agentens svar"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Antworten des Agenten anzeigen"
+            "value" : "Antworten des Agenten"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Agent Replies"
+            "value" : "Agent Replies"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar respuestas del agente"
+            "value" : "Respuestas del agente"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher les réponses de l’agent"
+            "value" : "Réponses de l’agent"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra le risposte dell’agente"
+            "value" : "Risposte dell’agente"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "エージェントの返信を表示"
+            "value" : "エージェントの返信"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញចម្លើយរបស់ភ្នាក់ងារ"
+            "value" : "ចម្លើយរបស់ភ្នាក់ងារ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "에이전트 답장 표시"
+            "value" : "에이전트 답장"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis agentens svar"
+            "value" : "Agentens svar"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż odpowiedzi agenta"
+            "value" : "Odpowiedzi agenta"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar respostas do agente"
+            "value" : "Respostas do agente"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать ответы агента"
+            "value" : "Ответы агента"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงคำตอบของเอเจนต์"
+            "value" : "คำตอบของเอเจนต์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ajan yanıtlarını göster"
+            "value" : "Ajan yanıtları"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати відповіді агента"
+            "value" : "Відповіді агента"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hiện phản hồi của tác tử"
+            "value" : "Phản hồi của tác tử"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "显示智能体回复"
+            "value" : "智能体回复"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "顯示代理程式回覆"
+            "value" : "代理程式回覆"
           }
         }
       }

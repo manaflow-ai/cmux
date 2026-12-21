@@ -1158,7 +1158,7 @@ jobs:
           have="${CARGO_HOME:-$HOME/.cargo}"
           if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
           for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then cp -n "$have/$name" "$want/$name" 2>/dev/null || true; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$want (was $have)"
@@ -1377,10 +1377,13 @@ jobs:
     needs: [window]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    # Why: needs Docker (the Swift 6.2 container); overflow VMs have Docker, and with overflow off a one-job Namespace
-    # VM (Docker, no secrets) takes it. cmux-has-docker had no live runner on 2026-12-14: run 49399740606 sat queued
-    # there 2 h and held this workflow's concurrency group, so every later base autofix was cancelled behind it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'nscloud-ubuntu-24.04-amd64-4x16' }}
+    # Why: needs Docker (the Swift 6.2 container); overflow VMs have Docker, and the owned fallback asks the pool VM that
+    # carries cmux-has-netem beside a usable Docker daemon, as cmux-projection-publish.yml's Docker job does: a bare
+    # Namespace label is not an owned-first route (tests/test_ci_namespace_overflow_read.py), and a variable-led bare
+    # label reads a variable (tests/test_ci_linux_runs_on_no_variable.py). Not cmux-has-docker alone: it had no live
+    # runner on 2026-12-14 (run 49399740606 sat queued there 2 h and held this workflow's concurrency group, so every
+    # later base autofix was cancelled behind it), and it is not in .github/live-runner-labels.txt.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 15
     permissions:
       contents: read

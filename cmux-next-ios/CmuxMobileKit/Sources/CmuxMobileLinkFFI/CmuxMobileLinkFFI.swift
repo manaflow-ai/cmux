@@ -7221,7 +7221,10 @@ public struct RepairLine: Equatable, Hashable {
     public var on: Bool
     /**
      * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-     * the way in); `clean` when it turned off.
+     * the way in); `clean` when it turned off. After it, in the same words the Mac's host
+     * logs: the resends taken back, and the delay window, bytes on the wire and segments
+     * waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+     * They ride in this field so the record keeps its shape.
      */
     public var why: String
     public var resent: UInt64
@@ -7243,7 +7246,10 @@ public struct RepairLine: Equatable, Hashable {
          */turned: Bool, on: Bool, 
         /**
          * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-         * the way in); `clean` when it turned off.
+         * the way in); `clean` when it turned off. After it, in the same words the Mac's host
+         * logs: the resends taken back, and the delay window, bytes on the wire and segments
+         * waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+         * They ride in this field so the record keeps its shape.
          */why: String, resent: UInt64, lost: UInt64, gaps: UInt64, 
         /**
          * The tunnel's counters now.
@@ -7796,6 +7802,148 @@ public func FfiConverterTypeTerminalChatPairing_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeTerminalChatPairing_lower(_ value: TerminalChatPairing) -> RustBuffer {
     return FfiConverterTypeTerminalChatPairing.lower(value)
+}
+
+
+/**
+ * The page flags and last claim sent to the terminal session.
+ */
+public struct TerminalSizeClaimState: Equatable, Hashable {
+    public var pageShown: Bool
+    public var appActive: Bool
+    public var covered: Bool
+    public var obscured: Bool
+    public var neighbour: Bool
+    public var everShown: Bool
+    public var claims: Bool
+    public var releaseAtNs: Int64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(pageShown: Bool, appActive: Bool, covered: Bool, obscured: Bool, neighbour: Bool, everShown: Bool, claims: Bool, releaseAtNs: Int64?) {
+        self.pageShown = pageShown
+        self.appActive = appActive
+        self.covered = covered
+        self.obscured = obscured
+        self.neighbour = neighbour
+        self.everShown = everShown
+        self.claims = claims
+        self.releaseAtNs = releaseAtNs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalSizeClaimState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalSizeClaimState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizeClaimState {
+        return
+            try TerminalSizeClaimState(
+                pageShown: FfiConverterBool.read(from: &buf), 
+                appActive: FfiConverterBool.read(from: &buf), 
+                covered: FfiConverterBool.read(from: &buf), 
+                obscured: FfiConverterBool.read(from: &buf), 
+                neighbour: FfiConverterBool.read(from: &buf), 
+                everShown: FfiConverterBool.read(from: &buf), 
+                claims: FfiConverterBool.read(from: &buf), 
+                releaseAtNs: FfiConverterOptionInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalSizeClaimState, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.pageShown, into: &buf)
+        FfiConverterBool.write(value.appActive, into: &buf)
+        FfiConverterBool.write(value.covered, into: &buf)
+        FfiConverterBool.write(value.obscured, into: &buf)
+        FfiConverterBool.write(value.neighbour, into: &buf)
+        FfiConverterBool.write(value.everShown, into: &buf)
+        FfiConverterBool.write(value.claims, into: &buf)
+        FfiConverterOptionInt64.write(value.releaseAtNs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimState_lift(_ buf: RustBuffer) throws -> TerminalSizeClaimState {
+    return try FfiConverterTypeTerminalSizeClaimState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimState_lower(_ value: TerminalSizeClaimState) -> RustBuffer {
+    return FfiConverterTypeTerminalSizeClaimState.lower(value)
+}
+
+
+/**
+ * The state transition at an injected instant.
+ */
+public struct TerminalSizeClaimUpdate: Equatable, Hashable {
+    public var state: TerminalSizeClaimState
+    public var claims: Bool?
+    public var recheckAtNs: Int64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: TerminalSizeClaimState, claims: Bool?, recheckAtNs: Int64?) {
+        self.state = state
+        self.claims = claims
+        self.recheckAtNs = recheckAtNs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalSizeClaimUpdate: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalSizeClaimUpdate: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizeClaimUpdate {
+        return
+            try TerminalSizeClaimUpdate(
+                state: FfiConverterTypeTerminalSizeClaimState.read(from: &buf), 
+                claims: FfiConverterOptionBool.read(from: &buf), 
+                recheckAtNs: FfiConverterOptionInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalSizeClaimUpdate, into buf: inout [UInt8]) {
+        FfiConverterTypeTerminalSizeClaimState.write(value.state, into: &buf)
+        FfiConverterOptionBool.write(value.claims, into: &buf)
+        FfiConverterOptionInt64.write(value.recheckAtNs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimUpdate_lift(_ buf: RustBuffer) throws -> TerminalSizeClaimUpdate {
+    return try FfiConverterTypeTerminalSizeClaimUpdate.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimUpdate_lower(_ value: TerminalSizeClaimUpdate) -> RustBuffer {
+    return FfiConverterTypeTerminalSizeClaimUpdate.lower(value)
 }
 
 
@@ -11334,6 +11482,28 @@ public func terminalChatSwap(facts: TerminalChatFacts, shown: TabFace, to: TabFa
 })
 }
 /**
+ * The default debounce delay in milliseconds.
+ */
+public func terminalSizeClaimDefaultDelayMs() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_size_claim_default_delay_ms($0
+    )
+})
+}
+/**
+ * Advance the pure claim reducer. Instants are signed nanoseconds relative to a Swift-owned
+ * origin, so this function never owns or sleeps on a clock.
+ */
+public func terminalSizeClaimUpdate(state: TerminalSizeClaimState, delayNs: Int64, nowNs: Int64) -> TerminalSizeClaimUpdate  {
+    return try!  FfiConverterTypeTerminalSizeClaimUpdate_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_size_claim_update(
+        FfiConverterTypeTerminalSizeClaimState_lower(state),
+        FfiConverterInt64.lower(delayNs),
+        FfiConverterInt64.lower(nowNs),$0
+    )
+})
+}
+/**
  * Answers one `vnc_*` op: `request` and the answer are JSON.
  */
 public func vncJson(operation: String, request: String)throws  -> String  {
@@ -11445,6 +11615,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_swap() != 57193) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_size_claim_default_delay_ms() != 14686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_size_claim_update() != 64028) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_vnc_json() != 29563) {

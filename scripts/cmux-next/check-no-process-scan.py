@@ -47,6 +47,7 @@ import importlib.util
 import os
 import re
 import sys
+import threading
 
 SCOPES = (
     ("cmux-tui/crates", (".rs",)),
@@ -91,6 +92,37 @@ BANNED_CRATES = re.compile(
 )
 REGEX = re.compile("|".join(f"(?:{p})" for p in PATTERNS))
 COMMENT = re.compile(r"^\s*(//|/\*|\*(\s|/|$))")
+# Every branch in PATTERNS requires at least one of these ASCII literals.
+_BYTE_NEEDLES = (
+    b"proc_list",
+    b"KERN_PROC",
+    b"proc_pid",
+    b"proc_name",
+    b"PROC_PID",
+    b"_ppid",
+    b'"ps',
+    b'/ps"',
+    b"/bin/ps",
+    b"pgrep",
+    b"pkill",
+    b"pidof",
+    b"lsof",
+    b"TH32CS_SNAPPROCESS",
+    b"Process32",
+    b"EnumProcesses",
+    b"WTSEnumerateProcesses",
+    b"NtQuerySystemInformation",
+    b"sysinfo::",
+    b"procfs::",
+    b"libproc::",
+    b"heim::",
+    b"remoteprocess::",
+    b"/proc",
+    b"runningApplications",
+)
+_STR_NEEDLES = tuple(n.decode("ascii") for n in _BYTE_NEEDLES)
+_BYTE_NEEDLE_RE = re.compile(b"|".join(re.escape(n) for n in _BYTE_NEEDLES))
+_STR_NEEDLE_RE = re.compile("|".join(re.escape(n) for n in _STR_NEEDLES))
 
 
 def load_test_modules():
@@ -103,15 +135,49 @@ def load_test_modules():
     return module
 
 
+def _scan_process_chunk(items: list[tuple[str, str]]) -> list[tuple[str, list[tuple[int, str]]]]:
+    out: list[tuple[str, list[tuple[int, str]]]] = []
+    byte_search = _BYTE_NEEDLE_RE.search
+    str_search = _STR_NEEDLE_RE.search
+    comment_match = COMMENT.match
+    regex_search = REGEX.search
+    for path, rel in items:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if byte_search(raw) is None:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        file_hits: list[tuple[int, str]] = []
+        for number, line in enumerate(text.split("\n"), 1):
+            if str_search(line) is None:
+                continue
+            if comment_match(line):
+                continue
+            if regex_search(line):
+                file_hits.append((number, line.rstrip()))
+        if file_hits:
+            out.append((rel, file_hits))
+    return out
+
+
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
     hits: dict[str, list[tuple[int, str]]] = {}
+    root_prefix = root.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    work: list[tuple[str, str]] = []
+    skip_with_tests = SKIP_DIRS | {"tests", "Tests"}
     for scope, exts in SCOPES:
         base = os.path.join(root, scope)
         if not os.path.isdir(base):
             continue
         test_modules = load_test_modules().scan(base) if ".rs" in exts else None
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            dirnames[:] = sorted(d for d in dirnames if d not in skip_with_tests)
             for name in sorted(filenames):
                 if not name.endswith(exts):
                     continue
@@ -120,19 +186,35 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 path = os.path.join(dirpath, name)
                 if test_modules is not None and test_modules.contains(path):  # a `#[cfg(test)] mod name;`
                     continue
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                if path.startswith(root_prefix):
+                    rel = path[prefix_len:].replace(os.sep, "/")
+                else:
+                    rel = os.path.relpath(path, root).replace(os.sep, "/")
                 if "/tests/" in rel or "/Tests/" in rel:
                     continue
-                try:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        lines = f.readlines()
-                except OSError:
-                    continue
-                for number, line in enumerate(lines, 1):
-                    if COMMENT.match(line):
-                        continue
-                    if REGEX.search(line):
-                        hits.setdefault(rel, []).append((number, line.rstrip()))
+                work.append((path, rel))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_process_chunk", None) is _scan_process_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for batch in pool.map(_scan_process_chunk, chunks):
+                    for rel, file_hits in batch:
+                        hits.setdefault(rel, []).extend(file_hits)
+            return hits
+        except (OSError, ValueError):
+            pass
+    for rel, file_hits in _scan_process_chunk(work):
+        hits.setdefault(rel, []).extend(file_hits)
     return hits
 
 

@@ -299,6 +299,15 @@ impl Hub {
         .ok()
         .flatten();
         let Some((claim, look)) = claim else { return };
+        // The start's load gate holds for the whole pass: each worktree read waits while the host
+        // is past its cores (and the disk under 90%), so a long pass never runs on through a load.
+        let used_fraction = look.plan.used_fraction;
+        let _giving_way = cmux_worktree_care::budget::give_way_while(move || {
+            cmux_worktree_care::budget::waits_for_load(
+                crate::gauges::host_overloaded(),
+                used_fraction,
+            )
+        });
         CARE.last_started_ms.store(now_ms(), Ordering::Relaxed);
         match self.care_run(claim, true, Vec::new(), Some(look)).await {
             Ok(report) => {
@@ -397,7 +406,8 @@ impl Hub {
             });
             let caches_on = config.clean_caches;
             let report = care::run(&config, look.as_ref());
-            if let Err(error) = claim.finish(now_ms()) {
+            let freed = report.as_ref().ok().map(|r| r.freed);
+            if let Err(error) = claim.finish_freed(now_ms(), freed) {
                 tracing::warn!("worktree cleanup could not record its pass: {error}");
             }
             let report = report.map_err(RpcError::internal)?;
@@ -479,9 +489,10 @@ impl Hub {
     /// Before a prompt for a session with no running agent is recorded (`turns.rs`): its folder
     /// (`folder_ready`), then its harness, found from the folder for a folder harness
     /// (`folder_profiles.rs`). A refusal here lets the caller send it again (handoff start).
-    pub(super) async fn cold_prompt_check(&self, session: &Arc<Session>) -> Result<(), RpcError> {
+    pub(crate) async fn cold_prompt_check(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         self.folder_ready(session).await?;
         let m = session.meta();
+        self.refresh_waking_model(&m).await;
         let cfg = self.config.read().await;
         super::resolve::session_profile_checked(&cfg, &m.harness, &m.cwd, m.remote_origin)?;
         Ok(())

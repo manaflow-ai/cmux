@@ -54,9 +54,9 @@ fn trust_file(hub: &Hub, id: &str) -> PathBuf {
 
 /// A daemon that sealed a chat's pack leaves its trust in the pack store, and the next daemon
 /// (here: the same hub with its memory of the check cleared) extends the pack from its sealed
-/// end at its first seal instead of checking the whole log again. A bumped stamp, another
-/// build's trust, a manifest whose sealed segments are not the ones checked, and a failed seal
-/// each make that first seal whole again.
+/// end at its first seal instead of checking the whole log again, whichever build kept it. A
+/// bumped stamp, another lines version, a manifest whose sealed segments are not the ones
+/// checked, and a failed seal each make that first seal whole again.
 #[test]
 fn a_restarted_daemon_extends_from_the_kept_trust() {
     let root = tempfile::tempdir().unwrap();
@@ -70,7 +70,7 @@ fn a_restarted_daemon_extends_from_the_kept_trust() {
     assert!(!first.extended, "a chat's first seal is whole");
     let kept: KeptTrust = serde_json::from_slice(&std::fs::read(trust_file(&hub, id)).unwrap())
         .expect("the seal keeps its trust in the pack store");
-    assert_eq!(kept.build, crate::build_info::build());
+    assert_eq!(kept.lines, LINES);
     assert_eq!(kept.sealed, first.manifest.segments.iter().filter(|s| s.sealed).count());
     assert!(kept.sealed >= 2, "{kept:?}");
 
@@ -94,14 +94,26 @@ fn a_restarted_daemon_extends_from_the_kept_trust() {
     append(&hub, &session, 2_500, &mut seed);
     assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "a bumped stamp packs whole");
 
-    // Another build's trust is not this one's.
+    // A trust an earlier build kept (a NIGHTLY update: the file names its build and no lines
+    // version) holds: the first seal after the update extends.
     hub.pack_checked.lock().unwrap().clear();
     let path = trust_file(&hub, id);
+    let mut earlier: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let fields = earlier.as_object_mut().unwrap();
+    fields.remove("lines");
+    fields.insert("build".into(), json!("0000000 2026-01-01"));
+    std::fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
+    append(&hub, &session, 2_500, &mut seed);
+    assert!(hub.seal_pack(id).unwrap().unwrap().extended, "an earlier build's trust extends");
+
+    // Another lines version's trust is not this one's.
+    hub.pack_checked.lock().unwrap().clear();
     let mut other: KeptTrust = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    other.build = "0000000 2026-01-01".into();
+    other.lines = LINES + 1;
     std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
     append(&hub, &session, 2_500, &mut seed);
-    assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "another build's trust packs whole");
+    assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "another lines version packs whole");
 
     // A manifest whose first sealed segment is not the one checked.
     hub.pack_checked.lock().unwrap().clear();

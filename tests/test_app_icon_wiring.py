@@ -28,6 +28,16 @@ LAUNCH_MARK = ROOT / "cmux-next-ios/scripts/generate-launch-mark.swift"
 PROMO = ROOT / "cmux-next-ios/scripts/make_subscription_promo.py"
 EXPORT = ROOT / "cmux-next-ios/scripts/app-icon/export-app-icon.sh"
 STABLE_IDENTITY = ROOT / "scripts/ci/stable-next-identity.sh"
+PINNED = ROOT / "cmux-next-ios/AppIcons"
+SETTINGS = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings"
+CHOICE = SETTINGS / "AppIconChoice.swift"
+PREVIEWS = SETTINGS / "Resources/AppIconPreviews.xcassets"
+
+
+def layer_images(layer: dict) -> list[str]:
+    if "image-name" in layer:
+        return [layer["image-name"]]
+    return [spec["value"] for spec in layer["image-name-specializations"]]
 
 
 class AppIconWiringTests(unittest.TestCase):
@@ -37,12 +47,27 @@ class AppIconWiringTests(unittest.TestCase):
         self.assertEqual(set(groups), {"Chevron", "Glow"})
         for group in groups.values():
             for layer in group["layers"]:
-                self.assertTrue((ICON / "Assets" / layer["image-name"]).is_file(), layer["image-name"])
+                for name in layer_images(layer):
+                    self.assertTrue((ICON / "Assets" / name).is_file(), name)
         self.assertTrue(all(layer["glass"] for layer in groups["Chevron"]["layers"]))
         self.assertFalse(any(layer["glass"] for layer in groups["Glow"]["layers"]))
-        referenced = {layer["image-name"] for group in doc["groups"] for layer in group["layers"]}
+        referenced = {name for group in doc["groups"] for layer in group["layers"] for name in layer_images(layer)}
         self.assertEqual({path.name for path in (ICON / "Assets").iterdir()}, referenced,
                          "AppIcon.icon/Assets holds a file no layer uses")
+
+    def test_tinted_and_clear_keep_the_gradient_and_glow(self) -> None:
+        # Tinted and clear draw each layer's luminance; chevron.png's gradient spans too little of it,
+        # so both layers name a tinted image (export-app-icon.sh tinted_layers) and neither is hidden.
+        # An image specialization only takes effect when the layer has no plain "image-name".
+        doc = json.loads((ICON / "icon.json").read_text())
+        for group in doc["groups"]:
+            for layer in group["layers"]:
+                self.assertNotIn("image-name", layer, layer["name"])
+                self.assertNotIn("hidden-specializations", layer, layer["name"])
+                specs = layer["image-name-specializations"]
+                self.assertNotIn("appearance", specs[0])
+                tinted = [s["value"] for s in specs if s.get("appearance") == "tinted"]
+                self.assertEqual(tinted, [specs[0]["value"].replace(".png", "-tinted.png")], layer["name"])
 
     def test_mac_configurations_carry_appicon_as_alternate(self) -> None:
         text = PBXPROJ.read_text()
@@ -74,7 +99,7 @@ class AppIconWiringTests(unittest.TestCase):
             self.assertEqual(doc["groups"][0]["name"], "Badge", name)
             self.assertFalse(doc["groups"][0]["layers"][0]["glass"], name)
             self.assertEqual(doc["groups"][1:], base["groups"], f"{name}.icon's other groups differ from AppIcon.icon")
-            for layer in ("chevron.png", "glow.png"):
+            for layer in ("chevron.png", "glow.png", "chevron-tinted.png", "glow-tinted.png"):
                 self.assertEqual((bundle / "Assets" / layer).read_bytes(), (ICON / "Assets" / layer).read_bytes())
             self.assertTrue((bundle / "Assets/badge.png").is_file())
             # The flat icon set of the same name stays: macOS before 26 and the .icns come from it.
@@ -94,6 +119,50 @@ class AppIconWiringTests(unittest.TestCase):
     def test_iphone_app_ships_the_shared_icon(self) -> None:
         self.assertRegex(IOS_PROJECT.read_text(), r"- path: \.\./AppIcon\.icon\n\s+buildPhase: resources")
         self.assertFalse((ROOT / "cmux-next-ios/AppIcon.icon").exists())
+
+    def test_iphone_alternate_icons_match_the_picker(self) -> None:
+        # Settings > App Icon (AppIconChoice.swift) offers each alternate project.yml compiles, in its order.
+        project = IOS_PROJECT.read_text()
+        names = re.search(r"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: (.+)", project).group(1).split()
+        cases = re.findall(r'^\s+case \w+ = "(AppIcon[^"]*)"', CHOICE.read_text(), re.M)
+        self.assertEqual(cases[0], "AppIcon", "Automatic is the primary icon")
+        self.assertEqual(cases[1:], names)
+        for name in names:
+            self.assertTrue((PINNED / f"{name}.icon/icon.json").is_file(), f"AppIcons/{name}.icon is missing")
+            self.assertRegex(project, rf"- path: AppIcons/{re.escape(name)}\.icon\n\s+buildPhase: resources",
+                             f"{name}.icon is not in the app's resources")
+        for name in ["AppIcon", *names]:
+            preview = PREVIEWS / f"AppIconPreview-{name}.imageset"
+            self.assertTrue((preview / "light.png").is_file() and (preview / "dark.png").is_file(), name)
+
+    def test_pinned_icons_hold_one_look_in_every_appearance(self) -> None:
+        base = json.loads((ICON / "icon.json").read_text())
+        for name, specular in (("AppIcon-Light", True), ("AppIcon-Dark", False)):
+            doc = json.loads((PINNED / f"{name}.icon/icon.json").read_text())
+            fills = doc["fill-specializations"]
+            self.assertNotIn("fill", doc, name)
+            self.assertEqual({f.get("appearance") for f in fills}, {None, "dark"}, name)
+            self.assertEqual(fills[0]["value"], fills[1]["value"], f"{name}'s dark fill differs from its light one")
+            chevron = next(g for g in doc["groups"] if g["name"] == "Chevron")
+            self.assertEqual([s["value"] for s in chevron["specular-specializations"]], [specular, specular], name)
+            self.assertEqual([g["layers"] for g in doc["groups"]], [g["layers"] for g in base["groups"]], name)
+            # Every image the icon names (its tinted and clear layers too) is AppIcon.icon's own.
+            for layer in sorted(set(re.findall(r'"([^"/]+\.png)"', json.dumps(doc)))):
+                pinned = PINNED / f"{name}.icon/Assets" / layer
+                self.assertTrue(pinned.is_file(), f"{name}.icon names {layer} but has no Assets/{layer}")
+                self.assertEqual(pinned.read_bytes(), (ICON / "Assets" / layer).read_bytes(), f"{name}: {layer}")
+        self.assertEqual((PINNED / "AppIcon-Mono.icon/icon.json").read_bytes(),
+                         (ROOT / "design/AppIcon-Mono.icon/icon.json").read_bytes())
+
+    def test_tinted_and_clear_icons_are_one_flat_look(self) -> None:
+        # export-app-icon.sh flat_look: ictool's rendition as one flat layer over its edge colour.
+        for name in ("AppIcon-Tinted", "AppIcon-TintedDark", "AppIcon-Clear", "AppIcon-ClearDark"):
+            doc = json.loads((PINNED / f"{name}.icon/icon.json").read_text())
+            self.assertIn("solid", doc["fill"], name)
+            (group,) = doc["groups"]
+            (layer,) = group["layers"]
+            self.assertEqual((layer["image-name"], layer["glass"], group["specular"]), ("look.png", False, False), name)
+            self.assertTrue((PINNED / f"{name}.icon/Assets/look.png").is_file(), name)
 
     def test_artwork_readers_point_at_the_flat_artwork(self) -> None:
         self.assertTrue(ARTWORK.is_file())

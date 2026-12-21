@@ -66,6 +66,9 @@ pub const CODEX_LOGIN_ROUTE_ID: &str = "codex-login";
 /// The built-in route id for the Claude Code CLI's own signed-in login.
 pub const CLAUDE_LOGIN_ROUTE_ID: &str = "claude-login";
 
+/// The built-in route id for the Antigravity CLI's own signed-in login.
+pub const ANTIGRAVITY_LOGIN_ROUTE_ID: &str = "antigravity-login";
+
 /// Whether the Codex CLI is signed in in `home` (its `CODEX_HOME`), else in `~/.codex`: an
 /// `auth.json` with tokens or an API key, never an empty or broken one.
 pub fn codex_signed_in(home: Option<&Path>) -> bool {
@@ -299,6 +302,7 @@ impl RouteFile {
         }
         match self.families.first().map(String::as_str) {
             Some(f) if is_anthropic_family(f) => "anthropic",
+            Some("antigravity") => "antigravity",
             _ => "openai",
         }
     }
@@ -419,51 +423,9 @@ pub(crate) fn is_anthropic_family(family: &str) -> bool {
     family == "claude"
 }
 
-#[derive(Debug, PartialEq)]
-pub enum RouteError {
-    BadParams(String),
-    Exists(String),
-    NotFound(String),
-    SecretInline(String),
-    Unavailable(String),
-    ChatgptAppServerRequired,
-    Failed(String),
-}
-
-impl RouteError {
-    pub fn message(&self) -> &str {
-        match self {
-            Self::BadParams(m)
-            | Self::Exists(m)
-            | Self::NotFound(m)
-            | Self::SecretInline(m)
-            | Self::Unavailable(m)
-            | Self::Failed(m) => m,
-            Self::ChatgptAppServerRequired => {
-                "ChatGPT connections require a codex app-server harness."
-            }
-        }
-    }
-
-    /// The `error.data.reason` the RPC carries.
-    pub fn reason(&self) -> Option<&'static str> {
-        match self {
-            Self::Exists(_) => Some("route.exists"),
-            Self::NotFound(_) => Some("route.not_found"),
-            Self::SecretInline(_) => Some("route.secret_inline"),
-            Self::Unavailable(_) => Some("route.unavailable"),
-            Self::ChatgptAppServerRequired => Some("chatgpt.app_server_required"),
-            Self::BadParams(_) => Some("route.invalid"),
-            Self::Failed(_) => None,
-        }
-    }
-}
-
-impl std::fmt::Display for RouteError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.message())
-    }
-}
+#[path = "routes_error.rs"]
+mod routes_error;
+pub use routes_error::RouteError;
 
 /// `<cmux config>/routes`: beside the user harness folder.
 pub fn routes_dir(user_harness_dir: Option<&Path>) -> Option<PathBuf> {
@@ -1198,8 +1160,7 @@ pub(crate) fn remove_with<T, E>(
     let _guard = lock_route_files(dir).map_err(&route_error)?;
     let route = find(dir, id).map_err(&route_error)?;
     if route.path.as_os_str().is_empty()
-        || route.id == CODEX_LOGIN_ROUTE_ID
-        || route.id == CLAUDE_LOGIN_ROUTE_ID
+        || crate::route_account::is_builtin_login_route_id(&route.id)
     {
         return Err(route_error(RouteError::BadParams("built-in routes cannot be removed".into())));
     }
@@ -1246,14 +1207,13 @@ fn move_route_file(from: &Path, to: &Path) -> std::io::Result<()> {
 
 fn default_accounts_root() -> Option<PathBuf> {
     dirs::home_dir().and_then(|home| {
-        crate::server::account_sign_in::account_home(&home, "_").parent().map(Path::to_path_buf)
+        crate::agent_login::account::account_home(&home, "_").parent().map(Path::to_path_buf)
     })
 }
 
 fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root: Option<&Path>) {
     if route.file.kind != RouteKind::DirectSubscription
-        || route.id == CODEX_LOGIN_ROUTE_ID
-        || route.id == CLAUDE_LOGIN_ROUTE_ID
+        || crate::route_account::is_builtin_login_route_id(&route.id)
     {
         return;
     }
@@ -1287,17 +1247,11 @@ fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root:
     } else if route.file.families.is_empty() {
         true
     } else {
-        route.file.families.iter().any(|family| match family.as_str() {
-            "codex" => {
-                crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, home_path)
-                    || crate::server::accounts::codex_login(home_path).signed_in
-            }
-            "claude" => {
-                crate::agent_login::signed_in_at(crate::agent_login::Agent::Claude, home_path)
-                    || crate::server::accounts::claude_login(Some(home_path)).signed_in
-            }
-            _ => true,
-        })
+        route
+            .file
+            .families
+            .iter()
+            .any(|family| crate::route_account::home_signed_in(family, home_path))
     };
     if signed_in {
         return;

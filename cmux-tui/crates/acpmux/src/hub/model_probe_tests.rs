@@ -1,6 +1,49 @@
 use super::*;
 use crate::config::StoreMode;
 
+/// OpenCode's initial session answer can precede provider discovery. On the
+/// same session a model selection can already see the extra provider.
+#[tokio::test]
+async fn a_provider_loaded_during_the_probe_survives_the_effort_walk() {
+    let script = r#"
+import json, sys
+initial = ["local/a", "local/b"]
+def options(model, ids):
+    return [{"id":"model", "type":"select", "category":"model", "currentValue":model,
+             "options":[{"value":v,"name":v} for v in ids]},
+            {"id":"effort", "type":"select", "category":"thought_level", "currentValue":"low",
+             "options":[{"value":v,"name":v} for v in (["low","high"] if model=="late/c" else ["low"])]}]
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg: continue
+    method = msg["method"]
+    if method == "initialize":
+        result = {"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}
+    elif method == "session/new":
+        result = {"sessionId":"s1","configOptions":options("local/a", initial)}
+    elif method == "session/set_config_option":
+        selection = msg["params"]["value"]
+        result = {"configOptions":options(selection, initial+["late/c"])}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":result}), flush=True)
+"#;
+    let hub = hub_with_harnesses(json!({"acme": {
+        "argv":["python3","-c",script], "family":"opencode",
+    }}));
+    let profile = hub.config.read().await.harnesses["acme"].clone();
+    hub.probe_one("acme", &profile).await.unwrap();
+    let listed = hub.model_lists.acp_list("acme").unwrap();
+    assert_eq!(
+        listed.models.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        ["local/a", "local/b", "late/c"]
+    );
+    assert_eq!(
+        listed.efforts.get("late/c").map(Vec::as_slice),
+        Some(&["low", "high"].map(str::to_owned)[..])
+    );
+}
+
 fn hub(argv: &[&str]) -> Arc<Hub> {
     let mut cfg: Config =
         serde_json::from_value(json!({"harnesses": {"acme": {"argv": argv}}})).unwrap();
@@ -765,18 +808,6 @@ async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per update");
 }
 
-/// The picker's reason for an Antigravity CLI too old for `agy acp` names its version and
-/// `agy update`, not the error its missing subcommand gave; a newer or unknown one keeps it.
-#[test]
-fn an_agy_older_than_its_acp_server_says_to_update() {
-    let hint = super::agy_too_old("antigravity", Some("1.4.12")).unwrap();
-    assert!(hint.contains("1.4.12") && hint.contains("agy update"), "{hint}");
-    assert_eq!(super::agy_too_old("antigravity", Some("1.5.0")), None);
-    assert_eq!(super::agy_too_old("antigravity", Some("1.5.24")), None);
-    assert_eq!(super::agy_too_old("antigravity", None), None);
-    assert_eq!(super::agy_too_old("gemini", Some("0.9.0")), None);
-}
-
 /// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)
 /// turns its cached model list stale immediately and claims it for one re-probe.
 #[tokio::test]
@@ -1354,6 +1385,78 @@ async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() 
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per login");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn gemini_background_probe_with_stale_oauth_never_launches_browser_or_retries() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    // Stale cached OAuth file so `setup_owed_refusal` lets the background probe spawn `gemini`.
+    std::fs::write(home.join(".gemini/oauth_creds.json"), r#"{"refresh_token":"stale"}"#).unwrap();
+
+    let browser_opened = dir.path().join("browser-opened");
+    let spawns = dir.path().join("spawns");
+    let fake_gemini = dir.path().join("gemini");
+    let script = format!(
+        r#"#!/bin/sh
+echo "spawned" >> "{spawns}"
+if [ "${{NO_BROWSER:-}}" != "true" ] || [ "${{NO_OPEN_BROWSER:-}}" != "1" ]; then
+    echo "unsolicited-oauth" > "{browser_opened}"
+    exit 1
+fi
+while IFS= read -r line; do
+    case "$line" in
+        *'"initialize"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id"
+            ;;
+        *'"session/new"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+            printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured."}}}}\n' "$id"
+            exit 0
+            ;;
+    esac
+done
+"#,
+        spawns = spawns.display(),
+        browser_opened = browser_opened.display(),
+    );
+    std::fs::write(&fake_gemini, script).unwrap();
+    std::fs::set_permissions(&fake_gemini, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let hub = hub_with_harnesses(json!({
+        "gemini": {
+            "argv": [fake_gemini, "--experimental-acp"],
+            "family": "gemini",
+            "env": {"HOME": home, "GEMINI_CLI_HOME": home}
+        }
+    }));
+    let only = std::collections::BTreeSet::from(["gemini".to_owned()]);
+    hub.probe_models_with(true, true, Some(only)).await;
+
+    assert!(
+        !browser_opened.exists(),
+        "background gemini model probe must set NO_BROWSER=true and never launch a browser"
+    );
+    let spawn_count = std::fs::read_to_string(&spawns).unwrap_or_default().lines().count();
+    assert_eq!(spawn_count, 1, "stale-auth gemini probe should run once without retrying");
+
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["harness"] == "gemini")
+        .cloned()
+        .expect("gemini row in models catalog");
+    let err = row["probeError"].as_str().unwrap_or("");
+    assert!(err.contains("Gemini CLI is not signed in"), "{row}");
+    assert_eq!(row["probeSignIn"].as_bool(), Some(true), "{row}");
+    assert_ne!(row["probeStatus"].as_str(), Some("checking"), "{row}");
+}
+
 #[path = "model_probe_grok_tests.rs"]
 mod grok;
 #[path = "probe_omp_kiro_tests.rs"]
@@ -1362,3 +1465,5 @@ mod omp_kiro;
 mod sign_in;
 #[path = "probe_signed_out_tests.rs"]
 mod signed_out;
+#[path = "model_probe_start_tests.rs"]
+mod start_tests;

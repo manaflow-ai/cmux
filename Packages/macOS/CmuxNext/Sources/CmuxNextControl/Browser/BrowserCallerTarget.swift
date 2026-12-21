@@ -45,10 +45,11 @@ struct BrowserCallerTarget: Sendable, Equatable {
     static func callerLocation(params: [String: JSONValue], in topology: ControlTopology) throws -> ControlCallerLocation? {
         guard let caller = try ControlCaller(params) else {
             if let provided = params["caller"], !provided.isNull {
-                throw ControlError.invalidParams("caller must name agent_session, terminal_id, or home_chat")
+                throw ControlError.invalidParams("caller must name agent_session, terminal_id, home_chat, or agent")
             }
             return nil
         }
+        guard caller.hasLocation else { return nil }
         guard let location = ControlCallerLocation.resolve(caller, in: topology) else {
             throw missingCaller(caller)
         }
@@ -158,11 +159,7 @@ extension ControlRouter {
     /// no caller is left as it is.
     static func aimBrowserActionAtCaller(_ request: inout ControlActionRequest, action: ControlActionInfo,
                                          topology: ControlTopology) throws {
-        let browserAction = action.requires.contains("browserFocused")
-            || (action.category == "browser" && action.requires.contains("webViewFocused"))
-            // Inspectors and Edit Source have no focus requirement, but still act on an existing browser.
-            || ["toggleBrowserDeveloperTools", "showBrowserJavaScriptConsole", "inspectBrowserElement", "browser.editSource"].contains(action.id)
-        guard request.target == nil, browserAction,
+        guard request.target == nil, BrowserAgentSignedOut.actsOnBrowser(action),
               request.callerAgentSession != nil || request.callerTerminal != nil || request.callerHomeChat else { return }
         let caller = ControlCaller(agentSession: request.callerAgentSession, terminalID: request.callerTerminal,
                                    homeChat: request.callerHomeChat, workspaceKey: request.callerWorkspace)

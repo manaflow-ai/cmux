@@ -153,7 +153,7 @@ export type RoomUnder = {
 /// the prompt hold nothing: they keep their own anchor. Kept until rows fill it, the next prompt, another chat,
 /// or the view stops following; scrolled up, `heldRoom` keeps it. The turn's end adds none (its fold keeps its own room).
 export function tailHoldFor(
-  input: Pick<RoomUnderInput, "following" | "sessionSwitched" | "openedAtLatest" | "prompt" | "running">,
+  input: Pick<RoomUnderInput, "following" | "sessionSwitched" | "openedAtLatest" | "prompt" | "running" | "folding">,
   base: TailBase | undefined,
   tail: number | undefined,
 ): { hold: number; next: TailBase | undefined } {
@@ -163,7 +163,9 @@ export function tailHoldFor(
   if (tail === undefined || !Number.isFinite(tail)) return { hold: 0, next: undefined };
   const same = base !== undefined && base.prompt === input.prompt;
   const change = same ? tail - base.tail : 0;
-  const gave = change < -ROWS_MOVED_PX && input.running === true ? -change : 0;
+  // A disclosure fold (`input.folding`) is the reader's own toggle, never a streaming shrink: holding what it
+  // gave back turns an explicit collapse at the bottom into blank room and defeats `bottomStackFold`.
+  const gave = change < -ROWS_MOVED_PX && input.running === true && !input.folding ? -change : 0;
   const grew = change > ROWS_MOVED_PX ? change : 0;
   const hold = same ? Math.max(0, base.hold + gave - grew) : 0;
   return { hold, next: { prompt: input.prompt, tail, hold } };

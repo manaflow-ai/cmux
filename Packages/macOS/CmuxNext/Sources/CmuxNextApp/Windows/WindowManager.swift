@@ -32,6 +32,10 @@ import Observation
 /// and flushed on quit (WindowRecordSaver).
 final class WindowManager {
     unowned let services: AppServices
+    /// A fresh launch can start before the daemon has supplied its saved windows.
+    /// Those windows take precedence, including a deliberate selection of Chief.
+    private(set) var startsInWorkspace: Bool
+    private var presentedClassicWelcome = false
     let registry = WindowRegistryStore()
     private(set) var controllers: [WindowController] = [] { didSet { services.windowsDidChange() } } // none left: background mode (cx-ghagp)
     /// Per-window state by window id, for every registered window.
@@ -114,6 +118,7 @@ final class WindowManager {
 
     init(services: AppServices) {
         self.services = services
+        startsInWorkspace = services.environment.needsInitialWorkspace
         WindowActivation.didOrder = { [weak self] window, inFront in self?.windowDidOrder(window, inFront: inFront) }
     }
 
@@ -152,6 +157,7 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
+        if services.environment.relaunchBehind != nil { presentClassicWelcomeIfNeeded(in: controller) }
         if keepsOrder { return }
         registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }; if restored, !isTerminating { recordSaver.layoutCache.note() }
     }
@@ -226,6 +232,7 @@ final class WindowManager {
             WindowRegistry(records: saved.windows).frontOpen(where: hasMirroredWorkspace).flatMap { id in saved.windows.first { $0.id == id } } }, isLive: isLive) { stale.state.adopt(WindowRecord(id: stale.id)) }
         // No saved session to tell a first run by: Meet Chief does not start, and Chief's welcome is not held.
         guard let document = saved else { transitionRestore(.restoring(.givingUp)); services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
+        if !document.windows.isEmpty { startsInWorkspace = false }
         // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
         // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
         if let home = services.machines.local.connection {
@@ -234,7 +241,8 @@ final class WindowManager {
         let leftover = await incognitoLedger.load() + services.onboarding.consumeCrashedDemoWorkspaces()
         IncognitoLeftovers.discard(leftover, self)
         await EphemeralWorkspaces.awaitFlags(self)
-        let firstWorkspace = await FirstWorkspaceLaunch(manager: self).create(leftover: leftover)
+        let launchWorkspace = FirstWorkspaceLaunch(manager: self)
+        let firstWorkspace = await launchWorkspace.create(leftover: leftover)
         // Its create replied, but the store can list it after this restore ended.
         if let first = firstWorkspace, services.daemon.store.workspace(id: first) == nil {
             let barrier = await services.daemon.connection?.eventSequence() ?? 0
@@ -267,7 +275,15 @@ final class WindowManager {
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
         // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
-        if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil, homeListed: services.home.homeWorkspace != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
+        if opensFresh, let launch = launchWindowID {
+            if let first = firstWorkspace {
+                claimNew(workspaceID: first, window: launch)
+            } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(
+                classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil,
+                homeListed: services.home.homeWorkspace != nil) == .newTab {
+                Task { _ = await createWorkspace(into: launch, newTabPage: launchWorkspace.opensComposer) }
+            }
+        }
         // Restored windows but the front one come back at their saved place, in any content arrival order.
         restacking = Set(registry.value.openRecency.dropFirst())
         // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`).
@@ -302,22 +318,54 @@ final class WindowManager {
            let landing = document.windows.first(where: { $0.id == front }).flatMap({ WindowRules().launchLanding(front: $0, workspace: services.workspace(id:)) }) {
             if case let .workspace(id, pane, tab) = landing, controller.state.workspaceID != id || controller.content?.workspace.id != id {
                 if let pane, let tab { controller.state.selection.select(tab, in: pane) }; select(id, in: controller.state); controller.showWorkspace(requested: id)
-            } else if landing == .home(why: "unknownWorkspace") { controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
+            } else if !startsInWorkspace, landing == .home(why: "unknownWorkspace") { controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
         }
-        // Classic cmux's session comes over once, after restore so the restored
-        // registry never overwrites where its workspaces land.
+        if restoreClosed.windows.isEmpty, startsInWorkspace { launchWorkspace.landOnWorkspace() }
+        // Classic cmux's session, then another install's import offer, come once after restore: the restored registry never overwrites where workspaces land.
         let onboarding = AppOnboardingServices(owner: services.onboarding)
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
-        services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
+        services.onboarding.chief.begin(freshInstall: isFirstRun && !startsInWorkspace && ChiefIntroStore(defaults: .standard).welcomePending)
         if services.environment.immersiveOnboarding {
             services.onboarding.startImmersivePostRestore(firstWorkspace: firstWorkspace, onboarding: onboarding)
         } else {
             Task {
-                let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
+                let showSetup = services.environment.setupModalOnboarding
+                let route = showSetup ? nil : services.onboarding.firstRunRoute(isFirstRun: isFirstRun)
+                // Show a missed welcome before migration. Background updates wait for activation.
+                let canPresentWelcome = services.environment.relaunchBehind == nil
+                if showSetup, services.environment.showsClassicWelcome, canPresentWelcome, !presentedClassicWelcome {
+                    services.onboarding.showSetupModal(upgradingClassic: true)
+                    if services.onboarding.setupModalController?.isPresented == true {
+                        presentedClassicWelcome = true
+                    }
+                }
+                // Migration owns its ledger, retry and failure notice. It must run
+                // once after restore even if setup is skipped or never opened.
                 await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+                if showSetup {
+                    if services.environment.showsClassicWelcome {
+                        // The Classic welcome is normally mounted while its launch
+                        // window is being ordered in. If that callback was missed,
+                        // present it once after restore, without replaying a welcome
+                        // the person already dismissed during this launch.
+                        if canPresentWelcome, !presentedClassicWelcome {
+                            services.onboarding.showSetupModal(upgradingClassic: true)
+                            if services.onboarding.setupModalController?.isPresented == true {
+                                presentedClassicWelcome = true
+                            }
+                        }
+                    } else {
+                        services.onboarding.showSetupModal()
+                    }
+                    return
+                }
+                // Keep the sidebar offer non-blocking. The separate settings
+                // import and CLI dialogs can wait for a launch without setup.
+                guard !services.environment.offersWorkStyle else { return }
+                await onboarding.offerInstallImportAtLaunch()
                 await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
-                // A new person's first launch: a new agent chat, ready to type (cmux#48416).
-                await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
+                // The first workspace already contains the selected work style.
+                if !self.startsInWorkspace { await services.onboarding.openFirstChat(isFirstRun: isFirstRun) }
                 // Then, once per channel: `cmux` in Terminal that would not run this app.
                 await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
             }
@@ -451,6 +499,21 @@ final class WindowManager {
         if front { bringToFront(controller) }
     }
 
+    /// Mount before ordering the launch window in, or when a silent update first comes forward.
+    private func presentClassicWelcomeIfNeeded(in controller: WindowController) {
+        guard services.environment.showsClassicWelcome, !presentedClassicWelcome, ordersWindowsIn,
+              !isIncognito(window: controller.state.id), let window = controller.window else { return }
+        services.onboarding.showSetupModal(in: window, upgradingClassic: true)
+        presentedClassicWelcome = services.onboarding.setupModalController?.isPresented == true
+    }
+
+    /// Prepare the first workspace off screen. The dedicated tour restores it on exit.
+    private func waitsForLaunchTour(_ id: String) -> Bool {
+        guard startsInWorkspace, services.environment.immersiveOnboarding,
+              let demo = services.onboarding.immersiveDedicatedWindowID, id != demo else { return false }
+        return !services.onboarding.immersiveFinishedThisLaunch && services.onboarding.immersiveController?.isPresented == true
+    }
+
     /// Orders a new window in without taking focus under no-activate.
     func present(_ controller: WindowController) {
         defer { if controller.state.id == launchWindowID { launchFrameGuard.notePresented(controller.window) } }
@@ -458,9 +521,10 @@ final class WindowManager {
         // Tests: never on the user's display. Otherwise one rule: under no-activate behind the others (in front on a test screen), never key.
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
+        if services.environment.relaunchBehind == nil { presentClassicWelcomeIfNeeded(in: controller) }
         let restacks = restacking.remove(controller.state.id) != nil
-        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
-        if ordersWindowsIn, let window = controller.window,
+        if ordersWindowsIn, let window = controller.window, controller.state.id == services.onboarding.immersiveDedicatedWindowID, services.onboarding.immersiveController?.adoptDedicatedWindowBeforePresent(window) == true { onPresent?(controller); return }; if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
+        if ordersWindowsIn, !waitsForLaunchTour(controller.state.id), let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
             let kept = keepsOrder; DebugTimings.markLaunch("window.present.show_start")
@@ -472,8 +536,7 @@ final class WindowManager {
         enterRestoredFullScreens()
     }
 
-    /// Brings a window forward (not key and no activation under
-    /// `CMUX_NEXT_NO_ACTIVATE=1`).
+    /// With `CMUX_NEXT_NO_ACTIVATE=1`, bring the window forward without making it key.
     /// An action run without view-change permission brings nothing forward.
     func bringToFront(_ controller: WindowController, intent: WindowActivation.Intent = .raise) {
         guard ActionRunScope.viewChangeAllowed() else { return }
@@ -481,7 +544,7 @@ final class WindowManager {
             awaitingContent[controller.state.id] = true
             return
         }
-        guard ordersWindowsIn, let window = controller.window else { return }
+        guard ordersWindowsIn, !waitsForLaunchTour(controller.state.id), let window = controller.window else { return }
         WindowActivation.show(window, intent)
     }
 

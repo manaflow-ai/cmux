@@ -13,6 +13,11 @@ name: code-index module maps
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   workflow_dispatch:
 
 permissions: {}
@@ -66,7 +71,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          git fetch -q --filter=blob:none --shallow-since="$(date -u -d '32 days ago' +%Y-%m-%d)" \
+          git fetch --no-recurse-submodules -q --filter=blob:none --shallow-since="$(date -u -d '32 days ago' +%Y-%m-%d)" \
             "https://github.com/${GITHUB_REPOSITORY}.git" "$(git rev-parse HEAD)"
           echo "commits: $(git rev-list --count HEAD)"
 

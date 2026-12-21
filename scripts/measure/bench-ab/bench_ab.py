@@ -43,17 +43,24 @@ FLOOR_ABS = 1.0   # ms, or one frame for a count
 FLOOR_REL = 0.05  # of A's value
 
 
-def q(vals, p):
-    """The p-quantile, linear interpolation (as scripts/cmux-next/bench_arms.py); None for no values."""
-    s = sorted(vals)
-    if not s:
+def _q_sorted(s, p):
+    n = len(s)
+    if not n:
         return None
-    k = (len(s) - 1) * p
-    lo, hi = int(k), min(int(k) + 1, len(s) - 1)
+    k = (n - 1) * p
+    lo = int(k)
+    hi = lo + 1 if lo + 1 < n else lo
     return s[lo] + (s[hi] - s[lo]) * (k - lo)
 
 
+def q(vals, p):
+    """The p-quantile, linear interpolation (as scripts/cmux-next/bench_arms.py); None for no values."""
+    s = sorted(vals)
+    return _q_sorted(s, p)
+
+
 STATS = {"p50": lambda v: q(v, .5), "p95": lambda v: q(v, .95), "p99": lambda v: q(v, .99), "max": max}
+_STAT_Q = {STATS["p50"]: .5, STATS["p95"]: .95, STATS["p99"]: .99}
 
 
 def resample(jobs, rng):
@@ -64,13 +71,51 @@ def resample(jobs, rng):
     return out
 
 
+def _prepare_jobs(jobs):
+    n_jobs = len(jobs)
+    return (n_jobs, range(n_jobs), n_jobs.bit_length(),
+            [(j, range(len(j)), len(j), len(j).bit_length()) for j in jobs])
+
+
+def _draw_fast(n_jobs, job_range, k_jobs, jobs_meta, getrandbits):
+    out = []
+    append = out.append
+    for _ in job_range:
+        r = getrandbits(k_jobs)
+        while r >= n_jobs:
+            r = getrandbits(k_jobs)
+        j, j_range, nj, kj = jobs_meta[r]
+        for _ in j_range:
+            idx = getrandbits(kj)
+            while idx >= nj:
+                idx = getrandbits(kj)
+            append(j[idx])
+    return out
+
+
 def boot(jobs, f, rng):
     """95 % interval of f over an arm given as a list of per-job sample lists; None for fewer than 2 samples."""
     jobs = [j for j in jobs if j]
     if sum(len(j) for j in jobs) < 2:
         return None
-    xs = sorted(f(resample(jobs, rng)) for _ in range(BOOT))
-    return [round(q(xs, .025), 2), round(q(xs, .975), 2)]
+    if type(rng) is random.Random:
+        getrandbits = rng.getrandbits
+        n_jobs, job_range, k_jobs, jobs_meta = _prepare_jobs(jobs)
+        p = _STAT_Q.get(f)
+        xs = []
+        xs_append = xs.append
+        if p is not None:
+            for _ in range(BOOT):
+                out = _draw_fast(n_jobs, job_range, k_jobs, jobs_meta, getrandbits)
+                out.sort()
+                xs_append(_q_sorted(out, p))
+        else:
+            for _ in range(BOOT):
+                xs_append(f(_draw_fast(n_jobs, job_range, k_jobs, jobs_meta, getrandbits)))
+        xs.sort()
+    else:
+        xs = sorted(f(resample(jobs, rng)) for _ in range(BOOT))
+    return [round(_q_sorted(xs, .025), 2), round(_q_sorted(xs, .975), 2)]
 
 
 def boot_delta(a_jobs, b_jobs, f, rng):
@@ -78,8 +123,28 @@ def boot_delta(a_jobs, b_jobs, f, rng):
     a_jobs, b_jobs = [j for j in a_jobs if j], [j for j in b_jobs if j]
     if sum(map(len, a_jobs)) < 2 or sum(map(len, b_jobs)) < 2:
         return None
-    xs = sorted(f(resample(b_jobs, rng)) - f(resample(a_jobs, rng)) for _ in range(BOOT))
-    return [round(q(xs, .025), 2), round(q(xs, .975), 2)]
+    if type(rng) is random.Random:
+        getrandbits = rng.getrandbits
+        na, a_range, ka, a_meta = _prepare_jobs(a_jobs)
+        nb, b_range, kb, b_meta = _prepare_jobs(b_jobs)
+        p = _STAT_Q.get(f)
+        xs = []
+        xs_append = xs.append
+        if p is not None:
+            for _ in range(BOOT):
+                out_b = _draw_fast(nb, b_range, kb, b_meta, getrandbits)
+                out_b.sort()
+                out_a = _draw_fast(na, a_range, ka, a_meta, getrandbits)
+                out_a.sort()
+                xs_append(_q_sorted(out_b, p) - _q_sorted(out_a, p))
+        else:
+            for _ in range(BOOT):
+                xs_append(f(_draw_fast(nb, b_range, kb, b_meta, getrandbits))
+                          - f(_draw_fast(na, a_range, ka, a_meta, getrandbits)))
+        xs.sort()
+    else:
+        xs = sorted(f(resample(b_jobs, rng)) - f(resample(a_jobs, rng)) for _ in range(BOOT))
+    return [round(_q_sorted(xs, .025), 2), round(_q_sorted(xs, .975), 2)]
 
 
 def verdict(delta_ci, aa_ci, jobs_a, jobs_b, aa_jobs=(0, 0), n=(0, 0), stat="p50", a_value=0.0):
@@ -252,6 +317,7 @@ def compare(bench, arms, seed=SEED):
         a_jobs, b_jobs = [j for j in a_jobs if j], [j for j in b_jobs if j]
         ja, jb = len(a_jobs), len(b_jobs)
         a1, a2 = a_jobs[0::2], a_jobs[1::2]
+        flat1, flat2 = [v for j in a1 for v in j], [v for j in a2 for v in j]
         row = {"key": key, "metric": metric, "unit": unit, "jobs_a": ja, "jobs_b": jb, "n_a": len(a), "n_b": len(b),
                "a": {}, "b": {}, "delta": {}, "aa": {}, "verdict": {}}
         if key in missed:
@@ -266,7 +332,6 @@ def compare(bench, arms, seed=SEED):
             row["a"][st] = [round(f(a), 2), boot(a_jobs, f, rng)]
             row["b"][st] = [round(f(b), 2), boot(b_jobs, f, rng)]
             row["delta"][st] = [round(f(b) - f(a), 2), boot_delta(a_jobs, b_jobs, f, rng)]
-            flat1, flat2 = [v for j in a1 for v in j], [v for j in a2 for v in j]
             row["aa"][st] = ([round(f(flat2) - f(flat1), 2), boot_delta(a1, a2, f, rng)] if flat1 and flat2
                              else [None, None])
             if unit == "replicate":

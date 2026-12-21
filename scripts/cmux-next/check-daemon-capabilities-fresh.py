@@ -74,27 +74,22 @@ def read(root: Path, rev: str | None, path: str) -> str:
                           check=True, capture_output=True).stdout.decode("utf-8")
 
 
+_STRIP_COMMENTS_RE = re.compile(r'("(?:\\[\s\S]|[^"\\])*(?:"|\\|$))|//[^\n]*|/\*[\s\S]*?(?:\*/|$)')
+
+
+def _strip_comments_repl(match: re.Match) -> str:
+    quoted = match.group(1)
+    if quoted is not None:
+        return quoted
+    tok = match.group(0)
+    return "\n" * tok.count("\n") if tok.startswith("/*") else ""
+
+
 def strip_comments(source: str) -> str:
     """Drops // and /* */ comments outside string literals, keeping line breaks."""
-    out, i, n = [], 0, len(source)
-    while i < n:
-        if source.startswith("//", i):
-            j = source.find("\n", i)
-            i = n if j < 0 else j
-        elif source.startswith("/*", i):
-            j = source.find("*/", i + 2)
-            out.append("\n" * source.count("\n", i, n if j < 0 else j))
-            i = n if j < 0 else j + 2
-        elif source[i] == '"':
-            j = i + 1
-            while j < n and source[j] != '"':
-                j += 2 if source[j] == "\\" else 1
-            out.append(source[i:j + 1])
-            i = j + 1
-        else:
-            out.append(source[i])
-            i += 1
-    return "".join(out)
+    if "//" not in source and "/*" not in source:
+        return source
+    return _STRIP_COMMENTS_RE.sub(_strip_comments_repl, source)
 
 
 def type_body(source: str, kind: str, name: str) -> str | None:
@@ -190,6 +185,8 @@ def catalog_strays(source: str, where: str) -> list[str]:
     check-app-capability-references.py reads every Sources file with it (rule 4), so both checks refuse the
     same members.
     """
+    if "DaemonCapability" not in source or ("enum" not in source and "extension" not in source):
+        return []
     code = strip_comments(source)
     strays = []
     for match in CATALOG_TYPE.finditer(code):

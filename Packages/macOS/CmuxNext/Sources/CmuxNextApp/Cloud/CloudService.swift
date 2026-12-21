@@ -43,10 +43,9 @@ final class CloudService {
     @ObservationIgnored let hostReplica: CloudHostReplicaFollower
     /// Cloud model setup readiness and Settings > Cloud > Cloud models connector (`cloud.setup.state`, `cloud.setUp`, `cloud.connect`).
     @ObservationIgnored let setup = CloudSetup()
-    /// Chief hands: levels, presence key and requests waiting for the owner.
     @ObservationIgnored let hands: HandsService
+    @ObservationIgnored lazy var staffFlags = StaffFlagsService.live(auth: auth, configuration: configuration); @ObservationIgnored let staffFlagsPresenter = StaffFlagsWindowPresenter()
     @ObservationIgnored let machines: MachineRegistry
-    /// Bundled `cmux-tui` binary and daemon state directory.
     @ObservationIgnored let binary: URL?
     @ObservationIgnored let tuiState: URL?
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
@@ -98,10 +97,10 @@ final class CloudService {
         let shareDefault = shareAPI == ownerAPI ? identity : install(shareAPI, "install-share")
         shareInstalls = ShareInstalls(root: paths.root, given: [(ownerAPI, identity), (shareAPI, shareDefault)], fallback: shareDefault,
                                       accepts: { [configuration] in configuration.acceptsShareAPI($0) }, make: install)
-        machineAPI = CloudDaemon.workerMachines(baseURL: configuration.ownerAPIBaseURL(), accessToken: { try await auth.tokens().access },
+        machineAPI = CloudDaemon.workerMachines(baseURL: configuration.cloudVMClientBaseURL(), accessToken: { try await auth.tokens().access },
                                                 teamID: { (try? await identity.installToken()).flatMap(MacInstallIdentity.team(ofToken:)) },
                                                 machineIO: machineIO, installToken: { try await identity.installToken() },
-                                                buildSpace: configuration.buildSpace)
+                                                buildSpace: configuration.buildSpace, cloudBackend: configuration.cloudBackendOverride())
         hostReplica = CloudHostReplicaFollower(origin: HomeCloudLease.origin(configuration.ownerAPIBaseURL()), clientVersion: clientVersion,
             installToken: { [installIdentity] in
                 let token = try await installIdentity.installToken()
@@ -285,7 +284,7 @@ final class CloudService {
             for share in await shareInstalls.ended(except: installIdentity) { await share.signOut(stackUser: stackUser, session: { try await auth.tokens().access }) }
         }
         do { try await clearPeerTails(LaunchIdentity.current().build, work) } catch { logger.error("clear peer tails on sign-out: \(String(describing: error), privacy: .public)") }
-        await auth.signOut()
+        staffFlags.clear(); staffFlagsPresenter.close(); await auth.signOut()
     }
 
     private func installSignedIn() async {

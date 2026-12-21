@@ -37,6 +37,12 @@ import {
   highContrastLookValues,
   type HighContrastChatVariable,
 } from "./highContrastLook.experiment";
+import {
+  resolveTranscriptColorArm,
+  transcriptColorAttribute,
+  transcriptColorLook,
+  type TranscriptColorArm,
+} from "./transcriptColor.experiment";
 import { threadMinimapLayout } from "./threadMinimap/layout.experiment";
 import {
   CHAT_UI_FONT_KEY,
@@ -602,6 +608,7 @@ let picked = "[]";
 /// Whether a `display` value has come (host's or the page's own change); until then picks are unknown and modules keep the page's copy.
 let received = false;
 let highContrastArm: keyof typeof highContrastLook.arms = "off";
+let transcriptColorArm: TranscriptColorArm = "off";
 /// The faces value last applied (CHAT_FONT_FACES_KEY), by its cheap key (chatFontFacesKey).
 let appliedFacesKey = "";
 const listeners = new Set<() => void>();
@@ -611,6 +618,7 @@ export function applyChatDisplay(
   root: HTMLElement,
   display: ChatDisplay,
   look: keyof typeof highContrastLook.arms = highContrastArm,
+  semanticColor: TranscriptColorArm = transcriptColorArm,
 ): void {
   for (const [name, value] of Object.entries(chatDisplayVariables(display))) {
     if (value === null) root.style.removeProperty(name);
@@ -622,9 +630,11 @@ export function applyChatDisplay(
   }
   // The look's choices the stylesheet draws by selector (data-transcript-*); none for cmux. A style-only root (a test shim) has no attributes.
   if (typeof root.setAttribute !== "function") return;
+  const effectiveSemanticColor: TranscriptColorArm = look === "high" ? "off" : semanticColor;
   for (const [name, value] of Object.entries({
     ...transcriptLookAttributes(display.transcriptLook),
     ...chatPartAttributes(display),
+    "data-transcript-color": transcriptColorAttribute(effectiveSemanticColor),
   })) {
     if (value === null) root.removeAttribute(name);
     else root.setAttribute(name, value);
@@ -709,6 +719,7 @@ function showChatDisplay(values: Values): void {
   configureKeyStyle(raw);
   const readingValues = readingLookValues(raw, experimentArm(readingLook));
   const nextHighContrastArm = experimentArm(highContrastLook);
+  const nextTranscriptColorArm = resolveTranscriptColorArm(raw, experimentArm(transcriptColorLook));
   const next = resolveChatDisplay(highContrastLookValues(readingValues, nextHighContrastArm));
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
   const renderPipeline = raw["experiments.chat_render_pipeline"] === true;
@@ -754,8 +765,8 @@ function showChatDisplay(values: Values): void {
   const pickedNow = JSON.stringify(PICKED_KEYS.map((key) => raw[key] ?? null));
   const first = !received;
   received = true;
-  const same = JSON.stringify(next) === JSON.stringify(current);
-  const sameLook = nextHighContrastArm === highContrastArm;
+  const same = sameChatDisplay(next, current);
+  const sameLook = nextHighContrastArm === highContrastArm && nextTranscriptColorArm === transcriptColorArm;
   // A font pack's faces (chatFontFaces.ts): a new map replaces the declared faces; once loaded the estimate measures them (measure stacks change), and a new look makes the transcript re-measure every row, like a bundled face load below.
   // An unchanged map (same key; a host push brings a new object each time) applies nothing.
   const rawFaces = raw[CHAT_FONT_FACES_KEY];
@@ -831,12 +842,15 @@ function showChatDisplay(values: Values): void {
     // The faces changed what the measure stacks name until they load.
     if (facesChanged) current = { ...current };
     highContrastArm = nextHighContrastArm;
-    if (typeof document !== "undefined") applyChatDisplay(document.documentElement, current, nextHighContrastArm);
+    transcriptColorArm = nextTranscriptColorArm;
+    if (typeof document !== "undefined")
+      applyChatDisplay(document.documentElement, current, nextHighContrastArm, nextTranscriptColorArm);
     for (const listener of listeners) listener();
     return;
   }
   current = next;
   highContrastArm = nextHighContrastArm;
+  transcriptColorArm = nextTranscriptColorArm;
   // A bundled face loads after this event: then the estimate measures it (its measure stack changes), and a new look (same values) makes the transcript re-measure every row, offscreen too (App.tsx `measuredLook`).
   const uiFont = next.uiFont;
   loadChatUiFont(uiFont, () => {
@@ -844,7 +858,8 @@ function showChatDisplay(values: Values): void {
     current = { ...current };
     for (const listener of listeners) listener();
   });
-  if (typeof document !== "undefined") applyChatDisplay(document.documentElement, next, nextHighContrastArm);
+  if (typeof document !== "undefined")
+    applyChatDisplay(document.documentElement, next, nextHighContrastArm, nextTranscriptColorArm);
   for (const listener of listeners) listener();
 }
 
@@ -1067,3 +1082,52 @@ export const useFeatureTipsOn = (): boolean =>
   useSyncExternalStore(subscribe, featureTipsSnapshot, featureTipsSnapshot);
 /// The live look; layouts measured at old metrics are remeasured.
 export const useChatDisplay = (): ChatDisplay => useSyncExternalStore(subscribe, snapshot, snapshot);
+
+function sameTranscriptLook(a: ResolvedTranscriptLook, b: ResolvedTranscriptLook): boolean {
+  if (a === b) return true;
+  if (a.look !== b.look) return false;
+  const ta = a.tokens;
+  const tb = b.tokens;
+  if (ta === tb) return true;
+  let aCount = 0;
+  for (const key in ta) {
+    if (!Object.hasOwn(ta, key)) continue;
+    const va = ta[key];
+    if (va === undefined) continue;
+    aCount += 1;
+    if (tb[key] !== va) return false;
+  }
+  let bCount = 0;
+  for (const key in tb) {
+    if (Object.hasOwn(tb, key) && tb[key] !== undefined) bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+function sameChatDisplay(a: ChatDisplay, b: ChatDisplay): boolean {
+  if (a === b) return true;
+  return (
+    a.harnessPlacement === b.harnessPlacement &&
+    a.managedHarnessPlacement === b.managedHarnessPlacement &&
+    a.width === b.width &&
+    a.fullWidth === b.fullWidth &&
+    a.font === b.font &&
+    a.uiFont === b.uiFont &&
+    a.uiFamily === b.uiFamily &&
+    a.proseFamily === b.proseFamily &&
+    a.fontSize === b.fontSize &&
+    a.lineHeight === b.lineHeight &&
+    a.codeFamily === b.codeFamily &&
+    a.codeScale === b.codeScale &&
+    a.codeLigatures === b.codeLigatures &&
+    a.sessionInfo === b.sessionInfo &&
+    a.railSide === b.railSide &&
+    a.minimal === b.minimal &&
+    a.environmentPlacement === b.environmentPlacement &&
+    a.replyFont === b.replyFont &&
+    a.replyFontSize === b.replyFontSize &&
+    a.promptFont === b.promptFont &&
+    a.promptFontSize === b.promptFontSize &&
+    sameTranscriptLook(a.transcriptLook, b.transcriptLook)
+  );
+}

@@ -79,44 +79,81 @@ const live = (share: ChatShare) => share.state === "active" || share.state === "
 /** The dialog's rows from the chat's shares: invitees across live shares (oldest first, one row per
  * account), viewer links, and the invite link of the newest live share that has invitees. */
 export function shareView(shares: readonly ChatShare[]): ShareView {
-  const open = shares.filter(live);
+  const open: ChatShare[] = [];
   const people = new Map<string, SharePerson>();
-  for (const share of open) {
-    for (const invitee of share.invitees) {
+  const links: ChatShare[] = [];
+  let inviteShare: ChatShare | undefined;
+  let guestsNow = 0;
+
+  for (let i = 0; i < shares.length; i += 1) {
+    const share = shares[i]!;
+    if (!live(share)) continue;
+    open.push(share);
+    const guests = share.guests;
+    const isLink = share.role === "view";
+    if (isLink) links.push(share);
+
+    let guestJoinedByAccount: Map<string, boolean> | undefined;
+    if (share.invitees.length > 0 && guests.length > 0) {
+      guestJoinedByAccount = new Map<string, boolean>();
+      for (let g = 0; g < guests.length; g += 1) {
+        const guest = guests[g]!;
+        if (isLink && guest.joined) guestsNow += 1;
+        const account = guest.account;
+        if (account === null) continue;
+        if (guest.joined) guestJoinedByAccount.set(account, true);
+        else if (!guestJoinedByAccount.has(account)) guestJoinedByAccount.set(account, false);
+      }
+    } else if (isLink) {
+      for (let g = 0; g < guests.length; g += 1) {
+        if (guests[g]!.joined) guestsNow += 1;
+      }
+    }
+
+    let hasInvited = false;
+    for (let j = 0; j < share.invitees.length; j += 1) {
+      const invitee = share.invitees[j]!;
       if (invitee.state !== "invited") continue;
-      const theirs = share.guests.filter((guest) => guest.account === invitee.account);
-      const joined = theirs.some((guest) => guest.joined);
-      const opened = theirs.length > 0;
+      hasInvited = true;
+      const joinedFlag = guestJoinedByAccount?.get(invitee.account);
+      const opened = joinedFlag !== undefined;
+      const joined = joinedFlag === true;
       const known = people.get(invitee.account);
       if (known) {
         known.joined ||= joined;
         known.opened ||= opened;
-      } else people.set(invitee.account, { account: invitee.account, role: invitee.role, joined, opened });
+      } else {
+        people.set(invitee.account, { account: invitee.account, role: invitee.role, joined, opened });
+      }
+    }
+
+    if (hasInvited && (!inviteShare || share.createdAt > inviteShare.createdAt)) {
+      inviteShare = share;
     }
   }
-  // Every live view-role share is a bearer link, whatever invite records it also holds: Restricted
-  // must end each one, or a link would keep working while the dialog says Restricted.
-  const links = open.filter((share) => share.role === "view");
-  const inviteShare = [...open]
-    .filter((share) => share.invitees.some((invitee) => invitee.state === "invited"))
-    .sort((a, b) => b.createdAt - a.createdAt)[0];
+
   // One row per account (it may have asked on two live shares of the chat; the host approves or
   // declines every one), and none for an account that has access by now.
   const requests = new Map<string, ShareAccessRequest>();
-  for (const share of open) {
-    for (const request of share.requests ?? []) {
+  for (let i = 0; i < open.length; i += 1) {
+    const shareRequests = open[i]!.requests;
+    if (!shareRequests?.length) continue;
+    for (let j = 0; j < shareRequests.length; j += 1) {
+      const request = shareRequests[j]!;
       if (people.has(request.account) || requests.has(request.account)) continue;
       requests.set(request.account, request);
     }
   }
-  const guestsNow = links.reduce((count, share) => count + share.guests.filter((guest) => guest.joined).length, 0);
+  const sortedRequests = requests.size > 0 ? [...requests.values()] : [];
+  if (sortedRequests.length > 1) sortedRequests.sort((a, b) => a.requestedAt - b.requestedAt);
+
   return {
     people: [...people.values()],
     general: links.length > 0 ? "anyone" : "restricted",
     links,
     inviteUrl: inviteShare?.inviteUrl ?? null,
     guestsNow,
-    requests: [...requests.values()].sort((a, b) => a.requestedAt - b.requestedAt),
+    requests: sortedRequests,
   };
 }
 

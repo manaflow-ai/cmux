@@ -7,7 +7,8 @@ import UIKit
 /// `-CmuxMobileLinkDemoPress` it selects nothing and only says where the fixture's cell is,
 /// for a UI test's real long press. A window element (`terminal.linkdemo.probe`) carries
 /// `ready SCENARIO link=URL|none point=X,Y`, then ` copied=TEXT` once the app copies
-/// something (a UI test runner cannot read the app's pasteboard).
+/// something (a UI test runner cannot read the app's pasteboard), and ` opened=URL` once the
+/// menu's Open Link opens one.
 @MainActor
 enum TerminalLinkDemo {
     /// A fixture row (found by `row`), then `text` on it (or `columns` of the row `below`
@@ -35,6 +36,14 @@ enum TerminalLinkDemo {
         "punct": Scenario(row: "7 punct", text: "blog"),
         "prose": Scenario(row: "8 prose", text: "nothing to open here"),
         "two-links": Scenario(row: "9 two", text: "https://a.test and https://b.test"),
+        // A path Codex wrapped after a `/` short of the edge: its first row's home folder,
+        // and its file's name on the last row.
+        "codex-head": Scenario(row: "10 codex", text: "Users"),
+        "codex-tail": Scenario(row: "proof.html", text: "proof.html", part: 0...4),
+        // T124: a path under the Mac's home folder, and a press on the blank end of the row
+        // above one (a finger's touch reads a little high).
+        "home-path": Scenario(row: "11 home", text: "reports"),
+        "home-near": Scenario(row: "12 near", columns: 32...32),
     ]
 
     static func start(on page: TerminalViewController) {
@@ -89,6 +98,12 @@ enum TerminalLinkDemo {
             Probe.value = "missing text \(name)"
             return
         }
+        // Open Link still opens; the probe also says what it opened.
+        let open = page.selection.openLink
+        page.selection.openLink = { url, action in
+            Probe.opened = url.absoluteString
+            open?(url, action)
+        }
         let rect = page.selection.debugWindowRect(of: start)
         let point = "point=\(Int(rect.midX)),\(Int(rect.midY))"
         if pressOnly {
@@ -105,6 +120,8 @@ enum TerminalLinkDemo {
         static var value = "waiting"
         /// The text the app last put on the pasteboard while the demo ran.
         static var copied: String?
+        /// The link the menu's Open Link last opened.
+        static var opened: String?
         private static var observer: NSObjectProtocol?
 
         static func install(in window: UIWindow?) {
@@ -124,7 +141,7 @@ enum TerminalLinkDemo {
         }
 
         override var accessibilityValue: String? {
-            get { Self.value + (Self.copied.map { " copied=\($0)" } ?? "") }
+            get { Self.value + (Self.opened.map { " opened=\($0)" } ?? "") + (Self.copied.map { " copied=\($0)" } ?? "") }
             set {}
         }
     }

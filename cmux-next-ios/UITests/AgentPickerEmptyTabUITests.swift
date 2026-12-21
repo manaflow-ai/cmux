@@ -104,16 +104,20 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: 20), "the picker shows on an empty tab\n\(app.debugDescription)")
         XCTAssertEqual(picker.value as? String, "Loading", "it loads until the Mac answers")
         attach(app, "\(shot)-1-empty-loading")
-        // The Mac answered: its start model and effort.
+        // The Mac answered: its start model on the picker, its start effort on the effort chip
+        // beside it (its own picker, as the Workspaces list's inline composer draws it).
         let startEffortName = mac.effortNames[mac.startEffort] ?? mac.startEffort
-        XCTAssertTrue(wait(picker, value: "\(mac.startModel), \(startEffortName)", timeout: 15),
-                      "the Mac's start model and effort: \(String(describing: picker.value))")
+        let effort = app.buttons["agentChat.composer.effort"].firstMatch
+        XCTAssertTrue(wait(picker, predicate: Self.names(mac.startModel), timeout: 15),
+                      "the Mac's start model: \(String(describing: picker.value))")
+        XCTAssertTrue(wait(effort, predicate: NSPredicate(format: "label == %@", "Effort, \(startEffortName)"), timeout: 5),
+                      "the Mac's start effort on its own chip: \(effort.label)")
         XCTAssertTrue(app.staticTexts[message].exists == false, "nothing was sent")
         attach(app, "\(shot)-2-empty-mac-values")
-        // The menu: the harness, Mode and Effort.
+        // The menu: the harness and its models; the effort is its own chip, not a row here.
         picker.tap()
         XCTAssertTrue(row(app, harness).waitForExistence(timeout: 5), "the \(harness) row\n\(app.debugDescription)")
-        XCTAssertTrue(row(app, "Effort").exists, "the Effort row")
+        XCTAssertFalse(row(app, "Effort").exists, "no Effort row in the model menu")
         attach(app, "\(shot)-3-menu")
         // The models: exactly the Mac's.
         row(app, harness).tap()
@@ -124,23 +128,25 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         attach(app, "\(shot)-4-models")
         app.buttons[pickModel].firstMatch.tap()
         pause(0.8)
-        // The effort levels of the picked model: exactly the Mac's.
-        picker.tap()
-        XCTAssertTrue(row(app, "Effort").waitForExistence(timeout: 5), "the Effort row")
-        row(app, "Effort").tap()
+        // The effort levels of the picked model: exactly the Mac's (the model's own one marked
+        // "(Default)"), on the effort chip's menu.
+        XCTAssertTrue(effort.waitForExistence(timeout: 5), "the effort chip")
+        effort.tap()
         let levels = mac.levels[pickModel] ?? []
         XCTAssertFalse(levels.isEmpty, "the Mac reported levels for \(pickModel)")
         for level in levels {
             let name = mac.effortNames[level] ?? level
-            XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 5), "the Mac's level \(name)\n\(app.debugDescription)")
+            XCTAssertTrue(Self.level(app, name).waitForExistence(timeout: 5), "the Mac's level \(name)\n\(app.debugDescription)")
         }
         // The effort option's own "Default" is not a level of the model.
         XCTAssertFalse(app.buttons["Default"].exists, "only the model's levels")
         attach(app, "\(shot)-5-efforts")
         let effortName = mac.effortNames[pickEffort] ?? pickEffort
-        app.buttons[effortName].firstMatch.tap()
-        XCTAssertTrue(wait(picker, value: "\(pickModel), \(effortName)", timeout: 5),
-                      "the picks show before anything is sent: \(String(describing: picker.value))")
+        Self.level(app, effortName).tap()
+        XCTAssertTrue(wait(picker, predicate: Self.names(pickModel), timeout: 5),
+                      "the picked model shows before anything is sent: \(String(describing: picker.value))")
+        XCTAssertTrue(wait(effort, predicate: NSPredicate(format: "label == %@", "Effort, \(effortName)"), timeout: 5),
+                      "the picked effort shows before anything is sent: \(effort.label)")
         attach(app, "\(shot)-6-picked")
         // The first message: the chat starts on the Mac with the picks, and runs them.
         send(message, in: app)
@@ -148,18 +154,17 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         XCTAssertTrue(text(app, "Starting").waitForNonExistence(timeout: 30), "the chat starts\n\(app.debugDescription)")
         openComposer(app)
         // The started chat's own report (it names its mode too): the picked model and effort.
-        XCTAssertTrue(wait(picker, predicate: NSPredicate(format: "value BEGINSWITH %@ AND value ENDSWITH %@", "\(pickModel), ", ", \(effortName)"),
-                           timeout: 15), "the started chat runs the picks: \(String(describing: picker.value))")
+        XCTAssertTrue(wait(picker, predicate: Self.names(pickModel), timeout: 15),
+                      "the started chat runs the picked model: \(String(describing: picker.value))")
+        XCTAssertTrue(wait(effort, predicate: NSPredicate(format: "label == %@", "Effort, \(effortName)"), timeout: 15),
+                      "the started chat runs the picked effort: \(effort.label)")
         attach(app, "\(shot)-7-started-with-picks")
-        // The started chat's modes: every mode its agent reports (the demo agent: Manual, Accept edits,
-        // Plan, Auto), the ones that do not ask before each change included; a phone showed only the
-        // asking ones before T45.
+        // The model menu lists models only: no Mode row (Aziz, 2026-12-18: "this should just be a
+        // simple list of all models").
         picker.tap()
-        XCTAssertTrue(row(app, "Mode").waitForExistence(timeout: 5), "the Mode row\n\(app.debugDescription)")
-        row(app, "Mode").tap()
-        let shown = ["Manual", "Accept edits", "Plan", "Auto"].filter { app.buttons[$0].firstMatch.waitForExistence(timeout: 5) }
-        attach(app, "\(shot)-8-modes")
-        XCTAssertEqual(shown, ["Manual", "Accept edits", "Plan", "Auto"], "every mode the agent reports\n\(app.debugDescription)")
+        XCTAssertTrue(row(app, harness).waitForExistence(timeout: 5), "the \(harness) row\n\(app.debugDescription)")
+        XCTAssertFalse(row(app, "Mode").exists, "no Mode row in the model menu\n\(app.debugDescription)")
+        attach(app, "\(shot)-8-menu-started")
         app.terminate()
     }
 
@@ -204,10 +209,23 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         app.buttons["Send"].firstMatch.tap()
     }
 
+    /// The picker's value names `model` (and, after it, the mode when one is named).
+    static func names(_ model: String) -> NSPredicate {
+        NSPredicate(format: "value == %@ OR value BEGINSWITH %@", model, "\(model), ")
+    }
+
+    /// A level of the open effort menu: its name, or its name marked "(Default)".
+    @MainActor
+    static func level(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", name, "\(name) (Default)")).firstMatch
+    }
+
     /// A row of the open picker menu, never the picker button behind it.
     @MainActor
     private func row(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", prefix, "agentChat.composer.model")).firstMatch
+        // Never the effort chip either ("Effort, High" starts with "Effort").
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@ AND identifier != %@",
+                                         prefix, "agentChat.composer.model", "agentChat.composer.effort")).firstMatch
     }
 
     @MainActor

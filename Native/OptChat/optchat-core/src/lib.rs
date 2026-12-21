@@ -24,8 +24,9 @@ pub use compact::{
 pub use memory::{free_node_text, most_due, Checkpoint, Memory, NotRunning, Store, Work, AHEAD};
 pub use node::{Kind, NodeId};
 pub use render::{
-    block_cuts, block_pieces, cache_marks, cache_pieces, mark_piece, render_parts, render_view,
-    view_line, zoom, RenderedView, ZoomError, BLOCK_LINES, LOOKBACK_BLOCKS, MARK_REACH,
+    block_cuts, block_pieces, cache_marks, cache_pieces, mark_piece, render_compact_view,
+    render_parts, render_view, view_line, zoom, RenderedView, ZoomError, BLOCK_LINES,
+    LOOKBACK_BLOCKS, MARK_REACH,
 };
 pub use render::{
     deleted, delta_line, delta_range, edit_of, frozen_text, retracted, turn_input, Frozen,

@@ -3386,7 +3386,7 @@ class Orchestrator:
                         rec["series_stats"] = [[b.get("unix_ms"), (b.get("host_stats") or {}).get("kbps")]
                                                for b in rep.get("series") or []]
             else:
-                rec["error"] = (viewer.stderr.read() if viewer.poll() is not None else "timeout")[-400:]
+                rec.update(self.no_report(viewer, host))
         except Exception as e:  # noqa: BLE001 - a broken attempt is a failed attempt
             rec["error"] = repr(e)
         finally:
@@ -3407,19 +3407,26 @@ class Orchestrator:
                         p.wait()
         return rec
 
+    def no_report(self, viewer, host):
+        """A trial the viewer never reported: its error, and the host's side of it. A host that
+        sent 0 bytes said why only in its stderr, which the report did not keep (12-16 ultra
+        pair: every leg "no marker within 15 s (bytes 0 ...)" and nothing from the host)."""
+        err = (viewer.stderr.read() if viewer.poll() is not None else "timeout")[-400:]
+        return {"error": err, "host_error": self.host_failure(host)}
+
     def host_failure(self, host):
-        """Why the host side said nothing: its exit status and stderr tail (serve.err for a
-        synthetic serve, which sends stderr there; the pipe otherwise)."""
+        """Why the host side said nothing: its exit status and stderr tail. `cmux-rd serve`
+        writes stderr to state/serve.err both as a synthetic serve and under the rig; an exited
+        rig-call adds its own pipe."""
         code = host.poll()
         state = "running" if code is None else f"exit {code}"
         try:
-            if self.synthetic:
-                tail = self.host.run(f"tail -c 600 {shlex.quote(self.root + '/state/serve.err')}", timeout=30)
-            else:
-                tail = host.stderr.read()[-600:] if code is not None else ""
+            tail = self.host.run(f"tail -c 600 {shlex.quote(self.root + '/state/serve.err')}", timeout=30)
+            if not self.synthetic and code is not None:
+                tail = (tail or "") + (host.stderr.read() or "")[-600:]
         except Exception as e:  # noqa: BLE001 - the reason is best effort
             tail = f"(stderr unread: {e!r})"
-        return f"{state}; stderr: {tail.strip() or '(empty)'}"
+        return f"{state}; stderr: {(tail or '').strip() or '(empty)'}"
 
     def first_frame_breakdown(self, rec, timing, offset_ns):
         """connect -> first decoded frame, split with the host's log (ms, viewer clock).

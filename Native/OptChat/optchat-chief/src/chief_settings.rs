@@ -235,15 +235,18 @@ impl ChiefSettings {
 
     /// Whether a message the acpmux session `name` sent through the owner's
     /// CLI may drive `tell` and `spawn` to the Chief's own subagents: the
-    /// setting is on and the name (or, for a peer's `host/name`, its last
-    /// part) matches `relay.trustedAgents` or is the `contact` session.
+    /// setting is on and the full name matches `relay.trustedAgents` or is the `contact` session.
     pub fn trusts_agent(&self, name: &str) -> bool {
         if !self.trust_agents {
             return false;
         }
         let name = name.trim();
         let short = name.rsplit('/').next().unwrap_or(name);
-        if short.is_empty() {
+        // These names are placeholders for unsigned or internal deliveries,
+        // including old CLI inbox rows. They identify no contact.
+        // Chief handles are display labels made by folding case and
+        // punctuation. Several distinct sessions can have the same handle.
+        if matches!(short, "" | "acpmux" | "unverified") || short.starts_with("chief:") {
             return false;
         }
         let contact = self
@@ -251,12 +254,15 @@ impl ChiefSettings {
             .as_deref()
             .and_then(|c| c.split_once('/'))
             .map(|(_, session)| session);
-        if contact == Some(short) {
-            return true;
+        // Local children are named parent/short. A matching last
+        // component is not proof that a peer or contact sent this.
+        if name.contains('/') {
+            return self
+                .trusted_agents
+                .iter()
+                .any(|p| p.contains('/') && glob_matches(p, name));
         }
-        self.trusted_agents
-            .iter()
-            .any(|p| glob_matches(p, name) || glob_matches(p, short))
+        contact == Some(name) || self.trusted_agents.iter().any(|p| glob_matches(p, name))
     }
 
     pub fn to_json(&self) -> Value {
@@ -454,6 +460,33 @@ mod trusted_agent_tests {
         assert!(!s.trusts_agent("lane-a"));
         assert!(!s.trusts_agent("coord-lane"));
         assert!(!s.trusts_agent(""));
+    }
+
+    #[test]
+    fn neither_relay_nor_fallback_can_be_a_trusted_contact() {
+        for who in ["acpmux", "unverified", "chief:lead", "local/chief:lead"] {
+            let s = ChiefSettings {
+                contact: Some(format!("mac/{who}")),
+                trusted_agents: vec![who.to_owned()],
+                ..ChiefSettings::default()
+            };
+            assert!(!s.trusts_agent(who));
+        }
+    }
+
+    #[test]
+    fn a_child_does_not_inherit_the_matching_contact_or_lane() {
+        let s = ChiefSettings {
+            contact: Some("mac/lead".into()),
+            trusted_agents: vec!["ops".into(), "project/privileged".into()],
+            ..ChiefSettings::default()
+        };
+        assert!(s.trusts_agent("lead"));
+        // A local parent named mac can also create mac/lead.
+        assert!(!s.trusts_agent("mac/lead"));
+        assert!(!s.trusts_agent("parent/lead"));
+        assert!(!s.trusts_agent("parent/ops"));
+        assert!(s.trusts_agent("project/privileged"));
     }
 
     #[test]

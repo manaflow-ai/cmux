@@ -1601,7 +1601,8 @@ export const SubagentTray = memo(function SubagentTray({
             </span>
           )}
         </Button>
-        {crownStateGlyph(headStatus, undefined)}
+        {/* Each finished row already renders its own DoneCheck; omit the redundant lone header checkmark next to the toolbar divider. */}
+        {headStatus !== "done" && crownStateGlyph(headStatus, undefined)}
         {renderCrownTools()}
       </div>,
       undefined,

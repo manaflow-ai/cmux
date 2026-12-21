@@ -3,6 +3,7 @@ import CmuxConnectivityTelemetry
 import CmuxMobileAgentChat
 import CmuxMobileArtifacts
 import struct CmuxMobileModel.DevSwitch
+import class CmuxMobileModel.TabLaunchTrace
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -83,6 +84,9 @@ public final class AcpmuxHub {
     /// A chat with a tab here turned out to be gone from the Mac (`AcpmuxHub+ChatPresence.swift`).
     /// `nothingShown`: its tab never showed a record of it (a tab opened on a chat already gone).
     @ObservationIgnored public var onChatGone: (@MainActor (_ sessionID: String, _ nothingShown: Bool) -> Void)?
+    /// The Mac's agents changed (`_acpmux/harnesses_changed`): a profile, a probe, or the person's
+    /// New Agent Chat trio (`{newChatTrio}` alone). The params as sent; none names the whole catalog.
+    @ObservationIgnored public var onHarnessesChanged: (@MainActor (_ params: JSONValue) -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
     /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
@@ -870,6 +874,8 @@ public final class AcpmuxHub {
             // A whole row: what a resync waited for, if one was asked.
             if !rowResyncs.isEmpty, let key = AcpmuxDeltas.key(params) { rowResyncs.remove(key) }
             sessionChanged(deltas.changed(params))
+        case "_acpmux/harnesses_changed":
+            onHarnessesChanged?(params)
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
             onWatchEvent?(.permissionPending(sessionID: sessionID, permissionID: permissionID, request: request))
@@ -1397,8 +1403,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("session/set_model", .object(["sessionId": session, "modelId": .string(id)]))
                     // The menu's check follows the pick (no record carries the model change).
                     if !self.knownModels.isEmpty { self.emitLocal(.modelsAvailable(self.knownModels, current: id)) }
-                case .setHarness:
-                    // A started chat keeps its agent: the composer opens a new chat on the other.
+                case .setHarness, .setFolder:
+                    // A started chat keeps its agent and its folder: the composer opens a new chat
+                    // on another agent, and shows no folder chip once the chat started.
                     break
                 case .retryWithModel(let model, let text, let attachments, let promptID):
                     // As the Mac's Retry with another model: the move first; a refusal (acpmux's
@@ -1496,6 +1503,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let params = Self.promptParams(prompt, session: sessionID)
         do {
             let (connection, id) = try await hub.submit("session/prompt", params)
+            TabLaunchTrace.shared.mark(sessionID, "prompt_written")
             Task { [weak self] in await self?.awaitPromptReply(prompt, connection: connection, id: id) }
             noteUnrecorded(prompt.promptID)
         } catch {
@@ -3865,6 +3873,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         lastLiveAt = ContinuousClock.now
+        if let kind = record["kind"]?.stringValue, let step = TabLaunchTrace.step(ofRecord: kind) {
+            TabLaunchTrace.shared.mark(sessionID, step)
+        }
         // History that arrived after a move rewrote the log under the pages kept (acpmux
         // `adopt_history`): they are deleted, so none is shown again with or without a link.
         // Older pages are read from the Mac until the next attach says the log's new stamp.

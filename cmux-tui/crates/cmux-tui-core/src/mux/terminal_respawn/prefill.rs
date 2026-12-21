@@ -51,10 +51,29 @@ use crate::workspace_registry::relaunch_store::{
     AgentLaunch, RelaunchKind, StoredRelaunch, harness_program, resumable_session_id,
 };
 
-/// The longest wait for the new shell's prompt.
+/// The longest wait for a running shell's prompt, and for a prompt to settle.
 const PROMPT_WAIT: Duration = Duration::from_secs(10);
-/// Output quiet this long after the first byte counts as a prompt.
+/// The longest wait for a new shell's first marked prompt. A shell's startup
+/// files can run silently for many seconds after login(1)'s "Last login"
+/// line, longer when many terminals start at once (a classic import or a
+/// respawn): 14 s for 8 oh-my-zsh shells on a busy Mac.
+const NEW_SHELL_WAIT: Duration = Duration::from_secs(60);
+/// Output quiet this long counts as a settled prompt; for a running shell,
+/// quiet after its first output also counts as its prompt.
 const QUIET: Duration = Duration::from_millis(400);
+
+/// Which shell [`Prefill::type_on_prompt`] waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::mux) enum PromptWait {
+    /// A shell this daemon just started: its first marked prompt (OSC 133),
+    /// however long its startup files run. It cannot run a command before
+    /// that prompt, so the text never lands after one the person ran.
+    NewShell,
+    /// A shell that was already running (adopted): the prompt it is at now,
+    /// or the next quiet one. Waiting longer could type after a command the
+    /// person ran meanwhile.
+    Running,
+}
 
 /// Import uses the same empty-prompt and foreground checks as a daemon restart.
 /// A saved session supplies only data for a known CLI, never an executable or arguments.
@@ -82,13 +101,24 @@ fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> 
         TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
         TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
     };
-    Some(Prefill { kind: Prefilled::Harness, text, run: enabled && agent.auto_resume, note: None })
+    // Classic import has already been explicitly accepted by the person. Once the
+    // global resume setting allows agent restores, every imported session should
+    // continue automatically. Classic's per-tab flag describes whether Classic
+    // would resume it, and must not leave a migrated command waiting at a prompt.
+    // The session ledger records how it went, as a restart's resume does.
+    let note = ResumeNote {
+        harness: agent.harness.clone(),
+        session: Some(id.clone()),
+        command: text.clone(),
+        exec_file: None,
+    };
+    Some(Prefill { kind: Prefilled::Harness, text, run: enabled, note: Some(note) })
 }
 
 impl Mux {
     /// Schedule only after the workspace's done record commits. A replay never starts it again.
     pub(crate) fn resume_classic_terminal(
-        &self,
+        self: &Arc<Self>,
         workspace: &str,
         id: SurfaceId,
         agent: &cmux_classic_import::model::Agent,
@@ -100,10 +130,14 @@ impl Mux {
         let Some(prefill) = classic_prefill(agent, crate::user_settings::resume_agents()) else {
             return;
         };
+        let mux = Arc::clone(self);
         let started = std::thread::Builder::new().name("classic-resume".into()).spawn(move || {
-            if let Err(why) = prefill.type_on_prompt(&surface, || {}) {
+            let at_ms = crate::session_ledger::now_ms();
+            let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+            if let Err(why) = typed {
                 eprintln!("cmux-tui: classic terminal resume skipped: {why}");
             }
+            mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
         });
         if let Err(error) = started {
             eprintln!("cmux-tui: classic terminal resume failed: {error}");
@@ -144,32 +178,13 @@ impl Prefill {
     pub(in crate::mux) fn type_on_prompt(
         &self,
         surface: &Surface,
+        wait: PromptWait,
         before_write: impl FnOnce(),
     ) -> Result<(), &'static str> {
-        let deadline = Instant::now() + PROMPT_WAIT;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
-        let mut output =
-            surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false);
-        loop {
-            let now = Instant::now();
-            if now >= deadline {
-                break;
-            }
-            if output
-                && surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false)
-            {
-                break;
-            }
-            let until = if output { (now + QUIET).min(deadline) } else { deadline };
-            match surface.wait_for_terminal_stream_change(seen, Some(until)) {
-                Ok(Some(revision)) => {
-                    seen = revision;
-                    output = true;
-                }
-                Ok(None) if output => break,
-                Ok(None) => {}
-                Err(_) => return Err("terminal_ended"),
-            }
+        match wait {
+            PromptWait::NewShell => seen = wait_for_first_prompt(surface, seen)?,
+            PromptWait::Running => seen = wait_for_quiet_prompt(surface, seen)?,
         }
         // What the person typed while the shell started is echoed only after
         // the prompt is drawn: the prompt settles (one quiet interval) before
@@ -224,6 +239,50 @@ impl Prefill {
             .is_none_or(|input| input.trim().is_empty())
             .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
     }
+}
+
+/// [`PromptWait::NewShell`]: until the new shell marks its prompt (OSC 133),
+/// not until a quiet pause. A pause after its first output ("Last login")
+/// while startup files still ran silently ended the wait before the prompt
+/// came, and an imported agent was never resumed. A phase a replay restored
+/// is not the new shell's: it waits too. The stream revision last seen.
+fn wait_for_first_prompt(surface: &Surface, mut seen: u64) -> Result<u64, &'static str> {
+    let deadline = Instant::now() + NEW_SHELL_WAIT;
+    while !surface.try_with_terminal(|term| live_prompt(term)).unwrap_or(false) {
+        match surface.wait_for_terminal_stream_change(seen, Some(deadline)) {
+            Ok(Some(revision)) => seen = revision,
+            Ok(None) => break,
+            Err(_) => return Err("terminal_ended"),
+        }
+    }
+    Ok(seen)
+}
+
+/// [`PromptWait::Running`]: the prompt the shell is at, else output quiet
+/// after its first byte. The stream revision last seen.
+fn wait_for_quiet_prompt(surface: &Surface, mut seen: u64) -> Result<u64, &'static str> {
+    let deadline = Instant::now() + PROMPT_WAIT;
+    let mut output = surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false);
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if output && surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false) {
+            break;
+        }
+        let until = if output { (now + QUIET).min(deadline) } else { deadline };
+        match surface.wait_for_terminal_stream_change(seen, Some(until)) {
+            Ok(Some(revision)) => {
+                seen = revision;
+                output = true;
+            }
+            Ok(None) if output => break,
+            Ok(None) => {}
+            Err(_) => return Err("terminal_ended"),
+        }
+    }
+    Ok(seen)
 }
 
 /// Replay preserves the prompt phase but loses the cells' input marks.
@@ -515,8 +574,9 @@ impl Mux {
         let surface = Arc::clone(surface);
         let spawned =
             std::thread::Builder::new().name("agent-lost-resume".into()).spawn(move || {
-                let typed = prefill
-                    .type_on_prompt(&surface, || mux.arm_resume_watch(&surface, &prefill, at_ms));
+                let typed = prefill.type_on_prompt(&surface, PromptWait::Running, || {
+                    mux.arm_resume_watch(&surface, &prefill, at_ms)
+                });
                 // Not typed: the agent came back, or the person is typing.
                 if typed.is_err() {
                     return;

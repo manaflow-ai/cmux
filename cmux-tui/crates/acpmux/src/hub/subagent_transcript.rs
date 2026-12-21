@@ -90,11 +90,16 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
                 .map_err(RpcError::invalid_params)?;
         (profile, cfg.defaults_for(&meta.harness))
     };
-    let profile = hub.spawn_profile_for(&meta, &profile, &defaults.env).await?;
+    let profile = hub.read_profile_for(&meta, &profile, &defaults.env).await?;
+    let is_antigravity = super::stream::is_antigravity_meta(&meta)
+        || crate::config::derive_family(&meta.harness, &profile) == "antigravity";
+    if is_antigravity {
+        return handle_antigravity(hub, &session, params).await;
+    }
     if profile.kind != crate::config::HarnessKind::ClaudeStdio {
         return Err(refused(
             "transcript.harness",
-            "only a Claude Code chat has subagent transcripts",
+            "only Claude Code and Antigravity chats have subagent transcripts",
         ));
     }
     let text = |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
@@ -154,6 +159,121 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
     let (start, end, updates) = fit(per_line, start, end, after.is_some());
     Ok(json!({"updates": updates, "lines": total, "start": start, "end": end,
         "truncated": truncated}))
+}
+
+/// `_acpmux/subagent_transcript` for an Antigravity (`agy acp`) chat: resolves a child
+/// `conversationId` owned by this chat (or a verified fork ancestor) from `agentId` or
+/// `toolUseId`, opens `<antigravity_home>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`
+/// safely below the store root, and replays the requested page into ACP updates.
+async fn handle_antigravity(
+    hub: &std::sync::Arc<Hub>,
+    session: &std::sync::Arc<super::Session>,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let text = |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
+    let plain = |key: &str| match text(key) {
+        Some(id) if plain_id(id) => Ok(Some(id.to_owned())),
+        Some(_) => Err(refused("transcript.id", &format!("{key} must be a plain id"))),
+        None => Ok(None),
+    };
+    let (agent, tool_use) = (plain("agentId")?, plain("toolUseId")?);
+    if agent.is_none() && tool_use.is_none() {
+        return Err(refused("transcript.id", "agentId or toolUseId must be a plain id"));
+    }
+    if let Some(run) = text("runId")
+        && !run.strip_prefix("wf_").is_some_and(plain_id)
+    {
+        return Err(refused("transcript.id", "runId must be a workflow run id (wf_…)"));
+    }
+    let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
+    let conv_id =
+        readable_antigravity_conversation(hub, session, agent.as_deref(), tool_use.as_deref())
+            .await
+            .ok_or_else(|| refused("transcript.missing", "no such transcript"))?;
+    let homes = hub.antigravity_homes_for(session).await;
+    let number =
+        |key: &str| params.get(key).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok());
+    let limit = number("limit").unwrap_or(PAGE_LINES).clamp(1, MAX_LINES);
+    let (before, after) = (number("before"), number("after"));
+    let (text, truncated) = tokio::task::spawn_blocking(move || read_antigravity(&homes, &conv_id))
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))??;
+    let total = text.lines.len();
+    let (start, end) = window(total, limit, before, after);
+    let (start, end, from) = text.bounded(start, end, after.is_some());
+    let per_line = tokio::task::spawn_blocking(move || {
+        let replayed: Vec<Value> = (from..end).map(|at| text.json_line(at)).collect();
+        let huge: Vec<Option<usize>> =
+            (start..end).map(|at| Some(text.len_of(at)).filter(|n| *n > PAGE_BYTES)).collect();
+        let mut per_line = crate::antigravity_transcript::replay(&replayed, start - from);
+        for (updates, bytes) in per_line.iter_mut().zip(huge) {
+            if let Some(bytes) = bytes {
+                *updates = vec![omitted(bytes)];
+            }
+        }
+        Ok::<_, RpcError>(per_line)
+    })
+    .await
+    .map_err(|e| RpcError::internal(e.to_string()))??;
+    let (start, end, updates) = fit(per_line, start, end, after.is_some());
+    Ok(json!({"updates": updates, "lines": total, "start": start, "end": end,
+        "truncated": truncated}))
+}
+
+async fn readable_antigravity_conversation(
+    hub: &std::sync::Arc<Hub>,
+    session: &std::sync::Arc<super::Session>,
+    agent: Option<&str>,
+    tool_use: Option<&str>,
+) -> Option<String> {
+    const MAX_FORK_DEPTH: usize = 64;
+    let mut current = std::sync::Arc::clone(session);
+    let mut visited = std::collections::HashSet::new();
+    for _ in 0..MAX_FORK_DEPTH {
+        let meta = current.meta();
+        if !visited.insert(meta.id.clone()) {
+            break;
+        }
+        let found = current
+            .subagents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .antigravity_conversation_for(agent, tool_use);
+        if found.is_some() {
+            return found;
+        }
+        let parent = meta.parent_id.as_ref().filter(|_| meta.fork_seq.is_some())?;
+        let ancestor = hub.session_get(parent)?;
+        if ancestor.purged.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        if !super::fork_transcript_auth::verified_parent(hub, &meta, &ancestor).await {
+            break;
+        }
+        current = ancestor;
+    }
+    None
+}
+
+fn read_antigravity(homes: &[PathBuf], conv_id: &str) -> Result<(Text, bool), RpcError> {
+    for home in homes {
+        let mut parts: Vec<OsString> = vec![
+            "brain".into(),
+            conv_id.into(),
+            ".system_generated".into(),
+            "logs".into(),
+            "transcript.jsonl".into(),
+        ];
+        if let Ok(file) = super::media_read::open_regular_below(home, &parts) {
+            return lines_of(file);
+        }
+        parts.pop();
+        parts.push("transcript.jsonl.zst".into());
+        if let Ok(file) = super::media_read::open_regular_below(home, &parts) {
+            return lines_of_zst(file);
+        }
+    }
+    Err(refused("transcript.missing", "no such transcript"))
 }
 
 /// Bound corrupted/imported ancestry as well as cycles. Forks clear `lineage`; only their
@@ -235,6 +355,16 @@ struct Text {
 impl Text {
     fn len_of(&self, at: usize) -> usize {
         self.lines.get(at).map_or(0, |(_, len)| *len as usize)
+    }
+
+    /// Line `at` parsed as JSON when within `PAGE_BYTES`, else `Value::Null`.
+    fn json_line(&self, at: usize) -> Value {
+        let line = self
+            .lines
+            .get(at)
+            .filter(|(_, len)| *len as usize <= PAGE_BYTES)
+            .and_then(|(start, len)| self.bytes.get(*start as usize..(*start + *len) as usize));
+        line.and_then(|line| serde_json::from_slice::<Value>(line).ok()).unwrap_or(Value::Null)
     }
 
     /// Line `at` as the replay reads it: a `user` or `assistant` message, else null (the replay

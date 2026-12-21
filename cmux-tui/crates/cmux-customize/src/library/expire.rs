@@ -242,6 +242,66 @@ impl Customize {
         }
     }
 
+    /// `cmux customize keep`: keeps every code entry currently being tried on
+    /// (`on` with `until_ms`), clearing its expiry timer so it stays on.
+    /// Returns the kept entry names; empty when no code try is running.
+    pub fn library_keep_try(&self, origin: &str, now_ms: u64) -> Result<Vec<String>, crate::Error> {
+        let names: Vec<String> = self
+            .read_library()?
+            .entries
+            .iter()
+            .filter(|entry| entry.on && entry.code.is_some() && entry.until_ms.is_some())
+            .map(|entry| entry.name().to_owned())
+            .collect();
+        if names.is_empty() {
+            return Ok(names);
+        }
+        let mut kept = Vec::new();
+        self.library_change("library: keep try-on", origin, now_ms, |library| {
+            for entry in &mut library.entries {
+                if entry.on && entry.code.is_some() && entry.until_ms.is_some() {
+                    entry.until_ms = None;
+                    kept.push(entry.name().to_owned());
+                }
+            }
+            Ok(())
+        })?;
+        Ok(kept)
+    }
+
+    /// `cmux customize revert`: turns off every code entry currently being
+    /// tried on (`on` with `until_ms`), restoring `web-dev.json` to what was
+    /// under it. Returns the reverted entry names; empty when no code try is
+    /// running.
+    pub fn library_revert_try(
+        &self,
+        origin: &str,
+        now_ms: u64,
+    ) -> Result<Vec<String>, crate::Error> {
+        let names: Vec<String> = self
+            .read_library()?
+            .entries
+            .iter()
+            .filter(|entry| entry.on && entry.code.is_some() && entry.until_ms.is_some())
+            .map(|entry| entry.name().to_owned())
+            .collect();
+        if names.is_empty() {
+            return Ok(names);
+        }
+        let mut reverted = Vec::new();
+        self.library_change("library: revert try-on", origin, now_ms, |library| {
+            for entry in &mut library.entries {
+                if entry.on && entry.code.is_some() && entry.until_ms.is_some() {
+                    entry.on = false;
+                    entry.until_ms = None;
+                    reverted.push(entry.name().to_owned());
+                }
+            }
+            Ok(())
+        })?;
+        Ok(reverted)
+    }
+
     /// What expired in the last week and is still off, oldest first.
     pub fn expired(&self, now_ms: u64) -> Vec<Expired> {
         let file = self.read_expired();
