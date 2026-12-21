@@ -144,7 +144,7 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
     for (const width of Object.keys(expected)
       .map(Number)
       .sort((a, b) => b - a))
-      test(`${where} at ${width} px: the effort reads ${title(expected[width]!)} whole`, async () => {
+      test(`${where} at ${width} px: the model button's effort reads ${title(expected[width]!)} whole`, async () => {
         const page = await open(entry, variant, width);
         const chip = await page.evaluate(effortChip);
         expect(chip.cut, "no label cut").toEqual([]);
