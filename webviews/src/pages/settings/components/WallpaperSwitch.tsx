@@ -35,6 +35,7 @@ import {
   type WallpaperValues,
   type WallpaperWrite,
 } from "../wallpaperSwitch";
+import { FinderFallback } from "./FinderFallback";
 
 /** segmented: one row of modes, the editor under it (shipped). menu: one menu and a summary line.
  * timeline: the segmented row, and Time of Day drawn as a strip of the day. */
@@ -53,6 +54,8 @@ export type WallpaperSwitchProps = {
   onWrite: (writes: WallpaperWrite[], label?: string) => unknown;
   onLocation: (value: string | null) => unknown;
   onChooseFolder: () => unknown;
+  /** Choose in Finder…: the native panel, a folder or a picture (FinderFallback). */
+  onChooseInFinder?: () => unknown;
   /** The Change Picture row (appearance.backgroundRotation), drawn in Rotate's editor. */
   rotation?: ReactNode;
 };
@@ -399,6 +402,7 @@ export function WallpaperSwitch({
   onWrite,
   onLocation,
   onChooseFolder,
+  onChooseInFinder,
   rotation,
 }: WallpaperSwitchProps) {
   const labelId = useId();
@@ -558,9 +562,17 @@ export function WallpaperSwitch({
               </label>
             ))}
           </fieldset>
-          <Button type="button" className="button" disabled={disabled} onClick={() => void onChooseFolder()}>
-            {t("settingsWindow.wallpaperSwitch.chooseFolder")}
-          </Button>
+          {onChooseInFinder ? (
+            <FinderFallback disabled={disabled} onChoose={onChooseInFinder}>
+              <Button type="button" className="button" disabled={disabled} onClick={() => void onChooseFolder()}>
+                {t("settingsWindow.wallpaperSwitch.chooseFolder")}
+              </Button>
+            </FinderFallback>
+          ) : (
+            <Button type="button" className="button" disabled={disabled} onClick={() => void onChooseFolder()}>
+              {t("settingsWindow.wallpaperSwitch.chooseFolder")}
+            </Button>
+          )}
         </div>
         {rotation}
       </>

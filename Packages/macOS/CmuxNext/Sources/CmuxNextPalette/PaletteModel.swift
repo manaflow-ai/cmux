@@ -32,6 +32,9 @@ public final class PaletteModel {
     public internal(set) var sections: [PaletteResultSection] = []
     /// The palette experiments read when the palette opened (`PaletteSources.experiments`).
     public internal(set) var experiments = PaletteExperiments()
+    /// The most room the card may take this open (``PaletteLayout/fit(anchor:)``): an open over a pane (a picker a
+    /// Settings or Files page asked for) fits the pane, never the whole window. Nil: the full card.
+    public internal(set) var cardLimit: CGSize?
     /// The v2 rail (`PaletteV2Look.rail`) of the shown page: All, then each group its rows have, with its row count.
     /// Empty when no rail shows (another look, or a page that does not group its rows).
     public internal(set) var railEntries: [PaletteV2RailEntry] = []
@@ -222,13 +225,6 @@ public final class PaletteModel {
             if let row = section.rows.first(where: { $0.id == selectedRowID }) { return row.item }
         }
         return nil
-    }
-
-    /// Footer title for Return: what it does, and to what when the row's own subject is the target
-    /// ("Switch to Tab “Fix the login bug”"). A command row's title is already its outcome.
-    public var primaryTitle: String? {
-        guard let item = selectedItem, item.isEnabled else { return nil }
-        return item.primary.namesRow ? PaletteStrings.primaryNamingRow(item.primary.title, item.title) : item.primary.title
     }
 
     public var depth: Int { nav.depth }
