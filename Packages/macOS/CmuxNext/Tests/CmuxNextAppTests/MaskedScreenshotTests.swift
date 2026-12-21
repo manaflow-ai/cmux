@@ -426,7 +426,7 @@ import WebKit
         let records = [try appRecord("local/custom-pane", source: .local), try appRecord("acme/mail", source: .user)]
         let agent = caller("agent-1")
         func capture(crop: NSRect? = nil) -> AppPaneCapture {
-            AppPaneCapture(window, crop: crop) { id in owners.hidden(records.first { $0.id == id }, from: agent) }
+            AppPaneCapture(window, crop: crop, pane: AppPanePage.pane(of:)) { id in owners.hidden(records.first { $0.id == id }, from: agent) }
         }
 
         // Open before the agent asked: grey, and the result says so.

@@ -73,14 +73,13 @@ struct AppWindowImage {
     ///   coordinates (``ScreenshotMask/Rules/name``), so the result can say what is grey.
     /// - Throws: ``WindowScreenshotFailure`` or ``ScreenshotMask/Failure``.
     static func maskedCapture(_ window: NSWindow, showing panes: Set<ObjectIdentifier> = []) async throws -> (image: CGImage, masked: Int, areas: [ScreenshotMask.Area]) {
-        let rules = ScreenshotMask.Rules.app.showing(panes)
         for _ in 0..<ScreenshotMask.attempts {
-            let sampler = ScreenshotMask.Sampler(window: window, rules: rules)
+            let sampler = ScreenshotMask.Sampler(window: window, rules: .app.showing(panes))
             defer { sampler.stop() }
             await ScreenshotMask.waitToSettle()
             let base = try await window.screenshotImage(includeChild: { _ in false })
             var layers: [WindowImageLayer] = []
-            for (page, rect) in PageRegistry.shownChromiumPages(in: window) where !ScreenshotMask.isCovered(page, rules: rules) {
+            for (page, rect) in PageRegistry.shownChromiumPages(in: window) where !ScreenshotMask.isCovered(page, rules: .app.showing(panes)) {
                 guard let image = await page.chromiumImage() else { continue }
                 layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles, clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
             }
@@ -150,24 +149,6 @@ extension ScreenshotMask {
 }
 
 extension ScreenshotMask {
-    /// The app pages a capture shows: they hold no secret, chat or browsing data, and nothing an
-    /// agent cannot read another way (files, diffs, keys, the changelog). Every other app page
-    /// (Settings with its key fields, Passwords, History, Home Channels, Home Messages, the agent page, Agent
-    /// Activity's screen frames, the Chief's pages) is masked.
-    static let shownAppPages: Set<String> = [
-        "cmux.keybindings", "cmux.changelog", "cmux.icon-picker", "cmux.apps", "cmux.diff", "cmux.markdown", "cmux.editor",
-        "cmux.files", "cmux.debug-settings",
-    ]
-
-    /// The native page tabs (``InternalPageView`` whose content is not a ``PageWebView``) a
-    /// capture shows, by ``InternalPageID``: the same checked pages as ``shownAppPages``, and Mac Screen, whose cards
-    /// (Couldn't connect, Try Again) show while the other Mac's picture is masked (``covers(_:)``: Leo 2026-11-21, "our
-    /// screen shared scren look slike bad"; masked whole, a failed share was flat gray). Every other native page (Phone
-    /// frames, Passwords, History, Stashed, Inbox, Mobile Pairing's code, the Chief's pages, a new page) is masked whole.
-    static let shownNativePages: Set<String> = [
-        "keybindings", "changelog", "diff", "files", "files-pane", "find-pane", "markdown", "editor", "debug-settings", "mac-screen",
-    ]
-
     /// Whether a capture covers `view` whole: a browser tab's page, an agent chat, a Home
     /// conversation, list or draft, an app page not in ``shownAppPages``, a native page tab not in ``shownNativePages``
     /// or another machine's picture (``RemoteVideoView``, on any page). Any other web view is

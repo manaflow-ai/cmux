@@ -243,3 +243,24 @@ public struct ScreenshotMask {
         }
     }
 }
+
+// The checked page lists the App's masked capture rules read (`ScreenshotMask.covers` in AppWindowImage.swift).
+extension ScreenshotMask {
+    /// The app pages a capture shows: they hold no secret, chat or browsing data, and nothing an
+    /// agent cannot read another way (files, diffs, keys, the changelog). Every other app page
+    /// (Settings with its key fields, Passwords, History, Home Channels, Home Messages, the agent page, Agent
+    /// Activity's screen frames, the Chief's pages) is masked.
+    public static let shownAppPages: Set<String> = [
+        "cmux.keybindings", "cmux.changelog", "cmux.icon-picker", "cmux.apps", "cmux.diff", "cmux.markdown", "cmux.editor",
+        "cmux.files", "cmux.debug-settings",
+    ]
+
+    /// The native page tabs (`InternalPageView` whose content is not a `PageWebView`) a
+    /// capture shows, by `InternalPageID`: the same checked pages as ``shownAppPages``, and Mac Screen, whose cards
+    /// (Couldn't connect, Try Again) show while the other Mac's picture is masked (`covers(_:)` in the App: Leo 2026-11-21, "our
+    /// screen shared scren look slike bad"; masked whole, a failed share was flat gray). Every other native page (Phone
+    /// frames, Passwords, History, Stashed, Inbox, Mobile Pairing's code, the Chief's pages, a new page) is masked whole.
+    public static let shownNativePages: Set<String> = [
+        "keybindings", "changelog", "diff", "files", "files-pane", "find-pane", "markdown", "editor", "debug-settings", "mac-screen",
+    ]
+}
