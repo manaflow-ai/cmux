@@ -935,6 +935,7 @@
 			inputPaths = (
 				"$(SRCROOT)/scripts/cmux-next/bundle-remote-layer-sample.sh",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit",
+				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerWire",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/RemoteLayerSample",

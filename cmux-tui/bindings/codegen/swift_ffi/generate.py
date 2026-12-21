@@ -83,17 +83,21 @@ def render(bindings: dict[str, Any], repo_root: Path) -> str:
     return rendered + "".join(f"\n{body}\n" for body in codable)
 
 
-def _module_items(path: Path) -> dict:
-    """The structs and enums a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
+def _module_files(path: Path) -> list[Path]:
+    """The files a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
     and, for a submodule, its parent's and siblings' (a request struct split out of a long dispatch file)."""
     parent = path.parent.with_suffix(".rs")
     root = parent if parent.is_file() else path
-    files = [root, *sorted((root.parent / root.stem).glob("*.rs"))]
+    return [file for file in [root, *sorted((root.parent / root.stem).glob("*.rs"))] if file.is_file()]
+
+
+def _module_items(path: Path) -> dict:
+    """The structs and enums a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
+    and, for a submodule, its parent's and siblings' (a request struct split out of a long dispatch file)."""
     items: dict = {}
-    for file in files:
-        if file.is_file():
-            for item in read_file(file, file.parent):
-                items.setdefault(item.name, item)
+    for file in _module_files(path):
+        for item in read_file(file, file.parent):
+            items.setdefault(item.name, item)
     return items
 
 
@@ -209,32 +213,46 @@ def hand_written_functions(root: Path) -> dict[str, str]:
     return found
 
 
-def _stat_line(label: str, path: Path) -> str | None:
+def _stat_line(label: str, path: Path) -> tuple[str, int] | None:
     try:
         st = os.stat(path)
     except OSError:
         return None
-    return f"{label}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}"
+    return f"{label}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}", max(st.st_mtime_ns, st.st_ctime_ns)
 
 
-def _input_fingerprint(repo_root: Path, files: list[Path]) -> tuple[str, list[str]] | None:
-    lines: list[str] = ["v1"]
+def _input_fingerprint(repo_root: Path, files: list[Path], out: Path) -> tuple[str, list[str], int] | None:
+    lines: list[str] = [
+        "v2",
+        f"repo:{repo_root.resolve().as_posix()}",
+        f"out:{out.resolve().as_posix()}",
+    ]
+    max_input_ns = 0
     expected_outputs: list[str] = []
-    # Generator implementation files (this directory + parent package __init__).
-    code_files = sorted(HERE.glob("*.py"))
-    parent_init = HERE.parent / "__init__.py"
-    if parent_init.is_file():
-        code_files.append(parent_init)
-    for code_file in code_files:
-        line = _stat_line(f"code:{code_file.as_posix()}", code_file)
-        if line is None:
-            return None
+
+    def track(label: str, path: Path) -> bool:
+        nonlocal max_input_ns
+        res = _stat_line(label, path)
+        if res is None:
+            return False
+        line, ts = res
+        if ts > max_input_ns:
+            max_input_ns = ts
         lines.append(line)
-    for bindings_path in files:
-        bline = _stat_line(f"bindings:{bindings_path.as_posix()}", bindings_path)
-        if bline is None:
+        return True
+
+    # Generator implementation files (this directory + transitive parent codegen modules).
+    code_files = sorted(HERE.glob("*.py"))
+    for name in ("__init__.py", "ir.py", "validate.py", "naming.py", "writer.py"):
+        candidate = HERE.parent / name
+        if candidate.is_file():
+            code_files.append(candidate)
+    for code_file in code_files:
+        if not track(f"code:{code_file.as_posix()}", code_file):
             return None
-        lines.append(bline)
+    for bindings_path in files:
+        if not track(f"bindings:{bindings_path.as_posix()}", bindings_path):
+            return None
         bindings = load_bindings(bindings_path)
         expected_outputs.append(bindings["output"])
         rust_src = repo_path(repo_root, bindings["rust_src"])
@@ -247,19 +265,24 @@ def _input_fingerprint(repo_root: Path, files: list[Path]) -> tuple[str, list[st
                     continue
                 fp = Path(dirpath) / filename
                 rel = fp.relative_to(rust_src).as_posix()
-                sline = _stat_line(f"rs:{bindings['rust_src']}/{rel}", fp)
-                if sline is None:
+                if not track(f"rs:{bindings['rust_src']}/{rel}", fp):
                     return None
-                lines.append(sline)
-        ffi_paths = sorted({path for pattern in bindings.get("ffi_src", []) for path in repo_root.glob(pattern)})
+        ffi_paths = sorted({
+            mod_file
+            for pattern in bindings.get("ffi_src", [])
+            for path in repo_root.glob(pattern)
+            for mod_file in (path, *_module_files(path))
+            if mod_file.is_file()
+        })
         for fp in ffi_paths:
-            rel = fp.relative_to(repo_root).as_posix()
-            sline = _stat_line(f"ffi:{rel}", fp)
-            if sline is None:
+            try:
+                rel = fp.relative_to(repo_root).as_posix()
+            except ValueError:
+                rel = fp.as_posix()
+            if not track(f"ffi:{rel}", fp):
                 return None
-            lines.append(sline)
     digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
-    return digest, sorted(set(expected_outputs))
+    return digest, sorted(set(expected_outputs)), max_input_ns
 
 
 def _output_fingerprint(out: Path, expected_outputs: list[str]) -> str | None:
@@ -300,14 +323,15 @@ def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = Non
         if out is None:
             raise ValueError("--out needs a folder")
         check_out_folder(out, repo_root)
-        pre = _input_fingerprint(repo_root, files)
+        pre = _input_fingerprint(repo_root, files, out)
         if pre is not None:
-            in_digest, expected_outputs = pre
+            in_digest, expected_outputs, max_input_ns = pre
             out_digest = _output_fingerprint(out, expected_outputs)
             if out_digest is not None:
                 combined = f"{in_digest}:{out_digest}"
                 try:
-                    if stamp.read_text(encoding="utf-8").strip() == combined:
+                    stamp_st = os.stat(stamp)
+                    if max_input_ns < stamp_st.st_mtime_ns and stamp.read_text(encoding="utf-8").strip() == combined:
                         return []
                 except OSError:
                     pass
@@ -337,9 +361,9 @@ def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = Non
                 problems.append(f"{options['swift']} is generated from {key} and still declared by hand in {declared[options['swift']]}")
 
     if mode == "out" and stamp is not None and out is not None:
-        fp = pre if pre is not None else _input_fingerprint(repo_root, files)
+        fp = pre if pre is not None else _input_fingerprint(repo_root, files, out)
         if fp is not None:
-            in_digest, expected_outputs = fp
+            in_digest, expected_outputs, _ = fp
             out_digest = _output_fingerprint(out, expected_outputs)
             if out_digest is not None:
                 _write_stamp_atomic(stamp, f"{in_digest}:{out_digest}")

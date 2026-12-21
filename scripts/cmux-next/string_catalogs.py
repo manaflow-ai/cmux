@@ -141,11 +141,16 @@ def directories(root: Path) -> list[Path]:
     return sorted(found)
 
 
-def _target_input_fingerprint(target: Path) -> tuple[str, list[str]] | None:
-    lines = ["v1"]
+def _target_input_fingerprint(target: Path, out: Path) -> tuple[str, list[str], int] | None:
+    lines = [
+        "v2",
+        f"target:{target.resolve().as_posix()}",
+        f"out:{out.resolve().as_posix()}",
+    ]
     try:
         st = os.stat(__file__)
         lines.append(f"script|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}")
+        max_input_ns = max(st.st_mtime_ns, st.st_ctime_ns)
     except OSError:
         return None
     expected_tables: list[str] = []
@@ -157,6 +162,11 @@ def _target_input_fingerprint(target: Path) -> tuple[str, list[str]] | None:
         seen_tables.add(table_name)
         expected_tables.append(table_name)
         rel_dir = directory.relative_to(target).as_posix()
+        try:
+            dst = os.stat(directory)
+        except OSError:
+            return None
+        max_input_ns = max(max_input_ns, dst.st_mtime_ns, dst.st_ctime_ns)
         lines.append(f"dir:{rel_dir}")
         try:
             with os.scandir(directory) as it:
@@ -166,10 +176,11 @@ def _target_input_fingerprint(target: Path) -> tuple[str, list[str]] | None:
                     if not entry.is_file(follow_symlinks=True):
                         continue
                     est = entry.stat(follow_symlinks=True)
+                    max_input_ns = max(max_input_ns, est.st_mtime_ns, est.st_ctime_ns)
                     lines.append(f"entry:{rel_dir}/{entry.name}|{est.st_ino}|{est.st_size}|{est.st_mtime_ns}|{est.st_ctime_ns}")
         except OSError:
             return None
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), expected_tables
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), expected_tables, max_input_ns
 
 
 def _target_output_fingerprint(out: Path, expected_tables: list[str]) -> str | None:
@@ -216,16 +227,17 @@ def _write_stamp_atomic(stamp: Path, value: str) -> None:
 
 
 def build_target(target: Path, out: Path, stamp: Path | None = None) -> list[Path]:
-    pre: tuple[str, list[str]] | None = None
+    pre: tuple[str, list[str], int] | None = None
     if stamp is not None:
-        pre = _target_input_fingerprint(target)
+        pre = _target_input_fingerprint(target, out)
         if pre is not None:
-            in_digest, expected_tables = pre
+            in_digest, expected_tables, max_input_ns = pre
             out_digest = _target_output_fingerprint(out, expected_tables)
             if out_digest is not None:
                 combined = f"{in_digest}:{out_digest}"
                 try:
-                    if stamp.read_text(encoding="utf-8").strip() == combined:
+                    stamp_st = os.stat(stamp)
+                    if max_input_ns < stamp_st.st_mtime_ns and stamp.read_text(encoding="utf-8").strip() == combined:
                         return [out / name for name in expected_tables]
                 except OSError:
                     pass
@@ -241,9 +253,9 @@ def build_target(target: Path, out: Path, stamp: Path | None = None) -> list[Pat
         if stale not in made:
             stale.unlink()
     if stamp is not None:
-        fp = pre if pre is not None else _target_input_fingerprint(target)
+        fp = pre if pre is not None else _target_input_fingerprint(target, out)
         if fp is not None:
-            in_digest, expected_tables = fp
+            in_digest, expected_tables, _ = fp
             out_digest = _target_output_fingerprint(out, expected_tables)
             if out_digest is not None:
                 _write_stamp_atomic(stamp, f"{in_digest}:{out_digest}")
