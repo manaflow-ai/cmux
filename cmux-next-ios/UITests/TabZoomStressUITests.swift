@@ -170,7 +170,16 @@ final class TabZoomStressUITests: XCTestCase {
     /// terminal again), 6 each: whether the zoom's cost follows the open tab or the time since
     /// launch. The bench's S runs missed 8-14 frames a zoom from the first terminal's page in its
     /// first minutes and 1-3 from the pages its card taps opened later (2026-12-21).
-    @MainActor func testStressOpenTab() {
+    @MainActor func testStressOpenTab() { openTabStages() }
+    /// The same with S's shells still (no printing).
+    @MainActor func testStressOpenTabStillShells() { openTabStages(without: ["CMUX_MOBILE_TABS_STRESS_STREAM"]) }
+    /// The same with S's chats still (no turns running).
+    @MainActor func testStressOpenTabStillChats() { openTabStages(without: ["CMUX_MOBILE_TABS_STRESS_CHATS", "CMUX_MOBILE_LIST_STREAM"]) }
+    /// The same with no busy Mac.
+    @MainActor func testStressOpenTabNoFlood() { openTabStages(without: ["CMUX_MOBILE_TABS_STRESS_FLOOD"]) }
+
+    @MainActor private func openTabStages(without: [String] = []) {
+        withoutEnv = without
         fixture = .stress
         shape = "safari"
         launch(appearance: "light")
@@ -213,6 +222,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var fixture = Fixture.easy
     private var shape = ""
     private var lines: [String] = []
+    /// Fixture settings left out of this launch (`testStressOpenTab*`: which load makes S's zoom cost).
+    private var withoutEnv: [String] = []
     private var results: [Result] = []
     private var consumed = 0
     private var tabsPoint = CGPoint.zero
@@ -391,6 +402,7 @@ final class TabZoomStressUITests: XCTestCase {
             env["CMUX_MOBILE_MOCK_STRIP_TABS"] = "6"
             env["CMUX_MOBILE_MOCK_COLD_TABS"] = "6"
         }
+        for key in withoutEnv { env[key] = nil }
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance, "-devswitch.tabs.cardShape", shape]
