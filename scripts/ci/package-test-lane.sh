@@ -108,6 +108,49 @@ print(" ".join(r["buildversion"] + ("" if r.get("isAvailable") else "(unavailabl
   exit 0
 fi
 
+# ios-suite PACKAGE_DIR (msb-metal-core side branch): a Packages/ package's tests on an iPhone simulator
+# (xcodebuild test of its -Package scheme), or, on a host with no iPhone simulator, a compile of the package and its
+# tests for the simulator SDK.
+if [ "${1:-}" = ios-suite ]; then
+  pkg="${2:-}"
+  if ! [[ "$pkg" =~ ^Packages/[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "$pkg" == *..* ]] || [ ! -f "$pkg/Package.swift" ]; then
+    echo "package-test-lane.sh: ios-suite needs a package directory under Packages/ (got '$pkg')" >&2; exit 2
+  fi
+  if [ -z "${DEVELOPER_DIR:-}" ]; then
+    xenv="$(mktemp)"
+    GITHUB_ENV="$xenv" CMUX_CI_SKIP_XCODE_SELECT=1 ./scripts/select-ci-xcode.sh || true
+    DEVELOPER_DIR="$(sed -n 's/^DEVELOPER_DIR=//p' "$xenv" | tail -n 1)"
+    export DEVELOPER_DIR
+  fi
+  unset SDKROOT
+  echo "ios-suite: DEVELOPER_DIR=${DEVELOPER_DIR:-default}"
+  xcodebuild -version || true
+  name="$(basename "$pkg")"
+  udid="$(python3 -I scripts/ci/ios_sim_udid.py 2>/dev/null || true)"
+  cd "$pkg"
+  dd="$PWD/.build/ios-dd"
+  if [ -n "$udid" ]; then
+    echo "ios-suite: simulator $udid"
+    xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+    set +e
+    xcodebuild test -scheme "$name-Package" -destination "id=$udid" -derivedDataPath "$dd" \
+      CODE_SIGNING_ALLOWED=NO -enableCodeCoverage NO -test-timeouts-enabled YES \
+      -default-test-execution-time-allowance 120 2>&1 | tail -n 600
+    status=${PIPESTATUS[0]}
+    set -e
+    echo "ios-suite: xcodebuild test exit $status"
+    exit "$status"
+  fi
+  echo "ios-suite: no iPhone simulator on this host: compiling $name and its tests for the simulator SDK only"
+  set +e
+  xcodebuild build-for-testing -scheme "$name-Package" -destination "generic/platform=iOS Simulator" \
+    -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 600
+  status=${PIPESTATUS[0]}
+  set -e
+  echo "ios-suite: xcodebuild build-for-testing exit $status (no tests ran)"
+  exit "$status"
+fi
+
 phase=run
 case "${1:-}" in
   run|select|packages|ghostty-sha) phase="$1"; shift ;;
