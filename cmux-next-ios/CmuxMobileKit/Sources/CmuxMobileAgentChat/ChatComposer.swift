@@ -932,7 +932,8 @@ enum ChatComposerMetrics {
     static let textTop: CGFloat = 18
     static let textBottom: CGFloat = 8
     /// The `+` glyph's point size: an 18 pt cross of 2 pt bars.
-    static let plusSize: CGFloat = 22
+    /// As the inline composer's + (17 pt, medium).
+    static let plusSize: CGFloat = 17
     /// Send's filled circle and its arrow (13 x 15 pt ink, medium weight); stop's square.
     static let sendCircle: CGFloat = 32
     static let arrowSize: CGFloat = 16
@@ -952,19 +953,18 @@ enum ChatComposerMetrics {
 struct ComposerChip: ViewModifier {
     let lineLimit: Int
 
-    /// Space between the model and the effort picker's targets: with each chip's 4 pt padding the
-    /// words sit 16 pt apart, as + sits from the model (`plusGap`). Aziz, 2026-12-21: the margins
-    /// around the model and effort labels felt off; they were 26 and 29 pt, against 7 pt between
-    /// each icon and its word, so the labels floated in holes.
-    static let spacing: CGFloat = 8
-    /// The row's spacing after + pulled in by this much for the pickers: + draws an 22 pt glyph in
-    /// a 44 pt target, so its 11 pt of empty target plus the row's 8 pt left the model 26 pt away.
-    static let plusGap: CGFloat = -7
+    /// Space between the model and the effort pickers' targets, as the inline composer's (2 pt):
+    /// the effort reads as the model's quieter second word (Aziz, 2026-12-21: the labels should
+    /// match the Workspaces list's inline composer).
+    static let spacing: CGFloat = 2
+    /// The row's spacing after + pulled in for the pickers, so the model sits where the inline
+    /// composer's does: + is a 17 pt glyph in a 44 pt target, then 2 pt, then the chip's 4 pt.
+    static let plusGap: CGFloat = -6
 
     func body(content: Content) -> some View {
         content
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.secondary)
+            .font(CmuxMobileTheme.standard.type.chip)
+            .foregroundStyle(CmuxMobileTheme.standard.colors.label2.color)
             .lineLimit(lineLimit)
             .padding(.horizontal, 4)
             .frame(minHeight: 44)
@@ -1320,9 +1320,10 @@ struct ChatPlusMenu: View, Equatable {
             }
         } label: {
             // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
+            // As the Workspaces list's inline composer draws its + (Aziz, 2026-12-21).
             Image(systemName: "plus")
-                .font(.system(size: glyph.plus, weight: .regular))
-                .foregroundStyle(.primary)
+                .font(.system(size: glyph.plus, weight: .medium))
+                .foregroundStyle(CmuxMobileTheme.standard.colors.label2.color)
                 .frame(width: glyph.target, height: glyph.target)
                 .contentShape(.rect)
         }

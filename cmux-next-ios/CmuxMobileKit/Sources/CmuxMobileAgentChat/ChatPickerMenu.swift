@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxAgentBrands
+import CmuxMobileDesign
 import struct CmuxMobileModel.AgentHarnessChoice
 import struct CmuxMobileModel.AgentNewChatChoices
 import CmuxMobileRealtime
@@ -205,7 +206,7 @@ struct ChatPickerMenu: View, Equatable {
     private var modelLabel: some View {
         HStack(spacing: 6) {
             if let family = AgentSenderIcon.family(model.harness), AgentBrandCatalog.spec(forAgent: family) != nil {
-                AgentBrandMark(agent: family, size: (15 * model.markScale).rounded(), style: .brand)
+                AgentBrandMark(agent: family, size: (16 * model.markScale).rounded(), style: .brand)
                     .accessibilityHidden(true)
             }
             Text(model.currentModelName ?? model.currentModelID ?? model.currentModeName ?? "Model")
@@ -238,14 +239,10 @@ struct ChatPickerMenu: View, Equatable {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "gauge.with.dots.needle.67percent")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(title)
-            }
-            .modifier(ComposerChip(lineLimit: 1))
+            // The level alone, in a quieter ink than the model, as the inline composer's effort.
+            Text(title)
+                .foregroundStyle(CmuxMobileTheme.standard.colors.label3.color)
+                .modifier(ComposerChip(lineLimit: 1))
         }
         .padding(.vertical, -5)
         // Never squeezed: the model's name truncates first.
