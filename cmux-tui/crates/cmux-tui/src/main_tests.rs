@@ -426,7 +426,13 @@ fn detached_owner_host_colors_fill_only_unspecified_defaults() {
         ..Default::default()
     };
 
-    let defaults = owner_startup_defaults(configured, host);
+    let mux = Mux::new(
+        format!("owner-host-color-fill-test-{}", std::process::id()),
+        SurfaceOptions::default(),
+    );
+    mux.set_owner_host_default_colors(host);
+    mux.seed_default_colors_if_no_durable_override(configured);
+    let defaults = mux.default_colors();
 
     assert_eq!(
         defaults.fg, configured.fg,

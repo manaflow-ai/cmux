@@ -2,36 +2,134 @@
 
 use super::*;
 
+/// A `set-default-colors` push: the fields it names, its palette (which replaces the whole palette) and whether it
+/// replaces every field (`complete`, unnamed fields clear).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DefaultColorsPush {
+    /// The fields the push names; a `None` field leaves the layer below.
+    pub(crate) colors: DefaultColors,
+    /// The palette the push names, replacing every entry; `None` leaves the layer below.
+    pub(crate) palette: Option<[Option<crate::Rgb>; 256]>,
+    /// The push replaces every field: fields it does not name clear.
+    pub(crate) complete: bool,
+}
+
+impl DefaultColorsPush {
+    fn then(self, later: Self) -> Self {
+        if later.complete {
+            return later;
+        }
+        let mut merged = self;
+        overlay_named_fields(&mut merged.colors, later.colors);
+        if later.palette.is_some() {
+            merged.palette = later.palette;
+        }
+        merged
+    }
+
+    fn over(&self, base: DefaultColors) -> DefaultColors {
+        let mut colors = if self.complete { DefaultColors::default() } else { base };
+        overlay_named_fields(&mut colors, self.colors);
+        if let Some(palette) = self.palette {
+            colors.palette = palette;
+        }
+        colors
+    }
+}
+
+fn overlay_named_fields(colors: &mut DefaultColors, named: DefaultColors) {
+    colors.fg = named.fg.or(colors.fg);
+    colors.bg = named.bg.or(colors.bg);
+    colors.cursor = named.cursor.or(colors.cursor);
+    colors.selection_bg = named.selection_bg.or(colors.selection_bg);
+    colors.selection_fg = named.selection_fg.or(colors.selection_fg);
+    colors.cursor_style = named.cursor_style.or(colors.cursor_style);
+    colors.cursor_blink = named.cursor_blink.or(colors.cursor_blink);
+}
+
+/// Where a mux's default colors come from, lowest first: the configured colors (the daemon's read of the Ghostty
+/// config, or a durable `session.terminal_defaults.update`), the owner host's fg and bg filling a configured gap,
+/// then the frontend's `set-default-colors` pushes (the app paints terminals with those, so they win). A config
+/// reload replaces only the configured layer: the app dedupes its pushes and never sends unchanged colors again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DefaultColorLayers {
+    effective: DefaultColors,
+    configured: DefaultColors,
+    host: DefaultColors,
+    pushed: Option<DefaultColorsPush>,
+}
+
+impl DefaultColorLayers {
+    pub(crate) fn new(configured: DefaultColors) -> Self {
+        Self { effective: configured, configured, host: DefaultColors::default(), pushed: None }
+    }
+
+    fn compose(&self, durable: bool) -> DefaultColors {
+        let mut base = self.configured;
+        if !durable {
+            base.fg = base.fg.or(self.host.fg);
+            base.bg = base.bg.or(self.host.bg);
+        }
+        self.pushed.map_or(base, |pushed| pushed.over(base))
+    }
+}
+
 impl Mux {
     pub fn default_colors(&self) -> DefaultColors {
-        *self.default_colors.lock().unwrap()
+        self.default_colors.lock().unwrap().effective
     }
 
+    /// Sets every default color as one complete frontend push: it stays over a later config reload.
     pub fn set_default_colors(&self, colors: DefaultColors) {
-        let surfaces = {
-            let state = self.state.lock().unwrap();
-            let mut current = self.default_colors.lock().unwrap();
-            if *current == colors {
-                return;
-            }
-            *current = colors;
-            unique_surface_runtimes(&state)
-        };
-        for surface in surfaces {
-            surface.set_default_colors(colors);
-            self.emit_terminal_output(surface.id);
-        }
+        self.push_default_colors(DefaultColorsPush {
+            colors,
+            palette: Some(colors.palette),
+            complete: true,
+        });
     }
 
+    /// Applies a frontend's `set-default-colors` push over the configured colors.
+    pub(crate) fn push_default_colors(&self, push: DefaultColorsPush) {
+        self.update_default_color_layers(|layers| {
+            layers.pushed = Some(layers.pushed.map_or(push, |pushed| pushed.then(push)));
+            true
+        });
+    }
+
+    /// The owner host's fg and bg, filling the configured colors' gaps (a headless owner's first client hands
+    /// them over at startup). A durable session override takes no host fill.
+    pub fn set_owner_host_default_colors(&self, host: DefaultColors) {
+        self.update_default_color_layers(|layers| {
+            layers.host = DefaultColors { fg: host.fg, bg: host.bg, ..Default::default() };
+            true
+        });
+    }
+
+    /// Replaces the configured colors (the daemon's Ghostty config read) unless a durable session override owns
+    /// them. A frontend's pushed colors stay over the new configured colors.
     pub fn seed_default_colors_if_no_durable_override(&self, colors: DefaultColors) {
-        let surfaces = {
+        self.update_default_color_layers(|layers| {
+            if self.durable_terminal_defaults.load(Ordering::Acquire) {
+                return false;
+            }
+            layers.configured = colors;
+            true
+        });
+    }
+
+    fn update_default_color_layers(&self, update: impl FnOnce(&mut DefaultColorLayers) -> bool) {
+        let (surfaces, colors) = {
             let state = self.state.lock().unwrap();
-            let mut current = self.default_colors.lock().unwrap();
-            if self.durable_terminal_defaults.load(Ordering::Acquire) || *current == colors {
+            let mut layers = self.default_colors.lock().unwrap();
+            if !update(&mut layers) {
                 return;
             }
-            *current = colors;
-            unique_surface_runtimes(&state)
+            let colors = layers.compose(self.durable_terminal_defaults.load(Ordering::Acquire));
+            if layers.effective == colors {
+                return;
+            }
+            layers.effective = colors;
+            (unique_surface_runtimes(&state), colors)
         };
         for surface in surfaces {
             surface.set_default_colors(colors);
@@ -87,7 +185,8 @@ impl Mux {
         )?;
         state.resource_revision = commit.revision;
         self.durable_terminal_defaults.store(true, Ordering::Release);
-        *self.default_colors.lock().unwrap() = colors;
+        // An explicit durable update replaces every layer; a later frontend push goes over it again.
+        *self.default_colors.lock().unwrap() = DefaultColorLayers::new(colors);
         for surface in &surfaces {
             surface.set_default_colors(colors);
         }
