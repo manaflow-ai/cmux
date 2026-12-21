@@ -5,7 +5,8 @@ import Foundation
 /// in its frames for the frame after it, as it holds costly drawings while a finger is down
 /// (`TabsKitTouchQuiet`).
 @MainActor
-public enum TabsKitMotion {
+public struct TabsKitMotion {
+    public init() {}
     /// Each running zoom, asked whether it still runs: one that went away mid-flight (its screen
     /// closed) answers no, and holds nothing back.
     private static var running: [ObjectIdentifier: @MainActor () -> Bool] = [:]

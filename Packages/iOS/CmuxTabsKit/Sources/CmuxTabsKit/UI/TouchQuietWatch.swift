@@ -6,7 +6,8 @@ import UIKit
 /// The app's touches, for `TouchQuiet`: a recognizer on the tabs screen's window that sees every
 /// touch and takes none (it never recognizes, cancels or delays anything).
 @MainActor
-public enum TabsKitTouchQuiet {
+public struct TabsKitTouchQuiet {
+    public init() {}
     private(set) static var clock = TouchQuiet()
 
     /// The person is not touching the screen and has not for `TouchQuiet.settle` seconds. True
