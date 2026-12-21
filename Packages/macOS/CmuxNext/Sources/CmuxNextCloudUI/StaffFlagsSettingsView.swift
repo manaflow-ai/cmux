@@ -15,7 +15,7 @@ public import AppKit
     public override func viewWillMove(toWindow newWindow: NSWindow?) { super.viewWillMove(toWindow: newWindow); if newWindow == nil { cancelTasks() } }; public func cancelTasks() { actionTask?.cancel(); actionTask = nil }
     public func reload() {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }; rowMap.removeAll()
-        isHidden = !service.isVisible; guard service.isVisible else { onVisibilityLost?(); return }
+        isHidden = !service.isVisible; guard service.isVisible else { if !service.isLoading { onVisibilityLost?() }; return }
         let header = NSStackView(); header.spacing = 8; header.alignment = .centerY
         let title = NSTextField(labelWithString: String(localized: "staffFlags.title", defaultValue: "Staff Flags", table: "Cloud", bundle: .localizedModule)); title.font = .boldSystemFont(ofSize: 13); header.addArrangedSubview(title)
         if service.overrideCount > 0 { header.addArrangedSubview(pill(String(localized: "staffFlags.overridden", defaultValue: "\(service.overrideCount) overridden", table: "Cloud", bundle: .localizedModule), color: .controlAccentColor, id: "cmux.staffFlags.overrideCount")) }
@@ -52,11 +52,11 @@ public import AppKit
         guard service.isVisible else { close(); return }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false); w.title = String(localized: "staffFlags.title", defaultValue: "Staff Flags", table: "Cloud", bundle: .localizedModule); w.isReleasedWhenClosed = false; w.delegate = self
-            let s = NSScrollView(); s.hasVerticalScroller = true; let v = StaffFlagsSettingsView(service: service); v.translatesAutoresizingMaskIntoConstraints = false; v.onVisibilityLost = { [weak self] in self?.close() }; s.documentView = v
+            let s = NSScrollView(); s.hasVerticalScroller = true; let v = StaffFlagsSettingsView(service: service); v.translatesAutoresizingMaskIntoConstraints = false; v.onVisibilityLost = { [weak self] in self?.window?.close() }; s.documentView = v
             NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: s.contentView.topAnchor), v.leadingAnchor.constraint(equalTo: s.contentView.leadingAnchor), v.widthAnchor.constraint(equalTo: s.contentView.widthAnchor)]); w.contentView = s; w.center(); window = w; view = v
         }
         window?.makeKeyAndOrderFront(nil)
     }
     public func refreshAndPresent(service: StaffFlagsService) { openTask?.cancel(); openTask = Task { @MainActor [weak self] in await service.refresh(); guard !Task.isCancelled, service.isVisible else { return }; self?.present(service: service) } }
-    public func windowWillClose(_ notification: Notification) { openTask?.cancel(); openTask = nil; view?.cancelTasks() }; public func close() { openTask?.cancel(); openTask = nil; view?.cancelTasks(); window?.close() }
+    public func windowWillClose(_ notification: Notification) { view?.cancelTasks() }; public func close() { openTask?.cancel(); openTask = nil; view?.cancelTasks(); window?.close() }
 }

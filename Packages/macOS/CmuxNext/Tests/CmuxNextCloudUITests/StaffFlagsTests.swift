@@ -201,4 +201,29 @@ import Testing
         #expect(!service.isLoading)
         #expect(service.isVisible)
     }
+
+    @Test func visibilityLostCallbackDoesNotFireWhenRefreshStartsToReopen() async {
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let service = StaffFlagsService(
+            credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
+            transport: { _ in
+                for await _ in gate.stream { break }
+                return self.response(200, self.staffPayload)
+            }
+        )
+        let view = StaffFlagsSettingsView(service: service)
+        var lostCount = 0
+        view.onVisibilityLost = { lostCount += 1 }
+        service.clear()
+        #expect(lostCount == 1)
+        let reloadTask = Task { await service.refresh() }
+        await Task.yield()
+        // Starting a refresh while snapshot is nil must not fire onVisibilityLost again.
+        #expect(lostCount == 1)
+        gate.continuation.finish()
+        await reloadTask.value
+        #expect(service.isVisible)
+        #expect(!view.isHidden)
+        #expect(lostCount == 1)
+    }
 }
