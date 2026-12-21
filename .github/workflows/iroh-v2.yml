@@ -2,6 +2,8 @@ name: IROH v2
 
 on:
   pull_request:
+    # feat-cmux-next PRs run backend via ci/steps.d/iroh-v2-backend.toml in the step-table linux job.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - workers/iroh-v2/**

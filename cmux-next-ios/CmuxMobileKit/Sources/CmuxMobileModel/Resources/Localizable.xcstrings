@@ -524,18 +524,18 @@
       }
     },
     "mobile.workspaceCreation.task.composer": {
-      "comment": "Toast: New Task couldn't start on the Mac (its name); the task is back in the New Task composer.",
+      "comment": "Toast: a new task couldn't start on the Mac (its name); its prompt is back in the Workspaces list's composer bar.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the task on %@. It's back in New Task."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe konnte auf %@ nicht gestartet werden. Sie ist wieder in „Neue Aufgabe“."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lancer la tâche sur %@. Elle est de retour dans Nouvelle tâche."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المهمة على %@. أُعيدت إلى «مهمة جديدة»."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar la tarea en %@. Volvió a Nueva tarea."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上開始任務。任務已回到「新任務」。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上开始任务。任务已回到“新任务”。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업을 시작하지 못했습니다. 새 작업으로 돌아갔습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。「新しいタスク」に戻しました。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the task on %@. It's back in the composer."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe konnte auf %@ nicht gestartet werden. Sie ist wieder im Eingabefeld."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lancer la tâche sur %@. Elle est de retour dans le champ de saisie."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المهمة على %@. أُعيدت إلى حقل الكتابة."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar la tarea en %@. Volvió al campo de texto."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上開始任務。任務已回到輸入列。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上开始任务。任务已回到输入栏。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업을 시작하지 못했습니다. 입력창으로 돌아갔습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。入力欄に戻しました。"}}
       }
     },
     "mobile.workspaceCreation.task.drafts": {

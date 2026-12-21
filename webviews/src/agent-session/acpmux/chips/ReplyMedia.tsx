@@ -468,6 +468,10 @@ export function VideoThumbnail({
   const [duration, setDuration] = useState<string | undefined>();
   /// Its metadata (and so its own size) has loaded: until then it holds the reserved box (chips.css).
   const [sized, setSized] = useState(false);
+  // Short / ultra-wide clips (e.g. tab-strip screen recordings like 2010x134) would be completely
+  // covered by native overlay `<video controls>`, so place our compact PlaybackBar below instead.
+  const [shortVideo, setShortVideo] = useState(false);
+  const playbackVideos = useCallback(() => (video.current ? [video.current] : []), []);
   const previewAllowed = useMediaPreviewAllowed();
   const { shown, hover: setHover, dismiss } = useHoverIntent<boolean>({ delay: MEDIA_PREVIEW_DWELL });
   const previewing = previewAllowed && shown === true;
@@ -550,22 +554,40 @@ export function VideoThumbnail({
           videoRef?.(element);
         }}
         src={src}
-        controls={started}
+        controls={started && !shortVideo}
         muted={!started}
         playsInline
         preload="metadata"
         aria-label={name}
         data-unsized={sized ? undefined : ""}
+        onClick={
+          started && shortVideo
+            ? () => {
+                const element = video.current;
+                if (!element) return;
+                if (element.paused) void element.play()?.catch(() => {});
+                else element.pause();
+              }
+            : undefined
+        }
         onError={onError}
         onLoadedMetadata={(event) => {
           const element = event.currentTarget;
           setSized(true);
+          const ratio =
+            element.videoWidth > 0 && element.videoHeight > 0 ? element.videoWidth / element.videoHeight : 0;
+          setShortVideo(ratio >= 3.2 || (element.clientHeight > 0 && element.clientHeight < 96));
           setDuration(formatDuration(element.duration));
           // The poster: seeking a hair past the start makes the player draw that frame (with
           // preload="metadata" it otherwise shows black until it plays).
           if (element.paused && element.currentTime === 0 && element.duration > 0.2) element.currentTime = 0.1;
         }}
       />
+      {started && shortVideo && (
+        <div className="cv-media__external-controls">
+          <PlaybackBar videos={playbackVideos} transport />
+        </div>
+      )}
       {!started && (
         <button
           type="button"

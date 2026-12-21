@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Device-wide chat index for cmux: read-only adapters that turn each harness's session store into chat metadata (no transcript text beyond titles)"
+autotests = false
 
 [dependencies]
 memchr = { workspace = true }
@@ -18,3 +19,15 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "degenerate_transcripts"
+path = "tests/degenerate_transcripts.rs"
+
+[[test]]
+name = "scale_stress"
+path = "tests/scale_stress.rs"

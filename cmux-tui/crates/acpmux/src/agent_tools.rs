@@ -428,19 +428,12 @@ static SKILL_FILES: &[(&str, &str)] = &[
         "cmux-customization/references/viewer-types.md",
         include_str!("../../../../skills/cmux-customization/references/viewer-types.md"),
     ),
-    ("cmux-live/SKILL.md", include_str!("../../../../skills/cmux-live/SKILL.md")),
-    // UI work shown in the chat: live mode, the preview tab turn shots capture, how to try it (hq RFD 0150).
-    ("cmux-ui-preview/SKILL.md", include_str!("../../../../skills/cmux-ui-preview/SKILL.md")),
     ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
     // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
     // docs/design/next-rich-output.md). The deck template is a file the agent copies.
     ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
     ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
     ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),
-    // Waiting and cleaning up without wasting the person's GitHub quota, CPU or disk: one shared
-    // CI waiter (`acpmux pr-wait`, `cli/pr_wait.rs`), rate limits by their reset, deadlines,
-    // own processes and regenerable caches only.
-    ("cmux-quota/SKILL.md", include_str!("../skills/cmux-quota/SKILL.md")),
     // When and how to ask for one root command (`request_elevation`, `hub/elevation.rs`).
     ("cmux-sudo/SKILL.md", include_str!("../skills/cmux-sudo/SKILL.md")),
 ];

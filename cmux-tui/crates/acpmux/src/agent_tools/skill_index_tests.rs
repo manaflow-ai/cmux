@@ -29,12 +29,9 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-browser",
             "cmux-computer-use",
             "cmux-customization",
-            "cmux-live",
-            "cmux-ui-preview",
             "cmux-native-pane",
             "cmux-rich-output",
             "agents",
-            "cmux-quota",
             "cmux-sudo"
         ]
     );
@@ -46,16 +43,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
     let bare = AgentTools { servers: vec![server("cmux")], ..full.clone() };
     assert_eq!(
         names(&bare),
-        [
-            "cmux-browser",
-            "cmux-customization",
-            "cmux-live",
-            "cmux-ui-preview",
-            "cmux-native-pane",
-            "cmux-rich-output",
-            "agents",
-            "cmux-quota"
-        ],
+        ["cmux-browser", "cmux-customization", "cmux-native-pane", "cmux-rich-output", "agents"],
         "no computer use or secrets server, no cmux-computer-use or cmux-sudo"
     );
     assert!(AgentTools { plugin_dir: None, ..full }.skill_index().is_empty());
