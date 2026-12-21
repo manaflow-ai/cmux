@@ -193,7 +193,7 @@ struct AgentPaneCoverHandoffTests {
 
         // Switching the window to light appearance while covered drops the dark picture and shows the loading state.
         window.appearance = NSAppearance(named: .aqua)
-        view.themeDocumentCover(view.themeTokens)
+        view.themeLoadingState(view.themeTokens)
         #expect(!view.documentCover.showsPicture, "dark cover picture remained over a light window")
         #expect(view.documentCover.view.layer?.contents == nil)
     }

@@ -360,11 +360,12 @@ extension AgentPaneView {
     }
 
     func themeLoadingState(_ tokens: ThemeTokens) {
-        themeDocumentCover(tokens)
-        guard loadingView.superview != nil else { return }
+        guard loadingView.superview != nil || documentCover.isShown else { return }
         // In this view's scope: over its workspace's picture the loading state stays clear (#28867), and over the chat's own
         // background (`appearance.surfaces` of this scope, which ``AgentPaneGround`` paints under it) too.
-        loadingView.paint(performWithTheme { AgentPaneTheme.pageColor(tokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor)
+        let color = performWithTheme { AgentPaneTheme.pageColor(tokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor
+        documentCover.applyTheme(color: color, appearance: launchImageAppearance, in: self)
+        if loadingView.superview != nil { loadingView.paint(color) }
     }
 }
 

@@ -175,6 +175,36 @@ public final class AgentPaneDocumentCover {
     /// The picture no longer fits (the pane resized): the loading state stands in.
     func droppedPicture() { showsPicture = false }
 
+    /// Draws `picture` at 1:1 whole backing scale from top-left so half-point panes never stretch or shift on swap.
+    func drawPicture(_ picture: NSImage?, scale: CGFloat) {
+        guard let picture else { view.layer?.contents = nil; return }
+        AgentPagePicture.draw(picture, at: nil, in: view, scale: scale)
+        pictureShown()
+        view.hideMark()
+    }
+
+    /// Follows `place`, dropping the picture when the size changes by more than half a point.
+    func layOut(_ place: NSRect, in host: NSView) {
+        guard isShown, view.superview === host else { return }
+        if !AgentPagePicture.sameSize(view.frame.size, place.size), showsPicture {
+            view.layer?.contents = nil
+            droppedPicture()
+            view.showMarkLater()
+        }
+        view.frame = place
+    }
+
+    /// Keeps a shown cover synced with theme/appearance switches, dropping a picture from the other look.
+    func applyTheme(color: NSColor, appearance: NSAppearance.Name?, in host: NSView) {
+        guard isShown, view.superview === host else { return }
+        view.paint(color)
+        if showsPicture, frame?.appearance != appearance {
+            view.layer?.contents = nil
+            droppedPicture()
+            view.showMarkLater()
+        }
+    }
+
     /// The cover went; returns the recovery when the new document painted.
     @discardableResult
     func ended(painted: Bool) -> Recovery? {

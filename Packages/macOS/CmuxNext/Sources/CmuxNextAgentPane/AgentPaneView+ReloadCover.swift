@@ -31,19 +31,16 @@ extension AgentPaneView: WebReloadCovering {
     public func reloadUnderCover(cause: PageReloadCause, _ reload: @escaping @MainActor () -> Void) {
         recordReload(cause, covered: coversNextReload)
         guard coversNextReload else { return reload() }
-        // A second update while the first one's picture is up: the picture stays, its commit gate and bounds reset.
         if let cover = reloadCover {
-            resetReloadCover(cover)
+            cover.reset(committedDocuments: documentCover.documents, limit: Self.reloadCoverLimit) { [weak self, weak cover] in if let self, let cover, reloadCover === cover { dropReloadCover() } }
             return reload()
         }
-        // WebKit's picture of what it shows now (a Chromium chat left above), its scroll rail left clear
-        // (``PageStillOmissions``): the reloaded page draws its own rail under the picture, and both showed.
         // task-owner: one picture per covered reload; the reload runs when it ends, with the picture or without it
         Task { [weak self] in
             let image = await self?.snapshotPage()
             guard let self, window != nil, !isHiddenOrHasHiddenAncestor else { return reload() }
             if let cover = reloadCover {
-                resetReloadCover(cover)
+                cover.reset(committedDocuments: documentCover.documents, limit: Self.reloadCoverLimit) { [weak self, weak cover] in if let self, let cover, reloadCover === cover { dropReloadCover() } }
                 return reload()
             }
             guard let image else { return reload() }
@@ -59,42 +56,18 @@ extension AgentPaneView: WebReloadCovering {
                                       "engine": engineName, "covered": covered])
     }
 
-    private func resetReloadCover(_ cover: AgentPaneReloadCover) {
-        cover.committedDocuments = documentCover.documents
-        cover.sawPartialFrame = false
-        cover.settle.cancel()
-        cover.limit.schedule(after: Self.reloadCoverLimit) { @MainActor [weak self, weak cover] in
-            guard let self, let cover, reloadCover === cover else { return }
-            dropReloadCover()
-        }
-    }
-
     private func showReloadCover(_ image: NSImage) {
-        let cover = AgentPaneReloadCover(image: image, frame: pageContent.frame,
-                                         scale: window?.backingScaleFactor ?? 2,
-                                         committedDocuments: documentCover.documents)
+        let cover = AgentPaneReloadCover(image: image, frame: pageContent.frame, scale: window?.backingScaleFactor ?? 2, committedDocuments: documentCover.documents)
         reloadCover = cover
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let drop: @MainActor () -> Void = { [weak self, weak cover] in if let self, let cover, reloadCover === cover { dropReloadCover() } }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         addSubview(cover, positioned: .above, relativeTo: pageContent)
         CATransaction.commit()
-        resetReloadCover(cover)
+        cover.reset(committedDocuments: documentCover.documents, limit: Self.reloadCoverLimit, drop: drop)
         model.reloadPaintWaiters.append { [weak self, weak cover] settled in
-            // Ignore late paint reports from the outgoing document before the reloaded document commits.
-            guard let self, let cover, reloadCover === cover, documentCover.documents > cover.committedDocuments else { return }
-            if settled {
-                // The report comes after the page's frame; the picture goes with the pane's next frame.
-                redraw.afterNextFrame { [weak self, weak cover] in
-                    guard let self, let cover, reloadCover === cover, documentCover.documents > cover.committedDocuments else { return }
-                    dropReloadCover()
-                }
-            } else if !cover.sawPartialFrame {
-                cover.sawPartialFrame = true
-                cover.settle.schedule(after: Self.reloadCoverSettleWithin) { @MainActor [weak self, weak cover] in
-                    guard let self, let cover, reloadCover === cover else { return }
-                    dropReloadCover()
-                }
-            }
+            guard let self, let cover, reloadCover === cover else { return }
+            cover.handlePaint(settled: settled, documents: documentCover.documents, settleWithin: Self.reloadCoverSettleWithin,
+                              afterNextFrame: { redraw.afterNextFrame($0) }, drop: drop)
         }
     }
 
@@ -136,4 +109,28 @@ final class AgentPaneReloadCover: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Resets the commit gate, partial-frame settle timer, and upper-bound limit for a new or back-to-back reload.
+    func reset(committedDocuments: Int, limit duration: Duration, drop: @escaping @MainActor () -> Void) {
+        self.committedDocuments = committedDocuments
+        sawPartialFrame = false
+        settle.cancel()
+        limit.schedule(after: duration) { @MainActor in drop() }
+    }
+
+    /// Ignores late paint reports from the outgoing document and drops once the newly committed document paints.
+    func handlePaint(settled: Bool, documents: Int, settleWithin: Duration,
+                     afterNextFrame: (@escaping () -> Void) -> Void, drop: @escaping @MainActor () -> Void) {
+        guard documents > committedDocuments else { return }
+        if settled {
+            let committed = committedDocuments
+            afterNextFrame { [weak self] in
+                guard let self, committed == committedDocuments else { return }
+                drop()
+            }
+        } else if !sawPartialFrame {
+            sawPartialFrame = true
+            settle.schedule(after: settleWithin) { @MainActor in drop() }
+        }
+    }
 }
