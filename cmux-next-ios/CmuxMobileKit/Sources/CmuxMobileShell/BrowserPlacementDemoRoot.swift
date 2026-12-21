@@ -172,12 +172,13 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         native.preference = { preference }
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
+        let reportHTML = BrowserPlacementDemoFixture.reportHTML
         native.macFiles = ClosureMacFileReader { path in
             try await Task.sleep(for: .milliseconds(250))
             if path.hasPrefix("/private/tmp") {
                 throw DemoUnreadable()
             }
-            return Data(BrowserPlacementDemoFixture.reportHTML.utf8)
+            return Data(reportHTML.utf8)
         }
         let url = URL(string: address)
         let serverDown = kind.hasPrefix("localhost-")
