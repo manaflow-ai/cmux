@@ -1350,7 +1350,7 @@ def hot_only_layers(root: Path, event: str, changed: list[str] | None, labels: s
         layer = hot_layer(root, path, read)
         if layer:
             layers.setdefault(layer, []).append(path)
-        else:
+        elif not ((path.startswith("webviews/test/") or (path.startswith("webviews/src/") and path.endswith((".test.ts", ".test.tsx")))) and not read(path) and path not in NATIVE_SCRIPT_INPUTS and path not in FULL_INPUTS and path not in VENDORED_PINS):
             rest.append(path)
     if not layers:
         return None
