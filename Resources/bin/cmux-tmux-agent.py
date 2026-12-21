@@ -28,34 +28,45 @@ PI_MANAGEMENT = set('install remove uninstall update list config auth mcp'.split
 PI_VALUES = set('''--agent-dir --provider --model --api-key --system-prompt --append-system-prompt
     --name -n --session --session-id --fork --session-dir --models --tools -t --exclude-tools -xt
     --thinking --extension -e --skill --prompt-template --theme --use-theme --mode --tui-mode'''.split())
-PI_EXTENSION = '''export default function (pi) {
+PI_EXTENSION = '''import { spawn } from "node:child_process";
+import { VERSION } from "@earendil-works/pi-coding-agent";
+
+export default function (pi) {
   const context = process.env.CMUX_TMUX_PI_CONTEXT;
   if (!context) return;
-  let pendingIdle;
-  let reports = Promise.resolve();
+  let reporter, closed;
   const report = (state) => {
-    // Finish any in-flight fallback before publishing a newer state or clearing.
-    reports = reports.then(async () => {
-      try {
-        await pi.exec(helper[0], [...helper.slice(1), context, state], { timeout: 5000 });
-      } catch { /* A missing pane or tmux server must not affect Pi. */ }
-    });
-    return reports;
+    if (reporter?.stdin.writable) reporter.stdin.write(state + "\\n");
   };
-  const update = (state) => {
-    clearImmediate(pendingIdle);
-    return report(state);
-  };
-  pi.on("session_start", () => update("idle"));
-  pi.on("agent_start", () => update("working"));
-  // Older Pi has no agent_settled and may not become idle until agent_end returns.
-  pi.on("agent_end", (_event, ctx) => {
-    if (ctx.isIdle()) return update("idle");
-    clearImmediate(pendingIdle);
-    pendingIdle = setImmediate(() => { if (ctx.isIdle()) void report("idle"); });
+  pi.on("session_start", () => {
+    // One pipe orders all writes. Its EOF also signals a crash or SIGKILL.
+    if (reporter) return;
+    try {
+      reporter = spawn(helper[0], [...helper.slice(1), context], {
+        detached: true, stdio: ["pipe", "ignore", "ignore"],
+      });
+    } catch { return; }
+    // Missing helper or broken pipe: status reporting must not take Pi down.
+    reporter.on("error", () => {});
+    if (!reporter.stdin) { reporter = undefined; return; }
+    closed = new Promise(resolve => reporter.once("close", resolve));
+    reporter.stdin.on("error", () => {});
+    reporter.unref();
+    reporter.stdin.unref?.();
+    report("idle");
   });
-  pi.on("agent_settled", () => update("idle"));
-  pi.on("session_shutdown", () => update("clear"));
+  pi.on("agent_start", () => report("working"));
+  // Before 0.80.4 agent_end was the only completion signal. On newer Pi it can precede retries.
+  const [major, minor, patch] = VERSION.split(".").map(Number);
+  const legacy = major === 0 && (minor < 80 || (minor === 80 && patch < 4));
+  pi.on(legacy ? "agent_end" : "agent_settled", () => report("idle"));
+  pi.on("session_shutdown", async () => {
+    if (!reporter) return;
+    reporter.ref();
+    reporter.stdin.end();
+    await closed; // Don't let a reload's old clear race the next session_start.
+    reporter = undefined;
+  });
 }
 '''
 
@@ -184,10 +195,10 @@ def launch(agent, args):
         if (re.fullmatch(r'%[0-9]+', pane) and socket and tmux and session_launch(agent, args)
                 and (agent != 'pi' or (extension.is_file() and os.environ.get('CMUX_TMUX_AGENT_ROUTE') != route))):
             context = dict(agent=agent, pane=pane, socket=socket, tmux=tmux, owner=uuid.uuid4().hex)
-            tmux_call(context, 'set-option', '-p', '-t', pane, '@cmux_agent_owner', context['owner'])
+            # Pi can exit before session_start. Clear the previous badge as part of the claim.
+            clear = [';', 'set-option', '-p', '-t', pane, '@cmux_agent', ''] if agent == 'pi' else []
+            tmux_call(context, 'set-option', '-p', '-t', pane, '@cmux_agent_owner', context['owner'], *clear)
             if agent == 'pi':
-                # Wait for session_start to display idle; an early Pi exit must not leave a badge.
-                report(context, 'clear')
                 os.environ['CMUX_TMUX_PI_CONTEXT'] = base64.b64encode(json.dumps(context).encode()).decode()
                 injected = ['-e', str(extension)]
             elif agent == 'codex':
@@ -229,7 +240,7 @@ def install(session, encoded):
     bin_dir = directory / 'bin'
     bin_dir.mkdir(mode=0o700, exist_ok=True)
     extension = directory / 'pi-status.ts'
-    helper = json.dumps([sys.executable, str(script), '--hook'])
+    helper = json.dumps([sys.executable, str(script), '--pi-status'])
     extension.write_text('const helper = ' + helper + ';\n' + PI_EXTENSION)
     extension.chmod(0o600)
     for agent in ('claude', 'codex', 'pi'):
@@ -324,6 +335,16 @@ def main():
         install(sys.argv[2], sys.argv[3])
     elif mode == '--launch':
         return launch(sys.argv[2], sys.argv[3:])
+    elif mode == '--pi-status':
+        context = json.loads(base64.b64decode(sys.argv[2]))
+        while True:
+            line = sys.stdin.buffer.readline(16)
+            try:
+                report(context, line.strip().decode() if line else 'clear')
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # A transient tmux error must not disable later updates.
+            if not line:
+                break
     elif mode == '--hook':
         # Drain without copying prompt contents into status or files.
         while sys.stdin.buffer.read(65536):
