@@ -98,7 +98,7 @@ import Testing
         for id in KeyRouter.helperKeptActions.sorted(by: { $0.rawValue < $1.rawValue }) + ["closeTab"] {
             let candidate = KeyRouter.Candidate(id: id, tier: .system, source: .registry(argument: nil))
             let kept = KeyRouter.helperKeptActions.contains(id)
-            #expect(KeyRouter.helperPaneTakes(candidate, focus: focus, facts: Self.taking) == !kept, "the helper app \(kept ? "took" : "did not get") \(id)")
+            #expect(HelperPaneKeys.takes(candidate, focus: focus, facts: Self.taking) == !kept, "the helper app \(kept ? "took" : "did not get") \(id)")
         }
         guard key.name == "Cmd-Q" else { return }
         guard case .run(let candidate) = try Helper.decision(key, facts: Self.taking) else {
