@@ -234,7 +234,16 @@ export function questionText(question: HomeQuestion): string {
     .map((item) => {
       if (question.state.kind === "answered") {
         const chosen = question.state.selections[item.id];
-        const labels = (chosen?.optionIds ?? []).map((id) => item.options.find((o) => o.id === id)?.label ?? id);
+        const ids = chosen?.optionIds ?? [];
+        const optMap =
+          ids.length > 2 && item.options.length > 4
+            ? new Map(item.options.map((option) => [option.id, option.label]))
+            : undefined;
+        const labels: string[] = [];
+        for (let j = 0; j < ids.length; j += 1) {
+          const id = ids[j]!;
+          labels.push(optMap ? (optMap.get(id) ?? id) : (item.options.find((o) => o.id === id)?.label ?? id));
+        }
         if (chosen?.other) labels.push(chosen.other);
         return `${item.prompt}\n✓ ${labels.join(", ")}`;
       }
@@ -486,10 +495,14 @@ export function threadTree(replies: readonly HomeMessage[], root: string): Threa
   const nodes: ThreadNode[] = [];
   const seen = new Set<string>();
   const walk = (id: string, depth: number) => {
-    for (const message of (children.get(id) ?? []).sort((a, b) => a.seq - b.seq)) {
+    const list = children.get(id);
+    if (!list) return;
+    if (list.length > 1) list.sort((a, b) => a.seq - b.seq);
+    const parent = id === root ? undefined : byId.get(id);
+    for (let i = 0; i < list.length; i += 1) {
+      const message = list[i]!;
       if (seen.has(message.id)) continue;
       seen.add(message.id);
-      const parent = id === root ? undefined : byId.get(id);
       nodes.push(parent ? { message, depth, parent } : { message, depth });
       walk(message.id, depth + 1);
     }
@@ -509,16 +522,19 @@ export function messageLink(conversation: string, message?: string, scheme = "cm
 /** The conversation and message a cmux link names (`cmux[-<tag>]://conversation/<id>[/message/<id>]`;
  * query and fragment ignored), the daemon's link grammar. Ids may also hold `-` (the page only opens
  * a conversation it already lists this way). */
+const CONVERSATION_LINK_RE = /^cmux(?:-[a-z0-9]+)*:\/\/conversation\/([\w-]+)(?:\/message\/([\w-]+))?\/?(?:[?#].*)?$/i;
+const HASH_LINK_RE = /^#\/(conversation\/[A-Za-z0-9_]+(?:\/message\/[A-Za-z0-9_]+)?)\/?$/;
+
 export function parseConversationLink(url: string): { conversation: string; message?: string } | undefined {
   if (url.length > 512) return undefined;
-  const match = /^cmux(?:-[a-z0-9]+)*:\/\/conversation\/([\w-]+)(?:\/message\/([\w-]+))?\/?(?:[?#].*)?$/i.exec(url);
+  const match = CONVERSATION_LINK_RE.exec(url);
   if (!match) return undefined;
   return match[2] ? { conversation: match[1]!, message: match[2] } : { conversation: match[1]! };
 }
 
 /** The link a page URL's hash carries (`#/conversation/<id>[/message/<id>]`), as a cmux link. */
 export function hashLink(hash: string): string | undefined {
-  const match = /^#\/(conversation\/[A-Za-z0-9_]+(?:\/message\/[A-Za-z0-9_]+)?)\/?$/.exec(hash);
+  const match = HASH_LINK_RE.exec(hash);
   return match ? `cmux://${match[1]}` : undefined;
 }
 
@@ -562,10 +578,36 @@ export function mergeMessages(
         sorted = [...window.slice(0, lo), msg, ...window.slice(lo)];
       }
     } else {
-      const bySeq = new Map<number, HomeMessage>();
-      for (const message of window) bySeq.set(message.seq, message);
-      for (const message of incoming) bySeq.set(message.seq, message);
-      sorted = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+      // Two-pointer O(W + I) merge of two strictly ascending arrays (incoming overwrites equal seq).
+      const mergedSeq: HomeMessage[] = [];
+      let wi = 0;
+      let ii = 0;
+      const wLen = window.length;
+      const iLen = incoming.length;
+      while (wi < wLen && ii < iLen) {
+        const w = window[wi]!;
+        const inc = incoming[ii]!;
+        if (w.seq < inc.seq) {
+          mergedSeq.push(w);
+          wi += 1;
+        } else if (inc.seq < w.seq) {
+          mergedSeq.push(inc);
+          ii += 1;
+        } else {
+          mergedSeq.push(inc);
+          wi += 1;
+          ii += 1;
+        }
+      }
+      while (wi < wLen) {
+        mergedSeq.push(window[wi]!);
+        wi += 1;
+      }
+      while (ii < iLen) {
+        mergedSeq.push(incoming[ii]!);
+        ii += 1;
+      }
+      sorted = mergedSeq;
     }
   } else {
     const bySeq = new Map<number, HomeMessage>();
