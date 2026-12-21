@@ -258,7 +258,7 @@ public final class AgentPaneMetalDebug {
     }
 
     private func state() -> JSONValue {
-        var out: [String: JSONValue] = ["live": .bool(MetalTranscriptDebug.isEnabled || AgentPaneMetalSide.paneCount > 0),
+        var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSwitch.atLaunch || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
             .object(["after_window_shown": .number(Double($0.shown)), "after_launch": .number(Double($0.launched))])

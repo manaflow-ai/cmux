@@ -158,7 +158,7 @@ public final class AgentPaneLaunchImages {
     public func prefetch(on work: BackgroundWork, keep: Duration = .seconds(30),
                          mark: @escaping @Sendable (String) -> Void = { _ in }) -> Task<Void, Never>? {
         guard let directory, read == nil, !readDropped else { return nil }
-        self.mark = mark
+        self.mark = mark; Self.prefetchMetalTranscript(beside: directory) // DEBUG: the Metal prototype's chats, for the same first frames
         let reader = reader
         let read = LaunchRead(on: work) { [weak self] in
             let pages = Self.readAll(in: directory, reader)
