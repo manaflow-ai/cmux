@@ -40,6 +40,37 @@ export CMUX_TUI_BUILD_COMMIT CMUX_TUI_GHOSTTY_COMMIT
 source ../scripts/ci/cmux-tui-release-profile.sh \
   "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["shipped"]["release_profile"])' ../scripts/cmux-next/cmux-tui-build-profiles.json)"
 profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}"})
+# Auto-wire live host kache daemon (Rule #0 yield-if-set) and ensure Cargo profile
+# incremental flags cannot silently defeat kache caching during Release compiles.
+if [[ -f ../scripts/cmux-next/lib/rust-cache-env.sh ]]; then
+  # shellcheck source=scripts/cmux-next/lib/rust-cache-env.sh
+  source ../scripts/cmux-next/lib/rust-cache-env.sh
+  cmux_next_rust_cache_env
+elif [[ -z "${RUSTC_WRAPPER:-}" && "${CMUX_NEXT_KACHE:-on}" != off ]]; then
+  _kache_bin="${CMUX_NEXT_KACHE_BIN:-/opt/kache/kache}"
+  _kache_sock="${CMUX_NEXT_KACHE_SOCKET:-}"
+  if [[ -z "$_kache_sock" ]]; then
+    for _cand in /var/run/kache/daemon.sock /run/kache/daemon.sock; do
+      [[ -S "$_cand" ]] && { _kache_sock="$_cand"; break; }
+    done
+  fi
+  if [[ -x "$_kache_bin" && -n "$_kache_sock" && -S "$_kache_sock" ]] && python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1.0)
+try:
+    s.connect(sys.argv[1])
+finally:
+    s.close()
+' "$_kache_sock" 2>/dev/null; then
+    export RUSTC_WRAPPER="$_kache_bin" CARGO_INCREMENTAL=0       CARGO_PROFILE_RELEASE_INCREMENTAL=false CARGO_PROFILE_DEV_INCREMENTAL=false
+  fi
+fi
+case "${RUSTC_WRAPPER:-}" in
+  *kache*)
+    export CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_INCREMENTAL=false CARGO_PROFILE_DEV_INCREMENTAL=false
+    ;;
+esac
 # Start the agent screen-detection plugin (its own Cargo workspace) concurrently in its own
 # target dir so it compiles alongside the main workspace without contending on Cargo's target lock.
 # Optional, like its publication: a failed build bundles none.
