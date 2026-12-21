@@ -4,6 +4,7 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { MockStatsProvider } from "./mockProvider";
@@ -12,7 +13,11 @@ import { StatsStore } from "./store";
 import "../shared/pageBase.css";
 import "./styles.css";
 
-export function mountStatsPage(root: HTMLElement, client: PageClient | null = defaultClient()): StatsStore {
+export function mountStatsPage(
+  root: HTMLElement,
+  client: PageClient | null = defaultClient(),
+  options?: { holdPaint?: boolean },
+): StatsStore {
   const store = new StatsStore(client);
   renderLocalized(
     createRoot(root),
@@ -20,7 +25,8 @@ export function mountStatsPage(root: HTMLElement, client: PageClient | null = de
     (strings) => <StatsPage store={store} strings={strings} />,
     (strings) => strings.t("stats.page.title"),
   );
-  void store.start();
+  const started = store.start();
+  if (options?.holdPaint) void holdFirstPaint(started);
   // Coming back to the tab reads the logs again: agents kept working meanwhile.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void store.refresh();
@@ -34,4 +40,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "stats") mountStatsPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "stats") {
+  mountStatsPage(root, defaultClient(), { holdPaint: true });
+}

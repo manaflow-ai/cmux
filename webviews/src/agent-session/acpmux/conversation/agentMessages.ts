@@ -5,6 +5,7 @@
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
 import { mcpCall } from "./mcpCalls";
+import { unwrapTruncatedJsonString } from "../subagents/subagent";
 
 /// How the message went out, for the card's quiet label.
 export type AgentMessageChannel = "coordinator" | "terminal" | "mailbox" | "agent";
@@ -25,68 +26,92 @@ export type AgentMessage = {
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 /// The message a tool call sends, or nil for every other call.
+const OPTCHAT_TELL_RE = /^(?:optchat\.)?tell$/;
+const SEND_MESSAGE_RE = /^(?:run\s+)?send[ _]?message$/i;
+const SEND_TO_SESSION_RE = /^(?:(?:mcp__)?cmux-sessions(?:__|\.))?send_to_session$/;
+const ACPMUX_SEND_RE = /^(?:cmux\.)?acpmux_send$/;
+
 export function agentMessage(tool: Tool): AgentMessage | undefined {
   if (tool.command) return commandMessage(tool.command);
-  const input = parseInput(tool.inputSummary);
+  const title = tool.title.trim();
   const chief = mcpCall(tool);
+  let parsedInput: Record<string, unknown> | undefined;
+  let parsedReady = false;
+  const getInput = () => {
+    if (!parsedReady) {
+      parsedReady = true;
+      parsedInput = parseInput(tool.inputSummary);
+    }
+    return parsedInput;
+  };
   const tell = chief
     ? chief.server === "optchat" && chief.tool === "tell"
       ? chief.args
       : undefined
-    : /^(?:optchat\.)?tell$/.test(tool.title.trim())
-      ? input
+    : OPTCHAT_TELL_RE.test(title)
+      ? getInput()
       : undefined;
   if (tell && typeof tell === "object" && !Array.isArray(tell)) {
     const args = tell as Record<string, unknown>;
     if (typeof args.id === "string" && args.id.trim() && typeof args.message === "string")
       return { channel: "agent", to: args.id, text: args.message };
   }
-  // Claude Code's `SendMessage` and Antigravity's `send_message`, by exact name: an MCP tool
-  // such as `mcp__gmail__send_message` is not a message to an agent.
-  if (input && /^send[ _]?message$/i.test(tool.title.trim())) {
-    const to =
-      typeof input.to === "string"
-        ? input.to
-        : typeof input.Recipient === "string"
-          ? input.Recipient
-          : typeof input.recipient === "string"
-            ? input.recipient
-            : undefined;
-    if (to !== undefined) {
-      const body = input.message ?? input.Message ?? input.summary ?? input.content;
-      const text = typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body, null, 2);
-      return {
-        channel: "agent",
-        to,
-        ...(tool.recipient ? { toName: tool.recipient } : {}),
-        text: oneMessage(text),
-      };
+  // Claude Code's `SendMessage` and Antigravity's `send_message` (whose live ACP title is
+  // `Run send_message`), by exact name: an MCP tool such as `mcp__gmail__send_message` is not a
+  // message to an agent.
+  if (SEND_MESSAGE_RE.test(title)) {
+    const input = getInput();
+    if (input) {
+      const to =
+        typeof input.to === "string"
+          ? input.to
+          : typeof input.Recipient === "string"
+            ? input.Recipient
+            : typeof input.recipient === "string"
+              ? input.recipient
+              : undefined;
+      if (to !== undefined) {
+        const body = input.message ?? input.Message ?? input.summary ?? input.content;
+        const text = typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body, null, 2);
+        return {
+          channel: "agent",
+          to,
+          ...(tool.recipient ? { toName: tool.recipient } : {}),
+          text: oneMessage(text),
+        };
+      }
     }
   }
   // The cmux-sessions MCP server's message to a chat (session_mcp.rs, #21858), as a harness names
   // an MCP tool: `mcp__cmux-sessions__send_to_session`, `cmux-sessions.send_to_session` or bare.
-  if (
-    input &&
-    /^(?:(?:mcp__)?cmux-sessions(?:__|\.))?send_to_session$/.test(tool.title.trim()) &&
-    typeof input.session === "string"
-  )
-    return { channel: "agent", to: input.session, text: oneMessage(typeof input.text === "string" ? input.text : "") };
+  if (SEND_TO_SESSION_RE.test(title)) {
+    const input = getInput();
+    if (input && typeof input.session === "string") {
+      return {
+        channel: "agent",
+        to: input.session,
+        text: oneMessage(typeof input.text === "string" ? input.text : ""),
+      };
+    }
+  }
   // The acpmux MCP server's send (acpmux_mcp.rs): `acpmux_send` behind the cmux server
   // (`mcp__cmux__acpmux_send`, Codex's `{server: "cmux", tool: "acpmux_send"}`), `send` on the
   // acpmux server itself, or the tool's bare or dotted name.
-  const acpmux = acpmuxSendArgs(tool);
+  const acpmux = acpmuxSendArgs(chief, title, getInput);
   if (acpmux && typeof acpmux.to === "string" && acpmux.to.trim())
     return {
       channel: "agent",
       to: acpmux.to.trim(),
       text: oneMessage(typeof acpmux.text === "string" ? acpmux.text : ""),
     };
-  const team = acpmuxTeamMessage(tool);
-  if (team) return team;
+  if (chief) {
+    const team = acpmuxTeamMessage(tool, chief);
+    if (team) return team;
+  }
   // A file tool that creates or appends to a message in a mailbox. A rewrite of an existing
   // file is an edit, whatever folder it is in.
-  const diffs = tool.diffs ?? [];
-  if (diffs.length === 1) {
+  const diffs = tool.diffs;
+  if (diffs && diffs.length === 1) {
     const diff = diffs[0]!;
     const to = mailboxRecipient(diff.path);
     const before = diff.oldText ?? "";
@@ -96,8 +121,11 @@ export function agentMessage(tool: Tool): AgentMessage | undefined {
   return undefined;
 }
 
-function acpmuxSendArgs(tool: Tool): Record<string, unknown> | undefined {
-  const call = mcpCall(tool);
+function acpmuxSendArgs(
+  call: ReturnType<typeof mcpCall>,
+  title: string,
+  getInput: () => Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
   if (call) {
     const named =
       (call.server === "cmux" && call.tool === "acpmux_send") || (call.server === "acpmux" && call.tool === "send");
@@ -105,7 +133,7 @@ function acpmuxSendArgs(tool: Tool): Record<string, unknown> | undefined {
       ? (call.args as Record<string, unknown>)
       : undefined;
   }
-  return /^(?:cmux\.)?acpmux_send$/.test(tool.title.trim()) ? parseInput(tool.inputSummary) : undefined;
+  return ACPMUX_SEND_RE.test(title) ? getInput() : undefined;
 }
 
 /// The acpmux MCP server's other two messages (acpmux_mcp.rs): `team_send` `{to, body}` to a team
@@ -113,8 +141,7 @@ function acpmuxSendArgs(tool: Tool): Record<string, unknown> | undefined {
 /// names its recipient only in its JSON result (`sessionId`); most harnesses keep the text ("Sent
 /// into thread …"), so the recipient falls back to the sender a `from:<sender>[/pr:N]` thread
 /// names, else the thread (`pr:N`, `topic:T`) (hub/inbox.rs `thread_key`).
-function acpmuxTeamMessage(tool: Tool): AgentMessage | undefined {
-  const call = mcpCall(tool);
+function acpmuxTeamMessage(tool: Tool, call: ReturnType<typeof mcpCall>): AgentMessage | undefined {
   if (call?.server !== "acpmux" || !call.args || typeof call.args !== "object" || Array.isArray(call.args))
     return undefined;
   const args = call.args as Record<string, unknown>;
@@ -137,6 +164,14 @@ function acpmuxTeamMessage(tool: Tool): AgentMessage | undefined {
 
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
+  let i = 0;
+  const len = summary.length;
+  while (i < len) {
+    const c = summary.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
   try {
     const value = JSON.parse(summary);
     return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
@@ -145,11 +180,14 @@ function parseInput(summary: string | undefined): Record<string, unknown> | unde
   }
 }
 
+const MAILBOX_RE = /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/;
+
 /// The recipient of a coordinator mailbox, `coordinator-inbox/<name>.jsonl`, the one mailbox
 /// convention agents write. Any other folder named inbox (`first-party-apps/inbox/strings/`,
 /// `src/inbox/reducer.ts`) holds source files.
 export function mailboxRecipient(path: string): string | undefined {
-  return /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/.exec(path)?.[1];
+  if (!path.includes("coordinator-inbox/")) return undefined;
+  return MAILBOX_RE.exec(path)?.[1];
 }
 
 /// Steps that only set up the shell (`cd x && tell-coordinator …`). Any other step does work of
@@ -176,6 +214,16 @@ export function commandMessage(command: string): AgentMessage | undefined {
 const commandMessages = new Map<string, AgentMessage | null>();
 
 function readCommandMessage(command: string): AgentMessage | undefined {
+  if (
+    !command.includes("tell-coordinator") &&
+    !command.includes("cmux") &&
+    !command.includes("coordinator-inbox") &&
+    !command.includes("'") &&
+    !command.includes('"') &&
+    !command.includes("\\")
+  ) {
+    return undefined;
+  }
   const heredoc = heredocBody(command);
   const steps = shellStepParts(withoutHeredoc(command)).map(({ text, pipesNext }) => {
     const { words, redirects } = parseStep(text);
@@ -377,6 +425,7 @@ const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n/;
 
 /// The body of the command's first here-document (`<<'EOF' … EOF`).
 function heredocBody(command: string): string | undefined {
+  if (!command.includes("<<")) return undefined;
   const start = HEREDOC.exec(command);
   if (!start) return undefined;
   const body = command.slice(start.index + start[0].length);
@@ -386,6 +435,7 @@ function heredocBody(command: string): string | undefined {
 
 /// The command with its here-document's body cut, so the body's lines are not read as steps.
 function withoutHeredoc(command: string): string {
+  if (!command.includes("<<")) return command;
   const start = HEREDOC.exec(command);
   if (!start) return command;
   const rest = command.slice(start.index + start[0].length);
@@ -402,33 +452,39 @@ export function shellSteps(command: string): string[] {
 /// The steps, each with whether it pipes into the next (`|`, not `||`).
 function shellStepParts(command: string): { text: string; pipesNext: boolean }[] {
   const steps: { text: string; pipesNext: boolean }[] = [];
-  let step = "";
-  let quote: "'" | '"' | undefined;
-  for (let index = 0; index < command.length; index++) {
-    const char = command[index]!;
-    if (quote) {
-      step += char;
-      if (char === quote) quote = undefined;
-      else if (char === "\\" && quote === '"' && index + 1 < command.length) step += command[++index];
+  const len = command.length;
+  let stepStart = 0;
+  let quote = 0;
+  for (let index = 0; index < len; index += 1) {
+    const code = command.charCodeAt(index);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      else if (code === 92 && quote === 34 && index + 1 < len) index += 1;
       continue;
     }
-    if (char === "\\") {
-      step += char + (command[++index] ?? "");
+    if (code === 92) {
+      if (index + 1 < len) index += 1;
       continue;
     }
-    if (char === "'" || char === '"') quote = char;
-    const redirect = char === "&" && (command[index - 1] === ">" || command[index + 1] === ">");
-    if (char === ";" || char === "\n" || char === "|" || (char === "&" && !redirect)) {
-      const doubled = command[index + 1] === char;
-      if (doubled) index++;
-      steps.push({ text: step.trim(), pipesNext: char === "|" && !doubled });
-      step = "";
+    if (code === 39 || code === 34) {
+      quote = code;
       continue;
     }
-    step += char;
+    const redirect =
+      code === 38 &&
+      ((index > 0 && command.charCodeAt(index - 1) === 62) ||
+        (index + 1 < len && command.charCodeAt(index + 1) === 62));
+    if (code === 59 || code === 10 || code === 124 || (code === 38 && !redirect)) {
+      const doubled = index + 1 < len && command.charCodeAt(index + 1) === code;
+      const text = command.slice(stepStart, index).trim();
+      if (text) steps.push({ text, pipesNext: code === 124 && !doubled });
+      if (doubled) index += 1;
+      stepStart = index + 1;
+    }
   }
-  steps.push({ text: step.trim(), pipesNext: false });
-  return steps.filter((part) => part.text);
+  const tail = command.slice(stepStart).trim();
+  if (tail) steps.push({ text: tail, pipesNext: false });
+  return steps;
 }
 
 /// What `echo` or `printf` prints, when the step is one.
@@ -442,7 +498,7 @@ function echoedText(words: readonly string[] | undefined): string | undefined {
 
 /// A message's text with line breaks kept and the surrounding blank space trimmed.
 function oneMessage(text: string): string {
-  return text.replace(/\\n/g, "\n").trim();
+  return unwrapTruncatedJsonString(text).replace(/\\n/g, "\n").trim();
 }
 
 /// A command step's words as a POSIX shell reads quotes and backslashes, and the files its

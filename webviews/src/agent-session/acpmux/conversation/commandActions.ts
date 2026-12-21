@@ -48,19 +48,42 @@ type Act = Omit<CommandAction, "more" | "loop">;
 /// A stage that only trims or reshapes its input: `| head -12`, `| wc -l`, `| sort | uniq`, `| jq .`.
 /// `sort -o`, `uniq IN OUT` and `sort --compress-program` can write or run, so they are not filters.
 const FILTERS = new Set(["head", "tail", "cut", "wc", "jq", "column", "tr", "nl", "fold", "less", "more"]);
+const SORT_WRITE_RE = /^-[A-Za-z]*o|^--output|^--compress-program/;
+const INVERT_FLAG_RE = /^-[A-Za-z]*v[A-Za-z]*$/;
+const SED_PRINT_LINE_RE = /^(?:\d+(?:,\d+)?|\$)p$/;
+const RG_PRE_RE = /^--pre(?:=|$)/;
+
 function isFilter(stage: Stage): boolean {
   if (stage.writes) return false;
   const words = stage.words;
   const name = baseName(words[0]!.text);
-  const args = words.slice(1).map((word) => word.text);
   if (FILTERS.has(name)) return true;
   if (name === "cat") return words.length === 1;
-  if (name === "sort") return !args.some((arg) => /^-[A-Za-z]*o|^--output|^--compress-program/.test(arg));
-  if (name === "uniq") return args.filter((arg) => !arg.startsWith("-") || arg === "-").length < 2;
-  if (name === "grep" || name === "rg") return words.some((word) => /^-[A-Za-z]*v[A-Za-z]*$/.test(word.raw));
+  if (name === "sort") {
+    for (let i = 1; i < words.length; i += 1) {
+      if (SORT_WRITE_RE.test(words[i]!.text)) return false;
+    }
+    return true;
+  }
+  if (name === "uniq") {
+    let positionals = 0;
+    for (let i = 1; i < words.length; i += 1) {
+      const arg = words[i]!.text;
+      if (!arg.startsWith("-") || arg === "-") {
+        positionals += 1;
+        if (positionals >= 2) return false;
+      }
+    }
+    return true;
+  }
+  if (name === "grep" || name === "rg") {
+    for (let i = 0; i < words.length; i += 1) {
+      if (INVERT_FLAG_RE.test(words[i]!.raw)) return true;
+    }
+    return false;
+  }
   // `| sed -n '1,360p'`: prints lines only.
-  if (name === "sed")
-    return words.length === 3 && words[1]!.raw === "-n" && /^(?:\d+(?:,\d+)?|\$)p$/.test(words[2]!.text);
+  if (name === "sed") return words.length === 3 && words[1]!.raw === "-n" && SED_PRINT_LINE_RE.test(words[2]!.text);
   return false;
 }
 
@@ -69,13 +92,18 @@ function isFilter(stage: Stage): boolean {
 /// file writes or unknown programs may write or run, so the line stays.
 function passesThrough(stage: Stage): boolean {
   if (stage.writes) return false;
-  const name = baseName(stage.words[0]!.text);
-  const args = stage.words.slice(1).map((word) => word.text);
-  if (isFilter(stage) || ["grep", "egrep", "fgrep"].includes(name)) return true;
+  const words = stage.words;
+  const name = baseName(words[0]!.text);
+  if (isFilter(stage) || name === "grep" || name === "egrep" || name === "fgrep") return true;
   // `rg --pre CMD` runs CMD on every file.
-  if (name === "rg") return !args.some((arg) => /^--pre(?:=|$)/.test(arg));
-  if (name === "sed") return sedPrintsOnly(args);
-  if (name === "awk") return awkPrintsOnly(args);
+  if (name === "rg") {
+    for (let i = 1; i < words.length; i += 1) {
+      if (RG_PRE_RE.test(words[i]!.text)) return false;
+    }
+    return true;
+  }
+  if (name === "sed") return sedPrintsOnly(words.slice(1).map((word) => word.text));
+  if (name === "awk") return awkPrintsOnly(words.slice(1).map((word) => word.text));
   return false;
 }
 
@@ -85,10 +113,11 @@ function passesThrough(stage: Stage): boolean {
 /// unreadable.
 const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/[IM]*)(?:\s*,\s*(?:\d+|\$|/(?:[^/\\]|\\.)*/[IM]*|[+~]\d+))?`;
 const SED_PLAIN = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*(?:[pdqQ=nNPDgGhHxl{}]|[qQ]\s*\d+)?$`);
+const SED_SUB = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*s(.)`);
 function sedCommandPrintsOnly(command: string): boolean {
   const text = command.trim();
   if (SED_PLAIN.test(text)) return true;
-  const sub = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*s(.)`).exec(text);
+  const sub = SED_SUB.exec(text);
   if (!sub) return false;
   const delim = sub[1]!;
   if (delim === "\\" || delim === "\n") return false;
@@ -143,23 +172,40 @@ const RUNS_INSIDE = /\$\(|`|[<>]\(/;
 /// assignment names the command its `$(…)` runs (`K=$(pin.sh key | tail -1)` ran pin.sh). `vars`
 /// holds earlier assignments' names as a hint (`V=$(ls *.mov)`: `*.mov`); `values` holds those the
 /// line spells out whole (`F=docs/a.md`).
+const EMPTY_VARS: ReadonlyMap<string, string[]> = new Map();
+const EMPTY_VALUES: ReadonlyMap<string, string> = new Map();
+
 function mainStep(command: string): {
   step: string;
   more: boolean;
-  vars: Map<string, string[]>;
-  values: Map<string, string>;
+  vars: ReadonlyMap<string, string[]>;
+  values: ReadonlyMap<string, string>;
   bodies: string[];
   loops: Loop[];
 } {
   let { step, more, before, bodies, loops } = workingStep(command);
   // A timed wait is part of what ran even if the parser treats it as setup; keep both.
-  more ||= before.some((part) => {
-    const words = stages(part)[0]?.words.map((word) => word.text) ?? [];
-    return baseName(unwrap(words)[0] ?? "") === "sleep";
-  });
-  const vars = new Map<string, string[]>();
-  const values = new Map<string, string>();
-  for (const earlier of before) if (isAssignmentOnly(earlier)) assigned(earlier, vars, values);
+  if (!more && before.length > 0) {
+    for (let i = 0; i < before.length; i += 1) {
+      const part = before[i]!;
+      if (!part.includes("sleep")) continue;
+      const words = stages(part)[0]?.words.map((word) => word.text) ?? [];
+      if (baseName(unwrap(words)[0] ?? "") === "sleep") {
+        more = true;
+        break;
+      }
+    }
+  }
+  let vars: Map<string, string[]> | undefined;
+  let values: Map<string, string> | undefined;
+  for (let i = 0; i < before.length; i += 1) {
+    const earlier = before[i]!;
+    if (isAssignmentOnly(earlier)) {
+      vars ??= new Map();
+      values ??= new Map();
+      assigned(earlier, vars, values);
+    }
+  }
   for (let depth = 0; depth < 4 && isAssignmentOnly(step); depth += 1) {
     const inner = shellWords(step).flatMap((word) => (word === "|" ? [] : (substitutions(word.raw) ?? [])))[0];
     if (!inner) break;
@@ -169,7 +215,7 @@ function mainStep(command: string): {
     more ||= found.more;
     bodies = found.bodies;
   }
-  return { step, more, vars, values, bodies, loops };
+  return { step, more, vars: vars ?? EMPTY_VARS, values: values ?? EMPTY_VALUES, bodies, loops };
 }
 
 /// Files an assignment's value names: a path (`F=a/b.json`) or the paths its `$(…)` command names
@@ -197,12 +243,17 @@ function assigned(step: string, vars: Map<string, string[]>, values: Map<string,
 
 /// A multi-step line as a row draws it: first line only (a heredoc body never shows), no leading
 /// `cd`, whitespace collapsed, "…" when lines follow.
+const HEREDOC_MARKER_RE = /(?<!<)<<-?(?!<)\s*['"]?[A-Za-z_]+/;
+
 function wholeLine(command: string): string {
-  const [first = "", ...rest] = commandFolder(command).rest.trim().split("\n");
+  const trimmed = commandFolder(command).rest.trim();
+  const nl = trimmed.indexOf("\n");
+  const first = nl < 0 ? trimmed : trimmed.slice(0, nl);
   // A heredoc marker starts non-command text (`python3 - <<'PY'`): the line ends there.
-  const marker = first.search(/(?<!<)<<-?(?!<)\s*['"]?[A-Za-z_]+/);
+  const marker = first.search(HEREDOC_MARKER_RE);
   const line = (marker >= 0 ? first.slice(0, marker) : first).replace(/\s+/g, " ").trim();
-  return marker >= 0 || rest.some((part) => part.trim()) ? `${line}…` : line;
+  // `trimmed` has no trailing whitespace, so any newline guarantees non-empty text after it.
+  return marker >= 0 || nl >= 0 ? `${line}…` : line;
 }
 
 /// The command as a row draws it when the table does not name it: one step without output
@@ -249,13 +300,24 @@ function programWord(raw: string): string {
 
 /// A multi-line word (inline script): its first line and an ellipsis.
 function firstLine(raw: string): string {
-  const quote = /^["']/.test(raw) ? raw[0]! : "";
+  const firstCode = raw.charCodeAt(0);
+  const quote = firstCode === 34 || firstCode === 39 ? raw[0]! : "";
   const body = quote ? raw.slice(1, raw.endsWith(quote) ? -1 : undefined) : raw;
-  const line = body
-    .split("\n")
-    .map((part) => part.trim())
-    .find(Boolean);
-  return `${quote}${line ?? ""}…${quote}`;
+  let line = "";
+  let start = 0;
+  const len = body.length;
+  while (true) {
+    const nl = body.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const part = body.slice(start, end).trim();
+    if (part) {
+      line = part;
+      break;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return `${quote}${line}…${quote}`;
 }
 
 // A script fed to an interpreter.
@@ -419,21 +481,24 @@ export function pipelineSummary(command: string): { programs: string; files: str
 /// Flags and positionals. `values` lists flags taking the next word as value; `--x=y` and anything
 /// after `--` are handled for every program.
 function parse(words: readonly string[], values: readonly string[] = []) {
-  const takes = new Set(values);
+  const hasValueFlags = values.length > 0;
   const flags = new Map<string, string | true>();
   const positional: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i]!;
     if (word === "--") {
-      positional.push(...words.slice(i + 1));
+      for (let j = i + 1; j < words.length; j += 1) positional.push(words[j]!);
       break;
     }
-    if (word.startsWith("--") && word.includes("=")) {
-      const at = word.indexOf("=");
-      flags.set(word.slice(0, at), word.slice(at + 1));
-    } else if (word.startsWith("-") && word.length > 1) {
-      if (takes.has(word) && i + 1 < words.length) flags.set(word, words[(i += 1)]!);
-      else flags.set(word, true);
+    if (word.charCodeAt(0) === 45 && word.length > 1) {
+      const at = word.charCodeAt(1) === 45 ? word.indexOf("=", 2) : -1;
+      if (at >= 0) {
+        flags.set(word.slice(0, at), word.slice(at + 1));
+      } else if (hasValueFlags && i + 1 < words.length && values.includes(word)) {
+        flags.set(word, words[(i += 1)]!);
+      } else {
+        flags.set(word, true);
+      }
     } else positional.push(word);
   }
   const has = (...names: string[]) => names.some((name) => flags.has(name));
@@ -516,7 +581,10 @@ const GIT: Record<string, Rule> = {
   commit: (args) => {
     const message = parse(args, ["-m", "--message", "-F", "-C", "-c", "--author", "--date"]).value("-m", "--message");
     return message
-      ? { key: "command.git.commitMessage", values: { message: subject(message.split("\n")[0]!) } }
+      ? {
+          key: "command.git.commitMessage",
+          values: { message: subject(message.includes("\n") ? message.slice(0, message.indexOf("\n")) : message) },
+        }
       : { key: "command.git.commit" };
   },
   push: (args) => {
@@ -1056,20 +1124,40 @@ function readCommandAction(command: string): CommandAction | undefined {
   // wrote b: both read as their line).
   if (RUNS_INSIDE.test(step)) return undefined;
   const parts = stages(step);
-  const [first, ...rest] = parts;
+  const first = parts[0];
   if (parts.length === 1 && first) {
     const wrote = heredocWrite(first);
     if (wrote) return { ...wrote, ...(more ? { more } : {}) };
   }
-  if (!first || first.writes || !rest.every(passesThrough)) return undefined;
+  if (!first || first.writes) return undefined;
+  for (let i = 1; i < parts.length; i += 1) {
+    if (!passesThrough(parts[i]!)) return undefined;
+  }
   const words = unwrap(first.words.map((word) => word.text));
-  const [program, ...args] = words;
+  const program = words[0];
   if (!program) return undefined;
   const rule = own(PROGRAMS, baseName(program));
   if (!rule) return undefined;
+  const args = words.slice(1);
   // Each argument as typed: `'$x'` in single quotes is no variable.
-  const raws = first.words.slice(first.words.length - args.length).map((word) => word.raw);
-  const act = expanded(rule, args, raws, loops, values);
+  // Fast path: when no raw argument contains `$`, `expandWord` cannot find any variable reference.
+  const argStart = first.words.length - args.length;
+  let hasDollar = false;
+  for (let i = argStart; i < first.words.length; i += 1) {
+    if (first.words[i]!.raw.includes("$")) {
+      hasDollar = true;
+      break;
+    }
+  }
+  const act = hasDollar
+    ? expanded(
+        rule,
+        args,
+        first.words.slice(argStart).map((word) => word.raw),
+        loops,
+        values,
+      )
+    : rule(args);
   const loop = act !== undefined && loops.some((each) => each.name !== undefined);
   return act && { ...act, ...(more ? { more } : {}), ...(loop ? { loop } : {}) };
 }
@@ -1145,6 +1233,29 @@ const isCountedRead = (act: Act) => act.key === "tools.read.one" || act.key === 
 /// "$F"`). An unreadable variable (from `$(…)`, a glob loop, the environment, `${F:-x}`) leaves the
 /// row unnamed, so a label never shows `$f` (Leo, 2026-11-21, on "Read $f": "this is not a good
 /// enough tool call heading that we have derived"); `commandSaid` names it instead.
+function sameStringValues(a: StringValues | undefined, b: StringValues | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    const va = a[key];
+    if (va === undefined) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key)) return false;
+    const vb = b[key];
+    if (va === vb) continue;
+    if (typeof va === "number" && typeof vb === "number" && !Number.isFinite(va) && !Number.isFinite(vb)) continue;
+    return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (!Object.hasOwn(b, key)) continue;
+    if (b[key] !== undefined) countB += 1;
+  }
+  return countA === countB;
+}
+
 function expanded(
   rule: Rule,
   args: string[],
@@ -1183,10 +1294,23 @@ function expanded(
     args.map((arg, at) =>
       reads[at]!.length ? expandWord(raws[at]!, (name) => (name === loop?.name ? pass : fixed.get(name))).text : arg,
     );
-  const hides = (text: string) => [...text.matchAll(VARIABLE)].some((match) => unread.has(match[1]!));
+  const hidesValues = (actValues: StringValues | undefined): boolean => {
+    if (!actValues) return false;
+    for (const key in actValues) {
+      if (!Object.hasOwn(actValues, key)) continue;
+      const val = actValues[key];
+      if (typeof val !== "string" || !val.includes("$")) continue;
+      VARIABLE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = VARIABLE.exec(val)) !== null) {
+        if (unread.has(match[1]!)) return true;
+      }
+    }
+    return false;
+  };
   const shown = (act: Act | undefined): Act | undefined => {
     // Only the label matters: `cat "$H/README.md"` still reads "Read README.md".
-    if (!act || !unread.size || !hides(JSON.stringify(act.values ?? {}))) return act;
+    if (!act || !unread.size || !hidesValues(act.values)) return act;
     // Reads through an earlier-set name (`cat "$OUT"`) still count ("Read 1 file"). An unreadable loop name (`for f in *.md`) leaves the count unknown, so the row is unnamed.
     const loopName = [...unread].some((name) => loops.some((each) => each.name === name));
     const reads = act.key === "command.read" || act.key === "command.readFiles";
@@ -1203,8 +1327,12 @@ function expanded(
     return all.some(isCountedRead) ? countedRead(files) : read(files);
   }
   // Identical passes (`for i in 1 2 3; do git status; done`) read once.
-  const one = JSON.stringify({ key: all[0]!.key, values: all[0]!.values });
-  return all.every((act) => JSON.stringify({ key: act.key, values: act.values }) === one) ? all[0] : undefined;
+  const firstAct = all[0]!;
+  for (let i = 1; i < all.length; i += 1) {
+    const act = all[i]!;
+    if (act.key !== firstAct.key || !sameStringValues(act.values, firstAct.values)) return undefined;
+  }
+  return firstAct;
 }
 
 /// An action in the reader's language: "Searched memory for “x”".

@@ -170,7 +170,7 @@
   position: fixed;
   z-index: var(--layer-modal);
   isolation: isolate;
-  overflow: hidden;
+  overflow: clip;
   gap: 0;
   padding: 0;
   /* The composer's shape (Leo, 2026-12-13: "the text box theme needs to be the same as the composer's text
@@ -178,12 +178,24 @@
      the Codex look's composer corner at Default density. */
   border-radius: var(--acpmux-composer-radius, var(--cv-annotation-editor-radius));
   transform-origin: 0 0;
-  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
+  transition: none;
   animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
   /* The composer field's type (acpmux/styles.css .acpmux-composer-field); the 24 px line box stays, as
      the editor's height counts lines of it (AnnotationOverlay.tsx EDITOR_LINE). */
   --cv-annotation-font-size: var(--text-content, var(--text-body));
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
+}
+.cv-annotation-layer .cv-annotation-editor[data-resize-ready] {
+  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
+}
+.cv-annotation-layer .cv-annotation-editor[data-resize-ready][data-nudge-transition] {
+  transition:
+    height var(--cmux-motion-micro) var(--cv-annotation-ease),
+    top var(--cmux-motion-micro) var(--cv-annotation-ease);
+}
+.cv-annotation-layer .cv-annotation-editor[data-anchor="bottom"] {
+  translate: 0 -100%;
+  transform-origin: 0 100%;
 }
 /* Its material: the composer's, fed in theme/annotationEditor.css. */
 /* Drawn in its words' scroller layer (AnnotationOverlay): placed in the layer's content px, so the
@@ -207,41 +219,23 @@
 .cv-annotation-layer .cv-annotation-editor[data-entered] {
   animation: none;
 }
-/* A press outside while the new comment holds words: a short sideways shake, no fade. */
-.cv-annotation-layer .cv-annotation-editor[data-shake] {
-  transform-origin: 50% 50%;
-  animation: cv-annotation-shake calc(var(--cmux-motion-standard) * 2) var(--cmux-ease-out); /* motion-allow: the reference's wobble is four swings, two standard beats */
-}
-/* Codex's wobble: side to side with a slight tilt, settling, no fade. */
-@keyframes cv-annotation-shake {
-  0% {
-    transform: none;
-  }
-  20% {
-    transform: translateX(-6px) rotate(-1.5deg);
-  }
-  40% {
-    transform: translateX(7px) rotate(1.5deg);
-  }
-  60% {
-    transform: translateX(-4px) rotate(-1deg);
-  }
-  80% {
-    transform: translateX(2px) rotate(0.5deg);
-  }
-  100% {
-    transform: none;
-  }
-}
 .cv-annotation-editor__body {
   position: relative;
   flex-shrink: 0;
+  overflow: clip;
+  transition: none;
+}
+.cv-annotation-editor[data-resize-ready] .cv-annotation-editor__body {
   transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
 }
 .cv-annotation-editor__field {
   position: absolute;
-  /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send. */
-  inset: var(--cv-annotation-field-inset) calc(32px + 12px) var(--cv-annotation-field-inset) 16px;
+  /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send.
+     Height is sized directly from the measured line count so the field never lags behind
+     __body's height transition or shifts text on soft-wrap, Shift+Enter, paste, or deletion. */
+  top: var(--cv-annotation-field-inset);
+  right: calc(32px + 12px);
+  left: 16px;
   width: auto;
   min-height: var(--cv-annotation-line);
   margin: 0;
@@ -256,14 +250,11 @@
   font: inherit;
   font-size: var(--cv-annotation-font-size);
   line-height: var(--cv-annotation-line);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 .cv-annotation-editor__field[data-mode="edit"] {
   right: 16px;
-  bottom: 0;
-}
-.cv-annotation-editor__field[data-multiline] {
-  white-space: pre-wrap;
 }
 /* Scrollable only past the 4-line cap (AnnotationOverlay.tsx overflowing): lines 1..4 stay
    overflow: hidden so the height transition never flashes a transient scrollbar. */
@@ -290,6 +281,9 @@
   background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
   color: var(--acpmux-send-off-fg, color-mix(in srgb, var(--agent-text) 45%, transparent));
   cursor: default;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-annotation-editor__submit[data-ready] {
   background: var(--acpmux-v2-accent, var(--agent-accent, var(--agent-text)));
@@ -322,6 +316,9 @@
   background: transparent;
   color: var(--agent-muted);
   cursor: default;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-annotation-editor__body > .cv-annotation-editor__attach {
   position: absolute;
@@ -397,10 +394,17 @@
   color: var(--agent-text);
 }
 .cv-annotation-editor__file-note {
+  display: block;
   flex-shrink: 0;
+  margin: 0 0 var(--ds-space-fixed-2);
+  padding: 0 var(--ds-space-fixed-4);
+  max-height: calc(80 * var(--ui-px, 1px));
+  overflow-y: auto;
   color: var(--agent-muted);
   font-size: var(--text-caption);
-  white-space: nowrap;
+  line-height: calc(16 * var(--ui-px, 1px));
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
@@ -427,6 +431,9 @@
   border-radius: 50%;
   background: transparent;
   color: var(--agent-muted);
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-annotation-editor__delete:hover {
   background: var(--cv-annotation-hover);
@@ -441,6 +448,9 @@
   font: inherit;
   font-size: var(--cv-annotation-font-size);
   cursor: default;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-annotation-editor__cancel {
   border: 1px solid var(--cv-annotation-edge);
@@ -744,6 +754,12 @@
 @media (prefers-reduced-motion: reduce) {
   .cv-annotation-layer .cv-annotation-editor,
   .cv-annotation-editor__body,
+  .cv-annotation-editor__submit,
+  .cv-annotation-editor__attach,
+  .cv-annotation-editor__delete,
+  .cv-annotation-editor__cancel,
+  .cv-annotation-editor__save,
+  .cv-annotation-editor__send,
   .cv-annotation-marker__bubble,
   .cv-annotation-chip,
   .cv-annotation-chip__remove,

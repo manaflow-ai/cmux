@@ -4,8 +4,10 @@
 //! `[32-byte id][u32 BE length]`. The bundle's root id is the pair's keyed hash of those bytes, so two
 //! ends name the same bundle the same way and nobody else can.
 
+#[cfg(feature = "seal")]
+use crate::seal;
 use crate::store::Store;
-use crate::{ChunkId, Error, PairKey, Result, cdc, seal};
+use crate::{ChunkId, Error, PairKey, Result, cdc};
 
 /// The manifest's version byte.
 pub const VERSION: u8 = 1;
@@ -74,6 +76,7 @@ pub struct Manifest {
 impl Manifest {
     /// Cuts `data` into chunks, seals each one into `store` (skipping those it already holds), and returns
     /// the manifest.
+    #[cfg(feature = "seal")]
     pub fn build(key: &PairKey, kind: Kind, data: &[u8], store: &mut dyn Store) -> Result<Self> {
         let mut chunks = Vec::new();
         for piece in cdc::chunks(data) {
@@ -153,6 +156,7 @@ impl Manifest {
     }
 
     /// The bundle's bytes, opened from `store`; every chunk is checked against its id.
+    #[cfg(feature = "seal")]
     pub fn assemble(&self, key: &PairKey, store: &dyn Store) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(usize::try_from(self.total).unwrap_or(0));
         for c in &self.chunks {
@@ -174,6 +178,6 @@ fn field<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N]> {
         .and_then(|s| s.try_into().ok())
         .ok_or(Error::Malformed("manifest"))
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "seal"))]
 #[path = "manifest_tests.rs"]
 mod tests;

@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-17",
+  "row": "app_lines",
+  "allow": 15,
+  "why": "Any-content panes: the lines are the KeyRouter rule that hands Find and its neighbors to a focused helper pane (it reads KeyRouter.Candidate, KeyRouter.Facts, internalPageKind and pageOwnableActions, all declared in the App), the per-tab icon requirement and default on the App's InternalPageProvider protocol, and one-line wiring: the launch registration in AppActions, the socket's untrusted-process set in AppControl.start, the screenshot layers call in AppWindowImage, and the provider's closures for the store tab id, the approval prompt's person check and anchor window, and the embedded app's start, each reading AppServices, PaneController or WindowController. The rule's actions set and the key router are App types every other page-first key rule lives beside; the icons, pictures, pid set and control methods themselves are in CmuxNextRemoteLayerPane. Verified: the provider registers in the non-deferred AppActions.bind before AppControl.start captures its helpers, and a delivered Find key cannot re-run cmux Find through the menu.",
+  "author": "claude (remote-layer-panes lane)",
+  "owner": "remote-layer-panes lane (move with the page provider protocol when it leaves the App)",
+  "receipt": "Review (independent-reviewer-remote-layer-panes, claude subagent): SHIP at 8e9decb8e7c89a656f7a0ca9b21dfd311e105b38",
+  "expiry": "2027-01-17"
+}

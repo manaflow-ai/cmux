@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار الأدوار التي بها أخطاء"
+            "value" : "الأدوار التي بها أخطاء"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži poteze s greškama"
+            "value" : "Potezi s greškama"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis ture med fejl"
+            "value" : "Ture med fejl"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Runden mit Fehlern anzeigen"
+            "value" : "Runden mit Fehlern"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Turns with Errors"
+            "value" : "Turns with Errors"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar turnos con errores"
+            "value" : "Turnos con errores"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher les tours avec erreurs"
+            "value" : "Tours avec erreurs"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra i turni con errori"
+            "value" : "Turni con errori"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "エラーのあるターンを表示"
+            "value" : "エラーのあるターン"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញវេនដែលមានកំហុស"
+            "value" : "វេនដែលមានកំហុស"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "오류가 있는 턴 표시"
+            "value" : "오류가 있는 턴"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis runder med feil"
+            "value" : "Runder med feil"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż tury z błędami"
+            "value" : "Tury z błędami"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar turnos com erros"
+            "value" : "Turnos com erros"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать ходы с ошибками"
+            "value" : "Ходы с ошибками"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงรอบที่มีข้อผิดพลาด"
+            "value" : "รอบที่มีข้อผิดพลาด"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hatalı turları göster"
+            "value" : "Hatalı turlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати ходи з помилками"
+            "value" : "Ходи з помилками"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hiện lượt có lỗi"
+            "value" : "Lượt có lỗi"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "显示有错误的轮次"
+            "value" : "有错误的轮次"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "顯示有錯誤的回合"
+            "value" : "有錯誤的回合"
           }
         }
       }

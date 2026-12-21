@@ -163,6 +163,8 @@ nonisolated struct HomeChiefSnapshotWire: Codable {
     var efforts: [String]
     var speeds: [String]
     var effective: ChiefEngineReport.Engine?
+    var compactorHarness: String?
+    var compactorModel: String?
     var classifierHarness: String?
     var classifierModel: String?
     var classifierPrompt: String?
@@ -181,6 +183,8 @@ nonisolated struct HomeChiefSnapshotWire: Codable {
         efforts = snapshot.efforts
         speeds = snapshot.speeds
         effective = snapshot.effective
+        compactorHarness = snapshot.compactorHarness
+        compactorModel = snapshot.compactorModel
         classifierHarness = snapshot.classifierHarness
         classifierModel = snapshot.classifierModel
         classifierPrompt = snapshot.classifierPrompt
@@ -197,6 +201,8 @@ nonisolated struct HomeChiefSnapshotWire: Codable {
         snapshot.efforts = efforts
         snapshot.speeds = speeds
         snapshot.effective = effective
+        snapshot.compactorHarness = compactorHarness
+        snapshot.compactorModel = compactorModel
         snapshot.classifierHarness = classifierHarness
         snapshot.classifierModel = classifierModel
         snapshot.classifierPrompt = classifierPrompt

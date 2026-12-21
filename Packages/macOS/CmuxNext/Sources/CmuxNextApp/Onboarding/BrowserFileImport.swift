@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBrowserImport
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextOnboarding
 import CmuxNextWakeups
 import Foundation
 import UniformTypeIdentifiers
@@ -17,6 +18,8 @@ import UniformTypeIdentifiers
 struct BrowserFileImport {
     let services: AppServices
 
+    static var strings: BrowserFileImportStrings { BrowserFileImportStrings(bundle: .module.inAppLanguage) }
+    private static var guide: PasswordCSVGuideStrings { PasswordCSVGuideStrings(bundle: .module.inAppLanguage) }
     private static let browserField = "browser"
 
     func run(profile: String) {
@@ -26,7 +29,7 @@ struct BrowserFileImport {
             guard let source = await Self.chooseBrowser(), await Self.showSteps(source),
                   let urls = await services.viewers.picker.open(.init(choose: .files, allowsMultiple: true,
                                                                       types: [.commaSeparatedText, .html, .zip, .json],
-                                                                      title: BrowserFileImportStrings.pickerTitle))
+                                                                      title: Self.strings.pickerTitle))
             else { return nil }
             var failures: [String] = []
             for url in urls {
@@ -38,7 +41,7 @@ struct BrowserFileImport {
                     }
                 case .archive?: failures += await importArchive(url, profile: profile)
                 case .history?: failures += await importHistoryFile(url, profile: profile)
-                case nil: failures.append(BrowserFileImportStrings.notAnExport(url.lastPathComponent))
+                case nil: failures.append(Self.strings.notAnExport(url.lastPathComponent))
                 }
             }
             guard !failures.isEmpty else { return nil }
@@ -74,11 +77,11 @@ struct BrowserFileImport {
         let sources = menu.rows
         guard let first = menu.selected else { return nil }
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
-            title: BrowserFileImportStrings.title, lines: [BrowserFileImportStrings.message],
-            fields: [.choice(id: browserField, label: BrowserFileImportStrings.browserLabel,
+            title: Self.strings.title, lines: [Self.strings.message],
+            fields: [.choice(id: browserField, label: Self.strings.browserLabel,
                              options: sources.map { CmuxDialogOption(label: $0.name, value: $0.id) }, selected: first.id)],
-            buttons: [CmuxDialogButton(id: "cancel", title: PasswordCSVGuideStrings.cancel, role: .cancel),
-                      CmuxDialogButton(id: "continue", title: PasswordCSVGuideStrings.continueTitle, role: .default)],
+            buttons: [CmuxDialogButton(id: "cancel", title: guide.cancel, role: .cancel),
+                      CmuxDialogButton(id: "continue", title: guide.continueTitle, role: .default)],
             identifier: "cmux.dialog.importFiles.browser")
         let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
         guard answer.button == "continue", !answer.isDismissal, let id = answer.values[browserField]?.text else { return nil }
@@ -88,10 +91,10 @@ struct BrowserFileImport {
     /// Whether the person went on to choose the files.
     private static func showSteps(_ source: BrowserExportSource) async -> Bool {
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
-            title: BrowserFileImportStrings.stepsTitle(source.name),
-            lines: BrowserFileImportStrings.steps(source) + [BrowserFileImportStrings.lastStep],
-            buttons: [CmuxDialogButton(id: "cancel", title: PasswordCSVGuideStrings.cancel, role: .cancel),
-                      CmuxDialogButton(id: "choose", title: BrowserFileImportStrings.chooseFiles, role: .default)],
+            title: Self.strings.stepsTitle(source.name),
+            lines: Self.strings.steps(source) + [Self.strings.lastStep],
+            buttons: [CmuxDialogButton(id: "cancel", title: guide.cancel, role: .cancel),
+                      CmuxDialogButton(id: "choose", title: Self.strings.chooseFiles, role: .default)],
             identifier: "cmux.dialog.importFiles.steps")
         let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
         return answer.button == "choose" && !answer.isDismissal

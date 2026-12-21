@@ -45,6 +45,13 @@ Rules: one pane per extension; view state that must survive a hot reload goes in
 (below), what must survive closing the pane or a relaunch in `cmux.storage` (scope
 `storage:local`), never in a global.
 
+## Check a layered pane
+
+Read `design` from `cmux ext dev --once --headless --json` even when the load succeeds.
+A `ZStack` centers unpositioned children and draws the last layer on top. Positioned
+children give it no natural size. Leave a sizing child unpositioned or set both
+dimensions on the stack. See the [layered pane example](../../cmux-customization/references/local-app-views.md#pane-sizing-and-layered-layouts).
+
 ## Keep view state across a hot reload
 
 `ctx.keep(name, initial)` is a `signal` ([read, write]) whose value cmux keeps with the view. A

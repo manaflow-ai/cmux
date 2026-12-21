@@ -184,65 +184,107 @@ def view_files(root: str) -> list[str]:
     return sorted(files)
 
 
+_MASK_NEXT = re.compile(r"""//|/\*|["'`]""")
+_NON_NL = re.compile(r"[^\n]+")
+_STR_STOP = {
+    '"': re.compile(r'[\\"\n]'),
+    "'": re.compile(r"[\\'\n]"),
+    "`": re.compile(r"[\\`}]|\$\{"),
+}
+_BRACKET = re.compile(r"[(\[{)\]}]")
+
+
+def _blank_span(chunk: str) -> str:
+    if "\n" not in chunk:
+        return " " * len(chunk)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), chunk)
+
+
 def mask(text: str) -> str:
     """`text` with comments and string or template contents blanked to spaces (quotes and newlines
     kept), so offsets and line numbers stay and nothing inside them matches or unbalances parens."""
-    out = list(text)
+    out: list[str] = []
     index = 0
+    last = 0
     length = len(text)
 
-    def blank(start: int, end: int) -> None:
-        for at in range(start, min(end, length)):
-            if out[at] != "\n":
-                out[at] = " "
-
     while index < length:
-        if text.startswith("//", index):
-            end = text.find("\n", index)
+        m = _MASK_NEXT.search(text, index)
+        if m is None:
+            break
+        pos = m.start()
+        tok = m.group(0)
+        if tok == "//":
+            end = text.find("\n", pos + 2)
             end = length if end < 0 else end
-            blank(index, end)
-            index = end
-        elif text.startswith("/*", index):
-            end = text.find("*/", index + 2)
+            if pos > last:
+                out.append(text[last:pos])
+            out.append(" " * (end - pos))
+            last = index = end
+        elif tok == "/*":
+            end = text.find("*/", pos + 2)
             end = length if end < 0 else end + 2
-            blank(index, end)
-            index = end
-        elif text[index] in "\"'`":
-            quote = text[index]
-            at = index + 1
+            if pos > last:
+                out.append(text[last:pos])
+            out.append(_blank_span(text[pos:end]))
+            last = index = end
+        else:
+            quote = tok
+            stop = _STR_STOP[quote]
+            at = pos + 1
             depth = 0
             while at < length:
-                char = text[at]
-                if char == "\\":
-                    at += 2
+                sm = stop.search(text, at)
+                if sm is None:
+                    at = length
+                    break
+                hit = sm.group(0)
+                if hit == "\\":
+                    at = sm.start() + 2
                     continue
-                if quote == "`" and text.startswith("${", at):
-                    depth += 1
-                elif quote == "`" and char == "}" and depth:
-                    depth -= 1
-                elif char == quote and not depth:
-                    break
-                elif char == "\n" and quote != "`":
-                    break
-                at += 1
-            blank(index + 1, at)
-            index = at + 1
-        else:
-            index += 1
+                if quote == "`":
+                    if hit == "${":
+                        depth += 1
+                        at = sm.end()
+                        continue
+                    if hit == "}":
+                        if depth:
+                            depth -= 1
+                        at = sm.end()
+                        continue
+                    if not depth:
+                        at = sm.start()
+                        break
+                    at = sm.end()
+                    continue
+                at = sm.start()
+                break
+            out.append(text[last : pos + 1])
+            end_blank = min(at, length)
+            if end_blank > pos + 1:
+                out.append(_blank_span(text[pos + 1 : end_blank]))
+            if at < length:
+                out.append(text[at])
+                last = index = at + 1
+            else:
+                last = index = length
+    if last == 0:
+        return text
+    if last < length:
+        out.append(text[last:])
     return "".join(out)
 
 
 def call_end(code: str, start: int) -> int:
     """Index just past the `)` closing the call whose `(` is at `start`, in masked `code`."""
     depth = 0
-    for index in range(start, len(code)):
-        char = code[index]
-        if char in "([{":
+    for m in _BRACKET.finditer(code, start):
+        if m.group(0) in "([{":
             depth += 1
-        elif char in ")]}":
+        else:
             depth -= 1
             if depth == 0:
-                return index + 1
+                return m.end()
     return len(code)
 
 
@@ -268,11 +310,25 @@ def deps_of(call: str) -> list[str] | None:
     return None
 
 
+_EFFECT_READ_NEEDLES = ("callNative", ".request", "fetch", "load", "refresh", "reload")
+_EFFECT_READ_BYTES = tuple(s.encode("ascii") for s in _EFFECT_READ_NEEDLES)
+
+
 def check_text(path: str, text: str) -> list[str]:
+    has_listener = "addEventListener" in text and (
+        "visibilitychange" in text or "focus" in text or "pageshow" in text
+    )
+    has_effect = ("useEffect(" in text or "useLayoutEffect(" in text) and any(
+        needle in text for needle in _EFFECT_READ_NEEDLES
+    )
+    if not has_listener and not has_effect:
+        return []
+    listener_matches = list(LISTENER.finditer(text)) if has_listener else []
+    if not listener_matches and not has_effect:
+        return []
     hits: list[str] = []
-    lines = text.splitlines()
     code = mask(text)
-    for match in LISTENER.finditer(text):
+    for match in listener_matches:
         # A match that starts in a comment (masked to spaces) is prose, not code.
         if code[match.start() : match.start() + 1].isspace() and not text[match.start()].isspace():
             continue
@@ -289,34 +345,50 @@ def check_text(path: str, text: str) -> list[str]:
             "re-read (shared-projections.md); read the shared projection, or add the file and event "
             "to ALLOWED_LISTENERS in scripts/cmux-next/check-switch-fetches.py with its reason"
         )
-    for match in EFFECT.finditer(code):
-        open_paren = match.end() - 1
-        call = code[match.start() : call_end(code, open_paren)]
-        deps = deps_of(call)
-        if deps is None or not all(STABLE_DEP.match(dep) for dep in deps):
-            continue
-        if not (READ.search(call) or NAMED_READ.match(call[call.index("(") + 1 :])) or path in ALLOWED_MOUNT_READS:
-            continue
-        # An effect that subscribes and reads when its source pushes is the pattern, not a mount read.
-        if PUSH.search(call):
-            continue
-        line = code.count("\n", 0, match.start()) + 1
-        above = lines[line - 2] if line >= 2 else ""
-        if MARK in above or MARK in lines[line - 1]:
-            continue
-        hits.append(
-            f"{path}:{line}: an effect that reads data on every mount: a remount must draw the shared "
-            "projection and read only for a pushed change (shared-projections.md); or mark it "
-            f"`// {MARK} <reason>` on the line above"
-        )
+    if has_effect:
+        lines: list[str] | None = None
+        for match in EFFECT.finditer(code):
+            open_paren = match.end() - 1
+            call = code[match.start() : call_end(code, open_paren)]
+            deps = deps_of(call)
+            if deps is None or not all(STABLE_DEP.match(dep) for dep in deps):
+                continue
+            if not (READ.search(call) or NAMED_READ.match(call[call.index("(") + 1 :])) or path in ALLOWED_MOUNT_READS:
+                continue
+            # An effect that subscribes and reads when its source pushes is the pattern, not a mount read.
+            if PUSH.search(call):
+                continue
+            if lines is None:
+                lines = text.splitlines()
+            line = code.count("\n", 0, match.start()) + 1
+            above = lines[line - 2] if line >= 2 else ""
+            if MARK in above or MARK in lines[line - 1]:
+                continue
+            hits.append(
+                f"{path}:{line}: an effect that reads data on every mount: a remount must draw the shared "
+                "projection and read only for a pushed change (shared-projections.md); or mark it "
+                f"`// {MARK} <reason>` on the line above"
+            )
     return hits
 
 
 def check(root: str) -> list[str]:
     hits: list[str] = []
     for path in view_files(root):
-        with open(os.path.join(root, path), encoding="utf-8") as handle:
-            hits.extend(check_text(path, handle.read()))
+        with open(os.path.join(root, path), "rb") as handle:
+            raw = handle.read()
+        has_effect = (b"useEffect(" in raw or b"useLayoutEffect(" in raw) and any(
+            needle in raw for needle in _EFFECT_READ_BYTES
+        )
+        has_listener = b"addEventListener" in raw and (
+            b"visibilitychange" in raw or b"focus" in raw or b"pageshow" in raw
+        )
+        if not has_effect and not has_listener:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        hits.extend(check_text(path, text))
     return hits
 
 

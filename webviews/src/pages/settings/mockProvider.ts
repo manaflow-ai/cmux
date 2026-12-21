@@ -100,6 +100,8 @@ import {
   type ConnectionsState,
   type ArchivedRun,
   type ArchivedState,
+  type HelperAppsRun,
+  type HelperAppsState,
   type ChecklistFact,
   type PreviousBuild,
   type ClassicSwitch,
@@ -615,6 +617,22 @@ export class MockSettingsProvider {
         if (iphone) this.setHost({ ...this.host, iphone: { ...iphone, phase: "connecting" } });
         return {};
       },
+      "cmux.settings.phone_access.grant": (params) => {
+        const access = this.host.phone_access;
+        if (access)
+          this.setHost({
+            ...this.host,
+            phone_access: {
+              ...access,
+              rows: access.rows.map((r) =>
+                r.kind === params.kind
+                  ? { ...r, status: "granted", status_text: "Allowed", action: null, action_title: null }
+                  : r,
+              ),
+            },
+          });
+        return {};
+      },
       "cmux.settings.mobile.answer_pair": (params) => {
         const iphone = this.host.iphone;
         if (iphone)
@@ -1026,6 +1044,8 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list": () => this.shares,
       "cmux.settings.archived.list": () => this.archived,
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
+      "cmux.settings.helpers.list": () => this.helperApps,
+      "cmux.settings.helpers.run": (params) => this.runHelperApp(params as HelperAppsRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
       "cmux.settings.account.delete": (params) => {
@@ -1553,6 +1573,8 @@ export class MockSettingsProvider {
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
       "cmux.settings.archived.run",
+      "cmux.settings.helpers.list",
+      "cmux.settings.helpers.run",
       "cmux.settings.keys.list",
       "cmux.settings.keys.answer",
       "cmux.settings.keys.decline",
@@ -1855,6 +1877,23 @@ export class MockSettingsProvider {
     this.archivedRuns.push(run);
     if (run.action !== "open")
       this.archived = { ...this.archived, rows: rows.filter((row) => !(row.kind === run.kind && row.id === run.id)) };
+    return {};
+  }
+
+  /** Settings > Extensions > Helper Apps: the sample helper and one added helper. */
+  helperApps: HelperAppsState = mockHelperApps();
+  /** Every helper action the page ran, in order (tests). */
+  helperAppRuns: HelperAppsRun[] = [];
+
+  /** Open leaves the list as it is; Remove takes an added helper out of it. The sample is not removed. */
+  private runHelperApp(run: HelperAppsRun): { error?: string } {
+    const helpers = this.helperApps.helpers ?? [];
+    const helper = helpers.find((row) => row.id === run.id);
+    if (!helper || (run.action === "remove" && helper.bundled))
+      throw new ProtocolError(ProtocolErrorCode.invalidParams, "helpers.not_found");
+    this.helperAppRuns.push(run);
+    if (run.action === "remove")
+      this.helperApps = { ...this.helperApps, helpers: helpers.filter((row) => row.id !== run.id) };
     return {};
   }
 
@@ -3811,6 +3850,22 @@ export function mockShares(now: number): SharesState {
         guests: [],
         invitees: [],
       },
+    ],
+  };
+}
+
+/** The helpers the app lists to open: the sample first, then the added ones. */
+export function mockHelperApps(): HelperAppsState {
+  return {
+    available: true,
+    helpers: [
+      {
+        id: "cmux.sample",
+        name: "Sample Helper",
+        path: "/Applications/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample",
+        bundled: true,
+      },
+      { id: "7WLXT3NR37.dev.example.clock", name: "Clock", path: "/Applications/Clock.app", bundled: false },
     ],
   };
 }

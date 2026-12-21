@@ -43,7 +43,10 @@
       "scroll jank",
       "120hz scroll"
     ],
-    "routes": ["agent-chat", "chief"]
+    "routes": [
+      "agent-chat",
+      "chief"
+    ]
   },
   "fixture": {
     "id": "transcript-2k-turns",
@@ -56,17 +59,102 @@
       "transcript_turns": 2000,
       "tool_outputs": 50,
       "theme": "dark",
-      "viewport": {"width": 1280, "height": 800}
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
     }
   },
+  "web_shots": [
+    {
+      "name": "transcript-open-chat",
+      "label": "Virtualized transcript resting at live bottom",
+      "gallery": "agent-pane.shift-scenarios/open-chat",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true,
+      "telemetry_frames": 30
+    },
+    {
+      "name": "transcript-tool-expand-mid",
+      "label": "Tool output expansion mid-transcript",
+      "gallery": "agent-pane.shift-scenarios/tool-expand-mid",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true,
+      "telemetry_frames": 30
+    },
+    {
+      "name": "transcript-spacing-shipped",
+      "label": "Transcript turn rhythm and spacing",
+      "gallery": "agent-pane.transcript-spacing/shipped",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
   "steps": [
-    {"name": "Open seeded transcript workspace", "action": "ui.goto", "args": {"route": "agent-chat"}, "wait_ms": 400},
-    {"name": "Capture resting transcript bottom", "shot": "transcript-rest", "keyframe": true},
-    {"name": "Fling scroll up through 2k-turn history", "action": "scroll.fling", "args": {"delta_y": -4800, "duration_ms": 900}, "wait_ms": 250},
-    {"name": "Capture mid-transcript scroll", "shot": "transcript-mid", "keyframe": true},
-    {"name": "Expand collapsed tool output during scroll", "action": "ui.toggle", "args": {"target": "tool-fold-0"}, "wait_ms": 250},
-    {"name": "Fling scroll back to live bottom", "action": "scroll.fling", "args": {"delta_y": 4800, "duration_ms": 900}, "wait_ms": 300},
-    {"name": "Capture settled live bottom", "shot": "transcript-bottom", "keyframe": true}
+    {
+      "name": "Open seeded transcript workspace",
+      "action": "ui.goto",
+      "args": {
+        "route": "agent-chat"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture resting transcript bottom",
+      "shot": "transcript-rest",
+      "keyframe": true
+    },
+    {
+      "name": "Fling scroll up through 2k-turn history",
+      "action": "scroll.fling",
+      "args": {
+        "delta_y": -4800,
+        "duration_ms": 900
+      },
+      "wait_ms": 250
+    },
+    {
+      "name": "Capture mid-transcript scroll",
+      "shot": "transcript-mid",
+      "keyframe": true
+    },
+    {
+      "name": "Expand collapsed tool output during scroll",
+      "action": "ui.toggle",
+      "args": {
+        "target": "tool-fold-0"
+      },
+      "wait_ms": 250
+    },
+    {
+      "name": "Fling scroll back to live bottom",
+      "action": "scroll.fling",
+      "args": {
+        "delta_y": 4800,
+        "duration_ms": 900
+      },
+      "wait_ms": 300
+    },
+    {
+      "name": "Capture settled live bottom",
+      "shot": "transcript-bottom",
+      "keyframe": true
+    }
   ],
   "assertions": [
     "zero_forced_sync_layout",
@@ -74,6 +162,9 @@
     "frame_budget_within_target"
   ],
   "cleanup": [
-    {"name": "Close seeded chat tab", "action": "closeTab"}
+    {
+      "name": "Close seeded chat tab",
+      "action": "closeTab"
+    }
   ]
 }

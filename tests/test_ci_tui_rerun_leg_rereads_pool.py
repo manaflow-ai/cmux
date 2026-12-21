@@ -25,7 +25,7 @@ RETRY_LINUX_BUILD = "cmux-need-secret-nightly"
 
 
 def runs_on() -> str:
-    jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
     return jobs["build"]["runs-on"]
 
 
@@ -101,7 +101,7 @@ class DaemonTestsRunner(unittest.TestCase):
     """cmux_next_ daemon tests gate publish-tree-tested, so a nightly promote waits on them too."""
 
     def label(self, attempt: int, event: str = "push", ref: str = "refs/heads/feat-cmux-next") -> str:
-        jobs = yaml.load(CALLER.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        jobs = yaml.load(CALLER.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
         context = {
             "github.repository_owner": "manaflow-ai",
             "github.run_attempt": attempt,

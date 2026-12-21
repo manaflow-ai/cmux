@@ -327,6 +327,18 @@ fn current(reported: &[(String, String)], live: Option<&[LiveModel]>) -> Vec<(St
     reported.iter().filter(|(id, _)| !upgraded(id)).cloned().collect()
 }
 
+// A client reading local provider settings cannot distinguish a missing
+// model from one deliberately hidden by this daemon. Never publish the
+// disabled IDs or backend errors. When any exclusions apply, only the
+// daemon's own list is authoritative.
+fn allows_profile_models(
+    name: &str,
+    disabled: &[String],
+    refused: &std::collections::HashMap<(String, String), String>,
+) -> bool {
+    name == "opencode" && disabled.is_empty() && !refused.keys().any(|(harness, _)| harness == name)
+}
+
 /// The harness-level catalog fields a picker shows.
 fn harness_catalog_json(curated: &CatalogHarness) -> Value {
     let mut v = json!({"id": curated.id, "name": curated.name, "brand": curated.brand, "families": curated.families, "modelSource": curated.model_source});
@@ -341,6 +353,8 @@ fn harness_catalog_json(curated: &CatalogHarness) -> Value {
 impl Hub {
     /// Every configured harness with the models known for it, and the catalog in use.
     pub async fn models_catalog(&self) -> Value {
+        #[cfg(unix)]
+        self.retry_chief_model().await;
         // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
@@ -458,6 +472,9 @@ impl Hub {
                 };
             let mut entry = json!({"harness": name, "kind": profile.kind, "isDefault": cfg.default_harness.as_deref() == Some(name), "models": models});
             if let Some(top) = top {
+                if !top.is_empty() && allows_profile_models(name, disabled, &refused) {
+                    entry.set("allowProfileModels", json!(true));
+                }
                 entry.set("topModels", json!(top));
             }
             let (probe_error, confirmed, checking) = self.probe_view(name);

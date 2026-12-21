@@ -155,7 +155,7 @@ export interface TurnActionsDeps {
   nextStepKey: (fire: () => void) => () => void;
   asker: string | undefined;
   /// Only the fields the memo's deps array names.
-  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands"> & {
+  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands" | "forkPending"> & {
     summary?: Pick<Summary, "hostKind" | "cwd" | "harness" | "model" | "backgroundsWork">;
   };
   subagentRelayChat: string | undefined;
@@ -494,6 +494,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
+    forkPending: Boolean(snapshot.forkPending),
     // No client yet (a reload, a reconnect) is a read to try again, never "acpmux has no such image".
     promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
     ...(stableEditSeqs.size > 0 && {
@@ -653,7 +654,10 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             void callNative("chat.retryWith", { rowId, prompt, model }).catch(() => undefined),
         },
       }),
-    // The X beside an unread steer returns it to the composer for editing. Only Claude Code's adapter takes one back (acpmux `_acpmux/steer_withdraw`), under any family.
+    // The X beside an unread steer returns it to the composer for editing, and Send now stops the
+    // running step to read it immediately (`_acpmux/steer_withdraw`, `_acpmux/step_now`). Only
+    // Claude Code's adapter supports these (`backgroundsWork`), under any family.
+    canStepNow: takesSteersBack({ backgroundsWork: snapshot.summary?.backgroundsWork }, connected),
     ...(takesSteersBack({ backgroundsWork: snapshot.summary?.backgroundsWork }, connected) && {
       unsteer: (row: AcpmuxRow) =>
         takeBackSteer(row, {

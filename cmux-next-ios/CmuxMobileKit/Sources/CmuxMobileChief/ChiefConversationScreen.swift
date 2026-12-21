@@ -125,8 +125,6 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            // A failed turn: the app's top toast with Try Again, under the header as above.
-            .modifier(ChiefFailureToast(session: session))
             .navigationBarOwned(.visible)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { barItems }
@@ -154,7 +152,7 @@ extension ChiefConversationScreen {
                 .accessibilityIdentifier("chief.teams")
             }
         }
-        ToolbarItem(placement: .principal) {
+        CmuxMobileToolbarItem(placement: .principal, hidden: true) {
             // In the title's place, so the tab's title ("Chief") never shows over the avatar.
             Color.clear
                 .frame(width: 80, height: 44)
@@ -162,7 +160,6 @@ extension ChiefConversationScreen {
                 .onTapGesture { link.container?.presentSettings() }
                 .accessibilityHidden(true)
         }
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
             // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
             // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
@@ -446,14 +443,14 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         // The conversation asks this before every send path (Send, Return, the effect
         // picker, voice, polls, Send Now); Not Now keeps the draft and sends nothing.
         // The question names the services of the engine Chief runs on (the Mac's engine
-        // report); an agreement covers those, so a move to another company asks again.
+        // report); it is asked once per installation of the app (``ChiefAIConsent``).
         // This Chief's outbox has no room for one more (``ChiefSendOutbox/refusal(messages:mediaBytes:)``):
         // the message stays in the field and the screen says why.
         conversation.onSendRefused = { [weak self] refusal in self?.holdRefusedMessage(refusal) }
         conversation.sendGate = { [weak self] retry in
             // The App Review demo Mac's Chief answers in the phone and shares nothing with any AI: no ask.
             guard let self, self.asksAIConsent, !(self.session.backend is ReviewDemoChiefBackend),
-                  !ChiefAIConsent.isGranted(for: self.session.aiProviders) else { return true }
+                  !ChiefAIConsent.isGranted else { return true }
             if self.presentedViewController == nil {
                 // Agreeing sends it, unless Chief can't take sends yet: then the draft stays.
                 self.present(ChiefAIConsent.alert(for: self.session.aiProviders) { [weak self] in
@@ -630,7 +627,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     // MARK: Chief's questions
 
-    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn is the app's top toast (``ChiefFailureToast``).
+    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn offers Try Again under its reply in the transcript.
     lazy var questionBar: UIHostingController<ChiefQuestionBar> = {
         var bar = ChiefQuestionBar(session: session)
         bar.resized = { [weak self] in self?.view.setNeedsLayout() }

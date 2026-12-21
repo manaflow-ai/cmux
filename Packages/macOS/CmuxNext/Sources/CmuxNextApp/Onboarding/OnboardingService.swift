@@ -18,6 +18,8 @@ import CmuxNextImportCards
 import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextSidebar
+import CmuxNextUpdater
 import os
 
 /// Owns the tool window (Import from Browser, Computer Use setup), the
@@ -35,12 +37,13 @@ final class OnboardingService {
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
-    private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
+    let setupNotice: WorkStyleNotice
+    private let setupModal = SetupModalPresenter()
+    var setupModalController: SetupModalController? { setupModal.controller }
+    private var immersiveHost: ImmersiveOnboardingHostImpl?
     private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
-    /// Whether the launch's immersive onboarding already finished or was skipped during this process.
-    private(set) var immersiveFinishedThisLaunch = false
-    /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
-    private var immersiveFinishWaiters: [CheckedContinuation<Void, Never>] = []
+    private let launchTour = ImmersiveLaunchTour()
+    var immersiveFinishedThisLaunch: Bool { launchTour.finished }
     /// The empty launch workspace created by `WindowManager.restore()`, if any, so an in-onboarding classic
     /// import can replace it cleanly just as `migrateClassicAtLaunch` does.
     var launchFirstWorkspaceID: String?
@@ -63,7 +66,7 @@ final class OnboardingService {
     private var madeCookieSyncGate: OnboardingCookieSyncGate?
     var cookieSyncGate: OnboardingCookieSyncGate {
         if let gate = madeCookieSyncGate { return gate }
-        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding || services.environment.setupModalOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
         madeCookieSyncGate = gate
         return gate
     }
@@ -84,6 +87,8 @@ final class OnboardingService {
     var importClassicSettings: (@MainActor () async throws -> Void)?
     /// The migration run in flight or last finished: a new run waits for it.
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
+    private var classicRestoreProgressHandle: ClassicRestoreProgressHandle?
+    lazy var classicRestoreProgress = ClassicRestoreProgressCoordinator(modal: { [weak self] in self?.setupModalController }, showPanel: { [weak self] progress in if let self, self.classicRestoreProgressHandle == nil { self.classicRestoreProgressHandle = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, progress: progress) } }, updatePanel: { [weak self] progress in self?.classicRestoreProgressHandle?.update(progress) }, dismissPanel: { [weak self] in self?.classicRestoreProgressHandle?.dismiss(); self?.classicRestoreProgressHandle = nil })
 
     /// Keep in Sync's watches (imported cookies' too); `start` also seeds each profile's omnibar with its imported pages.
     private(set) lazy var historySync = BrowserFolderAccess().historySync(store: importStore, reader: services.browserDataReader, cookies: ChromiumCookieDestination { [cef = services.cache.cef] in try await cef.importCookies($0, into: $1) },
@@ -106,6 +111,7 @@ final class OnboardingService {
 
     init(services: AppServices) {
         self.services = services
+        setupNotice = WorkStyleNotice(offered: services.environment.offersWorkStyle)
         presenter = OnboardingWindowPresenter(activeLook: services.activeLook)
         let environment = ProcessInfo.processInfo.environment
         // Test launches never change the Mac's real default browser.
@@ -192,11 +198,11 @@ final class OnboardingService {
     private func leaveTopPageForSignIn() { if let window = services.windows.active, let page = window.shownTopPage, window.leaveTopPage() { pageLeftForSignIn = pageLeftForSignIn ?? page } }
 
     /// Home's Set Up cmux card (``FirstRunSetup``): what a first run offers, in place of the first-run windows.
-    private(set) lazy var setup = FirstRunSetup(skipsOnboarding: services.environment.launchSteps == .none)
+    private(set) lazy var setup = FirstRunSetup(skipsOnboarding: services.environment.launchSteps == .none || services.environment.classicUpgrade)
 
     /// Meet Chief (``ChiefOnboarding``): a fresh install's first look at Chief, in its chat (no window: no `--onboarding` needed).
     private(set) lazy var chief = ChiefOnboarding(defaults: .standard, settings: HomeChiefOnboardingSettings { [weak services] in services?.settings },
-                                                  skipsOnboarding: services.environment.launchSteps == .none)
+                                                  skipsOnboarding: services.environment.launchSteps == .none || services.environment.classicUpgrade)
 
     /// Before the migration, onboarding on: a first run's Set Up cmux card, whose cmux Classic row asks the import. Nil when off.
     func firstRunRoute(isFirstRun: Bool) -> FirstRunSetup.Route? {
@@ -213,12 +219,12 @@ final class OnboardingService {
         }
     }
 
-    /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page or for terminal-first.
+    /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page, for terminal-first or over an update from classic's restored work.
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {
         await presenter.untilClosed(); await chief.untilEnded() // Home and Meet Chief stay in front until Meet Chief ended
         let terminalFirst = (firstRunChoices.pickedWorkStyle ?? firstRunChoices.currentChoices().workStyle) == .terminal
-        guard services.agentTabs.canHost(on: services.daemon), services.windows.active?.shownTopPage == nil,
+        guard !services.environment.classicUpgrade, services.agentTabs.canHost(on: services.daemon), services.windows.active?.shownTopPage == nil,
               OnboardingWindowPresenter.claimFirstChat(isFirstRun: isFirstRun, steps: services.environment.launchSteps,
                                                        terminalFirst: terminalFirst, defaults: defaults) else { return nil }
         var spawn = WorkspaceSpawn(cwd: nil)
@@ -258,6 +264,37 @@ final class OnboardingService {
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
 
+    func noteQuitDuringDemo() { setupModal.noteQuitDuringDemo(immersivePresented: immersiveController?.isPresented == true, defaults: firstLaunchDefaults) }
+
+    func showSetupModal(in targetWindow: NSWindow? = nil, upgradingClassic: Bool = false) {
+        let window = targetWindow ?? services.windows.active?.window ?? services.windows.controllers.first(where: { !services.windows.isIncognito(window: $0.state.id) })?.window ?? NSApp?.mainWindow
+        guard let window else { cookieSyncGate.setHeldForImmersive(false); return }
+        let updater = services.updater
+        let canSwitch = AppEnvironment.isDebugCompile || (updater.switchesBuilds && ClassicRelease.offered(to: updater.identity) != nil)
+        let restore = setupModal.classicSwitch(in: window, available: upgradingClassic && canSwitch) { [weak self] in
+            guard let self else { return nil }
+            switch await services.updater.switchToClassic() {
+            case .cancelled, .quitting: return nil
+            case .refused(let reason): return reason
+            }
+        }
+        setupModal.show(in: window, defaults: firstLaunchDefaults,
+                        mobileQRURL: services.featureFlags.peekString(.onboardingMobileQRURL),
+                        cookieSyncGate: cookieSyncGate, upgradingClassic: upgradingClassic,
+                        onSwitchToClassic: restore, prepareClassicSetup: { [weak self] in
+                            // An immediate Set up can precede the end of workspace restore.
+                            guard let self else { return }
+                            await services.settings?.applyClassicUpgradeDefaults(marker: firstLaunchDefaults, log: services.daemon.logger)
+                        }, onClose: { [weak self] didPresent in self?.classicRestoreProgress.modalDidClose(); if upgradingClassic && didPresent { self?.setupNotice.offer() } }, makeModel: { makeOnboardingModel() })
+        if setupModal.controller?.isPresented == true {
+            setupNotice.dismiss()
+            // The welcome already offers the switch. Do not ask again underneath it.
+            if upgradingClassic { updater.classicSidebar.dismiss() }
+        }
+    }
+
+    func closeSetupModal(completed: Bool = false) { setupModal.close(completed: completed) }
+
     /// Reads and clears any leftover immersive-onboarding demo workspace IDs from a crashed/quit launch.
     func consumeCrashedDemoWorkspaces() -> [String] { ImmersiveDemoWorkspaceTracker.consumeCrashed(firstLaunchDefaults) }
 
@@ -266,25 +303,22 @@ final class OnboardingService {
     func startImmersivePostRestore(firstWorkspace: String?, onboarding: AppOnboardingServices) {
         launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
         if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
-        immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
-            await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
-            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace); await onboarding.offerInstallImportAtLaunch()
+        launchTour.afterRestore(defaults: firstLaunchDefaults, settings: { self.services.settings }, restoreWorkspaces: { [self] in
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
-            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
-        }
+        }, showSetup: { self.showSetupModal() }, onSkip: {
+            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: self.services.environment.launchSteps.skipsFirstRun)
+        })
     }
     private func windowSelections() -> [(window: String, workspace: String?)] { services.windows.controllers.map { (window: $0.state.id, workspace: $0.state.workspaceID) } }
 
-    /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
-    /// returns immediately if none is presented or it already finished this launch.
-    func untilImmersiveOnboardingFinished() async {
-        guard !immersiveFinishedThisLaunch, immersiveController != nil else { return }
-        await withCheckedContinuation { immersiveFinishWaiters.append($0) }
-    }
+    func untilImmersiveOnboardingFinished() async { if immersiveController != nil { await launchTour.waitUntilFinished() } }
 
     func immersiveOnboardingDidFinish(completed: Bool) {
-        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
-        cookieSyncGate.setHeldForImmersive(false); immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        let replay = !services.environment.immersiveOnboarding || launchTour.finished
+        launchTour.finish(completed: completed, defaults: firstLaunchDefaults)
+        if !completed { cookieSyncGate.setHeldForImmersive(false) }
+        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
         let cleanupSpace = immersiveDedicatedSpaceID
         immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
         immersiveController = nil; immersiveHost = nil
@@ -292,8 +326,8 @@ final class OnboardingService {
             let windows = services.windows
             if let conn = services.machines.local.connection { Task { _ = try? await conn.deleteProfile(space, moveTo: nil); windows.spaceInstances.assign(space, to: nil) } } else { windows.spaceInstances.assign(space, to: nil) } // task-owner: one-shot cleanup of temporary onboarding space on exit
         }
-        let waiters = immersiveFinishWaiters; immersiveFinishWaiters.removeAll(); for waiter in waiters { waiter.resume() }
-        _ = completed
+        // A replay already restored the user's window. On launch, startImmersivePostRestore owns the handoff.
+        if completed && replay { showSetupModal() }
     }
 }
 

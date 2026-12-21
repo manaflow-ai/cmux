@@ -325,3 +325,28 @@ fn a_schema_14_journal_without_actor_opens_and_keeps_its_sequences() {
     drop(registry);
     let _ = fs::remove_dir_all(root);
 }
+
+/// Every actor's stored form reads back as that actor; a helper app's is
+/// `helper:<key>`, and it is no other actor's form.
+#[test]
+fn every_actor_round_trips_through_its_stored_form() {
+    use crate::Actor;
+    let helper = Actor::Helper { id: "hk-0a1b2c".to_string() };
+    assert_eq!(helper.wire(), "helper:hk-0a1b2c");
+    for actor in [
+        Actor::Daemon,
+        Actor::Legacy,
+        Actor::local_user(),
+        Actor::Frontend { install_id: "inst_1".to_string() },
+        Actor::App { id: "cmux/demo".to_string() },
+        Actor::Peer { id: "link:inst_2".to_string() },
+        Actor::Terminal { id: "term_1".to_string() },
+        Actor::AcpSession { id: "acp-1".to_string(), agent: None },
+        Actor::AcpSession { id: "acp-1".to_string(), agent: Some("agent_x".to_string()) },
+        helper.clone(),
+    ] {
+        assert_eq!(Actor::from_wire(&actor.wire()), actor, "{}", actor.wire());
+        assert_eq!(actor == helper, matches!(actor, Actor::Helper { .. }));
+    }
+    assert_eq!(Actor::from_wire("helper"), Actor::Legacy, "a form with no key is no helper");
+}

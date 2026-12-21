@@ -7,7 +7,13 @@ import {
   markTranscriptSummaryVersion,
 } from "../summary/transcriptPullRequests";
 import { ChildRowView, type ChildEntry } from "./childRows";
-import { SUBAGENTS, type Subagent, type SubagentStopReason } from "./subagent";
+import {
+  mergeSubagentReplies,
+  SUBAGENTS,
+  unwrapTruncatedJsonString,
+  type Subagent,
+  type SubagentStopReason,
+} from "./subagent";
 import { hiddenCall, isPlumbingName, showsNothing } from "../hiddenTools";
 import { toolForName } from "../toolNames";
 import { applyRetry, applyRetryStep } from "./retryState";
@@ -281,6 +287,11 @@ export class SubagentFold {
     // Resumed-harness replay (a Codex thread's old agents): spawn time is the replay's.
     const replayed = typeof event.kind === "string" && event.kind.endsWith(".replay");
     const recoveryMark = event.msg?._acpmuxRecovery === true;
+    // Antigravity's `invoke_subagent` always launches a background child conversation that outlives
+    // its parent turn. Stamp `background: true` here as well so already-logged sessions (written
+    // before acpmux marked every non-failed `invoke_subagent` as background) never flip live
+    // children to "finished" when the parent turn completes or replays on reload.
+    const antigravityInvoke = update?.name === "invoke_subagent";
     for (const change of events) {
       if (typeof change?.id !== "string" || this.rootThreads.has(change.id)) continue;
       const rootRepair =
@@ -300,17 +311,17 @@ export class SubagentFold {
       const authoritative =
         sender !== undefined &&
         (this.rootThreads.has(sender) || (this.agents.has(sender) && this.canParent(change.id, sender)));
+      let applied = normalized;
+      if (antigravityInvoke && change.state !== "failed" && applied.background !== true) {
+        applied = { ...applied, background: true };
+      }
       // A record from a daemon's own restart recovery (acpmux `RECOVERY_MARK`) is an end after the
       // fact like `recovered`, even if an older acpmux wrote none (retry settle,
       // `settle_subagent_retries`; cmux#52916).
-      this.apply(
-        recoveryMark && change.state !== "running" ? { ...normalized, __recovered: true } : normalized,
-        event,
-        spawn,
-        authoritative,
-        unseenStart,
-        replayed,
-      );
+      if (recoveryMark && change.state !== "running") {
+        applied = { ...applied, __recovered: true };
+      }
+      this.apply(applied, event, spawn, authoritative, unseenStart, replayed);
     }
     // An update tagged with the chat's own session is the chat's (``isChat``).
     const owner = tag !== undefined && !this.isChat(tag) ? this.agents.get(tag) : undefined;
@@ -398,7 +409,10 @@ export class SubagentFold {
     }
     // Antigravity `send_message` updates the target subagent (waking it) while still rendering its
     // own message row in the transcript via MessageCard.
-    if (update?.name === "send_message" && (!call || !this.spawnCalls.has(call))) return false;
+    const isAntigravitySend =
+      update?.name === "send_message" ||
+      (typeof update?.title === "string" && /^(?:run\s+)?send_message$/i.test(update.title.trim()));
+    if (isAntigravitySend && (!call || !this.spawnCalls.has(call))) return false;
     return events.length > 0;
   }
 
@@ -1167,14 +1181,15 @@ export class SubagentFold {
       if (change[key] === null) delete agent[key];
       else {
         const value = text(change[key]);
-        if (value !== undefined) agent[key] = value;
+        if (value !== undefined) agent[key] = key === "lastMessage" ? unwrapTruncatedJsonString(value) : value;
       }
     }
-    // A completed subagent's whole last reply, which acpmux puts on its end (subagents.rs), for its
-    // report card; `lastMessage` is only a 240-character preview. A sub-session's record
-    // (`reduceChild`) is not overwritten.
+    const replies = mergeSubagentReplies(agent.replies, change.parentMessages, event.at);
+    if (replies) agent.replies = replies;
+    // A completed subagent's whole last reply (for its report card); never overwrites `reduceChild`.
     const said = text(change.result);
-    if (said && change.state === "completed" && !this.recorded.has(agent.id)) agent.result = said;
+    if (said && change.state === "completed" && !this.recorded.has(agent.id))
+      agent.result = unwrapTruncatedJsonString(said);
     // A resumed run's reply is a new one: the last run's result is not it.
     else if (change.state === "running" && !this.recorded.has(agent.id)) delete agent.result;
     if (change.background === true) agent.background = true;
@@ -1210,7 +1225,12 @@ export class SubagentFold {
     else if (state === "running" && spawn) this.ended.delete(agent.id);
     if (state && state !== agent.state && !(state === "running" && !spawn && this.ended.has(agent.id))) {
       agent.state = state;
-      agent.endedAt = state === "running" ? undefined : recovered ? this.recoveredAt(agent, change) : event.at;
+      agent.endedAt =
+        state === "running"
+          ? undefined
+          : recovered
+            ? this.recoveredAt(agent, change)
+            : (count(change.endedAt) ?? event.at);
       this.settleReason(agent);
     }
     // A subagent that runs again, or finished, gave nothing up.
@@ -1243,7 +1263,7 @@ export class SubagentFold {
     const agent = id ? this.agents.get(id) : undefined;
     if (!agent) return;
     let changed = false;
-    const input = update?.rawInput;
+    const input = update?.rawInput ?? update?.args;
     if (input && typeof input === "object") {
       const workspace = text(input.Workspace ?? input.workspace)?.toLowerCase();
       if ((input.isolation === "worktree" || workspace === "branch" || workspace === "share") && !agent.isolated) {
@@ -1266,7 +1286,7 @@ export class SubagentFold {
     for (const part of Array.isArray(update?.content) ? update.content : []) {
       const said = part?.content?.text;
       if (typeof said !== "string") continue;
-      const found = agent.agentId ? undefined : agentIdIn(said);
+      const found = agent.agentId ? undefined : (agentIdIn(said) ?? conversationIdIn(said));
       if (found) {
         agent.agentId = found;
         changed = true;
@@ -1274,6 +1294,17 @@ export class SubagentFold {
       const worktree = worktreeIn(said);
       if (worktree && (worktree.path !== agent.worktree?.path || worktree.branch !== agent.worktree?.branch)) {
         agent.worktree = worktree;
+        changed = true;
+      }
+    }
+    if (!agent.agentId && update?.rawOutput !== undefined) {
+      const raw = update.rawOutput;
+      const fromRaw =
+        typeof raw === "string"
+          ? (agentIdIn(raw) ?? conversationIdIn(raw))
+          : text(raw?.conversationId ?? raw?.conversation_id);
+      if (fromRaw) {
+        agent.agentId = fromRaw;
         changed = true;
       }
     }
@@ -1337,19 +1368,63 @@ export class SubagentFold {
   }
 }
 
+const AGENT_ID_AFTER_Y = /\s*([A-Za-z0-9_-]+)/y;
+const AGENT_ID_RE = /\bagentId:\s*([A-Za-z0-9_-]+)/g;
+const CONVERSATION_ID_AFTER_Y = /"?\s*:\s*"?([A-Za-z0-9_-]+)/y;
+const CONVERSATION_ID_RE = /"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g;
+const WORKTREE_PATH_RE = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m;
+const WORKTREE_BRANCH_RE = /^worktreeBranch:[ \t]*(\S+)/m;
+
+function isWordChar(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
 /// The agentId a Claude Code Agent call's result names (`agentId: a39e817af38ddf5e7 (…)`): the
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
-  return [...text.matchAll(/\bagentId:\s*([A-Za-z0-9_-]+)/g)].at(-1)?.[1];
+  const first = text.indexOf("agentId:");
+  if (first < 0) return undefined;
+  const last = text.lastIndexOf("agentId:");
+  if (first === last) {
+    if (first > 0 && isWordChar(text.charCodeAt(first - 1))) return undefined;
+    AGENT_ID_AFTER_Y.lastIndex = first + 8;
+    return AGENT_ID_AFTER_Y.exec(text)?.[1];
+  }
+  AGENT_ID_RE.lastIndex = first;
+  let found: string | undefined;
+  for (let match = AGENT_ID_RE.exec(text); match !== null; match = AGENT_ID_RE.exec(text)) {
+    found = match[1];
+  }
+  return found;
+}
+
+/// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`
+/// or `conversationId: ...`), so `AgentNamesContext` and `AgentOpenContext` map a `send_message`
+/// recipient UUID back to the subagent's role and view even when daemon metadata omitted `agentId`.
+export function conversationIdIn(text: string): string | undefined {
+  const first = text.indexOf("conversationId");
+  if (first < 0) return undefined;
+  const last = text.lastIndexOf("conversationId");
+  if (first === last) {
+    CONVERSATION_ID_AFTER_Y.lastIndex = last + 14;
+    return CONVERSATION_ID_AFTER_Y.exec(text)?.[1];
+  }
+  CONVERSATION_ID_RE.lastIndex = first > 0 && text.charCodeAt(first - 1) === 34 ? first - 1 : first;
+  let found: string | undefined;
+  for (let match = CONVERSATION_ID_RE.exec(text); match !== null; match = CONVERSATION_ID_RE.exec(text)) {
+    found = match[1];
+  }
+  return found;
 }
 
 /// The worktree a Claude Code Agent call's result reports for a subagent that ran in one and
 /// changed something (`worktreePath: …` and `worktreeBranch: …`, a line each), or undefined.
 export function worktreeIn(text: string): { path: string; branch?: string } | undefined {
+  if (!text.includes("worktreePath:")) return undefined;
   // The rest of the line: a worktree path may hold a space.
-  const path = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m.exec(text)?.[1];
+  const path = WORKTREE_PATH_RE.exec(text)?.[1];
   if (!path) return undefined;
-  const branch = /^worktreeBranch:[ \t]*(\S+)/m.exec(text)?.[1];
+  const branch = text.includes("worktreeBranch:") ? WORKTREE_BRANCH_RE.exec(text)?.[1] : undefined;
   return branch ? { path, branch } : { path };
 }
 
@@ -1478,8 +1553,10 @@ function sameIdentity(a: ChildIdentity, b: ChildIdentity): boolean {
   return a.name === b.name && a.prompt === b.prompt;
 }
 
+const TERMINAL_STATUSES = new Set(["completed", "failed", "stopped", "cancelled", "timed_out", "timed-out", "timeout"]);
+
 function isTerminal(status: unknown): boolean {
-  return ["completed", "failed", "stopped", "cancelled", "timed_out", "timed-out", "timeout"].includes(String(status));
+  return TERMINAL_STATUSES.has(typeof status === "string" ? status : String(status));
 }
 
 /// When a subagent started: acpmux's `startedAt` if present; else, for one first seen via progress,

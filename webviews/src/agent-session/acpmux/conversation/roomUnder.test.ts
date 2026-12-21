@@ -311,4 +311,21 @@ describe("tailHoldFor (issue 66758)", () => {
     const ended = tailHoldFor({ ...running, running: false }, { prompt: "p", tail: 272, hold: 128 }, 272);
     expect(ended.hold).toBe(128);
   });
+  test("a user disclosure collapse while running (`folding: true`) never accumulates tailHold blank room", () => {
+    const base = { prompt: "p", tail: 1000, hold: 0 };
+    const collapsed = tailHoldFor({ ...running, folding: true }, base, 300);
+    expect(collapsed.hold).toBe(0);
+    expect(collapsed.next).toEqual({ prompt: "p", tail: 300, hold: 0 });
+    // Once the fold settles (`folding: false`), `tail` already moved so no phantom hold appears.
+    const after = tailHoldFor({ ...running, folding: false }, collapsed.next, 300);
+    expect(after.hold).toBe(0);
+    // An ordinary streaming shrink after the fold still holds room as before.
+    const streaming = tailHoldFor({ ...running, folding: false }, after.next, 220);
+    expect(streaming.hold).toBe(80);
+    // Any pre-existing streaming hold is not inflated by a collapse, and still drains on growth.
+    const kept = tailHoldFor({ ...running, folding: true }, { prompt: "p", tail: 1000, hold: 60 }, 400);
+    expect(kept.hold).toBe(60);
+    const grown = tailHoldFor({ ...running, folding: true }, kept.next, 440);
+    expect(grown.hold).toBe(20);
+  });
 });

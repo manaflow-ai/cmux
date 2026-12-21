@@ -483,7 +483,7 @@ impl Hub {
     }
 
     /// Ends every turn whose model has said nothing for `stalled` and that nobody holds.
-    pub(super) fn settle_stalled_turns(&self, stalled: std::time::Duration) {
+    pub(super) fn settle_stalled_turns(self: &Arc<Self>, stalled: std::time::Duration) {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
@@ -540,7 +540,7 @@ impl Hub {
             // Both only while nothing moved its count since (`stalled_gen`): no sign of its
             // model, no new agent (a failover keeps the turn id but starts the count again), no
             // other turn.
-            let session = session.clone();
+            let (hub, session) = (self.clone(), session.clone());
             let turn_id = turn.turn_id;
             tokio::spawn(async move {
                 let ours = |s: &Session| {
@@ -558,7 +558,7 @@ impl Hub {
                         *session.stalled_cut.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((turn_id.clone(), silent_ms));
                         super::cut_cause::set(&session, super::cut_cause::stalled(silent_ms));
-                        if !(main_only && Self::cancel_main_only(&session, &child, &sid).await) {
+                        if !(main_only && hub.cancel_main_only(&session, &child, &sid).await) {
                             if main_only && !session.respawn_when_quiet.swap(true, Ordering::SeqCst)
                             {
                                 session.state_seq.fetch_add(1, Ordering::SeqCst);

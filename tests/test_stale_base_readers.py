@@ -570,9 +570,18 @@ class BaseFetchFailsOnceAndNeverPrompts(StaleBaseFixture):
         stamp = Path(self.git(self.work, "rev-parse", "--path-format=absolute", "--git-common-dir")) / \
             "cmux-guardrails" / self.push_range.UPSTREAM_REFRESH_FILE
         self.assertTrue(stamp.exists(), "the cancelled fetch is stamped for its hook run")
+        self.assertIn(self.push_range.MID_FETCH, stamp.read_text())
+        # 2026-12-19: the next checker took the cancelled fetch's stamp as the run's answer, so the gate (with no
+        # 4 s limit) never fetched and judged over the stale copy; on a loaded Mac a feat fetch outlasts the fast
+        # tier's 4 s every time. It fetches again, and that answer (here a fast failure) holds for the rest of the run.
+        os.environ["GIT_SSH_COMMAND"] = str(self.fake("ssh"))
         note = self.finish(self.checker("run-1"))
         self.assertIn("could not be fetched", note)
-        self.assertEqual(len(self.ssh_started()), 1, "the next checker of the run did not fetch again")
+        self.assertNotIn(self.push_range.MID_FETCH, note, "the next checker fetched itself")
+        self.assertEqual(len(self.calls()), 1, f"the next checker fetched again once: {self.calls()}")
+        self.assertEqual(len(self.ssh_started()), 1, "the cancelled fetch was not resumed")
+        self.finish(self.checker("run-1"))
+        self.assertEqual(len(self.calls()), 1, "a finished fetch's answer holds for the rest of the run")
 
     def test_the_fast_tier_s_cancel_ends_the_fetch_and_stamps_the_attempt(self):
         """prepush_fast_tier.py kills its worker's process group with SIGKILL after 4 s. The fetch ran in a session

@@ -315,15 +315,18 @@ extension SidebarListViewComponents {
             let held = !byUser && holdsModelChangeNow
             let before = held ? blockItemFrames() : nil
             blocks = new
-            guard blockHeights(includeGap: true) == drawn, before == nil || blockItemFrames() == before else {
+            let nextLayouts = blockLayouts(includeGap: true)
+            guard nextLayouts.mapValues(\.layout.height) == drawn,
+                  before == nil || nextLayouts.mapValues(\.layout.rows) == before else {
                 blocks = old
                 return false
             }
             SidebarPerfCounters.add(.blockPatches)
             for (key, view) in rowViews {
-                guard case .block = key, let row = displayed.row(for: key) else { continue }
+                guard case let .block(id) = key, let blockView = view as? SidebarBlockRowView,
+                      let row = displayed.row(for: key), let entry = nextLayouts[id] else { continue }
                 // A change the user asked for moves its items on the spring, as its reload would.
-                configure(view, row: row, animated: byUser)
+                configureBlock(blockView, row: row, content: entry.content, animated: byUser)
             }
             // A shown hover card reads its row's new status, and one whose anchor left closes, as after a reload.
             if let shown = hoverCard.shownID { hoverCards.contentChanged(WorkspaceHoverCardController.targetID(shown)) }
@@ -334,24 +337,12 @@ extension SidebarListViewComponents {
 
     /// Each block's items, headers and cards where its layout at the list's width places them.
     func blockItemFrames() -> [String: [SidebarRegionRow]] {
-        guard let blocks else { return [:] }
-        var frames: [String: [SidebarRegionRow]] = [:]
-        for id in blocks.sections.keys {
-            guard let content = blockContent(id, includeGap: true) else { continue }
-            frames[id] = SidebarRegionView.layout(of: content, width: bounds.width).rows
-        }
-        return frames
+        blockLayouts(includeGap: true).mapValues(\.layout.rows)
     }
 
     /// Each block's height at the list's width.
     func blockHeights(includeGap: Bool) -> [String: CGFloat] {
-        guard let blocks else { return [:] }
-        var heights: [String: CGFloat] = [:]
-        for id in blocks.sections.keys {
-            guard let content = blockContent(id, includeGap: includeGap) else { continue }
-            heights[id] = SidebarRegionView.layout(of: content, width: bounds.width).height
-        }
-        return heights
+        blockLayouts(includeGap: includeGap).mapValues(\.layout.height)
     }
 
     /// The blocks' regions now in the list (debug frames, the hover walk).

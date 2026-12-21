@@ -247,3 +247,61 @@ fn a_held_message_keeps_its_class_across_its_record() {
     old.as_object_mut().unwrap().remove("class");
     assert_eq!(Held::from_record("b", &old).unwrap().class, None);
 }
+
+#[tokio::test]
+async fn a_topic_binds_before_a_paused_pair_records_a_chief_delivery() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Arc::new(Hub::new(cfg, store));
+    let make = |id: &str, profile: &str| {
+        hub.insert_test_session(serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":id,"name":id,"harness":profile,"cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1})).unwrap())
+    };
+    let session = make("chief-delivery", "chief");
+    let peer = make("peer-a", "fake");
+    hub.set_agent_pair_guard(PairGuard { max_messages: 1, ..Default::default() });
+    let mut initial = PromptOptions {
+        prompt_id: Some("first".into()),
+        provenance: Some(crate::prompt_provenance::session_message(
+            &peer.id,
+            "peer-a",
+            &session.id,
+        )),
+        ..Default::default()
+    };
+    hub.agent_pair_check(
+        &session,
+        &[json!({"type":"text","text":"first"})],
+        "test",
+        false,
+        &mut initial,
+    )
+    .unwrap();
+    initial.on_accepted.take().expect("exchange must be counted")(json!({}));
+    let mut opts = PromptOptions {
+        prompt_id: Some("msg-topic".into()),
+        thread: Some("topic:release".into()),
+        agent: Some("peer-a".into()),
+        provenance: Some(crate::prompt_provenance::session_message(
+            &peer.id,
+            "peer-a",
+            &session.id,
+        )),
+        ..Default::default()
+    };
+    let blocks = [json!({"type":"text","text":"retry"})];
+    hub.agent_pair_check(&session, &blocks, "test", false, &mut opts).expect_err("pair must hold");
+    let entries = hub.events(&session.id, 0, 1000).unwrap();
+    let record = entries.iter().find(|r| r.kind == "agent_pair_held").unwrap();
+    let held = Held::from_record(&session.id, &record.msg).unwrap();
+    assert_eq!(held.provenance["threadId"], "topic:release");
+    let mut released = PromptOptions {
+        prompt_id: Some(held.prompt_id.clone()),
+        provenance: Some(held.provenance.clone()),
+        ..Default::default()
+    };
+    hub.pairs_state().releasing.insert(held.prompt_id);
+    hub.agent_pair_check(&session, &blocks, "test", false, &mut released).unwrap();
+    assert_eq!(released.provenance.unwrap()["threadId"], "topic:release");
+    hub.shutdown_all().await;
+}

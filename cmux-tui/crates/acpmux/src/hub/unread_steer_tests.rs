@@ -43,7 +43,7 @@ fn queued(hub: &Hub, session: &Session) -> usize {
 async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
     let (hub, session) = hub_with_a_steer();
     let (agent, answer) = tokio::sync::oneshot::channel();
-    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer);
+    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, false);
     hub.scope.token().cancel();
     assert!(watched.await.is_err(), "the cancelled watch still passed an answer on");
     let unread = Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
@@ -53,11 +53,95 @@ async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
 
     let logged = json!({"jsonrpc": "2.0", "id": 7,
         "error": {"code": -32602, "message": crate::claude_stdio::STEER_NO_TURN}});
-    hub.steer_answered_unread(&session, Some("p-1"), &logged);
+    hub.steer_answered_unread(&session, Some("p-1"), &logged, false);
     assert_eq!(queued(&hub, &session), 1, "the logged answer did not put the steer back");
-    hub.steer_answered_unread(&session, Some("p-1"), &logged);
+    hub.steer_answered_unread(&session, Some("p-1"), &logged, false);
     assert_eq!(queued(&hub, &session), 1, "the steer was put back twice");
     let steered = json!({"jsonrpc": "2.0", "id": 8, "result": {"stopReason": "steered"}});
-    hub.steer_answered_unread(&session, Some("p-1"), &steered);
+    hub.steer_answered_unread(&session, Some("p-1"), &steered, false);
     assert_eq!(queued(&hub, &session), 1);
+}
+
+#[tokio::test]
+async fn codex_recovery_restores_a_logged_prompt_required_once() {
+    let (hub, session) = hub_with_a_steer();
+    let logged = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+    for _ in 0..2 {
+        hub.steer_answered_unread(&session, Some("p-1"), &logged, true);
+    }
+    assert_eq!(queued(&hub, &session), 1);
+}
+
+#[tokio::test]
+async fn codex_recovery_does_not_end_the_turn_on_a_late_receipt() {
+    for (outcome, retry) in [("promptRequired", true), ("injected", false)] {
+        let (hub, session) = hub_with_a_steer();
+        let (agent, answer) = tokio::sync::oneshot::channel();
+        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true);
+        agent.send(Ok(json!({"outcome":outcome}))).unwrap();
+        let result = watched.await.unwrap();
+        assert_eq!(queued(&hub, &session), usize::from(retry));
+        if retry {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap()["stopReason"], "steered");
+        }
+    }
+}
+
+#[tokio::test]
+async fn codex_recovery_never_runs_a_refused_steer_after_stop() {
+    let (hub, session) = hub_with_a_steer();
+    let (agent, answer) = tokio::sync::oneshot::channel();
+    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true);
+    session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    agent.send(Ok(json!({"outcome":"promptRequired"}))).unwrap();
+    assert!(watched.await.unwrap().is_err());
+    assert_eq!(queued(&hub, &session), 0, "Stop must not start the rejected input again");
+}
+
+#[tokio::test]
+async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
+    for codex in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"text":"agent task","steer":true,
+            "promptId":"p-1","turnId":"t-1","control":"local","trustGate":false,
+            "_meta":{"provenance":{"kind":"session_message","from":"other"}}}),
+        );
+        let (agent, answer) = tokio::sync::oneshot::channel();
+        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, codex);
+        hub.hold_agent_messages(&session, "t-1");
+        session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let refusal = if codex {
+            Ok(json!({"outcome":"promptRequired"}))
+        } else {
+            Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
+        };
+        agent.send(refusal).unwrap();
+        assert!(watched.await.unwrap().is_err());
+        assert_eq!(queued(&hub, &session), 1);
+        assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
+    }
+}
+
+#[tokio::test]
+async fn a_live_restore_checks_the_stop_hold_even_when_the_scan_saw_no_pause() {
+    let (hub, session) = hub_with_a_steer();
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"p-1", "turnId":"t-new", "text":"task",
+        "control":"local", "fromAgent":"other", "trustGate":false,
+        "_meta":{"provenance":{"kind":"session_message","from":"other"}}}),
+    );
+    hub.hold_agent_messages(&session, "t-1");
+    hub.restore_queue_only(&session, Some("p-1"));
+    assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
+    let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+    assert!(records.iter().any(|e| e.kind == "queue_paused" && e.msg["held"] == json!(["p-1"])));
 }
