@@ -323,7 +323,11 @@ final class TabZoomStressUITests: XCTestCase {
             for rep in 0..<Self.reps {
                 measure("T1", "tabs-before-card", rep, toOverview: true) { tap(tabsPoint) }
                 if kind == "deep" { scrollGrid(flings: 6 + rep % 4) }
-                guard let card = pickCard(kind == "deep" ? nil : kind, avoid: nil, inactive: true) else {
+                // Another card than the open one; when the open tab's card is the only one of its kind
+                // on screen (M shows 4 of its 6 cards), that one (the tap zooms into it all the same).
+                let picked = pickCard(kind == "deep" ? nil : kind, avoid: nil, inactive: true)
+                    ?? (kind == "deep" ? nil : pickCard(kind, avoid: nil))
+                guard let card = picked else {
                     undriven("T3", kind.lowercased(), rep, "no \(kind) card on screen")
                     measure("T2", "done", rep, toOverview: false) { tap(donePoint) }
                     continue
@@ -750,7 +754,10 @@ final class TabZoomStressUITests: XCTestCase {
                 guard let t = tabs.filter({ $0.frame.contains(mid) }).min(by: { gap($0.frame) < gap($1.frame) }) else { continue }
                 title = t.title
             }
-            if let i = out.firstIndex(where: { $0.label == title }) {
+            // The open card's ✕ shows twice (its page's "Close <title>" over the grid card's own):
+            // one card. Cards are told apart by place, not title: new terminals are all "zsh".
+            if let i = out.firstIndex(where: { abs(($0.close?.x ?? -99) - c.frame.midX) < 4 && abs(($0.close?.y ?? -99) - c.frame.midY) < 4 }) {
+                if active { out[i].label = title }
                 out[i].active = out[i].active || active
                 continue
             }
@@ -781,12 +788,13 @@ final class TabZoomStressUITests: XCTestCase {
         return all.min { abs($0.point.y - screen.height * 0.45) < abs($1.point.y - screen.height * 0.45) }
     }
 
-    /// A card's kind from its seeded title (`MockData.mockMixedTabs`): "Terminal N", "Web N", and a
-    /// chat titled by its task ("Fix the flaky test N"; its tab is "Chat N").
+    /// A card's kind from its title (`MockData.mockMixedTabs`): "Terminal N" (a new terminal is
+    /// "zsh"), a chat by its task ("Fix the flaky test N"; its tab is "Chat N"), and the rest web
+    /// pages ("Web N", or the page's title once it loaded: "Example Domain").
     static func kind(of title: String) -> String {
-        if title.hasPrefix("Terminal ") { return "Terminal" }
-        if title.hasPrefix("Web ") { return "Web" }
-        return "Chat"
+        if title.hasPrefix("Terminal ") || title == "zsh" { return "Terminal" }
+        if title.hasPrefix("Fix the flaky test") || title.hasPrefix("Chat ") { return "Chat" }
+        return "Web"
     }
 
     /// The first two cards of the grid's first row (Terminal 1 and Chat 2), read on the grid.
