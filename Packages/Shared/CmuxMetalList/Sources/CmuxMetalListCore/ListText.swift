@@ -45,7 +45,9 @@ public final class ListFontRegistry: @unchecked Sendable {
 /// One glyph of a laid-out line: its pen position relative to the line's origin (left edge, baseline; y grows
 /// down), the glyph id and the font id.
 public struct ListGlyph: Hashable, Sendable {
-    public var x: Float
+    /// The pen's x in the line, as CoreText gives it: a Double, so the pixel a glyph lands on is the one
+    /// CoreGraphics picks (a Float flips glyphs that sit on a quantization boundary by a whole pixel).
+    public var x: Double
     public var y: Float
     public var glyph: UInt16
     public var font: UInt16
@@ -143,7 +145,7 @@ public struct ListTextLine: Sendable {
             var glyphs: [ListGlyph] = []
             glyphs.reserveCapacity(count)
             for index in 0..<count {
-                glyphs.append(ListGlyph(x: Float(positions[index].x), y: Float(-positions[index].y),
+                glyphs.append(ListGlyph(x: Double(positions[index].x), y: Float(-positions[index].y),
                                         glyph: glyphIDs[index], font: fontID))
             }
             runs.append(Run(glyphs: glyphs, color: runColor(attributes)))

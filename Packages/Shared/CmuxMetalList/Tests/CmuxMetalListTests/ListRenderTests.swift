@@ -7,6 +7,8 @@ import ImageIO
 import Testing
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 /// One row with a rounded card, a dot and a truncated line of text: what the render test draws twice, once through
@@ -21,6 +23,8 @@ final class GoldenRowPresenter: ListRowPresenter {
     static let dotColor = ListColor(hex: 0x0A84FF)
     let ink: ListColor
     let font = CTFontCreateUIFontForLanguage(.system, 13, nil)!
+    /// The text's left end, points (the offset sweep moves it by fractions of a pixel).
+    var textX: CGFloat = GoldenRowPresenter.textOrigin.x
 
     init(ink: ListColor = ListColor(hex: 0x1C1C1E)) { self.ink = ink }
 
@@ -28,7 +32,7 @@ final class GoldenRowPresenter: ListRowPresenter {
         builder.rect(Self.card, fill: Self.cardColor, radius: 6)
         builder.rect(Self.dot, fill: Self.dotColor, radius: 4)
         let line = builder.line(Self.text, font: font, maxWidth: Self.textWidth)
-        builder.text(line, at: Self.textOrigin, color: ink)
+        builder.text(line, at: CGPoint(x: textX, y: Self.textOrigin.y), color: ink)
         return 44
     }
 }
@@ -72,8 +76,82 @@ func diff(_ a: [UInt8], _ b: [UInt8]) -> PixelDiff {
     return PixelDiff(mean: Double(total) / Double(a.count), max: maximum, over32: Double(over) / Double(count), pixels: count)
 }
 
+/// Where two images differ by more than 32/255, one character per point (a digit: how many of that point's pixels,
+/// capped at 9), with the worst pixel and both its values: what a fleet log shows when the artifacts do not come back.
+func printDifferenceMap(_ name: String, _ a: [UInt8], _ b: [UInt8], width: Int, height: Int, scale: Int) {
+    var worst = (x: 0, y: 0, d: -1)
+    var cells = [[Int]](repeating: [Int](repeating: 0, count: width / scale), count: height / scale)
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = (y * width + x) * 4
+            var d = 0
+            for c in 0..<4 { d = max(d, abs(Int(a[i + c]) - Int(b[i + c]))) }
+            if d > worst.d { worst = (x, y, d) }
+            if d > 32, y / scale < cells.count, x / scale < cells[0].count { cells[y / scale][x / scale] += 1 }
+        }
+    }
+    let i = (worst.y * width + worst.x) * 4
+    print("METALLIST-MAP \(name) worst=(\(worst.x),\(worst.y)) d=\(worst.d) metal(bgra)=\(Array(a[i..<i + 4])) reference(bgra)=\(Array(b[i..<i + 4]))")
+    for (row, line) in cells.enumerated() where line.contains(where: { $0 > 0 }) {
+        let text = line.map { $0 == 0 ? "." : String(min(9, $0)) }.joined()
+        print("METALLIST-MAP \(name) y=\(row) \(text)")
+    }
+}
+
+/// The whole-image shift (in pixels, from -1 to 1 in quarters) that best lines `a` up with `b`, by mean difference:
+/// tells a placement error from a shape difference in a fleet log.
+func bestShift(_ a: [UInt8], _ b: [UInt8], width: Int, height: Int) -> String {
+    func sample(_ x: Double, _ y: Double, _ c: Int) -> Double {
+        let x0 = Int(x.rounded(.down)), y0 = Int(y.rounded(.down))
+        let fx = x - Double(x0), fy = y - Double(y0)
+        func at(_ x: Int, _ y: Int) -> Double {
+            Double(a[(min(height - 1, max(0, y)) * width + min(width - 1, max(0, x))) * 4 + c])
+        }
+        let top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx
+        let bottom = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx
+        return top * (1 - fy) + bottom * fy
+    }
+    var best = (dx: 0.0, dy: 0.0, mean: Double.infinity)
+    for qx in -4...4 {
+        for qy in -4...4 {
+            let dx = Double(qx) / 4, dy = Double(qy) / 4
+            var total = 0.0
+            for y in 2..<(height - 2) {
+                for x in 2..<(width - 2) {
+                    total += abs(sample(Double(x) + dx, Double(y) + dy, 1) - Double(b[(y * width + x) * 4 + 1]))
+                }
+            }
+            let mean = total / Double((width - 4) * (height - 4))
+            if mean < best.mean { best = (dx, dy, mean) }
+        }
+    }
+    return "dx=\(best.dx) dy=\(best.dy) mean=\(best.mean)"
+}
+
+/// Every glyph's pen in pixels, from the list's line and from the reference's own CTLine: which glyph a
+/// difference map points at, and whether the two lay it out alike.
+func printGlyphPens(_ presenter: GoldenRowPresenter, scale: CGFloat) {
+    let line = ListTextLine.make(GoldenRowPresenter.text, font: presenter.font, maxWidth: GoldenRowPresenter.textWidth,
+                                 fonts: ListFontRegistry())
+    let ours = line.runs.flatMap(\.glyphs).map { (Double(GoldenRowPresenter.textOrigin.x) + $0.x) * Double(scale) }
+    let attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): presenter.font]
+    let full = CTLineCreateWithAttributedString(NSAttributedString(string: GoldenRowPresenter.text, attributes: attributes))
+    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
+    let reference = CTLineCreateTruncatedLine(full, Double(GoldenRowPresenter.textWidth), .end, token) ?? full
+    var theirs: [Double] = []
+    for run in (CTLineGetGlyphRuns(reference) as? [CTRun]) ?? [] {
+        var positions = [CGPoint](repeating: .zero, count: CTRunGetGlyphCount(run))
+        CTRunGetPositions(run, CFRange(location: 0, length: positions.count), &positions)
+        theirs += positions.map { (Double(GoldenRowPresenter.textOrigin.x) + Double($0.x)) * Double(scale) }
+    }
+    for index in 0..<max(ours.count, theirs.count) {
+        let a = index < ours.count ? ours[index] : .nan, b = index < theirs.count ? theirs[index] : .nan
+        print("METALLIST-PEN @\(Int(scale))x \(index) ours=\(a) floor=\(a.rounded(.down)) frac=\(a - a.rounded(.down)) reference=\(b)")
+    }
+}
+
 /// The same row drawn by CoreGraphics and CoreText (the platform's own drawing), at `scale`.
-func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool) -> CGImage {
+func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool, quantize: Bool = true) -> CGImage {
     let width = Int(240 * scale), height = Int(44 * scale)
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -101,7 +179,9 @@ func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: 
     context.setShouldSmoothFonts(smoothing)
     context.setAllowsFontSubpixelPositioning(true)
     context.setShouldSubpixelPositionFonts(true)
-    context.textPosition = CGPoint(x: GoldenRowPresenter.textOrigin.x, y: 44 - GoldenRowPresenter.textOrigin.y)
+    context.setAllowsFontSubpixelQuantization(quantize)
+    context.setShouldSubpixelQuantizeFonts(quantize)
+    context.textPosition = CGPoint(x: presenter.textX, y: 44 - GoldenRowPresenter.textOrigin.y)
     CTLineDraw(line, context)
     return context.makeImage()!
 }
@@ -130,16 +210,22 @@ func goldenImage(_ name: String) -> CGImage? {
     return CGImageSourceCreateImageAtIndex(source, 0, nil)
 }
 
-/// The OS the golden images were made on (`Golden/golden.json`): text rasterization changes between OS releases,
-/// so a golden is compared only on the release that made it.
+/// The platform and OS release the golden images were made on (`Golden/golden.json`, `{"platform": "macOS",
+/// "osMajor": 27}`): text rasterization changes between releases, so a golden is compared only where it was made.
 func goldenMatchesThisOS() -> Bool {
     var url = URL(fileURLWithPath: #filePath)
     url.deleteLastPathComponent()
     url.appendPathComponent("Golden/golden.json")
     guard let data = try? Data(contentsOf: url),
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let platform = json["platform"] as? String,
           let major = json["osMajor"] as? Int else { return false }
-    return ProcessInfo.processInfo.operatingSystemVersion.majorVersion == major
+    #if os(macOS)
+    let here = "macOS"
+    #else
+    let here = "iOS"
+    #endif
+    return platform == here && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == major
 }
 
 @Suite struct ListRenderTests {
@@ -170,6 +256,15 @@ func goldenMatchesThisOS() -> Bool {
             writePNG(metal, "\(name)-metal.png")
             writePNG(reference, "\(name)-reference.png")
             print("METALLIST-PIXELS \(name) mean=\(result.mean) max=\(result.max) over32=\(result.over32)")
+            if result.over32 > 0 {
+                printDifferenceMap(name, pixels(metal), pixels(reference), width: metal.width, height: metal.height,
+                                   scale: Int(scale))
+                let exact = referenceImage(presenter, scale: scale, smoothing: false, quantize: false)
+                let unquantized = diff(pixels(metal), pixels(exact))
+                print("METALLIST-PIXELS \(name) against-unquantized mean=\(unquantized.mean) max=\(unquantized.max) over32=\(unquantized.over32)")
+                print("METALLIST-SHIFT \(name) \(bestShift(pixels(metal), pixels(reference), width: metal.width, height: metal.height))")
+                printGlyphPens(presenter, scale: scale)
+            }
             #expect(result.mean < 1.0, "mean channel difference \(result.mean) at \(scale)x")
             #expect(result.over32 < 0.003, "\(result.over32) of pixels differ by more than 32/255 at \(scale)x")
             if let golden = goldenImage("\(name).png"), goldenMatchesThisOS() {
@@ -177,6 +272,32 @@ func goldenMatchesThisOS() -> Bool {
                 print("METALLIST-GOLDEN \(name) mean=\(againstGolden.mean) max=\(againstGolden.max)")
                 #expect(againstGolden.mean < 0.5)
             }
+        }
+    }
+
+    /// Text lands on the pixels CoreGraphics' own drawing puts it on at every fraction of a pixel: the row's text
+    /// moved by k/128 pixel for every k, at 2x and 3x, against CoreGraphics drawing it at the same place.
+    @MainActor @Test func textLandsOnThePlatformsPixelsAtEveryOffset() throws {
+        for scale in [CGFloat(2), 3] {
+            let presenter = GoldenRowPresenter()
+            let surface = try #require(ListSurface(presenter: presenter, motion: .none, scale: scale))
+            surface.engine.backgroundLayout = false
+            surface.fontSmoothing = false
+            surface.backgroundColor = .white
+            surface.engine.setViewport(width: 240, height: 44, scale: scale)
+            surface.engine.apply(ListSnapshot(sections: [ListSection(id: "s", rows: [ListRow(id: "golden", content: 0)])]),
+                                 animated: false)
+            var off: [String] = []
+            for k in 0..<128 {
+                presenter.textX = GoldenRowPresenter.textOrigin.x + CGFloat(k) / (128 * scale)
+                surface.engine.invalidateAllRows()
+                let frame = surface.engine.frame(at: Double(k + 1))
+                let metal = try #require(surface.renderImage(frame))
+                let result = diff(pixels(metal), pixels(referenceImage(presenter, scale: scale, smoothing: false)))
+                if result.over32 > 0 { off.append("\(k)/128:\(result.max)") }
+            }
+            print("METALLIST-SWEEP @\(Int(scale))x offsets that differ: \(off.count) \(off.prefix(40).joined(separator: " "))")
+            #expect(off.isEmpty, "text differs from CoreGraphics at \(off.count) of 128 offsets at \(scale)x")
         }
     }
 
@@ -305,6 +426,46 @@ func goldenMatchesThisOS() -> Bool {
 
     @Test func symbolsRasterizeAtTheScreensScale() throws {
         let image = try #require(macSymbolImage(ListSymbol("chevron.down", pointSize: 10), 2))
+        #expect(image.width > 10 && image.height > 4)
+    }
+}
+#endif
+
+#if os(iOS)
+@Suite struct PhoneListViewTests {
+    @MainActor @Test func visibleRowsAreElementsWithRotorsActionsAndRename() throws {
+        let view = try #require(MetalListView(presenter: ListFixturePresenter(), motion: .none))
+        view.engine.backgroundLayout = false
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        view.layoutIfNeeded()
+        view.apply(ListFixture.make(count: 500).snapshot(), animated: false)
+        _ = view.engine.frame(at: 1)
+        // The scroll view's content is the list's height, so UIKit scrolls it.
+        #expect(abs(Double(view.scrollView.contentSize.height) - view.engine.contentHeight) < 0.5)
+        let rows = try #require(view.accessibilityElements as? [ListRowAccessibilityElement])
+        #expect(rows.count == view.engine.drawnRows.count)
+        #expect(!view.isAccessibilityElement)
+        #expect(view.accessibilityCustomRotors?.map(\.name).contains("Groups") == true)
+        let workspace = try #require(view.engine.drawnRows.first { $0.row?.kind == ListFixture.RowKind.workspace })
+        let element = try #require(rows.first { $0.rowID == workspace.id })
+        #expect(element.accessibilityTraits.contains(.button))
+        #expect(element.accessibilityCustomActions?.map(\.name).contains("Rename") == true)
+
+        var renamed: (String, CGRect)?
+        view.onRename = { renamed = ($0, $1) }
+        #expect(view.beginRename(workspace.id))
+        #expect(renamed?.0 == workspace.id)
+        #expect((renamed?.1.minY ?? -1) >= workspace.origin.y)
+        let hidden = view.engine.frame(at: 2).rows.first { $0.id == workspace.id }?.hidden
+        #expect(hidden?.contains(.text("title")) == true)
+        view.endRename()
+        #expect(view.engine.renamingID == nil)
+        // The view never takes focus by itself.
+        #expect(!view.canBecomeFirstResponder)
+    }
+
+    @Test func symbolsRasterizeAtTheScreensScale() throws {
+        let image = try #require(iosSymbolImage(ListSymbol("chevron.down", pointSize: 10), 3))
         #expect(image.width > 10 && image.height > 4)
     }
 }

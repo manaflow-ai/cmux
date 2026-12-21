@@ -177,7 +177,10 @@ final class ListGlyphAtlas {
         guard !bounds.isEmpty else { return nil }
         rasterized += 1
         let isColor = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
-        let shift = CGFloat(subpixel) / CGFloat(Self.subpixelSteps)
+        // The middle of the quarter pixel, drawn with CoreGraphics' own subpixel quantization on (as AppKit and
+        // UIKit text draws): its bins start on quarter pixels, so every pen position in this quarter would get the
+        // glyph image this one does, and Metal text lands on the pixels the platform's text does.
+        let shift = (CGFloat(subpixel) + 0.5) / CGFloat(Self.subpixelSteps)
         let pad: CGFloat = 2
         let x0 = floor(bounds.minX * scale + shift) - pad
         let x1 = ceil(bounds.maxX * scale + shift) + pad
@@ -216,8 +219,8 @@ final class ListGlyphAtlas {
             context.setShouldSmoothFonts(smooths)
             context.setAllowsFontSubpixelPositioning(true)
             context.setShouldSubpixelPositionFonts(true)
-            context.setAllowsFontSubpixelQuantization(false)
-            context.setShouldSubpixelQuantizeFonts(false)
+            context.setAllowsFontSubpixelQuantization(true)
+            context.setShouldSubpixelQuantizeFonts(true)
             context.setAllowsAntialiasing(true)
             context.setShouldAntialias(true)
             // Smoothing thickens stems by how light the ink is against what is under it: dark ink is rasterized
