@@ -8,7 +8,7 @@
 //! `cmux.cloud.protocol_error` instead of guessing a meaning.
 //! (c) `mutation.indeterminate` is retryable (with the same key).
 
-mod wire_common;
+use crate::wire_common;
 
 use cmux_cloud::{CloudError, Request, Server};
 use serde_json::{Value, json};

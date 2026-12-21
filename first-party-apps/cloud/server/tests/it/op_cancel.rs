@@ -4,10 +4,9 @@
 //! `cmux.op.cancelled` and its work stops (a file op's dial child ends); an
 //! unknown or finished id gets no reply; a second cancel is a no-op.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::edge_common;
+use crate::serve_common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use cmux_cloud::CloudError;

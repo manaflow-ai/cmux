@@ -2,7 +2,7 @@
 //! `cloud.machine.watch` events; stray relay answers get no reply; a team
 //! wire event updates the projection and emits its watch event at once.
 
-mod common;
+use crate::common;
 
 use cmux_cloud::api::{HostRelay, serve};
 use common::wire_common::vectors;

@@ -5,9 +5,8 @@
 //! The answer belongs to one link generation: a new link reads it fresh,
 //! never from an earlier link's cached read.
 
-mod attach_common;
-mod common;
-mod edge_common;
+use crate::attach_common;
+use crate::common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use cmux_cloud::{Request, Server};

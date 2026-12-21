@@ -15,7 +15,7 @@
 //! capability `resume: false`, so they returned at once (attach_rescue.rs
 //! checks that resume is `unsupported`).
 
-mod frames_common;
+use crate::frames_common;
 
 pub mod vectors {
     use super::frames_common::{Host, MAX_FRAME, end, last_offset, not_open, output};

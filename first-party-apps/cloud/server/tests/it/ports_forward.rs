@@ -3,9 +3,7 @@
 //! with nothing queued for a later link. Listeners are 127.0.0.1 only and
 //! close at the end of each test (the server drops them).
 
-mod attach_common;
-mod common;
-mod edge_common;
+use crate::edge_common;
 
 use cmux_cloud::Request;
 use edge_common::rig;

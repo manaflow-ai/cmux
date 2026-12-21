@@ -21,10 +21,10 @@
 //! manual clock, so a run takes milliseconds. `FAULT_SEEDS` (default 20)
 //! runs the seeded mix that many times; a failing run prints its seed.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::common;
+use crate::edge_common;
+use crate::serve_common;
 
 use attach_common::{FakeSpawner, FakeTransport, ManualClock, attach};
 use cmux_cloud::WireError;

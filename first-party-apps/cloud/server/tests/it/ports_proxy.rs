@@ -1,9 +1,7 @@
 //! `cloud.browser.open` and the proxy route: the route reaches the machine's
 //! localhost only and refuses every other host, at the op and on the wire.
 
-mod attach_common;
-mod common;
-mod edge_common;
+use crate::edge_common;
 
 use cmux_cloud::Request;
 use cmux_cloud::proxy::{is_machine_host, parse_head};

@@ -3,10 +3,10 @@
 //! delay another; a client that goes away cancels its ops; and the
 //! `connect_info` read that gates them is cached with an expiry.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::common;
+use crate::edge_common;
+use crate::serve_common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use cmux_cloud::clock::{Clock, Timer};

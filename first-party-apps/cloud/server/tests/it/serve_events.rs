@@ -6,10 +6,7 @@
 //! plane) and reads every line the server writes. The input stays open while
 //! the test waits, so only a link event can wake the loop.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::serve_common;
 
 use serde_json::{Value, json};
 use serve_common::Host;

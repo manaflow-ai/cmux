@@ -4,9 +4,9 @@
 //! op is one connection to that socket. The server spawns no process and
 //! holds no credential; a refusal of the app's carrier is a typed op error.
 
-mod attach_common;
-mod common;
-mod edge_common;
+use crate::attach_common;
+use crate::common;
+use crate::edge_common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use cmux_cloud::link::{Attach, CarrierSpawner, LinkPaths};

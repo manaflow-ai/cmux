@@ -4,8 +4,8 @@
 //! it to nobody, never caches it, never reuses it on a reconnect, and
 //! never logs it.
 
-mod attach_common;
-mod common;
+use crate::attach_common;
+use crate::common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use cmux_cloud::{Origin, Request, Server};

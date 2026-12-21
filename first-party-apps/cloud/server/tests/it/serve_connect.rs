@@ -2,10 +2,8 @@
 //! for its link's ready line settles later through the loop's inbox, and
 //! the loop keeps serving ops and sending link changes meanwhile.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::serve_common;
 
 use attach_common::Script;
 use serde_json::{Value, json};

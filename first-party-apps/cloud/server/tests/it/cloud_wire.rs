@@ -4,7 +4,7 @@
 //! typed plan and quota errors, agent refusals, and team wire events applied
 //! to the projection by revision.
 
-mod wire_common;
+use crate::wire_common;
 
 use cmux_cloud::ops::WatchEvent;
 use cmux_cloud::{CloudError, Origin, Request, Server};
