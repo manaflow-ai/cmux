@@ -124,6 +124,33 @@ final class TerminalLinkSelectionUITests: XCTestCase {
         }
     }
 
+    /// A tap on a word of an OSC 8 link's label opens the link the program set (Claude Code
+    /// and Codex label links with any words); a tap on prose opens nothing.
+    @MainActor
+    func testTapOnAnOSC8LabelOpensItsLink() {
+        for (scenario, link) in [("osc8-word", "https://cmux.com/blog/terminal-links"), ("prose", nil)] {
+            let app = launch(scenario, press: true)
+            let value = ready(app, scenario)
+            guard let point = Self.point(value) else { return XCTFail("no point: \(value)") }
+            attach(app, "\(scenario)-before-tap")
+            let window = app.windows.firstMatch.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
+                .tap()
+            let probe = app.descendants(matching: .any)["terminal.linkdemo.probe"]
+            var opened: String?
+            for _ in 0..<(link == nil ? 4 : 10) where opened == nil {
+                let value = probe.value as? String ?? ""
+                opened = value.range(of: " opened=").map { String(value[$0.upperBound...].prefix { $0 != " " }) }
+                if opened == nil { pause(0.5) }
+            }
+            XCTAssertEqual(opened, link, scenario)
+            pause(1)
+            attach(app, "\(scenario)-tapped")
+            app.terminate()
+        }
+    }
+
     /// A long press on the home folder in the first row of a path Codex wrapped short of the
     /// edge: Open Link opens the whole path through `proof.html`, not the folder.
     @MainActor

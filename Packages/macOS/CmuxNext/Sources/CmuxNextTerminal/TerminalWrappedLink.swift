@@ -1,13 +1,26 @@
 import Foundation
 
-/// A web link a program broke onto several rows itself. Claude Code, Codex and
-/// other full-screen programs wrap long text with their own line breaks, so
-/// Ghostty sees one row's piece of the URL and a Cmd-click there opened half
-/// of it. A row whose last word reaches the right edge continues on the next
-/// row's first word; the joined text is a link when it holds an `http(s)://`
-/// URL that covers the pointer's cell. Only links that span two or more rows
-/// come from here: Ghostty matches the rest itself.
+/// A link Ghostty cannot see whole: a web link or a path a program broke onto several
+/// rows itself, or a commit hash. Claude Code, Codex and other full-screen programs wrap
+/// long text with their own line breaks, so Ghostty sees one row's piece of the URL or
+/// path and a Cmd-click there opened half of it (a path's half names no file, so it was
+/// no link at all: `…/reports/composer-ov` above `ernight-claude/index.html`). A row whose
+/// last word reaches the right edge continues on the next row's first word; the joined
+/// text is a link when it holds an `http(s)://` URL or a path that covers the pointer's
+/// cell. A commit hash (`6b3e2bb`) is a link on its own row: Ghostty matches no hashes.
+/// A path or a hash is only a candidate: the terminal's link filter
+/// (``TerminalLinkFilter``, the click's own resolver) says whether it names a file or a
+/// commit. Ghostty matches the rest itself.
 nonisolated struct TerminalWrappedLink: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        /// An `http(s)://` URL: always a link.
+        case web
+        /// A path: a link when the link filter finds the file.
+        case path
+        /// A commit hash: a link when the link filter finds the commit.
+        case commit
+    }
+
     /// One row's piece, in viewport cells (`end` inclusive).
     struct Segment: Equatable, Sendable {
         var row: Int
@@ -17,6 +30,7 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
 
     var text: String
     var segments: [Segment]
+    var kind: Kind = .web
 
     /// How far from the right edge a row's last word may end and still be
     /// broken by the program (a right margin), when the next row's word carries
@@ -60,7 +74,7 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
             pieces.append((firstRow + current, next))
             chain += grid[current].text(next)
         }
-        guard pieces.count > 1 else { return nil }
+        guard pieces.count > 1 else { return commit(grid[index], hit: hit, row: row) }
 
         // Cell offsets of each piece in the joined text, to find the URL around the pointer.
         var joined = "", offsets: [Int] = []
@@ -70,7 +84,15 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
         }
         let hitOffset = offsets[pieces.firstIndex { $0.row == row } ?? 0]
             + grid[index].characterOffset(of: column, in: hit)
-        guard let url = webURL(in: joined, covering: hitOffset) else { return nil }
+        let kind: Kind
+        let url: Range<Int>
+        if let web = webURL(in: joined, covering: hitOffset) {
+            (kind, url) = (.web, web)
+        } else if let path = path(in: joined, covering: hitOffset) {
+            (kind, url) = (.path, path)
+        } else {
+            return nil
+        }
 
         var segments: [Segment] = []
         for (piece, offset) in zip(pieces, offsets) {
@@ -84,7 +106,40 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
         }
         guard segments.count > 1 else { return nil }
         let characters = Array(joined)
-        return TerminalWrappedLink(text: String(characters[url]), segments: segments)
+        return TerminalWrappedLink(text: String(characters[url]), segments: segments, kind: kind)
+    }
+
+    /// The hash shortest and longest a program prints: `git log --oneline`'s 7 to a full SHA-1.
+    static let commitLengths = 7...40
+
+    /// The commit hash `hit` is on its own row: 7 to 40 lowercase hex digits with at least one
+    /// letter (a run of digits is a number), around which only quotes or punctuation stand.
+    private static func commit(_ cells: Cells, hit: Cells.Word, row: Int) -> TerminalWrappedLink? {
+        var characters = cells.characters[hit.characters]
+        var lower = hit.characters.lowerBound
+        while let first = characters.first, "\"'`([<".contains(first) { characters.removeFirst(); lower += 1 }
+        while let last = characters.last, "\"'`)]>.,;:!?".contains(last) { characters.removeLast() }
+        guard commitLengths.contains(characters.count),
+              characters.allSatisfy({ $0.isASCII && $0.isHexDigit && !$0.isUppercase }),
+              characters.contains(where: \.isLetter) else { return nil }
+        let segment = Segment(row: row, start: cells.column(ofCharacter: lower),
+                              end: cells.endColumn(ofCharacter: lower + characters.count - 1))
+        return TerminalWrappedLink(text: String(characters), segments: [segment], kind: .commit)
+    }
+
+    /// The path in `text` around character `offset`: the joined word without the quotes,
+    /// brackets and sentence punctuation around it, when it has a `/` past its first character
+    /// or starts at `/` or `~/` (`/Users/me/a.html`, `~/notes.md`, `src/app.ts:3`).
+    private static func path(in text: String, covering offset: Int) -> Range<Int>? {
+        let characters = Array(text)
+        var start = 0, end = characters.count
+        while start < end, "\"'`([<{".contains(characters[start]) { start += 1 }
+        while end > start, "\"'`)]>}.,;:!?".contains(characters[end - 1]) { end -= 1 }
+        guard start <= offset, offset < end else { return nil }
+        let word = characters[start..<end]
+        guard word.first == "/" || word.starts(with: ["~", "/"]) || word.dropFirst().contains("/"),
+              !word.contains(where: { $0 == "@" }), String(word).range(of: "://") == nil else { return nil }
+        return start..<end
     }
 
     /// The `http(s)://` URL in `text` that covers character `offset`, without trailing

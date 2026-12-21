@@ -675,6 +675,9 @@ public final class TerminalModel {
     /// view (Safari's passkeys, AutoFill and cookies work there, unlike in a web view or a
     /// page streamed from the Mac); a tapped page only the Mac reaches in that browser tab.
     public func openLink(_ url: URL, action: TerminalLinkAction = .tap) {
+        #if os(iOS) && DEBUG
+        TerminalLinkDemo.Probe.opened = url.absoluteString
+        #endif
         switch linkRoute.destination(for: url, reach: linkReach(url), action: action) {
         case .phone(let page): if controller?.presentWebPage(page) != true { UIApplication.shared.open(page) }
         case .systemBrowser(let page): UIApplication.shared.open(page)

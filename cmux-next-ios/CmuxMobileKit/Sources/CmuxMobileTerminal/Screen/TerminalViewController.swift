@@ -4710,13 +4710,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         terminalTapped()
     }
 
-    /// The web link under `point` (scroll view content) on the shell's rows: the tapped
-    /// cell's row and the rows a program may have broken the link across.
+    /// The link a tap at `point` (scroll view content) on the shell's rows opens: the OSC 8
+    /// link the program set on the tapped cell (a page, or a file the Mac opens), else the web
+    /// link in the text of the cell's row and the rows a program may have broken it across.
     private func shellLink(at point: CGPoint) -> URL? {
         guard let cell = selection.cellAt(point),
               selection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if let row = rowReader.space.viewport(TerminalAbsoluteRow(cell.row))?.index,
+           let url = surface.tapLink(atViewport: TerminalCellPoint(row: row, column: cell.column)) {
+            return url
+        }
         return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
     }
+
 
     /// The link of any kind (a page, a file) that covers `cell` on the shell's rows: the cell's
     /// row and the rows a program may have broken the link across.
@@ -4731,9 +4737,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             .link(row: cell.row, column: cell.column)
     }
 
-    /// The web link under `point` (TUI host) on a full-screen app's screen.
+    /// The link a tap at `point` (TUI host) on a full-screen app's screen opens: the OSC 8
+    /// link on the tapped cell, else the web link in the text there.
     private func tuiLink(at point: CGPoint) -> URL? {
         guard let cell = tuiSelection.cellAt(point), tuiSelection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if let url = surface.tapLink(atViewport: cell) { return url }  // viewport rows here
         return tuiTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
     }
 
