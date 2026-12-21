@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50715930417",
+  "recorded_at": "2026-12-21T02:54:57Z",
+  "reason": "cmux-tui 4d50bf864e10 changes the image's cmux-tui (pinned 61b7241234e4)",
+  "dry_run": false,
+  "cmux_tui": "4d50bf864e100cb261889b3de2916c6e17126fd4",
+  "fixes": [
+    {
+      "sha": "e302b780c62dc07b3f8de2fa28637feb0362c320",
+      "mergedAt": "2026-12-20T18:08:52-08:00",
+      "subject": "build(rust): trim p256/uuid/regex/tokio features, layer optional deps across 9 crates, and restore cmux-sidebar windows feature (wave 33) (#87396)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T02:54:57Z",
+    "snapshot_id": "sh-1d50348eed174548858b537606b56b70",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50715930417): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f7a0447c5ea8195d65b0d1d1aabc92b10f9ec33e",
+    "image": "cloud-native-auto-4d50bf86-50715930417-1",
+    "revision": "ci-50715930417-1",
+    "at": "2026-12-21T02:54:57Z"
+  },
+  "rolled_back": false
+}
