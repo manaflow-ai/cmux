@@ -77,6 +77,11 @@ build() {
   local out="${1:?OUT_DIR}"
   setup
   eval "$(print_env)"
+  if [[ -f "$repo_root/scripts/ci/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+    source "$repo_root/scripts/ci/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   cd "$repo_root/cmux-tui"
   cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host --release --locked --target x86_64-pc-windows-gnu
   cargo build -p cmux-relay --bin cmux-relay --release --locked --target x86_64-pc-windows-gnu
@@ -94,6 +99,11 @@ build_acpmux() {
   local out="${1:?OUT_DIR}"
   setup
   eval "$(print_env)"
+  if [[ -f "$repo_root/scripts/ci/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+    source "$repo_root/scripts/ci/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   cd "$repo_root/cmux-tui"
   # The shipping features (scripts/ci/acpmux-build-features.sh): the hub carrier, so another of
   # the person's machines can open a workspace on this PC through its consent gate.

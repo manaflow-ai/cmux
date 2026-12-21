@@ -17,12 +17,14 @@ warm_build() {
     [[ -n "$setting" ]] && fleet_cache_settings+=("$setting")
   done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh)
 
+  # Keep local R2-saved build-universal/CompilationCache.noindex under refresh-bound-compilation-cache.sh's
+  # 5 GiB save ceiling; size a managed fleet CAS with cmux_next_cas_limit_bytes (matching app-build-release.sh).
   local cas_limit_bytes=3221225472
-  if [[ -f scripts/cmux-next/lib/compilation-cache.sh ]]; then
-    local cas_dir=/Users/Shared setting
-    for setting in ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"}; do
-      case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
-    done
+  local cas_dir="" setting
+  for setting in ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"}; do
+    case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+  done
+  if [[ -n "$cas_dir" && -f scripts/cmux-next/lib/compilation-cache.sh ]]; then
     # shellcheck source=scripts/cmux-next/lib/compilation-cache.sh
     source scripts/cmux-next/lib/compilation-cache.sh
     cas_limit_bytes="$(cmux_next_cas_limit_bytes "$cas_dir")"

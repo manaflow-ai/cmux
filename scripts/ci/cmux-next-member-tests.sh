@@ -100,6 +100,11 @@ rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # cmux-next-daemon-tests' env, word for word: the saved target's fingerprints hold it.
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+if [[ -f "$repo/scripts/ci/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+  source "$repo/scripts/ci/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
 # Two rustc at once, when the slot's memory holds 16 GiB for each: at a fixed -j2 a 24 GiB pool slot had both the
 # acpmux and cmux-tui-core rustc SIGKILLed (PR pipeline runs 46151362183, 46159118214). The job count is not part of
 # a fingerprint, so the saved target stays fresh.

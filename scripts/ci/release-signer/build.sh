@@ -44,6 +44,12 @@ tar -xzf "$work/crate.tar.gz" -C "$work"
 src="$work/apple-codesign-$CRATE_VERSION"
 patch --batch --forward --silent -p1 -d "$src" < "$PATCH" >&2
 
+if [[ -f "$(dirname "$SCRIPT_DIR")/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+  source "$(dirname "$SCRIPT_DIR")/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
 CARGO_TARGET_DIR="$work/target" cargo build --release --locked --bin rcodesign \
   --manifest-path "$src/Cargo.toml" >&2
 install -m 755 "$work/target/release/rcodesign" "$dest/rcodesign"

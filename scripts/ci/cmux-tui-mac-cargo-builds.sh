@@ -41,6 +41,12 @@ fi
 source ../scripts/ci/cmux-tui-release-profile.sh "${CMUX_TUI_RELEASE_PROFILE:-release}"
 profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}"})
 
+if [[ -f ../scripts/ci/lib/rust-cache-env.sh ]]; then
+  # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+  source ../scripts/ci/lib/rust-cache-env.sh
+  cmux_next_rust_cache_env
+fi
+
 # The script prints one `--features=...` argument or nothing.
 # Package-qualified on acpmux-standalone so it works both when folded into group 1 alongside
 # cmux-tui and when invoked alone in the sequential fallback.

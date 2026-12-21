@@ -35,6 +35,11 @@ root="$(pwd -P)"
 crate="$root/cmux-tui/crates/cmux-remote-browser-host"
 export CEF_PATH="$cef"
 export CARGO_TARGET_DIR="$root/.build/cmux-remote-browser-host-target"
+if [[ -f "$root/scripts/ci/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+  source "$root/scripts/ci/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
 cd "$crate"
 echo "rust toolchain: $(rustup show active-toolchain 2>/dev/null || echo unknown)"
 echo "CEF_PATH=$CEF_PATH"

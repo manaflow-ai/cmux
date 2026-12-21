@@ -40,6 +40,11 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ -f "$repo_root/scripts/ci/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+  source "$repo_root/scripts/ci/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
 XC_ROOT="${XC_ROOT:-${RUNNER_TEMP:-$HOME}/macos-cross}"
 LLVM_VERSION="${LLVM_VERSION:-19}"
 # LLVM_BIN: a job-local LLVM (llvm-r2.sh fetch, the pinned LLVM 21 of macos-cross-parity.yml); else the apt one.
