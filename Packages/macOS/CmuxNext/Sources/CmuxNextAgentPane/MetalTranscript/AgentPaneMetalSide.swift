@@ -159,6 +159,7 @@ final class AgentPaneMetalSide {
         if side.matchSelection(pane) { side.view.refreshPalette() }
         if let half = AgentPaneMetalResize.half(of: frame, current: side.view.frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }
+            side.step("half \(Int(half.width))x\(Int(half.height))")
         }
         // A launch's prepared rows, laid out at the half's size and drawn in this pass, the one the window shows.
         if side.view.frame.width >= AgentPaneMetalResize.minimum, side.applyLaunchChanges(), let layer = side.view.layer as? CAMetalLayer, side.view.window?.isVisible == true {

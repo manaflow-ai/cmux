@@ -12,10 +12,17 @@ Two arms, alternated on one host: `launch` (the build as it ships: the kept tail
 AgentPaneMetalLaunchTails) and `queue` (`CMUX_METAL_TRANSCRIPT_LAUNCH_TAIL=0`: the seed's read handed back through the
 main queue). Only processes of this job's own copy of the app are stopped, by exact PID or bundle path.
 
-Usage: metal-cold-launch.py --job <cmux-ci job id> --tag <the build's tag> [--runs N] [--fixture mixed-40]
+`--anchor-back K`: the reader's kept place is the `K`th "Worked for" row from the chat's end, as React names it
+(`worked-user-<seq>`, read off the page before the first quit and written to `agent-scroll-anchors.json` after it), so
+each launch restores a place instead of the bottom. The kept tail and place are put back before every launch (the same
+chat each time), and each run reads the Metal half's top row (`top_item`, when the build has it) and keeps a window
+snapshot (`snap-<run>-<arm>.png`) of both halves 0.4 s after its first content, before the daemon's own replay of the
+session (it never saw the injected records) replaces them.
+
+Usage: metal-cold-launch.py --job <cmux-ci job id> --tag <the build's tag> [--runs N] [--fixture mixed-40] [--anchor-back K]
 (`MTCL_APP_ZIP=PATH`: that downloaded artifact instead of fetching the job's; `NX_ARTIFACTS`: the output folder.)
 """
-import argparse, glob, json, os, plistlib, signal, socket, statistics, subprocess, sys, tempfile, time
+import argparse, glob, json, os, plistlib, re, signal, socket, statistics, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from live_build import fetch_build  # noqa: E402
@@ -26,6 +33,7 @@ parser.add_argument("--job", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--runs", type=int, default=4, help="launches of each arm")
 parser.add_argument("--fixture", default="mixed-40")
+parser.add_argument("--anchor-back", type=int, default=0, help="the kept place: the Kth fold from the end (0: none)")
 opts = parser.parse_args()
 OUT = os.path.abspath(os.environ.get("NX_ARTIFACTS") or os.path.join(os.path.expanduser("~"), "metal-cold-launch"))
 os.makedirs(OUT, exist_ok=True)
@@ -161,6 +169,34 @@ def tail_events():
         return len(json.load(f).get("events", []))
 
 
+def fold_rows():
+    """React's "Worked for" rows on the page now, oldest first, by their row id (`worked-user-<seq>`)."""
+    found = rpc("debug.agent_pane", {"action": "query", "selector": ".acpmux-row[data-row-id]"}) or {}
+    ids = [(e.get("data") or {}).get("rowId", "") for e in found.get("elements") or [] if isinstance(e, dict)]
+    return [i for i in ids if re.fullmatch(r"worked-user-\d+", i)]
+
+
+def keep_anchor(session, row):
+    """Writes `row` as chat `session`'s kept place in every tab (the app's own file beside the kept tails)."""
+    tails = sorted(kept_tails(), key=os.path.getmtime)
+    if not tails or not row:
+        return
+    path = os.path.join(os.path.dirname(os.path.dirname(tails[-1])), "agent-scroll-anchors.json")
+    entries = []
+    if os.path.exists(path):
+        with open(path) as f:
+            entries = json.load(f)
+    anchor = {"rowId": row, "offset": 0, "seq": int(row.rsplit("-", 1)[1])}
+    mine = [e for e in entries if e.get("sessionId") == session]
+    for entry in mine:
+        entry["anchor"] = anchor
+    if not mine:
+        entries.append({"sessionId": session, "anchor": anchor})
+    with open(path, "w") as f:
+        json.dump(entries, f)
+    say("kept place", row, "in", path)
+
+
 def keep_fixture(app, session):
     """Inject the fixture and quit, so the kept tail the next launch reads holds its records. The daemon never saw
     them: its own replay of the session (after each launch's first frames) would otherwise leave the tail empty."""
@@ -168,7 +204,11 @@ def keep_fixture(app, session):
     say("inject", json.dumps(injected)[:300])
     # The page draws the records and hands its tail over; the quit saves it to the tail disk.
     wait(lambda: (rpc("debug.metal_transcript", {"action": "state"}) or {}).get("first_content_ms"), 20)
+    folds = wait(lambda: (lambda rows: rows if len(rows) >= opts.anchor_back else None)(fold_rows()), 20) or [] \
+        if opts.anchor_back else []
     quit_app(app)
+    if opts.anchor_back:
+        keep_anchor(session, folds[-opts.anchor_back] if len(folds) >= opts.anchor_back else None)
     events = tail_events()
     say("kept tail events", events)
     if events < 10:
@@ -202,18 +242,35 @@ try:
     session = chat["sessionId"]
     say("chat", session, "harness", chat.get("harness"))
     keep_fixture(app, session)
+    kept = {}
+    if opts.anchor_back:
+        tail = sorted(kept_tails(), key=os.path.getmtime)[-1]
+        for path in (tail, os.path.join(os.path.dirname(os.path.dirname(tail)), "agent-scroll-anchors.json")):
+            with open(path, "rb") as f:
+                kept[path] = f.read()
     for run in range(opts.runs):
         for arm in ("queue", "launch") if run % 2 == 0 else ("launch", "queue"):
+            for path, data in kept.items():
+                with open(path, "wb") as f:
+                    f.write(data)
             app = launch({"CMUX_METAL_TRANSCRIPT_LAUNCH_TAIL": "0"} if arm == "queue" else {})
             state = wait(lambda: (lambda s: s if s.get("first_content_ms") else None)(
                 rpc("debug.metal_transcript", {"action": "state"}) or {}), 20) or {}
-            time.sleep(2)  # sleep-ok: the observation window: the blank clock records the 2 s after content showed
+            # sleep-ok: the observation window: the blank clock records the 2 s after content showed (0.4 s with a
+            # kept place: its rows are read before the daemon's replay of the session replaces them)
+            time.sleep(0.4 if opts.anchor_back else 2)
             state = rpc("debug.metal_transcript", {"action": "state"}) or state
             row = {k: state.get(k) for k in ("first_content_ms", "first_place_ms", "blank_frame_ms", "blank_why",
-                                             "place_how", "place_steps")}
+                                             "place_how", "place_steps", "top_item")}
+            if opts.anchor_back:
+                snap = os.path.join(OUT, f"snap-{run}-{arm}.png")
+                row["snapshot"] = (rpc("debug.window_snapshot", {"path": snap}, timeout=60) or {}).get("path", snap)
             results[arm].append(row)
             say("RUN", run, arm, json.dumps(row))
-            keep_fixture(app, session)
+            if opts.anchor_back:
+                quit_app(app)
+            else:
+                keep_fixture(app, session)
     for arm, rows in results.items():
         shown = [r["first_content_ms"][0]["after_window_shown"] for r in rows if r.get("first_content_ms")]
         blank = [max(r["blank_frame_ms"]) for r in rows if r.get("blank_frame_ms")]  # the chat's pane; -1 elsewhere

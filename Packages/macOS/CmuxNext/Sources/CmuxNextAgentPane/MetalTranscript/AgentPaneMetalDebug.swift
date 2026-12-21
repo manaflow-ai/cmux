@@ -272,6 +272,13 @@ public final class AgentPaneMetalDebug {
         out["place_how"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.how ?? "") })
         // Since each pane's last seed, ms: its tail (memory, disk, none), the reset, the page drawing, the place, the frame.
         out["place_steps"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.steps.joined(separator: ", ")) })
+        // Each live half's row at its top now, the view's offset, the chat's height, and whether it is at the bottom.
+        out["top_item"] = .array(AgentPaneMetalSide.views.map { view in
+            let viewport = view.surface.viewport, document = view.surface.document
+            guard document.blockCount > 0 else { return .string("") }
+            let item = document.items[Int(document.blocks[viewport.anchorBlock].item)].id
+            return .string("\(item) at \(Int(viewport.offset)) of \(Int(document.totalHeight)), bottom \(viewport.isAtBottom)")
+        })
         if let screen, screen.window.isVisible {
             let frame = screen.window.frame
             out["window"] = .object([
