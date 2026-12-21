@@ -76,20 +76,27 @@ struct SidebarMetalLayerCompiler {
         emitFill(layer, frame: frame, opacity: alpha, tag: tag, into: &b)
         let children = (layer.sublayers ?? []).filter { $0 !== layer.mask }
         guard !children.isEmpty else { return }
-        let walkChildren = { (b: inout ListDisplayBuilder) in
-            for child in children {
-                guard let childFrame = self.frame(of: child, in: layer, parentFrame: frame, row: row, topDown: topDown)
-                else { continue }
-                self.visit(child, row: row, frame: childFrame, topDown: topDown != child.isGeometryFlipped,
-                           opacity: alpha, tag: tag, into: &b)
-            }
-        }
         if let fade = Self.fade(of: layer, frame: frame) {
-            b.clip(fade.clip, fadeTrailing: fade.trailing, fadeLeading: fade.leading) { walkChildren(&$0) }
+            b.clip(fade.clip, fadeTrailing: fade.trailing, fadeLeading: fade.leading) { b in
+                visit(children, of: layer, row: row, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
+            }
         } else if layer.masksToBounds {
-            b.clip(frame) { walkChildren(&$0) }
+            b.clip(frame) { b in
+                visit(children, of: layer, row: row, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
+            }
         } else {
-            walkChildren(&b)
+            visit(children, of: layer, row: row, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
+        }
+    }
+
+    /// `children` of `layer` (standing at `frame`), each at its own frame.
+    private mutating func visit(_ children: [CALayer], of layer: CALayer, row: NSView, frame: CGRect, topDown: Bool,
+                                opacity: CGFloat, tag: ListTag?, into b: inout ListDisplayBuilder) {
+        for child in children {
+            guard let childFrame = self.frame(of: child, in: layer, parentFrame: frame, row: row, topDown: topDown)
+            else { continue }
+            visit(child, row: row, frame: childFrame, topDown: topDown != child.isGeometryFlipped, opacity: opacity,
+                  tag: tag, into: &b)
         }
     }
 
