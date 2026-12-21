@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Sends a finished voice note to the user's Chief conversation.
 ///

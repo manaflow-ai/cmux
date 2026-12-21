@@ -3,7 +3,7 @@ import CryptoKit
 #else
 import Crypto
 #endif
-import Foundation
+public import Foundation
 
 /// A byte stream a WebSocket rides: a tunnel to the server's websockify. The
 /// app supplies it, so this package never opens a socket of its own here.

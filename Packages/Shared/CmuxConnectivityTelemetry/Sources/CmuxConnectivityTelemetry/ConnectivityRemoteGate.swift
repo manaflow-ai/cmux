@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Which kept failures a remote sink (Sentry on the Mac) sends as their own event, beyond the
 /// breadcrumb every kept record becomes.

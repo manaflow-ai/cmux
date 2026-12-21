@@ -1,8 +1,8 @@
 import Foundation
 
 #if canImport(CoreVideo) && canImport(CoreGraphics)
-import CoreGraphics
-import CoreVideo
+public import CoreGraphics
+public import CoreVideo
 
 /// One presented state of the remote screen: an IOSurface-backed 32BGRA
 /// pixel buffer the session never writes again, so presenters may show it

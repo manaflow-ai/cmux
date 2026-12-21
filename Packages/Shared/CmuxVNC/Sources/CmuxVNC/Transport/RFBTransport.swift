@@ -1,7 +1,7 @@
-import Foundation
+public import Foundation
 #if canImport(Network)
 import CmuxEgress
-import Network
+public import Network
 #endif
 
 /// A byte stream to an RFB server. `NetworkRFBTransport` is TCP; an app can

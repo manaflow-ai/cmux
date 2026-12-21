@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Persists the signed-in ``CMUXAuthUser`` across launches.
 ///

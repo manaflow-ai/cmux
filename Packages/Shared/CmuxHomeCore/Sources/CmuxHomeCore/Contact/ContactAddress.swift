@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// An email address or phone number typed into the To: field. Normalized so
 /// that two spellings of one address compare equal (and dedupe invites).
