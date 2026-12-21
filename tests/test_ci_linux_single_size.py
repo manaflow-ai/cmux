@@ -36,6 +36,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
@@ -226,7 +232,7 @@ def runs_on_cells(job: dict, workflow: str, job_id: str) -> list[str]:
 def counts(rule=single_size) -> dict[str, int]:
     found: dict[str, int] = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for job_id, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict) and any(rule(cell) for cell in runs_on_cells(job, path.name, job_id)):
                 found[path.name] = found.get(path.name, 0) + 1
@@ -272,7 +278,7 @@ class FixedPairRuleTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def test_the_ghosttykit_release_check_takes_the_persistent_linux_pool(self) -> None:
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): never one Blacksmith size.
-        document = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+        document = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         cells = runs_on_cells(document["jobs"]["ghosttykit-release-check"], "ci.yml", "ghosttykit-release-check")
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
@@ -283,7 +289,7 @@ class WorkflowTests(unittest.TestCase):
     def test_web_subarea_scope_reads_the_linux_pool(self) -> None:
         # Run 41275619982 (2026-11-01): job 124762739841 waited 50 minutes unassigned on LINUX_RUNNER's
         # stalled 32 vCPU size while every webview shard waited behind it.
-        document = yaml.safe_load((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8"))
+        document = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8"))
         cells = runs_on_cells(document["jobs"]["web-subarea-scope"], "ci-web.yml", "web-subarea-scope")
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]

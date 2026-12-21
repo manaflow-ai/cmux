@@ -5,6 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { cleanFiles } from "./clean-files.mjs";
+import {
+  computeCheckCacheSalt,
+  createCheckDiskCache,
+  resolveCompilerCheckCacheDir,
+} from "./reactCompilerCheckCache.mjs";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 
 /**
@@ -54,7 +59,7 @@ export function shouldSkipStableRefCheck(source) {
   return !STABLE_BINDING_HINT.test(source);
 }
 
-/** @type {{ transformSync: Function, traverse: Function, pluginItem: unknown } | null} */
+/** @type {{ parseSync: Function, transformFromAstSync: Function, traverse: Function, pluginItem: unknown } | null} */
 let babelRuntime = null;
 function getBabelRuntime() {
   if (babelRuntime) return babelRuntime;
@@ -63,8 +68,215 @@ function getBabelRuntime() {
   const compilerMod = req("babel-plugin-react-compiler");
   const compilerPlugin = compilerMod.default ?? compilerMod;
   const pluginItem = babel.createConfigItem([compilerPlugin, { target: REACT_COMPILER_TARGET }], { type: "plugin" });
-  babelRuntime = { transformSync: babel.transformSync, traverse: babel.traverse, pluginItem };
+  babelRuntime = {
+    parseSync: babel.parseSync,
+    transformFromAstSync: babel.transformFromAstSync,
+    traverse: babel.traverse,
+    pluginItem,
+  };
   return babelRuntime;
+}
+
+/** @param {any} node */
+function unwrapExpr(node) {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === "TSAsExpression" ||
+      cur.type === "TSSatisfiesExpression" ||
+      cur.type === "TSTypeAssertion" ||
+      cur.type === "TSNonNullExpression" ||
+      cur.type === "ParenthesizedExpression")
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+const FUNCTION_NODE_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod",
+  "ClassPrivateMethod",
+]);
+const SKIP_AST_KEYS = new Set(["loc", "start", "end", "tokens", "comments", "extra"]);
+
+/**
+ * Whether a binding pattern (`Identifier`, `ArrayPattern`, `ObjectPattern`, `RestElement`,
+ * `AssignmentPattern`, or `TSParameterProperty`) binds `name`.
+ * @param {any} pattern
+ * @param {string} name
+ * @returns {boolean}
+ */
+function patternBindsName(pattern, name) {
+  const stack = [pattern];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    if (node.type === "Identifier") {
+      if (node.name === name) return true;
+    } else if (node.type === "ArrayPattern") {
+      for (const el of node.elements) if (el) stack.push(el);
+    } else if (node.type === "ObjectPattern") {
+      for (const prop of node.properties) {
+        if (prop?.type === "RestElement") stack.push(prop.argument);
+        else if (prop?.type === "ObjectProperty") stack.push(prop.value);
+      }
+    } else if (node.type === "RestElement") {
+      stack.push(node.argument);
+    } else if (node.type === "AssignmentPattern") {
+      stack.push(node.left);
+    } else if (node.type === "TSParameterProperty") {
+      stack.push(node.parameter);
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether `fnNode` contains any value-position `Identifier` reference to `name` other than `declId`
+ * itself (ignoring non-computed member properties, non-computed object keys, binding positions,
+ * shadowed nested function/catch parameters, and TS type nodes).
+ * @param {any} fnNode
+ * @param {string} name
+ * @param {any} declId
+ * @returns {boolean}
+ */
+function hasIdentifierReferenceInFunction(fnNode, name, declId) {
+  /** @type {Array<{ node: any, parent: any, parentKey: string }>} */
+  const stack = [{ node: fnNode?.body ?? fnNode, parent: fnNode, parentKey: "body" }];
+  while (stack.length > 0) {
+    const { node, parent, parentKey } = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    const type = node.type;
+    if (
+      typeof type === "string" &&
+      type.startsWith("TS") &&
+      !type.endsWith("Expression") &&
+      type !== "TSTypeAssertion"
+    ) {
+      continue;
+    }
+    if (node !== fnNode && FUNCTION_NODE_TYPES.has(type)) {
+      if (node.id?.type === "Identifier" && node.id.name === name) continue;
+      if (Array.isArray(node.params) && node.params.some((param) => patternBindsName(param, name))) continue;
+    }
+    if (type === "CatchClause" && node.param && patternBindsName(node.param, name)) {
+      continue;
+    }
+    if (type === "Identifier") {
+      if (node === declId || node.name !== name) continue;
+      if (
+        (parent?.type === "MemberExpression" || parent?.type === "OptionalMemberExpression") &&
+        parentKey === "property" &&
+        !parent.computed
+      ) {
+        continue;
+      }
+      if (parent?.type === "ObjectProperty" && parentKey === "key" && !parent.computed && !parent.shorthand) {
+        continue;
+      }
+      if (parent?.type === "ObjectMethod" && parentKey === "key" && !parent.computed) {
+        continue;
+      }
+      if (
+        (parent?.type === "ClassMethod" || parent?.type === "ClassProperty") &&
+        parentKey === "key" &&
+        !parent.computed
+      ) {
+        continue;
+      }
+      if (
+        parent?.type === "LabeledStatement" ||
+        parent?.type === "BreakStatement" ||
+        parent?.type === "ContinueStatement" ||
+        parent?.type === "CatchClause" ||
+        parent?.type === "ArrayPattern" ||
+        parent?.type === "RestElement" ||
+        (parent?.type === "VariableDeclarator" && parentKey === "id") ||
+        (parent?.type === "AssignmentPattern" && parentKey === "left") ||
+        (FUNCTION_NODE_TYPES.has(parent?.type) && (parentKey === "id" || parentKey === "params"))
+      ) {
+        continue;
+      }
+      return true;
+    }
+    for (const key of Object.keys(node)) {
+      if (
+        SKIP_AST_KEYS.has(key) ||
+        key === "typeAnnotation" ||
+        key === "returnType" ||
+        key === "typeParameters" ||
+        (type === "VariableDeclarator" && key === "id")
+      ) {
+        continue;
+      }
+      const child = node[key];
+      if (!child || typeof child !== "object") continue;
+      if (Array.isArray(child)) {
+        for (let i = child.length - 1; i >= 0; i -= 1) {
+          if (child[i] && typeof child[i] === "object") stack.push({ node: child[i], parent: node, parentKey: key });
+        }
+      } else if (typeof child.type === "string") {
+        stack.push({ node: child, parent: node, parentKey: key });
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Fast, sound AST pre-check before invoking `babel-plugin-react-compiler`.
+ * `stableBindings()` collects `const [v] = useState(...)` (with no setter) and
+ * `const v = useMemo(..., [])` (empty dependency array) from the compiled AST. Because React
+ * Compiler can lower `let`/`var` bindings to `const`, unwrap TypeScript assertions, and strip
+ * unused destructured `useState` setters (including rest patterns), we match all variable kinds,
+ * unwrap TS wrappers, and verify setter references per enclosing function AST.
+ * @param {any} ast
+ * @returns {boolean}
+ */
+export function hasStableBindingCandidate(ast) {
+  const rootNode = ast?.program ?? ast;
+  /** @type {Array<{ node: any, fn: any }>} */
+  const stack = [{ node: rootNode, fn: rootNode }];
+  while (stack.length > 0) {
+    const { node, fn } = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    const enclosingFn = FUNCTION_NODE_TYPES.has(node.type) ? node : fn;
+    if (node.type === "VariableDeclaration" && Array.isArray(node.declarations)) {
+      for (const decl of node.declarations) {
+        if (!decl || decl.type !== "VariableDeclarator") continue;
+        const init = unwrapExpr(decl.init);
+        const hook = hookName(init);
+        const id = decl.id;
+        if (hook === "useState" && id?.type === "ArrayPattern") {
+          const [value, setter] = id.elements;
+          if (value?.type === "Identifier") {
+            if (!setter || setter.type !== "Identifier") return true;
+            if (!hasIdentifierReferenceInFunction(enclosingFn, setter.name, setter)) return true;
+          }
+        } else if (hook === "useMemo" && id?.type === "Identifier") {
+          const deps = unwrapExpr(init.arguments?.[1]);
+          if (deps?.type === "ArrayExpression" && deps.elements.length === 0) return true;
+        }
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (SKIP_AST_KEYS.has(key)) continue;
+      const child = node[key];
+      if (!child || typeof child !== "object") continue;
+      if (Array.isArray(child)) {
+        for (let i = child.length - 1; i >= 0; i -= 1) {
+          if (child[i] && typeof child[i] === "object") stack.push({ node: child[i], fn: enclosingFn });
+        }
+      } else if (typeof child.type === "string") {
+        stack.push({ node: child, fn: enclosingFn });
+      }
+    }
+  }
+  return false;
 }
 
 /** @param {string} name */
@@ -131,14 +343,21 @@ function allowed(source, line) {
  */
 export function findStableRefReads(file, source) {
   if (shouldSkipStableRefCheck(source)) return [];
-  const { transformSync, traverse, pluginItem } = getBabelRuntime();
-  const compiled = transformSync(source, {
+  const { parseSync, transformFromAstSync, traverse, pluginItem } = getBabelRuntime();
+  const parsed = parseSync(source, {
+    filename: file,
+    babelrc: false,
+    configFile: false,
+    parserOpts: { plugins: ["typescript", "jsx"] },
+  });
+  if (!parsed || !hasStableBindingCandidate(parsed)) return [];
+  const compiled = transformFromAstSync(parsed, source, {
     filename: file,
     babelrc: false,
     configFile: false,
     ast: true,
     code: false,
-    parserOpts: { plugins: ["typescript", "jsx"] },
+    cloneInputAst: false,
     plugins: [pluginItem],
   });
   const ast = compiled?.ast;
@@ -244,7 +463,7 @@ function resolveWorkerCount(workersOption) {
     if (Number.isFinite(parsed) && parsed >= 1) return parsed;
   }
   const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-  return Math.max(1, Math.min(parallelism, 4));
+  return Math.max(1, Math.min(parallelism, 8));
 }
 
 if (!isMainThread && workerData?.stableRefWorker && parentPort) {
@@ -261,27 +480,54 @@ if (!isMainThread && workerData?.stableRefWorker && parentPort) {
   });
 }
 
+const CACHE_NAMESPACE = "check-stable-ref-reads-v1";
+/** @type {string | null | undefined} */
+let cachedSalt;
+function getCacheSalt() {
+  if (cachedSalt === undefined) {
+    cachedSalt = computeCheckCacheSalt(CACHE_NAMESPACE, root, GLOBAL_INPUTS, [REACT_COMPILER_TARGET]);
+  }
+  return cachedSalt;
+}
+
 /**
  * Runs `findStableRefReads` over a batch of `{ file, source }` items, fast-skipping files without
- * `useState`/`useMemo` and using worker threads when enough candidates warrant parallelism.
+ * `useState`/`useMemo`, reusing content-addressed cached findings when `cacheDir` is provided, and
+ * using worker threads when enough uncached candidates warrant parallelism.
  * @param {Array<{ file: string, source: string }>} items
- * @param {{ workers?: number, createWorker?: () => any }} [options]
+ * @param {{ workers?: number, createWorker?: () => any, cacheDir?: string | null }} [options]
  * @returns {Promise<string[][]>}
  */
-export async function findStableRefReadsBatch(items, { workers, createWorker } = {}) {
+export async function findStableRefReadsBatch(items, { workers, createWorker, cacheDir = null } = {}) {
   /** @type {string[][]} */
   const results = Array.from({ length: items.length }, () => []);
-  /** @type {Array<{ index: number, file: string, source: string }>} */
+  const diskCache = cacheDir
+    ? createCheckDiskCache({ cacheDir, namespace: CACHE_NAMESPACE, salt: getCacheSalt() })
+    : null;
+  /** @type {Array<{ index: number, rel: string, file: string, source: string }>} */
   const candidates = [];
   for (let index = 0; index < items.length; index += 1) {
     const { file, source } = items[index];
-    if (!shouldSkipStableRefCheck(source)) candidates.push({ index, file, source });
+    if (shouldSkipStableRefCheck(source)) continue;
+    const rel = path.relative(root, file).split(path.sep).join("/");
+    if (diskCache) {
+      const hit = diskCache.read(rel, source);
+      if (hit !== null) {
+        results[index] = hit;
+        continue;
+      }
+    }
+    candidates.push({ index, rel, file, source });
   }
   if (!candidates.length) return results;
 
   const maxWorkers = Math.min(resolveWorkerCount(workers), candidates.length);
   if (maxWorkers <= 1 || candidates.length <= 4) {
-    for (const item of candidates) results[item.index] = findStableRefReads(item.file, item.source);
+    for (const item of candidates) {
+      const findings = findStableRefReads(item.file, item.source);
+      results[item.index] = findings;
+      diskCache?.write(item.rel, item.source, findings);
+    }
     return results;
   }
 
@@ -330,6 +576,7 @@ export async function findStableRefReadsBatch(items, { workers, createWorker } =
               return;
             }
             results[current.index] = msg.findings;
+            diskCache?.write(current.rel, current.source, msg.findings);
             completed.add(current.index);
             dispatchNext();
           });
@@ -355,7 +602,9 @@ export async function findStableRefReadsBatch(items, { workers, createWorker } =
 
   for (const item of candidates) {
     if (!completed.has(item.index)) {
-      results[item.index] = findStableRefReads(item.file, item.source);
+      const findings = findStableRefReads(item.file, item.source);
+      results[item.index] = findings;
+      diskCache?.write(item.rel, item.source, findings);
     }
   }
   return results;
@@ -365,6 +614,7 @@ export async function findStableRefReadsBatch(items, { workers, createWorker } =
 const GLOBAL_INPUTS = [
   "scripts/check-stable-ref-reads.mjs",
   "scripts/clean-files.mjs",
+  "scripts/reactCompilerCheckCache.mjs",
   "reactCompiler.mjs",
   "package.json",
   "bun.lock",
@@ -437,13 +687,15 @@ if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === fileURL
       if (existsSync(full))
         files.push({ rel: path.relative(root, full), file: full, source: readFileSync(full, "utf8") });
     }
-    const batch = await findStableRefReadsBatch(files);
+    const batch = await findStableRefReadsBatch(files, { cacheDir: resolveCompilerCheckCacheDir() });
     for (const findings of batch) found.push(...findings);
     console.log(`check-stable-ref-reads: ${only.length} file(s) checked (the change's own)`);
   } else {
     collect(scope);
     if (!cache || shadow) {
-      const batch = await findStableRefReadsBatch(files);
+      const batch = await findStableRefReadsBatch(files, {
+        cacheDir: cache && shadow ? null : resolveCompilerCheckCacheDir(),
+      });
       for (let index = 0; index < files.length; index += 1) {
         const item = files[index];
         const findings = cache ? cache.run(item.rel, item.source, () => batch[index]) : batch[index];

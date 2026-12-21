@@ -49,7 +49,7 @@ cmux-bookmarks-ops = { workspace = true }
 cmux-unix-socket.workspace = true
 cmux-url-input.workspace = true
 cmux-pty.workspace = true
-cmux-terminal-host-protocol.workspace = true
+cmux-terminal-host-protocol = { workspace = true, features = ["snapshot"] }
 cmux-holder.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
@@ -57,7 +57,7 @@ cmux-scope.workspace = true
 cmux-supervise-core.workspace = true
 cmux-flow-trace.workspace = true
 cmux-interactivity.workspace = true
-cmux-remote-protocol.workspace = true
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
 cmux-conversation.workspace = true
 cmux-git.workspace = true
 cmux-tag-cache.workspace = true

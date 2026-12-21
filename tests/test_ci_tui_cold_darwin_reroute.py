@@ -29,7 +29,7 @@ WARM = "blacksmith-32vcpu-ubuntu-2404"
 
 
 def load(path: Path) -> dict:
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
 
 
 def build_steps() -> list[dict]:

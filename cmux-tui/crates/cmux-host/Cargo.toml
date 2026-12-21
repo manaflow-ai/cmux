@@ -13,38 +13,67 @@ workspace = true
 [[bin]]
 name = "cmux-host"
 path = "src/main.rs"
+required-features = ["daemon"]
+
+[features]
+default = ["daemon", "git-cache"]
+# Full host supervisor daemon (`cmux host run|status`, Cloud bind agent, roles,
+# updater, team SSH, apps, and vault). Callers that only need the GitHub CLI/broker
+# helpers, Cloud wire/request types, and host identity query (`acpmux`) disable
+# default features to skip `cmux-apps` (`png`), `cmux-signed-envelope` (`aws-lc-rs`),
+# `cmux-vault-e2e`, `cmux-link`, `cmux-supervise-core`, `cmux-rollout`,
+# `cmux-cloud-start-core`, `cmux-file-lock`, `cmux-server-core`, `ring`, and `x25519-dalek`.
+daemon = [
+    "dep:base64",
+    "dep:cmux-apps",
+    "dep:cmux-cloud-start-core",
+    "dep:cmux-file-lock",
+    "dep:cmux-link",
+    "dep:cmux-rollout",
+    "dep:cmux-server-core",
+    "dep:cmux-signed-envelope",
+    "dep:cmux-supervise-core",
+    "dep:cmux-tui-util",
+    "dep:cmux-vault-e2e",
+    "dep:ring",
+    "dep:x25519-dalek",
+]
+# Per-machine git smart-HTTP cache (`git_cache`, `cmux host git-cache`).
+# Callers that only need Cloud, GitHub, or identity helpers (such as `acpmux`)
+# disable this so they do not pull `cmux-git-cache`, `axum`, `axum-core`,
+# `axum-macros`, or `matchit` into non-HTTP-server binaries.
+git-cache = ["daemon", "dep:cmux-git-cache"]
 
 [dependencies]
-cmux-cloud-environment.workspace = true
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 # The machine's git cache (`git_cache.rs`, `cmux host git-cache`).
-cmux-git-cache.workspace = true
+cmux-git-cache = { workspace = true, optional = true }
 # The machine.toml idle window (`machine_config::idle`), reported with the activity.
-cmux-cloud-start-core.workspace = true
+cmux-cloud-start-core = { workspace = true, optional = true }
 # The gate's and the updater's flocks (unlock before close).
-cmux-file-lock.workspace = true
-cmux-supervise-core.workspace = true
+cmux-file-lock = { workspace = true, optional = true }
+cmux-supervise-core = { workspace = true, optional = true }
 # The cmux vault's machine side (`cloud/vault.rs`): open what devices sealed to this machine.
-cmux-vault-e2e.workspace = true
+cmux-vault-e2e = { workspace = true, optional = true }
 cmux-json.workspace = true
 # Patience: Cloud reads retried through a transient outage (`cloud/client.rs`).
-cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
-base64.workspace = true
-cmux-link.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false, optional = true }
+base64 = { workspace = true, optional = true }
+cmux-link = { workspace = true, optional = true }
 cmux-unix-socket.workspace = true
 url.workspace = true
-x25519-dalek.workspace = true
+x25519-dalek = { workspace = true, optional = true }
 zeroize.workspace = true
-# Roles (the store update check and later app servers) come from
-# cmux-server; dependency direction is cmux-host -> cmux-server ->
-# cmux-server-core, never the reverse.
-cmux-server = { path = "../cmux-server" }
+# Cloud HTTP client, config, deadline, fsx, and host layout from cmux-server without
+# `reqwest/blocking`, `tokio-tungstenite`, `tar`, `flate2`, or `cmux-signed-envelope`.
+cmux-server = { path = "../cmux-server", default-features = false, features = ["host-support"] }
 # The signed envelope of the update channels (`updater/channel.rs`).
-cmux-signed-envelope.workspace = true
+cmux-signed-envelope = { workspace = true, optional = true }
 # The channel's staged rollout share (`rollout.pct`, RFD 0224).
-cmux-rollout.workspace = true
-cmux-server-core = { path = "../cmux-server-core" }
-# `cmux app` through the agent socket (`cloud/apps_call.rs`): the listener inference and slugs.
-cmux-apps = { path = "../cmux-apps" }
+cmux-rollout = { workspace = true, optional = true }
+cmux-server-core = { path = "../cmux-server-core", optional = true }
+# `cmux app` through the agent socket (`cloud/apps_call.rs`): listener inference and slugs only, no PNG/frame encoder.
+cmux-apps = { path = "../cmux-apps", default-features = false, optional = true }
 # Role processes die with cmux-host (`ChildGroup`); `apps.spawn` (`cloud/apps_spawn.rs`) owns app processes.
 cmux-process.workspace = true
 libc.workspace = true
@@ -52,14 +81,23 @@ serde.workspace = true
 serde_json.workspace = true
 # Hand-off ids (`cloud/handoff.rs`), named as the Cloud API names them.
 sha2.workspace = true
-ring.workspace = true
+ring = { workspace = true, optional = true }
 # gh's hosts.yml, read for the own-login check (`github_cli::parse_gh_hosts`).
 yaml-rust = "0.4.5"
 
 [dev-dependencies]
 # The composed bootstrap journey reuses cmux-server’s signed-channel fixtures.
+cmux-server = { path = "../cmux-server" }
 flate2.workspace = true
 ring.workspace = true
 tar = { version = "0.4", default-features = false }
-tokio.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
 tempfile = "3"
+
+[[test]]
+name = "linux_agent"
+required-features = ["daemon"]
+
+[[test]]
+name = "server_bootstrap"
+required-features = ["daemon"]

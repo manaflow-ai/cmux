@@ -4,6 +4,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import { ForumRoot } from "./ForumRoot";
@@ -33,4 +34,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "forum") mountForumPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "forum") {
+  void holdFirstPaint(mountForumPage(root).start());
+}

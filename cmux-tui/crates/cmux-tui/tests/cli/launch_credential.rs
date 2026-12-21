@@ -7,6 +7,9 @@
 
 use super::*;
 
+#[path = "helper_access.rs"]
+mod helper_access;
+
 /// The `resource_mutations.actor` of the row with `key`, once it exists.
 /// `log` names a file whose text explains a missing row (the child CLI's output).
 fn recorded_actor(state: &std::path::Path, key: &str, log: Option<&std::path::Path>) -> String {

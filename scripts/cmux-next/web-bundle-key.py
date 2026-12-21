@@ -28,6 +28,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 import sys
 
 # What the builders read, besides the files outside webviews/ that a webviews
@@ -737,7 +738,6 @@ class DigestCache:
         if hit and hit[0] == sig:
             return hit[1]
         digest = _read_digest(path)
-        import time
         settled = time.time_ns() - self.RACY_NS
         if st.st_mtime_ns < settled and st.st_ctime_ns < settled:
             self.entries[key] = [sig, digest]
@@ -758,6 +758,7 @@ class DigestCache:
             with open(tmp, "w") as f:
                 json.dump({"version": self.VERSION, "root": self.root, "files": files}, f, separators=(",", ":"))
             os.replace(tmp, self.path)
+            self.dirty = False
 
 
     PRUNE_AGE_S = 14 * 86400
@@ -765,7 +766,6 @@ class DigestCache:
     def prune(self):
         """Drop other checkouts' caches (one file each, ~6 MB) untouched for PRUNE_AGE_S: a removed checkout's file
         goes by itself."""
-        import time
         cutoff = time.time() - self.PRUNE_AGE_S
         with contextlib.suppress(OSError):
             for entry in os.scandir(self.dir):
@@ -837,7 +837,7 @@ def manifest_matches_toolchain(manifest, bun, node):
     )
 
 
-def source_key(root):
+def source_key(root, *, seen_out=None, save=True):
     h = hashlib.sha256()
     h.update(b"web-bundle-toolchain\0" + toolchain_identity(root).encode())
     DIGESTS.bind(root)
@@ -857,7 +857,11 @@ def source_key(root):
                         continue
             seen.add(os.path.abspath(path))
             h.update(os.fsencode(rel) + b"\0" + file_digest(path, st).encode() + b"\n")
-    DIGESTS.save(seen)
+    if seen_out is not None:
+        seen_out.update(seen)
+    if save:
+        # Standalone --source preserves any cached output digests instead of pruning them.
+        DIGESTS.save()
     return h.hexdigest()
 
 
@@ -868,8 +872,10 @@ def bun_version():
         return "none"
 
 
-def output_digest(root):
+def output_digest(root, *, seen_out=None, save=True):
     h = hashlib.sha256()
+    DIGESTS.bind(root)
+    seen = set()
     for top in OUTPUTS:
         base = os.path.join(root, top)
         if os.path.isfile(base):
@@ -886,7 +892,12 @@ def output_digest(root):
             h.update(f"empty {top}\n".encode())
         for path in files:
             rel = os.path.relpath(path, root)
+            seen.add(os.path.abspath(path))
             h.update(f"{rel}\0{file_digest(path)}\n".encode())
+    if seen_out is not None:
+        seen_out.update(seen)
+    if save:
+        DIGESTS.save()
     return h.hexdigest()
 
 
@@ -906,9 +917,17 @@ def main(argv):
     elif mode == "--outputs":
         print(output_digest(root))
     elif mode == "--stamp":
-        print(f"{source_key(root)} {output_digest(root)} bun-{bun_version()}")
+        seen = set()
+        src = source_key(root, seen_out=seen, save=False)
+        out = output_digest(root, seen_out=seen, save=False)
+        DIGESTS.save(seen)
+        print(f"{src} {out} bun-{bun_version()}")
     elif mode == "--verify-stamp":
-        print(f"{source_key(root)} {output_digest(root)}")
+        seen = set()
+        src = source_key(root, seen_out=seen, save=False)
+        out = output_digest(root, seen_out=seen, save=False)
+        DIGESTS.save(seen)
+        print(f"{src} {out}")
     else:
         print(f"unknown mode {mode}", file=sys.stderr)
         return 2

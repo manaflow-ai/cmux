@@ -36,6 +36,11 @@ pub enum Actor {
     /// An agent in an acpmux ACP session, proved by its launch credential;
     /// `agent` is the principal the local user named when minting it.
     AcpSession { id: String, agent: Option<String> },
+    /// A helper app (a separate native process shown in a pane), proved by
+    /// its launch credential; `id` is the key the cmux app derives for it.
+    /// Never the frontend and never the person: what it may ask for is its
+    /// grant's (`server/origin_gate/helper_control.rs`).
+    Helper { id: String },
 }
 
 impl Actor {
@@ -44,7 +49,8 @@ impl Actor {
     }
 
     /// The stored form: `daemon`, `user:<id>`, `frontend:<install id>`, `app:<id>`,
-    /// `peer:<id>`, `terminal:<id>`, `acp_session:<id>[;agent=<agent>]`.
+    /// `peer:<id>`, `terminal:<id>`, `acp_session:<id>[;agent=<agent>]`,
+    /// `helper:<key>`.
     pub fn wire(&self) -> String {
         match self {
             Self::Daemon => "daemon".to_string(),
@@ -57,6 +63,7 @@ impl Actor {
             Self::AcpSession { id, agent: Some(agent) } => {
                 format!("acp_session:{id};agent={agent}")
             }
+            Self::Helper { id } => format!("helper:{id}"),
             Self::Legacy => LEGACY_ACTOR.to_string(),
         }
     }
@@ -71,6 +78,7 @@ impl Actor {
             Some(("app", id)) => Self::App { id: owned(id) },
             Some(("peer", id)) => Self::Peer { id: owned(id) },
             Some(("terminal", id)) => Self::Terminal { id: owned(id) },
+            Some(("helper", id)) => Self::Helper { id: owned(id) },
             Some(("acp_session", id)) => match id.split_once(";agent=") {
                 Some((id, agent)) => Self::AcpSession { id: owned(id), agent: Some(owned(agent)) },
                 None => Self::AcpSession { id: owned(id), agent: None },

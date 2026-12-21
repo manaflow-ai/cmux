@@ -68,7 +68,18 @@ pub struct JudgeAsk {
     pub prompt: String,
 }
 
-/// A one-shot request uses the same isolated session machinery for both jobs.
+impl JudgeAsk {
+    pub(crate) fn pi_text_review(&self) -> bool {
+        self.harness.as_deref() == Some("pi")
+            && self.model.as_deref().is_some_and(|name| {
+                name.strip_prefix("direct:")
+                    .unwrap_or(name)
+                    .starts_with("morph-ultra/")
+            })
+    }
+}
+
+/// A one-shot request can use a deny-all session or a tool-free text provider.
 #[derive(Clone, Copy, Debug)]
 pub enum JudgePurpose {
     Reaction,
@@ -90,6 +101,19 @@ pub trait ReactionJudge: Send + Sync {
         _purpose: JudgePurpose,
     ) -> Result<(String, Option<f64>), String> {
         self.judge_priced(ask)
+    }
+    /// A review may wait for quota. Recheck the caller's selection
+    /// before delivering private memory to a transport that can queue.
+    fn review_if_current(
+        &self,
+        ask: &JudgeAsk,
+        _account: &crate::compactor::ReviewAccount,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(String, Option<f64>), String> {
+        if !current() {
+            return Err("Memory review route changed before sending".into());
+        }
+        self.judge_for(ask, JudgePurpose::MemoryReview)
     }
 }
 
