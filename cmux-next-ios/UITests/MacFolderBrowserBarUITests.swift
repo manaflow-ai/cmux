@@ -79,13 +79,16 @@ final class MacFolderBrowserBarUITests: XCTestCase {
         field.tap()
         field.typeText("do")
         pause(1)
-        XCTAssertTrue(element(app, "folders.row.Documents").exists && element(app, "folders.row.Downloads").exists, "\(name): matches stay")
+        // Both are macOS-protected in the mock: locked rows, still listed.
+        XCTAssertTrue(element(app, "folders.locked.Documents").exists && element(app, "folders.locked.Downloads").exists,
+                      "\(name): matches stay\n\(app.debugDescription)")
         XCTAssertFalse(element(app, "folders.row.Developer").exists, "\(name): others go")
         attach(XCUIScreen.main.screenshot().image, "\(name)-1-matches")
         field.typeText("zzz")
         XCTAssertTrue(element(app, "folders.noMatches").waitForExistence(timeout: 5), "\(name): no results\n\(app.debugDescription)")
         attach(XCUIScreen.main.screenshot().image, "\(name)-2-none")
-        app.buttons["Cancel"].firstMatch.tap()
+        // Cleared (iOS 27's search bar closes with an X, not Cancel): every item is back.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
         XCTAssertTrue(element(app, "folders.row.Developer").waitForExistence(timeout: 5), "\(name): all back")
         app.terminate()
     }
