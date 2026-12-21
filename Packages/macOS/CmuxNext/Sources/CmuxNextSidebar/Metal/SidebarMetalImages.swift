@@ -5,7 +5,11 @@ import QuartzCore
 /// The pictures the Metal sidebar list draws that are not text or plain rectangles (a row's icon, its close and more
 /// buttons, a status glyph, a badge): each drawn once by AppKit or Core Animation into a bitmap at the screen's scale,
 /// named by its pixels so a hundred rows with the same unread badge share one atlas entry. New names go to the view
-/// (`onNew`) before the frame that draws them.
+/// before the frame that draws them (`onNew`).
+///
+/// Bounded: the pictures live in a least-recently-used cache (`limits`), larger than the view's own image cache
+/// (`ListSurface.imageCacheLimits`), which asks this one again (`image(for:)`, its `imageProvider`) for a picture it
+/// evicted. A picture both dropped is drawn again by laying out the rows (`onLost`).
 final class SidebarMetalImages {
     /// The largest side the list's colour atlas keeps without scaling down (`CmuxMetalList` README).
     static let atlasSide = 256
@@ -13,7 +17,12 @@ final class SidebarMetalImages {
     static let maxPicture = 4096
     /// A new picture: hand it to the view (`MetalListView.setImage(_:forKey:)`).
     var onNew: ((String, CGImage) -> Void)?
-    private var known: Set<String> = []
+    /// The view's image cache: the size the surface keeps by default.
+    static let viewLimits = ListLRUCache<String, CGImage>.Limits(bytes: 64 << 20, count: 1_024)
+    /// Every picture the rows drew lately, twice the view's cache: the view evicts first and asks back here.
+    private let pictures = ListLRUCache<String, CGImage>(limits: .init(bytes: 128 << 20, count: 2_048))
+    /// A row asked for a picture neither cache holds: its rows lay out again, so each draws its picture anew.
+    var onLost: (() -> Void)?
     /// Pictures drawn since launch, and how many were new (debug counters).
     private(set) var drawn = 0, added = 0
     /// Pictures larger than the atlas takes: drawn as nothing (debug counter; none in today's rows).
@@ -32,15 +41,31 @@ final class SidebarMetalImages {
         hasher.combine(image.height)
         hasher.combine(data)
         let key = "sb:\(image.width)x\(image.height):\(hasher.finalize())"
-        if known.insert(key).inserted {
+        if !pictures.contains(key) {
             added += 1
+            pictures.insert(image, for: key, cost: image.bytesPerRow * image.height)
             onNew?(key, image)
+        } else {
+            _ = pictures.value(for: key)
         }
         return key
     }
 
-    /// Forgets every name (the view's atlas was made again: a scale change).
-    func reset() { known.removeAll() }
+    /// The picture named `key`, for the view's cache when it evicted it (`ListSurface.imageProvider`).
+    func image(for key: String) -> CGImage? {
+        if let image = pictures.value(for: key) { return image }
+        lost += 1
+        onLost?()
+        return nil
+    }
+
+    /// Pictures a row asked back that neither cache held (debug counter).
+    private(set) var lost = 0
+    /// The pictures this cache holds now, and their bytes (debug counters).
+    var held: (count: Int, bytes: Int, evictions: Int) { (pictures.count, pictures.totalCost, pictures.evictions) }
+
+    /// Forgets every picture (the view's atlas was made again: a scale change).
+    func reset() { pictures.removeAll() }
 
     /// A bitmap context `size` points at `scale`, top row first in memory (the layout the atlas uploads). Nil past
     /// `maxPicture`.

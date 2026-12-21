@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
+import CmuxMetalList
 public import CmuxMetalListCore
 
 /// The sidebar list drawn with Metal under the list bench (renderer `metal`): the same list, model, document drag and
@@ -82,6 +83,10 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.engine.snapshotsApplied"] = Double(engine.snapshotsApplied - engineSeen.snapshotsApplied)
         counters["metal.imagesAdded"] = Double(metal.images.added)
         counters["metal.imagesOversize"] = Double(metal.images.oversize)
+        counters["metal.imagesLost"] = Double(metal.images.lost)
+        counters["metal.imagesHeld"] = Double(metal.images.held.count)
+        counters["metal.imagesHeldMB"] = Double(metal.images.held.bytes) / 1_048_576
+        counters["metal.viewImageEvictions"] = Double(metal.view.surface.imageCacheUsage.evictions)
         engineSeen = engine
         return counters
     }

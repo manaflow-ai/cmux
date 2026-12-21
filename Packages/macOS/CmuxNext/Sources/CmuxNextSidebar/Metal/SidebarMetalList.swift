@@ -63,6 +63,9 @@ final class SidebarMetalList {
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
+        view.surface.imageCacheLimits = SidebarMetalImages.viewLimits
+        view.surface.imageProvider = { [weak self] key in self?.images.image(for: key) }
+        images.onLost = { [weak self] in self?.picturesLost() }
         view.accessibilityListLabel = Strings.sidebarLabel
         view.autoresizingMask = [.width, .height]
         canvas.addSubview(view)
@@ -124,6 +127,12 @@ final class SidebarMetalList {
     }
 
     // MARK: Changes from the list
+
+    /// A row drew a picture both caches had dropped: every row lays out again and draws its pictures anew.
+    private func picturesLost() {
+        contentDirty = true
+        schedule()
+    }
 
     /// `displayed` changed (its `didSet`).
     func displayedChanged() {
