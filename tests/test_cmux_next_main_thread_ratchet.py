@@ -493,6 +493,58 @@ class FastScannerEquivalenceTests(unittest.TestCase):
         slow_ml = [(h.path, h.number, h.text) for h in gr.file_debt(slow_change, m)[0]]
         self.assertEqual(fast_ml, slow_ml)
 
+    def test_multiline_lookaround_newline_crossing_falls_back(self):
+        gr = ratchet.load_guardrails()
+        rule = {r.id: r for r in gr.RULES}["default-closure-await"]
+        src = (
+            "struct S {\n"
+            "    let\n"
+            "    dial: () async -> Int = { await g() }\n"
+            "}\n"
+        )
+        lines = src.split("\n")
+        fast_change = gr.FileChange("S.swift", lines, added=[], is_new=True)
+        fast_change.memo["_full_tree_file"] = True
+        fast_change.memo["_raw_text"] = src
+        slow_change = gr.FileChange(
+            "S.swift", lines,
+            added=[gr.Added("S.swift", i + 1, line) for i, line in enumerate(lines)],
+            is_new=True,
+        )
+        fast_hits = [(h.path, h.number, h.text) for h in rule.find([fast_change], gr.collections.Counter())]
+        slow_hits = [(h.path, h.number, h.text) for h in rule.find([slow_change], gr.collections.Counter())]
+        self.assertEqual(fast_hits, slow_hits)
+        self.assertTrue(fast_hits, "expected default-closure-await hit on split let/dial line")
+
+    def test_quiet_write_hits_with_comment_before_nil_assignment(self):
+        gr = ratchet.load_guardrails()
+        src = (
+            "import Observation\n"
+            "@MainActor @Observable\n"
+            "final class S {\n"
+            "    var d: [String: Int] = [:]\n"
+            "    func clear(_ k: String) {\n"
+            "    d[k] // c\n"
+            "  = nil\n"
+            "    }\n"
+            "}\n"
+        )
+        lines = src.split("\n")
+        observed = gr.ObservedTypes(None, None, [src], complete=True)
+        v = gr.Version("S.swift", lines, set(), set(), observed=observed, all_changed=True, raw_text=src)
+        hits = gr.quiet_write_hits(v)
+        self.assertTrue(hits, "expected quiet_write_hits to catch subscript assignment split by // comment")
+
+    def test_file_change_head_cache_respects_full_tree_flag(self):
+        gr = ratchet.load_guardrails()
+        change = gr.FileChange("S.swift", ["let x = 1"], added=[], is_new=True)
+        v1 = change.head
+        self.assertFalse(v1.all_changed)
+        change.memo["_full_tree_file"] = True
+        v2 = change.head
+        self.assertTrue(v2.all_changed)
+        self.assertIsNot(v1, v2)
+
 
 if __name__ == "__main__":
     unittest.main()

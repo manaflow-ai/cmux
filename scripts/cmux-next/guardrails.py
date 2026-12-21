@@ -217,12 +217,12 @@ class FileChange:
 
     @property
     def head(self) -> Version:
-        key = (len(self.added), id(self.head_lines), len(self.head_lines), self.head_main,
+        full_tree = bool(self.memo.get("_full_tree_file"))
+        key = (full_tree, len(self.added), id(self.head_lines), len(self.head_lines), self.head_main,
                len(self.head_anchors), id(self.head_types), id(self.head_observed))
         cached = self.memo.get("_head_version")
         if cached is not None and cached[0] == key:
             return cached[1]
-        full_tree = bool(self.memo.get("_full_tree_file"))
         changed = set() if full_tree else {a.number for a in self.added}
         version = Version(self.path, self.head_lines, changed, changed | self.head_anchors, types=self.head_types,
                           main_default=self.head_main, observed=self.head_observed,
@@ -342,10 +342,18 @@ def unchanged_pairs(change: FileChange) -> dict[int, int]:
     return dict(zip(head, base))
 
 
+_UNSAFE_ML_LOOKAROUND = re.compile(r"\(\?(?:<[=!]|[=!])[^)]*(?:\\[sWDn]|\[\^)")
+
+
 @functools.lru_cache(maxsize=128)
 def _multiline_pattern(pattern: re.Pattern) -> re.Pattern | None:
     """A re.MULTILINE equivalent of PATTERN for whole-file pre-scanning, or None when anchors prevent it."""
-    if (pattern.flags & re.DOTALL) or r"\A" in pattern.pattern or r"\Z" in pattern.pattern:
+    if (
+        (pattern.flags & re.DOTALL)
+        or r"\A" in pattern.pattern
+        or r"\Z" in pattern.pattern
+        or _UNSAFE_ML_LOOKAROUND.search(pattern.pattern)
+    ):
         return None
     if pattern.flags & re.MULTILINE:
         return pattern
@@ -406,6 +414,15 @@ def file_debt(change: FileChange, matcher: Matcher) -> tuple[list[Added], list[A
                     break
                 m = ml_pat.search(obs.code, starts[nxt])
             return head_debt, []
+        codes = version_code_lines(head)
+        search_line = matcher.pattern.search
+        lines = head.lines
+        path = change.path
+        return [
+            Added(path, idx + 1, lines[idx])
+            for idx, c in enumerate(codes)
+            if search_line(c) is not None and is_debt(head, idx, matcher)[0]
+        ], []
     base = change.base
     # A push repeats lines (`}`, blank lines, a pasted block): search each distinct text once per rule.
     hit = {t for t in {line.text for line in change.added + change.removed} if matcher.pattern.search(matcher.code(t))}
@@ -2793,7 +2810,9 @@ def quiet_write_hits(version: Version) -> dict[int, list[int]]:
         return memo
     hits: dict[int, list[int]] = {}
     raw = _version_raw(version)
-    if ("class" not in raw and "extension" not in raw) or not _has_quiet_write(raw):
+    if ("class" not in raw and "extension" not in raw) or (
+        "remove" not in raw and "filter" not in raw and "nil" not in raw
+    ):
         version.memo["quiet-write"] = hits
         return hits
     text = observation_text(version)
