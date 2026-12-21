@@ -345,16 +345,7 @@ final class AppServices {
     private(set) lazy var tasks = TasksPageService(services: self)
     /// Phone tabs: iOS simulators, Android emulators and real phones, recordings, feedback to Chief
     /// (plans/cmux-next/phone.md, simulators-DESIGN.md).
-    private(set) lazy var phones: PhoneService = {
-        let folder = SidebarSnapshotFile.buildDirectory(launch: environment.launch).appending(path: "phone", directoryHint: .isDirectory)
-        // One SimulatorKit host serves the iOS backend's input and the phone tabs' live screens; one registry the real-phone drivers.
-        let simulatorKit = SimulatorKitHID(developerDirectory: SimulatorKitHID.selectedDeveloperDirectory()), drivers = IPhoneDriverRegistry()
-        let backend = PlatformPhoneBackend(ios: XcodePhoneBackend(simulatorKit: simulatorKit, drivers: drivers),
-                                           android: AndroidSDK.locate().map { AndroidPhoneBackend(sdk: $0) })
-        return PhoneService(backend: backend, recordings: folder.appending(path: "recordings", directoryHint: .isDirectory),
-                            scratch: FileManager.default.temporaryDirectory.appending(path: "cmux-phone", directoryHint: .isDirectory),
-                            live: simulatorKit, drivers: drivers)
-    }()
+    private(set) lazy var phones = PhoneService.app(launch: environment.launch)
     private(set) lazy var phoneFeedback = PhoneChiefFeedback(chief: home.chief)
     /// The Task Manager page and Kill Process (`TaskManagerPageService`).
     private(set) lazy var taskManager = TaskManagerPageService(services: self)

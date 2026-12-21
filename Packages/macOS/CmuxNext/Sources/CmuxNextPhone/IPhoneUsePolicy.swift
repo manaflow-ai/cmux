@@ -17,60 +17,6 @@ public enum IPhoneUseAccess: String, Sendable, Hashable {
     case act
 }
 
-/// The person's answer to an iPhone Use question (`phone.approve`'s `decision`).
-public enum IPhoneUseAnswer: String, Sendable, Hashable, CaseIterable {
-    case once, session, always, deny, never
-
-    public init?(wire: String) {
-        switch wire.trimmingCharacters(in: .whitespaces) {
-        case "once", "allowOnce": self = .once
-        case "session", "allowSession": self = .session
-        case "always", "allowAlways": self = .always
-        case "deny": self = .deny
-        case "never": self = .never
-        default: return nil
-        }
-    }
-}
-
-/// The person's remembered answers by phone id (`sim:<udid>`, `dev:<udid>`), as `cmux-phone-core` reads them.
-public struct IPhoneUseSavedApprovals: Sendable, Hashable, Codable {
-    public var always: [String]
-    public var never: [String]
-
-    public init(always: [String] = [], never: [String] = []) {
-        self.always = always
-        self.never = never
-    }
-
-    public func decision(_ phone: String) -> String? {
-        if always.contains(where: { $0.caseInsensitiveCompare(phone) == .orderedSame }) { return "always" }
-        if never.contains(where: { $0.caseInsensitiveCompare(phone) == .orderedSame }) { return "never" }
-        return nil
-    }
-
-    public mutating func forget(_ phone: String) {
-        always.removeAll { $0.caseInsensitiveCompare(phone) == .orderedSame }
-        never.removeAll { $0.caseInsensitiveCompare(phone) == .orderedSame }
-    }
-
-    public mutating func set(_ phone: String, always allowed: Bool) {
-        forget(phone)
-        if allowed { always.append(phone) } else { never.append(phone) }
-    }
-
-    public var isEmpty: Bool { always.isEmpty && never.isEmpty }
-}
-
-/// One decision of `cmux-phone-core`'s `iphone_use_decide`.
-public enum IPhoneUseDecision: Sendable, Hashable {
-    case allow
-    /// Ask the person; `remember`: whether Always and Never are offered.
-    case ask(remember: Bool)
-    /// Refused: `code` for agents and tools, `message` one sentence for the agent.
-    case deny(code: String, message: String)
-}
-
 /// The rules of iPhone Use: the decision and the answers are `cmux-phone-core`'s (`iphone_use_decide`,
 /// `iphone_use_answer`). A linked rules library from before them (the app FFI pin lags the Rust) gets the
 /// same rules here, so the app asks rather than acts without a decision.

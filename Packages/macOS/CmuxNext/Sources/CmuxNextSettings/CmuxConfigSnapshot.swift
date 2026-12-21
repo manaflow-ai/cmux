@@ -536,9 +536,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.workspaceHibernation = WorkspaceHibernationSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.parseHistory(root)
         snapshot.parseNavigationHistory(root)
-        let (appLanguage, appLanguageDiagnostic) = AppLanguageSetting.parse(root)
-        snapshot.appLanguage = appLanguage
-        if let appLanguageDiagnostic { snapshot.diagnostics.append(appLanguageDiagnostic) }
+        snapshot.appLanguage = AppLanguageSetting.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.notifications = NotificationConfigParser.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.feedGitHub = FeedGitHubSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.updates = UpdatesSettings.parse(root, diagnostics: &snapshot.diagnostics)

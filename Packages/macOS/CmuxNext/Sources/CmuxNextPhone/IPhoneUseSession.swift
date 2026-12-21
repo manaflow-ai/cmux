@@ -27,18 +27,6 @@ public struct IPhoneUseQuestion: Sendable, Hashable, Identifiable {
     public let remember: Bool
 }
 
-/// An agent acting on a phone now, for the tab's banner, its touch ripple and the menu bar.
-public struct IPhoneUseActivity: Sendable, Hashable {
-    public var agent: IPhoneUseAgent
-    public var phoneName: String
-    /// When the last agent action on the phone ran.
-    public var lastAction: Date
-    /// The last point an agent touched, in device points (the ripple).
-    public var lastTouch: PhonePoint?
-    /// Bumped on every agent touch, so a view draws one ripple per touch.
-    public var touchCount: Int
-}
-
 /// iPhone Use's state in the app: the setting, saved approvals (a file, like Computer Use's), this run's session
 /// approvals, questions waiting for the person, phones the person stopped, and which agent acts on which phone.
 /// Every agent phone action passes ``authorize(_:phone:agent:access:)`` first; the decision is
