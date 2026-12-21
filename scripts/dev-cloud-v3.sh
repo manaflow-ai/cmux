@@ -262,13 +262,16 @@ check_profile_conflicts() {
 check_production_auth_url_compatibility() {
   local tag_profile="$1"
   local global_env="$2"
+  local bundle_path="${3:-}"
   local auth_env=""
   if auth_env="$(read_env_file_value "$tag_profile" CMUX_AUTH_ENVIRONMENT 2>/dev/null)"; then
     :
   elif auth_env="$(read_env_file_value "$global_env" CMUX_AUTH_ENVIRONMENT 2>/dev/null)"; then
     :
-  else
-    auth_env="${CMUX_AUTH_ENVIRONMENT:-}"
+  elif [[ -n "${CMUX_AUTH_ENVIRONMENT:-}" ]]; then
+    auth_env="${CMUX_AUTH_ENVIRONMENT}"
+  elif [[ -n "$bundle_path" && -f "$bundle_path/Contents/Info.plist" ]] && command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
+    auth_env="$(/usr/libexec/PlistBuddy -c 'Print :LSEnvironment:CMUX_AUTH_ENVIRONMENT' "$bundle_path/Contents/Info.plist" 2>/dev/null || true)"
   fi
   auth_env="$(printf '%s' "$auth_env" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
   if [[ "$auth_env" == "production" ]]; then
@@ -300,9 +303,9 @@ fi
 
 if [[ "$BUILD_FIRST" -eq 1 ]]; then
   if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[dry-run] \"$REPO_ROOT/scripts/reload.sh\" --tag \"$TAG_SLUG\""
+    echo "[dry-run] \"$REPO_ROOT/scripts/reload.sh\" --tag \"$TAG_SLUG\" --no-global-cli-links"
   else
-    "$REPO_ROOT/scripts/reload.sh" --tag "$TAG_SLUG"
+    "$REPO_ROOT/scripts/reload.sh" --tag "$TAG_SLUG" --no-global-cli-links
   fi
 fi
 
@@ -326,6 +329,7 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     exit 1
   fi
   verify_is_not_release_bundle "$APP_PATH"
+  check_production_auth_url_compatibility "$TAG_PROFILE_FILE" "$GLOBAL_DEV_ENV" "$APP_PATH"
 fi
 
 echo "Cloud v3 Debug launcher configuration:"
