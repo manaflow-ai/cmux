@@ -22,6 +22,10 @@ name: web bundle matrix
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "**.md"
   workflow_dispatch:
     inputs:
       sha:

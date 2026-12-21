@@ -26,6 +26,10 @@ name: cmux-tui clippy base seed
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "**.md"
 
 permissions: {}
 

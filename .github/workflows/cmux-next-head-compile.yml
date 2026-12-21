@@ -37,6 +37,10 @@ run-name: cmux-next head compile ${{ inputs.head || github.sha }}
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "**.md"
   workflow_dispatch:
     inputs:
       base:
