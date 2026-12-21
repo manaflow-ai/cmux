@@ -267,6 +267,17 @@ struct RemoteLayerHelperDoctorTests {
         #expect(helper.received.withLock { $0.isEmpty })
     }
 
+    /// The doctor admits a helper the way a pane does, so "Developer ID only" refuses here too.
+    @Test func doctorFollowsTheAllowedSourcesPolicy() async throws {
+        let panes = RemoteLayerPanes(sourcePolicy: .init(.developerID))
+        let probe = RemoteLayerHelperDoctor(panes: panes)
+        let launcher = try #require(probe.launcher as? RemoteLayerHelperLauncher)
+        #expect(await MainActor.run { launcher.sourcePolicy.current() } == .developerID)
+        let report = await probe.run(RemoteLayerHelperApprovalTests.signed)
+        expectFailure(report, "launch")
+        #expect(report.checks.first { $0.name == "launch" }?.detail.contains("Allowed Sources") == true, "\(report.checks)")
+    }
+
     @Test func admissionIsEnforcedAndDoctorDoesNotGrantAccess() async throws {
         let panes = RemoteLayerPanes()
         let probe = RemoteLayerHelperDoctor(panes: panes)

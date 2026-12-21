@@ -62,7 +62,8 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
         approvals = panes.approvals
         ownCode = panes.ownCode
         self.appBundle = appBundle
-        var launcher = RemoteLayerHelperLauncher(running: panes.helpers, approvals: panes.approvals, ownCode: panes.ownCode)
+        var launcher = RemoteLayerHelperLauncher(running: panes.helpers, approvals: panes.approvals, ownCode: panes.ownCode,
+                                                 sourcePolicy: panes.sourcePolicy)
         launcher.diagnosing = true
         self.launcher = launcher
     }
