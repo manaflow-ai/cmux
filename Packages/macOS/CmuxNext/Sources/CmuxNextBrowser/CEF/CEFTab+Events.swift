@@ -315,6 +315,17 @@ extension CEFTab {
         return runtime.startDevTools(browserID, method: method, payload: params)
     }
 
+    // MARK: Find
+
+    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
+        await CEFFindRequests.find(text, direction: direction, caseSensitive: caseSensitive, in: self)
+    }
+
+    public func clearFind() {
+        findRequests.cancel()
+        browserID.map { runtime.shim?.stopFinding($0, 1) }
+    }
+
     // MARK: Extension actions
 
     func refreshExtensionActions() {

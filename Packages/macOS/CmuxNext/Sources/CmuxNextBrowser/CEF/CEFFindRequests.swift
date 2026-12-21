@@ -35,39 +35,27 @@ struct CEFFindRequests {
     }
 }
 
-extension CEFTab {
-    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
-        guard !text.isEmpty else { clearFind(); return .none }
-        guard let browserID, let shim = runtime.shim else { return .none }
-        let answer: CEFFindRequests.Answer = await withCheckedContinuation { continuation in
-            let findID = findRequests.begin(continuation)
+extension CEFFindRequests {
+    /// `tab`'s find (`CEFTab.find`): an empty query clears it. A match Chromium reports outside
+    /// the page, or under the find bar, is scrolled into view (`revealScroll`).
+    @MainActor static func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool, in tab: CEFTab) async -> BrowserFindResult {
+        guard !text.isEmpty else { tab.clearFind(); return .none }
+        guard let browserID = tab.browserID, let shim = tab.runtime.shim else { return .none }
+        let answer: Answer = await withCheckedContinuation { continuation in
+            let findID = tab.findRequests.begin(continuation)
             shim.find(browserID, findID, text, direction == .forward ? 1 : 0, caseSensitive ? 1 : 0, 1)
         }
-        if !Task.isCancelled, answer.result.matchFound, self.browserID == browserID, host.visibleTab === self {
-            await revealFindMatch(answer.selection)
+        let view = tab.host.hostView
+        // CEF 159 passes false for Chromium's new scroll_to_match argument (upstream CEF #4372): use Blink's active
+        // rectangle until the runtime includes 32b9e35585. Only numeric deltas cross into the isolated world.
+        if !Task.isCancelled, answer.result.matchFound, tab.browserID == browserID, tab.host.visibleTab === tab,
+           let scroll = revealScroll(for: answer.selection, viewport: view.bounds,
+                                     occlusions: view.roundedOcclusions.map(\.rect), zoom: tab.state.zoom) {
+            _ = try? await tab.evaluate("window.scrollBy({left:\(scroll.dx),top:\(scroll.dy),behavior:'instant'})", world: .isolated, gesture: .cmux)
         }
         return answer.result
     }
 
-    public func clearFind() {
-        findRequests.cancel()
-        browserID.map { runtime.shim?.stopFinding($0, 1) }
-    }
-
-    /// CEF 159 passes false for Chromium's new scroll_to_match argument (upstream CEF #4372).
-    /// Use Blink's active rectangle until the runtime includes 32b9e35585. Only numeric deltas
-    /// cross into the isolated world, never the query or an approximation of the match order.
-    private func revealFindMatch(_ match: CGRect) async {
-        let view = host.hostView
-        guard let scroll = CEFFindRequests.revealScroll(
-            for: match, viewport: view.bounds, occlusions: view.roundedOcclusions.map(\.rect), zoom: state.zoom
-        ) else { return }
-        let script = "window.scrollBy({left:\(scroll.dx),top:\(scroll.dy),behavior:'instant'})"
-        _ = try? await evaluate(script, world: .isolated, gesture: .cmux)
-    }
-}
-
-extension CEFFindRequests {
     /// The page scroll, in CSS pixels, that centers a find match on the axis where it is out of
     /// view; nil when it already shows. `match` is Chromium's top-left viewport rect in DIPs,
     /// `occlusions` the native bars over the page in the view's bottom-left coordinates.

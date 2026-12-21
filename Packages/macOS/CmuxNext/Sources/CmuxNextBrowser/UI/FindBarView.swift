@@ -12,6 +12,9 @@ final class FindBarView: NSView {
 
     let pill: FindPillView
     private var findTask: Task<Void, Never>?
+    /// Fading out (`dismiss`): still drawn until the fade ends, but closed.
+    private(set) var isFadingOut = false
+    private var fadeGeneration = 0
 
     /// The pill's material: glass, or opaque under Reduce Transparency.
     var glass: OverlaySurfaceView? { pill.surface }
@@ -47,6 +50,27 @@ final class FindBarView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Shows the bar, fading it in unless it already shows at full strength. True when it was closed.
+    func present() -> Bool {
+        let reopening = isHidden || isFadingOut, needsFade = reopening || alphaValue < 1
+        fadeGeneration += 1; isFadingOut = false
+        if isHidden { isHidden = false; alphaValue = 0 }
+        if needsFade { Motion.overlays.animate(.fadeIn, in: self) { self.animator().alphaValue = 1 } }
+        return reopening
+    }
+
+    /// Fades the bar out; `hidden` runs once it is hidden, unless it showed again first.
+    func dismiss(hidden: @escaping () -> Void) {
+        isFadingOut = true; fadeGeneration += 1; let generation = fadeGeneration
+        Motion.overlays.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in
+            guard let self, self.fadeGeneration == generation, self.isFadingOut else { return }
+            self.isFadingOut = false; self.isHidden = true; hidden()
+        })
+    }
+
+    /// Hides the bar at once, ending any fade (a tab switch).
+    func hideNow() { fadeGeneration += 1; isFadingOut = false; isHidden = true }
 
     func open(text: String?, takeFocus: Bool, reopening: Bool) {
         if let text { pill.query = text }

@@ -111,7 +111,7 @@ public final class BrowserChromeView: NSView {
     var loads = BrowserPageLoads()
     private var showsStop = false
     var isToolbarHidden = false; var toolbarAnimationGeneration = 0
-    var returningFromFind = false; var findBarPresented = false; var findBarFadingOut = false; var findBarGeneration = 0
+    var returningFromFind = false
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
     /// The edge the toolbar rows sit on (`browser.toolbarPosition`); the pane sets it.
@@ -408,8 +408,7 @@ public final class BrowserChromeView: NSView {
         toolbarButtons.bind(tab)
         addressBar.bindKeywords(of: tab)
         addressBar.bindPreloading(of: tab)
-        findBarGeneration += 1; findBarPresented = false; findBarFadingOut = false
-        if let findBar = pageBars.findBarIfMade, !findBar.isHidden { old?.clearFind(); findBar.isHidden = true }
+        if let findBar = pageBars.findBarIfMade { if !findBar.isHidden { old?.clearFind() }; findBar.hideNow() }
         siteChrome.withInitialAttach { observation = ObservationLoop { [weak self] in self?.render() } }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
