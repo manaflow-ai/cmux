@@ -188,11 +188,19 @@ fn recovery_waits_for_the_active_model_or_a_shared_window() {
         {"id": "weekly_sonnet", "usedPercent": 50, "resetsAt": 800}
     ]});
     for (model, expected) in [
+        // A named family: only its own week (and the shared windows) hold the chat.
         (Some("claude-fable-5"), Some(900_000)),
         (Some("Opus"), Some(600_000)),
+        (Some("opus[1m]"), Some(600_000)),
         (Some("claude-sonnet-5"), None),
-        (Some("unrelated"), None),
-        (None, None),
+        (Some("sonnet[1m]"), None),
+        (Some("haiku"), None),
+        // Opus plans and Sonnet executes: the Opus week holds it.
+        (Some("opusplan"), Some(600_000)),
+        // No family named: any exhausted week may be the one it runs on.
+        (Some("default"), Some(900_000)),
+        (Some("unrelated"), Some(900_000)),
+        (None, Some(900_000)),
     ] {
         let limits = limits_for_model(models.clone(), model);
         assert_eq!(usage_limit_reached(Some(&limits), 150), expected.is_some());
@@ -209,5 +217,27 @@ fn recovery_waits_for_the_active_model_or_a_shared_window() {
         );
         assert!(usage_limit_reached(Some(&limits), 150));
         assert_eq!(reset_at("usage limit", Some(&limits), 150_000), Some(300_000));
+    }
+}
+
+#[test]
+fn a_sonnet_week_holds_the_aliases_that_may_run_sonnet() {
+    use crate::claude_stdio::usage_limit_reached;
+    let sonnet = serde_json::json!({"windows": [
+        {"id": "weekly_sonnet", "usedPercent": 100, "resetsAt": 800},
+        {"id": "weekly_other", "usedPercent": 100, "resetsAt": 700}
+    ]});
+    for (model, expected) in [
+        (Some("sonnet"), Some(800_000)),
+        (Some("opusplan"), Some(800_000)),
+        (Some("default"), Some(800_000)),
+        (None, Some(800_000)),
+        // A week of a family not on the list still holds every model.
+        (Some("claude-opus-5"), Some(700_000)),
+        (Some("fable"), Some(700_000)),
+    ] {
+        let limits = limits_for_model(sonnet.clone(), model);
+        assert_eq!(usage_limit_reached(Some(&limits), 150), expected.is_some(), "{model:?}");
+        assert_eq!(reset_at("usage limit", Some(&limits), 150_000), expected, "{model:?}");
     }
 }

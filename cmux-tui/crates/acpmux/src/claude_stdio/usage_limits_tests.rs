@@ -90,6 +90,38 @@ async fn fable_usage_follows_the_scope_across_model_switches() {
 }
 
 #[tokio::test]
+async fn the_fable_scope_reading_wins_over_the_unified_fable_window() {
+    let unified = json!({"seven_day_fable": {"utilization": 0.2, "resetsAt": 1_000}});
+    let t = Translator::new("acp-1".into(), "default", "fable", "default");
+    let got = limits(
+        &t,
+        event(json!({
+            "unifiedWindows": unified,
+            "usageScopes": {"claimed": {"usage_scope": "fable", "utilization": 0.9, "resets_at": 1_500}}
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [{"id": "weekly_fable", "usedPercent": 90.0, "resetsAt": 1_500}]})]
+    );
+    // A scope reading without a usable utilization leaves the unified window.
+    let t = Translator::new("acp-1".into(), "default", "fable", "default");
+    let got = limits(
+        &t,
+        event(json!({
+            "unifiedWindows": unified,
+            "usageScopes": {"others": {"fable": {"utilization": "most"}}}
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [{"id": "weekly_fable", "usedPercent": 20.0, "resetsAt": 1_000}]})]
+    );
+}
+
+#[tokio::test]
 async fn a_later_event_updates_only_its_window() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");
     let both = json!({"status": "allowed", "unifiedWindows": {

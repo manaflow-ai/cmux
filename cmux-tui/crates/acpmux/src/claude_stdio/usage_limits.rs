@@ -44,8 +44,11 @@ fn window(id: &str, utilization: Option<&Value>, resets_at: Option<&Value>) -> O
 }
 
 /// The windows one `rate_limit_info` reports, by id: the limiting window it
-/// names, the unified windows and the model scopes. Prefer a valid scoped
-/// reading when the event also has an older reading for the same model.
+/// names, the unified windows and the model scopes. When two of them read the
+/// same window, the later one wins: `unifiedWindows` over the limiting window,
+/// and a valid `usageScopes` Fable reading (`claimed` before `others`) over
+/// `unifiedWindows.seven_day_fable`, as the scope is the one Claude Code counts
+/// this request against. An invalid scope reading leaves the unified one.
 pub(super) fn usage_windows(info: &Value) -> BTreeMap<&'static str, Value> {
     let mut found = BTreeMap::new();
     if let Some(id) = info.get("rateLimitType").and_then(Value::as_str).and_then(window_id)

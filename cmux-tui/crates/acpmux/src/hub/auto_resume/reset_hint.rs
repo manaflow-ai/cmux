@@ -352,18 +352,48 @@ impl crate::hub::Session {
     }
 }
 
+/// The model families Claude Code keeps a weekly window for (`weekly_<family>`).
+static MODEL_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+
+/// The families a model string names: `claude-opus-5`, `opus[1m]` or `Fable` one each,
+/// `opusplan` (Opus plans, Sonnet executes) both of its. Empty for an alias that names none
+/// (`default`, Claude Code's choice) or a model this list does not know.
+fn model_families(model: &str) -> Vec<&'static str> {
+    let mut named = Vec::new();
+    for part in model.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let found: &[&'static str] = if part.eq_ignore_ascii_case("opusplan") {
+            &["opus", "sonnet"]
+        } else {
+            match MODEL_FAMILIES.iter().find(|f| part.eq_ignore_ascii_case(f)) {
+                Some(f) => std::slice::from_ref(f),
+                None => &[],
+            }
+        };
+        for family in found {
+            if !named.contains(family) {
+                named.push(*family);
+            }
+        }
+    }
+    named
+}
+
+/// The saved limits without the weekly windows of families the model clearly is not. A
+/// model that names no family (`default`, an unknown id, none recorded) may run on any of
+/// them, so every window still holds it, as does a window of a family this list does not know.
 fn limits_for_model(mut limits: Value, model: Option<&str>) -> Value {
+    let named = model.map(model_families).unwrap_or_default();
+    if named.is_empty() {
+        return limits;
+    }
     if let Some(windows) = limits.get_mut("windows").and_then(Value::as_array_mut) {
         windows.retain(|window| {
-            let Some(family) =
-                window.get("id").and_then(Value::as_str).and_then(|id| id.strip_prefix("weekly_"))
-            else {
-                return true;
-            };
-            model.is_some_and(|name| {
-                name.split(|c: char| !c.is_ascii_alphanumeric())
-                    .any(|part| part.eq_ignore_ascii_case(family))
-            })
+            let family =
+                window.get("id").and_then(Value::as_str).and_then(|id| id.strip_prefix("weekly_"));
+            match family {
+                Some(family) if MODEL_FAMILIES.contains(&family) => named.contains(&family),
+                _ => true,
+            }
         });
     }
     limits
