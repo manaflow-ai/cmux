@@ -500,6 +500,7 @@ struct ChatComposer: View {
         Menu {
             if let agentSwitch, !store.models.isEmpty || store.currentModelID != nil,
                !AgentPickerList(agents: agentSwitch.agents, own: store.newChatHarness ?? store.summary.harness).isEmpty {
+                currentModelRow
                 ownProviderMenu
                 otherAgentsSection(agentSwitch)
             } else {
@@ -526,6 +527,23 @@ struct ChatComposer: View {
             : Text([store.currentModelName ?? store.currentModelID, currentModeName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
+    }
+
+    /// The model in force, first in the menu with the system's own checkmark and its provider under
+    /// it: the selection reads at a glance when the menu opens (Aziz, 2026-12-21: the badge on the
+    /// provider's logo alone did not say clearly enough which model is selected).
+    @ViewBuilder private var currentModelRow: some View {
+        if let name = store.currentModelName ?? store.currentModelID {
+            let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness) ?? (store.newChatHarness ?? store.summary.harness)
+            let provider = AgentPickerList.title(family: family) ?? harnessName
+            Section {
+                Toggle(isOn: .constant(true)) {
+                    Text(name)
+                    Text(provider)
+                }
+                .accessibilityIdentifier("agentChat.composer.model.current")
+            }
+        }
     }
 
     /// The chat's own provider: its logo with a check (a submenu row has no checkmark of its own

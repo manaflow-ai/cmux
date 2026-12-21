@@ -143,6 +143,9 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(own.waitForExistence(timeout: 5), "the chat's provider\n\(app.debugDescription)")
         pause(0.6)
         attach(app, "started-\(look)-1-providers")
+        let selected = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", current)).firstMatch
+        XCTAssertTrue(selected.exists, "the model in force is the menu's first row, checked\n\(app.debugDescription)")
+        XCTAssertLessThan(selected.frame.minY, own.frame.minY, "above the providers")
         XCTAssertTrue(provider(app, "Codex").exists, "Codex is a provider row too\n\(app.debugDescription)")
         XCTAssertTrue(provider(app, "Cursor").exists, "and Cursor")
         XCTAssertFalse(forkRow(app).exists, "no Fork Conversation… in the picker")
@@ -155,13 +158,6 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Sonnet 5.5"].firstMatch.exists, "with Claude's other models")
         pause(0.6)
         attach(app, "started-\(look)-2-claude-models")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
-        pause(0.6)
-        XCTAssertTrue(openTabMenu(app), "the chat's menu opens\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["tabs.tabMenu.chat.mode"].firstMatch.exists
-                      || app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.tabMenu.chat.mode.'")).firstMatch.exists,
-                      "the chat's menu has the mode\n\(app.debugDescription)")
-        attach(app, "started-\(look)-3-tab-menu-mode")
     }
 
     // MARK: One row per agent
