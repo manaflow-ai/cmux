@@ -45,6 +45,7 @@ export const CATEGORY_CARDS = [
   "environmentVault",
   "worktreeSetup",
   "extensions",
+  "helperApps",
   "contextMenus",
   "sharedLinks",
   "archivedWorkspaces",

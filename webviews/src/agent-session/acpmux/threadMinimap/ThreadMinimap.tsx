@@ -1670,9 +1670,11 @@ function ThreadMinimapView({
   // The previewed prompt stays lit while the pointer is on its card, as ChatGPT's rail does.
   const active = hovered ?? focused ?? (showCard ? cardRow : undefined);
   /// The band glides only when scroll moves it (threadMinimap.css): a commit changing the active row, hover or scrub (pointer leaving, a key focusing a tick) marks the rail `data-snap` so those rows switch at once. The next render changing none of these (the scroll's next band move) drops the mark and rows glide.
-  const pose = `${active ?? ""}|${hovered !== undefined}|${scrubbing}`;
+  // Also snap across session switches and while hidden under a relaunch snapshot copy so initial
+  // lit-band placement never starts a 120 ms CSS transition that plays right after swap.
+  const pose = `${sessionId ?? ""}|${active ?? ""}|${hovered !== undefined}|${scrubbing}`;
   const committedPose = useRef(pose);
-  const snap = pose !== committedPose.current;
+  const snap = pose !== committedPose.current || showsChatSnapshot();
   useLayoutEffect(() => {
     committedPose.current = pose;
   });
@@ -1763,7 +1765,7 @@ function ThreadMinimapView({
   const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
     showsChatSnapshot() ? { sessionId } : undefined,
   );
-  const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+  const ticksDrawn = (ticksFor !== undefined && ticksFor.sessionId === sessionId) || showsChatSnapshot();
   useEffect(() => {
     if (ticksDrawn) return;
     if (showsChatSnapshot()) {
@@ -1798,7 +1800,11 @@ function ThreadMinimapView({
   const fadeIn = arrival.current?.fade === true;
   useLayoutEffect(() => {
     // Read from prompts and the arm, not view height: a restart's first frame can draw before the view is measured, and must not fade.
-    drawnWithout.current = !shown && (arm !== "compact" || known < MIN_PROMPTS) ? { sessionId } : undefined;
+    // Also require rows to have arrived (and no snapshot copy over the page): a chat still loading its initial rows was never drawn without the rail.
+    drawnWithout.current =
+      !shown && rows.length > 0 && !showsChatSnapshot() && (arm !== "compact" || known < MIN_PROMPTS)
+        ? { sessionId }
+        : undefined;
   });
   useLayoutEffect(() => {
     const went = wasShown.current && !shown;
