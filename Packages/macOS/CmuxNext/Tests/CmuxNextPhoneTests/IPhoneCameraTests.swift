@@ -50,14 +50,16 @@ import Testing
 
     static func ops(_ host: FakeCaptureHost) -> [String] { host.requests.compactMap { $0["op"] as? String } }
 
-    @Test(arguments: [
-        (IPhoneCameraAccess.notDetermined, false, IPhoneCameraStatus.Button.allow),
+    nonisolated static let buttons: [(IPhoneCameraAccess, Bool, IPhoneCameraStatus.Button?)] = [
+        (.notDetermined, false, .allow),
         (.denied, false, .openSettings),
         (.granted, false, nil),
         (.restricted, false, nil),
         (.unavailable, false, nil),
         (.notDetermined, true, nil),
-    ])
+    ]
+
+    @Test(arguments: IPhoneCameraTests.buttons)
     func eachStateOffersItsOneButton(access: IPhoneCameraAccess, asking: Bool, button: IPhoneCameraStatus.Button?) {
         let status = IPhoneCameraStatus(access: access, asking: asking)
         #expect(status.button == button)
