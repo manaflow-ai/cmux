@@ -70,6 +70,8 @@ public struct ListFrame {
     public var syncLayouts = 0
     /// Whether a spinner is on screen (the frame loop keeps running).
     public var hasSpinner = false
+    /// Reduce Motion: dots hold still and breathe, shimmers do not draw.
+    public var reducedMotion = false
 
     public init() {}
 }
@@ -707,6 +709,7 @@ public final class ListLayoutEngine {
         counters.frames += 1
         var frame = ListFrame()
         frame.time = now
+        frame.reducedMotion = motion.reduced
         frame.viewportSize = CGSize(width: width, height: viewportHeight)
         var sync = 0
 

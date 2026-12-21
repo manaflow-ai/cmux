@@ -14,6 +14,8 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     /// Resolved theme colours for one appearance.
     struct Palette {
         var bg, label, label2, label3, fillSelected, fillPressed, warning, separator, tint: ListColor
+        /// CmuxSpinner's ink when its host gives none (`UIColor.secondaryLabel`): the working mark's dots.
+        var spinner: ListColor
     }
 
     /// The fonts and the scaled metrics of one Dynamic Type size.
@@ -49,7 +51,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
                     bg: color(theme.colors.bg), label: color(theme.colors.label), label2: color(theme.colors.label2),
                     label3: color(theme.colors.label3), fillSelected: color(theme.colors.fillSelected),
                     fillPressed: color(theme.colors.fillPressed), warning: color(theme.colors.warning),
-                    separator: color(UIColor.separator), tint: color(UIColor.tintColor))
+                    separator: color(UIColor.separator), tint: color(UIColor.tintColor), spinner: color(UIColor.secondaryLabel))
             }
         }
         self.palettes = palettes
@@ -263,7 +265,8 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let contentHeight = nameHeight + statusHeight
         let inner = max(contentHeight, statusLines.isEmpty ? 32 : 40)
         let height = 20 + inner
-        let contentTop = top + 10 + (inner - contentHeight) / 2
+        // A row held at its minimum height centres its content on a whole pixel, as SwiftUI places a view.
+        let contentTop = top + 10 + ((inner - contentHeight) / 2 * scale).rounded() / scale
         let baseline = contentTop + type.bodySemibold.ascender
 
         // The cell's background, then the press or selection fill over the whole cell (`RowPressStyle`).
@@ -285,9 +288,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             builder.rect(CGRect(x: markX - d / 2, y: markY - d / 2, width: d, height: d), fill: palette.label, radius: d / 2,
                          opacity: glyph, tag: "mark")
         case .working:
-            let side: CGFloat = 12
-            builder.spinner(in: CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side), color: palette.label2,
-                            lineWidth: 1.5, tag: "mark")
+            // `CmuxSpinner(role: .thinking).controlSize(.mini)`: the dots style, 10 pt, moving only while on screen.
+            let side: CGFloat = 10
+            builder.dots(in: CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side), color: palette.spinner,
+                         opacity: glyph, tag: "mark")
         case let .color(stored):
             if let swatch = Self.swatch(stored, dark: context.appearance.isDark) {
                 let w = type.doneDisc / 2, h = type.doneDisc * 2
@@ -332,8 +336,11 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         if !statusLines.isEmpty {
             let first = contentTop + nameHeight + 3 + type.subheadline.ascender
             for (index, line) in statusLines.enumerated() {
-                builder.text(line, at: CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index)), color: palette.label2,
-                             opacity: CGFloat(row.lineOpacity) * alpha, tag: index == 0 ? "line" : "line2")
+                let origin = CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index))
+                builder.text(line, at: origin, color: palette.label2, opacity: CGFloat(row.lineOpacity) * alpha,
+                             tag: index == 0 ? "line" : "line2")
+                // `ShimmerText`: the "is working" line in `label`, seen through a band sweeping across it.
+                if row.lineShimmers { builder.shimmer(line, at: origin, color: palette.label, opacity: CGFloat(row.lineOpacity) * alpha) }
             }
         }
 
@@ -383,23 +390,59 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         wrapAttributed(attributed, widths: [width], maxLines: maxLines, fonts: fonts)
     }
 
+    /// Lines of the given widths (the last repeats), at most `maxLines`, the last truncated. As SwiftUI's `Text`
+    /// breaks them (`NSLineBreakStrategy.standard`, its push-out): a paragraph that fits never ends on a lone word
+    /// when the line before can give it one ("Metal / workspace badge", not "Metal workspace / badge").
     private func wrapAttributed(_ attributed: NSAttributedString, widths: [CGFloat], maxLines: Int, fonts: ListFontRegistry) -> [ListTextLine] {
+        let ranges = Self.lineRanges(attributed, widths: widths, maxLines: maxLines)
+        return ranges.enumerated().map { index, range in
+            let width = max(1, widths[min(index, widths.count - 1)])
+            let trimmed = NSMutableAttributedString(attributedString: attributed.attributedSubstring(from: range))
+            while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
+            return ListTextLine.make(trimmed, maxWidth: width, truncation: .tail, fonts: fonts)
+        }
+    }
+
+    /// Where `wrapAttributed` breaks: greedy lines, then the push-out of a lone last word, then the lines past
+    /// `maxLines` joined into the last (which truncates).
+    static func lineRanges(_ attributed: NSAttributedString, widths: [CGFloat], maxLines: Int) -> [NSRange] {
         let typesetter = CTTypesetterCreateWithAttributedString(attributed as CFAttributedString)
         let length = attributed.length
+        func width(_ index: Int) -> CGFloat { max(1, widths[min(index, widths.count - 1)]) }
+        var ranges: [NSRange] = []
         var start = 0
-        var lines: [ListTextLine] = []
-        while start < length, lines.count < maxLines {
-            let width = max(1, widths[min(lines.count, widths.count - 1)])
-            let isLast = lines.count == maxLines - 1
-            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
-            let range = NSRange(location: start, length: isLast ? length - start : max(1, count))
-            let piece = attributed.attributedSubstring(from: range)
-            let trimmed = NSMutableAttributedString(attributedString: piece)
-            while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
-            lines.append(ListTextLine.make(trimmed, maxWidth: width, truncation: .tail, fonts: fonts))
-            start += range.length
+        while start < length {
+            let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, Double(width(ranges.count))))
+            ranges.append(NSRange(location: start, length: min(count, length - start)))
+            start += count
         }
-        return lines
+        let text = attributed.string as NSString
+        if ranges.count >= 2, ranges.count <= maxLines {
+            let last = ranges[ranges.count - 1], before = ranges[ranges.count - 2]
+            let lastText = text.substring(with: last).trimmingCharacters(in: .whitespaces)
+            // The line before without its trailing spaces, in UTF-16 units as the ranges are.
+            var end = before.length
+            while end > 0, text.character(at: before.location + end - 1) == 0x20 { end -= 1 }
+            let space = (text.substring(with: NSRange(location: before.location, length: end)) as NSString)
+                .range(of: " ", options: .backwards)
+            if !lastText.contains(" "), space.location != NSNotFound, space.location > 0 {
+                let movedStart = before.location + space.location + 1
+                let moved = NSRange(location: movedStart, length: last.location + last.length - movedStart)
+                let line = attributed.attributedSubstring(from: moved)
+                let trimmed = NSMutableAttributedString(attributedString: line)
+                while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
+                let movedWidth = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(trimmed), nil, nil, nil)
+                if CGFloat(movedWidth) <= width(ranges.count - 1) {
+                    ranges[ranges.count - 2] = NSRange(location: before.location, length: moved.location - before.location)
+                    ranges[ranges.count - 1] = moved
+                }
+            }
+        }
+        if ranges.count > maxLines, maxLines > 0 {
+            let from = ranges[maxLines - 1].location
+            ranges = Array(ranges.prefix(maxLines - 1)) + [NSRange(location: from, length: length - from)]
+        }
+        return ranges
     }
 
     // MARK: Headers

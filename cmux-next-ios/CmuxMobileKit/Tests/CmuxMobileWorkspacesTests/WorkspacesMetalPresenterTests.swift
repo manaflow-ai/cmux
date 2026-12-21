@@ -39,5 +39,25 @@ struct WorkspacesMetalPresenterTests {
         let cut = Self.height(title: "unread release sidebar groups sidebar hitch pins PR", category: .accessibilityLarge)
         #expect(cut == twoLines)
     }
+
+    /// SwiftUI's `Text` breaks with the standard strategy's push-out: a paragraph that fits never ends on one word
+    /// when the line before can give it another (the cell's "Metal / workspace badge", not "Metal workspace / badge").
+    @Test func aWrappedNameNeverEndsOnALoneWord() {
+        let font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+        func width(_ string: String) -> CGFloat {
+            CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [fontKey: font])),
+                                               nil, nil, nil))
+        }
+        let text = NSAttributedString(string: "Metal workspace badge", attributes: [fontKey: font])
+        // Room for "workspace badge" and not the whole name.
+        let room = max(width("workspace badge"), width("Metal workspace")) + 1
+        let lines = WorkspacesMetalPresenter.lineRanges(text, widths: [room], maxLines: 2)
+            .map { (text.string as NSString).substring(with: $0).trimmingCharacters(in: .whitespaces) }
+        #expect(lines == ["Metal", "workspace badge"])
+        // A name cut at its last line keeps the greedy breaks (the last line truncates).
+        let long = NSAttributedString(string: "Metal workspace badge glyph pairing hitch", attributes: [fontKey: font])
+        #expect(WorkspacesMetalPresenter.lineRanges(long, widths: [room], maxLines: 2).count == 2)
+    }
 }
 #endif
