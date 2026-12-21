@@ -59,17 +59,26 @@ extension CEFTab {
     /// cross into the isolated world, never the query or an approximation of the match order.
     private func revealFindMatch(_ match: CGRect) async {
         let view = host.hostView
-        let viewport = view.bounds
-        guard !match.isEmpty, !viewport.isEmpty else { return }
-        // Chromium reports top-left viewport coordinates in DIPs. AppKit's bars are bottom-left.
+        guard let scroll = CEFFindRequests.revealScroll(
+            for: match, viewport: view.bounds, occlusions: view.roundedOcclusions.map(\.rect), zoom: state.zoom
+        ) else { return }
+        let script = "window.scrollBy({left:\(scroll.dx),top:\(scroll.dy),behavior:'instant'})"
+        _ = try? await evaluate(script, world: .isolated, gesture: .cmux)
+    }
+}
+
+extension CEFFindRequests {
+    /// The page scroll, in CSS pixels, that centers a find match on the axis where it is out of
+    /// view; nil when it already shows. `match` is Chromium's top-left viewport rect in DIPs,
+    /// `occlusions` the native bars over the page in the view's bottom-left coordinates.
+    static func revealScroll(for match: CGRect, viewport: CGRect, occlusions: [CGRect], zoom: Double) -> CGVector? {
+        guard !match.isEmpty, !viewport.isEmpty else { return nil }
         let local = CGRect(x: match.minX, y: viewport.maxY - match.maxY, width: match.width, height: match.height)
-        let covered = view.roundedOcclusions.contains { $0.rect.intersects(local) }
+        let covered = occlusions.contains { $0.intersects(local) }
         let horizontal = match.minX < 0 || match.maxX > viewport.width
         let vertical = match.minY < 0 || match.maxY > viewport.height || covered
-        guard horizontal || vertical else { return }
-        let dx = horizontal ? (match.midX - viewport.midX) / state.zoom : 0
-        let dy = vertical ? (match.midY - viewport.midY) / state.zoom : 0
-        let script = "window.scrollBy({left:\(dx),top:\(dy),behavior:'instant'})"
-        _ = try? await evaluate(script, world: .isolated, gesture: .cmux)
+        guard horizontal || vertical else { return nil }
+        return CGVector(dx: horizontal ? (match.midX - viewport.midX) / zoom : 0,
+                        dy: vertical ? (match.midY - viewport.midY) / zoom : 0)
     }
 }
