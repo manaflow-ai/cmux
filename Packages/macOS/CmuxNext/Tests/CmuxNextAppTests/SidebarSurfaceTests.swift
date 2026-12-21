@@ -3,7 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDesign
 import CmuxNextSettings
-import CmuxNextSidebar
+@testable import CmuxNextSidebar
 import CmuxNextDesignTestSupport
 import Testing
 
@@ -194,22 +194,40 @@ extension MainPaneGutterSuites {
             #expect(same(mainPaneBackground(root), pane))
         }
 
-        /// Every window style draws the sidebar on one surface (`flat` and `classic` with a hairline on its edge;
-        /// `shell` and `connected-tab-sheet` without a straight sidebar line). Classic's surface is its chrome tone,
-        /// one quiet step darker than the window (`ThemeTokens.chromeStripTone`); every other style's is the window's own.
+        /// Every window style draws the sidebar on the window's color under the chrome (no shade of its own; `flat`
+        /// and `classic` with a hairline on its edge; `shell` and `connected-tab-sheet` without a straight sidebar line).
+        /// Classic's sidebar then paints its own chrome tone over it, one quiet step darker than the window
+        /// (`ThemeTokens.chromeStripTone`), from the surface backgrounds the settings give the window's scope.
         @Test(arguments: ChromeStyle.allCases)
         func everyWindowStyleDrawsTheSidebarOnItsSurface(style: ChromeStyle) async {
             let saved = DesignSettingsHeld.Snapshot.take()
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
+            let savedBackgrounds = ThemeScope.app.surfaceBackgrounds
+            defer {
+                load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore()
+                ThemeScope.app.setSurfaceBackgrounds(savedBackgrounds)
+            }
             load(appearance(["chromeStyle": .string(style.rawValue)]))
+            // The app's settings path (`TerminalThemeSetting`) hands the window's scope the file's surface backgrounds.
+            let file = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(style.rawValue)])]),
+                                                validDensities: SettingsApplier.validDensities, validMetrics: SettingsApplier.validMetrics)
+            #expect(file.surfaceBackgrounds.stripTone == style.stripTone)
+            ThemeScope.app.setSurfaceBackgrounds(file.surfaceBackgrounds)
             let (window, root) = openRoot()
             defer { window.close() }
-            let window_ = root.themeTokens.surfaceBackground.withAlpha(1)
-            let surface = style.stripTone ? root.themeTokens.chromeStripTone : window_
+            let surface = root.themeTokens.surfaceBackground.withAlpha(1)
             await settle(root) { same(sidebarBackground(root), surface) }
-            #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), want \(surface)")
+            #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), the window \(surface)")
+            root.sidebar.applySurfaceFill()
+            let painted = root.sidebar.subviews.compactMap { $0.layer?.backgroundColor }
+                .compactMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
+                .map { ThemeRGB(red: Double($0.redComponent), green: Double($0.greenComponent), blue: Double($0.blueComponent)) }
             if style.stripTone {
-                #expect(surface.oklch.lightness < window_.oklch.lightness, "\(style): the sidebar tone is not darker than the window")
+                let tone = root.themeTokens.chromeStripTone
+                #expect(painted.contains { same($0, tone) }, "\(style): the sidebar paints \(painted), not its tone \(tone)")
+                #expect(tone.oklch.lightness < surface.oklch.lightness, "\(style): the sidebar tone is not darker than the window")
+            } else {
+                let tone = root.themeTokens.chromeStripTone
+                #expect(!painted.contains { same($0, tone) }, "\(style) paints Classic's chrome tone")
             }
             if style == .flat || style == .classic {
                 #expect(Metrics.sidebarBorderWidth > 0, "\(style): the sidebar shows no edge line")
