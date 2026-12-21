@@ -23,7 +23,7 @@ struct AgentPaneMetalNarrowTests {
         return try #require(records.items.first { $0.id == "edit-cedit-1" })
     }
 
-    /// At 214 (the chat beside a Changes split: a 166 px card) the title is cut and Undo is its glyph alone under it;
+    /// At 214 (the chat beside a Changes split: a 174.5 px card) the title is cut and Undo is its glyph alone under it;
     /// at 330 Undo, labelled, moves under the title; at 420 and 700 they share the line (the title cut at 420, whole
     /// at 700). The title always ends before Undo and the chevron (verify on 7ca739a: the title ran under Undo once a
     /// split narrowed the pane).
@@ -35,7 +35,8 @@ struct AgentPaneMetalNarrowTests {
         let undo = try #require(head.controls.first { $0.action == "undo" })
         let toggle = try #require(head.controls.first { $0.action == "toggle" })
         #expect(titleRight <= toggle.rect.minX)
-        let cardWidth = width - 30 - 17.5
+        // Under 297.5 of content the row reaches 8 past the column (`--cv-lead-outset`).
+        let cardWidth = width - (width - 35 < 297.5 ? 22 : 30) - 17.5
         if cardWidth >= 360 {
             #expect(undo.rect.minY < title.bottom && titleRight <= undo.rect.minX)
         } else {
