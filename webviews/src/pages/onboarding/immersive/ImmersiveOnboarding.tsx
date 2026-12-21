@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
-import { focusRoute } from "../../../ui/focusRoute";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
@@ -8,6 +7,7 @@ import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgent
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
+import mobilePhonePreviewImg from "./assets/mobile-iphone-preview.webp";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
@@ -222,6 +222,7 @@ export interface ImmersivePayload {
   mobileQRDataURI?: string | null;
   mobileQRURL?: string;
   isSignedInToCmux?: boolean;
+  // Kept in the payload for older hosts; pricing is no longer an onboarding stage.
   /** Set while onboarding stepped aside for another app, panel or permission alert (System Settings, a sign-in). */
   handoffWait?: { reason: string; placement: string } | null;
   language?: string;
@@ -474,12 +475,19 @@ function ImmersiveOnboardingPage({
       data-cta-hop={ctaHop}
       data-idle-shake={overlayIdleShake && !ctaHop}
       onPointerDown={(e) => {
-        if (state.stageIndex === 5 || state.isExpandingFromSplash || finaleLaunching) return;
+        if (e.button !== 0 || state.isExpandingFromSplash || finaleLaunching) return;
         const target = e.target as HTMLElement | null;
-        if (target?.closest("button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-step-dots")) {
+        if (
+          target?.closest(
+            'button, input, select, textarea, a, label, [role="button"], [role="switch"], .imm-glass-card, .imm-yours-panel, .imm-yours-bar, .imm-theater-lights, .imm-dots, .imm-step-dots, .imm-lang-btn',
+          )
+        ) {
           return;
         }
-        triggerOverlayCtaHop();
+        send("armTheaterDrag");
+        if (state.stageIndex !== 5 && !target?.closest(".imm-top-chrome")) {
+          triggerOverlayCtaHop();
+        }
       }}
     >
       <div
@@ -521,7 +529,6 @@ function ImmersiveOnboardingPage({
       {state.stageIndex === 7 && <MobileQRStage state={state} send={send} strings={strings} />}
       {state.stageIndex === 4 && <ImportStage state={state} send={send} strings={strings} />}
       {state.stageIndex === 5 && <PersonalizeStage state={state} send={send} strings={strings} />}
-      {state.stageIndex === 8 && <PricingWallStage state={state} send={send} strings={strings} />}
       {state.stageIndex === 6 && (
         <WelcomeCardStage state={state} send={send} strings={strings} onLaunchingChange={setFinaleLaunching} />
       )}
@@ -793,29 +800,42 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
 function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const qrUrl =
     state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://apps.apple.com/us/app/cmux/id6783338052";
+
   return (
     <div className="imm-card-stage">
-      <div className="imm-glass-card">
-        <div className="imm-card-header">
-          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.mobile.title", "cmux on iPhone")}</h1>
-          <p className="imm-card-sub">
-            {tr(
-              strings,
-              "onboarding.imm.mobile.sub",
-              "Scan with your iPhone camera to get cmux on the App Store and follow agents away from your desk.",
-            )}
-          </p>
-        </div>
+      <div className="imm-glass-card imm-mobile-card">
+        <div className="imm-mobile-left">
+          <div className="imm-mobile-header">
+            <img
+              className="imm-card-icon imm-mobile-icon"
+              src={CMUX_DARK_ICON_DATA_URI}
+              alt="cmux"
+              width={36}
+              height={36}
+            />
+            <h1 className="imm-card-title imm-mobile-title">
+              {tr(strings, "onboarding.imm.mobile.title", "Get cmux on your phone")}
+            </h1>
+            <p className="imm-card-sub imm-mobile-sub">
+              {tr(strings, "onboarding.imm.mobile.sub", "Follow running agents and reply from anywhere.")}
+            </p>
+          </div>
 
-        <div className="imm-row imm-qr-box">
-          {state.mobileQRDataURI && (
-            <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
-          )}
-          <span className="imm-row-detail">cmux.com/ios</span>
-        </div>
+          <div className="imm-mobile-qr-hero">
+            <div className="imm-mobile-qr-plate">
+              {state.mobileQRDataURI && (
+                <img
+                  className="imm-qr-img"
+                  src={state.mobileQRDataURI}
+                  alt={`QR code for ${qrUrl}`}
+                  width={204}
+                  height={204}
+                />
+              )}
+            </div>
+            <span className="imm-mobile-url">cmux.com/ios</span>
+          </div>
 
-        <div className="imm-perms-actions">
           <Button
             bare
             type="button"
@@ -828,9 +848,19 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
               ↵
             </span>
           </Button>
-          <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-            {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
-          </Button>
+        </div>
+
+        <div className="imm-mobile-right" aria-hidden="true">
+          <div className="imm-mobile-phone-mask">
+            <img
+              className="imm-mobile-phone-img"
+              src={mobilePhonePreviewImg}
+              alt=""
+              width={214}
+              height={441}
+              draggable={false}
+            />
+          </div>
         </div>
       </div>
 
@@ -1833,293 +1863,6 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
   );
 }
 
-const ONBOARDING_PLANS = [
-  {
-    id: "next_plus",
-    shortName: "Plus",
-    price: "$10",
-    taglineKey: "onboarding.imm.plans.plus.tagline",
-    taglineFallback: "Everyday cloud chats on fast isolated VMs.",
-    compute: "4 vCPU, 16 GB RAM",
-    disk: "64 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.one",
-    machinesFallback: "Up to 1 active machine",
-    popular: false,
-  },
-  {
-    id: "next_pro",
-    shortName: "Pro",
-    price: "$50",
-    taglineKey: "onboarding.imm.plans.pro.tagline",
-    taglineFallback: "Larger repos, parallel builds, and faster agents.",
-    compute: "8 vCPU, 32 GB RAM",
-    disk: "128 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.five",
-    machinesFallback: "Up to 5 active machines",
-    popular: true,
-  },
-  {
-    id: "next_max",
-    shortName: "Max",
-    price: "$200",
-    taglineKey: "onboarding.imm.plans.max.tagline",
-    taglineFallback: "Heavy monorepos and up to 5 machines at once.",
-    compute: "32 vCPU, 64 GB RAM",
-    disk: "256 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.five",
-    machinesFallback: "Up to 5 active machines",
-    popular: false,
-  },
-] as const;
-
-type OnboardingPlanId = (typeof ONBOARDING_PLANS)[number]["id"];
-
-function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
-  const [featuredPlan, setFeaturedPlan] = useState<OnboardingPlanId>("next_pro");
-  const gridRef = useRef<HTMLDivElement>(null);
-
-  const perMonthLabel = tr(strings, "onboarding.imm.plans.perMonth", "/mo");
-  const popularLabel = tr(strings, "onboarding.imm.plans.popular", "Popular");
-  const includedModelsLabel = tr(strings, "onboarding.imm.plans.includedModels", "Included models & sync");
-
-  const handleGridKeyDown = (event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const step =
-      event.key === "ArrowLeft" || event.key === "ArrowUp"
-        ? -1
-        : event.key === "ArrowRight" || event.key === "ArrowDown"
-          ? 1
-          : 0;
-    if (!step) return;
-    event.preventDefault();
-    const nextIdx = (index + step + ONBOARDING_PLANS.length) % ONBOARDING_PLANS.length;
-    const nextPlan = ONBOARDING_PLANS[nextIdx];
-    setFeaturedPlan(nextPlan.id);
-    const buttons = gridRef.current?.querySelectorAll<HTMLButtonElement>('[data-action="subscribe"]');
-    const target = buttons?.[nextIdx];
-    if (target) focusRoute(target, "person", "pricing tier arrow key navigation");
-  };
-
-  return (
-    <div className="imm-card-stage">
-      <div className="imm-glass-card imm-plans-card">
-        <div className="imm-card-header">
-          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.plans.title", "Choose Your Plan")}</h1>
-          <p className="imm-card-sub imm-plans-sub">
-            {tr(
-              strings,
-              "onboarding.imm.plans.subCloud",
-              "Use local agents free on your Mac, or upgrade for dedicated Cloud machines that keep running while your Mac sleeps.",
-            )}
-          </p>
-        </div>
-
-        <div ref={gridRef} className="imm-plans-grid">
-          {ONBOARDING_PLANS.map((plan, index) => {
-            const isFeatured = plan.id === featuredPlan;
-            const ctaLabel = tr(
-              strings,
-              `onboarding.imm.plans.get.${plan.shortName.toLowerCase()}`,
-              `Get ${plan.shortName}`,
-            );
-            return (
-              <article
-                key={plan.id}
-                className="imm-plan-tier"
-                data-plan={plan.id}
-                data-featured={isFeatured ? "true" : undefined}
-                onPointerEnter={() => setFeaturedPlan(plan.id)}
-              >
-                <div className="imm-plan-tier-head">
-                  <span className="imm-plan-tier-name">{plan.shortName}</span>
-                  {plan.popular && <span className="imm-plan-tier-badge">{popularLabel}</span>}
-                </div>
-
-                <div className="imm-plan-tier-price">
-                  <strong>{plan.price}</strong>
-                  <span>{perMonthLabel}</span>
-                </div>
-
-                <p className="imm-plan-tier-tagline">{tr(strings, plan.taglineKey, plan.taglineFallback)}</p>
-
-                <ul className="imm-plan-tier-specs">
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{plan.compute}</span>
-                  </li>
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{plan.disk}</span>
-                  </li>
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{tr(strings, plan.machinesKey, plan.machinesFallback)}</span>
-                  </li>
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{includedModelsLabel}</span>
-                  </li>
-                </ul>
-
-                <div className="imm-plan-tier-cta">
-                  <Button
-                    bare
-                    type="button"
-                    className="imm-plan-cta-btn"
-                    data-action="subscribe"
-                    data-plan={plan.id}
-                    data-featured={isFeatured ? "true" : "false"}
-                    onFocus={() => setFeaturedPlan(plan.id)}
-                    onKeyDown={(event) => handleGridKeyDown(event, index)}
-                    onMouseEnter={() => send("playCue", { cue: "hover" })}
-                    onClick={() => {
-                      setFeaturedPlan(plan.id);
-                      send("openBilling", { plan: plan.id });
-                    }}
-                  >
-                    {ctaLabel}
-                  </Button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-
-        <div className="imm-plans-perks">
-          <div className="imm-plans-perk">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M4.5 12.25H11.8C13.3 12.25 14.5 11.08 14.5 9.65C14.5 8.33 13.5 7.25 12.22 7.09C11.86 4.92 9.98 3.25 7.7 3.25C5.2 3.25 3.18 5.23 3.1 7.71C2.17 8.07 1.5 8.97 1.5 10.02C1.5 11.26 2.52 12.25 3.78 12.25H4.5Z"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <div className="imm-plans-perk-copy">
-              <div className="imm-plans-perk-title">
-                {tr(strings, "onboarding.imm.plans.perk.cloudTitle", "Runs while you sleep")}
-              </div>
-              <div className="imm-plans-perk-detail">
-                {tr(
-                  strings,
-                  "onboarding.imm.plans.perk.cloudDetail",
-                  "Remote Linux VMs keep agents active when your Mac closes.",
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="imm-plans-perk">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M8 2.25L9.55 6.45L13.75 8L9.55 9.55L8 13.75L6.45 9.55L2.25 8L6.45 6.45L8 2.25Z"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <div className="imm-plans-perk-copy">
-              <div className="imm-plans-perk-title">
-                {tr(strings, "onboarding.imm.plans.perk.modelsTitle", "Included AI models")}
-              </div>
-              <div className="imm-plans-perk-detail">
-                {tr(
-                  strings,
-                  "onboarding.imm.plans.perk.modelsDetail",
-                  "Start coding right away with no separate API keys.",
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="imm-plans-perk">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="2" y="3.25" width="8.5" height="6.25" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
-              <path d="M4.25 12H8.25" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              <rect x="10.75" y="6.25" width="3.5" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.3" />
-            </svg>
-            <div className="imm-plans-perk-copy">
-              <div className="imm-plans-perk-title">
-                {tr(strings, "onboarding.imm.plans.perk.syncTitle", "Mac & iPhone sync")}
-              </div>
-              <div className="imm-plans-perk-detail">
-                {tr(
-                  strings,
-                  "onboarding.imm.plans.perk.syncDetail",
-                  "Follow live sessions and steer agents away from your desk.",
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="imm-plans-footer">
-          {state.isSignedInToCmux ? (
-            <span className="imm-plans-signed-in">✓ {tr(strings, "onboarding.agents.auth.signedIn", "Signed in")}</span>
-          ) : (
-            <Button
-              bare
-              type="button"
-              className="imm-quiet-link imm-plans-signin-link"
-              onClick={() => send("cmuxSignIn")}
-            >
-              {tr(strings, "onboarding.imm.plans.signInExisting", "Already subscribed? Sign in")}
-            </Button>
-          )}
-
-          <Button
-            bare
-            type="button"
-            className="imm-plans-free-btn"
-            onMouseEnter={() => send("playCue", { cue: "hover" })}
-            onClick={() => send("nextStage")}
-          >
-            <span>{tr(strings, "onboarding.imm.plans.continueFree", "Continue with Free")}</span>
-            <span className="imm-enter-cap" aria-hidden="true">
-              ↵
-            </span>
-          </Button>
-        </div>
-      </div>
-
-      <StepDots state={state} send={send} />
-    </div>
-  );
-}
-
 const PROMPT_LETTERS = ["c", "m", "u", "x"] as const;
 const PROMPT_CARET_GAP = 7;
 
@@ -2441,14 +2184,7 @@ function WelcomeCardStage({
 
         <div className="imm-finale-copy" data-revealed={captionRevealed}>
           <h1 className="imm-finale-title">{tr(strings, "onboarding.imm.finale.title", "Welcome to cmux")}</h1>
-          <p className="imm-finale-sub">
-            {tr(strings, "onboarding.imm.finale.sub", "You're all set. Start your first agent session.")}
-          </p>
         </div>
-      </div>
-
-      <div className="imm-bottom-cta imm-finale-footer" style={{ paddingBottom: 8 }}>
-        <StepDots state={state} send={send} />
       </div>
     </div>
   );

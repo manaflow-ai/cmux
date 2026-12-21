@@ -110,6 +110,7 @@ final class ComposerVideoBadge: UIView {
 final class ComposerVideoProgress: UIView {
     private let track = CAShapeLayer()
     private let ring = CAShapeLayer()
+    // system-spinner-ok: Messages video preparation uses the native spinner (Aziz, #81228)
     private let spinner = UIActivityIndicatorView(style: .medium)
 
     /// 0...1; negative while unknown (the spinner shows).
@@ -177,6 +178,7 @@ final class ConversationVideoOverlay: UIView {
     private let backdrop = CALayer()
     private let tint = CALayer()
     private let play = CAShapeLayer()
+    // system-spinner-ok: Messages video playback loading uses the native spinner (Aziz, #81228)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var backdropKey: BackdropKey?
 

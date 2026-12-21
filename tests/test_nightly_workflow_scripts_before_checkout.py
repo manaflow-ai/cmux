@@ -15,6 +15,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
 _PATH = r'"?(?:\$\{?GITHUB_WORKSPACE\}?/)?(?:\./)?((?:scripts/ci|\.publish-tooling/scripts/ci|\$\{?PUBLISH_TOOLING\}?/scripts/ci)/[\w./-]+)'
@@ -76,7 +82,7 @@ class ScriptsBeforeCheckout(unittest.TestCase):
         self.assertTrue(WORKFLOWS)
         for path in WORKFLOWS:
             with self.subTest(path=path.name):
-                self.assertEqual(scripts_before_checkout(yaml.safe_load(path.read_text()) or {}), [])
+                self.assertEqual(scripts_before_checkout(_safe_load_yaml(path.read_text()) or {}), [])
 
 
 if __name__ == "__main__":

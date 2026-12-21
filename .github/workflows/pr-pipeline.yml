@@ -131,7 +131,10 @@ jobs:
     # A fixed ceiling, not a sum: ci/run bounds every step by its own `timeout` in ci/steps.toml and setup and the tool
     # downloads by theirs, so a slow step is reported by the runner, not cut here. A new `alone` step no longer edits
     # this line (every concurrent one did, and conflicted: #64705, #64732). PipelineTest checks the table still fits.
-    timeout-minutes: 2880
+    # 4320, not 2880: on 2026-12-15 the table filled 2880 to the minute, so any new linux step failed PipelineTest
+    # (cmux#83278, a 300 s unit step: need 174060 s against 172800). Headroom for many steps, under the 5-day
+    # self-hosted job limit.
+    timeout-minutes: 4320
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
@@ -1207,7 +1210,7 @@ jobs:
     # The Mac setup below (Xcode, the owned build root, two cache restores of up to 8 min each), then ci/run: its
     # setup (10 min), the tool downloads (3 min), then the `alone` fast tier (tests/test_ci_step_table.py
     # holds this).
-    timeout-minutes: 173
+    timeout-minutes: 210
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.

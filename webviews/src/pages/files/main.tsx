@@ -3,6 +3,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import { TooltipProvider } from "../../ui/Tooltip";
 import table from "./generated/strings.json";
@@ -12,7 +13,11 @@ import { FilesStore } from "./store";
 import "../shared/pageBase.css";
 import "./styles.css";
 
-export function mountFilesPage(root: HTMLElement, client: PageClient | null = defaultClient()): FilesStore {
+export function mountFilesPage(
+  root: HTMLElement,
+  client: PageClient | null = defaultClient(),
+  options?: { holdPaint?: boolean },
+): FilesStore {
   const store = new FilesStore(client, (text) => navigator.clipboard.writeText(text));
   const strings = createStrings(table);
   document.documentElement.lang = strings.language;
@@ -23,7 +28,8 @@ export function mountFilesPage(root: HTMLElement, client: PageClient | null = de
       <FilesPage store={store} strings={strings} />
     </TooltipProvider>,
   );
-  void store.start();
+  const started = store.start();
+  if (options?.holdPaint) void holdFirstPaint(started);
   // Coming back to the tab lists the open folders again: an agent may have changed them.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void store.refresh();
@@ -37,4 +43,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "files") mountFilesPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "files") {
+  mountFilesPage(root, defaultClient(), { holdPaint: true });
+}

@@ -163,6 +163,42 @@ class SettingsSetTests(unittest.TestCase):
         self.assertNotIn("daemon", got)
         self.assertNotIn("daemon", control_settings.failure("x", {"error": "e", "attempts": 1, "waited_s": 0}))
 
+    def test_retries_on_timeout_until_write_lands(self):
+        clock, replies = Clock(), [{"error": "timed out"}, {"error": {"code": "timeout", "message": "RPC timed out"}},
+                                   {"ok": True}]
+
+        def call(method, params):
+            reply = replies.pop(0)
+            if "error" in reply:
+                clock.now += 25.0
+            return reply
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", sleep=clock.sleep, clock=clock)
+        self.assertNotIn("error", got)
+        self.assertEqual(got["attempts"], 3)
+        self.assertGreater(got["waited_s"], 50.0)
+
+    def test_gives_up_on_repeated_timeout_at_bound_with_daemon_report(self):
+        clock = Clock()
+
+        def call(method, params):
+            if method == "debug.daemon":
+                return {"result": {"startup": "ready", "connection": "connected"}}
+            clock.now += 25.0
+            return {"error": "timed out"}
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", sleep=clock.sleep, clock=clock)
+        self.assertEqual(got["error"], "timed out")
+        self.assertEqual(got["attempts"], 3)
+        self.assertIn("startup=ready", got["daemon"])
+
+    def test_unavailable_stays_distinct_from_timed_out(self):
+        self.assertFalse(control_settings.unavailable("timed out"))
+        self.assertTrue(control_settings.timed_out("timed out"))
+        self.assertTrue(control_settings.retryable("timed out"))
+        self.assertTrue(control_settings.retryable(UNAVAILABLE["error"]))
+        self.assertFalse(control_settings.retryable({"code": "invalid_params", "message": "bad"}))
+
     def test_extra_params_ride_along(self):
         sent = []
         control_settings.settings_set(lambda m, p: sent.append(p) or {}, ["labs", "liveCode"], True,

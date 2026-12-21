@@ -107,6 +107,8 @@ public final class SettingsController {
     @ObservationIgnored var untrackedSnapshot: CmuxConfigSnapshot = .empty
     /// The launch's read (`readAtLaunch`), adopted by the first load.
     @ObservationIgnored private var launchRead: LaunchRead?
+    /// The launch's window background write, if any (``LaunchWindowBackground``). Tests await it.
+    @ObservationIgnored var launchWindowBackgroundWrite: Task<Void, Never>?
     /// Writes `appearance.fontSmoothing` to the app's defaults on each load (the app's controller only).
     @ObservationIgnored private let appliesFontSmoothing: Bool
     /// Writes `setSetting` validated and made, by dotted key (tests check
@@ -146,8 +148,7 @@ public final class SettingsController {
     /// person about a value it ignores (`SettingsDiagnosticToasts`); tests leave it off.
     /// `rotatingFavoriteThemes`: the app's launch turns to the next starred theme when Rotate Starred
     /// Themes says so (`rotateFavoriteThemeAtLaunch`); tests leave it off.
-    /// A launch that made the settings file from nothing (``readAtLaunch(file:buildDefaults:)``) starts
-    /// the window on Glass (`startFreshInstallOnGlass`).
+    /// A new install's launch starts the window on Glass, an update's may repair it (``LaunchWindowBackground``).
     /// `untilWritable` returns once the writer can take a write (the app: the home daemon is live);
     /// those two launch writes wait for it (``launchWrite(after:_:)``). Nil: they go at once.
     public func start(announcingDiagnostics: Bool = false, rotatingFavoriteThemes: Bool = false,
@@ -165,16 +166,10 @@ public final class SettingsController {
         watcher.start()
         startManagedWatchers()
         watchThemeFiles(named: ThemeFileSetting.name(in: snapshot.root))
-        let freshInstall = launchRead?.createdEmptyFile == true // loadNow lets the launch read go
+        let file = launchRead?.file // loadNow lets the launch read go
         if loadCount == 0 { loadNow() } else { requestReload() }
         if rotatingFavoriteThemes { rotateFavoriteThemeAtLaunch(root: snapshot.root, untilWritable: untilWritable) }
-        // A task, so it reads the Ghostty blur after the launch that called this set its reader.
-        if freshInstall {
-            Task { [weak self] in
-                guard let self else { return }
-                try? await Self.launchWrite(after: untilWritable) { try await self.startFreshInstallOnGlass() }
-            }
-        }
+        if let file { launchWindowBackgroundWrite = LaunchWindowBackground.start(self, file: file, untilWritable: untilWritable) }
     }
 
     /// Runs a launch write once `untilWritable` returns, and once more after it returns again when
@@ -405,8 +400,8 @@ public final class SettingsController {
         fileprivate let loaded: Loaded
         public let fileURL: URL
         let buildDefaults: SettingsBuildDefaults
-        /// This launch made the settings file from nothing (`CmuxConfigFile.LaunchFile`): a fresh install.
-        var createdEmptyFile = false
+        /// The launch's settings file (`CmuxConfigFile.LaunchFile`): a new install, or an update to repair.
+        var file: CmuxConfigFile.LaunchFile?
         /// The app's own launch read: each load writes `appearance.fontSmoothing` to the app's defaults.
         var appliesFontSmoothing = false
         public var snapshot: CmuxConfigSnapshot { loaded.snapshot }
@@ -465,7 +460,7 @@ public final class SettingsController {
                                                valid: (densities: Set<String>, metrics: Set<String>),
                                                mark: (String) -> Void = { _ in }) -> LaunchRead {
         var read = readAtLaunch(fileURL: file.url, managedReader: managedReader, buildDefaults: buildDefaults, valid: valid, mark: mark)
-        read.createdEmptyFile = file.createdEmpty
+        read.file = file
         read.appliesFontSmoothing = true
         return read
     }

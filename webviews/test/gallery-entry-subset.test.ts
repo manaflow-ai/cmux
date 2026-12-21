@@ -3,7 +3,17 @@
 // registry glob's own imports become empty modules, so an entry another module imports is still built for it.
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { entrySubsetFiles, galleryEntrySubset, readEntryIndex } from "../dev-server/galleryHost";
+import {
+  ALL_GALLERY_INPUTS,
+  FRAME_ONLY_GALLERY_INPUTS,
+  FRAME_ONLY_NO_DIFF_WORKER_INPUTS,
+  entrySubsetFiles,
+  entrySubsetHosts,
+  galleryBuildInputs,
+  galleryEntrySubset,
+  readEntryIndex,
+  subsetNeedsDiffWorker,
+} from "../dev-server/galleryHost";
 
 const webviews = path.resolve(import.meta.dir, "..");
 const registry = path.join(webviews, "src/gallery/registry.ts");
@@ -58,5 +68,66 @@ describe("gallery entry subset", () => {
       const { resolveId } = hooks(entries);
       expect(await resolveId.call(context, relative("agent-pane.long-report"), registry, {})).toBeNull();
     }
+  });
+
+  test("pure component subset stubs unreachable ./pages and ./agentPane hosts in frame/main.ts", async () => {
+    const frameMain = path.join(webviews, "src/gallery/frame/main.ts");
+    const ids = "agent-pane.computer-use-preview,agent-pane.elevation-card,agent-pane.glass-toolbar";
+    const files = entrySubsetFiles(ids.split(","))!;
+    expect(entrySubsetHosts(files)).toEqual(new Set(["component"]));
+    expect(subsetNeedsDiffWorker(files)).toBe(false);
+
+    const { resolveId, load } = hooks(ids);
+    const pages = (await resolveId.call(context, "./pages", frameMain, {})) as string;
+    const agentPane = (await resolveId.call(context, "./agentPane", frameMain, {})) as string;
+    expect(pages.startsWith("\0")).toBe(true);
+    expect(agentPane.startsWith("\0")).toBe(true);
+    expect(load(pages)).toBe("export {};");
+    expect(load(agentPane)).toBe("export {};");
+    expect(await resolveId.call(context, "./component", frameMain, {})).toBeNull();
+  });
+
+  test("agent-pane subset keeps ./agentPane and stubs ./pages; page subset keeps ./pages", async () => {
+    const frameMain = path.join(webviews, "src/gallery/frame/main.ts");
+    const apFiles = entrySubsetFiles(["agent-pane.transcript"])!;
+    expect(entrySubsetHosts(apFiles)).toEqual(new Set(["agent-pane"]));
+    const apHooks = hooks("agent-pane.transcript");
+    expect(await apHooks.resolveId.call(context, "./agentPane", frameMain, {})).toBeNull();
+    const apPages = (await apHooks.resolveId.call(context, "./pages", frameMain, {})) as string;
+    expect(apPages.startsWith("\0")).toBe(true);
+
+    const pageId = Object.keys(index).find(
+      (id) => index[id]!.includes("pages/settings/") || id.startsWith("pages.settings"),
+    )!;
+    expect(pageId).toBeDefined();
+    const pageFiles = entrySubsetFiles([pageId])!;
+    expect(entrySubsetHosts(pageFiles)).toEqual(new Set(["pages"]));
+    expect(subsetNeedsDiffWorker(pageFiles)).toBe(true);
+    const pageHooks = hooks(pageId);
+    expect(await pageHooks.resolveId.call(context, "./pages", frameMain, {})).toBeNull();
+  });
+
+  test("galleryBuildInputs respects CMUX_GALLERY_FRAME_ONLY and fails closed on mock-app or page subsets", () => {
+    expect(galleryBuildInputs("agent-pane.glass-toolbar", "0")).toEqual({ ...ALL_GALLERY_INPUTS });
+    expect(galleryBuildInputs("agent-pane.glass-toolbar", undefined)).toEqual({ ...ALL_GALLERY_INPUTS });
+    expect(galleryBuildInputs("agent-pane.glass-toolbar", "1")).toEqual({ ...FRAME_ONLY_NO_DIFF_WORKER_INPUTS });
+    expect(galleryBuildInputs("font-study.screen", "1")).toEqual({ ...ALL_GALLERY_INPUTS });
+    expect(galleryBuildInputs("", "1")).toEqual({ ...FRAME_ONLY_GALLERY_INPUTS });
+    const pageId = Object.keys(index).find(
+      (id) => index[id]!.includes("pages/settings/") || id.startsWith("pages.settings"),
+    )!;
+    expect(galleryBuildInputs(pageId, "1")).toEqual({ ...FRAME_ONLY_GALLERY_INPUTS });
+  });
+
+  test("registry.ts transform replaces import.meta.glob with only the kept entries", () => {
+    const plugin = galleryEntrySubset("agent-pane.glass-toolbar") as unknown as {
+      transform: { handler: (code: string, id: string) => { code: string } | null };
+    };
+    const sample = 'const loaders = import.meta.glob("../**/*.gallery.{ts,tsx}", { import: "default" });';
+    const out = plugin.transform.handler(sample, registry);
+    expect(out).not.toBeNull();
+    expect(out!.code).toContain("GlassToolbar.gallery.tsx");
+    expect(out!.code).not.toContain("import.meta.glob");
+    expect(out!.code).not.toContain("ElevationCard.gallery.tsx");
   });
 });

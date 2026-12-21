@@ -78,6 +78,11 @@ impl AcpmuxSocket {
         Self { path, phone: mux.control_clients().phone_lane_device(client) }
     }
 
+    /// Whether this link is a paired phone's daemon lane (it names the phone to acpmux).
+    pub(crate) fn names_phone(&self) -> bool {
+        self.phone.is_some()
+    }
+
     /// [`AcpmuxSocket::for_client`] on this machine's acpmux socket; `None` when it has none.
     pub(crate) fn of_client(mux: &crate::mux::Mux, client: u64) -> Option<Self> {
         let path = mux.control_clients().agent_sessions.socket()?;
@@ -407,6 +412,8 @@ pub(crate) struct AcpmuxLink {
     /// A reply waited for past its call's timeout ([`AcpmuxLink::call_while_alive_or_late`]): `close`
     /// leaves the socket open for it, and the wait closes it when it ends.
     late: AtomicBool,
+    /// This acpmux's `initialize` reply, read once (`list_gate`'s `hello`).
+    hello: OnceLock<Value>,
     /// The capability ids this acpmux serves, read once (`list_gate`'s `capabilities`).
     capabilities: OnceLock<Vec<String>>,
 }
@@ -449,6 +456,7 @@ impl AcpmuxLink {
             next_id: AtomicU64::new(1),
             closed: Arc::new(AtomicBool::new(false)),
             late: AtomicBool::new(false),
+            hello: OnceLock::new(),
             capabilities: OnceLock::new(),
         });
         let pending = link.pending.clone();

@@ -66,6 +66,17 @@ fn an_account_route_points_its_cli_at_the_account_home() {
     );
     assert!(!env.set.contains_key("CLAUDE_CONFIG_DIR"));
 
+    let antigravity = route(json!({"kind": "direct-subscription", "families": ["antigravity"],
+                                   "accountHome": "/Users/x/.cmux/accounts/antigravity-2"}))
+    .unwrap();
+    let env = routes::env_for(&antigravity, "antigravity", Path::new("/nonexistent")).unwrap();
+    assert_eq!(
+        env.set.get("GEMINI_HOME").map(String::as_str),
+        Some("/Users/x/.cmux/accounts/antigravity-2")
+    );
+    assert_eq!(antigravity.file.provider(), "antigravity");
+    assert_eq!(antigravity.view()["accountHome"], "/Users/x/.cmux/accounts/antigravity-2");
+
     let agy = route(json!({"kind": "direct-subscription", "families": ["antigravity"],
                            "accountHome": "/Users/x/.cmux/accounts/antigravity-2"}))
     .unwrap();
@@ -109,6 +120,9 @@ fn an_account_home_is_one_clis_absolute_folder_on_a_subscription_route() {
     // An empty or non-string home is refused, never the default login.
     let own = dirs::home_dir().unwrap().join(".claude");
     let params = json!({"kind": "direct-subscription", "families": ["claude"], "accountHome": own});
+    assert!(bad(params).contains("own folder"));
+    let own_gemini = dirs::home_dir().unwrap().join(".gemini");
+    let params = json!({"kind": "direct-subscription", "families": ["antigravity"], "accountHome": own_gemini});
     assert!(bad(params).contains("own folder"));
     for empty in [json!(""), json!(7)] {
         let params = json!({"kind": "direct-subscription", "families": ["claude"],
@@ -378,6 +392,30 @@ async fn a_chat_on_a_second_claude_account_keeps_that_account() {
         local.env_of(&chat, "CLAUDE_CONFIG_DIR").await,
         format!("CLAUDE_CONFIG_DIR={}", work.display())
     );
+
+    // Add a second isolated account home and make it the family default.
+    let alt = root.join("claude-alt");
+    local
+        .ok(
+            "_acpmux/route/add",
+            json!({
+                "id": "claude-alt",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+                "accountHome": alt,
+            }),
+        )
+        .await;
+    local
+        .ok("_acpmux/route/default.set", json!({"scope": "family:claude", "routeId": "claude-alt"}))
+        .await;
+
+    // route/list for `fork` (pinned to `work`, no explicit chat binding) must still report `claude-work`, not the new family default `claude-alt`.
+    let listed = local.ok("_acpmux/route/list", json!({"sessionId": fork})).await;
+    assert_eq!(listed["active"]["routeId"], "claude-work", "{listed}");
+    // route/list for `before` (started in the built-in CLI login) must report active: null, not `claude-alt`.
+    let listed_before = local.ok("_acpmux/route/list", json!({"sessionId": before})).await;
+    assert!(listed_before["active"].is_null(), "{listed_before}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

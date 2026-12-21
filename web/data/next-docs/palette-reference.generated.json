@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1528,
+    "entries": 1530,
     "shortcuts": 211
   },
   "sections": [
@@ -1498,16 +1498,16 @@
           "command": null
         },
         {
+          "id": "openFolder",
+          "title": "Open Folder in New Workspace…",
+          "shortcut": "⌘O",
+          "command": "cmux workspace open-folder"
+        },
+        {
           "id": "palette.openFolderInVSCodeInline",
           "title": "Open Folder in VS Code (Inline)…",
           "shortcut": null,
           "command": "cmux workspace open-folder-in-vs-code-inline"
-        },
-        {
-          "id": "openFolder",
-          "title": "Open Folder…",
-          "shortcut": "⌘O",
-          "command": "cmux workspace open-folder"
         },
         {
           "id": "space.openInNewWindow",
@@ -2013,6 +2013,12 @@
       "id": "category.pane",
       "title": "Panes",
       "entries": [
+        {
+          "id": "helper.add",
+          "title": "Add Helper App…",
+          "shortcut": null,
+          "command": "cmux helper add"
+        },
         {
           "id": "new.agentChat",
           "title": "Agent Chat",
@@ -2638,6 +2644,12 @@
           "command": "cmux pane open-find-as"
         },
         {
+          "id": "helper.open",
+          "title": "Open Helper App…",
+          "shortcut": null,
+          "command": "cmux helper open"
+        },
+        {
           "id": "file.openRecoveredDraft",
           "title": "Open Recovered Draft…",
           "shortcut": null,
@@ -2648,6 +2660,12 @@
           "title": "Open Vault as Pane",
           "shortcut": null,
           "command": "cmux pane open-vault-as"
+        },
+        {
+          "id": "helper.remove",
+          "title": "Remove Helper App…",
+          "shortcut": null,
+          "command": "cmux helper remove"
         },
         {
           "id": "renamePane",
@@ -3674,6 +3692,12 @@
           "title": "Next Tab or Workspace",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "appPane.open",
+          "title": "Open App in Pane…",
+          "shortcut": null,
+          "command": "cmux app-pane open"
         },
         {
           "id": "tab.pictureInPicture",
@@ -6634,12 +6658,6 @@
           "command": null
         },
         {
-          "id": "chief.openUsage",
-          "title": "Chief Usage",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "chief.openViews",
           "title": "Chief View Gallery",
           "shortcut": null,
@@ -6995,7 +7013,7 @@
         },
         {
           "id": "palette.newCloudChat",
-          "title": "New Cloud Chat",
+          "title": "New Cloud Chat Tab",
           "shortcut": null,
           "command": null
         },
@@ -9144,12 +9162,6 @@
         {
           "id": "palette.pro.upgrade",
           "title": "Upgrade to cmux Pro",
-          "shortcut": null,
-          "command": null
-        },
-        {
-          "id": "usage.open",
-          "title": "Usage & Billing",
           "shortcut": null,
           "command": null
         },

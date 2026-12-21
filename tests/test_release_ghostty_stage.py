@@ -10,6 +10,13 @@ from unittest.mock import patch
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("stage", ROOT / "scripts/cmux-next/release_ghostty_stage.py")
 stage = importlib.util.module_from_spec(SPEC)
@@ -17,7 +24,7 @@ SPEC.loader.exec_module(stage)
 
 
 def steps(workflow, job):
-    doc = yaml.safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text())
+    doc = _safe_load_yaml((ROOT / f".github/workflows/{workflow}.yml").read_text())
     return {step.get("name"): step for step in doc["jobs"][job]["steps"]}
 
 
@@ -131,6 +138,17 @@ class ReleaseGhosttyStage(unittest.TestCase):
             with patch.object(stage.time, "sleep", side_effect=worker):
                 stage.pull(self.inputs)
             self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
+
+    def test_host_without_store_is_a_clean_miss(self):
+        out = Path("github-output")
+        out.write_text("")
+        with patch.object(stage, "STORE", Path("no-such-store")), \
+                patch.object(stage, "inputs", return_value=self.inputs), \
+                patch.dict(os.environ, GITHUB_OUTPUT=str(out.resolve())):
+            self.assertEqual(stage.main("restore"), 0)
+        self.assertNotIn("hit=true", out.read_text())
+        self.assertFalse(stage.DEST.exists())
+        self.assertFalse(Path("no-such-store").exists())
 
     def test_wrong_signer_never_installs(self):
         doc = json.loads(stage.MANIFEST.read_bytes())

@@ -6,8 +6,8 @@ description: "Automate cmux browser tabs without stealing focus: open sites, rea
 # Browser Automation with cmux
 
 Use this skill to open a page in cmux, read it, and fill or click elements from
-a script or agent. Every command below targets a browser tab by id, so nothing
-depends on which tab is visibly focused.
+a script or agent. Target the requested tab explicitly, even if another tab
+has focus.
 
 ## Pick the surface
 
@@ -17,9 +17,10 @@ storage, downloads, history and incognito tabs. Reach it in this order:
 
 1. MCP tools `browser_repl_eval`, `browser_repl_open`, `browser_repl_list`,
    `browser_repl_reset`, `browser_repl_close`, `browser_repl_guide` from the
-   `cmux` MCP server. cmux attaches that server to every agent session it
-   starts; `"mcp": {"enabled": false}` in `~/.config/cmux/cmux-next.json` turns
-   it off.
+   `cmux` MCP server. If only `cmux_exec` is listed, call these tools inside
+   its script, for example `return await cmux.browser_repl_guide({})`.
+   cmux attaches that server to every agent session it starts unless
+   `"mcp": {"enabled": false}` in `~/.config/cmux/cmux-next.json` turns it off.
 2. The bundled CLI, from the app's `Contents/Resources/bin`:
    `cmux-browser-host eval --session NAME 'await page.goto("https://example.com"); snapshot()'`
    (also `list`, `close --session NAME`, `guide`). `cmux browser repl` is
@@ -28,20 +29,35 @@ storage, downloads, history and incognito tabs. Reach it in this order:
 Which host a call reaches: the browser host of the daemon your session
 belongs to (`CMUX_TUI_SOCKET`; a Chief's agents name it through the Chief
 home's `state/app-daemon.sock` link). Only that host reaches the app's own
-tabs (`engine: "cef"`, `tabs.list({ all: true })`). When a call answers
-`engine_unavailable: ... not connected` or `tabs.list({ all: true })` is
-empty while the person's tabs are open, the app's tabs are still driven in
-the background with the per-tab commands below (`cmux browser <tab_…>
-snapshot|click|type|upload ...`). Never switch the person's window, workspace
-or tab to reach a cmux tab, and never use Computer Use on the cmux window for
-a web page: report the error with the socket it names instead.
+tabs. A session opened with no engine (`auto`) is on the app's tabs whenever
+the app is connected, so `tabs.list({ all: true })` lists the person's tabs,
+splits and signed-in pages, and `tabs.use("tab_…")` drives one in place, with
+the agent cursor. In an agent chat the `cmux` MCP server names your session
+for you (`agent-<chat id>`); elsewhere pass a `session` name of your own (the
+shared `default` session stays headless). Pass `engine: "headless"` only for
+a separate browser the person never sees.
+
+The per-tab commands below (`cmux browser <tab_…> snapshot|click|type|upload
+...`) are for one quick action, not a fallback: when `tabs.list({ all: true })`
+is empty while the person's tabs are open, the session is a headless one from
+before (`browser_repl_close` it and call again) or the call reached a host no
+app dials (`engine_unavailable: ... not connected`): report that with the
+socket it names. Never switch the person's window, workspace or tab to reach a
+cmux tab, and never use Computer Use on the cmux window for a web page.
 
 Read [references/repl-guide.md](references/repl-guide.md) (the REPL's own
 guide) before the first call. What it gives you that the per-tab commands
 below do not:
 
-- Tabs: `tabs.list()` reads every tab without waking it; `tabs.open(url, {
-  incognito: true })` opens a tab that keeps no cookie, history or state;
+- `browser_repl_list` lists sessions. In `browser_repl_eval`,
+  `await tabs.list()` lists tabs in the workspace without waking them.
+  Use `await tabs.list({ all: true })` to include other workspaces and windows.
+  Listing leaves `page` unchanged. To target an existing tab, call
+  `await tabs.use("tab_…")` with its id or the person's tab link in that
+  session before using `page` or `snapshot()`. This changes the REPL's
+  current page without moving focus.
+- `tabs.open(url, { incognito: true })` opens a tab that keeps no cookie,
+  history or state.
   `session.configure({ incognito: true })` makes every later tab of the
   session incognito.
 - History: `tabs.history({ query, from, to, limit })` searches cmux browser

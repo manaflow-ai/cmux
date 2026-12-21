@@ -14,6 +14,10 @@
 #                  else the default walk. The controller caps an arg at 2048 characters, so pass a real file
 #                  gzipped: state64=$(gzip -9n < steps.json | base64 | tr -d '\n'); plain base64 still works
 #   video=0        no video.mp4
+#   hz=N           the refresh rate of the virtual main display the look runs on (default 120; hz=0: the Mac's own
+#                  60 Hz screen). The video is the copy's own `window.record` (hot-verify.py Video): every frame the
+#                  window server composites, so the screen's rate is the video's. Leo, 2026-12-14: 120 Hz videos
+#                  on every UI PR
 #   record=PATH    a recording script at the head (scripts/..., a .py), for a change that shows only while a gesture
 #                  runs (cmux#78469: a tab drag torn off and brought back). The head and the nightly's own commit are
 #                  then both built with CMUX_BENCH_HOOKS (lib/bench-swift-defines.sh: the debug.* control surface,
@@ -33,13 +37,14 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/ui-proof-look"
 rm -rf "$out" && mkdir -p "$out"
-head="" pr="" state64="" video=1 nightly="" rec_script="" rec_args=""
+head="" pr="" state64="" video=1 nightly="" rec_script="" rec_args="" hz=120
 for arg in "$@"; do
   case "$arg" in
     head=*) head="${arg#head=}" ;;
     pr=*) pr="${arg#pr=}" ;;
     state64=*) state64="${arg#state64=}" ;;
     video=0|video=1) video="${arg#video=}" ;;
+    hz=0|hz=60|hz=120) hz="${arg#hz=}" ;;
     nightly=https://*) nightly="${arg#nightly=}" ;;
     record=*) rec_script="${arg#record=}" ;;
     record_args=*) rec_args="${arg#record_args=}" ;;
@@ -58,6 +63,7 @@ hv="$root/scripts/cmux-next/hot-verify.py"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ui-proof-look.XXXXXX")"
 mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 cleanup() {
+  [[ -n "${vdisplay_pid:-}" ]] && kill "$vdisplay_pid" >/dev/null 2>&1
   python3 "$hv" stop --side upl-look --remove >/dev/null 2>&1 || true
   "$side" remove upl-head >/dev/null 2>&1 || true
   "$side" remove upl-base >/dev/null 2>&1 || true
@@ -141,8 +147,14 @@ if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
   measure_fetch_commit "$root" "$commit" 2>>"$out/fetch.err" || true
   since="$(python3 -I -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(int(sys.argv[1]) - 86400, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' \
     "$(git -C "$root" show -s --format=%ct "$commit" 2>/dev/null || date +%s)")"
-  git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
-    --shallow-since="$since" origin "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+  # Each of measure_fetch_remotes in turn (origin, the host mirror, the public repository): the step's source has no
+  # origin, so an origin-only fetch here never ran there.
+  since_fetched=""
+  while IFS= read -r remote; do
+    measure_git_fetch "$root" --shallow-since="$since" "$remote" "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+      && { since_fetched=1; break; }
+  done < <(measure_fetch_remotes "$root")
+  [[ -n "$since_fetched" ]] \
     && echo "UPL history since $since fetched for the head's own fork" \
     || echo "UPL could not fetch history since $since; the plan's own fork may stop at the shallow edge"
 fi
@@ -246,6 +258,30 @@ if [[ -n "$state64" ]]; then
   state_args=(--state "$work/steps.json")
 fi
 [[ "$video" == 0 ]] && video_args=(--no-video)
+# The look on a virtual main display at hz= (scripts/ci/frame-pacing/vdisplay.m, as perf-stress-session.py's
+# start_vdisplay): the minis' own screens are 60 Hz, and a window server compositing at 60 Hz gives 60 frames a
+# second to any recorder. It ends with the script (cleanup) or by itself after 5400 s.
+vdisplay_pid=""
+if [[ "$video" == 1 && "$hz" != 0 ]]; then
+  vd="$work/VDisplay.app/Contents"
+  mkdir -p "$vd/MacOS" && cp "$root/scripts/ci/frame-pacing/VDisplay-Info.plist" "$vd/Info.plist"
+  if xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
+      "$root/scripts/ci/frame-pacing/vdisplay.m" -o "$vd/MacOS/VDisplay" >"$out/vdisplay.build" 2>&1; then
+    "$vd/MacOS/VDisplay" "$hz" 5400 main 1920x1200 >"$out/vdisplay.out" 2>&1 &
+    vdisplay_pid=$!
+    for _ in $(seq 60); do grep -q '^ready\|^error' "$out/vdisplay.out" 2>/dev/null && break; sleep 0.5; done
+    line="$(grep -m1 '^ready\|^error' "$out/vdisplay.out" 2>/dev/null)"
+    read -r -a parts < <(printf '%s\n' "$line")
+    if [[ "${parts[0]:-}" == ready && "${parts[3]:-}" == "main=${parts[1]:-}" ]]; then
+      echo "UPL display virtual ${hz} Hz main: $line"
+    else
+      echo "UPL display: the ${hz} Hz virtual display did not come up as main (${line:-no line}); the look runs on the Mac's own screen"
+      kill "$vdisplay_pid" >/dev/null 2>&1; vdisplay_pid=""
+    fi
+  else
+    echo "UPL display: vdisplay.m did not compile ($(tail -c 300 "$out/vdisplay.build" | tr '\n' ' ')); the look runs on the Mac's own screen"
+  fi
+fi
 # The before copy: the bench build of NIGHTLY's own commit when there is one (record=), else NIGHTLY. A release NIGHTLY
 # has no debug.window_snapshot, so on a Mac whose step user has no Screen Recording grant its before shots all failed
 # ("could not create image from window", cmux#78469's look on 2026-12-11) and the record said "did not run"; the bench

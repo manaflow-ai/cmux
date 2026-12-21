@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextBridge
+import CmuxNextCompat
 import CmuxNextBrowser
 import Foundation
 import Testing

@@ -468,7 +468,7 @@ public final class AgentPaneView: NSView {
             guard let window = self?.window else { return }
             CmuxToastCenter.shared.show(toast, in: window)
         }
-        installHostGlass()
+        installHostGlass(); model.onNewTabChange = { [weak self] in self?.topBar.handleNewTabChange() }
     }
 
     private func applyIconFamily() {
@@ -728,7 +728,7 @@ public final class AgentPaneView: NSView {
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
         // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (a drawn-away chat must not stay hidden).
-        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
+        sightMayHaveChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 
@@ -779,8 +779,8 @@ public final class AgentPaneView: NSView {
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }
 
-    /// The page's surface for overrides (R55): new tab page until a chat starts.
-    var surfaceKind: SurfaceKind { model.newTab != nil ? .newTabPage : .agentPane }
+    /// The page's surface for overrides (R55): new tab page while its New Tab view is shown, else agent pane.
+    var surfaceKind: SurfaceKind { topBar.drawsNewTab ? .newTabPage : .agentPane }
 
     /// Pushes ``shortcuts`` to the page.
     func applyShortcuts() {

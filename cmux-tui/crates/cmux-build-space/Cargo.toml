@@ -27,6 +27,7 @@ path = "../cmux-scope"
 optional = true
 
 [dependencies.tokio]
-workspace = true
+version = "1"
+default-features = false
 optional = true
-features = ["net", "io-util", "rt", "sync", "macros", "time"]
+features = ["io-util", "net", "time"]

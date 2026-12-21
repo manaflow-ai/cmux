@@ -152,6 +152,7 @@ jobs:
             scripts/ci/cmux_next_media_runner.py
             scripts/ci/mac_grants.py
             scripts/ci/pr_runner_pool.py
+            scripts/ci/pr_runner_pool_legacy.py
             scripts/ci/github_spend.py
             scripts/ci/deadline_http.py
             scripts/ci/media_auto_tour.py

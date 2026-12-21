@@ -49,7 +49,9 @@ fn params_of(file: &routes::RouteFile) -> Value {
 }
 
 fn is_builtin_route_id(id: &str) -> bool {
-    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
+    id == routes::CODEX_LOGIN_ROUTE_ID
+        || id == routes::CLAUDE_LOGIN_ROUTE_ID
+        || id == routes::ANTIGRAVITY_LOGIN_ROUTE_ID
 }
 
 fn enrich_route_view(
@@ -69,12 +71,21 @@ fn enrich_route_view(
         routes::RouteKind::DirectSubscription => {
             if let Some(home) = route.file.account_home.as_deref() {
                 let path = Path::new(home);
-                let login = if route.serves("codex") && !route.serves("claude") {
+                let login = if route.serves("codex")
+                    && !route.serves("claude")
+                    && !route.serves("antigravity")
+                {
                     Some(super::accounts::codex_login(path))
-                } else if route.serves("claude") && !route.serves("codex") {
+                } else if route.serves("claude")
+                    && !route.serves("codex")
+                    && !route.serves("antigravity")
+                {
                     Some(super::accounts::claude_login(Some(path)))
-                } else if route.serves("antigravity") {
-                    Some(super::accounts::antigravity_login(path))
+                } else if route.serves("antigravity")
+                    && !route.serves("codex")
+                    && !route.serves("claude")
+                {
+                    Some(super::accounts::antigravity_login(Some(path)))
                 } else {
                     None
                 };
@@ -160,18 +171,60 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
     Value::Object(map)
 }
 
+struct SessionRouteInfo {
+    session_id: String,
+    workspace: Option<String>,
+    family: String,
+    chat_store: Option<std::path::PathBuf>,
+    has_home: bool,
+}
+
 fn list_response(
     dir: Option<&Path>,
     state: &Path,
-    session_info: Option<(String, Option<String>, String)>,
+    session_info: Option<SessionRouteInfo>,
 ) -> Value {
     let (list, problems) = routes::load(dir);
     let bindings = routes::bindings(state);
     let (active, family) = match session_info {
-        Some((session_id, workspace, family)) => {
-            let active = routes::bound_route(&bindings, &session_id, workspace.as_deref(), &family)
-                .map(|(id, scope)| json!({"routeId": id, "scope": scope}));
-            (active, Some(family))
+        Some(info) => {
+            let mut active = routes::bound_route(
+                &bindings,
+                &info.session_id,
+                info.workspace.as_deref(),
+                &info.family,
+            );
+            // A started chat pinned to a non-shared account home stays on that account even if
+            // the family default moved later; reflect its actual account instead of a stale default.
+            if info.has_home {
+                let bound_route_obj =
+                    active.as_ref().and_then(|(id, _)| routes::find(dir, id).ok());
+                let bound_conflicts = bound_route_obj.as_ref().is_some_and(|route| {
+                    crate::route_account::switch_allowed(info.chat_store.as_deref(), route).is_err()
+                });
+                if let Some(store) = info.chat_store.as_deref() {
+                    let needs_store_route = bound_conflicts
+                        || (active.is_none()
+                            && !(info.family == "codex"
+                                && crate::route_shadow::codex_base().is_some_and(|base| {
+                                    crate::route_shadow::shares_conversations(store, &base)
+                                })));
+                    if needs_store_route {
+                        active = list
+                            .iter()
+                            .find(|r| {
+                                !is_builtin_route_id(&r.id)
+                                    && r.serves(&info.family)
+                                    && r.file.account_home.as_deref().map(Path::new) == Some(store)
+                            })
+                            .map(|r| (r.id.clone(), "chat"));
+                    }
+                } else if bound_conflicts {
+                    active = None;
+                }
+            }
+            let active = active.map(|(id, scope)| json!({"routeId": id, "scope": scope}));
+            (active, Some(info.family))
         }
         None => (None, None),
     };
@@ -236,7 +289,15 @@ pub(super) async fn handle(
                     let meta = s.meta();
                     let family = hub.config.read().await.family(&meta.harness).unwrap_or_default();
                     let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").cloned();
-                    Some((s.id.clone(), workspace, family))
+                    let has_home = crate::route_account::has_home(&meta);
+                    let chat_store = meta.chat_store.clone();
+                    Some(SessionRouteInfo {
+                        session_id: s.id.clone(),
+                        workspace,
+                        family,
+                        chat_store,
+                        has_home,
+                    })
                 }
                 None => None,
             };
@@ -246,9 +307,15 @@ pub(super) async fn handle(
                 // The CLIs' own sign-ins (Antigravity, ...) beside Claude's and Codex's: signed in,
                 // with the email Settings shows, so the picker never falls back to "CLI login".
                 if let Some(builtins) = reply.get_mut("builtins").and_then(Value::as_object_mut) {
+                    let bindings = routes::bindings(&state);
                     for (family, email) in super::connections::native_builtins(&config) {
                         let mut entry = serde_json::Map::new();
-                        entry.insert("enabled".into(), json!(true));
+                        let enabled = if family == "antigravity" {
+                            super::accounts::antigravity_login_enabled(&bindings)
+                        } else {
+                            true
+                        };
+                        entry.insert("enabled".into(), json!(enabled));
                         entry.insert("signedIn".into(), json!(true));
                         if let Some(email) = email {
                             entry.insert("email".into(), json!(email));
@@ -415,14 +482,36 @@ mod tests {
         .unwrap();
         routes::add(Some(&dir), "claude-work", &work_file, false).unwrap();
 
+        // Added Antigravity subscription route with isolated oauth token.
+        let agy_home = root.path().join("antigravity-work");
+        std::fs::create_dir_all(agy_home.join("antigravity-cli")).unwrap();
+        std::fs::write(
+            agy_home.join("antigravity-cli/antigravity-oauth-token"),
+            r#"{"token":{"access_token":"x"},"id_token_email":"agy-work@cmux.dev"}"#,
+        )
+        .unwrap();
+        let agy_file = routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["antigravity"],
+            "name": "Antigravity Work",
+            "accountHome": agy_home.display().to_string(),
+        }))
+        .unwrap();
+        routes::add(Some(&dir), "antigravity-work", &agy_file, false).unwrap();
+
         let reply = list_response(Some(&dir), &state, None);
         let listed = reply["routes"].as_array().unwrap();
         assert!(!listed.iter().any(|r| r["id"] == routes::CODEX_LOGIN_ROUTE_ID), "{reply}");
         assert!(!listed.iter().any(|r| r["id"] == routes::CLAUDE_LOGIN_ROUTE_ID), "{reply}");
+        assert!(!listed.iter().any(|r| r["id"] == routes::ANTIGRAVITY_LOGIN_ROUTE_ID), "{reply}");
         let work = listed.iter().find(|r| r["id"] == "claude-work").expect("claude-work");
         assert_eq!(work["enabled"], true);
         assert_eq!(work["signedIn"], true);
         assert_eq!(work["email"], "work@cmux.dev");
+        let agy = listed.iter().find(|r| r["id"] == "antigravity-work").expect("antigravity-work");
+        assert_eq!(agy["enabled"], true);
+        assert_eq!(agy["signedIn"], true);
+        assert_eq!(agy["email"], "agy-work@cmux.dev");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
     }

@@ -1,0 +1,19 @@
+{
+  "id": "compose-rows-move-as-one",
+  "title": "A row that opens or closes in place in the Workspaces compose panel (Open Recent, New Agent Chat) moves the rows around it as rigid units, each row's icon and words together, on one curve with no overshoot; its choices fade in and out in place",
+  "source": [
+    "regression:compose-rows-move-as-one",
+    "aziz:2026-12-19"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceComposeDisclosureMotionTests",
+    "CmuxMobileWorkspacesTests/WorkspaceComposeOpenRecentTests"
+  ],
+  "ui": [
+    "WorkspaceComposeOpenRecentUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspaceComposeDisclosureMotionTests.swift"
+  ]
+}

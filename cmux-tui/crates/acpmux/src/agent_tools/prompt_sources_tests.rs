@@ -29,26 +29,21 @@ fn context_sources_match_the_emitted_mcp_base_and_mode() {
         let parts = tools().listing(all).context_parts(false);
         let base = parts.iter().find(|p| p.id == "cmux-source-mcp-base").unwrap();
         let expected = if all { BASE_INSTRUCTIONS } else { CODE_MODE_INSTRUCTIONS };
-        let expected = format!("{expected} {ASKING_RULE}");
-        assert_eq!(base.text.as_deref(), Some(expected.as_str()));
-        assert_eq!(base.tokens, estimated_tokens(&expected));
+        assert_eq!(base.text.as_deref(), Some(expected));
+        assert_eq!(base.tokens, estimated_tokens(expected));
+        for rule in ["in_progress", "idempotency_key", "may have run", "check its effect first"] {
+            assert!(expected.contains(rule), "missing {rule} in {expected}");
+        }
         assert_eq!(base.source_bytes, Some(expected.len() as u64));
         assert_eq!(base.channel.as_deref(), Some("mcp-instructions"));
         assert!(base.included && !base.editable);
         assert_eq!(base.measurement, "estimated");
-        assert_eq!(
-            parts
-                .iter()
-                .filter(|p| p.text.as_deref().is_some_and(|s| s.contains(ASKING_RULE)))
-                .count(),
-            1
-        );
+        assert!(!expected.contains("Decide, say why") && !expected.contains("product taste"));
     }
     let mut allowed = tools();
     allowed.servers[0].env.push((MCP_TOOLS_ENV.into(), "agents_snapshot".into()));
     let base = allowed.context_parts(false).remove(0);
-    let expected = format!("{BASE_INSTRUCTIONS} {ASKING_RULE}");
-    assert_eq!(base.text.as_deref(), Some(expected.as_str()));
+    assert_eq!(base.text.as_deref(), Some(BASE_INSTRUCTIONS));
     assert!(base.label.contains("filtered tool listing"));
 }
 
@@ -75,7 +70,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
     assert_eq!(skills.len(), compiled - 1);
     assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-sudo")), "{skills:?}");
     assert!(skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-computer-use")), "{skills:?}");
-    assert!(skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-chat")), "{skills:?}");
+    assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-chat")), "{skills:?}");
     for skill in &skills {
         let text = skill.text.as_deref().unwrap();
         assert!(text.starts_with("name:"));
@@ -93,6 +88,9 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
     let mut no_plugin = tools();
     no_plugin.plugin_dir = None;
     assert!(!no_plugin.context_parts(true).iter().any(|p| p.source == "cmux-skill-listing"));
+    assert!(no_plugin.context_parts(true).iter().any(|p| p.source == "cmux-hook"));
+    let gated = tools().for_claude_guidance();
+    assert_eq!(gated.plugin_dir, None, "agents.guidance.claude defaults off");
     assert!(AgentTools::default().context_parts(true).is_empty());
     let mut meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
         "schema":"acpmux.session.v1", "id":"s", "name":"s", "harness":"claude",

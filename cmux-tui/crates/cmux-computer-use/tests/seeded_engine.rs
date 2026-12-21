@@ -312,7 +312,10 @@ fn seeded_engine_restart_receipts() {
             assert!(!out.is_error, "seed={seed}: {}", out.body);
             // Crash checkpoint: a start receipt exists, the worker never
             // records a result. Delivery is unknown to the new worker.
-            engine.sessions().begin("a", "interrupted");
+            engine
+                .sessions()
+                .begin("a", "interrupted")
+                .unwrap_or_else(|e| panic!("seed={seed}: write the start receipt: {e}"));
         }
         let engine = start();
         let replay = engine.call(&finished, "type_text", &args);

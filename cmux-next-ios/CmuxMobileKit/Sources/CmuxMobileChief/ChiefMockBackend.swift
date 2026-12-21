@@ -22,7 +22,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoR
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
     /// Chief's failed replies: `-cmux-mobile-chief-fail-next-reply` fails the first one, as the
-    /// Mac's brain posts a failed turn (ChiefFailureToastUITests).
+    /// Mac's brain posts a failed turn (ChiefFailedReplyTryAgainUITests).
     public let failureLog = ChiefFailureLog()
     /// The conversation every mock Chief opens: its session's id once it has opened, and the Mac
     /// Chief's row in New Message's demo (``MacHomeFeed/seedNewMessageRows(macID:macChief:moreChiefs:)``).

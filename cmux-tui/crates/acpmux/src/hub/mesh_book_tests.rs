@@ -639,6 +639,126 @@ async fn a_pushed_reading_fills_the_host_row_and_spares_the_pull() {
     assert!(hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()));
 }
 
+#[tokio::test]
+async fn lane_death_watch_host_progress_tracks_only_known_running_turns() {
+    use crate::lane_death_watch::{GRACE_MS, stalled_turn_since};
+    use crate::server::{Origin, peer_status::host_health_with};
+    use std::sync::atomic::Ordering;
+
+    let hub = hub();
+    let insert = |id: &str| {
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+                "harness": "claude", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
+            }))
+            .unwrap(),
+        )
+    };
+    let active = insert("active");
+    let now = crate::store::now_ms();
+    let old = now - 2 * GRACE_MS;
+    active.last_progress_at.store(old - 1, Ordering::SeqCst);
+    let mut turn = TurnInfo::prompted("cli", "go", "t1", "p1", Default::default());
+    turn.started_at = now;
+    *active.turn.lock().unwrap() = Some(turn);
+    assert_eq!(active.turn_progress_at(now), Some(now));
+    assert_eq!(stalled_turn_since(&hub.session_summary(&active)), None);
+    active.turn.lock().unwrap().as_mut().unwrap().started_at = old;
+    active.last_model_at.store(now, Ordering::Relaxed);
+    assert_eq!(active.turn_progress_at(now), Some(now));
+    active.last_model_at.store(0, Ordering::Relaxed);
+    assert_eq!(stalled_turn_since(&hub.session_summary(&active)), Some(old));
+    let quiet = host_health_with(&hub, Origin::Peer, None).await;
+    assert_eq!(quiet["progressSessions"], 1);
+    assert!(quiet["progressAgeMs"].as_u64().unwrap() >= 2 * GRACE_MS);
+    let unknown = insert("unknown");
+    assert_eq!(unknown.turn_progress_at(now), None);
+    let mixed = host_health_with(&hub, Origin::Peer, None).await;
+    assert_eq!(mixed["progressSessions"], 2);
+    assert!(mixed.get("progressAgeMs").is_none());
+    hub.note_activity(
+        &active,
+        &json!({"sessionUpdate": "tool_call", "toolCallId": "open", "status": "in_progress"}),
+    );
+    assert_eq!(active.turn_progress_at(now), None);
+}
+
+#[tokio::test]
+async fn lane_death_watch_requires_the_current_turn_to_have_stalled_at_sample_time() {
+    use crate::lane_death_watch::{GRACE_MS, dead_why};
+
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let sample = now - 1_000;
+    let old = sample - 2 * GRACE_MS;
+    let stalled = sample - GRACE_MS;
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|daemon| daemon.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"progressSessions": 2, "progressAgeMs": sample - old}));
+    daemon.health_at = Some(sample);
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+    let annotate = |row| {
+        let rows = hub.annotate_no_progress(vec![(B_ID.into(), "machine-b".into(), row)], now);
+        rows.into_iter().next().unwrap().2
+    };
+    let running = |start, since| json!({"status": "running", "turn": {"startedAt": start, "stalledSince": since}});
+    for (field, value) in [
+        ("pendingPermissions", json!(1)),
+        ("waitingOn", json!("question")),
+        ("state", json!("stopping")),
+        ("stale", json!(true)),
+        ("turn.wchan", json!({"startedAt": old})),
+    ] {
+        let mut row = running(old, stalled);
+        row[field] = value;
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let mut working = running(old, stalled);
+    working["turn"]["wchan"] = json!({"startedAt": old});
+    for row in [
+        json!({"status": "running", "turn": {"startedAt": now}}),
+        json!({"status": "running", "turn": {"startedAt": old}}),
+        json!({"status": "running", "via": "hub", "updatedAt": old}),
+        running(now, old),
+        running(0, old),
+        running(old, stalled + 1),
+        working,
+    ] {
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let explicit = json!({"status": "running", "stuckSince": old, "stuckReason": "explicit"});
+    assert_eq!(annotate(explicit.clone()), explicit);
+    let row = annotate(running(old, stalled));
+    assert_eq!(row["stuckReason"], "host_no_progress");
+    assert_eq!(dead_why(&row, now, GRACE_MS).unwrap().since_ms, stalled);
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"progressSessions": 2, "progressAgeMs": 1})),
+        now,
+    );
+    assert_eq!(annotate(running(old, stalled)), running(old, stalled));
+}
+
+#[tokio::test]
+async fn a_new_pushed_reading_wakes_health_consumers() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"cpus": 8}));
+    daemon.health_at = Some(now);
+
+    let waiter = tokio::spawn(async { crate::peer_health::changes().notified().await });
+    tokio::task::yield_now().await;
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("health change notification")
+        .expect("health waiter task");
+}
+
 /// A just-started daemon's `transfer_hub {resolve}` waits for its first book read rather than
 /// calling a listed machine unlisted (session-move-gcp, 2026-11-27 00:52Z: a move 3 s after a
 /// restart), and a later one answers from the read list at once.
@@ -1061,4 +1181,96 @@ fn the_heartbeat_names_only_a_call_past_five_minutes() {
     }))
     .expect("old book row");
     assert_eq!((old_book.call_started_at, old_book.call_bound_ms), (None, None));
+}
+
+#[tokio::test]
+async fn stale_pulled_health_withholds_metrics_and_preserves_reachability_invariants() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut b = book();
+    let d = b.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.last_seen_at = now - 10_000;
+    hub.apply_mesh_book(b, "person-1", Some("d-a"));
+
+    // Seed an 85-minute-old pulled reading (as left behind after HubHealth::INTEREST_MS).
+    let stale_at = now - 85 * 60_000;
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"cpus": 8, "liveSessions": 2})),
+        stale_at,
+    );
+
+    let row = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(row["healthAt"], json!(stale_at));
+    assert!(row.get("health").is_none(), "expired pulled metrics must not be weighed");
+    assert_eq!(
+        crate::placement::reach::row_unreachable(&row, now),
+        None,
+        "live hub peer with fresh lastSeen and zero failed asks is not stuck unreachable"
+    );
+
+    // An explicit failed health read makes the peer unreachable even with a fresh heartbeat.
+    hub.hub_health.lock().unwrap().answered("machine-b", None, now - 5_000);
+    let failed_row = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert!(
+        crate::placement::reach::row_unreachable(&failed_row, now)
+            .is_some_and(|why| why.contains("failed"))
+    );
+
+    // Once the refresh lands, fresh metrics return.
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"cpus": 8, "liveSessions": 1})),
+        now,
+    );
+    let fresh_row = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(fresh_row["health"], json!({"cpus": 8, "liveSessions": 1}));
+    assert_eq!(fresh_row["healthAt"], json!(now));
+    assert_eq!(crate::placement::reach::row_unreachable(&fresh_row, now), None);
+
+    // Pushed health without a separate healthAt falls back to lastSeenAt so book.pushed stays fresh.
+    let hub_pushed = self::hub();
+    let mut b_pushed = book();
+    let d = b_pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.last_seen_at = now;
+    d.health = Some(json!({"cpus": 12}));
+    d.health_at = None;
+    hub_pushed.apply_mesh_book(b_pushed, "person-1", Some("d-a"));
+    let pushed_row = hub_pushed
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(pushed_row["health"], json!({"cpus": 12}));
+    assert_eq!(pushed_row["healthAt"], json!(now));
+
+    // A genuinely offline hub peer (stale lastSeen) stays unreachable.
+    let hub_offline = self::hub();
+    let mut b_offline = book();
+    let d = b_offline.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.last_seen_at = now - 10 * 60_000;
+    hub_offline.apply_mesh_book(b_offline, "person-1", Some("d-a"));
+    hub_offline.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"cpus": 8})),
+        stale_at,
+    );
+    let offline_row = hub_offline
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert!(crate::placement::reach::row_unreachable(&offline_row, now).is_some());
 }

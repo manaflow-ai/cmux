@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn profile_models_cannot_reintroduce_disabled_or_refused_options() {
+    let mut models = vec![json!({"id":"cloud/one"}), json!({"id":"local/two"})];
+    let disabled = ["local/two".to_owned()];
+    drop_disabled(&mut models, &disabled);
+    assert_eq!(models, [json!({"id":"cloud/one"})]);
+    let mut refused = std::collections::HashMap::new();
+    assert!(!allows_profile_models("opencode", &disabled, &refused));
+    assert!(!allows_profile_models("pi", &[], &refused));
+    refused.insert(("pi".into(), "local/two".into()), "unsupported".into());
+    assert!(allows_profile_models("opencode", &[], &refused));
+    refused.insert(("opencode".into(), "local/two".into()), "unsupported".into());
+    assert!(!allows_profile_models("opencode", &[], &refused));
+}
+
+#[test]
 fn harness_picker_order_survives_catalog_order_and_aliases() {
     let models = vec![
         json!({"id": "release-b", "aliases": ["b"]}),
@@ -286,4 +301,51 @@ fn a_reported_slug_name_reads_by_the_catalogs_name_and_keeps_its_id() {
             ("claude-opus-5-5-thinking", "Opus 5.5 Thinking"),
         ]
     );
+}
+
+#[test]
+fn unprobed_catalog_fallback_omits_specialized_subline_variants_and_keeps_reported_ones() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-07T00:00:00.000Z",
+            "source": "live",
+            "harnesses": [{
+                "id": "codex",
+                "name": "Codex",
+                "brand": "openai",
+                "families": ["codex"],
+                "modelSource": "catalog",
+                "defaultModel": "model-2-a",
+                "models": [
+                    {"id": "model-1-a-specialized", "ref": "provider/model-1-a-specialized", "name": "Model 1 A Specialized", "shortName": "Model 1 A Specialized"},
+                    {"id": "model-2-a-specialized", "ref": "provider/model-2-a-specialized", "name": "Model 2 A Specialized", "shortName": "Model 2 A Specialized"},
+                    {"id": "model-2-a", "ref": "provider/model-2-a", "name": "Model 2 A", "shortName": "Model 2 A"},
+                    {"id": "model-1-a", "ref": "provider/model-1-a", "name": "Model 1 A", "shortName": "Model 1 A"}
+                ]
+            }],
+            "models": {
+                "provider/model-1-a-specialized": {"name": "Model 1 A Specialized", "family": "model-a", "releaseDate": "2026-11-24"},
+                "provider/model-2-a-specialized": {"name": "Model 2 A Specialized", "family": "model-a", "releaseDate": "2026-11-24"},
+                "provider/model-2-a": {"name": "Model 2 A", "family": "model-a", "releaseDate": "2026-11-17"},
+                "provider/model-1-a": {"name": "Model 1 A", "family": "model-a", "releaseDate": "2026-09-29"}
+            },
+            "providers": {"provider": {"name": "Provider"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let curated = &catalog.harnesses[0];
+    let unprobed = offered(&HarnessKind::Acp, Some(curated), &catalog, &[], false);
+    let unprobed_ids: Vec<&str> = unprobed.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(unprobed_ids, ["model-2-a", "model-1-a"]);
+
+    // If the harness itself reports a specialized variant, it is still offered.
+    let reported = vec![
+        ("model-2-a".to_owned(), "Model 2 A".to_owned()),
+        ("model-2-a-specialized".to_owned(), "Model 2 A Specialized".to_owned()),
+    ];
+    let probed = offered(&HarnessKind::Acp, Some(curated), &catalog, &reported, true);
+    let probed_ids: Vec<&str> = probed.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(probed_ids.contains(&"model-2-a-specialized"), "{probed_ids:?}");
 }

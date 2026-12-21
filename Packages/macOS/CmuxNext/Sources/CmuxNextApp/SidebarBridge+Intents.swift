@@ -13,7 +13,7 @@ import CmuxNextSidebarActions
 // rejected command reverts by itself; a rejection also forces one re-map.
 extension SidebarBridge {
     func handle(_ intent: SidebarIntent) {
-        guard let state else { return }
+        guard let state else { return }; if model.isOnboardingLocked { guard case .select = intent else { return } }
         // A group's fold is view state: this window shows it now, on that group's rows only, then tells the
         // document (its owner of record) the value. No round trip and no rebuild (state-ownership-DESIGN.md).
         if case let .toggleCollapse(.group(group)) = intent, let doc = services.sidebarDoc.activeStore,
@@ -32,7 +32,7 @@ extension SidebarBridge {
             if !moved { resync() }
             return
         }
-        if services.sidebarDoc.handle(intent, bridge: self) { return }
+        groupFlow.keepIfNamed(intent); if services.sidebarDoc.handle(intent, bridge: self) { return } // before either store
         // A section's collapse is window view state (sidebar snapshot), never a daemon command.
         if case .toggleCollapse(.section) = intent {
             model.apply(intent)

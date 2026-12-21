@@ -981,14 +981,25 @@ measurement_derived_data_path() {
 # can hold a module of the app FFI that is older than its header, and that build fails with exit 65 ("has been
 # modified since the module file ... was built"), so its xcodebuild runs through stale-module-second-build.sh:
 # after that failure it clears the folder's build state and builds one more time. The helper runs inside the
-# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot.
+# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot. A warm DEV slot
+# (scripts/cmux-next/loop.py) keeps its DerivedData too, ~/Library/Caches/cmux-warm/slot-S/dd-live or dd-debug, and
+# its build takes the same retry: without it a stale module left the slot unhealthy until a person cleared it
+# (two warm slots, 2026-12-16).
+reload_derived_data_is_warm_slot() {
+  [[ -n "$DERIVED_DATA" && -n "${HOME:-}" ]] || return 1
+  local slot_dir="${DERIVED_DATA%/*}"
+  [[ "${slot_dir%/*}" == "$HOME/Library/Caches/cmux-warm" && "${slot_dir##*/}" == slot-?* ]] || return 1
+  [[ "${DERIVED_DATA##*/}" == dd-live || "${DERIVED_DATA##*/}" == dd-debug ]]
+}
+
 set_xcodebuild_command() {
   local build_command=(xcodebuild)
   if [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
     build_command=("$SCRIPT_DIR/ci/run-xcodebuild-with-diagnostics.sh" -- xcodebuild)
   fi
   XCODEBUILD_COMMAND=("${build_command[@]}")
-  if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
+  if { reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; } \
+      || reload_derived_data_is_warm_slot; then
     XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" "${build_command[@]}")
   fi
 }
@@ -1694,67 +1705,120 @@ if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
   echo "==> cmux-next: acpmux provenance from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN (bin/acpmux is the link to bin/cmux)"
 fi
 
-# The Home Chief's brain host (Native/OptChat/optchat-chief, see
-# HomeBrainHost.swift). Fleet and CI builds compile it and require it in the
-# bundle; a local reload bundles a cached build when one exists and otherwise
-# builds an app whose Chief does not answer (never Cargo on the developer Mac).
-if [[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" && -x "$PWD/scripts/cmux-next/build-optchat-chief.sh" ]]; then
-  if optchat_cached="$("$PWD/scripts/cmux-next/build-optchat-chief.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_OPTCHAT_CHIEF_BIN="$optchat_cached"
-  elif "$PWD/scripts/cmux-next/build-optchat-chief.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-optchat-chief.sh" || exit 1
-    export CMUX_NEXT_OPTCHAT_CHIEF_BIN="$("$PWD/scripts/cmux-next/build-optchat-chief.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
-
-# The cmux mobile iPhone host (cmux-next-ios/rust/crates/cmux-mobile-host), which Settings >
-# Mobile runs. Same rule as optchat-chief: fleet and CI builds
-# compile it on a miss and require it; a local reload bundles a cached build
-# when one exists and otherwise builds an app whose iPhone section says it is
-# unavailable (never Cargo on the developer Mac).
+# Prepare the three independent Rust helpers (optchat-chief, cmux-mobile-host,
+# cmux-screen-sharing-helper) and the web bundles concurrently before xcodebuild.
+# Each helper uses its own CARGO_TARGET_DIR and cache; web bundles write only to
+# their generated JS/resource outputs. Local reloads bundle cached helper builds
+# when present without running Cargo; fleet/CI builds compile misses in parallel
+# and fail closed if any task exits non-zero.
 if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_MOBILE_HOST_ARCHS="${CMUX_NEXT_MOBILE_HOST_ARCHS:-$RELOAD_HELPER_ARCHS}"
-fi
-if [[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mobile-host.sh" ]]; then
-  if cmux_mobile_host_cached="$("$PWD/scripts/cmux-next/build-mobile-host.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_MOBILE_HOST_BIN="$cmux_mobile_host_cached"
-  elif "$PWD/scripts/cmux-next/build-mobile-host.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-mobile-host.sh" || exit 1
-    export CMUX_NEXT_MOBILE_HOST_BIN="$("$PWD/scripts/cmux-next/build-mobile-host.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_MOBILE_HOST=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
-
-# The Screen Sharing helper (plans/cmux-next/screen-sharing-helper.md): the cmux.rd/1 host in
-# its own signed app, which holds the Screen Recording and Accessibility grants so a grant
-# never relaunches cmux. Same rule as cmux-mobile-host: fleet and CI builds compile it on a
-# miss and require it; a local reload bundles a cached build when one exists and otherwise
-# builds an app that shares its screen from its own process (never Cargo on the developer Mac).
-if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_SCREEN_HELPER_ARCHS="${CMUX_NEXT_SCREEN_HELPER_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
-if [[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]]; then
-  if cmux_screen_helper_cached="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_SCREEN_HELPER_BIN="$cmux_screen_helper_cached"
-  elif "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" || exit 1
-    export CMUX_NEXT_SCREEN_HELPER_BIN="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 
-# The web bundles (agent pane, pages, Agent Activity, webviews
-# app) are build output, not committed: they are built from the sources before
-# the compile, so the app never ships a stale or missing copy (cx-vn5). A warm
-# tree skips the build in about a second. The Xcode "Verify web bundles" phase
-# refuses an app build that skipped this.
-if [[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]]; then
+prepare_reload_helper() {
+  local script="$1" out_bin="$2" out_req="$3" out_log="$4" cached=""
+  if cached="$("$script" --cached-only --print-path 2>/dev/null)" && [[ -n "$cached" ]]; then
+    printf '%s' "$cached" > "$out_bin"
+    printf '0' > "$out_req"
+    return 0
+  fi
+  if "$script" --check-build-allowed >/dev/null 2>&1; then
+    "$script" >"$out_log" 2>&1 || return $?
+    cached="$("$script" --cached-only --print-path)" || return $?
+    printf '%s' "$cached" > "$out_bin"
+    printf '1' > "$out_req"
+  fi
+  return 0
+}
+
+reload_need_chief=0; reload_need_mobile=0; reload_need_screen=0; reload_need_web=0
+[[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" && -x "$PWD/scripts/cmux-next/build-optchat-chief.sh" ]] && reload_need_chief=1
+[[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mobile-host.sh" ]] && reload_need_mobile=1
+[[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]] && reload_need_screen=1
+[[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]] && reload_need_web=1
+reload_prep_count=$(( reload_need_chief + reload_need_mobile + reload_need_screen + reload_need_web ))
+
+if (( reload_prep_count == 1 && reload_need_web == 1 )); then
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
   echo "==> cmux-next: web bundles"
   "$PWD/scripts/cmux-next/build-web-bundles.sh" || exit 1
+elif (( reload_prep_count > 0 )); then
+  reload_prep_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-reload-prep.XXXXXX")"
+  trap 'rm -rf "${reload_prep_dir:-}"' EXIT
+  pid_chief=""; pid_mobile=""; pid_screen=""; pid_web=""
+  if (( reload_need_chief )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-optchat-chief.sh" \
+      "$reload_prep_dir/chief.bin" "$reload_prep_dir/chief.req" "$reload_prep_dir/chief.log" &
+    pid_chief=$!
+  fi
+  if (( reload_need_mobile )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-mobile-host.sh" \
+      "$reload_prep_dir/mobile.bin" "$reload_prep_dir/mobile.req" "$reload_prep_dir/mobile.log" &
+    pid_mobile=$!
+  fi
+  if (( reload_need_screen )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" \
+      "$reload_prep_dir/screen.bin" "$reload_prep_dir/screen.req" "$reload_prep_dir/screen.log" &
+    pid_screen=$!
+  fi
+  if (( reload_need_web )); then
+    "$PWD/scripts/cmux-next/build-web-bundles.sh" >"$reload_prep_dir/web.log" 2>&1 &
+    pid_web=$!
+  fi
+  rc_chief=0; rc_mobile=0; rc_screen=0; rc_web=0
+  [[ -n "$pid_chief" ]] && { wait "$pid_chief" || rc_chief=$?; }
+  [[ -n "$pid_mobile" ]] && { wait "$pid_mobile" || rc_mobile=$?; }
+  [[ -n "$pid_screen" ]] && { wait "$pid_screen" || rc_screen=$?; }
+  [[ -n "$pid_web" ]] && { wait "$pid_web" || rc_web=$?; }
+
+  [[ -s "$reload_prep_dir/chief.log" ]] && cat "$reload_prep_dir/chief.log"
+  if (( rc_chief == 0 )) && [[ -s "$reload_prep_dir/chief.bin" ]]; then
+    CMUX_NEXT_OPTCHAT_CHIEF_BIN="$(cat "$reload_prep_dir/chief.bin")"
+    export CMUX_NEXT_OPTCHAT_CHIEF_BIN
+    if [[ "$(cat "$reload_prep_dir/chief.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+
+  [[ -s "$reload_prep_dir/mobile.log" ]] && cat "$reload_prep_dir/mobile.log"
+  if (( rc_mobile == 0 )) && [[ -s "$reload_prep_dir/mobile.bin" ]]; then
+    CMUX_NEXT_MOBILE_HOST_BIN="$(cat "$reload_prep_dir/mobile.bin")"
+    export CMUX_NEXT_MOBILE_HOST_BIN
+    if [[ "$(cat "$reload_prep_dir/mobile.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_MOBILE_HOST=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+
+  [[ -s "$reload_prep_dir/screen.log" ]] && cat "$reload_prep_dir/screen.log"
+  if (( rc_screen == 0 )) && [[ -s "$reload_prep_dir/screen.bin" ]]; then
+    CMUX_NEXT_SCREEN_HELPER_BIN="$(cat "$reload_prep_dir/screen.bin")"
+    export CMUX_NEXT_SCREEN_HELPER_BIN
+    if [[ "$(cat "$reload_prep_dir/screen.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
+
+  if (( reload_need_web )); then
+    echo "==> cmux-next: web bundles"
+    [[ -s "$reload_prep_dir/web.log" ]] && cat "$reload_prep_dir/web.log"
+  fi
+
+  rm -rf "$reload_prep_dir"
+  reload_prep_dir=""
+  trap - EXIT
+  if (( rc_chief != 0 || rc_mobile != 0 || rc_screen != 0 || rc_web != 0 )); then
+    exit 1
+  fi
+else
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 fi
 
 # The live web UI of a tagged Debug launch (--no-live-web turns it off): this checkout's webviews
@@ -2318,7 +2382,8 @@ import sys
 lock_dir = sys.argv[1]
 concurrency = int(sys.argv[2])
 wait_seconds = int(sys.argv[3])
-command = sys.argv[4:]
+lib_dir = sys.argv[4]
+command = sys.argv[5:]
 
 try:
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
@@ -2471,11 +2536,15 @@ if fd is None:
             except OSError:
                 pass
 
+sys.path.insert(0, lib_dir)
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+
 try:
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, clean_env)
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
-' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
+' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "$SCRIPT_DIR/lib" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
 sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2

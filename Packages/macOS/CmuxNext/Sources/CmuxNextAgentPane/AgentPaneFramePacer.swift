@@ -120,8 +120,9 @@ import CmuxNextWakeups
     /// page's stall checks stand down on it (direct.ts `hostHidden`).
     static func pageHidden(_ view: NSView) -> Bool {
         guard let window = view.window else { return true }
-        return view.isHiddenOrHasHiddenAncestor || window.isMiniaturized || !window.isVisible || !window.isOnActiveSpace
-            || parkedAway(view)
+        // `isOnActiveSpace` last: it is a synchronous WindowServer round trip, and a parked page answers without it.
+        return view.isHiddenOrHasHiddenAncestor || window.isMiniaturized || !window.isVisible || parkedAway(view)
+            || !window.isOnActiveSpace
     }
 
     /// Whether nobody can see `view`: out of a window, hidden, its window covered or minimized, or parked off screen

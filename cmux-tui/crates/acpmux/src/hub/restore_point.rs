@@ -22,7 +22,9 @@
 use super::*;
 
 /// The point's format. Another one is not read: the load reads the whole log and saves this one.
-const VERSION: u32 = 1;
+// Older points could split a steer request from its late refusal.
+// Rebuild those once from the durable journal.
+const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +95,168 @@ impl Hub {
         if let Err(error) = self.store.save_restore_point(&session.id, &bytes) {
             tracing::debug!(session = %session.id, "restore point not saved: {error:#}");
         }
+    }
+
+    /// Fast read of `session`'s saved restore-point seq for adoption ordering (0 when absent or
+    /// mismatched version/bounds); does not scan the log.
+    pub(super) fn restore_point_seq(&self, session: &Session) -> u64 {
+        let Some(bytes) = self.store.restore_point(&session.id) else { return 0 };
+        let Ok(point) = serde_json::from_slice::<RestorePoint>(&bytes) else { return 0 };
+        if point.v != VERSION || point.seq > session.seq.load(Ordering::Relaxed) {
+            return 0;
+        }
+        point.seq
+    }
+
+    /// Advances `session`'s restore point in the background after a turn ends quietly, throttled
+    /// per chat. Without this, long-running active chats only wrote `restore-point.json` at a
+    /// quiet startup, accumulating 100k+ unread events across turns and stalling future restarts.
+    pub(in crate::hub) fn advance_restore_point_at_turn_end(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+        if self.shutting_down()
+            || !self.session_log_loaded(session)
+            || session.turn().is_some()
+            || session.queued() > 0
+            || session.read_meta(|m| m.fork_seq.is_some() || m.subagent_retry_open)
+            || Self::keeps_unstored(session)
+        {
+            return;
+        }
+        type Saving = HashMap<String, Option<std::time::Instant>>;
+        static SAVING: std::sync::LazyLock<std::sync::Mutex<Saving>> =
+            std::sync::LazyLock::new(Default::default);
+        {
+            let mut saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+            match saving.get(&session.id) {
+                Some(None) => return,
+                Some(Some(at)) if at.elapsed() < EVERY => return,
+                _ => {}
+            }
+            saving.insert(session.id.clone(), None);
+        }
+        let (hub, session) = (self.clone(), session.clone());
+        let save = move || {
+            crate::qos::background(|| {
+                hub.save_restore_point_now(&session);
+            });
+            SAVING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(session.id.clone(), Some(std::time::Instant::now()));
+        };
+        match tokio::runtime::Handle::try_current() {
+            // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
+            Ok(rt) => drop(rt.spawn_blocking(save)),
+            Err(_) => save(),
+        }
+    }
+
+    /// Incrementally advances `restore-point.json` from the previous restore point through
+    /// `settled_seq` when `session` is quiet, using read-only folds and verifying `settled_seq`
+    /// is unchanged before writing. Returns true when a newer restore point was saved.
+    pub(super) fn save_restore_point_now(self: &Arc<Self>, session: &Arc<Session>) -> bool {
+        if self.shutting_down()
+            || session.turn().is_some()
+            || session.queued() > 0
+            || session.read_meta(|m| m.fork_seq.is_some() || m.subagent_retry_open)
+            || Self::keeps_unstored(session)
+        {
+            return false;
+        }
+        let Ok(_loaded) = session.log_load.try_lock() else { return false };
+        let point = self.read_restore_point(session);
+        let read_to = self.settled_seq(session);
+        if read_to == 0 || point.as_ref().is_some_and(|p| p.seq >= read_to) {
+            return false;
+        }
+        let after = point.as_ref().map_or(0, |p| p.seq);
+        let Ok(ownership_epoch) = self.ownership_epoch_after(
+            &session.id,
+            after,
+            point.as_ref().map_or(0, |p| p.ownership_epoch),
+        ) else {
+            return false;
+        };
+        if self.shutting_down() {
+            return false;
+        }
+        let Some(transfer_authority) = self.scan_transfer_authority_after(session, point.as_ref())
+        else {
+            return false;
+        };
+        if !matches!(self.open_turn(session, after), Some(None)) || self.shutting_down() {
+            return false;
+        }
+        let Some(queue) =
+            self.fold_quiet_queue_carry(session, point.as_ref().map(|p| (p.seq, &p.queue)))
+        else {
+            return false;
+        };
+        if self.shutting_down() {
+            return false;
+        }
+        let Some(stops_set) = self.read_prompt_stops_after(
+            session,
+            after,
+            point.as_ref().and_then(|p| p.prompt_stops.as_deref()),
+        ) else {
+            return false;
+        };
+        let mut prompt_stops: Vec<String> = stops_set.into_iter().collect();
+        prompt_stops.sort();
+        if !super::message_events::recover_message_events_after(self, session, after) {
+            return false;
+        }
+        if self.shutting_down()
+            || session.turn().is_some()
+            || session.queued() > 0
+            || session.read_meta(|m| m.subagent_retry_open)
+            || Self::keeps_unstored(session)
+            || self.settled_seq(session) != read_to
+        {
+            return false;
+        }
+        self.save_restore_point(
+            session,
+            RestorePoint {
+                seq: read_to,
+                ownership_epoch,
+                transfer_authority,
+                queue,
+                prompt_stops: Some(prompt_stops),
+                ..Default::default()
+            },
+        );
+        true
+    }
+
+    /// Pure scan of `prompt_stop_requested` records past `after`, starting from `point_stops`.
+    fn read_prompt_stops_after(
+        &self,
+        session: &Session,
+        after: u64,
+        point_stops: Option<&[String]>,
+    ) -> Option<HashSet<String>> {
+        // A point that carries none (one saved before this) is read past: the whole log.
+        let (after, mut roots) = match point_stops {
+            Some(stops) => (after, stops.iter().cloned().collect::<HashSet<_>>()),
+            None => (0, HashSet::new()),
+        };
+        self.store
+            .scan_kinds_after(&session.id, after, &["prompt_stop_requested"], &mut |event| {
+                if event.dir == "mux"
+                    && event.kind == "prompt_stop_requested"
+                    && let Some(prompt) = event.msg.get("promptId").and_then(Value::as_str)
+                {
+                    roots.insert(prompt.to_owned());
+                }
+                true
+            })
+            .ok()?;
+        Some(roots)
     }
 
     /// `session`'s last seq, read while no append is under way: a load that reads the same

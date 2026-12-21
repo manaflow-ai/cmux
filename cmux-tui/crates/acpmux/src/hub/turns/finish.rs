@@ -3,7 +3,33 @@
 
 use super::*;
 
+/// Clears `slot` when it names `turn_id`; whether it did.
+fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_deref() == Some(turn_id) {
+        *slot = None;
+        true
+    } else {
+        false
+    }
+}
+
 impl Hub {
+    fn note_turn_failure(self: &Arc<Self>, session: &Arc<Session>, e: &RpcError, signed_out: bool) {
+        // Drop any prewarmed processes for this harness so a retry after re-signing in
+        // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
+        // never picks up a process warmed under the expired session.
+        if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
+            let harness = session.read_meta(|m| m.harness.clone());
+            self.pool_evict_harness(&harness);
+            // The account the chat ran on shows `expired` on every surface
+            // (`account_lifecycle.rs`), not only in this chat.
+            let kind = crate::recovery::auth_kind(&e.message)
+                .unwrap_or(crate::recovery::kind::AUTH_SIGNED_OUT);
+            self.note_account_auth(session, Some((kind.to_owned(), e.message.clone())));
+        }
+    }
+
     /// Settle a turn once its `session/prompt` answered (or failed), also one recovered from an
     /// adopted agent host: `turn_end`/`turn_error`, `turn_result` and the session status.
     pub(in crate::hub) async fn finish_turn(
@@ -44,8 +70,9 @@ impl Hub {
         let carried_next = next.filter(|_| !detached);
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
-        let was_stopping = take_if_turn(&session.stopping, turn_id);
-        if was_stopping && let Some(n) = carried_next {
+        let following = take_if_turn(&session.stopping, turn_id);
+        let was_stopping = session.recovered_stop(turn_id) || following;
+        if following && let Some(n) = carried_next {
             *session.stopping.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(n.next.turn_id.clone());
         }
@@ -61,10 +88,25 @@ impl Hub {
                 }
             }
         }
+        // A synthetic cancellation settles the caller. It is not evidence
+        // of persistence or a working account on the original harness.
+        let original_failure = result.as_ref().err().cloned();
         if take_if_turn(&session.stop_restart, turn_id) && result.is_err() {
             result = Ok(super::cancel::forced_answer(true));
         }
         let carries_on = carried_next.is_some();
+        // Some adapters return a transport failure or even end_turn
+        // after honoring a cancellation. For a confirmed interruption
+        // settle the targeted prompt without scheduling its continuation.
+        let interrupted = !detached && !carries_on && super::stop_cause::settles(session, turn_id);
+        if interrupted {
+            match result.as_mut().ok().and_then(Value::as_object_mut) {
+                Some(fields) => {
+                    fields.insert("stopReason".to_owned(), Value::from("cancelled"));
+                }
+                None => result = Ok(stopped_answer()),
+            }
+        }
         let carried_to = || {
             carried_next.map(|n| {
                 let live = session.turn().filter(|t| t.turn_id == n.next.turn_id);
@@ -92,7 +134,7 @@ impl Hub {
             }
         }
         // A turn Claude answered is in its store: a respawn resumes it.
-        if result.is_ok() {
+        if original_failure.is_none() {
             let was_unstored = {
                 let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                 m.claude_unstored_work = false;
@@ -101,7 +143,7 @@ impl Hub {
             if was_unstored {
                 self.save_meta(session);
             }
-        } else if let Err(e) = &result
+        } else if let Some(e) = &original_failure
             && session.read_meta(|m| m.claude_unstored)
             && self.unstored_turn_worked(session, &e.message)
         {
@@ -402,21 +444,12 @@ impl Hub {
                 Some(&session.read_meta(|m| m.cwd.clone())),
                 dead && !signed_out,
             );
-            // Drop any prewarmed processes for this harness so a retry after re-signing in
-            // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
-            // never picks up a process warmed under the expired session.
-            if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
-                let harness = session.read_meta(|m| m.harness.clone());
-                self.pool_evict_harness(&harness);
-                // The account the chat ran on shows `expired` on every surface
-                // (`account_lifecycle.rs`), not only in this chat.
-                let kind = crate::recovery::auth_kind(&e.message)
-                    .unwrap_or(crate::recovery::kind::AUTH_SIGNED_OUT);
-                self.note_account_auth(session, Some((kind.to_owned(), e.message.clone())));
-            }
+            self.note_turn_failure(session, e, signed_out);
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
-        } else if crate::account_lifecycle::Registry::global().any_expired() {
+        } else if let Some(failure) = original_failure.as_ref() {
+            self.note_turn_failure(session, failure, false);
+        } else if !interrupted && crate::account_lifecycle::Registry::global().any_expired() {
             // A turn that worked clears its account's refusal.
             self.note_account_auth(session, None);
         }
@@ -451,7 +484,9 @@ impl Hub {
             let stopped_early = result
                 .as_ref()
                 .err()
-                .filter(|e| is_stopped_before_prompt(e) || (was_stopping && !carries_on))
+                .filter(|e| {
+                    is_stopped_before_prompt(e) || interrupted || (was_stopping && !carries_on)
+                })
                 .cloned();
             if stopped_early.is_some() {
                 result = Ok(stopped_answer());
@@ -485,6 +520,7 @@ impl Hub {
                     // What the turn spent, where its harness says, for a goal's token budget:
                     // its input as reported (the cache's reads in it, for an ACP harness that
                     // counts them there) and its output (`turn_usage::as_reported`).
+                    self.emit_antigravity_turn_signals(session, v);
                     let (usage, spent) = super::turn_usage::turn_usage(session, v);
                     if let Some(o) = msg.as_object_mut() {
                         o.extend(self.turn_error_fields(session, None));
@@ -513,6 +549,9 @@ impl Hub {
                         if stopped {
                             let cause = self.take_stop_cause(session, turn_id, carries_on);
                             o.insert("stopCause".into(), Value::from(cause.as_str()));
+                            if cause == crate::hub::stop_cause::StopCause::TextYield {
+                                o.insert("textYield".into(), Value::Bool(true));
+                            }
                         }
                     }
                     self.write_turn_result(session, msg, git);
@@ -648,12 +687,13 @@ impl Hub {
         self.settle_view_at_turn_end(session);
         // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
         self.checkpoint_at_turn_end(session, child);
+        self.advance_restore_point_at_turn_end(session);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, true);
         match stopped_early {
-            Some(e) => Err(e),
-            None => result,
+            Some(e) if !interrupted => Err(e),
+            _ => result,
         }
     }
 
@@ -773,7 +813,8 @@ impl Hub {
         session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
-        let was_stopping = take_if_turn(&session.stopping, turn_id);
+        let following = take_if_turn(&session.stopping, turn_id);
+        let was_stopping = session.recovered_stop(turn_id) || following;
         {
             let mut delivered = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
             if delivered.as_ref().is_some_and(|d| d.turn_id == turn_id) {

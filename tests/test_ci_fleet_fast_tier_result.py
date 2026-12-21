@@ -10,6 +10,13 @@ import sys
 import unittest
 from pathlib import Path
 
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
@@ -177,14 +184,17 @@ class Main(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        import yaml
-        self.wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        self.wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())
         self.jobs = self.wf["jobs"]
 
     def test_fast_tier_fleet_runs_on_linux_and_reads_the_verdict(self):
         job = self.jobs["fast-tier-fleet"]
         self.assertEqual(job["name"], "cmux-next fast tier (build fleet)")
-        self.assertEqual(job["runs-on"], "cmux-linux")
+        # cmux#79936: manaflow-ai runs it on its CI_LINUX_SPLIT label, else cmux-linux; forks on ubuntu-24.04.
+        runs_on = job["runs-on"]
+        self.assertTrue(runs_on.startswith("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "), runs_on)
+        self.assertIn("fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/fast-tier-fleet']", runs_on)
+        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
         self.assertIn("verdict", job["outputs"])
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("fleet_fast_tier_result.py", text)
@@ -195,7 +205,9 @@ class Workflow(unittest.TestCase):
         self.assertNotEqual(job["name"], "cmux-next fast tier (build fleet)")
         self.assertIn("fast-tier-fleet", job["needs"])
         self.assertIn("needs.fast-tier-fleet.outputs.verdict == 'unavailable'", job["if"])
-        self.assertIn("mac-gateway", str(job["runs-on"]))
+        # cmux#78954: the thin gateway client runs on the RFD 0030 packed controller slot, in a container.
+        self.assertTrue(str(job["runs-on"]).endswith("|| 'cmux-ctl-linux-x64' }}"), job["runs-on"])
+        self.assertEqual(job.get("container"), "ubuntu:24.04")
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("::warning title=mac fallback::", text)
         self.assertIn("verdict", job["outputs"])

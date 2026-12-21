@@ -10,6 +10,11 @@ name: webviews base verdict
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   # A change to this workflow judges its own merge parent, so the same pull request's react-apps-base-check reads the
   # verdict the changed workflow made (a workflow off the default branch cannot be dispatched).
   pull_request:
@@ -54,6 +59,11 @@ jobs:
           ref: ${{ inputs.sha || github.event.pull_request.base.sha || github.sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Restore the webview test duration manifest
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -148,10 +158,16 @@ jobs:
 
       - name: Checkout the pushed commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
         with:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Download the base bundles from R2
         if: ${{ needs.bundles.outputs.web_bundle_transport == 'r2' }}
@@ -179,7 +195,8 @@ jobs:
           mkdir -p "$runner"
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py \
+            scripts/ci/ci_process_tree.py "$RUNNER_TEMP/"
           if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
           printf '%s\n' $FILES > "$RUNNER_TEMP/base-early/files"
           count="$(grep -c . "$RUNNER_TEMP/base-early/files" || true)"

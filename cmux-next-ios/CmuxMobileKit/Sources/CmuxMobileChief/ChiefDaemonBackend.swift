@@ -18,6 +18,9 @@ import os
 /// own idempotent request, when Home opens.
 public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoRangeBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
+    /// The conversation this backend was opened on, when named (a Mac Home row's): a session swapping
+    /// to it keeps its store when it shows that conversation already (``ChiefSession/use(_:identity:)``).
+    public let openedConversationID: String?
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     /// `keptScope`: the account and the Mac whose attachment bytes this phone keeps on disk for the
@@ -26,6 +29,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
                 keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil, bytesChannel: BytesChannel? = nil,
                 shown: ChiefShownChannel? = nil) {
+        openedConversationID = conversationID
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
                     keptBytes: keptBytes, keptScope: keptScope, bytesChannel: bytesChannel, shownChannel: shown)
         control = ChiefControl(client: client)

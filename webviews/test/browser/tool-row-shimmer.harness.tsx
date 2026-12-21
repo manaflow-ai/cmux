@@ -17,12 +17,24 @@ globalThis.__cmuxPaneStrings = { en: strings.en };
 const params = new URLSearchParams(location.search);
 const motion = params.get("motion");
 if (motion) document.documentElement.dataset.cmuxMotion = motion;
+const showExpanded = params.get("expanded") === "1";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const call = (tool: Partial<Tool> & { id: string }): AcpmuxActivity => ({
   kind: "tool",
   text: "",
   tool: { title: "", kind: "other", status: "completed", startedAt: 1000, endedAt: 3000, ...tool },
+});
+
+const expandedRow = call({
+  id: "expanded-live",
+  kind: "other",
+  title: "Inspecting RenderCard.tsx auto-run sandbox height",
+  description: "Inspecting RenderCard.tsx auto-run sandbox height",
+  inputSummary: JSON.stringify({ file: "RenderCard.tsx", check: "auto-run sandbox height" }),
+  output: "measuring sandbox height...",
+  status: "in_progress",
+  endedAt: undefined,
 });
 
 const rows = [
@@ -68,6 +80,11 @@ function App() {
               {item.tool!.command ? <CommandRow item={item} /> : <ToolRow item={item} />}
             </div>
           ))}
+          {showExpanded && (
+            <div data-fixture-expanded>
+              <ToolRow item={expandedRow} />
+            </div>
+          )}
         </div>
       </div>
     </main>

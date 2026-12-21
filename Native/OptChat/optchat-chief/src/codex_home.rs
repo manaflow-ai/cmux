@@ -19,6 +19,18 @@ pub fn codex_cache_key(home: &Path, role: &str) -> String {
     format!("optchat-{}-{role}", home_id(home))
 }
 
+/// For an older acpmux without built-in Chief presets. Match the daemon's
+/// `chief_builtins::env` so codex-acp skips a prediction after each answer.
+pub(crate) fn codex_preset_env(home: &Path, role: &str) -> [(String, String); 2] {
+    [
+        (CODEX_CACHE_KEY_ENV.to_owned(), codex_cache_key(home, role)),
+        (
+            "CODEX_ACP_PROMPT_SUGGESTIONS".to_owned(),
+            "false".to_owned(),
+        ),
+    ]
+}
+
 /// codex-acp's env for the codex binary it runs (else `codex` on PATH).
 pub const CODEX_PATH_ENV: &str = "CODEX_PATH";
 
@@ -206,7 +218,8 @@ enabled = false
 /// `codex_turn_config` of the user's config.toml in `user_home`, the
 /// Chief's installation id and a link to the user's sign-in (as a
 /// compactor slot's, `link_auth`).
-pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), String> {
+/// Returns the optional model in the profile this host actually installed.
+pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<Option<String>, String> {
     let user = match std::fs::read_to_string(user_home.join("config.toml")) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -215,11 +228,29 @@ pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), St
     let mut config: toml::Table = codex_turn_config(user.as_deref())?
         .parse()
         .map_err(|e| format!("the codex turn's config: {e}"))?;
+    // session_dir::write has already appended the person's profile and
+    // instructions to AGENTS.md. Codex defaults to 32 KiB, which cuts
+    // off that tail. Size only this Chief's private turn home, in bytes.
+    let instructions = paths.session.join("AGENTS.md");
+    let bytes = match std::fs::metadata(&instructions) {
+        Ok(file) => file.len(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(format!("reading {}: {e}", instructions.display())),
+    };
+    let limit = i64::try_from(bytes.max(64 * 1024))
+        .map_err(|_| format!("{} is too large", instructions.display()))?;
+    config.insert("project_doc_max_bytes".into(), limit.into());
     // The MCP servers of the Chief's tool packs that are on (toolpacks.rs).
     let servers = crate::toolpacks::codex_servers(&crate::toolpacks::load(&paths.home), &paths.bin);
     if !servers.is_empty() {
         config.insert("mcp_servers".into(), servers.into());
     }
+    let model = config
+        .get("model")
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "default")
+        .map(str::to_owned);
     let config =
         toml::to_string(&config).map_err(|e| format!("writing the codex turn's config: {e}"))?;
     let dir = &paths.turn_codex;
@@ -230,7 +261,8 @@ pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), St
         // One stable installation id for every turn (the prompt cache is per account).
         .and_then(|()| chief_installation_id(dir).map(|_| ()))
         .map_err(|e| format!("preparing {}: {e}", dir.display()))?;
-    link_auth(dir, user_home).map_err(|e| format!("preparing {}: {e}", dir.display()))
+    link_auth(dir, user_home).map_err(|e| format!("preparing {}: {e}", dir.display()))?;
+    Ok(model)
 }
 
 /// Creates every compactor slot's `CODEX_HOME` (0700) under
@@ -395,6 +427,42 @@ pub fn wipe_codex_home(dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn turn_budget_includes_the_profile_at_the_end_of_the_generated_document() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = super::Paths::new(&tmp.path().join("chief"));
+        let user = tmp.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&paths.session).unwrap();
+        let personal = "model = 'gpt-6.3-astra'\nproject_doc_max_bytes = 1024\n";
+        std::fs::write(user.join("config.toml"), personal).unwrap();
+        for bytes in [61_507, 101_003, 31_000] {
+            let tail = "\n# The user\nRésumé 🧭\nEND-OF-PROFILE\n";
+            let text = "a".repeat(bytes - tail.len()) + tail;
+            std::fs::write(paths.session.join("AGENTS.md"), &text).unwrap();
+            super::prepare_turn_codex_home(&paths, &user).unwrap();
+            let config: toml::Table = std::fs::read_to_string(paths.turn_codex.join("config.toml"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let limit = config
+                .get("project_doc_max_bytes")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(32 * 1024) as usize;
+            assert!(limit >= text.len(), "{limit} bytes of {}", text.len());
+            assert_eq!(config["model"].as_str(), Some("gpt-6.3-astra"));
+        }
+        let summary: toml::Table = super::codex_compactor_config(Some(personal))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(summary["project_doc_max_bytes"].as_integer(), Some(0));
+        assert_eq!(
+            std::fs::read_to_string(user.join("config.toml")).unwrap(),
+            personal
+        );
+    }
+
     #[test]
     fn turn_codex_keeps_no_harness_history() {
         let text = super::codex_turn_config(None).unwrap();

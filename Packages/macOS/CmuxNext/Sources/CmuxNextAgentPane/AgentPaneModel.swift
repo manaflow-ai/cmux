@@ -88,11 +88,11 @@ public final class AgentPaneModel {
     /// The new tab page this pane shows until it has a session (cleared then), nil for a plain chat.
     public private(set) var newTab: AgentPaneNewTab? {
         didSet {
-            if (oldValue == nil) != (newTab == nil) { newTabViewLeft = false; onNewTabChange?() }
+            if (oldValue == nil) != (newTab == nil) { let was = oldValue != nil && !newTabViewLeft; newTabViewLeft = false; if was != (newTab != nil) { onNewTabChange?() } }
         }
     }
-    @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page, or its New Tab view (the view's bar on top)
-    @ObservationIgnored var newTabViewLeft = false { didSet { if oldValue != newTabViewLeft { onNewTabChange?() } } } // the page left its New Tab view with no chat yet (`newTab.viewShown`): a start draws the chat seconds before its session makes this pane a chat (``adoptSession(_:)``)
+    @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab surface (top bar + surface theme)
+    @ObservationIgnored var newTabViewLeft = false { didSet { if oldValue != newTabViewLeft, newTab != nil { onNewTabChange?() } } } // the page left its New Tab view with no chat yet (`newTab.viewShown`): a start draws the chat seconds before its session makes this pane a chat (``adoptSession(_:)``)
     /// Receives the current opening’s focused-field acknowledgement.
     @ObservationIgnored public var onNewTabInputReady: ((String) -> Void)?
     /// The new tab page chose a terminal or browser (`tab.open`).
@@ -172,8 +172,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onOpenChatInTerminal: ((String) -> Void)? // `chats.openInTerminal`: a row's right-click menu
     @ObservationIgnored public var onWatchChat: ((String) -> Void)? // `chats.watch`: View Only from a row's right-click menu
     @ObservationIgnored public var onChatsPage: ((AgentPaneChatsQuery) async -> AgentPaneChatsPage?)? // `chats.page` (cx-n0i9)
-    /// The chat's own right-click menu on empty space: detached items the App renders from its placements.
-    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?
+    /// The chat's own right-click menu on empty space: detached items the App renders from its placements; `chatMoveItems`: its move rows the App does not hide (Move to Cloud, Bring Back Local), which #76346 left out of it and the place picker offers (`pane.tabState` `moves`, ``offeredMoves()``; nil: read `chatMenuItems`).
+    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?; @ObservationIgnored public var chatMoveItems: (@MainActor () -> [NSMenuItem])?
     /// The right-click rows of another chat the transcript names (a link, a name, a sender: a
     /// `session` part), after Open on Right and Go to Chat: that chat's sidebar row menu, detached
     /// items the App renders from the catalog's placements. Leo, 2026-11-05: "right clicking on a
@@ -200,8 +200,8 @@ public final class AgentPaneModel {
     @ObservationIgnored var onToast: ((CmuxToast) -> Void)?
     /// The page's floating glass the App draws under the page.
     @ObservationIgnored public let hostGlass = AgentPaneHostGlass()
-    /// Declarative native controls published by the page for the shared tab row.
-    public private(set) var tabRowTools: [PaneTabRowTool] = []
+    /// Declarative native controls published by the page for the shared tab row (nil before publish).
+    var publishedTabRowTools: [PaneTabRowTool]?
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
     @ObservationIgnored public let tabRowPopups = AgentPaneTabRowPopups()
@@ -275,7 +275,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var linkScheme: String?
     /// A `#turn-<turnId>` link's turn the page has not been handed yet; the
     /// next handshake carries it (`revealTurn`) and clears it.
-    @ObservationIgnored public var pendingRevealTurn: String?
+    @ObservationIgnored public var pendingRevealTurn: String? { didSet { if let opened = AgentPaneShownSubagent(reveal: pendingRevealTurn, session: sessionId) { shownSubagent = opened } } }
     /// The subagent this tab's page shows, with its chat (``AgentPaneShownSubagent``): every fresh page
     /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
     /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
@@ -980,11 +980,6 @@ public final class AgentPaneModel {
         newTab = nil
         onQuestionKeySessionChange?()
         onSessionChange?(id)
-    }
-
-    func setTabRowTools(_ tools: [PaneTabRowTool]) {
-        guard tabRowTools != tools else { return }
-        tabRowTools = tools
     }
 
     func setCheckpointAvailable(_ available: Bool) {

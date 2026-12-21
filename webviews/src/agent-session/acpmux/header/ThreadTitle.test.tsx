@@ -119,17 +119,33 @@ test("the title draws no fill in any state (header.css)", () => {
   expect(css).not.toMatch(/thread-title-(?:trigger|chevron)/);
 });
 
+/// The conditions of every `{cond && (` JSX expression that encloses `at`, innermost first.
+function enclosingGuards(source: string, at: number): string[] {
+  const guards: string[] = [];
+  let depth = 0;
+  for (let i = at - 1; i >= 0 && guards.length < 8; i--) {
+    if (source[i] === "}") depth++;
+    else if (source[i] === "{") {
+      if (depth > 0) depth--;
+      else {
+        const guard = /^\{([^{}]*?)&&\s*\(/.exec(source.slice(i, at))?.[1];
+        if (guard !== undefined) guards.push(guard.replace(/\s+/g, " ").trim());
+      }
+    }
+  }
+  return guards;
+}
+
 // Leo (2026-11-01), on the title beside the tools in the pane's tab row: "why did you all keep this".
 // The pane's own tab names the chat there; the header's title shows only in the header's own row.
 test("the tab row shows no chat title (App.tsx, pane/PaneBody.tsx)", () => {
   const app = ["App.tsx", "pane/PaneBody.tsx"]
     .map((file) => readFileSync(join(import.meta.dir, "..", file), "utf8"))
     .join("\n");
-  const titles = [...app.matchAll(/\{([^{}]*)<ThreadTitle\b/g)].map((match) => match[1]!.replace(/\s+/g, " ").trim());
+  const titles = [...app.matchAll(/<ThreadTitle\b/g)].map((match) => enclosingGuards(app, match.index!));
   expect(titles.length).toBeGreaterThan(0);
-  // Every title is inside one of those guarded expressions; none sits in the JSX unguarded.
-  expect(titles.length).toBe(app.match(/<ThreadTitle\b/g)!.length);
-  for (const guard of titles) expect(guard).toMatch(/!inTabRow\b/);
+  // Every title is inside an expression guarded by `!inTabRow`, at any depth; none sits in the JSX unguarded.
+  for (const guards of titles) expect(guards.join(" | ")).toMatch(/!inTabRow\b/);
 });
 
 test("resolves explicit title-menu shortcut letters", () => {
