@@ -43,13 +43,13 @@ public struct MacFileRefusal: Error, LocalizedError, Equatable, Sendable {
 
     /// The read may be tried again from where it stopped (the link, not the Mac, ended it).
     public var isTransient: Bool {
-        [Self.noLink, Self.stalled, "io", "closed", "cancelled", "no-link", "dropped", "timeout"].contains(code)
+        [Self.noLink, Self.stalled, "io", "closed", "cancelled", "no-link", "dropped", "timeout", "overflow", "busy"].contains(code)
     }
 
     /// The HTTP status a page sees for it.
     public var httpStatus: Int {
         switch code {
-        case "not_found": 404
+        case "not_found", "not_a_folder": 404
         case "forbidden", "privacy", "unreadable", "unpaired": 403
         case "bad_request": 400
         case "unknown_service": 501

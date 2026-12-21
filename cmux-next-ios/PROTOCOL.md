@@ -1586,6 +1586,15 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     one an earlier header gave for this file (its modification time in ms) and the
     offset is inside it. Otherwise the read starts at 0 and the header's `offset`
     says so, so a reader never joins bytes of two different files.
+  - `offset` with `if_tag` (added 2026-12-20, backward compatible): as HTTP's
+    `Range` with `If-Range`. The bytes start at `offset` when `if_tag` is the file's
+    `tag` now, or `*` (whatever the file is now: a web page's `Range: bytes=N-` for a
+    file the phone has not read, with no `length` 0 read first), and the offset is
+    inside the file; another tag reads from 0. Given, `if_tag` rules instead of
+    `modified`. The header always says the file's `tag` and the `offset` sent, so a
+    reader that joins reads checks them. A Mac before this ignores `if_tag` and
+    answers from 0 (with `{"size"}` alone before ranges): a phone that wanted a part
+    reads the header's `offset`, and closes the channel or skips to its offset.
   - `tag` is what a kept copy is checked against: it changes whenever the bytes may
     have (size, modification and status-change times to the nanosecond, inode,
     volume). The phone keeps a finished read with its tag (`PreviewCopyCache`, per

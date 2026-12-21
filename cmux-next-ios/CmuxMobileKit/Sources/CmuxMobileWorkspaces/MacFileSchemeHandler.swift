@@ -30,7 +30,7 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Forwards the Mac `localhost` ports a page names (nil: none are).
     var loopbackPorts: (@MainActor (Set<UInt16>) async -> Void)?
 
-    static let readLimit = 6
+    static let readLimit = 12
     static let rangeCap: Int64 = 4 << 20
     static let resumeTries = 3
     /// How long a file's size and `modified` from a probe stand for a ranged read.
