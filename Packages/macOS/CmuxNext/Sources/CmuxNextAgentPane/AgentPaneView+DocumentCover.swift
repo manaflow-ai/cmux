@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 public import CmuxNextPages
 import os
 
@@ -105,13 +106,14 @@ extension AgentPaneView {
     }
 
     private func drawCoverPicture(_ picture: NSImage?, in cover: AgentPaneDocumentCover) {
-        let layer = cover.view.layer
-        layer?.contentsGravity = .resize
-        layer?.contents = picture
-        if picture != nil {
-            cover.pictureShown()
-            cover.view.hideMark()
+        guard let picture else {
+            cover.view.layer?.contents = nil
+            return
         }
+        // Draw at 1:1 whole backing scale from top-left so half-point panes never stretch or shift on swap.
+        AgentPagePicture.draw(picture, at: nil, in: cover.view, scale: window?.backingScaleFactor ?? 2)
+        cover.pictureShown()
+        cover.view.hideMark()
     }
 
     /// From the model, at each `pane.painted`: the first report of a document that committed after the cover
@@ -160,12 +162,24 @@ extension AgentPaneView {
     func layOutDocumentCover(_ place: NSRect) {
         let cover = documentCover
         guard cover.isShown, cover.view.superview === self else { return }
-        if cover.view.frame.size != place.size, cover.showsPicture {
+        if !AgentPagePicture.sameSize(cover.view.frame.size, place.size), cover.showsPicture {
             cover.view.layer?.contents = nil
             cover.droppedPicture()
             cover.view.showMarkLater()
         }
         cover.view.frame = place
+    }
+
+    /// Keeps a shown document cover in sync with theme/appearance switches, dropping a picture from the other look.
+    func themeDocumentCover(_ tokens: ThemeTokens) {
+        let cover = documentCover
+        guard cover.isShown, cover.view.superview === self else { return }
+        cover.view.paint(performWithTheme { AgentPaneTheme.pageColor(tokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor)
+        if cover.showsPicture, cover.frame?.appearance != launchImageAppearance {
+            cover.view.layer?.contents = nil
+            cover.droppedPicture()
+            cover.view.showMarkLater()
+        }
     }
 
     /// Remembers the page's frame a moment from now (after its paint report or the person's click or key in it).

@@ -14,6 +14,8 @@ struct AgentPaneNewTabOwedFrame {
     var limit: Duration = .seconds(2)
     /// The page's word that its folder's trust question is in place; a test's own instead of the page's.
     var trustRead: ((@escaping () -> Void) -> Void)?
+    /// Runs once the owed frame is paid so a WebKit move cover waits for the new screen before revealing.
+    var onPaid: (@MainActor () -> Void)?
 }
 
 /// A New Tab page out of sight keeps the frame it drew last and draws no other until something waits for one
@@ -78,6 +80,9 @@ extension AgentPaneView {
         guard model.newTabOwedFrame.serial == serial, model.newTabOwedFrame.owed else { return }
         model.newTabOwedFrame.owed = false
         PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: began)))")
+        let paid = model.newTabOwedFrame.onPaid
+        model.newTabOwedFrame.onPaid = nil
+        paid?()
         owedFrameDrew()
     }
 

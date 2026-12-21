@@ -101,7 +101,7 @@ public final class AgentPaneDocumentCover {
 
     /// The picture for a cover of `size` in `appearance`, if the last frame was drawn that way.
     func picture(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
-        guard let frame, frame.size == size, frame.appearance == appearance else { return nil }
+        guard let frame, AgentPagePicture.sameSize(frame.size, size), frame.appearance == appearance else { return nil }
         return frame.image
     }
 
@@ -121,7 +121,7 @@ public final class AgentPaneDocumentCover {
     @discardableResult
     func captureEnded(_ image: NSImage?, size: CGSize, appearance: NSAppearance.Name?, serial: Int) -> Bool {
         capturing = false
-        guard let image, serial == documents, image.size == size, size.width > 0, size.height > 0 else { return false }
+        guard let image, serial == documents, AgentPagePicture.sameSize(image.size, size), size.width > 0, size.height > 0 else { return false }
         frame = Frame(image: image, size: size, appearance: appearance, uptime: now())
         return true
     }
