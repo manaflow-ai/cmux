@@ -25,7 +25,16 @@
       "webviews/src/chief-web/machineLogin*",
       "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/**",
       "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPermissions/**",
-      "Packages/Shared/CmuxAuthRuntime/**"
+      "Packages/Shared/CmuxAuthRuntime/**",
+      "webviews/src/agent-session/acpmux/AddAccountDialog*",
+      "webviews/src/agent-session/acpmux/addAccount*",
+      "webviews/src/agent-session/acpmux/localAccountSignIn*",
+      "webviews/src/agent-session/acpmux/pickerModel*",
+      "webviews/src/agent-session/acpmux/EffortPicker*",
+      "webviews/src/agent-session/acpmux/EffortTrack*",
+      "webviews/src/agent-session/acpmux/ClaudeConnectRow*",
+      "webviews/src/agent-session/acpmux/useClaudeConnectFlow*",
+      "webviews/src/agent-session/acpmux/CurrentFamilyMenus*"
     ],
     "symbols": [
       "ComposerPickers",

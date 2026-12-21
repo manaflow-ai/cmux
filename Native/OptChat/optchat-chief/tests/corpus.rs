@@ -17,7 +17,7 @@
 //! - `outbox`: the corpus's owner refusals of the first reply are replayed;
 //!   the sends of that reply and the reconnect must match.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

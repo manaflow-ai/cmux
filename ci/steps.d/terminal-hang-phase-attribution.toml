@@ -21,6 +21,7 @@ inputs = [
   "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
   ".github/workflows/terminal-hang-diagnostics.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 env_file="$(mktemp)"

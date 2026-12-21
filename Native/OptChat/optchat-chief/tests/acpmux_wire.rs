@@ -1,7 +1,7 @@
 //! The real acpmux port against a fake acpmux daemon on a Unix socket: the
 //! link connects, routes notifications, and one turn runs over the wire.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;

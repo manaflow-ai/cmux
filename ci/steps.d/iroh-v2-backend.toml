@@ -20,6 +20,7 @@ inputs = [
   ".node-version-22",
   ".github/workflows/iroh-v2.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 cd workers/iroh-v2

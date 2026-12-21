@@ -122,6 +122,12 @@ class TestRegistryValidation(unittest.TestCase):
             "composer-menus",
             "composer-tables-markdown",
             "thread-minimap-rail",
+            "newtab-composer",
+            "webtheme-glass-fonts",
+            "settings-panel",
+            "diff-review",
+            "media-player",
+            "agent-session-shell",
         }
         self.assertTrue(expected.issubset(names), f"missing expected suites: {expected - names}")
         for s in suites:
@@ -387,7 +393,7 @@ class TestHostWorldFlowExecution(unittest.TestCase):
     def test_suite_to_flow_compiles_and_validates_all_seven_suites(self) -> None:
         hv = self._load_hot_verify()
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 10)
+        self.assertEqual(len(suites), 16)
         kit_valid_kinds = set(hv.STEP_KINDS) | {"click", "look", "scroll"}
         with tempfile.TemporaryDirectory() as tmp:
             for suite in suites:
@@ -566,7 +572,7 @@ class TestWarmWebValidationAndGalleryRefs(unittest.TestCase):
         import re as _re
 
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 10)
+        self.assertEqual(len(suites), 16)
         gallery_root = REPO_ROOT / "webviews" / "src"
         gallery_texts = {
             p: p.read_text(encoding="utf-8", errors="ignore")
@@ -596,7 +602,7 @@ class TestWarmWebValidationAndGalleryRefs(unittest.TestCase):
                             f"{suite['name']}/{shot['name']}: variant {variant!r} missing in {hits[0]}",
                         )
                     checked += 1
-        self.assertGreaterEqual(checked, 20)
+        self.assertGreaterEqual(checked, 45)
 
     @_fork_case("TestWarmWebValidationAndGalleryRefs")
     def test_rejects_invalid_web_shots(self) -> None:
@@ -681,6 +687,104 @@ class TestWarmWebSelectionAndRecommendedBackend(unittest.TestCase):
         self.assertEqual(dual_web["status"], "run")
         self.assertEqual([s["name"] for s in dual_web["selected"]], ["annotation-composer"])
         self.assertEqual(dual_web["recommended_backend"], "warm-web-daemon")
+
+        # Real PR #87524: New Tab composer keystroke lag (mixed newtab + composer + MarkdownField)
+        newtab_87524 = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/agent-session/acpmux/MarkdownField.tsx",
+                "webviews/src/agent-session/acpmux/composer/plainDocAgentText.ts",
+                "webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx",
+                "webviews/src/agent-session/acpmux/newtab/boot.ts",
+                "webviews/src/agent-session/acpmux/newtab/useComposerLift.ts",
+                "webviews/src/agent-session/acpmux/newtab/useNewTabCommand.tsx",
+                "webviews/src/agent-session/acpmux/newtab/useSteadyRows.ts",
+            ],
+            pr_title="perf(webviews): eliminate New Tab composer keystroke lag (#87524)",
+        )
+        self.assertEqual(newtab_87524["status"], "run")
+        self.assertEqual(newtab_87524["selected"][0]["name"], "newtab-composer")
+        self.assertEqual(newtab_87524["recommended_backend"], "warm-web-daemon")
+
+        # WebTheme / glass / fonts PR
+        glass = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/ui/glass/Glass.tsx",
+                "webviews/src/ui/glass/glass.css",
+                "webviews/src/theme/appTheme.ts",
+                "webviews/src/agent-session/acpmux/chatFonts/fontPack.ts",
+            ],
+            pr_title="fix(glass): sharpen WebTheme glass borders and font smoothing",
+        )
+        self.assertEqual(glass["status"], "run")
+        self.assertEqual(glass["selected"][0]["name"], "webtheme-glass-fonts")
+        self.assertEqual(glass["recommended_backend"], "warm-web-daemon")
+
+        # Settings & Keybindings panel PR
+        settings = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/pages/keybindings/KeybindingsPage.tsx",
+                "webviews/src/pages/debug-settings/DebugSettingsPage.tsx",
+            ],
+            pr_title="fix(settings): refine keybindings filter and debug settings controls",
+        )
+        self.assertEqual(settings["status"], "run")
+        self.assertEqual(settings["selected"][0]["name"], "settings-panel")
+        self.assertEqual(settings["recommended_backend"], "warm-web-daemon")
+
+        # Diff viewer / review PR
+        diff_pr = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/diff/pageBoot.ts",
+                "webviews/src/pages/diff/main.tsx",
+                "webviews/src/diff-viewer/useRenderDiff.ts",
+            ],
+            pr_title="fix(diff): eliminate split diff horizontal overflow",
+        )
+        self.assertEqual(diff_pr["status"], "run")
+        self.assertEqual(diff_pr["selected"][0]["name"], "diff-review")
+        self.assertEqual(diff_pr["recommended_backend"], "warm-web-daemon")
+
+        # Media player PR (webviews files from #87215)
+        media = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/agent-session/acpmux/chips/ReplyMedia.tsx",
+                "webviews/src/agent-session/acpmux/chips/chips.css",
+            ],
+            pr_title="fix(media): crisp Retina video posters and external scrubber",
+        )
+        self.assertEqual(media["status"], "run")
+        self.assertIn("media-player", [s["name"] for s in media["selected"]])
+        self.assertEqual(media["recommended_backend"], "warm-web-daemon")
+
+        # Agent session shell / toast PR (#87214) + transcript list PR (#87488)
+        toast = ups.plan_suites(
+            self.suites,
+            ["webviews/src/ui/notice.css"],
+            pr_title="fix(ui): keep single-line toasts with actions on one compact row (#87214)",
+        )
+        self.assertEqual(toast["status"], "run")
+        self.assertEqual(toast["selected"][0]["name"], "agent-session-shell")
+        self.assertEqual(toast["recommended_backend"], "warm-web-daemon")
+
+        transcript_87488 = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/agent-session/acpmux/conversation/conversation.css",
+                "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+                "webviews/src/agent-session/acpmux/list/tanStackRooms.ts",
+                "webviews/src/agent-session/acpmux/transcript/rowFrames.tsx",
+                "webviews/src/ui/useChatVirtualizer.ts",
+            ],
+            pr_title="fix(transcript): eliminate sent-message fade delay and room gaps (#87488)",
+        )
+        self.assertEqual(transcript_87488["status"], "run")
+        self.assertEqual(transcript_87488["selected"][0]["name"], "transcript-scroll-120hz")
+        self.assertEqual(transcript_87488["recommended_backend"], "warm-web-daemon")
 
     @_fork_case("TestWarmWebSelectionAndRecommendedBackend")
     def test_native_and_mixed_prs_recommend_native_or_dual(self) -> None:
