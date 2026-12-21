@@ -338,6 +338,130 @@ def check_listed_fleet_priority(failures: list[str]) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def check_listed_sharding(failures: list[str]) -> None:
+    """The listed group is sharded into 3 balanced matrix legs covering 100% of swift-linux-packages.txt
+    with zero duplicates and zero omissions, placing CmuxNext and CmuxMobileKit in different shards, and
+    preserving per-package .build cleanliness when one package in a shard hands off to the Mac fallback."""
+    import json
+    import yaml
+
+    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-linux-packages"]
+    matrix = job["strategy"]["matrix"]["include"]
+    listed_entries = [row for row in matrix if row.get("group") == "listed"]
+    if [(r.get("shard"), r.get("shard_total")) for r in listed_entries] != [(1, 3), (2, 3), (3, 3)]:
+        failures.append(f"{WORKFLOW.name}: listed group must declare 3 shards (1..3 of 3), got {listed_entries}")
+        return
+    fleet_step = next((st for st in job["steps"] if st.get("id") == "fleet-suites"), None)
+    local_step = next((st for st in job["steps"] if st.get("name") == "package-test-lane.sh suite, every listed package"), None)
+    if fleet_step is None or local_step is None:
+        failures.append(f"{WORKFLOW.name}: missing fleet-suites or local listed step")
+        return
+
+    expected_dirs = [dir_.rstrip("/") for dir_, _, _ in rows()]
+    scratch = Path(tempfile.mkdtemp(prefix="swift-listed-shards-"))
+    try:
+        (scratch / "scripts/ci").mkdir(parents=True)
+        shutil.copy(LIST, scratch / "scripts/ci/swift-linux-packages.txt")
+        (scratch / "client").mkdir()
+        (scratch / "client/ci-client.py").write_text(
+            "import json, os, sys\nopen(os.environ['FAKE_CLIENT_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        (scratch / "scripts/ci/package-test-lane.sh").write_text(
+            "#!/bin/bash\n"
+            "set -euo pipefail\n"
+            "pkg=\"$2\"\n"
+            "echo \"$pkg\" >> \"$FAKE_LANE_LOG\"\n"
+            "mkdir -p \"$pkg/.build\"\n"
+            "echo built > \"$pkg/.build/stamp\"\n"
+            "if [ \"$pkg\" = \"${FAIL_PKG:-}\" ]; then exit 1; fi\n"
+        )
+        (scratch / "scripts/ci/package-test-lane.sh").chmod(0o755)
+        (scratch / "tmp").mkdir()
+
+        # 1) Fleet-suites sharding over the full list.
+        fleet_by_shard: dict[int, list[str]] = {}
+        for shard in (1, 2, 3):
+            log = scratch / f"fleet-{shard}.log"
+            tmp = scratch / f"tmp-fleet-{shard}"
+            tmp.mkdir()
+            env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(tmp), "HOME": str(scratch),
+                   "GITHUB_STEP_SUMMARY": str(scratch / f"fleet-summary-{shard}.md"), "GITHUB_WORKSPACE": str(scratch),
+                   "JOB_STARTED_AT": str(int(time.time())), "JOB_MINUTES": "45", "HEAD_SHA": "0" * 40,
+                   "CLIENT": str(scratch / "client"), "LISTED_ROWS": "*", "EVENT_NAME": "push",
+                   "SHARD_INDEX": str(shard), "SHARD_TOTAL": "3", "CMUX_CI_CONTROLLER": "http://controller.invalid"}
+            r = subprocess.run(["bash", "-uo", "pipefail", "-c", fleet_step["run"]], cwd=scratch,
+                               env=env, capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                failures.append(f"fleet-suites shard {shard}/3 failed ({r.returncode}): {r.stdout[-400:]}{r.stderr[-400:]}")
+                return
+            sent = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            fleet_by_shard[shard] = [argv[argv.index("--arg=suite") + 1].split("=", 1)[1].rstrip("/") for argv in sent]
+
+        all_fleet = [p for shard in (1, 2, 3) for p in fleet_by_shard[shard]]
+        if len(all_fleet) != len(set(all_fleet)) or set(all_fleet) != set(expected_dirs):
+            failures.append(f"fleet-suites shards do not cleanly partition {LIST.name}: "
+                            f"missing={set(expected_dirs) - set(all_fleet)}, extra={set(all_fleet) - set(expected_dirs)}")
+        counts = [len(fleet_by_shard[s]) for s in (1, 2, 3)]
+        if max(counts) - min(counts) > 1:
+            failures.append(f"fleet-suites shards are unbalanced: {counts}")
+        cmuxnext_shard = next((s for s, ps in fleet_by_shard.items() if "Packages/macOS/CmuxNext" in ps), None)
+        mobilekit_shard = next((s for s, ps in fleet_by_shard.items() if "cmux-next-ios/CmuxMobileKit" in ps), None)
+        if cmuxnext_shard is not None and cmuxnext_shard == mobilekit_shard:
+            failures.append(f"CmuxNext and CmuxMobileKit landed in the same shard ({cmuxnext_shard})")
+
+        # 2) Local listed sharding + clean .build preservation when one package hands off to Mac fallback.
+        local_by_shard: dict[int, list[str]] = {}
+        fail_pkg = fleet_by_shard[1][0]
+        for shard in (1, 2, 3):
+            log = scratch / f"local-{shard}.log"
+            tmp = scratch / f"tmp-local-{shard}"
+            tmp.mkdir()
+            env = {**os.environ, "FAKE_LANE_LOG": str(log), "RUNNER_TEMP": str(tmp),
+                   "LISTED_ROWS": "*", "MAC_FALLBACK": "1", "FAIL_PKG": fail_pkg if shard == 1 else "",
+                   "SHARD_INDEX": str(shard), "SHARD_TOTAL": "3"}
+            r = subprocess.run(["bash", "-euo", "pipefail", "-c", local_step["run"]], cwd=scratch,
+                               env=env, capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                failures.append(f"local listed shard {shard}/3 failed ({r.returncode}): {r.stdout[-400:]}{r.stderr[-400:]}")
+                return
+            local_by_shard[shard] = [line.rstrip("/") for line in log.read_text().splitlines()] if log.exists() else []
+            if shard == 1:
+                passed = (tmp / "linux-passed.txt").read_text().splitlines() if (tmp / "linux-passed.txt").exists() else []
+                failed_tsv = (tmp / "linux-failed.tsv").read_text() if (tmp / "linux-failed.tsv").exists() else ""
+                if fail_pkg in passed or fail_pkg not in failed_tsv:
+                    failures.append(f"failed package {fail_pkg} misclassified: passed={passed}, failed={failed_tsv!r}")
+                if (scratch / fail_pkg / ".build").exists():
+                    failures.append(f"failed package {fail_pkg} kept its .build directory after failing")
+                for sibling in local_by_shard[1]:
+                    if sibling != fail_pkg and (sibling not in passed or not (scratch / sibling / ".build/stamp").is_file()):
+                        failures.append(f"passing sibling {sibling} lost its .build or passed record")
+
+        if local_by_shard != fleet_by_shard:
+            failures.append("local listed shard assignment differs from fleet-suites shard assignment")
+
+        # 3) Partial PR LISTED_ROWS runs only in the row's assigned shard and exits 0 in the other two.
+        target_pkg = "Packages/Shared/CmuxEgress"
+        pr_hits = []
+        for shard in (1, 2, 3):
+            log = scratch / f"pr-fleet-{shard}.log"
+            tmp = scratch / f"tmp-pr-{shard}"
+            tmp.mkdir()
+            env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(tmp), "HOME": str(scratch),
+                   "GITHUB_STEP_SUMMARY": str(scratch / f"pr-summary-{shard}.md"), "GITHUB_WORKSPACE": str(scratch),
+                   "JOB_STARTED_AT": str(int(time.time())), "JOB_MINUTES": "45", "HEAD_SHA": "0" * 40,
+                   "CLIENT": str(scratch / "client"), "LISTED_ROWS": target_pkg, "EVENT_NAME": "pull_request",
+                   "SHARD_INDEX": str(shard), "SHARD_TOTAL": "3", "CMUX_CI_CONTROLLER": "http://controller.invalid"}
+            r = subprocess.run(["bash", "-uo", "pipefail", "-c", fleet_step["run"]], cwd=scratch,
+                               env=env, capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                failures.append(f"PR fleet-suites shard {shard}/3 failed ({r.returncode}): {r.stdout[-400:]}{r.stderr[-400:]}")
+            elif log.exists() and log.read_text().strip():
+                pr_hits.append(shard)
+        if len(pr_hits) != 1:
+            failures.append(f"PR LISTED_ROWS={target_pkg} should hit exactly 1 shard, hit {pr_hits}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def main() -> int:
     failures: list[str] = []
     check_rows(failures)
@@ -345,6 +469,7 @@ def main() -> int:
     check_script(failures)
     check_mac_fallback_args(failures)
     check_listed_fleet_priority(failures)
+    check_listed_sharding(failures)
     for f in failures:
         print(f"FAIL: {f}")
     if failures:
