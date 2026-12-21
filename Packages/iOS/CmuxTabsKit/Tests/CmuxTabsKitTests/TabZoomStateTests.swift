@@ -11,6 +11,58 @@ struct TabZoomStateTests {
         }
     }
 
+    /// The screen's body reads the zoom's course, not its frames: it stays the same through every
+    /// frame of a zoom and changes when the zoom settles or turns.
+    @Test func theCourseHoldsThroughAZoomsFrames() {
+        var s = TabZoomState()
+        s.go(toOverview: true)
+        let course = ZoomCourse(s)
+        #expect(course.phase == .animating && course.headingToOverview)
+        var progress: [Double] = []
+        for _ in 0..<8 {
+            s.step(1.0 / 60)
+            progress.append(s.progress)
+            #expect(ZoomCourse(s) == course)
+        }
+        #expect(Set(progress).count == progress.count)
+        s.go(toOverview: false)
+        #expect(ZoomCourse(s) != course && !ZoomCourse(s).headingToOverview)
+        run(&s, seconds: 1)
+        #expect(ZoomCourse(s).phase == .page && ZoomCourse(s).pageInteractive)
+    }
+
+    /// A card tapped while the grid arrives (`TabZoomDriver.openWhileArriving`): the tapped card's
+    /// zoom starts from rest on its card while the cut-short flight goes on to its own card; the
+    /// grid, no further along than either, moves on with no jump.
+    @Test func aCutShortFlightArrivesWhileTheTappedCardOpens() {
+        var flight = TabZoomState()
+        flight.go(toOverview: true)
+        for _ in 0..<9 { flight.step(1.0 / 60) }
+        let cutAt = flight.progress
+        #expect(cutAt > 0.5 && cutAt < 0.95)
+        var departing: TabZoomState? = flight
+        var opening = flight
+        opening.jump(toOverview: true)
+        opening.go(toOverview: false)
+        #expect(opening.phase == .animating && !opening.headingToOverview && opening.progress == 1)
+        func shown() -> Double { min(min(1, max(0, opening.progress)), departing.map { min(1, max(0, $0.progress)) } ?? 1) }
+        var last = shown()
+        #expect(abs(last - cutAt) < 1e-9)
+        var frames = 0
+        while departing != nil, frames < 60 {
+            departing?.step(1.0 / 60)
+            if let d = departing, d.phase != .animating || d.arrivedAtOverview { departing = nil }
+            opening.step(1.0 / 60)
+            frames += 1
+            let now = shown()
+            // One frame of either curve, never a cut.
+            #expect(abs(now - last) < 0.13)
+            last = now
+        }
+        #expect(departing == nil && frames <= 10)
+        #expect(opening.phase == .animating && !opening.headingToOverview)
+    }
+
     @Test func opensAndClosesAndSettles() {
         var s = TabZoomState()
         #expect(s.pageInteractive && !s.gridInteractive)
