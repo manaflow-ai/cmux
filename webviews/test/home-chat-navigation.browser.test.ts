@@ -1,6 +1,6 @@
 // Product-boundary proof for Home's chat history controls (pages/home-channels/Timeline.tsx).
 // The compact viewport forces the fixture timeline to overflow, then verifies the shown scrollbar,
-// the floating control, and both keyboard routes back to the newest message.
+// the floating control and its unread count, a click, and both keyboard routes back to the newest message.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -54,6 +54,35 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
             document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
           );
           expect(await jump.getAttribute("data-shown")).toBe("");
+          expect(await page.locator(".lg-main .hc-jump-latest-count").count()).toBe(0);
+
+          // Chief posts while the reader is scrolled up: the button counts it; a click clears it.
+          await page.evaluate(() =>
+            (window as Window & { cmuxGalleryArrive?: (body: string) => void }).cmuxGalleryArrive!(
+              "A new reply arrived while you were reading older messages.",
+            ),
+          );
+          await page.waitForFunction(
+            () => document.querySelector(".lg-main .hc-jump-latest-count")?.textContent === "1",
+          );
+          expect(await jump.getAttribute("data-shown")).toBe("");
+          if (process.env.CHAT_NAVIGATION_CAPTURE) {
+            const output = path.resolve(process.env.CHAT_NAVIGATION_CAPTURE);
+            await mkdir(output, { recursive: true });
+            await page.screenshot({ path: path.join(output, `${width}-${colorScheme}-unread.png`), fullPage: true });
+          }
+          await jump.click();
+          await page.waitForFunction(
+            () => !document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
+          );
+          expect(await page.locator(".lg-main .hc-jump-latest-count").count()).toBe(0);
+          await timeline.evaluate((element) => {
+            element.scrollTop = 0;
+            element.dispatchEvent(new Event("scroll", { bubbles: true }));
+          });
+          await page.waitForFunction(() =>
+            document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
+          );
           await page.keyboard.press("End");
           await page.waitForFunction(
             () => !document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
@@ -83,7 +112,7 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
             await writeFile(
               path.join(output, `${width}-${colorScheme}.json`),
               JSON.stringify(
-                { width, height, colorScheme, shownScroller: true, keyboard: ["End", "Meta+ArrowDown"] },
+                { width, height, colorScheme, shownScroller: true, unreadCount: 1, click: true, keyboard: ["End", "Meta+ArrowDown"] },
                 null,
                 2,
               ),
