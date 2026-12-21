@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 898,
+  "count": 902,
   "sections": [
     {
       "id": "general",
@@ -709,7 +709,7 @@
           "title": "cmux Guidance for Claude Code",
           "help": "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -717,7 +717,7 @@
           "title": "cmux Guidance for Codex",
           "help": "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -725,7 +725,7 @@
           "title": "cmux Guidance for Other Agents",
           "help": "Gemini, OpenCode and agents you added get the same guidance.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -2262,14 +2262,13 @@
         },
         {
           "key": "tabs.newTabTemplate",
-          "title": "New Tab Template",
-          "help": "The layout of the New Tab page. Terminal opens a terminal instead.",
+          "title": "Work Style",
+          "help": "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
           "kind": "choice",
           "default": "minimal",
           "group": "Tabs",
           "values": [
             "minimal",
-            "classic",
             "terminal"
           ]
         },
@@ -2651,6 +2650,14 @@
           "help": "Empty uses the Markdown viewer's code font.",
           "kind": "font_family",
           "default": null,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.display.code.harmonizedColor",
+          "title": "Harmonized Code Color",
+          "help": "Tint inline code and prose hierarchy from the active theme's accent and terminal palette.",
+          "kind": "toggle",
+          "default": false,
           "group": "Agent Chat"
         },
         {
@@ -5997,9 +6004,9 @@
         {
           "key": "sidebar.showAgentSessions",
           "title": "Show Sessions Started by Agents",
-          "help": "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows.",
+          "help": "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Sidebar"
         },
         {
@@ -7762,9 +7769,6 @@
           "help": "The rest are in the More menu.",
           "kind": "string_list",
           "default": [
-            "media",
-            "zoom",
-            "downloads",
             "profile"
           ],
           "group": "Toolbar"
@@ -8071,6 +8075,19 @@
           ]
         },
         {
+          "key": "home.chiefZoom",
+          "title": "Chief Chat Zoom",
+          "help": "The display size for the Chief chat. Cmd-0 resets it.",
+          "kind": "number",
+          "default": 1,
+          "group": "Chief Chat",
+          "range": {
+            "min": 0.5,
+            "max": 2,
+            "unit": "fraction"
+          }
+        },
+        {
           "key": "home.clipboardHistory",
           "title": "Clipboard History in the + Menu",
           "help": "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
@@ -8083,7 +8100,7 @@
           "title": "Show the Feed in Chief",
           "help": "Feed notices show among the Chief's messages. The Chief does not read them.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Chief Chat"
         },
         {
@@ -9111,6 +9128,14 @@
           "group": "Experiments"
         },
         {
+          "key": "experiments.fileLanguageIcons",
+          "title": "File Language Icons",
+          "help": "Show crisp brand-colored language icons on inline file links in chat.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
           "key": "experiments.findGlass",
           "title": "Find Glass",
           "help": "The find bar in chats sits on the same glass as the app's own find bar.",
@@ -9162,6 +9187,14 @@
           "key": "experiments.introWalk",
           "title": "Intro Walk",
           "help": "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
+          "key": "experiments.jumpUp",
+          "title": "Jump Up Button",
+          "help": "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"

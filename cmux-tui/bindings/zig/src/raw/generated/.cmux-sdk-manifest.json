@@ -2,17 +2,17 @@
   "files": [
     {
       "path": "presence_test.zig",
-      "sha256": "a18ad15f67a5b540e199ec1e58c8088c17e476ee3ed8f6a3dc5b1b0645a26642",
-      "size": 29865
+      "sha256": "1d4df1c0cba82b12b130bd68b5ce8baeb6a573eb70dd621b1c4f2cf7706d8e2c",
+      "size": 30507
     },
     {
       "path": "protocol.zig",
-      "sha256": "9c3cfe83a6c5016e9af6b75f9f7b6faa38f32cea8f9f5e845991dd70464e8ba2",
-      "size": 469570
+      "sha256": "241b7c011e7b5b704b8283742d56447f21d2041c327f3a96cd46e7a85f8ec31c",
+      "size": 474955
     }
   ],
   "format": 1,
-  "ir_sha256": "1e3c7bbeb3aa711c9d4a5ffa3b3ed2a33a7f929baaec67b74a8d35ae2cfeaf4d",
+  "ir_sha256": "a95eb3f76c872b09781698ae60ac7e9e1b0fd74052c7a00e52ed26473d0f7ce7",
   "language": "zig",
   "mux_protocol": 12,
   "schema_version": 2

@@ -3047,18 +3047,18 @@
           "mcpTool": "app_pane_new_floating"
         },
         {
+          "command": "cmux pane new-phone",
+          "title": "New Phone Pane",
+          "id": "palette.newSimulatorPane",
+          "mcp": true,
+          "mcpTool": "app_pane_new_phone"
+        },
+        {
           "command": "cmux pane new-row",
           "title": "New Row",
           "id": "newRow",
           "mcp": true,
           "mcpTool": "app_pane_new_row"
-        },
-        {
-          "command": "cmux pane new-simulator",
-          "title": "New Simulator Pane",
-          "id": "palette.newSimulatorPane",
-          "mcp": true,
-          "mcpTool": "app_pane_new_simulator"
         },
         {
           "command": "cmux pane new-tab-page-above",
