@@ -52,7 +52,7 @@ export function changedRefreshExportFiles(listPath) {
     const parts = rel.split("/");
     if (parts.includes("node_modules") || parts.includes("generated")) return false;
     const name = parts.at(-1) ?? "";
-    if (!/\.[cm]?[jt]sx?$/.test(name) || name.endsWith(".d.ts")) return false;
+    if (!/\.[cm]?[jt]sx?$/.test(name) || /\.d\.[cm]?ts$/.test(name)) return false;
     return !IGNORED_SUFFIX.test(name);
   });
 }

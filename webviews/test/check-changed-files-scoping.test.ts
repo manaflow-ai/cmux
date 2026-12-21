@@ -54,22 +54,36 @@ afterAll(() => {
 });
 
 describe("changed-files-scope helper", () => {
-  test("returns null when unset, missing, or touching a global input or helper itself", () => {
+  test("returns null when unset, missing, a directory, or touching a global input or helper itself", () => {
     expect(changedWebviewsFiles(undefined, [])).toBeNull();
     expect(changedWebviewsFiles(path.join(scratchDir, "missing.txt"), [])).toBeNull();
+    // Directory path fails open to full-tree scan instead of throwing EISDIR.
+    expect(changedWebviewsFiles(scratchDir, [])).toBeNull();
 
     const selfTouch = writeList("self.txt", ["webviews/scripts/changed-files-scope.mjs"]);
     expect(changedWebviewsFiles(selfTouch, [])).toBeNull();
 
     const globalTouch = writeList("global.txt", ["webviews/scripts/check-fixed-waits.ts"]);
     expect(changedWebviewsFiles(globalTouch, ["webviews/scripts/check-fixed-waits.ts"])).toBeNull();
+
+    // Path normalization catches `./`, `//`, and `..` forms of global inputs.
+    for (const alias of [
+      "./webviews/scripts/check-fixed-waits.ts",
+      "webviews//scripts/check-fixed-waits.ts",
+      "webviews/src/../scripts/check-fixed-waits.ts",
+    ]) {
+      const aliasList = writeList(`alias-${alias.replace(/\W+/g, "_")}.txt`, [alias]);
+      expect(changedWebviewsFiles(aliasList, ["./webviews/scripts/check-fixed-waits.ts"])).toBeNull();
+    }
   });
 
-  test("filters to existing webviews files, deduplicates, and ignores deleted or outside files", () => {
+  test("normalizes ./ and // paths, blocks traversal outside webviews, and deduplicates", () => {
     const list = writeList("mixed.txt", [
       "README.md",
-      "webviews/src/agent-session/acpmux/streamReveal.ts",
-      "webviews/src/agent-session/acpmux/streamReveal.ts",
+      "./webviews//src/agent-session/acpmux/streamReveal.ts",
+      "webviews/src/agent-session/../agent-session/acpmux/streamReveal.ts",
+      "webviews/src/../../README.md",
+      "webviews/../CLAUDE.md",
       "webviews/src/does-not-exist-anywhere.ts",
     ]);
     expect(changedWebviewsFiles(list, [])).toEqual(["src/agent-session/acpmux/streamReveal.ts"]);
@@ -107,6 +121,24 @@ describe("CMUX_WEB_LINT_CHANGED_FILES scoping across the 5 per-file webviews che
       changedRefreshExportFiles(writeList("re-b.txt", ["webviews/scripts/refresh-exports-baseline.tsv"])),
     ).toBeNull();
     expect(changedRefreshExportFiles(writeList("re-p.txt", ["webviews/package.json"]))).toBeNull();
+
+    // package.json / bun.lock updates (oxc-parser version bumps) trigger full scan on all 3 oxc checkers.
+    for (const depFile of ["webviews/package.json", "webviews/bun.lock"]) {
+      const list = writeList(`dep-${path.basename(depFile)}.txt`, [depFile]);
+      expect(changedFixedWaitFiles(list)).toBeNull();
+      expect(changedUnboundedListMapFiles(list)).toBeNull();
+      expect(changedSurfaceBypassTargets(list)).toBeNull();
+      expect(changedRefreshExportFiles(list)).toBeNull();
+    }
+  });
+
+  test("check-refresh-exports excludes .d.ts, .d.mts, and .d.cts declaration files", () => {
+    // Pass existing src/ files plus verify suffix regex directly via a clean list.
+    const declOnly = writeList("re-decls.txt", [
+      "webviews/src/vite-env.d.ts",
+      "webviews/src/agent-session/acpmux/streamReveal.ts",
+    ]);
+    expect(changedRefreshExportFiles(declOnly)).toEqual(["src/agent-session/acpmux/streamReveal.ts"]);
   });
 
   test("each checker's target filter selects only its own scannable files", () => {

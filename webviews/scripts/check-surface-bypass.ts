@@ -237,6 +237,8 @@ const GLOBAL_INPUTS = [
   "webviews/scripts/surface-bypass-baseline.jsonl",
   "webviews/scripts/oxcAstWalk.ts",
   "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
 ];
 
 /** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed non-exempt `.tsx`/`.css` targets, or null for full scan. */

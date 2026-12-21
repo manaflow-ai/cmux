@@ -389,6 +389,8 @@ const GLOBAL_INPUTS = [
   "webviews/scripts/fixed-waits-baseline.tsv",
   "webviews/scripts/oxcAst.ts",
   "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
 ];
 
 function isFixedWaitTarget(relFromWebviews: string): boolean {

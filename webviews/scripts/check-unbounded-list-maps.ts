@@ -287,6 +287,8 @@ const GLOBAL_INPUTS = [
   "webviews/scripts/oxcAstWalk.ts",
   "webviews/scripts/clean-files.mjs",
   "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
 ];
 
 function isProductTsxName(name: string): boolean {

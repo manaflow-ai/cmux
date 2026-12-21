@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,25 +6,42 @@ const WEBVIEW_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const SELF_PATH = "webviews/scripts/changed-files-scope.mjs";
 
 /**
+ * Normalize a repo-relative path entry to POSIX form with `./`, `//`, and `..` resolved.
+ * @param {string} raw
+ * @returns {string}
+ */
+function normalizeRepoPath(raw) {
+  const normalized = path.posix.normalize(raw.trim().replaceAll("\\", "/"));
+  return normalized.startsWith("./") ? normalized.slice(2) : normalized;
+}
+
+/**
  * Under the fast gates (`CMUX_WEB_LINT_CHANGED_FILES`, matching `check-stable-ref-reads.mjs`),
  * read the repo-relative changed-file list and return deduplicated `webviews/`-relative paths
- * that exist as regular files on disk.
+ * that exist as regular files strictly inside `webviews/` (non-symlinks, matching `readdirSync`).
  *
  * Returns `null` (meaning fall back to a full-tree scan) when:
- *   - `listPath` is unset or missing on disk, OR
- *   - any changed path is in `globalInputs` (or is this helper itself).
+ *   - `listPath` is unset, missing, a directory, or unreadable, OR
+ *   - any changed path normalizes to an entry in `globalInputs` (or this helper itself).
  *
  * @param {string | undefined} listPath
  * @param {readonly string[]} globalInputs Repo-relative paths whose change requires a full scan.
  * @returns {string[] | null}
  */
 export function changedWebviewsFiles(listPath, globalInputs) {
-  if (!listPath || !existsSync(listPath)) return null;
-  const globals = new Set([SELF_PATH, ...globalInputs]);
-  const repoPaths = readFileSync(listPath, "utf8")
+  if (!listPath) return null;
+  let raw;
+  try {
+    raw = readFileSync(listPath, "utf8");
+  } catch {
+    return null;
+  }
+  const globals = new Set([SELF_PATH, ...globalInputs.map(normalizeRepoPath)]);
+  const repoPaths = raw
     .split("\n")
-    .map((line) => line.trim().replaceAll("\\", "/"))
-    .filter(Boolean);
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map(normalizeRepoPath);
   if (repoPaths.some((file) => globals.has(file))) return null;
   /** @type {string[]} */
   const out = [];
@@ -33,8 +50,16 @@ export function changedWebviewsFiles(listPath, globalInputs) {
     if (!rel.startsWith("webviews/")) continue;
     const inside = rel.slice("webviews/".length);
     if (!inside || seen.has(inside)) continue;
-    const abs = path.join(WEBVIEW_ROOT, inside);
-    if (!existsSync(abs) || !statSync(abs).isFile()) continue;
+    const abs = path.resolve(WEBVIEW_ROOT, inside);
+    const back = path.relative(WEBVIEW_ROOT, abs);
+    if (!back || back.startsWith("..") || path.isAbsolute(back)) continue;
+    let isRegularFile = false;
+    try {
+      isRegularFile = lstatSync(abs).isFile();
+    } catch {
+      continue;
+    }
+    if (!isRegularFile) continue;
     seen.add(inside);
     out.push(inside);
   }
