@@ -149,8 +149,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case .toolHeader: return toolRow(item, top: top, col: col, context: context)
         // An opened message's Details: the envelope on the card's left edge (MacAgentPaneMessage).
         case .toolLine where MacAgentPaneMarks.isCard(item), .toolMore where MacAgentPaneMarks.isCard(item):
-            return opened(item) ? outputLine(block, item: item, col: Column(left: col.left + 16, right: col.right), context: context)
-                : Self.empty
+            return opened(item) ? detailsLine(block, item: item, col: col, context: context) : Self.empty
         case .toolLine, .toolMore: return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine where detail == .normal && MacAgentPaneMarks.title(item).hasPrefix("Edited "):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty

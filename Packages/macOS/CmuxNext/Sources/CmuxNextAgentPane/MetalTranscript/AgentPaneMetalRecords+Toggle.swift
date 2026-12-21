@@ -92,7 +92,8 @@ nonisolated extension AgentPaneMetalRecords {
         var fields = MacAgentPaneMarks.plainTitle(title).split(separator: Character(field), omittingEmptySubsequences: false)
             .map(String.init)
         while fields.count < 5 { fields.append("") }
-        fields[4] = above.map { !$0.id.hasPrefix("fold-") } == true ? "row" : ""
+        // Details (`-details`) keeps the fold's room: React 35 from its words to the card, as Metal draws it.
+        fields[4] = above.map { !$0.id.hasPrefix("fold-") && !$0.id.hasSuffix("-details") } == true ? "row" : ""
         let placed = fields.joined(separator: field) + (MacAgentPaneMarks.isOpenTitle(title) ? MacAgentPaneMarks.open : "")
         guard placed != title else { return false }
         items[index].title = placed
