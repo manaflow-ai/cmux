@@ -173,13 +173,12 @@ public final class DesignSettings {
     /// read it resolved through `ColorTransition.current`). Web pages take a new value with their
     /// next theme payload.
     public var colorTransition = ColorTransition()
-    /// `appearance.inactiveWindowDim`: how much more of the theme color covers a window that is
-    /// not key (``WindowMaterialView``); 0, the default, keeps its look. Posts
-    /// `WindowMaterialView.inactiveDimDidChange`.
+    /// Only windows displaying material need updates to `appearance.inactiveWindowDim`.
+    let dimFollowers = NSHashTable<WindowKeyFamily>.weakObjects()
     public var inactiveWindowDim = 0.0 {
         didSet {
             guard inactiveWindowDim != oldValue else { return }
-            NotificationCenter.default.post(name: WindowMaterialView.inactiveDimDidChange, object: nil)
+            for family in dimFollowers.allObjects { family.inactiveDimChanged() }
         }
     }
     /// `appearance.agentGlow`: the backdrop answers the agents (``BackdropAgentGlow``). Off by
