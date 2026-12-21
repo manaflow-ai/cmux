@@ -103,11 +103,8 @@ public struct TerminalEnvironment: Sendable {
     /// `PATH`, `SHELL` and data dirs. `cli` (`BundledCLIEnvironment`) then
     /// puts the bundled `cmux` first on `PATH` and wraps that integration so
     /// it stays first after the user's startup files. `prefersGhosttyTerm`
-    /// (`terminal.term`, read per terminal) picks `TERM` (``term(prefersGhosttyTerm:home:fs:)``).
-    /// `ghosttyConfigFiles` (the applied Ghostty config's files, read per terminal) carries the user's
-    /// Ghostty `command` and `env` (cmux-daemon-launch-core `ghostty_launch`): `env` goes over the
-    /// login environment, and the resolved program reaches the daemon in the launch-only
-    /// `CMUX_TUI_ARGV` key. One `terminal_spawn_environment` op builds it in Rust (`terminal_env::spawn`).
+    /// (`terminal.term`, read per terminal) picks `TERM`; `ghosttyConfigFiles` (read per terminal) carries
+    /// Ghostty's `command` and `env` (`ghostty_launch`). One op builds it in Rust (`terminal_env::spawn`).
     public func shared(
         base: [String: String] = ProcessInfo.processInfo.environment,
         overrides: [String: String] = [:],
