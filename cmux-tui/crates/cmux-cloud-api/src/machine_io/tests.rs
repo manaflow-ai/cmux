@@ -1019,14 +1019,13 @@ fn directory_json_spools_preserve_empty_lists_and_bound_output_writes() {
         }
         file.write_all(b"]}").unwrap();
         file.rewind().unwrap();
-        let mut answer =
-            Answer {
-                status: 200,
-                code: None,
-                body: Value::Null,
-                file: Some(Spool::Json(file)),
-                backend_diagnostics: None,
-            };
+        let mut answer = Answer {
+            status: 200,
+            code: None,
+            body: Value::Null,
+            file: Some(Spool::Json(file)),
+            backend_diagnostics: None,
+        };
         let mut output = Bounded(Vec::new());
         write_line(&mut output, Route::Direct, &mut answer).unwrap();
         let value: Value = serde_json::from_slice(&output.0).unwrap();

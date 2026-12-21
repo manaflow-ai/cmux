@@ -21,7 +21,10 @@ struct Captured {
 }
 
 fn spawn_fake_server(
-    handler: impl Fn(&Captured) -> (u16, Vec<(&'static str, &'static str)>, String) + Send + Sync + 'static,
+    handler: impl Fn(&Captured) -> (u16, Vec<(&'static str, &'static str)>, String)
+    + Send
+    + Sync
+    + 'static,
 ) -> (String, Arc<Mutex<Vec<Captured>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -86,7 +89,10 @@ fn test_request(origin: &str, cloud_backend: Option<&str>) -> Request {
         app_version: Some("cmux-next".into()),
         local_only: false,
         cloud_backend: cloud_backend.map(str::to_owned),
-        args: json!({ "id": "vm_0123456789abcdefghij" }).as_object().cloned().unwrap_or_else(Map::new),
+        args: json!({ "id": "vm_0123456789abcdefghij" })
+            .as_object()
+            .cloned()
+            .unwrap_or_else(Map::new),
     }
 }
 

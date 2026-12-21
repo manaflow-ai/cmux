@@ -381,12 +381,9 @@ mod calls {
                 Ok(reply)
             }
             Ok(body) => Ok(body),
-            Err(failure) => Err(refusal_with_diagnostics(
-                operation,
-                request,
-                &failure,
-                diagnostics.as_ref(),
-            )),
+            Err(failure) => {
+                Err(refusal_with_diagnostics(operation, request, &failure, diagnostics.as_ref()))
+            }
         }
     }
 

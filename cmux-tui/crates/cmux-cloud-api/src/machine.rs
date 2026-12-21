@@ -58,7 +58,10 @@ pub(crate) async fn worker_with_diagnostics(
     // The line machine-io prints, so a file's verified bytes come back as `dataBase64`.
     let mut line = Capped(Vec::new());
     if let Err(e) = machine_io::write_line(&mut line, route, &mut answer) {
-        return (Err(Failure::Transport(format!("the machine's answer could not be read: {e}"))), diagnostics);
+        return (
+            Err(Failure::Transport(format!("the machine's answer could not be read: {e}"))),
+            diagnostics,
+        );
     }
     let line: Value = match serde_json::from_slice(&line.0)
         .map_err(|e| Failure::Transport(format!("the machine's answer could not be read: {e}")))

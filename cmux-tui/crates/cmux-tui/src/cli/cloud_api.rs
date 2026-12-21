@@ -181,10 +181,7 @@ pub(super) fn call_socket_with_diagnostics(
         credential.as_deref(),
     );
     let diagnostics_from = |value: &Value, pointer: &str| -> Option<CloudBackendDiagnostics> {
-        value
-            .pointer(pointer)
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
+        value.pointer(pointer).cloned().and_then(|v| serde_json::from_value(v).ok())
     };
     match answer {
         Ok(mut result) if operation.is_mutation() => {
@@ -197,7 +194,9 @@ pub(super) fn call_socket_with_diagnostics(
             Err(from_error(&error)),
             diagnostics_from(&error, "/details/extra/cloud_backend_diagnostics"),
         ),
-        Err(super::resolve::Failure::Transport(message)) => (Err(Failure::Transport(message)), None),
+        Err(super::resolve::Failure::Transport(message)) => {
+            (Err(Failure::Transport(message)), None)
+        }
         Err(super::resolve::Failure::Refused) => {
             (Err(Failure::Transport("the cmux daemon refused the connection".into())), None)
         }

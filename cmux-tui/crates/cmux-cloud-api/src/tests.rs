@@ -1,7 +1,6 @@
-//! `cmux cloud api` against a fake server on a local port: the routes, bodies and headers each
-//! call sends, the answers it reads, and every refusal's reading. Ported from the app's
-//! CloudAPIClient*, CloudErrorText, CloudGitHubApp, CloudHarnessLoginCopySwitch,
-//! CloudHandoffTurnOpener and CloudResizeDisk Swift tests.
+//! `cmux cloud api` against a fake server on a local port: routes, bodies, headers, answers, and
+//! refusals (ported from CloudAPIClient*, CloudErrorText, CloudGitHubApp,
+//! CloudHarnessLoginCopySwitch, CloudHandoffTurnOpener, and CloudResizeDisk Swift tests).
 
 use std::io::{Read, Write as _};
 use std::net::TcpListener;
