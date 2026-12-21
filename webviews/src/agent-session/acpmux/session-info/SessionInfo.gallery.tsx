@@ -1683,19 +1683,21 @@ export default componentEntry<Props>({
       play: openMcpTools,
     },
     "context-autocompact-window": {
-      note: "Shipped (Leo, 2026-11-02: \"whatever a user set their compact window to it should be that instead of always showing the defautl (e.g. we should be seieng 400k)\"): a 1M model whose chat compacts at 400K reads 43% with 171.4K / 400K, the window Claude Code's /context names, not the model's 1M.",
+      note: "Shipped (Leo, 2026-11-02: \"whatever a user set their compact window to it should be that instead of always showing the defautl (e.g. we should be seieng 400k)\"): a 1M model whose chat compacts at 400K reads 43% with 171.4K / 400K, the window Claude Code's /context names. Under it, the model's 1M and the setting Claude Code named for 400K (cmux feedback: a 1M chat read / 400K with nothing saying why).",
       props: {
         ...breakdownProps,
         summary: {
           ...summary,
           usageStats: breakdownUsage,
-          contextBreakdown: CONTEXT_BREAKDOWN,
+          contextBreakdown: { ...CONTEXT_BREAKDOWN, autocompactSource: "settings" },
           usage: { used: 171_400, size: 1_000_000 },
         },
       },
       play: async (ctx) => {
         await ctx.waitFor(() => /171\.4K\s*\/\s*400K/.test(text(ctx)));
-        if (/\/\s*1M/.test(text(ctx))) throw new Error("Context still reads the model's 1M window");
+        if (/\/\s*1M/.test(text(ctx))) throw new Error("Context reads the model's 1M as its window");
+        const line = ctx.document.querySelector(".acpmux-session-info-context__compacts-at")?.textContent ?? "";
+        if (!/400K.*1M.*autoCompactWindow/.test(line)) throw new Error(`Context's compaction line reads "${line}"`);
       },
     },
     "changes-breakdown": {
