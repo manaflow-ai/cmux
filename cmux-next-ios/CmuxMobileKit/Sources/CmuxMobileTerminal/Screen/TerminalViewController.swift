@@ -4233,7 +4233,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// (`applyTopBounce`), the indicator too: its track is set lower by as much, or the thumb rode
     /// up over the bar for as long as the bounce lasted.
     private func runScrollIndicator() {
-        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
+        scrollView.runVerticalIndicator(chromeBottom: chromeTop + topBounceLift, composerTop: bottomStack.frame.minY + topBounceLift)
     }
 
     /// The band a person reads, for `TerminalTopBounce`: from under the bar to the dock.

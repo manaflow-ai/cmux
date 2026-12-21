@@ -324,8 +324,9 @@ bounce).
 What goes with the rows: a touch on the lifted page (a long press, a link) is read where the
 rows are drawn, the Mac grid's note follows them, and older rows that come under a lifted page
 take the offset that draws every row where it was (the offset alone would drop them by the
-lift in one frame). The scroll indicator is in the scroll view and is lifted with the rows
-for the bounce's 0.2 s. The bounce past the last row is as it was.
+lift in one frame). The scroll indicator is in the scroll view too: its track is set lower by
+the lift, so the thumb stays between the bar and the composer (left alone, it rode up over the
+bar for the bounce's 0.2 s). The bounce past the last row is as it was.
 
 ### The flight recorder for a real session
 
