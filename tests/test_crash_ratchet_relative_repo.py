@@ -87,5 +87,62 @@ class RelativeRepo(unittest.TestCase):
         self.assertEqual(results[0], results[1])
 
 
+
+
+class FastPathEquivalenceTests(unittest.TestCase):
+    def test_collection_kinds_matches_declarations_on_edge_cases(self):
+        samples = [
+            "",
+            "// let fake: [String: Int] = [:]\n",
+            "struct Box {\n  var map: [String: Int] = [:]\n  let arr: [Int] = []\n  let x = 1\n}\n",
+            "func f(\n  // comment inside signature\n  a: [String: Any],\n  _ b: inout [Int]\n) {\n  let c = Dictionary<String, Int>()\n}\n",
+            "init(\n  items: Array<String>,\n  lookup: Dictionary<Int, String>\n) {\n  let d = items.reduce(into: [:]) { $0[$1] = 1 }\n}\n",
+            "extension Foo {\n  func bar() {\n    if let (a, b) = pair {}\n    for item in list {}\n    lock.withLock { state in state.map[k] = 1 }\n  }\n}\n",
+        ]
+        for text in samples:
+            lines = text.split("\n")
+            d, a, o, _ = crash_ratchet.declarations(lines)
+            self.assertEqual(crash_ratchet.collection_kinds(lines), (d, a, o), text)
+
+    def test_git_grep_fast_path_matches_exported_scan_with_deleted_and_symlinked_files(self):
+        import subprocess
+
+        root = tempfile.mkdtemp(prefix="crash-ratchet-equiv-")
+        try:
+            subprocess.run(["git", "init", "-q", root], check=True)
+            swift_src = os.path.join(root, "Packages", "macOS", "CmuxNext", "Sources", "DemoMod")
+            swift_tst = os.path.join(root, "Packages", "macOS", "CmuxNext", "Tests", "DemoModTests")
+            rust_src = os.path.join(root, "cmux-tui", "crates", "demo", "src")
+            os.makedirs(swift_src)
+            os.makedirs(swift_tst)
+            os.makedirs(rust_src)
+            with open(os.path.join(swift_src, "A.swift"), "w") as f:
+                f.write("let x = opt!\nlet environment = 1\n/*c*/environ/*c*/ = nil\n")
+            with open(os.path.join(swift_tst, "T.swift"), "w") as f:
+                f.write('setenv("K", "V", 1)\n')
+            with open(os.path.join(swift_tst, "Deleted.swift"), "w") as f:
+                f.write('setenv("DEL", "1", 1)\n')
+            target = os.path.join(root, "ext_target.swift")
+            with open(target, "w") as f:
+                f.write('putenv(buf)\n')
+            os.symlink(target, os.path.join(swift_tst, "Sym.swift"))
+            with open(os.path.join(rust_src, "lib.rs"), "w") as f:
+                f.write('#[cfg(test)]\nmod helpers;\npub fn f() { Some(1).unwrap(); }\n')
+            with open(os.path.join(rust_src, "helpers.rs"), "w") as f:
+                f.write('pub fn h() { Some(2).unwrap(); }\n')
+            subprocess.run(["git", "-C", root, "add", "Packages", "cmux-tui"], check=True)
+            # Unstaged deletion of a tracked file
+            os.remove(os.path.join(swift_tst, "Deleted.swift"))
+
+            s_git = crash_ratchet.scan_tree(root, False)
+            s_exp = crash_ratchet.scan_tree(root, True)
+            self.assertEqual((s_git.counts, s_git.waived, s_git.banned_files, s_git.lines),
+                             (s_exp.counts, s_exp.waived, s_exp.banned_files, s_exp.lines))
+            self.assertEqual(crash_ratchet.scan_env_writes(root, False),
+                             crash_ratchet.scan_env_writes(root, True))
+        finally:
+            shutil.rmtree(root)
+
+
 if __name__ == "__main__":
     unittest.main()
