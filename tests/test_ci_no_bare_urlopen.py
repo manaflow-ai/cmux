@@ -138,6 +138,9 @@ DIRECT_GITHUB = {
     "cancel_superseded_pr_runs.py": 1,
     "ci_receipt.py": 1,
     "cmux_next_tree_notify.py": 2,
+    # 1: its one GitHub call is a GraphQL POST, which gh_http.request never repeats (READS is GET and HEAD), so it
+    # would add nothing; and ci.yml's delta step runs the selector from a copy beside deadline_http.py alone.
+    "delta_since_green.py": 1,
     "dev_release_product_reuse.py": 1,
     "docs_only_paths.py": 1,
     "download-run-artifact.py": 1,
@@ -149,6 +152,9 @@ DIRECT_GITHUB = {
     "ios_macos_leg.py": 1,
     "nightly_next_signer_pick.py": 1,
     "pr_runner_pool.py": 3,
+    # cmux-infra#9692's TEMPORARY copy of pr_runner_pool.py (gui/session/media routing until a gui-only mac label
+    # exists): the same three reads. Drop it with the copy.
+    "pr_runner_pool_legacy.py": 3,
     "shed_superseded_runs.py": 1,
     "stable_next_slack.py": 2,
 }

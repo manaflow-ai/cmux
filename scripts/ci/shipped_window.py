@@ -17,10 +17,12 @@ import re
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import deadline_http  # noqa: E402
 
 
 DEFAULT_PUBLIC_BASE = "https://files.cmux.com"
@@ -46,16 +48,17 @@ def _public_url(public_base: str, surface: str) -> str:
 
 
 def _fetch(url: str) -> bytes | None:
+    # deadline_http bounds the whole read by 60 s, where urlopen(timeout=60) bounded each socket wait only.
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-shipped-window/1"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - caller supplies an HTTPS base
-            return response.read()
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        raise LedgerError(f"could not read shipped ledger {url}: HTTP {error.code}") from error
+        status, body, _headers = deadline_http.request(request, 60)
     except (OSError, ValueError) as error:
         raise LedgerError(f"could not read shipped ledger {url}: {error}") from error
+    if status == 404:
+        return None
+    if status >= 400:
+        raise LedgerError(f"could not read shipped ledger {url}: HTTP {status}")
+    return body
 
 
 def _entry(entry: dict[str, Any]) -> dict[str, str]:
