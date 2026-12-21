@@ -402,3 +402,41 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
         }
     }
 }
+
+/// A new shell whose startup files run silently after its first output
+/// (login's "Last login" line) is still waited for: the wait ends at its
+/// marked prompt, not at the first quiet pause. Classic import resumed no
+/// agent when 8 shells took 14 s to draw their prompts.
+#[cfg(unix)]
+#[test]
+fn the_prompt_wait_outlasts_a_silent_shell_startup() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mux = Mux::new_for_test("prefill-silent-startup", SurfaceOptions::default());
+    let options =
+        SurfaceOptions { command: Some(strings(&["sleep", "30"])), ..SurfaceOptions::default() };
+    let surface = Surface::spawn_for_test(1, options, Arc::downgrade(&mux)).unwrap();
+    let prompted = Arc::new(AtomicBool::new(false));
+    let printer = {
+        let surface = Arc::clone(&surface);
+        let prompted = Arc::clone(&prompted);
+        std::thread::spawn(move || {
+            // After the wait has read the stream's revision.
+            std::thread::sleep(QUIET / 2);
+            surface.apply_stream_output_for_test(b"Last login: today\r\n").unwrap();
+            std::thread::sleep(QUIET * 4);
+            prompted.store(true, Ordering::SeqCst);
+            surface.apply_stream_output_for_test(b"\x1b]133;A\x07$ \x1b]133;B\x07").unwrap();
+        })
+    };
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume abc-123".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    printer.join().unwrap();
+    assert!(prompted.load(Ordering::SeqCst), "gave up before the prompt: {typed:?}");
+    // `sleep` holds the terminal, not a shell: nothing is typed.
+    assert_eq!(typed, Err("shell_not_foreground"));
+}
