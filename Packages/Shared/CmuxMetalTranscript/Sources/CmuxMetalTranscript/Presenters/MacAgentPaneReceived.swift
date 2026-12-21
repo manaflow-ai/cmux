@@ -17,8 +17,9 @@ extension MacAgentPanePresenter {
         let name = fields.count > 1 ? fields[1] : "", first = fields.count > 2 ? fields[2] : ""
         let tone = fields.count > 3 ? min(4, max(0, Int(fields[3]) ?? 0)) : 0
         let mid = top + 16, open = MacAgentPaneMarks.isOpen(item)
-        // Pointed at, the message's age (`.cv-received__hover`'s MessageTime: 12 px muted, its end 16 in from the
-        // column's; verify 558bb23 7c "18 minutes ago"). Hidden at rest but still holding its room, as `opacity: 0`.
+        // Pointed at, the message's age (`.cv-received__hover`'s MessageTime, `.cv-user__time`: `--text-caption`, 11 px
+        // muted; "50 minutes ago" is 80 px of ink on both, 87 at the 12 px it had; its end 16 in from the column's;
+        // verify 558bb23 7c "18 minutes ago"). Hidden at rest but still holding its room, as `opacity: 0`.
         var age: TextLayout?, changesAt: Double?
         if fields.count > 4, let at = Double(fields[4]) {
             // The page's label clock (clock.ts `clockTime`): the wall clock's minute, laid out again at the next
@@ -27,7 +28,7 @@ extension MacAgentPanePresenter {
             let minute = (context.now / 60_000).rounded(.down) * 60_000
             changesAt = Self.nextMessageAge(at: at, now: minute)
             var words = DisplayBuilder()
-            words.append(Self.messageAge(at: at, now: minute), font: caption, color: MacColor.muted.index)
+            words.append(Self.messageAge(at: at, now: minute), font: ageFont, color: MacColor.muted.index)
             let laid = TextLayoutEngine.layout(words, fonts: context.fonts, left: 0, top: mid - 9, width: 100_000,
                                                lineHeight: .fixed(18), wrap: false)
             age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,

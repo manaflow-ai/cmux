@@ -40,6 +40,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
     let prose: LineHeight = .fixed(22.75)
     let caption = MacAgentPanePresenter.system(12, bold: false)
+    /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
+    let ageFont = MacAgentPanePresenter.system(11, bold: false)
 
     /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
     /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.

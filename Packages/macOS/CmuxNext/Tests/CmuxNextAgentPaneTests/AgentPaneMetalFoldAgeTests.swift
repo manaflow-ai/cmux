@@ -1,5 +1,6 @@
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+import CoreText
 @testable import CmuxNextAgentPane
 import Foundation
 import Testing
@@ -125,7 +126,8 @@ struct AgentPaneMetalFoldAgeTests {
 
     /// `cmux acp send` delivers through acpmux's inbox notice (mta-age on de9b550: React's line read "6 minutes ago"
     /// pointed at, Metal's nothing). Each line, one message's or a group's, is the notice record's time
-    /// (laneNoticeBatches.ts `inboxChildren`, `at: row.at`), so each shows its age while pointed at, as React's do.
+    /// (laneNoticeBatches.ts `inboxChildren`, `at: row.at`), so each shows its age while pointed at, as React's do, in
+    /// React's caption size (mta-anchor on 2b52424: the same words, 7 px wider on Metal).
     @Test func anInboxNoticesLinesShowTheirAge() throws {
         let at = 1_797_877_989_688.0, now = 1_797_878_400_000.0 // 18:33:09Z, pointed at 18:40:00Z
         for (messages, lines) in [(["Which step failed first?"], ["u1"]),
@@ -144,7 +146,10 @@ struct AgentPaneMetalFoldAgeTests {
                 document.clock = { now }
                 document.setItems([item])
                 let block = document.laidBlock(0).block
-                #expect(block.glyphs.contains(where: \.revealsOnHover), "\(id) shows no age")
+                let age = block.glyphs.filter(\.revealsOnHover)
+                #expect(!age.isEmpty, "\(id) shows no age")
+                // React's `--text-caption`: 11 px ("50 minutes ago" 80 px of ink on both; 87 at Metal's old 12).
+                #expect(age.allSatisfy { CTFontGetSize(document.context.fonts.font($0.font)) == 11 })
                 #expect(block.changesAt == MacAgentPanePresenter.nextMessageAge(at: at, now: now))
             }
         }
