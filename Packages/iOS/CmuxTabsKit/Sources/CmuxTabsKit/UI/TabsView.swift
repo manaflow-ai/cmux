@@ -1032,17 +1032,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Without the card end: reading it reads the grid's scroll, and a scroll frame would run
         // this again (the settled card follows the scroll in the stage, `GridScrollTracker`).
         let geometry = pageFrameGeometry(withCardEnd: false)
-        let placement: PageStage.Placement
-        switch phase {
-        case .page:
-            placement = .settled(geometry.pageFrame(size: size, radius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0,
-                                                    offsetX: chrome.swiping ? chrome.swipeOffset : 0,
-                                                    spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
-        case .overview:
-            placement = .settled(geometry.cardFrame(settledCardRect))
-        case .animating, .interactive:
-            placement = .moving
-        }
+        let placement = pagePlacement(phase: phase, geometry: geometry)
         ZStack(alignment: .topLeading) {
             PageIsland(stage: pageStage, placement: placement,
                        content: AnyView(ZStack(alignment: .topLeading) {
@@ -1075,6 +1065,20 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // Under the bars it fades as the page does (`PageEdgeFade` on the grid).
                 .mask { PageEdgeFade(layout: overviewLayout, shown: 1).frame(width: size.width, height: size.height) }
             }
+        }
+    }
+
+    /// Where the stage puts the page when no flight or finger moves it.
+    private func pagePlacement(phase: TabZoomState.Phase, geometry: PageFrameGeometry) -> PageStage.Placement {
+        switch phase {
+        case .page:
+            .settled(geometry.pageFrame(size: size, radius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0,
+                                        offsetX: chrome.swiping ? chrome.swipeOffset : 0,
+                                        spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
+        case .overview:
+            .settled(geometry.cardFrame(settledCardRect))
+        case .animating, .interactive:
+            .moving
         }
     }
 
