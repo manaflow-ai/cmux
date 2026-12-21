@@ -17,7 +17,7 @@ use cmux_host_budget::place::{
 use serde_json::{Value, json};
 
 #[path = "place_hub_health.rs"]
-mod hub_health;
+pub(super) mod hub_health;
 
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
 /// "skip": [host]}` →

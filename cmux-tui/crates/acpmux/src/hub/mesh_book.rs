@@ -329,7 +329,11 @@ pub(crate) fn pushed_health(
 ) -> BTreeMap<String, (u64, Value)> {
     let mut out: BTreeMap<String, (u64, Value)> = BTreeMap::new();
     for d in &book.daemons {
-        let (Some(health), Some(at)) = (&d.health, d.health_at) else { continue };
+        let Some(health) = &d.health else { continue };
+        let Some(at) = d.health_at.or_else(|| (d.last_seen_at > 0).then_some(d.last_seen_at))
+        else {
+            continue;
+        };
         if !health.is_object() || !is_mine(d, own_user, own_daemon, skip) {
             continue;
         }
@@ -972,8 +976,12 @@ impl Hub {
                 && pushed_at.is_none_or(|pushed| at > pushed)
                 && let Some(fields) = row.as_object_mut()
             {
-                fields.insert("health".into(), reading);
                 fields.insert("healthAt".into(), json!(at));
+                if now.saturating_sub(at) <= crate::placement::reach::STALE_MS {
+                    fields.insert("health".into(), reading);
+                } else {
+                    fields.remove("health");
+                }
             }
             // Its newest read failed: placement passes it over (`placement/reach.rs`).
             if let Some(failed) = failed_at

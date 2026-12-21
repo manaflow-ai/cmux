@@ -47,6 +47,78 @@ pub(super) async fn refresh(hub: &Hub) {
     refresh_drawn(&hub.scope, mesh, hub.hub_health.clone(), hosts, via, FIRST_WAIT, seed()).await;
 }
 
+/// Whether any hub-listed machine with a fresh address-book heartbeat (`lastSeen <= STALE_MS`)
+/// lacks a fresh pushed or pulled health reading (or has a newer failed read).
+fn needs_background_refresh(hub: &Hub, now: u64) -> bool {
+    let targets = hub.mesh_health_hosts(now);
+    let live: Vec<String> = targets
+        .pull
+        .into_iter()
+        .filter(|host| {
+            hub.mesh_book_beat(host).is_some_and(|seen| {
+                seen > 0 && now.saturating_sub(seen) <= crate::placement::reach::STALE_MS
+            })
+        })
+        .collect();
+    if live.is_empty() {
+        return false;
+    }
+    // Taken after the book's lock is let go: the two are never held together.
+    let health = hub.hub_health.lock().unwrap_or_else(|e| e.into_inner());
+    live.iter().any(|host| {
+        health.reading(host).is_none_or(|(at, _)| {
+            now.saturating_sub(at) > crate::placement::reach::STALE_MS
+                || health.failed_at(host).is_some_and(|failed| failed > at)
+        })
+    })
+}
+
+/// Trigger a coalesced non-blocking hub-health refresh for due machines, without waiting for
+/// answers. Called by `_acpmux/peers` when any hub-listed peer has a fresh `lastSeen` heartbeat
+/// but a missing or stale health reading so it refreshes automatically after `INTEREST_MS`.
+pub(in crate::server) fn refresh_background(hub: &Hub) {
+    let Some(mesh) = hub.mesh.get() else { return };
+    let now = crate::store::now_ms();
+    if !needs_background_refresh(hub, now) {
+        return;
+    }
+    let book = hub.hub_ref.get().cloned().unwrap_or_default();
+    let targets = book.clone();
+    let hosts: Hosts = Arc::new(move |now| {
+        targets.upgrade().map(|hub| hub.mesh_health_hosts(now)).unwrap_or_default()
+    });
+    let via: Via =
+        Arc::new(move |host| book.upgrade().and_then(|hub| hub.mesh_book_session_on(host)));
+    trigger_background(&hub.scope, mesh, hub.hub_health.clone(), hosts, via, now);
+}
+
+/// Spawn asks for due machines and ensure `keep_fresh` is running, without blocking the caller.
+fn trigger_background(
+    scope: &cmux_scope::Scope,
+    mesh: Arc<dyn MeshHub>,
+    cache: Arc<StdMutex<HubHealth>>,
+    hosts: Hosts,
+    via: Via,
+    now: u64,
+) {
+    let targets = hosts(now);
+    let (due, running) = {
+        let mut h = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let due = targets.due(&mut h, now);
+        if targets.listed.is_empty() {
+            return;
+        }
+        let running = h.interested(now);
+        (due, running)
+    };
+    for host in due {
+        scope.spawn_named("hub health read", ask(mesh.clone(), cache.clone(), &via, host));
+    }
+    if !running {
+        scope.spawn_until_cancelled("hub health refresh", keep_fresh(mesh, cache, via, hosts));
+    }
+}
+
 /// Ask for the machines due, waiting only for the sampled ones missing a reading.
 async fn refresh_drawn(
     scope: &cmux_scope::Scope,
