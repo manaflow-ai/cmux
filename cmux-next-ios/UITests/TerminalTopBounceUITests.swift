@@ -72,8 +72,9 @@ final class TerminalTopBounceUITests: XCTestCase {
         let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
         let bounce = try XCTUnwrap(scroll["topBounce"] as? [String: Any], "no top bounce in the report")
         let band = bounce["bandPt"] as? Double ?? 0, page = bounce["pageMaxPt"] as? Double ?? 0, shown = bounce["shownMaxPt"] as? Double ?? .infinity
-        print("TOP_BOUNCE band=\(band) page=\(page) shown=\(shown) frames=\(bounce["frames"] ?? "-")")
-        let numbers = XCTAttachment(string: "top-bounce band=\(band) page=\(page) shown=\(shown) frames=\(bounce["frames"] ?? "-")\n")
+        let thumbFrames = bounce["thumbFrames"] as? Int ?? 0, thumbOverBar = bounce["thumbOverBarMaxPt"] as? Double ?? .infinity
+        print("TOP_BOUNCE band=\(band) page=\(page) shown=\(shown) frames=\(bounce["frames"] ?? "-") thumbFrames=\(thumbFrames) thumbOverBar=\(thumbOverBar)")
+        let numbers = XCTAttachment(string: "top-bounce band=\(band) page=\(page) shown=\(shown) frames=\(bounce["frames"] ?? "-") thumbFrames=\(thumbFrames) thumbOverBar=\(thumbOverBar)\n")
         numbers.name = "top-bounce-numbers"
         numbers.lifetime = .keepAlways
         add(numbers)
@@ -83,6 +84,10 @@ final class TerminalTopBounceUITests: XCTestCase {
         XCTAssertGreaterThan(page, band * 0.45 + 1, "UIKit's bounce reached \(page) pt of a \(band) pt band: nothing was tried")
         // And the rows never were: the first row stays in the upper half of the page.
         XCTAssertLessThanOrEqual(shown, band * 0.45 + 0.5, "the first row was drawn \(shown) pt below the top of a \(band) pt band")
+        // The scroll indicator's thumb stayed under the bar through every bounce: it is in the scroll
+        // view with the rows, and is not drawn higher with them.
+        XCTAssertGreaterThan(thumbFrames, 30, "frames of a bounce with the scroll indicator's thumb on screen")
+        XCTAssertLessThanOrEqual(thumbOverBar, 0.5, "the scroll indicator's thumb was drawn \(thumbOverBar) pt above the bar's bottom edge")
         // Nothing else of the page gave: no frame of other rows, none blank.
         for (key, stats) in scroll["phases"] as? [String: [String: Any]] ?? [:] {
             XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")

@@ -549,6 +549,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
         sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
         sample.topLift = topBounceLift
+        if let thumb = scrollProbeThumb, thumb.alpha > 0.01, !thumb.isHidden {
+            sample.thumbOverBar = chromeTop - (scrollView.convert(thumb.frame.origin, to: view).y - topBounceLift)
+        }
         sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
         sample.contentMoved = probeContentMoved
         if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {
@@ -570,9 +573,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// puts a finger on it (UIKit moves the page with the thumb then, however fast); nil
     /// before UIKit has laid one out.
     func scrollProbeThumbFrame() -> CGRect? {
+        scrollProbeThumb.map { $0.convert($0.bounds, to: nil) }
+    }
+
+    /// The view UIKit draws the vertical scroll indicator's thumb in; nil before it has laid one out.
+    private var scrollProbeThumb: UIView? {
         let thumbs = scrollView.subviews.filter { String(describing: type(of: $0)).contains("ScrollIndicator") }
-        guard let thumb = thumbs.last(where: { $0.frame.height > $0.frame.width }) else { return nil }
-        return thumb.convert(thumb.bounds, to: nil)
+        return thumbs.last(where: { $0.frame.height > $0.frame.width })
     }
     #else
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
@@ -3571,7 +3578,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         // The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge
         // (`ScrollIndicatorEdges`, T28): a pinned grid's letterbox is the content's own. Every pass.
-        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
+        runScrollIndicator()
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
@@ -4215,8 +4222,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         CATransaction.setDisableActions(true)
         scrollView.layer.sublayerTransform = lift > 0 ? CATransform3DMakeTranslation(0, -lift, 0) : CATransform3DIdentity
         CATransaction.commit()
+        // The scroll indicator is in the scroll view and stays between the bar and the composer.
+        runScrollIndicator()
         // The grid's note is not in the scroll view: it goes where the rows are drawn.
         positionHostGridNote()
+    }
+
+    /// The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge as
+    /// drawn. A bounce draws everything in the scroll view higher than UIKit has it
+    /// (`applyTopBounce`), the indicator too: its track is set lower by as much, or the thumb rode
+    /// up over the bar for as long as the bounce lasted.
+    private func runScrollIndicator() {
+        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
     }
 
     /// The band a person reads, for `TerminalTopBounce`: from under the bar to the dock.

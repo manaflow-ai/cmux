@@ -107,6 +107,9 @@ public final class TerminalScrollProbe {
         public var fingerDown = false
         /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
         public var topLift: CGFloat = 0
+        /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
+        /// it, where it belongs); nil with no thumb on screen.
+        public var thumbOverBar: CGFloat?
         /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
         public var rebuilding = false
         /// How far rebuilds have moved the content under the page so far (points, summed).
@@ -178,7 +181,7 @@ public final class TerminalScrollProbe {
     private var swap = Swap()
     /// The page past the oldest row: frames, how far UIKit had it and how far the rows were drawn
     /// from the top of the band a person reads (`TerminalTopBounce`), and that band's height.
-    private var topBounce = (frames: 0, pagePt: 0.0, shownPt: 0.0, bandPt: 0.0)
+    private var topBounce = (frames: 0, pagePt: 0.0, shownPt: 0.0, bandPt: 0.0, thumbFrames: 0, thumbOverBarPt: -Double.infinity)
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
@@ -592,6 +595,10 @@ public final class TerminalScrollProbe {
             topBounce.pagePt = max(topBounce.pagePt, Double(-sample.legibleTop))
             topBounce.shownPt = max(topBounce.shownPt, Double(-sample.legibleTop - sample.topLift))
             topBounce.bandPt = Double(sample.legibleBottom - sample.legibleTop)
+            if let over = sample.thumbOverBar {
+                topBounce.thumbFrames += 1
+                topBounce.thumbOverBarPt = max(topBounce.thumbOverBarPt, Double(over))
+            }
         }
         let key = sample.phase.rawValue + (flooding ? "+flood" : "")
         var bucket = buckets[key] ?? Bucket()
@@ -1012,7 +1019,8 @@ public final class TerminalScrollProbe {
                 "rebuilt": rebuilt, "timeline": timeline, "work": workRows, "rebuilds": rebuildRows, "stalls": stallRows,
                 "stallMaxMs": tenth(stallMaxMs), "fling": flung,
                 "topBounce": ["frames": topBounce.frames, "pageMaxPt": tenth(topBounce.pagePt), "shownMaxPt": tenth(topBounce.shownPt),
-                              "bandPt": tenth(topBounce.bandPt)] as [String: Any],
+                              "bandPt": tenth(topBounce.bandPt), "thumbFrames": topBounce.thumbFrames,
+                              "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
                 "followLag": followLagLog]
     }
