@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50713939486",
+  "recorded_at": "2026-12-21T02:37:38Z",
+  "reason": "cmux-tui 61b7241234e4 changes the image's cmux-tui (pinned 17decf595a47)",
+  "dry_run": false,
+  "cmux_tui": "61b7241234e43bff0353d805ca6b4bd7fbcd3b5c",
+  "fixes": [
+    {
+      "sha": "248cdda74a5c00f77d67c8bf255825db267cbce5",
+      "mergedAt": "2026-12-21T01:58:15Z",
+      "subject": "fix(next): resume Classic Claude imports from hook directory (#86751)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T02:37:38Z",
+    "snapshot_id": "sh-a15edacec7b34e1e8470fcec68b64fe7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50713939486): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e88d01936e390418bc5c793675fa36c37b0bd688",
+    "image": "cloud-native-auto-61b72412-50713939486-1",
+    "revision": "ci-50713939486-1",
+    "at": "2026-12-21T02:37:38Z"
+  },
+  "rolled_back": false
+}
