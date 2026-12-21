@@ -17,7 +17,7 @@ import CmuxNextSettings
 /// (window-local points from the top-left, as the journal records them) or
 /// `pane` (the center of that pane's content; `focused` names the focused pane) or `row` (a sidebar workspace row, `DebugMouse+Rows`) or `divider` (a pane
 /// divider's center, `DebugMouse+Rows`); `action`: `click` (default),
-/// `double_click`, `down`, `up`, `drag` (to `to_x`,`to_y`
+/// `double_click`, `triple_click` (three presses, click counts 1 to 3: a paragraph's selection), `down`, `up`, `drag` (to `to_x`,`to_y`
 /// or `to_edge` of the shown workspace, in `steps`), `move` (pointer motion with no button, for hover: tab and workspace
 /// hover cards), `hover` (tracking-area owners get entered, moved and
 /// exited at once, `DebugHover`: the tab strip's hover reveal), or `scroll`
@@ -56,12 +56,8 @@ enum DebugMouse {
         let action = params["action"]?.stringValue ?? "click"
         var events: [NSEvent?] = []
         switch action {
-        case "click":
-            events = [mouse(down, at: point, in: window, flags: flags, clicks: 1), mouse(up, at: point, in: window, flags: flags, clicks: 1)]
-        case "double_click":
-            events = (1...2).flatMap { clicks in
-                [mouse(down, at: point, in: window, flags: flags, clicks: clicks), mouse(up, at: point, in: window, flags: flags, clicks: clicks)]
-            }
+        case "click", "double_click", "triple_click":
+            events = presses(["click": 1, "double_click": 2][action] ?? 3, down: down, up: up, at: point, in: window, flags: flags)
         case "down":
             events = [mouse(down, at: point, in: window, flags: flags, clicks: 1)]
         case "up":
@@ -180,6 +176,10 @@ enum DebugMouse {
         case "middle": (.otherMouseDown, .otherMouseUp, .otherMouseDragged)
         default: (.leftMouseDown, .leftMouseUp, .leftMouseDragged)
         }
+    }
+
+    static func presses(_ count: Int, down: NSEvent.EventType, up: NSEvent.EventType, at point: NSPoint, in window: NSWindow, flags: NSEvent.ModifierFlags) -> [NSEvent?] {
+        (1...max(1, count)).flatMap { [mouse(down, at: point, in: window, flags: flags, clicks: $0), mouse(up, at: point, in: window, flags: flags, clicks: $0)] } // A real multi-click: each press and release carries its click count, 1 up to `count`.
     }
 
     static func mouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, flags: NSEvent.ModifierFlags,

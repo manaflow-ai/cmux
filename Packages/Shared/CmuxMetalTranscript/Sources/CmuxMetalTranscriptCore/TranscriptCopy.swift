@@ -42,9 +42,11 @@ extension TranscriptSelection {
             let length = (document.displayText(block) as NSString).length
             let from = block == lower.block ? min(lower.index, length) : 0
             let to = block == last ? min(upper.index, length) : length
+            // Inside one list item the copy is its text alone, as the page's is (a range inside one `<li>` clones no
+            // `<li>`; verifier on 558bb23: a double click on a bullet's word copied "- Transcript").
             let single = lower.block == last
-            writer.block(block, from: from, to: to, whole: from == 0 && to == length,
-                         prefix: !single || kind == .listItem)
+            writer.block(block, from: from, to: to, whole: from == 0 && to == length && !(single && kind == .listItem),
+                         prefix: !single)
             block += 1
         }
         return writer.finish()
@@ -80,10 +82,14 @@ extension TranscriptSelection {
     /// after it, and before a code card. A prompt drawn as typed (`.literal`, a span) and tool output (a `<pre>`)
     /// end with one newline (verifier on 9fd0e4a: a Markdown prompt, then a "Worked for" row, then a reply copied
     /// with a blank line; a typed prompt or a Shell card's output with one newline).
+    /// A table writes two more newlines before it and one after it (verifier on 558bb23: a paragraph, a table, then a
+    /// code card copied as "height.\n\n\n\nstep\tms" and "ok\nPython").
     static func pageBreak(after previous: Block, before next: Block) -> String {
+        if previous.kind == .table { return "\n" }
+        let leavesParagraph = (previous.kind == .paragraph || previous.kind == .heading) && !previous.flags.contains(.literal)
+        if next.kind == .table { return leavesParagraph ? "\n\n\n\n" : "\n\n\n" }
         if next.kind == .codeLine, next.flags.contains(.firstInGroup) { return "\n\n" }
-        if previous.kind == .paragraph || previous.kind == .heading, !previous.flags.contains(.literal) { return "\n\n" }
-        return "\n"
+        return leavesParagraph ? "\n\n" : "\n"
     }
 
     /// The page's own copy: the selected text as drawn, leaving out what the web pane draws as buttons (a tool
@@ -112,7 +118,9 @@ extension TranscriptSelection {
                 piece = prefix + "\n\n\n" + piece
             }
             plain += piece
-            if CopyWriter.family(kind) != nil {
+            if kind == .table {
+                html += CopyWriter.tableHTML(piece)
+            } else if CopyWriter.family(kind) != nil {
                 html += "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">\(CopyWriter.escape(piece))</pre>"
             } else if richHTML {
                 // As a browser's own copy does: the plain text is as drawn, the HTML keeps links, bold, italics and
@@ -181,6 +189,10 @@ private struct CopyWriter {
         case .heading:
             let level = max(1, min(6, Int(block.meta)))
             html += prefix || whole ? "<h\(level)>\(inline)</h\(level)>" : inline
+        case .listItem where !prefix && !whole:
+            html += inline
+        case .table:
+            html += Self.tableHTML(laid.map { ($0.text as NSString).substring(with: NSRange(location: from, length: to - from)) } ?? "")
         case .listItem:
             let tag = block.flags.contains(.ordered) ? "ol" : "ul"
             if openList != tag { closeList(); html += "<\(tag)>"; openList = tag }
@@ -319,6 +331,15 @@ private struct CopyWriter {
             }
             return Span(markdown: markdown, html: html)
         }
+    }
+
+    /// A table's display text (cells split by tabs, rows by newlines) as an HTML table.
+    static func tableHTML(_ text: String) -> String {
+        let rows = text.split(separator: "\n", omittingEmptySubsequences: false).map { row in
+            "<tr>" + row.split(separator: "\t", omittingEmptySubsequences: false).map { "<td>\(escape(String($0)))</td>" }
+                .joined() + "</tr>"
+        }
+        return "<table>\(rows.joined())</table>"
     }
 
     static func escape(_ string: String) -> String {

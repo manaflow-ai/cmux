@@ -105,18 +105,26 @@ public final class LaidBlock {
         self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame
     }
 
+    /// The line nearest `point`: the band of lines its height falls in (the first above it, the last below), and in
+    /// that band the line under or nearest its x (a table row draws its cells' lines side by side).
+    private func line(near point: CGPoint) -> LaidLine? {
+        guard !lines.isEmpty else { return nil }
+        var band = lines.filter { point.y >= $0.top && point.y < $0.bottom }
+        if band.isEmpty {
+            let picked = point.y < lines[0].top ? lines[0] : (lines.first { point.y < $0.bottom } ?? lines[lines.count - 1])
+            band = lines.filter { $0.top == picked.top }
+        }
+        guard band.count > 1 else { return band.first }
+        func distance(_ line: LaidLine) -> CGFloat {
+            let width = CGFloat(CTLineGetTypographicBounds(line.line, nil, nil, nil))
+            return point.x < line.origin.x ? line.origin.x - point.x : max(0, point.x - line.origin.x - width)
+        }
+        return band.min { distance($0) < distance($1) }
+    }
+
     /// The UTF-16 index nearest `point` (block coordinates).
     public func index(at point: CGPoint) -> Int {
-        guard !lines.isEmpty else { return 0 }
-        var line = lines[lines.count - 1]
-        if point.y < lines[0].top {
-            line = lines[0]
-        } else {
-            for candidate in lines where point.y < candidate.bottom {
-                line = candidate
-                break
-            }
-        }
+        guard let line = line(near: point) else { return 0 }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         if index == kCFNotFound { return line.range.location }
         return max(line.range.location, min(index, line.range.location + line.range.length))
@@ -124,7 +132,7 @@ public final class LaidBlock {
 
     /// Whether `point` is over a line's text (the I-beam shows there; the arrow over padding and card chrome).
     public func isText(at point: CGPoint) -> Bool {
-        guard let line = lines.first(where: { point.y >= $0.top && point.y < $0.bottom }) else { return false }
+        guard let line = line(near: point), point.y >= line.top, point.y < line.bottom else { return false }
         let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
         return point.x >= line.origin.x && point.x <= line.origin.x + width
     }
@@ -132,7 +140,7 @@ public final class LaidBlock {
     /// The link under `point`, if any.
     public func link(at point: CGPoint) -> String? {
         guard !linkRanges.isEmpty else { return nil }
-        guard let line = lines.first(where: { point.y >= $0.top && point.y < $0.bottom }) else { return nil }
+        guard let line = line(near: point), point.y >= line.top, point.y < line.bottom else { return nil }
         let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
         guard point.x >= line.origin.x, point.x <= line.origin.x + width else { return nil }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
