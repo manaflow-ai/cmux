@@ -2175,6 +2175,45 @@ bounds (4 KiB of text, a 16 KiB sealed box) are the service's frame size.
 A machine peer's `notification-reply` keeps the pre-T45 check (one
 notification, 1 to 4 KiB of text; `machine_policy.rs`).
 
+## Glanceable surfaces: Live Activity buttons (2026-12-20)
+
+The Lock Screen and Dynamic Island show one Live Activity per Mac with agents at work or an ask
+(Settings > Notifications > Live Activities, on by default). Its Allow, Deny and option buttons
+are App Intents (`SurfaceIntents/SurfaceIntents.swift`) that run in the app's process
+(`AppSurfacePerformer`). No new link service, policy or credential: a button sends exactly what
+the same button on the ask's notification sends.
+
+- **What they send.** An Allow (signed with the approval key, as from the app), a Deny (unsigned
+  reject) or a single-choice option (signed, bound to the option's label), over the Mac's link or
+  the mailbox, through `PushReplies` as a notification's background reply.
+- **An unlocked phone.** Each intent's `authenticationPolicy` is `.requiresAuthentication`: iOS
+  asks for Face ID or the passcode on a locked phone before the intent runs, as for an
+  `authenticationRequired` notification action. The approval key is usable after first unlock
+  (`verify/phone-approvals.md`), so the Allow is signed without opening the app. With Require
+  Face ID on, the app opens and sends it once unlocked, as Reply and Deny do.
+- **Only through a trusted notification.** A button names the ask by its event id only. The app
+  finds the delivered notification with that `eventId` and builds the reply from it through the
+  same trust gate as its own buttons (`PushTrustGate`: a sealed push opened again from its box and
+  shown as the phone wrote it, nothing unsealed from a Mac that seals, at most 15 minutes old,
+  the signed-in account's). The activity's content state is never read for an answer: the
+  service writes it (push updates), so it is display only. Without a trusted delivered
+  notification (cleared, sealed and never opened, refused) the app opens on the ask instead,
+  where the person answers it from the Feed.
+- **Tokens.** The activity's push tokens and the push-to-start token go to the service with the
+  phone's push registration; with them the service can show, update or start an activity on
+  this phone, nothing more. They are cleared on sign-out and when Live Activities are off.
+
+| Threat | What stops it | What's left |
+| --- | --- | --- |
+| The service (or an APNs key holder) puts a fake ask or swapped labels in an activity | buttons answer only from the delivered notification through the trust gate, never the activity's state | the service can show misleading text on the Lock Screen (display only), as it can in a generic banner |
+| Someone with the locked phone presses Allow | the intent requires device authentication | none new |
+| A button acts for another account after sign-out | sign-out ends every activity and resets the tokens; the gate refuses another account's notification | none |
+| A replayed old activity's button | the notification it answers through must be at most 15 minutes old; the Mac checks the one-use nonce and expiry | none beyond the window |
+
+Residual: an ask whose notification was cleared, or whose sealed push never opened, can't be
+answered from the activity (it opens the app). On iOS before 26 an intent can't bring the app
+forward: the app shows the ask the next time it opens.
+
 ## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04; on by default since T45)
 
 A paired phone can start cmux on a Mac where it is not running (PROTOCOL.md "Starting cmux from a
@@ -2267,6 +2306,9 @@ changes no policy:
 - Phone pairing and signed approvals, no Face ID since 2026-11-04 (`verify/phone-approvals.md`).
 - Notification replies without the live link and terminal input from a notification
   (`verify/notifications-trust.md`), applied as the same request over the link since T45.
+- Live Activity buttons (2026-12-20, asked for by Aziz, iOS owner): Allow, Deny and options from
+  the Lock Screen and the Dynamic Island, on an unlocked phone, only through the ask's trusted
+  delivered notification ("Glanceable surfaces: Live Activity buttons").
 - The Mac's folders on the iPhone (`folders`, 2026-12-04, decided by Aziz, iOS owner): a paired
   phone lists any folder the Mac's cmux app can read; the first-use alert informs since T45.
 - None for the service: production builds use the production Worker

@@ -15,6 +15,9 @@ struct AllowAskIntent: LiveActivityIntent {
     static let isDiscoverable = false
     /// The phone must be unlocked, as for the notification's Allow (SECURITY.md "Glanceable surfaces").
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    /// In the background, unless the app must open to finish (`SurfaceActionResult.opened`).
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @Parameter(title: "Event") var eventID: String
     @Parameter(title: "Always", default: false) var always: Bool
@@ -26,7 +29,7 @@ struct AllowAskIntent: LiveActivityIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        _ = await SurfaceActions.perform(.allow(eventID: eventID, always: always))
+        try await finish(await SurfaceActions.perform(.allow(eventID: eventID, always: always)))
         return .result()
     }
 }
@@ -37,6 +40,8 @@ struct DenyAskIntent: LiveActivityIntent {
     static let description = IntentDescription("Denies what an agent asked for.")
     static let isDiscoverable = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @Parameter(title: "Event") var eventID: String
 
@@ -44,7 +49,7 @@ struct DenyAskIntent: LiveActivityIntent {
     init(eventID: String) { self.eventID = eventID }
 
     func perform() async throws -> some IntentResult {
-        _ = await SurfaceActions.perform(.deny(eventID: eventID))
+        try await finish(await SurfaceActions.perform(.deny(eventID: eventID)))
         return .result()
     }
 }
@@ -55,6 +60,8 @@ struct AnswerAskIntent: LiveActivityIntent {
     static let description = IntentDescription("Answers an agent's question with one of its options.")
     static let isDiscoverable = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @Parameter(title: "Event") var eventID: String
     @Parameter(title: "Option") var option: Int
@@ -66,7 +73,17 @@ struct AnswerAskIntent: LiveActivityIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        _ = await SurfaceActions.perform(.answer(eventID: eventID, option: option))
+        try await finish(await SurfaceActions.perform(.answer(eventID: eventID, option: option)))
         return .result()
+    }
+}
+
+extension LiveActivityIntent {
+    /// The app answered without opening, or set its screen to the ask (no trusted notification to
+    /// answer from, Require Face ID on): then it comes forward where iOS lets an intent ask for it
+    /// (iOS 26), else it shows the ask the next time it opens.
+    func finish(_ result: SurfaceActionResult) async throws {
+        guard result == .opened else { return }
+        if #available(iOS 26.0, *) { try? await continueInForeground(nil, alwaysConfirm: false) }
     }
 }

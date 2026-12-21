@@ -120,6 +120,15 @@ pinned. The service alone can't make the phone believe a reply was applied.
   Removing a Mac forgets its entry; "Remove This iPhone from My Macs" and
   account deletion delete the key.
 
+- **Live Activity buttons.** The Lock Screen and Dynamic Island activity's Allow, Deny and
+  option buttons (App Intents with `.requiresAuthentication`: the phone must be unlocked) find
+  the ask's delivered notification by its `eventId` and run it through this same gate and
+  `PushReply` construction as that notification's own button, then send it as a background
+  reply (link, else mailbox; an Allow from a sealed push signs with its `decisionNonce`). The
+  activity's content state, which the service writes, is never what an answer is built from.
+  No trusted delivered notification: the app opens on the ask. (SECURITY.md "Glanceable
+  surfaces: Live Activity buttons".)
+
 ## Residual risks
 
 - **Availability.** The service can delay, drop or reorder replies and

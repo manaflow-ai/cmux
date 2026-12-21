@@ -107,6 +107,9 @@ struct CmuxMobileApp: App {
         _auth = State(initialValue: auth)
         // A notification reply on a cold background launch signs in with it (no scene runs then).
         PushReplies.shared.auth = auth
+        // The Live Activity's buttons and taps (SurfaceIntents) act through the app's performer, also on a
+        // background launch for a button.
+        AppSurfacePerformer.install()
         #if DEBUG
         // `-cmux-mobile-no-restore` (UI tests, rigs): open the lists on All Macs, no grouping.
         ShellLaunchOptions.clearListViewStateIfNotRestoring()
@@ -122,6 +125,8 @@ struct CmuxMobileApp: App {
         TerminalFeedFixture.shared.startIfRequested()
         // `-cmux-mobile-sheet-trace`: every presented sheet's top edge as drawn, per frame (PhotosPickerSlideUITests).
         SheetSlideTrace.startIfRequested()
+        // CMUX_MOBILE_LIVE_ACTIVITY_DEMO=<fixture>|all: Live Activities from fixtures, no account (screenshots).
+        MacActivityDemo.startIfRequested()
         #endif
     }
 
