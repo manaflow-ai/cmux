@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_wave17_gha_off.py"
+lane = "manual"
+reason = "Guards Wave 17 *_GHA_OFF schedule cutover switches on 10 scheduled workflows; run python3 tests/test_ci_wave17_gha_off.py after changing those workflow schedules or cutover expressions."

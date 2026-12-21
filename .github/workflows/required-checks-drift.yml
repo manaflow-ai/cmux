@@ -55,6 +55,8 @@ env:
 
 jobs:
   reconcile:
+    # Native-timer cutover switch: set repo variable REQUIRED_CHECKS_DRIFT_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.REQUIRED_CHECKS_DRIFT_GHA_OFF != 'true') }}
     name: Reconcile required checks with GitHub
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: matches main twin
     timeout-minutes: 10
