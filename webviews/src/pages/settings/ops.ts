@@ -1402,6 +1402,8 @@ export type ProviderAccount = {
 
 /** The Harnesses part: acpmux's harnesses (host reads `_acpmux/harnesses`). */
 export type HarnessesState = {
+  /** The host excludes the internal Cloud bridge from the visible harness list. */
+  cloudBridge?: boolean;
   loading: boolean;
   /** `unavailable`: no acpmux in this app; `unreachable`: its daemon did not answer. */
   problem: "unavailable" | "unreachable" | null;

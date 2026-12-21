@@ -117,7 +117,7 @@ public final class SettingsHarnesses {
             "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
                 accountUsage[id].map { (id, $0) }
             })),
-            // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
+            "cloudBridge": .bool(rows.contains { $0.isCloudBridge }), // Report the capability without listing the internal harness.
             "harnesses": .array(rows.filter { !$0.isCloudBridge && !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
