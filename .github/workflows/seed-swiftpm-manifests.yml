@@ -32,7 +32,8 @@ concurrency:
 
 jobs:
   seed:
-    if: github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main'
+    # Native-timer cutover switch: set repo variable SEED_SWIFTPM_MANIFESTS_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.SEED_SWIFTPM_MANIFESTS_GHA_OFF != 'true') && (github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
     timeout-minutes: 20
