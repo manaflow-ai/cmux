@@ -3192,10 +3192,6 @@
 				<string>tintedDark</string>
 				<string>clear</string>
 				<string>clearDark</string>
-				<string>stable</string>
-				<string>debug</string>
-				<string>nightly</string>
-				<string>rc</string>
 			</array>
 			<key>pfm_title</key>
 			<string>App icon</string>

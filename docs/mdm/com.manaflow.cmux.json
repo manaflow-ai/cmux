@@ -1397,11 +1397,7 @@
         "tinted",
         "tintedDark",
         "clear",
-        "clearDark",
-        "stable",
-        "debug",
-        "nightly",
-        "rc"
+        "clearDark"
       ],
       "title" : "App icon",
       "type" : "string"

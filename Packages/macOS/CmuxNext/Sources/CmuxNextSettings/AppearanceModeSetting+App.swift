@@ -91,12 +91,6 @@ extension AppIconMode {
                 case .tintedDark: setIcon("AppIconTintedDark")
                 case .clear: setIcon("AppIconClear")
                 case .clearDark: setIcon("AppIconClearDark")
-                // The channel icons use image sets because only the build's own app icon
-                // is guaranteed to be packaged. Stable keeps its original unbadged artwork.
-                case .stable: setIcon("AppIconLight")
-                case .debug: setIcon("AppIconDebug")
-                case .nightly: setIcon("AppIconNightly")
-                case .rc: setIcon("AppIconRC")
                 }
             }
         }

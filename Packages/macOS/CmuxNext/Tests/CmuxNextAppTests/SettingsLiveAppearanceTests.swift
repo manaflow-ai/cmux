@@ -81,8 +81,6 @@ import Testing
                 ("dark", "AppIconComposerDark"), ("mono", "AppIconMono"),
                 ("tinted", "AppIconTinted"), ("tintedDark", "AppIconTintedDark"),
                 ("clear", "AppIconClear"), ("clearDark", "AppIconClearDark"),
-                ("stable", "AppIconLight"), ("debug", "AppIconDebug"),
-                ("nightly", "AppIconNightly"), ("rc", "AppIconRC"),
             ]
             for (value, image) in pinnedIcons {
                 try await call(page, "set", key, .string(value))

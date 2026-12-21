@@ -115,7 +115,7 @@
         },
         {
           "key": "app.appIcon",
-          "note": "The Dock icon. Automatic follows macOS. The remaining choices pin one of the shipped light, dark, mono, tinted, clear, stable, dev, nightly or RC variants.",
+          "note": "The Dock icon. Automatic follows macOS. The remaining choices pin one of the light, dark, mono, tinted or clear variants.",
           "title": {
             "key": "settings.app.appIcon",
             "text": "App icon"
@@ -185,34 +185,6 @@
                 "key": "settings.choice.appIcon.clearDark",
                 "text": "Clear Dark"
               }
-            },
-            {
-              "value": "stable",
-              "title": {
-                "key": "settings.choice.updatesChannelStable",
-                "text": "Stable"
-              }
-            },
-            {
-              "value": "debug",
-              "title": {
-                "key": "settings.choice.updatesChannelDev",
-                "text": "Dev"
-              }
-            },
-            {
-              "value": "nightly",
-              "title": {
-                "key": "settings.choice.updatesChannelNightly",
-                "text": "Nightly"
-              }
-            },
-            {
-              "value": "rc",
-              "title": {
-                "key": "settings.choice.appIcon.rc",
-                "text": "RC"
-              }
             }
           ],
           "swift_enum": {
@@ -230,10 +202,6 @@
             "tinted dark",
             "clear",
             "clear dark",
-            "stable",
-            "dev",
-            "nightly",
-            "rc",
             "system"
           ]
         },

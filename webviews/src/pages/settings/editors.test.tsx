@@ -236,13 +236,9 @@ describe("editors", () => {
       "tintedDark",
       "clear",
       "clearDark",
-      "stable",
-      "debug",
-      "nightly",
-      "rc",
     ]);
     const artwork = icons.map((icon) => [...icon.closest("label")!.querySelectorAll("img")].map((img) => img.src));
-    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1, 1]);
     expect(artwork[0]).toEqual([artwork[1]![0], artwork[2]![0]]);
     expect(artwork.slice(1).every((images) => images[0])).toBe(true);
     const selected = () => icons.filter((icon) => icon.checked).map((icon) => icon.value);

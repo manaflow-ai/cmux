@@ -33870,11 +33870,7 @@
         "tinted",
         "tintedDark",
         "clear",
-        "clearDark",
-        "stable",
-        "debug",
-        "nightly",
-        "rc"
+        "clearDark"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
@@ -33934,34 +33930,6 @@
             "text" : "Clear Dark"
           },
           "value" : "clearDark"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.updatesChannelStable",
-            "text" : "Stable"
-          },
-          "value" : "stable"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.updatesChannelDev",
-            "text" : "Dev"
-          },
-          "value" : "debug"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.updatesChannelNightly",
-            "text" : "Nightly"
-          },
-          "value" : "nightly"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.appIcon.rc",
-            "text" : "RC"
-          },
-          "value" : "rc"
         }
       ],
       "consumers" : [
@@ -33989,10 +33957,6 @@
         "tinted dark",
         "clear",
         "clear dark",
-        "stable",
-        "dev",
-        "nightly",
-        "rc",
         "system"
       ],
       "kind" : "choice",

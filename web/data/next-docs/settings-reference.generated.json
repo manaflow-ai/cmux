@@ -3308,11 +3308,7 @@
             "tinted",
             "tintedDark",
             "clear",
-            "clearDark",
-            "stable",
-            "debug",
-            "nightly",
-            "rc"
+            "clearDark"
           ]
         },
         {

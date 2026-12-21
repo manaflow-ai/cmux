@@ -10,12 +10,8 @@ import type { EditorProps } from "./types";
 import iconClear from "../assets/app-icon-clear.png";
 import iconClearDark from "../assets/app-icon-clear-dark.png";
 import iconDark from "../assets/app-icon-dark.png";
-import iconDebug from "../assets/app-icon-debug.png";
 import iconLight from "../assets/app-icon-light.png";
 import iconMono from "../assets/app-icon-mono.png";
-import iconNightly from "../assets/app-icon-nightly.png";
-import iconRC from "../assets/app-icon-rc.png";
-import iconStable from "../assets/app-icon-stable.png";
 import iconTinted from "../assets/app-icon-tinted.png";
 import iconTintedDark from "../assets/app-icon-tinted-dark.png";
 
@@ -160,10 +156,6 @@ const iconArtwork: Record<string, string> = {
   tintedDark: iconTintedDark,
   clear: iconClear,
   clearDark: iconClearDark,
-  stable: iconStable,
-  debug: iconDebug,
-  nightly: iconNightly,
-  rc: iconRC,
 };
 
 /** Like the iPhone picker, show every icon and split Automatic diagonally between its two looks. */
