@@ -1102,7 +1102,7 @@ img.cv-user__image {
       :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header),
       :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header) *
     ) {
-    visibility: hidden !important;
+    visibility: hidden;
   }
   /* The kept parts' own state rules (the Inspector hides the header) still win: no specificity here. */
   :where(.acpmux-shell[data-artifact-covers] :is(.acpmux-toasts, .acpmux-toasts-top)),
@@ -2759,7 +2759,7 @@ pre.cv-math-source {
 /* A short cut chat waiting for the fill read that says whether it rests at the top or foot
    (transcript/openHold.ts): placed and measured out of sight, over inline settle/fade opacity. */
 .acpmux-scroll[data-open-hold] {
-  opacity: 0 !important;
+  opacity: 0;
 }
 /* Hidden until initial scroll position is applied on open/switch (shadcn MessageScroller). */
 .acpmux-scroll[data-pending-scroll] {
@@ -8716,6 +8716,15 @@ a.cv-sha:focus-visible {
     calc(var(--find-pill-height, 34px) + var(--acpmux-find-soft));
   --acpmux-find-hole-position: calc(var(--acpmux-find-x, 0px) - var(--acpmux-find-soft))
     var(--acpmux-find-y, var(--find-pill-inset, 10px));
+}
+/* The Mac host's Metal transcript prototype, Metal only (DEBUG builds, AgentPaneMetalSolo.swift): the host draws the
+   transcript natively over this page above the bottom stack, and sets `data-metal-transcript="solo"`. The transcript
+   stays mounted and laid out (its scroll, its kept place, the history it asks for) but draws nothing and takes no
+   pointer, so no row shows or answers a click beside the composer's card, where the host's view does not reach. */
+:root[data-metal-transcript="solo"] .acpmux-scroll {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 .acpmux-scroll[data-fade-top],
 .acpmux-scroll[data-fade-bottom],

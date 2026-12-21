@@ -257,9 +257,18 @@ public final class AgentPaneMetalDebug {
         }
     }
 
+    private static func rect(_ rect: NSRect) -> JSONValue {
+        .array([rect.minX, rect.minY, rect.width, rect.height].map { .number(Double($0)) })
+    }
+
     private func state() -> JSONValue {
         var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSwitch.atLaunch || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
+        // Metal only or side by side (``AgentPaneMetalLayout``), and each live pane's Metal and page frames, pane points.
+        out["layout"] = .string(AgentPaneMetalLayout.current.rawValue)
+        out["frames"] = .array(AgentPaneMetalSolo.frames.map { pair in
+            .object(["metal": Self.rect(pair.metal), "page": Self.rect(pair.page)])
+        })
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
             .object(["after_window_shown": .number(Double($0.shown)), "after_launch": .number(Double($0.launched))])
         })

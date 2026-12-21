@@ -373,6 +373,6 @@ public nonisolated struct AgentPaneTunables {
             turnActionsPlacement.descriptor,
             agentLinks.descriptor,
             pointerInspector.descriptor,
-        ]
+        ] + metalTranscript
     }
 }
