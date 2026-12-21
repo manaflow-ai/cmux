@@ -68,32 +68,26 @@ def upload_jobs(**overrides: object) -> list[dict[str, object]]:
 
 class PromotionTests(unittest.TestCase):
     def test_official_manifest_is_accepted(self) -> None:
-        path = ROOT / "tests" / ".ios-appstore-promote-manifest-fixture"
-        path.write_text(MANIFEST, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "MANIFEST.md"
+            path.write_text(MANIFEST, encoding="utf-8")
             values = promoter.verify_manifest(path, SOURCE_SHA, VERSION, BUILD)
-        finally:
-            path.unlink(missing_ok=True)
         self.assertEqual(values["app_id"], "6783338052")
         self.assertEqual(values["bundle_id"], "com.cmux.app")
 
     def test_manifest_rejects_internal_only_build(self) -> None:
-        path = ROOT / "tests" / ".ios-appstore-promote-manifest-fixture"
-        path.write_text(MANIFEST.replace("Internal-only | false", "Internal-only | true"), encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "MANIFEST.md"
+            path.write_text(MANIFEST.replace("Internal-only | false", "Internal-only | true"), encoding="utf-8")
             with self.assertRaises(promoter.PromotionError):
                 promoter.verify_manifest(path, SOURCE_SHA, VERSION, BUILD)
-        finally:
-            path.unlink(missing_ok=True)
 
     def test_manifest_rejects_wrong_official_record(self) -> None:
-        path = ROOT / "tests" / ".ios-appstore-promote-manifest-fixture"
-        path.write_text(MANIFEST.replace("com.cmux.app", "dev.cmux.app.internal"), encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "MANIFEST.md"
+            path.write_text(MANIFEST.replace("com.cmux.app", "dev.cmux.app.internal"), encoding="utf-8")
             with self.assertRaises(promoter.PromotionError):
                 promoter.verify_manifest(path, SOURCE_SHA, VERSION, BUILD)
-        finally:
-            path.unlink(missing_ok=True)
 
     def test_upload_run_requires_exact_successful_first_attempt(self) -> None:
         promoter.verify_upload_run(
