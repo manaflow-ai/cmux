@@ -30,4 +30,31 @@ public nonisolated struct DaemonTerminalFacts: Hashable, Sendable {
     public var commandSince: Date?
     /// That command is interactive (vim, htop, ssh, a REPL): relaunching it would lose its state.
     public var interactive: Bool = false
+
+    public init(surface: String, workspace: String, workspaceLastActive: Date?, workspaceKept: Bool,
+                promptSince: Date?, lastOutput: Date?, programReported: Bool, local: Bool, ended: Bool,
+                runsAgent: Bool = false, agentResumable: Bool = false, commandSince: Date? = nil,
+                interactive: Bool = false) {
+        self.surface = surface
+        self.workspace = workspace
+        self.workspaceLastActive = workspaceLastActive
+        self.workspaceKept = workspaceKept
+        self.promptSince = promptSince
+        self.lastOutput = lastOutput
+        self.programReported = programReported
+        self.local = local
+        self.ended = ended
+        self.runsAgent = runsAgent
+        self.agentResumable = agentResumable
+        self.commandSince = commandSince
+        self.interactive = interactive
+    }
+}
+
+/// Reads parkable terminal facts from this Mac's daemon and parks idle surfaces.
+/// Implemented by `DaemonParkableTerminals` in `CmuxNextBridge`.
+@MainActor
+public protocol ParkableTerminalsSource: AnyObject {
+    func terminals(in workspaces: Set<String>) -> [DaemonTerminalFacts]
+    func park(_ surfaces: [String])
 }
