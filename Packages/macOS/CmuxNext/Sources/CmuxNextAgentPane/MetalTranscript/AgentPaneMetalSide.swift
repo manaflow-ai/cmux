@@ -48,6 +48,8 @@ final class AgentPaneMetalSide {
     /// How the place was decided (`row`, `seq`, `end`: no kept place, `bottom`: its row never came; nil while
     /// pending).
     private(set) var placeHow: String?
+    /// The decided place, held through size changes until the reader moves (``AgentPaneMetalPlace/Held``).
+    private var held: AgentPaneMetalPlace.Held?
     private static let placeWait: Duration = .seconds(3)
     private let placeDeadline = DemandTimer(owner: "agent-pane.metal.place")
     /// Whether the first frame at the reader's place was logged; how long the half showed nothing a reader saw.
@@ -159,7 +161,8 @@ final class AgentPaneMetalSide {
         if side.matchSelection(pane) { side.view.refreshPalette() }
         // Side by side the right half; Metal only the page's frame above its composer (``AgentPaneMetalSolo``).
         if let half = AgentPaneMetalSolo.metalFrame(pane, frame, current: side.view.frame) {
-            AgentPaneMetalResize.move(side.view, cover: side.cover, to: half)
+            AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }
+            side.step("half \(Int(half.width))x\(Int(half.height))")
         }
         // A launch's prepared rows, laid out at the half's size and drawn in this pass, the one the window shows.
         if side.view.frame.width >= AgentPaneMetalResize.minimum, side.applyLaunchChanges(), let layer = side.view.layer as? CAMetalLayer, side.view.window?.isVisible == true {
@@ -192,8 +195,13 @@ final class AgentPaneMetalSide {
     private func seed(_ pane: AgentPaneView) {
         guard let session = pane.model.sessionId, seeded != session else { return }
         seeded = session
-        place = AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
+        // Where React's page opens: the last quit's (or a release's) wake state for the tab when it knows (its place,
+        // or nil at its latest message), else the chat's kept place. The page then writes the wake's place over the
+        // kept one, after this read: a tab left at its latest message with an older kept place opened Metal on that
+        // place while React opened at the end (verify cc23b5d: `seed worked-user-41`, React by the end).
+        place = pane.model.pendingWake?.place ?? AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
         placeHow = nil
+        held = nil
         seedTime = Date()
         steps = (made.map { ["made in \($0)"] } ?? []) + [place == nil ? "seed" : "seed \(place?.rowId ?? "")"]
         // A side's first seed takes its chat's rows the launch prepared (``AgentPaneMetalLaunchTails``), once.
@@ -303,8 +311,8 @@ final class AgentPaneMetalSide {
     private func decide(at place: (index: Int, offset: Double)?, how: String) {
         let viewport = view.surface.viewport, document = view.surface.document
         if let place {
-            viewport.followsBottom = false
-            viewport.setOffset(document.top(of: document.firstBlock(ofItem: place.index)) + place.offset, byReader: false)
+            held = AgentPaneMetalPlace.Held(item: document.items[place.index].id, within: place.offset, viewport: viewport)
+            _ = held?.restore(in: viewport)
         } else {
             viewport.scrollToBottom()
         }
@@ -314,6 +322,11 @@ final class AgentPaneMetalSide {
         cover.isHidden = true
         step("decide " + how)
         view.setNeedsRedraw()
+    }
+
+    /// At the half's new size, the reader back on the decided place, until they move the view.
+    private func restoreHeld() {
+        if held?.restore(in: view.surface.viewport) == false { held = nil }
     }
 
     /// The first frame with content: ms after the window was shown and after launch (`debug.metal_transcript` state).

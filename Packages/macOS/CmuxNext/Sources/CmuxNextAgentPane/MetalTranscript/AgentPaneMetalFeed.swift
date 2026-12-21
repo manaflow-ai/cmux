@@ -41,8 +41,10 @@ actor AgentPaneMetalFeed {
     /// until a page of its records says it has none (a new chat).
     private var switching = false
     private var answered = false
-    /// A reply in this batch named a harness's login command the mapping did not know.
+    /// A reply in this batch changed which harnesses have a login command.
     private var loginsChanged = false
+    /// The harnesses with a login in the newest health rows, and in the newest catalog.
+    private var healthLogins: Set<String> = [], catalogLogins: Set<String> = []
 
     init(apply: @escaping @Sendable (Change, Int) -> Void) {
         self.apply = apply
@@ -237,17 +239,24 @@ actor AgentPaneMetalFeed {
             if let agent = result?["agent"] as? String { model.harness = agent }
             if result?["events"] != nil { answered = true }
             // `_acpmux/harnesses` and `_acpmux/harness/health` replies: which harnesses have a login to run. A
-            // change rebuilds, so a failure card already drawn gets its Sign in again.
-            // Health rows (`_acpmux/harness/health`: `harnesses`, a list with `login`) and the catalog's entries
+            // change rebuilds, so a failure card already drawn gains or loses its Sign in again.
+            // Health rows (`_acpmux/harness/health`: `harnesses`, every row, with `login`) and the catalog's entries
             // (`_acpmux/harnesses`: `catalog.harnesses`, with `auth.login`; its own `harnesses` is a map without one).
+            // Each reply is the whole list, so it replaces what the last one said: React's `chatLoginCommand` reads
+            // the newest health row, else the profile (verify at 534fcb5: a health check with no login took Sign in
+            // again and Retry off React's card while Metal kept them).
             let catalog = (result?["catalog"] as? [String: Any])?["harnesses"] as? [[String: Any]]
-            if let harnesses = (result?["harnesses"] as? [[String: Any]]).map({ $0 + (catalog ?? []) }) ?? catalog {
-                var logins = model.logins
-                for entry in harnesses {
-                    guard let id = entry["id"] as? String else { continue }
-                    let login = entry["login"] as? String ?? (entry["auth"] as? [String: Any])?["login"] as? String
-                    if login?.trimmingCharacters(in: .whitespaces).isEmpty == false { logins.insert(id) }
+            let health = result?["harnesses"] as? [[String: Any]]
+            if health != nil || catalog != nil {
+                func withLogin(_ entries: [[String: Any]]) -> Set<String> {
+                    Set(entries.compactMap { entry in
+                        let login = entry["login"] as? String ?? (entry["auth"] as? [String: Any])?["login"] as? String
+                        return login?.trimmingCharacters(in: .whitespaces).isEmpty == false ? entry["id"] as? String : nil
+                    })
                 }
+                if let health { healthLogins = withLogin(health) }
+                if let catalog { catalogLogins = withLogin(catalog) }
+                let logins = healthLogins.union(catalogLogins)
                 if logins != model.logins { model.logins = logins; loginsChanged = true }
             }
             return (result?["events"] as? [[String: Any]] ?? []).flatMap(Self.unpacked)

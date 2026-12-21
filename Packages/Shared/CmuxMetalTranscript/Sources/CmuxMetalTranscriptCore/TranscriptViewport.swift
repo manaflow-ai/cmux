@@ -44,8 +44,14 @@ public final class TranscriptViewport {
 
     public func setOffset(_ newOffset: Double, byReader: Bool) {
         offset = min(max(0, newOffset), maxOffset)
-        if byReader { followsBottom = isAtBottom }
+        guard byReader else { return }
+        followsBottom = isAtBottom
+        readerMoves &+= 1
     }
+
+    /// How many times the reader moved the view (a scroll, a drag, a disclosure they pressed): a host that placed the
+    /// reader itself keeps that place through size changes until this moves.
+    public private(set) var readerMoves = 0
 
     /// After the document changed (items appended, text streamed): a following reader stays at the bottom; any
     /// other reader keeps their offset (content above them did not move: only the newest item grows).
@@ -206,7 +212,9 @@ public final class TranscriptViewport {
         var y = document.top(of: range.lowerBound) - offset
         for index in range {
             let laid = document.laidBlock(index).block
-            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale).rounded() / scale : y))
+            // Half a pixel rounds up on both sides of the viewport's top: `rounded()` took a block above it (y < 0)
+            // down and the next one up, a pixel apart for a whole-pixel height (verify 627660d 3-code-stray-line).
+            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y))
             y += document.heights.height(index)
         }
         prefetchAround(range)

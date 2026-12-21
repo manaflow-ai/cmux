@@ -46,6 +46,21 @@ struct AgentPaneMetalPlaceTests {
         #expect(AgentPaneMetalPlace.find(AgentPaneScrollAnchor(rowId: "concluding-user-40", offset: 0, seq: 40), in: items) == .notYet)
     }
 
+    /// A turn another agent's message started has no bubble: React draws its fold over the message's line and names
+    /// it by that line (`worked-user-<seq>`), so the kept place is that fold, not the next turn's below the line
+    /// (verify cc23b5d: `worked-user-41`, the "Failed after 0s" over "cli Which step failed first?").
+    @Test func aMessageTurnsFoldIsTheOneOverItsLine() throws {
+        let turns = AgentPaneMetalAgentTurnsTests.self
+        let items = turns.turns([["text": "Hello"], turns.inbox(["Which step failed first?"]), turns.inbox(["One", "Two"])]).items
+        let line = try #require(items.firstIndex { $0.id == "u4" })
+        #expect(items[line - 1].id.hasPrefix("fold-"))
+        #expect(AgentPaneMetalPlace.find(AgentPaneScrollAnchor(rowId: "worked-user-4", offset: 0, seq: 4), in: items) == .row(line - 1))
+        // A person's prompt keeps its fold under it.
+        let hello = try #require(items.firstIndex { $0.id == "u1" })
+        let fold = try #require(items.indices.first { $0 > hello && items[$0].id.hasPrefix("fold-") })
+        #expect(AgentPaneMetalPlace.find(AgentPaneScrollAnchor(rowId: "worked-user-1", offset: 0, seq: 1), in: items) == .row(fold))
+    }
+
     /// A Claude chat's reply rows are named by the segment acpmux stamps on their chunks (`params._meta`), and the place
     /// React keeps is that name (`assistant-01a2944a-….2`, cold-real on cmux23): Metal's item has it, so the place is
     /// found by its row, not by the record before it (verify on 7ca739a: pk-code restored by `seq`, lower than React).

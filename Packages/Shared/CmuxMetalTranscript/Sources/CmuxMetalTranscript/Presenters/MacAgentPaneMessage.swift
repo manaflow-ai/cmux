@@ -62,10 +62,18 @@ extension MacAgentPanePresenter {
         let chevron = PlacedIcon(rect: CGRect(x: col.left + 24 + text.maxLineWidth + 6, y: top + 11, width: 10, height: 10),
                                  name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
                                  color: open ? MacColor.text.index : MacColor.muted.index)
-        let control = PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: text.maxLineWidth + 48, height: 28),
-                                    action: "toggle", label: count, radius: 6, hover: MacColor.controlHover.index,
-                                    pressed: MacColor.controlPressed.index)
-        return finish(text, height: top + 32, icons: [mark, chevron], controls: [control])
+        // A tool row's words light under the pointer, its chevron with them; never a plate behind the row, hovered,
+        // pressed or after the click opened it (MessageGroupHead.css: "it lights its words, never a plate behind
+        // them"; conversation.css: "a click or an opened row leaves no white behind"). The mark is a control of its own
+        // (a press on it opens the row too; no label: VoiceOver has the row's one button), so the lift never reaches
+        // its ink, as React's glyph never lights.
+        let words = CGRect(x: col.left + 20, y: top + 2, width: text.maxLineWidth + 24, height: 28)
+        let controls = [
+            PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: words.minX - (col.left - 4), height: 28),
+                          action: "toggle", label: "", radius: 6),
+            PlacedControl(rect: words, action: "toggle", label: count, radius: 6, hoverInk: MacColor.text.index),
+        ]
+        return finish(text, height: top + 32, icons: [mark, chevron], controls: controls)
     }
 
     /// Fields: `received-details`. "Details" and its chevron on the card's left edge; opened, the message as the agent

@@ -125,13 +125,12 @@ final class AgentPaneMetalSolo {
 
     // MARK: Between layout passes
 
-    /// The page's bottom stack moved (a draft grew a line, a question came, a toast's report): the Metal view follows its
-    /// top edge in this turn, with no layout of the pane.
+    /// The page's bottom stack moved (a draft grew a line, a question came): the pane lays out again before its next
+    /// frame, and the Metal view's foot follows the stack's top there (with the reader's place kept, as at any size).
     static func stackMoved(_ pane: AgentPaneView) {
         guard isOn, let side = AgentPaneMetalSide.side(of: pane, create: false), side.on, side.view.superview === pane,
-              let frame = state(of: pane).frame, let rect = metalFrame(pane, frame, current: side.view.frame) else { return }
-        AgentPaneMetalResize.move(side.view, cover: cover(of: pane) ?? NSView(), to: rect)
-        pane.applyNativeRects()
+              let frame = state(of: pane).frame, metalFrame(pane, frame, current: side.view.frame) != nil else { return }
+        pane.needsLayout = true
     }
 
     /// The live panes and their Metal and page frames, in pane points (`debug.metal_transcript` `state`).

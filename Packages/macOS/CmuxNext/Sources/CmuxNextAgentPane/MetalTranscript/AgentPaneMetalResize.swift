@@ -19,11 +19,13 @@ enum AgentPaneMetalResize {
         return half
     }
 
-    /// Puts `view` (and `cover` over it) at `frame` and, when it is on screen, draws it in this pass.
+    /// Puts `view` (and `cover` over it) at `frame`, runs `placed` (the host keeps its reader's place at the new size)
+    /// and, when it is on screen, draws it in this pass.
     @MainActor
-    static func move(_ view: MetalTranscriptNSView, cover: NSView, to frame: NSRect) {
+    static func move(_ view: MetalTranscriptNSView, cover: NSView, to frame: NSRect, placed: () -> Void = {}) {
         view.frame = frame
         cover.frame = frame
+        placed()
         guard view.window?.isVisible == true, let layer = view.layer as? CAMetalLayer else { return }
         view.surface.drawIfNeeded(layer: layer, showsIndicator: false)
     }

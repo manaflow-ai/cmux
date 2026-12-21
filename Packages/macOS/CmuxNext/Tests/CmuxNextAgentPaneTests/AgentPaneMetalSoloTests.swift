@@ -60,7 +60,7 @@ struct AgentPaneMetalSoloTests {
 
     /// Metal only: the page keeps the whole frame (its composer stays where it is), Metal covers all of it above the
     /// stack the page reported at full width, as native UI the page leaves to it, over the page in the pane, and the
-    /// page hides its own transcript. A taller stack (a draft's new line) moves Metal's foot with no layout of the pane.
+    /// page hides its own transcript. A taller stack (a draft's new line) lays the pane out again, Metal's foot at its top.
     @Test func metalOnlyDrawsMetalAtFullWidthOverAHiddenReactTranscript() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -80,8 +80,12 @@ struct AgentPaneMetalSoloTests {
             #expect(Self.pageMark(pane, scripts: scripts()) == "solo", "React's transcript was not hidden")
             #expect(pane.metalNativeRects(in: pane.pageContent) == [pane.pageContent.convert(side.view.frame, from: pane)])
 
-            // The draft grows: the stack's top rises 80 px and Metal's foot with it, in this turn.
+            // The draft grows: the stack's top rises 80 px; the pane lays out again before its next frame, and Metal's
+            // foot follows it there.
+            pane.needsLayout = false
             pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 400, width: 800, height: 200), zoom: 1))
+            #expect(pane.needsLayout)
+            #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
             #expect(side.view.frame == NSRect(x: 0, y: 0, width: 800, height: 400))
 
             // A page that has not reported its stack yet: Metal stops at the height the last report had, not the pane's foot.
