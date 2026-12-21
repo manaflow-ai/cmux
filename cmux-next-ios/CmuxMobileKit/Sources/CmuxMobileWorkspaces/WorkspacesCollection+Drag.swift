@@ -161,28 +161,10 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
 
     // MARK: Lanes
 
-    /// Whether `id` (an item of `section`) is a place the dragged row may land next to: a row of its
-    /// Mac in its tier, or (in the list) a group header of its Mac.
+    /// Whether `id` (an item of `section`) is a place the dragged row may land next to
+    /// (`WorkspaceDropGapNaming`, the rules the Metal list shares).
     private func inLane(_ id: String, of drag: RowDrag, section: String) -> Bool {
-        guard section == drag.section, id != drag.id, case let .row(dragged) = drag.item, let item = items[id] else { return false }
-        let ws = dragged.workspace
-        switch item {
-        case let .row(model):
-            return model.workspace.macID == ws.macID && model.workspace.isPinned == ws.isPinned
-        case let .group(header):
-            return !ws.isPinned && header.macID == ws.macID
-        default:
-            return false
-        }
-    }
-
-    /// The neighbour of the gap an item is, as the owner names it.
-    private func neighbor(_ id: String) -> WorkspaceDropGap.Neighbor? {
-        switch items[id] {
-        case let .row(model)?: .workspace(model.workspace.id)
-        case let .group(header)?: .group(header.group.id, open: !header.group.isCollapsed)
-        default: nil
-        }
+        WorkspaceDropGapNaming.inLane(id, of: drag, section: section, items: items)
     }
 
     /// The section's items with the dragged row taken out (where the gap is counted).
@@ -193,30 +175,14 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     /// The gap at `destination` (in the list as it will be: without the dragged row), if the row
     /// may land there. `location`: the finger, for the half of a gap that closes a group.
     private func gap(for drag: RowDrag, at destination: IndexPath, location: CGPoint, in view: UICollectionView) -> WorkspaceDropGap? {
-        guard let dataSource, let section = dataSource.sectionIdentifier(for: destination.section),
+        guard let dataSource, let section = dataSource.sectionIdentifier(for: destination.section), section == drag.section,
               let list = itemsWithout(drag, in: section) else { return nil }
-        let at = min(max(destination.item, 0), list.count)
-        let lane = list.indices.filter { inLane(list[$0], of: drag, section: section) }
-        guard let first = lane.first, let last = lane.last, at >= first, at <= last + 1 else { return nil }
-        let aboveID = at > 0 && inLane(list[at - 1], of: drag, section: section) ? list[at - 1] : nil
-        let belowID = at < list.count && inLane(list[at], of: drag, section: section) ? list[at] : nil
-        // Rows of another lane on both sides: no place of this row's.
-        guard aboveID != nil || belowID != nil else { return nil }
-        var gap = WorkspaceDropGap(above: aboveID.flatMap(neighbor), below: belowID.flatMap(neighbor))
-        // A gap that closes a group (under its last member, over a row outside it): the upper half
-        // joins the group, the lower half stays out (the Mac's card edge).
-        if let aboveID, case let .row(above)? = items[aboveID], let group = above.workspace.group {
-            let belowGroup: String? = belowID.flatMap { id in
-                if case let .row(model)? = items[id] { return model.workspace.group?.id }
-                return nil
-            }
-            let closes = belowID == nil || belowGroup != group.id
-            if closes, let top = frame(of: aboveID, in: view)?.maxY {
-                let bottom = belowID.flatMap { frame(of: $0, in: view)?.minY } ?? (top + (frame(of: aboveID, in: view)?.height ?? 44))
-                gap.inner = location.y < (top + bottom) / 2
-            }
+        return WorkspaceDropGapNaming.gap(for: drag, list: list, at: destination.item, items: items) { aboveID, belowID in
+            // The finger in the upper half of the gap between the rows (they stay still here).
+            guard let above = frame(of: aboveID, in: view) else { return false }
+            let bottom = belowID.flatMap { frame(of: $0, in: view)?.minY } ?? (above.maxY + above.height)
+            return location.y < (above.maxY + bottom) / 2
         }
-        return gap
     }
 
     private func frame(of id: String, in view: UICollectionView) -> CGRect? {

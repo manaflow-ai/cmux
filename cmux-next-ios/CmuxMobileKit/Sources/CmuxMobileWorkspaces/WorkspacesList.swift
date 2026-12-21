@@ -2365,16 +2365,7 @@ struct WorkspaceRow: View {
     }
 
     private var spoken: String {
-        var parts = [workspace.title]
-        if workspace.isPinnedAnywhere { parts.append("pinned") }
-        if workspace.isArchived { parts.append("archived") }
-        if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
-        let line = StatusLine.words(workspace, status: status, macName: macName)
-        parts.append(contentsOf: line)
-        if workspace.hasActivityTime, status != .creating {
-            parts.append(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).spoken(for: workspace.lastActivityAt))
-        }
-        return parts.joined(separator: ", ")
+        Self.spoken(workspace, status: status, macName: macName, now: SurfaceMinuteClock.workspaces.now)
     }
 }
 

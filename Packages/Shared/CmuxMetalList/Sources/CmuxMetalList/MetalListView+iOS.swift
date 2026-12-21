@@ -414,6 +414,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                 element.accessibilityValue = info.isExpandable ? [info.value, info.isExpanded ? "expanded" : "collapsed"]
                     .compactMap { $0 }.joined(separator: ", ") : info.value
                 element.accessibilityHint = info.hint
+                element.accessibilityIdentifier = info.identifier
                 var traits: UIAccessibilityTraits = .button
                 if engine.selection.contains(row.id) { traits.insert(.selected) }
                 if info.isHeading { traits.insert(.header) }

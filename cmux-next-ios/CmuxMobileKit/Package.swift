@@ -168,6 +168,8 @@ let package = Package(
         // Workspaces list and the per-workspace TabsKit navigation (last tab first).
         .target(name: "CmuxMobileWorkspaces", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            // The Workspaces list drawn with Metal behind `devswitch.workspaces.metal` / CMUX_METAL_LIST=1.
+            .product(name: "CmuxMetalList", package: "CmuxMetalList"),
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileBrowserStream",
             // The + menu's Screen Sharing: the account's Macs and the viewer.
@@ -349,6 +351,7 @@ let package = Package(
         .testTarget(name: "CmuxMobileBrowserStreamTests", dependencies: ["CmuxMobileBrowserStream", "CmuxMobileTransport"]),
         .testTarget(name: "CmuxMobileWorkspacesTests", dependencies: [
             "CmuxMobileWorkspaces", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileDesign", "CmuxMobileBrowserStream", "CmuxMobileTransport",
+            .product(name: "CmuxMetalList", package: "CmuxMetalList"),
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
         ]),

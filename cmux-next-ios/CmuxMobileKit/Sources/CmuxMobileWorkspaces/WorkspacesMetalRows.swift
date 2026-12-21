@@ -1,0 +1,265 @@
+#if os(iOS)
+@preconcurrency import CmuxMetalListCore
+import CmuxMobileModel
+import Foundation
+
+/// What the Metal Workspaces list draws for one item of `WorkspacesListModel`, as plain values (the presenter
+/// lays rows out off the main thread, so nothing here is a live model object). Each kind mirrors one SwiftUI cell
+/// of today's list (`WorkspacesCollection`): a row is `WorkspaceRow` in its cell, a title `SectionTitle`, a group
+/// header `GroupHeaderLabel` in its button, a folder header `FolderHeaderLabel`. Mac lines, the all-asleep note and
+/// the loading placeholders stay SwiftUI views over the list (`hosted`): the Metal row only keeps their room.
+enum WorkspacesMetalKind: Int {
+    case row = 1
+    case title
+    case group
+    case folder
+    case hosted
+}
+
+/// A workspace row's values.
+struct WorkspacesMetalRow: Hashable, Sendable {
+    enum Mark: Hashable, Sendable {
+        case none
+        case needsYou
+        case working
+        case done
+        /// The Mac's workspace color (`colorHex`: a palette name or `#RRGGBB`).
+        case color(String)
+    }
+
+    enum Icon: Hashable, Sendable {
+        case symbol(String)
+        case emoji(String)
+    }
+
+    enum Ink: Hashable, Sendable {
+        case label, label2, label3
+    }
+
+    var title: String
+    var icon: Icon?
+    var pinnedInGroup: Bool
+    var mark: Mark
+    /// "4m", "Yesterday": nil for a workspace with no activity time.
+    var time: String?
+    /// Needs You: the time in the primary ink.
+    var timeStrong: Bool
+    /// Line 2's emphasized lead ("Claude is asking permission", "Done") and the rest; both nil: no line 2.
+    var lineLead: String?
+    var lineRest: String?
+    /// The "is working" line shimmers (SPEC 4.5).
+    var lineShimmers: Bool
+    var titleInk: Ink
+    /// Archived: the glyphs, time and line at 0.45.
+    var glyphOpacity: Double
+    /// Line 2's opacity: 0.6 on an offline Mac, else the glyphs'.
+    var lineOpacity: Double
+    /// A last-known row: the whole row at 0.55.
+    var isStale: Bool
+    var compact: Bool
+
+    var showsLine: Bool { lineLead != nil || lineRest != nil }
+}
+
+/// A group header's values (`GroupHeaderLabel` in `WorkspacesList.groupHeader`).
+struct WorkspacesMetalGroup: Hashable, Sendable {
+    var name: String
+    var colorHex: String?
+    var count: Int
+    var isCollapsed: Bool
+    var isArchived: Bool
+}
+
+/// The values of one item, and its room above it (`sectionSpacing` before a section's first item).
+struct WorkspacesMetalContent: Hashable, Sendable {
+    enum Body: Hashable, Sendable {
+        case row(WorkspacesMetalRow)
+        case title(String)
+        case group(WorkspacesMetalGroup)
+        case folder(name: String, count: Int)
+        /// A SwiftUI item over the list: its measured height (nil: not measured yet).
+        case hosted(height: Double?, estimate: Double)
+    }
+
+    var body: Body
+    var spacingAbove: Double
+    /// VoiceOver: what `WorkspaceListRow` and the headers say, and the actions they offer.
+    var label: String
+    var value: String?
+    var hint: String?
+    var actions: [String]
+    var isHeading: Bool
+    var identifier: String
+}
+
+/// `WorkspacesListModel` as the Metal list's snapshot: one `ListSection` per model section, one `ListRow` per
+/// item, its content plain values (`WorkspacesMetalContent`). Converted once per item value: an item equal to the
+/// one converted before reuses its row (a Mac's row publication converts only the rows it changed).
+@MainActor
+final class WorkspacesMetalSnapshotBuilder {
+    private var converted: [String: (item: WorkspacesListItem, spacing: Double, minute: Date, row: ListRow)] = [:]
+    /// Measured heights of hosted items, by id.
+    var hostedHeights: [String: Double] = [:]
+    /// The rows a drag may lift (`isDraggable`): rows of Pinned and the list; the owner decides at the lift.
+    static let draggableSections: Set<String> = ["pinned", "recent"]
+
+    func snapshot(_ sections: [ListSectionIDs], items: [String: WorkspacesListItem], now: Date) -> ListSnapshot {
+        var keep: [String: (item: WorkspacesListItem, spacing: Double, minute: Date, row: ListRow)] = [:]
+        keep.reserveCapacity(items.count)
+        var out: [ListSection] = []
+        out.reserveCapacity(sections.count)
+        for (sectionIndex, section) in sections.enumerated() {
+            var rows: [ListRow] = []
+            rows.reserveCapacity(section.items.count)
+            for (index, id) in section.items.enumerated() {
+                guard let item = items[id] else { continue }
+                let spacing = sectionIndex > 0 && index == 0 ? Double(WorkspacesListController.sectionSpacing) : 0
+                // A row's time reads the minute: a row converted at another minute converts again.
+                let minute = item.isRow ? now : .distantPast
+                let row: ListRow
+                if let old = converted[id], old.spacing == spacing, old.minute == minute, old.item == item,
+                   !Self.isHosted(item) || old.row.content(as: WorkspacesMetalContent.self).map({ Self.height(of: $0) == hostedHeights[id] }) == true {
+                    row = old.row
+                } else {
+                    row = Self.row(id: id, item: item, section: section.id, spacing: spacing, now: now, hostedHeight: hostedHeights[id])
+                }
+                keep[id] = (item, spacing, minute, row)
+                rows.append(row)
+            }
+            out.append(ListSection(id: section.id, rows: rows))
+        }
+        converted = keep
+        return ListSnapshot(sections: out)
+    }
+
+    static func isHosted(_ item: WorkspacesListItem) -> Bool {
+        switch item {
+        case .fold, .asleep, .loading: true
+        default: false
+        }
+    }
+
+    private static func height(of content: WorkspacesMetalContent) -> Double? {
+        if case let .hosted(height, _) = content.body { return height }
+        return nil
+    }
+
+    static func row(id: String, item: WorkspacesListItem, section: String, spacing: Double, now: Date,
+                    hostedHeight: Double?) -> ListRow {
+        let content = Self.content(item, spacing: spacing, now: now, hostedHeight: hostedHeight)
+        switch item {
+        case .row:
+            return ListRow(id: id, kind: WorkspacesMetalKind.row.rawValue, content: content,
+                           isDraggable: draggableSections.contains(section))
+        case let .group(header):
+            // A drop on its middle goes into the group (the Mac's header band).
+            return ListRow(id: id, kind: WorkspacesMetalKind.group.rawValue, content: content, isDraggable: false,
+                           acceptsInto: section == "recent" && !header.group.isArchivedOrNil)
+        case .title:
+            return ListRow(id: id, kind: WorkspacesMetalKind.title.rawValue, content: content, isDraggable: false)
+        case .folder:
+            return ListRow(id: id, kind: WorkspacesMetalKind.folder.rawValue, content: content, isDraggable: false)
+        case .fold, .asleep, .loading:
+            return ListRow(id: id, kind: WorkspacesMetalKind.hosted.rawValue, content: content, isDraggable: false)
+        }
+    }
+
+    static func content(_ item: WorkspacesListItem, spacing: Double, now: Date, hostedHeight: Double?) -> WorkspacesMetalContent {
+        switch item {
+        case let .row(model):
+            return rowContent(model, spacing: spacing, now: now)
+        case let .title(title):
+            return WorkspacesMetalContent(body: .title(title), spacingAbove: spacing, label: title, value: nil, hint: nil,
+                                          actions: [], isHeading: true, identifier: "workspaces.title.\(title)")
+        case let .group(header):
+            let group = header.group
+            let archived = group.isArchived == true
+            let body = WorkspacesMetalGroup(name: group.displayName, colorHex: group.color, count: header.count,
+                                            isCollapsed: group.isCollapsed, isArchived: archived)
+            return WorkspacesMetalContent(
+                body: .group(body), spacingAbove: spacing,
+                label: archived ? "\(group.displayName), archived" : group.displayName,
+                value: group.isCollapsed ? "Collapsed, \(header.count) workspaces" : "Expanded", hint: nil,
+                actions: header.canEdit ? [WorkspacesMetalActionName.renameGroup, WorkspacesMetalActionName.deleteGroup] : [],
+                isHeading: true, identifier: "workspace.group.\(group.id)")
+        case let .folder(header):
+            let title = WorkspaceListGrouping.title(header.folder)
+            return WorkspacesMetalContent(
+                body: .folder(name: title, count: header.count), spacingAbove: spacing, label: "Folder \(title)",
+                value: header.count == 1 ? "1 workspace" : "\(header.count) workspaces", hint: nil, actions: [],
+                isHeading: true, identifier: "workspace.folder.\(header.folder.isEmpty ? "none" : header.folder)")
+        case .fold, .asleep, .loading:
+            let estimate: Double = switch item {
+            case .fold: 48
+            case .asleep: 180
+            default: 4 * 60 + 24
+            }
+            // VoiceOver reads the hosted SwiftUI view itself; the row is only its room.
+            return WorkspacesMetalContent(body: .hosted(height: hostedHeight, estimate: estimate), spacingAbove: spacing,
+                                          label: "", value: nil, hint: nil, actions: [], isHeading: false, identifier: "")
+        }
+    }
+
+    static func rowContent(_ model: WorkspaceRowModel, spacing: Double, now: Date) -> WorkspacesMetalContent {
+        let ws = model.workspace
+        let status = model.status
+        let archived = ws.isArchived
+        let glyphOpacity = archived ? WorkspaceRow.archivedOpacity : 1
+        let mark: WorkspacesMetalRow.Mark = switch status {
+        case .needsYou: .needsYou
+        case .working, .creating: .working
+        case .done: .done
+        case .idle, .offline: WorkspaceSwatch.color(stored: ws.colorHex) == nil ? .none : .color(ws.colorHex ?? "")
+        }
+        var icon: WorkspacesMetalRow.Icon?
+        if let name = ws.icon, !name.isEmpty {
+            if WorkspaceSwatch.isSymbol(name) { icon = .symbol(name) } else if WorkspaceIcon.emoji(name) != nil { icon = .emoji(name) }
+        }
+        let line = WorkspaceRow.showsStatusLine(ws, status: status, macName: model.macName, compact: model.compact)
+            ? StatusLine.pieces(ws, status: status, macName: model.macName) : (lead: nil, rest: nil, shimmers: false)
+        let row = WorkspacesMetalRow(
+            title: ws.title, icon: icon, pinnedInGroup: ws.isPinnedInGroup, mark: mark,
+            time: ws.hasActivityTime ? RelativeStamp(now: now).string(for: ws.lastActivityAt) : nil,
+            timeStrong: status == .needsYou, lineLead: line.lead, lineRest: line.rest, lineShimmers: line.shimmers,
+            titleInk: status == .offline ? .label3 : archived ? .label2 : .label,
+            glyphOpacity: glyphOpacity, lineOpacity: status == .offline ? 0.6 : glyphOpacity,
+            isStale: model.isStale, compact: model.compact)
+        return WorkspacesMetalContent(
+            body: .row(row), spacingAbove: spacing,
+            label: WorkspaceRow.spoken(ws, status: status, macName: model.macName, now: now),
+            value: nil, hint: model.offlineMacName.map { "\($0) is offline" }, actions: WorkspacesMetalActionName.rowActions(model),
+            isHeading: false, identifier: "workspace.row.\(ws.id)")
+    }
+}
+
+/// The VoiceOver action names the Metal list offers, the same words today's list's rows and headers offer.
+enum WorkspacesMetalActionName {
+    static let moveUp = "Move Workspace Up"
+    static let moveDown = "Move Workspace Down"
+    static let rename = "Rename"
+    static let close = "Close"
+    static let renameGroup = "Rename Group…"
+    static let deleteGroup = "Delete Group"
+
+    /// `WorkspaceListRow`'s `.accessibilityActions`, in its order.
+    static func rowActions(_ model: WorkspaceRowModel) -> [String] {
+        guard model.canManage else { return [] }
+        let ws = model.workspace
+        var names: [String] = []
+        if model.canArrange {
+            names.append(WorkspaceActionCopy.pinTitle(pinned: ws.isPinnedAnywhere))
+            if model.canArchive { names.append(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived)) }
+            if model.canMoveUp { names.append(moveUp) }
+            if model.canMoveDown { names.append(moveDown) }
+        }
+        names.append(rename)
+        if model.canDuplicate { names.append(WorkspaceCreator.duplicateTitle) }
+        names.append(close)
+        return names
+    }
+}
+
+private extension MacWorkspaceGroup {
+    var isArchivedOrNil: Bool { isArchived == true }
+}
+#endif

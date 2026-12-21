@@ -1,0 +1,478 @@
+#if os(iOS)
+@preconcurrency import CmuxMetalListCore
+import CmuxMobileDesign
+import CmuxMobileModel
+import CoreText
+import UIKit
+
+/// The phone's look for the Metal Workspaces list: each item drawn as today's SwiftUI cell draws it, from the
+/// same theme tokens (`CmuxMobileTheme`), Dynamic Type text styles and metrics (`CmuxMobileListColumn`, the cell
+/// margins of `WorkspacesListController.margins`), in light and dark. Thread safe: the engine lays rows out on a
+/// background queue, so colours are resolved once on the main thread and fonts are made per text size under a lock.
+final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
+    /// Resolved theme colours for one appearance.
+    struct Palette {
+        var bg, label, label2, label3, fillSelected, fillPressed, warning, separator, tint: ListColor
+    }
+
+    /// The fonts and the scaled metrics of one Dynamic Type size.
+    struct Type {
+        var body, bodySemibold, footnote, footnoteSemibold, footnoteDigits, subheadline, subheadlineSemibold: UIFont
+        /// The status gutter (32 pt at Large), the Needs You disc (10) and the done disc (8).
+        var gutter, needsYouDisc, doneDisc: CGFloat
+        var isAccessibility: Bool
+    }
+
+    private let palettes: [Int: Palette]
+    private let lock = NSLock()
+    private var types: [String: Type] = [:]
+    private var symbolSizes: [ListSymbol: (size: CGSize, baseline: CGFloat)] = [:]
+    /// Group headers drawn as the drop's target while a drag hovers inside their group (`emphasize`).
+    private var emphasized: Set<String> = []
+
+    /// The selection highlight's fill for a context menu's preview (`highlight(.selection)`): rows draw their own.
+    var drawsOwnSelection = true
+
+    @MainActor init() {
+        var palettes: [Int: Palette] = [:]
+        let theme = CmuxMobileTheme.standard
+        for dark in [false, true] {
+            for contrast in [false, true] {
+                let traits = UITraitCollection { traits in
+                    traits.userInterfaceStyle = dark ? .dark : .light
+                    traits.accessibilityContrast = contrast ? .high : .normal
+                }
+                func color(_ token: CmuxMobileColorToken) -> ListColor { ListColor(cgColor: token.uiColor.resolvedColor(with: traits).cgColor) }
+                func color(_ ui: UIColor) -> ListColor { ListColor(cgColor: ui.resolvedColor(with: traits).cgColor) }
+                palettes[Self.paletteKey(dark: dark, contrast: contrast)] = Palette(
+                    bg: color(theme.colors.bg), label: color(theme.colors.label), label2: color(theme.colors.label2),
+                    label3: color(theme.colors.label3), fillSelected: color(theme.colors.fillSelected),
+                    fillPressed: color(theme.colors.fillPressed), warning: color(theme.colors.warning),
+                    separator: color(UIColor.separator), tint: color(UIColor.tintColor))
+            }
+        }
+        self.palettes = palettes
+    }
+
+    private static func paletteKey(dark: Bool, contrast: Bool) -> Int { (dark ? 2 : 0) + (contrast ? 1 : 0) }
+
+    func palette(_ appearance: ListAppearance) -> Palette {
+        palettes[Self.paletteKey(dark: appearance.isDark, contrast: appearance.increasedContrast)]!
+    }
+
+    /// The fonts and metrics at a content size category (`ListAppearance.contentSizeCategory`).
+    func type(_ category: String) -> Type {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = types[category] { return known }
+        let size = UIContentSizeCategory(rawValue: category.isEmpty ? UIContentSizeCategory.large.rawValue : category)
+        let traits = UITraitCollection(preferredContentSizeCategory: size)
+        func font(_ style: UIFont.TextStyle) -> UIFont { UIFont.preferredFont(forTextStyle: style, compatibleWith: traits) }
+        let body = font(.body), footnote = font(.footnote), subheadline = font(.subheadline)
+        let dynamic = DynamicTypeSize(size) ?? .large
+        let made = Type(
+            body: body, bodySemibold: .systemFont(ofSize: body.pointSize, weight: .semibold),
+            footnote: footnote, footnoteSemibold: .systemFont(ofSize: footnote.pointSize, weight: .semibold),
+            footnoteDigits: .monospacedDigitSystemFont(ofSize: footnote.pointSize, weight: .regular),
+            subheadline: subheadline, subheadlineSemibold: .systemFont(ofSize: subheadline.pointSize, weight: .semibold),
+            gutter: CmuxMobileListColumn.scaled(CmuxMobileListColumn.plainGutter, dynamic),
+            needsYouDisc: CmuxMobileListColumn.scaled(10, dynamic), doneDisc: CmuxMobileListColumn.scaled(8, dynamic),
+            isAccessibility: size.isAccessibilityCategory)
+        types[category] = made
+        return made
+    }
+
+    /// An SF Symbol's drawn size and its baseline above its bottom (how a SwiftUI `Image` sits on a text baseline).
+    func symbolMetrics(_ symbol: ListSymbol) -> (size: CGSize, baseline: CGFloat) {
+        lock.lock()
+        if let known = symbolSizes[symbol] { lock.unlock(); return known }
+        lock.unlock()
+        let weight: UIImage.SymbolWeight = symbol.weight >= 0.27 ? .semibold : .regular
+        let configuration = UIImage.SymbolConfiguration(pointSize: symbol.pointSize, weight: weight)
+        let image = UIImage(systemName: symbol.name, withConfiguration: configuration)
+        let metrics = (size: image?.size ?? CGSize(width: symbol.pointSize, height: symbol.pointSize),
+                       baseline: image.map { $0.hasBaseline ? $0.baselineOffsetFromBottom ?? 0 : 0 } ?? 0)
+        lock.lock()
+        symbolSizes[symbol] = metrics
+        lock.unlock()
+        return metrics
+    }
+
+    /// Whether `headerID` draws as the drop's target; returns whether that changed (the host lays it out again).
+    @discardableResult
+    func emphasize(_ headerIDs: Set<String>) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        let changed = emphasized.symmetricDifference(headerIDs)
+        emphasized = headerIDs
+        return changed
+    }
+
+    private func isEmphasized(_ id: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return emphasized.contains(id)
+    }
+
+    // MARK: ListRowPresenter
+
+    var layoutIsThreadSafe: Bool { true }
+
+    func estimatedHeight(for row: ListRow, context: ListLayoutContext) -> CGFloat {
+        guard let content = row.content(as: WorkspacesMetalContent.self) else { return 44 }
+        let type = type(context.appearance.contentSizeCategory)
+        let spacing = CGFloat(content.spacingAbove)
+        switch content.body {
+        case let .row(row):
+            if type.isAccessibility { return spacing + 20 + lineHeight(type.body) * 2 + (row.showsLine ? 3 + lineHeight(type.subheadline) * 2 : 0) }
+            return spacing + Self.rowHeight(type, showsLine: row.showsLine)
+        case .title: return spacing + 14 + lineHeight(type.footnote) + 2
+        case .group: return spacing + 4 + 10 + lineHeight(type.footnote) + 4
+        case .folder: return spacing + 10 + 6 + lineHeight(type.footnote) + 2
+        case let .hosted(height, estimate): return spacing + CGFloat(height ?? estimate)
+        }
+    }
+
+    func layout(_ row: ListRow, into builder: inout ListDisplayBuilder) -> CGFloat {
+        guard let content = row.content(as: WorkspacesMetalContent.self) else { return 0 }
+        let context = builder.context
+        let type = type(context.appearance.contentSizeCategory)
+        let palette = palette(context.appearance)
+        let top = CGFloat(content.spacingAbove)
+        switch content.body {
+        case let .row(model):
+            return top + layoutRow(model, top: top, type: type, palette: palette, builder: &builder)
+        case let .title(title):
+            // `SectionTitle`: footnote semibold in label2 at the text column, cell margins 14 / 2.
+            let line = builder.line(title, font: type.footnoteSemibold, maxWidth: max(0, context.width - 20 - type.gutter))
+            builder.text(line, at: CGPoint(x: type.gutter, y: top + 14 + type.footnoteSemibold.ascender), color: palette.label2)
+            return top + 14 + lineHeight(type.footnote) + 2
+        case let .group(group):
+            return top + layoutGroup(group, id: row.id, top: top, type: type, palette: palette, builder: &builder)
+        case let .folder(name, count):
+            return top + layoutFolder(name: name, count: count, top: top, type: type, palette: palette, builder: &builder)
+        case let .hosted(height, estimate):
+            return top + CGFloat(height ?? estimate)
+        }
+    }
+
+    func accessibility(for row: ListRow) -> ListRowAccessibility {
+        guard let content = row.content(as: WorkspacesMetalContent.self) else { return ListRowAccessibility(label: row.id) }
+        var info = ListRowAccessibility(label: content.label, value: content.value, hint: content.hint, actions: content.actions,
+                                        isHeading: content.isHeading)
+        info.identifier = content.identifier
+        if case let .group(group) = content.body {
+            info.isExpandable = true
+            info.isExpanded = !group.isCollapsed
+        }
+        return info
+    }
+
+    func highlight(_ kind: ListHighlightKind, for row: ListRow, size: CGSize, context: ListLayoutContext) -> ListHighlight? {
+        switch kind {
+        case .dropTarget:
+            // Into a group: its header tinted, as the UIKit list's `showHighlight`.
+            return ListHighlight(frame: CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 2),
+                                 fill: palette(context.appearance).tint.withAlpha(0.14), radius: 10)
+        case .selection where !drawsOwnSelection:
+            return ListHighlight(frame: CGRect(origin: .zero, size: size), fill: palette(context.appearance).fillSelected)
+        default:
+            return nil
+        }
+    }
+
+    // MARK: Rows
+
+    private func lineHeight(_ font: UIFont) -> CGFloat { font.lineHeight }
+
+    /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
+    /// (3 pt apart), at least 40 pt with line 2 and 32 without (`WorkspaceRow`'s `minHeight` frame).
+    static func rowHeight(_ type: Type, showsLine: Bool) -> CGFloat {
+        let content = type.body.lineHeight + (showsLine ? 3 + type.subheadline.lineHeight : 0)
+        return 20 + max(content, showsLine ? 40 : 32)
+    }
+
+    private func layoutRow(_ row: WorkspacesMetalRow, top: CGFloat, type: Type, palette: Palette,
+                           builder: inout ListDisplayBuilder) -> CGFloat {
+        let context = builder.context
+        let width = context.width
+        let trailing = width - 20
+        let gutter = type.gutter
+        let alpha: CGFloat = row.isStale ? 0.55 : 1
+        let glyph = CGFloat(row.glyphOpacity) * alpha
+        let titleColor: ListColor = switch row.titleInk {
+        case .label: palette.label
+        case .label2: palette.label2
+        case .label3: palette.label3
+        }
+
+        // The pieces before the name: the pin of a workspace pinned in its group, then its icon.
+        let pin = row.pinnedInGroup ? ListSymbol(WorkspaceRow.pinInGroupSymbol, pointSize: type.footnote.pointSize) : nil
+        var iconSymbol: ListSymbol?
+        var iconLine: ListTextLine?
+        switch row.icon {
+        case let .symbol(name)?: iconSymbol = ListSymbol(name, pointSize: type.body.pointSize)
+        case let .emoji(text)?: iconLine = builder.line(text, font: type.body)
+        case nil: break
+        }
+        let time = row.time.map { builder.line($0, font: type.footnoteDigits) }
+
+        // Heights and baselines.
+        var nameLines: [ListTextLine] = []
+        var timeBelow = false
+        var statusLines: [ListTextLine] = []
+        var leadWidth: CGFloat = 0
+        if let pin { leadWidth += symbolMetrics(pin).size.width + 5 }
+        if let iconSymbol { leadWidth += symbolMetrics(iconSymbol).size.width + 5 }
+        if let iconLine { leadWidth += iconLine.width + 5 }
+        let attributed = statusAttributed(row, type: type, palette: palette)
+        if type.isAccessibility {
+            // `accessibleNameLine`: the name in up to 2 lines beside its time; else up to 3 across the row, the
+            // time under it. Line 2 in up to 2 lines.
+            let besideTime = trailing - gutter - (time.map { $0.width + 16 } ?? 0)
+            let firstTry = wrap(row.title, font: type.bodySemibold, color: titleColor, widths: [besideTime - leadWidth, besideTime], maxLines: 2, fonts: builder.fonts)
+            if firstTry.fits {
+                nameLines = firstTry.lines
+            } else {
+                nameLines = wrap(row.title, font: type.bodySemibold, color: titleColor, widths: [trailing - gutter - leadWidth, trailing - gutter],
+                                 maxLines: 3, fonts: builder.fonts).lines
+                timeBelow = time != nil
+            }
+            if let attributed { statusLines = wrapAttributed(attributed, width: trailing - gutter, maxLines: 2, fonts: builder.fonts) }
+        } else {
+            var maxTitle = trailing - gutter - leadWidth - (time.map { $0.width + 24 } ?? 16)
+            maxTitle = max(0, maxTitle)
+            nameLines = [builder.line(row.title, font: type.bodySemibold, color: titleColor, maxWidth: maxTitle)]
+            if let attributed { statusLines = [ListTextLine.make(attributed, maxWidth: trailing - gutter, truncation: .tail, fonts: builder.fonts)] }
+        }
+        let bodyLine = type.body.lineHeight
+        let nameHeight = bodyLine * CGFloat(max(1, nameLines.count)) + (timeBelow ? 3 + type.footnote.lineHeight : 0)
+        let statusHeight = statusLines.isEmpty ? 0 : 3 + type.subheadline.lineHeight * CGFloat(statusLines.count)
+        let contentHeight = nameHeight + statusHeight
+        let inner = max(contentHeight, statusLines.isEmpty ? 32 : 40)
+        let height = 20 + inner
+        let contentTop = top + 10 + (inner - contentHeight) / 2
+        let baseline = contentTop + type.bodySemibold.ascender
+
+        // The cell's background, then the press or selection fill over the whole cell (`RowPressStyle`).
+        builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.bg)
+        if context.state.contains(.pressed) || context.state.contains(.selected) {
+            builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.fillSelected, opacity: alpha)
+        }
+
+        // The gutter mark, its centre half a Needs You disc over the name's baseline.
+        let markY = baseline - type.needsYouDisc / 2
+        let markX = gutter / 2
+        switch row.mark {
+        case .needsYou:
+            let d = type.needsYouDisc
+            builder.rect(CGRect(x: markX - d / 2, y: markY - d / 2, width: d, height: d), fill: palette.warning, radius: d / 2,
+                         opacity: glyph, tag: "mark")
+        case .done:
+            let d = type.doneDisc
+            builder.rect(CGRect(x: markX - d / 2, y: markY - d / 2, width: d, height: d), fill: palette.label, radius: d / 2,
+                         opacity: glyph, tag: "mark")
+        case .working:
+            let side: CGFloat = 12
+            builder.spinner(in: CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side), color: palette.label2,
+                            lineWidth: 1.5, tag: "mark")
+        case let .color(stored):
+            if let swatch = Self.swatch(stored, dark: context.appearance.isDark) {
+                let w = type.doneDisc / 2, h = type.doneDisc * 2
+                builder.rect(CGRect(x: markX - w / 2, y: markY - h / 2, width: w, height: h), fill: swatch, radius: 2, opacity: glyph, tag: "mark")
+            }
+        case .none:
+            break
+        }
+
+        // Line 1: pin, icon, name; the time trailing on the first baseline (or under the name).
+        var x = gutter
+        if let pin {
+            let metrics = symbolMetrics(pin)
+            builder.symbol(pin, in: CGRect(x: x, y: baseline + metrics.baseline - metrics.size.height, width: metrics.size.width,
+                                           height: metrics.size.height), tint: palette.label2, opacity: glyph, tag: "pin")
+            x += metrics.size.width + 5
+        }
+        if let iconSymbol {
+            let metrics = symbolMetrics(iconSymbol)
+            builder.symbol(iconSymbol, in: CGRect(x: x, y: baseline + metrics.baseline - metrics.size.height, width: metrics.size.width,
+                                                  height: metrics.size.height), tint: palette.label2, opacity: glyph, tag: "icon")
+            x += metrics.size.width + 5
+        } else if let iconLine {
+            builder.text(iconLine, at: CGPoint(x: x, y: baseline), color: palette.label, opacity: glyph, tag: "icon")
+            x += iconLine.width + 5
+        }
+        for (index, line) in nameLines.enumerated() {
+            builder.text(line, at: CGPoint(x: index == 0 ? x : gutter, y: baseline + bodyLine * CGFloat(index)), color: titleColor,
+                         opacity: alpha, name: index == 0 ? "title" : nil)
+        }
+        if let time {
+            let timeColor = row.timeStrong ? palette.label : palette.label2
+            if timeBelow {
+                let y = contentTop + bodyLine * CGFloat(nameLines.count) + 3 + type.footnoteDigits.ascender
+                builder.text(time, at: CGPoint(x: gutter, y: y), color: timeColor, opacity: glyph, tag: "time")
+            } else {
+                builder.text(time, at: CGPoint(x: trailing - time.width, y: baseline), color: timeColor, opacity: glyph, tag: "time")
+            }
+        }
+
+        // Line 2.
+        if !statusLines.isEmpty {
+            let first = contentTop + nameHeight + 3 + type.subheadline.ascender
+            for (index, line) in statusLines.enumerated() {
+                builder.text(line, at: CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index)), color: palette.label2,
+                             opacity: CGFloat(row.lineOpacity) * alpha, tag: index == 0 ? "line" : "line2")
+            }
+        }
+
+        // The hairline from the text column to 16 pt from the trailing edge (`WorkspacesListCell`).
+        builder.rect(CGRect(x: gutter, y: top + height - 1, width: max(0, width - gutter - WorkspacesListCell.separatorTrailing), height: 1),
+                     fill: palette.separator)
+        return height
+    }
+
+    /// Line 2 as one attributed run: the lead in the primary ink and semibold, " · ", the rest in label2.
+    private func statusAttributed(_ row: WorkspacesMetalRow, type: Type, palette: Palette) -> NSAttributedString? {
+        guard row.showsLine else { return nil }
+        let text = NSMutableAttributedString()
+        let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+        if let lead = row.lineLead {
+            text.append(NSAttributedString(string: lead, attributes: [fontKey: type.subheadlineSemibold,
+                                                                      ListTextLine.colorKey: ListColorBox(palette.label)]))
+            if row.lineRest != nil {
+                text.append(NSAttributedString(string: " · ", attributes: [fontKey: type.subheadline,
+                                                                          ListTextLine.colorKey: ListColorBox(palette.label2)]))
+            }
+        }
+        if let rest = row.lineRest {
+            text.append(NSAttributedString(string: rest, attributes: [fontKey: type.subheadline,
+                                                                      ListTextLine.colorKey: ListColorBox(palette.label2)]))
+        }
+        return text
+    }
+
+    /// Words wrapped into lines of the given widths (the last width repeats), the last line truncated; `fits`:
+    /// every word fit whole on a line and nothing was cut.
+    private func wrap(_ string: String, font: UIFont, color: ListColor, widths: [CGFloat], maxLines: Int, fonts: ListFontRegistry)
+        -> (lines: [ListTextLine], fits: Bool) {
+        let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+        let attributed = NSAttributedString(string: string, attributes: [fontKey: font, ListTextLine.colorKey: ListColorBox(color)])
+        let lines = wrapAttributed(attributed, widths: widths, maxLines: maxLines, fonts: fonts)
+        let fits = !lines.contains { $0.isTruncated } && lines.count <= maxLines
+            && WorkspaceRow.wrapWords(string).allSatisfy { word in
+                CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: word, attributes: [fontKey: font])), nil, nil, nil))
+                    <= (widths.last ?? 0)
+            }
+        return (lines, fits)
+    }
+
+    private func wrapAttributed(_ attributed: NSAttributedString, width: CGFloat, maxLines: Int, fonts: ListFontRegistry) -> [ListTextLine] {
+        wrapAttributed(attributed, widths: [width], maxLines: maxLines, fonts: fonts)
+    }
+
+    private func wrapAttributed(_ attributed: NSAttributedString, widths: [CGFloat], maxLines: Int, fonts: ListFontRegistry) -> [ListTextLine] {
+        let typesetter = CTTypesetterCreateWithAttributedString(attributed as CFAttributedString)
+        let length = attributed.length
+        var start = 0
+        var lines: [ListTextLine] = []
+        while start < length, lines.count < maxLines {
+            let width = max(1, widths[min(lines.count, widths.count - 1)])
+            let isLast = lines.count == maxLines - 1
+            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+            let range = NSRange(location: start, length: isLast ? length - start : max(1, count))
+            let piece = attributed.attributedSubstring(from: range)
+            let trimmed = NSMutableAttributedString(attributedString: piece)
+            while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
+            lines.append(ListTextLine.make(trimmed, maxWidth: width, truncation: .tail, fonts: fonts))
+            start += range.length
+        }
+        return lines
+    }
+
+    // MARK: Headers
+
+    private func layoutGroup(_ group: WorkspacesMetalGroup, id: String, top: CGFloat, type: Type, palette: Palette,
+                             builder: inout ListDisplayBuilder) -> CGFloat {
+        let context = builder.context
+        let trailing = context.width - 20
+        let line = type.footnote.lineHeight
+        let height = 4 + 10 + line + 4
+        let alpha: CGFloat = group.isArchived ? CGFloat(WorkspaceRow.archivedOpacity) : 1
+        // The button's press fill (`cmuxPressFill`: rounded 8 under the label with its padding).
+        if context.state.contains(.pressed) {
+            builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.fillPressed, radius: 8)
+        }
+        if isEmphasized(id) {
+            builder.rect(CGRect(x: 8, y: top + 2, width: context.width - 16, height: height - 4), fill: palette.tint.withAlpha(0.14), radius: 10)
+        }
+        let rowTop = top + 14
+        let center = rowTop + line / 2
+        let chevron = ListSymbol("chevron.right", pointSize: type.footnote.pointSize, weight: UIFont.Weight.semibold.rawValue)
+        let metrics = symbolMetrics(chevron)
+        builder.symbol(chevron, in: CGRect(x: (type.gutter - metrics.size.width) / 2, y: center - metrics.size.height / 2,
+                                           width: metrics.size.width, height: metrics.size.height),
+                       tint: palette.label2, rotation: group.isCollapsed ? 0 : .pi / 2, opacity: alpha, tag: "chevron")
+        let count = group.isCollapsed ? builder.line(String(group.count), font: type.footnote) : nil
+        let room = trailing - type.gutter - 8 - 8 - 8 - (count.map { $0.width + 8 } ?? 0)
+        let name = builder.line(group.name, font: type.footnoteSemibold, maxWidth: max(0, room))
+        let baseline = rowTop + (line - (type.footnoteSemibold.ascender - type.footnoteSemibold.descender)) / 2 + type.footnoteSemibold.ascender
+        builder.text(name, at: CGPoint(x: type.gutter, y: baseline), color: palette.label, opacity: alpha, name: "title")
+        let dot = Self.swatch(group.colorHex, dark: context.appearance.isDark) ?? palette.label3
+        builder.rect(CGRect(x: type.gutter + name.width + 8, y: center - 4, width: 8, height: 8), fill: dot, radius: 4, opacity: alpha, tag: "dot")
+        if let count {
+            builder.text(count, at: CGPoint(x: trailing - count.width, y: baseline), color: palette.label2, opacity: alpha, tag: "count")
+        }
+        return height
+    }
+
+    private func layoutFolder(name: String, count: Int, top: CGFloat, type: Type, palette: Palette,
+                              builder: inout ListDisplayBuilder) -> CGFloat {
+        let trailing = builder.context.width - 20
+        let line = type.footnote.lineHeight
+        let rowTop = top + 10 + 6
+        let center = rowTop + line / 2
+        let folder = ListSymbol("folder", pointSize: type.footnote.pointSize)
+        let metrics = symbolMetrics(folder)
+        builder.symbol(folder, in: CGRect(x: (type.gutter - metrics.size.width) / 2, y: center - metrics.size.height / 2,
+                                          width: metrics.size.width, height: metrics.size.height), tint: palette.label2)
+        let countLine = builder.line(String(count), font: type.footnote)
+        let title = builder.line(name, font: type.footnoteSemibold, maxWidth: max(0, trailing - type.gutter - 8 - countLine.width - 16))
+        let baseline = rowTop + (line - (type.footnoteSemibold.ascender - type.footnoteSemibold.descender)) / 2 + type.footnoteSemibold.ascender
+        builder.text(title, at: CGPoint(x: type.gutter, y: baseline), color: palette.label)
+        builder.text(countLine, at: CGPoint(x: trailing - countLine.width, y: baseline), color: palette.label2)
+        return 10 + 6 + line + 2
+    }
+
+    // MARK: Colours
+
+    /// `WorkspaceSwatch.color(stored:)` as a resolved colour: a palette name's hue and chroma (the Mac's
+    /// `GroupColor.swatch`), or `#RRGGBB`.
+    static func swatch(_ stored: String?, dark: Bool) -> ListColor? {
+        if let palette = WorkspaceColor(stored: stored) {
+            let (hue, chroma) = palette.hueAndChroma
+            return hsb(hue: hue / 360, saturation: (dark ? 0.40 : 0.42) * chroma, brightness: dark ? 0.68 : 0.64)
+        }
+        guard let stored, stored.hasPrefix("#"), stored.count >= 7, let value = UInt32(stored.dropFirst().prefix(6), radix: 16) else { return nil }
+        return ListColor(hex: value)
+    }
+
+    /// HSB to sRGB, as `UIColor(hue:saturation:brightness:alpha:)` converts it.
+    static func hsb(hue: Double, saturation: Double, brightness: Double) -> ListColor {
+        let h = (hue - hue.rounded(.down)) * 6
+        let i = Int(h) % 6
+        let f = h - Double(Int(h))
+        let p = brightness * (1 - saturation)
+        let q = brightness * (1 - saturation * f)
+        let t = brightness * (1 - saturation * (1 - f))
+        let (r, g, b): (Double, Double, Double) = switch i {
+        case 0: (brightness, t, p)
+        case 1: (q, brightness, p)
+        case 2: (p, brightness, t)
+        case 3: (p, q, brightness)
+        case 4: (t, p, brightness)
+        default: (brightness, p, q)
+        }
+        return ListColor(r: Float(r), g: Float(g), b: Float(b))
+    }
+}
+#endif
