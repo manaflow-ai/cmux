@@ -64,10 +64,14 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         return RemoteLayerOwnCode {
             let me = try? RemoteLayerCode.process(getpid()).get()
             let app = me.map { [$0.withFileBuilds().signer] } ?? []
-            let helpers = [(try? RemoteLayerCode.file(sample).get())?.signer].compactMap { $0 }
-                .filter { sampleSigner($0, app: me?.signer) }
-            return Signers(app: app, helpers: helpers, home: me?.signer.path)
+            return Signers(app: app, helpers: sampleHelpers(at: sample, app: me?.signer), home: me?.signer.path)
         }
+    }
+
+    /// The sample at `path`, read off its file, when it is signed as the sample cmux ships (``sampleSigner(_:app:)``);
+    /// nothing otherwise.
+    static func sampleHelpers(at path: String, app: RemoteLayerHelperSigner?) -> [RemoteLayerHelperSigner] {
+        [(try? RemoteLayerCode.file(path).get())?.signer].compactMap { $0 }.filter { sampleSigner($0, app: app) }
     }
 
     /// The identifier release signing gives the sample helper (scripts/sign-cmux-bundle-helpers.sh).

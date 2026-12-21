@@ -92,6 +92,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     /// cmux's own code (this app, a DEV build's sample), by its signature: part of cmux, not added.
     let ownCode: RemoteLayerOwnCode
     let sourcePolicy: RemoteLayerHelperSourcePolicy
+    /// A headless diagnostic follows the same admission path, with no socket or daemon grants.
+    var diagnosing = false
 
     public init(running: RemoteLayerHelperPIDs, approvals: RemoteLayerHelperApprovals? = nil, ownCode: RemoteLayerOwnCode = .none,
                 sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {

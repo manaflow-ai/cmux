@@ -1,9 +1,9 @@
 //! `cmux helper …`: helper apps in panes (any-content panes,
-//! Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). Each verb is one method of the app's control
+//! Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). Each catalog-backed verb is one method of the app's control
 //! router (`remoteLayer.*`), with the params the catalog's `helper.*` row sends from the palette
-//! and MCP (`catalog_request_matches_cli` compares the two). `shot` has no row: it writes the
-//! pane's picture to a file. The app shows a pane's picture and its tree only to programs inside cmux. The app
-//! owns every decision: the approval card, the signature check, which caller may see a pane, and
+//! and MCP (`catalog_request_matches_cli` compares the two). `shot` writes a pane picture to a file, and `doctor`
+//! runs a headless helper probe, so neither has a catalog row. The app shows a pane's picture and its tree only to
+//! programs inside cmux. The app owns every decision: the approval card, the signature check, which caller may see a pane, and
 //! what a helper may do with cmux itself (`access`: lowering it asks nothing, raising it waits for
 //! the person's click on cmux's card, as `add` does).
 
@@ -24,6 +24,7 @@ pub(super) const VERBS: &[&str] = &[
     "reload",
     "access",
     "check",
+    "doctor",
     "state",
     "tree",
     "shot",
@@ -44,6 +45,7 @@ usage: cmux helper open <path> [--pane <pane>] [--focus | --no-focus] [--args <a
        cmux helper reload <helper>
        cmux helper access <helper> [none|see|control]
        cmux helper check <path> | --socket <path>
+       cmux helper doctor <path-or-name>
        cmux helper state [<tab>]
        cmux helper tree <tab>
        cmux helper shot <tab> [--out <file>]
@@ -139,6 +141,18 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
             params.insert(key.into(), json!(path));
             ("remoteLayer.helpers.check", Some(WAITING_RUN_TIMEOUT))
         }
+        "doctor" => {
+            let (word, options) = split(tail, &["helper"], &[])?;
+            let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
+            // A bare filename in the caller's directory can also be an added name.
+            let query = if std::path::Path::new(&helper).exists() {
+                absolute(helper)
+            } else {
+                named(helper)
+            };
+            params.insert("helper".into(), json!(query));
+            ("remoteLayer.helpers.doctor", Some(WAITING_RUN_TIMEOUT))
+        }
         "state" => {
             let (word, options) = split(tail, &["tab"], &[])?;
             if let Some(tab) = value(word, &options, "tab", verb)? {
@@ -233,8 +247,35 @@ pub(super) fn human_line(method: &str, result: &Value) -> Option<String> {
             })
         }
         "remoteLayer.helpers.access" => access_line(result),
+        "remoteLayer.helpers.doctor" => {
+            doctor_line(result, &crate::localization::catalog().app_control)
+        }
         _ => None,
     }
+}
+
+fn doctor_line(
+    result: &Value,
+    messages: &crate::localization::AppControlMessages,
+) -> Option<String> {
+    let checks = result.get("checks")?.as_array()?;
+    let mut lines = Vec::with_capacity(checks.len() + 1);
+    for check in checks {
+        let name = check.get("name").and_then(Value::as_str).unwrap_or("check");
+        let passed = check.get("passed").and_then(Value::as_bool).unwrap_or(false);
+        let detail = check.get("detail").and_then(Value::as_str).unwrap_or("");
+        let mut line = format!("{} {}: {}", if passed { "PASS" } else { "FAIL" }, name, detail);
+        if !passed && let Some(hint) = check.get("hint").and_then(Value::as_str) {
+            line.push_str(&format!(". {}: {hint}", messages.helper_doctor_fix));
+        }
+        // The diagnostic can include a path or code identifier supplied by the helper.
+        lines.push(line.replace(char::is_control, " "));
+    }
+    let ok = result.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    lines.push(
+        if ok { messages.helper_doctor_passed } else { messages.helper_doctor_failed }.to_owned(),
+    );
+    Some(lines.join("\n") + "\n")
 }
 
 /// `access`'s reply as a sentence: the helper, what it may do with cmux, and whether that changed.
@@ -254,6 +295,15 @@ fn access_line(result: &Value) -> Option<String> {
     };
     let same = if changed == Some(false) { " (unchanged)" } else { "" };
     Some(format!("{may}{same}.\n"))
+}
+
+/// Keep the report on stdout even on failure, including in machine modes.
+pub(super) fn doctor_status(method: &str, result: &Value, printed: i32) -> i32 {
+    if printed == 0 && method == "remoteLayer.helpers.doctor" && result["ok"] != true {
+        1
+    } else {
+        printed
+    }
 }
 
 fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {

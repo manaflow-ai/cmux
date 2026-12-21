@@ -75,6 +75,7 @@ nonisolated struct RemoteLayerCode {
     /// signature covers (an app's, or the one embedded in a bare executable); nil when it asks for nothing. The
     /// card shows it, and the person's Add grants it.
     var statedAccess: ControlHelperAccess?
+    var invalidAccessDeclaration = false
     private let check: (SecRequirement) -> Bool
     private let checkFiles: () -> Bool
 
@@ -218,9 +219,11 @@ nonisolated struct RemoteLayerCode {
             // the checks' @concurrent paths and an embedded cmux's check of who connects, off the main thread.
             return SecStaticCodeCheckValidity(onDisk, strict, sameBuild) == errSecSuccess
         }
-        let stated = ((fields.object(forKey: kSecCodeInfoPList) as? [String: Any])?[accessKey] as? String).flatMap(ControlHelperAccess.init(rawValue:))
+        let declaration = (fields.object(forKey: kSecCodeInfoPList) as? [String: Any])?[accessKey]
+        let stated = (declaration as? String).flatMap(ControlHelperAccess.init(rawValue:))
         return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, sealed: sealed,
-                                        statedAccess: stated, check: check, checkFiles: checkFiles))
+                                        statedAccess: stated, invalidAccessDeclaration: declaration != nil && stated == nil,
+                                        check: check, checkFiles: checkFiles))
     }
 
     /// The name on the leaf certificate: "Developer ID Application: Jane Doe (TEAM)" reads "Jane Doe".
