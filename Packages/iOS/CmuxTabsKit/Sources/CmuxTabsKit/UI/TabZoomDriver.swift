@@ -191,6 +191,9 @@ final class TabZoomDriver {
             stopLink()
         }
         if state.phase != .animating || state.target != 1 { endsOnArrival = false }
+        #if DEBUG
+        if Self.logsFrames { TransitionProbe.zoomPhase = "\(state.phase)>\(state.target)" }
+        #endif
         if state.phase != .animating, before != state.phase, state.phase == .page || state.phase == .overview { onSettle?(state.phase) }
     }
 
@@ -252,6 +255,7 @@ final class TabZoomDriver {
         if wasAnimating, settled || state.phase != .animating {
             #if DEBUG
             if frameLog.isRunning { finishFrameLog(phase: state.phase == .overview ? "overview" : "page") }
+            if Self.logsFrames { TransitionProbe.zoomPhase = "\(state.phase)>\(state.target)" }
             #endif
             onSettle?(state.phase)
         }

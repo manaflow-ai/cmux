@@ -39,6 +39,44 @@ enum TransitionProbe {
         }
     }
 
+    /// Where the zoom was (`TabZoomDriver`'s phase and target) when a touch came: the touch log's.
+    static var zoomPhase = ""
+
+    /// After dispatch: each touch that went down or lifted, with the view it was given (the window's
+    /// hit test) and the zoom's phase, one line each in `Documents/tabs-touches.jsonl`. The bench
+    /// reads them to tell a tap the grid took from one a page under it took.
+    fileprivate static func dispatched(_ event: UIEvent) {
+        guard event.type == .touches, let touches = event.allTouches else { return }
+        for touch in touches where touch.phase == .began || touch.phase == .ended {
+            var chain: [String] = []
+            var view = touch.view
+            while let v = view, chain.count < 8 {
+                chain.append(String(describing: type(of: v)))
+                view = v.superview
+            }
+            let point = touch.location(in: touch.window)
+            let row: [String: Any] = ["touch": touch.phase == .began ? "down" : "up", "t": (touch.timestamp * 1000).rounded() / 1000,
+                                      "x": Int(point.x), "y": Int(point.y), "view": chain, "zoom": zoomPhase,
+                                      "recognizers": (touch.gestureRecognizers ?? []).filter { $0.state != .possible && $0.state != .failed }
+                                          .map { String(describing: type(of: $0)) }]
+            append(row, to: "tabs-touches.jsonl")
+        }
+    }
+
+    private static func append(_ row: [String: Any], to name: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = dir.appendingPathComponent(name)
+        let bytes = data + Data("\n".utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: bytes)
+            try? handle.close()
+        } else {
+            try? bytes.write(to: url)
+        }
+    }
+
     private static func runLoop(_ activity: CFRunLoopActivity, at now: Double) {
         switch activity {
         case .afterWaiting:
@@ -93,6 +131,7 @@ extension UIApplication {
     @objc dynamic func cmuxTabsProbe_sendEvent(_ event: UIEvent) {
         MainActor.assumeIsolated { TransitionProbe.touches(event) }
         cmuxTabsProbe_sendEvent(event)
+        MainActor.assumeIsolated { TransitionProbe.dispatched(event) }
     }
 }
 
