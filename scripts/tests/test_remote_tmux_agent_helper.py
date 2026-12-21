@@ -5,7 +5,9 @@ import base64
 import json
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -48,11 +50,18 @@ owner = Path(os.environ['TMUX_OWNER_FILE'])
 args = sys.argv[1:]
 with open(log, 'a') as f: f.write(json.dumps(args) + '\\n')
 if 'set-option' in args and '@cmux_agent_owner' in args:
-    owner.write_text(args[-1])
+    owner.write_text(args[args.index('@cmux_agent_owner') + 1])
+    if ';' in args:
+        with open(log, 'a') as f: f.write(json.dumps(args[:2] + args[args.index(';') + 1:]) + '\\n')
 elif args[2] == 'if-shell':
     current = owner.read_text() if owner.exists() else os.environ['TMUX_OWNER']
     if args[6] == '#{==:#{@cmux_agent_owner},' + current + '}':
-        with open(log, 'a') as f: f.write(json.dumps(args[:2] + shlex.split(args[7])) + '\\n')
+        update = shlex.split(args[7])
+        if 'FAIL_FIRST_CLEAR' in os.environ and not update[-1] and not Path(os.environ['PROVIDER_LOG']).exists():
+            sys.exit(1)
+        with open(log, 'a') as f: f.write(json.dumps(args[:2] + update) + '\\n')
+        if 'PI_EXIT_PIPE' in os.environ and not update[-1] and Path(os.environ['PROVIDER_LOG']).exists():
+            with open(os.environ['PI_EXIT_PIPE'], 'wb') as pipe: pipe.write(b'0')
 elif 'show-options' in args and 'default-command' in args:
     print(os.environ.get('TMUX_DEFAULT_COMMAND', ''))
 elif 'show-options' in args and '@cmux_agent_default_command' in args:
@@ -312,6 +321,14 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
         # The fake CLI exits without starting a session, so no idle badge is shown.
         self.assertEqual(self._pane_status_values(), [""])
 
+    def test_pi_claim_clears_previous_status_even_if_a_separate_clear_would_fail(self):
+        shim = self._installed_pi()
+        result = self._run_pi(shim, extra_env={"FAIL_FIRST_CLEAR": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.provider_log.read_text())[:1], ["-e"])
+        # Even if the provider exits before session_start, its claim cleared the previous badge.
+        self.assertEqual(self._pane_status_values(), [""])
+
     def test_pi_management_and_opt_outs_pass_through_without_claiming_pane(self):
         shim = self._installed_pi()
         for args, env in [
@@ -347,7 +364,7 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
                                    executable=sys.executable, extra_env={"PI_TEST_SHIM": str(shim), "NESTED_PANE": pane})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 argv = json.loads(self.provider_log.read_text())
-                claims = [call[-3] for call in self._tmux_calls() if "set-option" in call and "@cmux_agent_owner" in call]
+                claims = [call[5] for call in self._tmux_calls() if "set-option" in call and "@cmux_agent_owner" in call]
                 if pane == "%7":
                     self.assertEqual(argv, ["child"])
                     self.assertEqual(claims, ["%7"])
@@ -356,66 +373,72 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
                     self.assertEqual(argv[0], "-e")
                     self.assertEqual(claims, ["%7", "%8"])
 
-    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
-    def test_pi_lifecycle_publishes_only_owned_status_without_event_data(self):
+    def _drive_pi(self, script, version="1.8.0", **env):
         shim = self._installed_pi()
-        result = self._run_pi(shim, extra_env={
-            "PI_TEST_NODE": shutil.which("node"),
-            "PI_TEST_DRIVER": """
+        package = self.root / "node_modules/@earendil-works/pi-coding-agent"
+        package.mkdir(parents=True, exist_ok=True)
+        (package / "package.json").write_text(json.dumps({"type": "module", "exports": "./index.js"}))
+        (package / "index.js").write_text(f"export const VERSION = {json.dumps(version)};")
+        driver = """
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-const source = readFileSync(process.argv[1], 'utf8');
-const { default: extension } = await import('data:text/javascript,' + encodeURIComponent(source));
+import { copyFileSync, writeFileSync } from 'node:fs';
+copyFileSync(process.argv[1], process.argv[1] + '.mjs');
+const { default: extension } = await import(process.argv[1] + '.mjs');
 const handlers = new Map();
-let idleGate;
 extension({
     on: (event, handler) => handlers.set(event, handler),
-    exec: async (command, args) => {
-        if (idleGate && args.at(-1) === 'idle') await idleGate;
-        execFileSync(command, args, { stdio: 'ignore' });
-    },
+    exec: async (command, args) => execFileSync(command, args, { stdio: 'ignore' }),
 });
 const payload = { prompt: 'private prompt', messages: ['private transcript'] };
-let idle = false;
-const emit = (event) => handlers.get(event)?.(payload, { isIdle: () => idle });
-const tick = () => new Promise(resolve => setImmediate(resolve));
+const emit = (event) => handlers.get(event)?.(payload, { isIdle: () => false });
 await emit('session_start');
 await emit('agent_start');
+"""
+        return self._run_pi(shim, extra_env={"PI_TEST_NODE": shutil.which("node"), "PI_TEST_DRIVER": driver + script, **env})
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
+    def test_pi_lifecycle_publishes_only_owned_status_without_event_data(self):
+        result = self._drive_pi("""
+await emit('agent_end'); // A retry starts before settlement.
+await emit('agent_start');
 await emit('agent_end');
-await tick(); // Still busy: no idle report before agent_settled.
 await emit('agent_settled');
-await emit('agent_start');
-await emit('agent_end');
-idle = true; // Older Pi becomes idle only after agent_end returns.
-await tick();
-await emit('agent_start');
-idle = false;
-await emit('agent_end');
-idle = true;
-await emit('agent_start'); // Cancel the prior run's pending idle check.
-await tick();
-let releaseIdle;
-idleGate = new Promise(resolve => { releaseIdle = resolve; });
-idle = false;
-await emit('agent_end');
-idle = true;
-await tick(); // Let the fallback start but block its write until shutdown begins.
-const shutdown = emit('session_shutdown');
-releaseIdle();
-await shutdown;
+await emit('session_shutdown');
 writeFileSync(process.env.TMUX_OWNER_FILE, 'replacement');
-await handlers.get('agent_start')();
-await handlers.get('session_shutdown')();
-""",
-        })
+await emit('session_start');
+await emit('agent_start');
+await emit('session_shutdown');
+""", version="0.80.4")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self._tmux_calls()
         working, idle = ('{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}')
-        self.assertEqual(self._pane_status_values(), ["", idle, working, idle, working, idle, working, working, idle, ""])
+        self.assertEqual(self._pane_status_values(), ["", idle, working, working, idle, ""])
         self.assertTrue(all(call[:2] == ["-S", str(self.root / "server")] for call in calls))
         serialized_calls = json.dumps(calls)
         self.assertNotIn("private prompt", serialized_calls)
         self.assertNotIn("private transcript", serialized_calls)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
+    def test_legacy_pi_completes_at_agent_end_without_waiting_for_streaming_to_reset(self):
+        result = self._drive_pi("await emit('agent_end'); await emit('session_shutdown');", version="0.80.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._pane_status_values()[1:-1], [
+            '{"agent":"pi","state":"idle"}', '{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}',
+        ])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
+    def test_abrupt_pi_death_clears_working_even_without_shutdown(self):
+        pipe = self.root / "updates"
+        os.mkfifo(pipe)
+        fd = os.open(pipe, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            result = self._drive_pi("process.kill(process.pid, 'SIGKILL');", PI_EXIT_PIPE=str(pipe))
+            self.assertEqual(result.returncode, -signal.SIGKILL, result.stderr)
+            # The Pi process is gone; wait for its last owned update, not a fixed delay.
+            self.assertTrue(select.select([fd], [], [], 3)[0], self._pane_status_values())
+            self.assertEqual(self._pane_status_values()[-2:], ['{"agent":"pi","state":"working"}', ""])
+        finally:
+            os.close(fd)
 
     def _pane_status_values(self):
         return [call[7] for call in self._tmux_calls()
