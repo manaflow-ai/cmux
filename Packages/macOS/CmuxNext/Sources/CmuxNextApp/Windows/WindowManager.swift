@@ -331,8 +331,7 @@ final class WindowManager {
             Task {
                 let showSetup = services.environment.setupModalOnboarding
                 let route = showSetup ? nil : services.onboarding.firstRunRoute(isFirstRun: isFirstRun)
-                // If the first-window callback missed the Classic welcome, show it
-                // before migration. The first progress update can take several seconds.
+                // Show a missed welcome before migration. Background updates wait for activation.
                 let canPresentWelcome = services.environment.relaunchBehind == nil
                 if showSetup, services.environment.showsClassicWelcome, canPresentWelcome, !presentedClassicWelcome {
                     services.onboarding.showSetupModal(upgradingClassic: true)

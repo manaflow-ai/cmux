@@ -187,7 +187,7 @@ public struct FirstLaunchOnboarding {
         if !returningV2(hasExistingInstall: hasExistingInstall) {
             // Classic can leave cmux.json for the daemon to import even with no saved windows.
             if classicSessions.map({ Self.classicSessionExists(in: $0) }) == true ||
-                Self.hasSavedFile(classicConfig?.appending(path: "cmux.json")) {
+                Self.hasSavedFile(classicConfig?.appending(path: "cmux.json", directoryHint: .notDirectory)) {
                 recordClassicUpgrade()
             }
         }
