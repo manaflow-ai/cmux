@@ -83,7 +83,11 @@ public final class ListBenchDriver {
         // The window's first frames (and, at launch, the app's own start) settle before anything is measured.
         await frames.idle(2)
         for appearance in options.appearances {
-            setAppearance(appearance)
+            ListBenchAppearance.begin(appearance)
+            // The theme resolver and the scopes repaint before the look is checked and the phases run.
+            await frames.idle(1)
+            let look = ListBenchAppearance.settle(appearance, view: subject.hostView)
+            await mark("look-\(look.route)-\(look.dark ? "dark" : "light")", "-", appearance, "-")
             for name in options.fixtures {
                 guard let fixture = ListFixture.named(name) else { continue }
                 for phase in options.phases {
@@ -92,11 +96,6 @@ public final class ListBenchDriver {
             }
         }
         return records
-    }
-
-    private func setAppearance(_ appearance: String) {
-        // The bench window's look only: the app's other windows keep theirs.
-        subject.hostView.window?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
     private func run(_ phase: String, fixture: ListFixture, appearance: String) async {

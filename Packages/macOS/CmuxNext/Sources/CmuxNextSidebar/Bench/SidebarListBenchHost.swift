@@ -15,6 +15,7 @@ public final class SidebarListBenchHost {
     public static let windowSize = NSSize(width: 1280, height: 800)
     private var session: SidebarListBenchSession?
     private var window: NSWindow?
+    private var scope: ThemeScope?
 
     public init() {}
 
@@ -48,20 +49,23 @@ public final class SidebarListBenchHost {
         if let session { return session }
         let model: SidebarModel = SidebarModel()
         let container: SidebarContainerView = SidebarContainerView(model: model)
-        let window: NSWindow = Self.window(holding: container)
+        // The bench window's theme scope: the registries hold scopes weakly, so the host keeps it.
+        let scope: ThemeScope = ThemeScope(level: .room)
+        let window: NSWindow = Self.window(holding: container, scope: scope)
         container.restore(width: nil, presentation: SidebarPresentation.shown)
         // The bench's own window takes key, as the window of a sidebar a person uses has it (bench builds, a fleet Mac).
         window.makeKeyAndOrderFront(nil) // focus-route: the bench window's own key, debug.list_bench on a fleet Mac only
         window.contentView?.layoutSubtreeIfNeeded()
         let session: SidebarListBenchSession = SidebarListBenchSession(sidebar: container.sidebarView)
         self.window = window
+        self.scope = scope
         self.session = session
         return session
     }
 
     /// A 1280x800 pt window, the sidebar at its left edge as a window mounts it, 80 pt in and 40 pt down from the main
     /// screen's top left, above the app's own windows (a window out of sight drops its display link).
-    private static func window(holding container: SidebarContainerView) -> NSWindow {
+    private static func window(holding container: SidebarContainerView, scope: ThemeScope) -> NSWindow {
         let root: NSView = NSView()
         root.wantsLayer = true
         root.addSubview(container)
@@ -80,8 +84,9 @@ public final class SidebarListBenchHost {
         window.isReleasedWhenClosed = false
         window.level = .floating
         // The window kit's install, as every app window gets it: the main window's backdrop (material and tint) under
-        // the sidebar, whose glass and label colors are made for it. Its own active-look scope keeps the key look.
-        window.install(kind: .debugSettings, content: root, scope: ThemeScope.app, activeLook: ActiveLookScope())
+        // the sidebar, whose glass and label colors are made for it. Its own active-look scope keeps the key look; its
+        // own room scope inherits the app's theme and is the one a look fallback colors (ListBenchAppearance).
+        window.install(kind: .debugSettings, content: root, scope: scope, activeLook: ActiveLookScope())
         if let visible: NSRect = NSScreen.main?.visibleFrame {
             window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 80, y: visible.maxY - 40))
         }
