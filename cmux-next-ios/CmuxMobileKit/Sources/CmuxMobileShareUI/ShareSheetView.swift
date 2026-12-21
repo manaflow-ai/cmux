@@ -127,6 +127,8 @@ struct ShareComposerCard: View {
                 .accessibilityIdentifier("share.message")
             if case .failed(let message) = model.phase {
                 failureLine(message)
+            } else if let mac = offlineMac {
+                offlineLine(mac)
             }
             bottomRow
         }
@@ -145,6 +147,23 @@ struct ShareComposerCard: View {
 
     private var placeholder: String {
         model.selected.map { ShareStrings.messageTo($0.title) } ?? ShareStrings.messagePlaceholder
+    }
+
+    /// The chosen destination's Mac, when it is offline: the share waits for it.
+    private var offlineMac: String? {
+        model.notices.lazy.compactMap { if case .macOffline(let name) = $0 { name } else { nil } }.first
+    }
+
+    /// "Studio is offline. cmux sends this when it's back." over the destination chip, whose tap
+    /// puts the keyboard away so another destination can be picked.
+    private func offlineLine(_ mac: String) -> some View {
+        Label { Text(ShareStrings.macOffline(mac)) } icon: { Image(systemName: "moon.zzz.fill") }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .accessibilityIdentifier("share.offline")
     }
 
     private func failureLine(_ text: String) -> some View {
@@ -522,10 +541,12 @@ struct ShareNoticeRow: View {
         self.tint = tint
     }
 
-    init(notice: ShareSheetModel.Notice) {
+    /// The list's notices; nil for a Mac offline, which the composer says beside the destination
+    /// it is about (``ShareComposerCard``), where a tap picks another.
+    init?(notice: ShareSheetModel.Notice) {
         switch notice {
         case .itemsFailed(let count): self.init(text: ShareStrings.itemsFailed(count), symbol: "exclamationmark.triangle.fill", tint: .orange)
-        case .macOffline(let name): self.init(text: ShareStrings.macOffline(name), symbol: "moon.zzz.fill", tint: .secondary)
+        case .macOffline: return nil
         case .stale: self.init(text: ShareStrings.stale, symbol: "clock.arrow.circlepath", tint: .secondary)
         }
     }
@@ -552,7 +573,7 @@ struct ShareDestinationPicker: View {
         List {
             // visible-only: at most three notices, one per kind.
             ForEach(model.notices, id: \.self) { notice in
-                ShareNoticeRow(notice: notice).listRowSeparator(.hidden)
+                if let row = ShareNoticeRow(notice: notice) { row.listRowSeparator(.hidden) }
             }
             if searching {
                 if directory.isEmpty {
@@ -657,10 +678,10 @@ struct ShareWorkspaceRow: View {
                             .fixedSize()
                     }
                 }
-                let detail = [workspace.detail, online ? nil : ShareStrings.offline].compactMap { $0?.isEmpty == false ? $0 : nil }
-                    .joined(separator: " · ")
-                if !detail.isEmpty {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                // Offline, the row dims as the Workspaces list's does; the word is on each chat and
+                // terminal inside, where a tap picks one.
+                if !workspace.detail.isEmpty {
+                    Text(workspace.detail).font(.subheadline).foregroundStyle(online ? .secondary : .tertiary).lineLimit(1)
                 }
             }
         }

@@ -23,18 +23,20 @@ struct ShareDeliveryHost: ViewModifier {
 
 /// Reads the deliveries alone, so a byte of progress redraws the banner and nothing under it.
 private struct ShareDeliveryOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let deliveries = ShareDeliveries.shared
         if let shown = deliveries.shown {
             ShareDeliveryBanner(delivery: shown, more: max(0, deliveries.deliveries.count - 1),
                                 retry: { deliveries.retry(shown.id) },
-                                dismiss: { withAnimation(.snappy) { deliveries.dismiss(shown.id) } },
+                                dismiss: { withAnimation(reduceMotion ? nil : .snappy) { deliveries.dismiss(shown.id) } },
                                 open: { deliveries.open(shown.id) })
                 .shareLook(ShareSnapshots.look())
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
                 .transition(.move(edge: .top).combined(with: .opacity))
-                .animation(.snappy, value: shown.phase)
+                .animation(reduceMotion ? nil : .snappy, value: shown.phase)
         }
     }
 }
