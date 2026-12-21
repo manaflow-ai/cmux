@@ -310,6 +310,9 @@ extension ScreenContentView {
         if dividersChanged || changed { refreshDividerHover() }
         if dividersChanged || changed { context.overlayNeedsSync() }
         updateScrollbar() // After the sync request: its thumb (a page occluder) rides that sync's page update.
+        if !frameInput.snapWaitsForContent, !frameInput.snapResizedPanes.isEmpty || !frameInput.snapNewPanes.isEmpty {
+            finishSnapCommit()
+        }
     }
     /// Divider hover from the pointer and the current frames (`ScreenDividers`).
     func refreshDividerHover() { ScreenDividers(screen: self).refreshHover() }

@@ -36,6 +36,8 @@ extension ScreenContentView {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         let strip = stripShift, scale = self.scale
         var resized = false
+        var allResizedHaveSurfaces = true
+        var anyPaneGrew = false
         // The panes a change that still waits asked: one this change no longer resizes takes its ask back (below).
         let asked = frameInput.snapWaitsForContent ? frameInput.commitAwaited : []
         frameInput.commitAwaited = []
@@ -57,11 +59,13 @@ extension ScreenContentView {
             resized = true
             frameInput.snapResizedPanes.insert(pane)
             let change = CGSize(width: placed.width - host.frame.width, height: placed.height - host.frame.height)
+            if change.width > 1 || change.height > 1 { anyPaneGrew = true }
             host.drawAhead(sizeChange: change, keyPress: keyPress)
             // A newer change of the pane replaces the size an older one gave: the older reports are void. A pane with
             // no surface now (its producer went) owes no report: a ground it shows for one goes when this change shows.
             let surfaces = host.content.paneCommitSurfaces()
             guard !surfaces.isEmpty else {
+                allResizedHaveSurfaces = false
                 frameInput.commitSurfaces[pane] = nil
                 continue
             }
@@ -82,6 +86,15 @@ extension ScreenContentView {
             }
         }
         guard resized else { return false }
+        // Shrinking structural split where every resized surface already reported ready synchronously (e.g. Chromium
+        // chat/browser/New Tab pages that never draw ahead on shrink) and no new pane awaits its first picture: commit
+        // in the key's own turn instead of stalling for an idle display-link refresh.
+        let waitsForSurface = frameInput.commitAwaited.contains { frameInput.commitSurfaces[$0] != nil }
+        if !keyPress, !frameInput.snapWaitsForContent, allResizedHaveSurfaces, !anyPaneGrew, !waitsForSurface, !newPaneAwaitsFirstPicture {
+            frameInput.commitAwaited = []
+            for pane in frameInput.snapResizedPanes { context.hosts[pane]?.showsLateGround = false }
+            return false
+        }
         // The bound is the screen's wait, not one change's: a change that comes while a snap waits keeps the count, so
         // a burst of changes or a held key cannot push the frame out without end. It gets the ticks that are left.
         if !frameInput.snapWaitsForContent { frameInput.snapRefreshesWaited = 0 }
@@ -208,20 +221,21 @@ extension ScreenContentView {
             host.showsLateGround = late
         }
         frameInput.commitAwaited = []
+        applyPresentation()
+        if !frameInput.snapResizedPanes.isEmpty || !frameInput.snapNewPanes.isEmpty { finishSnapCommit() }
+    }
+
+    /// Finalizes a structural snap once `applyPresentation()` has placed every pane: drops untaken draw-ahead sizes,
+    /// notifies resized panes that motion settled (so in-tree Chromium pages flush geometry immediately), and lets
+    /// each resized or incoming surface present with the commit (``PaneCommitSurface/commitDidShow()``).
+    func finishSnapCommit() {
         let resizedPanes = frameInput.snapResizedPanes, newPanes = frameInput.snapNewPanes
         (frameInput.snapResizedPanes, frameInput.snapNewPanes) = ([], [])
-        applyPresentation()
         releaseUntakenAhead()
-        // A structural snap runs no spring, so `paneMotionDidSettle()` would never fire on resized panes.
-        // Notify them now so in-tree Chromium pages flush their geometry immediately instead of waiting
-        // for the fork's 100-500 ms headless-widget rest delay.
         for pane in resizedPanes {
             guard let host = context.hosts[pane], host.superview === self else { continue }
             host.content.notifyPaneMotionSettled()
         }
-        // Last, with every pane placed: a surface that presents its own picture does so in this step, so no commit
-        // can show its pane's new frame without it (``PaneCommitSurface/commitDidShow()``). A pane the change brought
-        // in shows its first picture here the same way (its area may have no size until this turn's layout).
         for pane in resizedPanes {
             guard let host = context.hosts[pane], host.superview === self else { continue }
             for surface in host.content.paneCommitSurfaces() { surface.commitDidShow() }
