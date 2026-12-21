@@ -158,7 +158,7 @@ jobs:
           add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-acpmux-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: cmux-tui-acpmux-sim-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
       - name: Run the seeds
@@ -177,22 +177,118 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          # Chunks of at most 500 seeds, each its own process: every hub a seed builds stays
-          # alive until the process exits (about 13 MB a seed), so 4000 seeds in one process
-          # reached 31 GB and filled the host's disk with swap (run 45768539377). The test
-          # refuses more than 500 in one process.
+          # Chunks of at most 500 seeds, each its own process (~13 MB/seed; 400-seed chunk ~5.2 GiB).
           chunk=400
           : > "$RUNNER_TEMP/sim.log"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p acpmux --features sim --test sim --no-run 2>&1 | tail -n 5
+          if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+            && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+            has_linker=0
+            while IFS= read -r v; do
+              [[ -n "$v" ]] || continue
+              if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then has_linker=1; break; fi
+              if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then has_linker=1; break; fi
+            done < <(compgen -v CARGO_TARGET_ || true)
+            if (( has_linker == 0 )); then export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"; fi
+          fi
+          # Compile sim once with fast-test; fail closed unless exactly one sim test binary is emitted.
+          sim_bin="$(cargo test --profile fast-test --locked -p acpmux --features sim --test sim --no-run --message-format=json \
+            | python3 -c '
+          import json, sys
+          exes = []
+          for line in sys.stdin:
+              try:
+                  msg = json.loads(line)
+              except ValueError:
+                  continue
+              r = msg.get("reason")
+              if r == "compiler-message":
+                  out = (msg.get("message") or {}).get("rendered")
+                  if out:
+                      sys.stderr.write(out)
+              elif (
+                  r == "compiler-artifact"
+                  and msg.get("target", {}).get("name") == "sim"
+                  and "test" in msg.get("target", {}).get("kind", [])
+                  and msg.get("profile", {}).get("test")
+                  and msg.get("executable")
+              ):
+                  exe = msg["executable"]
+                  if exe not in exes:
+                      exes.append(exe)
+          if len(exes) != 1:
+              sys.stderr.write("error: expected 1 sim test binary, got %d: %r\n" % (len(exes), exes))
+              sys.exit(1)
+          print(exes[0])
+          ')"
+          if [[ -z "$sim_bin" || ! -x "$sim_bin" ]]; then
+            echo "::error::acpmux sim sweep: sim test binary missing or not executable (${sim_bin:-<empty>})" >&2
+            exit 1
+          fi
+          cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+          budget=""
+          rel="$(awk -F: '$1 == "0" { print $3; exit }' /proc/self/cgroup 2>/dev/null || true)"
+          p="/sys/fs/cgroup${rel%/}"
+          while [[ -n "$rel" ]]; do
+            v="$(cat "$p/memory.max" 2>/dev/null || true)"
+            if [[ "$v" =~ ^[0-9]+$ ]] && { [[ -z "$budget" ]] || (( v / 1073741824 < budget )); }; then
+              budget=$(( v / 1073741824 ))
+            fi
+            [[ "$p" == /sys/fs/cgroup ]] && break
+            p="${p%/*}"; [[ "$p" == /sys/fs/cgroup* ]] || break
+          done
+          avail="$(awk '$1 == "MemAvailable:" { print int($2 / 1048576); exit }' /proc/meminfo 2>/dev/null || true)"
+          if [[ -n "$avail" ]] && { [[ -z "$budget" ]] || (( avail < budget )); }; then budget="$avail"; fi
+          sim_parallel="${SIM_SWEEP_JOBS:-}"
+          if [[ -z "$sim_parallel" ]]; then
+            sim_parallel=$(( budget ? budget / 7 : 2 ))
+          fi
+          if (( sim_parallel < 1 )); then sim_parallel=1; fi
+          if (( sim_parallel > 3 )); then sim_parallel=3; fi
+          if (( sim_parallel > cores )); then sim_parallel="$cores"; fi
+          echo "acpmux sim sweep: $SIM_SEEDS seeds, chunk=$chunk, P=$sim_parallel (mem=${budget:-?} GiB, cores=$cores, bin=$sim_bin)"
+          chunk_dir="$RUNNER_TEMP/sim-chunks"
+          rm -rf "$chunk_dir"
+          mkdir -p "$chunk_dir"
+          chunk_specs="$chunk_dir/specs.txt"
+          : > "$chunk_specs"
           done_seeds=0
+          chunk_idx=0
           while [ "$done_seeds" -lt "$SIM_SEEDS" ]; do
             n=$(( SIM_SEEDS - done_seeds < chunk ? SIM_SEEDS - done_seeds : chunk ))
-            SIM_SEEDS="$n" SIM_SEED_BASE=$(( SIM_SEED_BASE + done_seeds )) \
-              cargo test --locked -p acpmux --features sim --test sim seeds_hold -- --nocapture 2>&1 \
-              | tee -a "$RUNNER_TEMP/sim.log" || status=$?
+            printf '%s %s %s\n' "$chunk_idx" "$(( SIM_SEED_BASE + done_seeds ))" "$n" >> "$chunk_specs"
             done_seeds=$(( done_seeds + n ))
+            chunk_idx=$(( chunk_idx + 1 ))
           done
+          if (( chunk_idx > 0 )); then
+            # shellcheck disable=SC2016
+            SIM_BIN="$sim_bin" SIM_CHUNK_DIR="$chunk_dir" SIM_MANIFEST_DIR="$PWD/crates/acpmux" \
+              xargs -P "$sim_parallel" -n 3 bash -c '
+                idx="$1" base="$2" n="$3"
+                rc=0
+                (
+                  cd "$SIM_MANIFEST_DIR" || exit 1
+                  CARGO_MANIFEST_DIR="$SIM_MANIFEST_DIR" CARGO_PKG_NAME="acpmux" \
+                    SIM_SEEDS="$n" SIM_SEED_BASE="$base" \
+                    "$SIM_BIN" seeds_hold --nocapture
+                ) > "$SIM_CHUNK_DIR/chunk-${idx}.log" 2>&1 || rc=$?
+                printf "%s\n" "$rc" > "$SIM_CHUNK_DIR/chunk-${idx}.rc"
+              ' _ < "$chunk_specs" || status=$?
+            for (( i = 0; i < chunk_idx; i++ )); do
+              if [[ -f "$chunk_dir/chunk-${i}.log" ]]; then
+                tee -a "$RUNNER_TEMP/sim.log" < "$chunk_dir/chunk-${i}.log"
+              fi
+              chunk_rc="$(cat "$chunk_dir/chunk-${i}.rc" 2>/dev/null || true)"
+              if [[ ! "$chunk_rc" =~ ^[0-9]+$ || "$chunk_rc" -ne 0 ]]; then
+                if [[ ! "$chunk_rc" =~ ^[0-9]+$ ]]; then
+                  echo "::error::acpmux sim sweep: chunk $i wrote empty or invalid exit code (${chunk_rc:-<empty>})" >&2
+                  status=1
+                else
+                  status="$chunk_rc"
+                fi
+              fi
+            done
+          fi
           {
             # The leg's bug yield, summed over its chunks (sim.rs yield_line): seeds run, reds, reds only by a
             # known gap, and reds by invariant broken (reading note hq docs/reading/2026-11-21-dst-for-everyone.md).

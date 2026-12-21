@@ -88,12 +88,21 @@ function readWork(rows: readonly AcpmuxRow[], quiet: boolean): Work | undefined 
   const items: AcpmuxActivity[] = [];
   let reply = "";
   let endedAt = 0;
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     endedAt = Math.max(endedAt, row.workEndedAt ?? row.at);
     switch (row.kind) {
-      case "activity":
-        items.push(...(row.items ?? []));
+      case "activity": {
+        const rowItems = row.items;
+        if (rowItems) {
+          for (let j = 0; j < rowItems.length; j += 1) {
+            const item = rowItems[j]!;
+            if (item.status === "failed" || item.tool?.status === "failed") return undefined;
+            items.push(item);
+          }
+        }
         break;
+      }
       case "assistant":
         if (isVisiblyEmptyMessage(row)) break;
         if (!quiet) return undefined;
@@ -109,7 +118,6 @@ function readWork(rows: readonly AcpmuxRow[], quiet: boolean): Work | undefined 
         return undefined;
     }
   }
-  if (items.some((item) => item.status === "failed" || item.tool?.status === "failed")) return undefined;
   if (hasEffects(items)) return undefined;
   return { items, reply, endedAt };
 }
@@ -130,11 +138,18 @@ function readTurn(opener: AcpmuxRow, own: readonly AcpmuxRow[], quiet: boolean):
   return work;
 }
 
-const stepsOf = (items: readonly AcpmuxActivity[]): string[] =>
-  items
-    .flatMap((item) => (item.tool ? [item.tool.description || item.tool.title] : []))
-    .filter((step) => step.trim() !== "")
-    .slice(0, MAX_STEPS);
+function stepsOf(items: readonly AcpmuxActivity[]): string[] {
+  const steps: string[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (!tool) continue;
+    const step = tool.description || tool.title;
+    if (step.trim() === "") continue;
+    steps.push(step);
+    if (steps.length === MAX_STEPS) break;
+  }
+  return steps;
+}
 
 function silentTurn(id: string, startedAt: number, work: Work, background?: AcpmuxBackgroundTurn): SilentTurn {
   return {
@@ -211,63 +226,96 @@ function tailKept(prev: readonly AcpmuxRow[], from: number, kept: readonly Acpmu
 }
 
 /// The split read from every row, no reuse (tests compare the reused split with it).
+const EMPTY_OWN: readonly AcpmuxRow[] = [];
+
 export function splitSilentTurnsFull(rows: AcpmuxRow[], working: boolean): SilentSplit {
-  // Cheap first: a chat with no turn another agent or a task started has nothing to split.
-  if (!rows.some((row) => row.kind === BACKGROUND_TURN || agentOpener(row))) return { rows, silent: NONE };
-  const drop = new Set<string>();
-  const silent: SilentTurn[] = [];
-  // Background turns: their line and the rows they made (`inBackground`), wherever they sit.
-  const members = new Map<string, AcpmuxRow[]>();
-  for (const row of rows)
+  // Single pass: collect candidate background turns, their members, and whether any agent opener exists.
+  let bgCandidates: AcpmuxRow[] | undefined;
+  let members: Map<string, AcpmuxRow[]> | undefined;
+  let hasAgentOpener = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     if (row.inBackground !== undefined) {
+      if (!members) members = new Map();
       const list = members.get(row.inBackground);
       if (list) list.push(row);
       else members.set(row.inBackground, [row]);
     }
-  for (const row of rows) {
-    const turn = row.background;
-    if (row.kind !== BACKGROUND_TURN || !turn || turn.running || turn.ownTurn) continue;
-    if (backgroundWeight(turn) === "failure") continue;
-    // A subagent's end hands the chat its report: the turn's line is "Report from <the subagent>",
-    // which opens to the report (subagents/SubagentReportLine.tsx). Those are the subagent's words
-    // for the person, as another agent's message is, so the turn stays even when the agent's own
-    // reply was quiet.
-    if (turn.cause?.kind === "subagent") continue;
-    const own = members.get(turn.id) ?? [];
-    const work = readTurn(row, own, turn.quiet === true);
-    if (!work) continue;
-    drop.add(row.id);
-    for (const member of own) drop.add(member.id);
-    silent.push(silentTurn(row.id, row.at, work, turn));
+    if (row.kind === BACKGROUND_TURN) {
+      if (!bgCandidates) bgCandidates = [];
+      bgCandidates.push(row);
+    } else if (!hasAgentOpener && agentOpener(row)) {
+      hasAgentOpener = true;
+    }
+  }
+  if (!bgCandidates && !hasAgentOpener) return { rows, silent: NONE };
+  const drop = new Set<string>();
+  const silent: SilentTurn[] = [];
+  // Background turns: their line and the rows they made (`inBackground`), wherever they sit.
+  if (bgCandidates) {
+    for (let i = 0; i < bgCandidates.length; i += 1) {
+      const row = bgCandidates[i]!;
+      const turn = row.background;
+      if (!turn || turn.running || turn.ownTurn) continue;
+      if (backgroundWeight(turn) === "failure") continue;
+      // A subagent's end hands the chat its report: the turn's line is "Report from <the subagent>",
+      // which opens to the report (subagents/SubagentReportLine.tsx). Those are the subagent's words
+      // for the person, as another agent's message is, so the turn stays even when the agent's own
+      // reply was quiet.
+      if (turn.cause?.kind === "subagent") continue;
+      const own = members?.get(turn.id) ?? EMPTY_OWN;
+      const work = readTurn(row, own, turn.quiet === true);
+      if (!work) continue;
+      drop.add(row.id);
+      for (let j = 0; j < own.length; j += 1) drop.add(own[j]!.id);
+      silent.push(silentTurn(row.id, row.at, work, turn));
+    }
   }
   // Prompts' turns: the opener up to the next prompt that opens one, without the background turns'
   // rows among them.
-  let at = 0;
-  while (at < rows.length) {
-    if (!(opensTurn(rows[at]!) && !rows[at]!.pending && !rows[at]!.failed)) {
-      at += 1;
-      continue;
-    }
-    const start = at++;
+  if (hasAgentOpener) {
+    let at = 0;
     while (at < rows.length) {
-      const row = rows[at]!;
-      if (row.kind === "user" && !row.pending && !row.failed && !continuesTurn(row)) break;
-      at += 1;
+      const candidateOpener = rows[at]!;
+      if (!(opensTurn(candidateOpener) && !candidateOpener.pending && !candidateOpener.failed)) {
+        at += 1;
+        continue;
+      }
+      const start = at++;
+      while (at < rows.length) {
+        const row = rows[at]!;
+        if (row.kind === "user" && !row.pending && !row.failed && !continuesTurn(row)) break;
+        at += 1;
+      }
+      if (!agentOpener(candidateOpener) || (working && at === rows.length)) continue;
+      const own: AcpmuxRow[] = [];
+      let hasNestedUser = false;
+      for (let i = start + 1; i < at; i += 1) {
+        const row = rows[i]!;
+        if (row.kind === BACKGROUND_TURN || row.inBackground !== undefined) continue;
+        if (row.kind === "user") {
+          hasNestedUser = true;
+          break;
+        }
+        own.push(row);
+      }
+      if (hasNestedUser) continue;
+      const work = readTurn(candidateOpener, own, false);
+      // A prompt with no work after it is only its own line; it stays.
+      if (!work || work.items.length === 0) continue;
+      drop.add(candidateOpener.id);
+      for (let i = 0; i < own.length; i += 1) drop.add(own[i]!.id);
+      silent.push(silentTurn(candidateOpener.id, candidateOpener.at, work));
     }
-    const opener = rows[start]!;
-    if (!agentOpener(opener) || (working && at === rows.length)) continue;
-    const own = rows
-      .slice(start + 1, at)
-      .filter((row) => row.kind !== BACKGROUND_TURN && row.inBackground === undefined);
-    if (own.some((row) => row.kind === "user")) continue;
-    const work = readTurn(opener, own, false);
-    // A prompt with no work after it is only its own line; it stays.
-    if (!work || work.items.length === 0) continue;
-    drop.add(opener.id);
-    for (const row of own) drop.add(row.id);
-    silent.push(silentTurn(opener.id, opener.at, work));
   }
   if (silent.length === 0) return { rows, silent: NONE };
-  silent.sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
-  return { rows: rows.filter((row) => !drop.has(row.id)), silent };
+  if (silent.length > 1) {
+    silent.sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+  }
+  const kept: AcpmuxRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!drop.has(row.id)) kept.push(row);
+  }
+  return { rows: kept, silent };
 }

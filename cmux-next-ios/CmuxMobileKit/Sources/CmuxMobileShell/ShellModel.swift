@@ -105,9 +105,21 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: workspacesSplit ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: workspacesSplit)
         case .search: 0
         }
+    }
+
+    /// Settings' pushed pages. In the wide layout (``workspacesSplit`` follows it) the path's first
+    /// route is the page beside the list (`SettingsScreen`'s split), not a push.
+    static func settingsDepth(_ path: [SettingsRoute], split: Bool) -> Int {
+        split ? max(path.count - 1, 0) : path.count
+    }
+
+    /// Settings' path once its tab is tapped again: back to the root, or in the wide layout back to
+    /// the page beside the list, which stays chosen.
+    static func settingsRoot(_ path: [SettingsRoute], split: Bool) -> [SettingsRoute] {
+        split ? Array(path.prefix(1)) : []
     }
 
     func popToRoot(of tab: RootTab) {
@@ -115,7 +127,9 @@ final class ShellModel {
         case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }
         case .workspaces: if !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
         case .feed: if !feedPath.isEmpty { feedPath.removeAll() }
-        case .settings: if !settingsPath.isEmpty { settingsPath.removeAll() }
+        case .settings:
+            let root = Self.settingsRoot(settingsPath, split: workspacesSplit)
+            if settingsPath != root { settingsPath = root }
         case .search: break
         }
     }
@@ -410,11 +424,6 @@ final class ShellModel {
             }
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
-        // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
-            mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
-            mock.failNextForPerson = true
-        }
         // `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (with `CMUX_MOBILE_MOCK_GROUPS=1`): the mock Mac Studio also
         // lists two groups no workspace is in, one open and one folded (EmptyGroupFoldUITests).
         let environment = ProcessInfo.processInfo.environment
@@ -441,6 +450,8 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        // A new chat's folder chip lists what the inline composer's does (recent folders, Browse Folders…).
+        creator.installChatFolderChoices()
         #if DEBUG
         // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
         // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.
@@ -469,7 +480,7 @@ final class ShellModel {
         // `CMUX_MOBILE_TASK_DRAFT_FILES=N`: New Task opens with N files attached (the system file
         // picker runs outside the app's process).
         if let count = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFT_FILES"].flatMap(Int.init), count > 0 {
-            let names = ["design-spec.pdf", "crash-log.txt", "schema.sql", "notes.md", "trace.json", "build.log"]
+            let names = ["design-spec.pdf", "screen-recording.mov", "crash-log.txt", "schema.sql", "metrics.csv", "assets.zip", "build.log"]
             creator.taskDraft.files = names.prefix(min(count, TaskDraft.fileLimit)).map { TaskFile(name: $0, data: Data("sample \($0)".utf8)) }
         }
         // `CMUX_MOBILE_TASK_DRAFTS=N`: N saved New Task drafts (Drafts' captures).
@@ -970,7 +981,7 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: split)
         // Never selected (``openWorkspacesSearch()``).
         case .search: 0
         }

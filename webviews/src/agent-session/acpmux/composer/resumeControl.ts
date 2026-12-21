@@ -23,6 +23,7 @@ export function canResumeFromComposer(
     Boolean(snapshot.sessionId ?? snapshot.summary?.sessionId) &&
     linkUp(snapshot.connection) &&
     remoteComposer(snapshot).canSend &&
+    snapshot.summary?.status !== "closed" &&
     !snapshot.summary?.watching &&
     !state.readOnly &&
     !state.running &&

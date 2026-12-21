@@ -2,7 +2,7 @@
 //! changed, the gitignore rules the seed export uses, and the writes and deletes a round asks
 //! for, each compare-and-swap against the state the round decided on.
 //!
-//! A file's state is its [`Hash`]: the SHA-256 of its bytes, with `+x` when it is executable,
+//! A file's state is its [`tyalias@Hash`]: the SHA-256 of its bytes, with `+x` when it is executable,
 //! or `l:` and the SHA-256 of the target for a symlink. Directories are not entries (as in git):
 //! one appears when a file under it is written. Absent is `None`.
 //!

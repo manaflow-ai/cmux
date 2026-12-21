@@ -247,6 +247,11 @@ write_native_static_libs_cache() {
 }
 
 for target in "${targets[@]}"; do
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   echo "==> cargo build cmux-app-ffi ($target)" >&2
   # --print native-static-libs: the system libraries and frameworks the static
   # library needs, which the dylib's own link names (the app's link did before).

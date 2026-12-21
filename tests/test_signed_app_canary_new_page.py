@@ -1,4 +1,5 @@
 """Preserve the New Tab acceptance budget while allowing the CLI to explain a refusal."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
@@ -60,13 +61,6 @@ if [[ -n "${REPORT:-}" ]]; then
 fi
 exec python3 -c 'import os, socket, time; s=socket.socket(socket.AF_UNIX); s.bind(os.environ["CMUX_NEXT_SOCKET_PATH"]); time.sleep(10)'
 """)
-            reports = root / "Library/Logs/DiagnosticReports"
-            reports.mkdir(parents=True)
-            trace = root / "trace"
-            env = dict(PATH=f"{tmp}:{os.environ['PATH']}", HOME=tmp, TMPDIR=tmp, TRACE=str(trace),
-                       CMUX_NEXT_STATE_ROOT=tmp, CMUX_TUI_STATE_DIR=tmp,
-                       GITHUB_TOKEN="fixture", CMUX_CLI_SMOKE_CANARY_SECONDS="0",
-                       CMUX_CLI_SMOKE_SOCKET_TIMEOUT_SECONDS="3")
             # A late writer left the private home nonempty after the journey passed (job 151235573630).
             executable(root / "rm", """
 if [[ "${2:-}" == /tmp/cmux-cli-smoke.* && -d "$2/home" ]]; then
@@ -79,28 +73,53 @@ if [[ "${2:-}" == /tmp/cmux-cli-smoke.* && -d "$2/home" ]]; then
 fi
 exec /bin/rm "$@"
 """)
-            attempts = root / "trace.rm"
-            for flags, mode in (([], "plain"), (["--canary"], "retry"), (["--canary"], "stuck"), (["--canary"], "crash")):
+            cases = (([], "plain"), (["--canary"], "retry"), (["--canary"], "stuck"), (["--canary"], "crash"))
+            prepared = []
+            for flags, mode in cases:
+                case_home = root / f"home-{mode}"
+                reports = case_home / "Library/Logs/DiagnosticReports"
+                reports.mkdir(parents=True)
+                case_home_str = str(case_home)
+                trace = root / f"trace-{mode}"
+                attempts = root / f"trace-{mode}.rm"
                 attempts.write_text("")
                 trace.write_text("")
-                env["STUCK"] = "1" if mode == "stuck" else ""
+                env = dict(PATH=f"{tmp}:{os.environ['PATH']}", HOME=case_home_str, TMPDIR=case_home_str,
+                           TRACE=str(trace), CMUX_NEXT_STATE_ROOT=case_home_str, CMUX_TUI_STATE_DIR=case_home_str,
+                           GITHUB_TOKEN="fixture", CMUX_CLI_SMOKE_CANARY_SECONDS="0",
+                           CMUX_CLI_SMOKE_SOCKET_TIMEOUT_SECONDS="3", STUCK="1" if mode == "stuck" else "")
                 if mode == "crash":
                     env["REPORT"] = str(reports / "test.ips")
-                result = subprocess.run(["bash", smoke, app, *flags], env=env, text=True,
-                                        capture_output=True, timeout=10)
+                prepared.append((flags, mode, case_home_str, trace, attempts, env))
+
+            def run_case(item):
+                flags, _mode, _home_str, _trace, _attempts, env = item
+                return subprocess.run(["bash", smoke, app, *flags], env=env, text=True,
+                                      capture_output=True, timeout=10)
+
+            with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
+                results = list(pool.map(run_case, prepared))
+
+            for flags, _mode, _home_str, trace, _attempts, _env in prepared:
+                if flags:
+                    for line in set(trace.read_text().splitlines()):
+                        home_path = Path(line.split("|", 1)[0])
+                        if home_path.exists() and home_path.parent.name.startswith("cmux-cli-smoke."):
+                            self.addCleanup(shutil.rmtree, home_path.parent, True)
+
+            for (flags, mode, case_home_str, trace, attempts, _env), result in zip(prepared, results):
                 log = result.stdout + result.stderr
                 profiles = set(trace.read_text().splitlines())
                 self.assertEqual(len(profiles), 1, log)
                 home, fixed, scratch, state, owner = profiles.pop().split("|")
                 if flags:
-                    self.assertNotEqual(home, tmp, log)
+                    self.assertNotEqual(home, case_home_str, log)
                     self.assertEqual((state, owner), ("", ""))
                     self.assertEqual(home, fixed)
-                    self.assertNotEqual(scratch, tmp)
+                    self.assertNotEqual(scratch, case_home_str)
                     self.assertEqual(Path(home).parent, Path(scratch).parent)
                     if Path(home).exists():
                         self.assertRegex(home, r"^/tmp/cmux-cli-smoke\.[a-zA-Z0-9]{6}/home$")
-                        self.addCleanup(shutil.rmtree, Path(home).parent)
                     if mode == "stuck":
                         self.assertIn("Directory not empty", log)
                         self.assertNotEqual(result.returncode, 0, log)
@@ -112,7 +131,10 @@ exec /bin/rm "$@"
                     if mode == "crash":
                         self.assertIn("a crash report was written", log)
                 else:
-                    self.assertEqual([home, fixed, scratch, state, owner], [tmp, "", tmp, tmp, tmp])
+                    self.assertEqual(
+                        [home, fixed, scratch, state, owner],
+                        [case_home_str, "", case_home_str, case_home_str, case_home_str],
+                    )
                     self.assertEqual(result.returncode, 0, log)
 
 

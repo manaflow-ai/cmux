@@ -11,6 +11,9 @@ description = "The daemon proxy for cloud conversations (cloud-conversations-v1)
 workspace = true
 
 [features]
+default = ["replica"]
+# Host replica publisher and P-256 at-rest sealing (`HostReplica`, `ReplicaSeal`, `cmux-relay-snapshot`, `p256`).
+replica = ["dep:cmux-relay-snapshot", "dep:p256"]
 # The scripted backend (`testing`), for dev-dependencies only.
 test-support = []
 
@@ -19,9 +22,9 @@ test-support = []
 cmux-egress = { path = "../cmux-egress", default-features = false }
 cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 cmux-json.workspace = true
-cmux-relay-snapshot.workspace = true
+cmux-relay-snapshot = { workspace = true, optional = true }
 hex.workspace = true
-p256 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"], optional = true }
 base64.workspace = true
 cmux-cloud-wire.workspace = true
 serde.workspace = true

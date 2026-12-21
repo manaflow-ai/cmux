@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار الأدوار التي بها تعديلات"
+            "value" : "الأدوار التي بها تعديلات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži poteze s izmjenama"
+            "value" : "Potezi s izmjenama"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis ture med ændringer"
+            "value" : "Ture med ændringer"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Runden mit Änderungen anzeigen"
+            "value" : "Runden mit Änderungen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Turns with Edits"
+            "value" : "Turns with Edits"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar turnos con ediciones"
+            "value" : "Turnos con ediciones"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher les tours avec modifications"
+            "value" : "Tours avec modifications"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra i turni con modifiche"
+            "value" : "Turni con modifiche"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "編集のあるターンを表示"
+            "value" : "編集のあるターン"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញវេនដែលមានការកែ"
+            "value" : "វេនដែលមានការកែ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "편집이 있는 턴 표시"
+            "value" : "편집이 있는 턴"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis runder med endringer"
+            "value" : "Runder med endringer"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż tury ze zmianami"
+            "value" : "Tury ze zmianami"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar turnos com edições"
+            "value" : "Turnos com edições"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать ходы с правками"
+            "value" : "Ходы с правками"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงรอบที่มีการแก้ไข"
+            "value" : "รอบที่มีการแก้ไข"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Düzenleme içeren turları göster"
+            "value" : "Düzenleme içeren turlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати ходи з правками"
+            "value" : "Ходи з правками"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hiện lượt có chỉnh sửa"
+            "value" : "Lượt có chỉnh sửa"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "显示有编辑的轮次"
+            "value" : "有编辑的轮次"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "顯示有編輯的回合"
+            "value" : "有編輯的回合"
           }
         }
       }

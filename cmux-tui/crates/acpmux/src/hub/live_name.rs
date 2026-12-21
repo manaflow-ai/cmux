@@ -29,7 +29,7 @@ impl Hub {
             return;
         }
         // Subscribed before the first ask: a turn that ends after a refusal is never missed.
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         let session = session.clone();
         tokio::spawn(async move {
             for _ in 0..MAX_ASKS {

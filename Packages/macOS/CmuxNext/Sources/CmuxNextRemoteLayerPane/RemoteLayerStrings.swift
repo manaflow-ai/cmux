@@ -10,6 +10,8 @@ nonisolated enum RemoteLayerStrings {
     static var didNotConnect: String {
         t("remoteLayer.didNotConnect", "it never connected to cmux; it may not support cmux panes")
     }
+    /// The sample helper's name in Settings > Helper Apps and the palette's Open Helper….
+    static var sampleName: String { t("remoteLayer.sample.name", "Sample Helper") }
     static var tabTitle: String { t("remoteLayer.tab.title", "Helper") }
     static var emptyTitle: String { t("remoteLayer.empty.title", "No helper") }
     static var emptyDetail: String { t("remoteLayer.empty.detail", "Choose a helper app to show its window in this pane.") }
@@ -45,6 +47,13 @@ nonisolated enum RemoteLayerStrings {
           "macOS doesn’t check the code it loads, so cmux asks each time it starts. Signing it with codesign --options runtime ends that.")
     }
     static var showOnce: String { t("remoteLayer.blocked.showOnce", "Show Once…") }
+    static func notAllowedSource(_ name: String) -> String {
+        String(format: t("remoteLayer.blocked.notAllowedSource", "%@ is blocked by helper trust settings"), name)
+    }
+    static var notAllowedSourceDetail: String {
+        t("remoteLayer.blocked.notAllowedSourceDetail",
+          "Only sealed helpers signed with Developer ID can run.")
+    }
 
     // The approval card (RemoteLayerApprovalPrompt).
     static func approvalTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.title", "Add “%@” to cmux?"), name) }

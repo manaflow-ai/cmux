@@ -762,6 +762,12 @@ public final class AgentChatStore {
     /// or read for a started chat by its tab, ``AgentChatTabActions/agents``): the composer's picker
     /// offers the others below the chat's own, as the Mac's picker lists every harness.
     public internal(set) var harnessChoices: [AgentHarnessChoice] = []
+    /// A chat that has not started whose folder the person may still choose: the folder on the
+    /// Mac its first message starts in (``AgentSessionEvent/newChatFolder(_:)``). nil: fixed.
+    public private(set) var newChatFolder: String?
+    /// The composer shows the folder chip: before the first message, on a source that lets the
+    /// person choose the folder (the Mac's composer's folder chip, gone once the chat starts).
+    public var choosesFolder: Bool { isNewChat && newChatFolder != nil }
 
     // MARK: Intents
 
@@ -1062,6 +1068,11 @@ public final class AgentChatStore {
         }
     }
     public func setConfig(_ id: String, value: String) { source.send(.setConfigOption(id: id, value: value)) }
+    /// The folder chip's pick before the first message: the chat starts in `path` on its Mac.
+    public func chooseFolder(_ path: String) {
+        guard choosesFolder else { return }
+        source.send(.setFolder(path))
+    }
     public func removeQueued(_ id: String) { source.send(.removeQueued(promptId: id)) }
 
     /// The user bubble's Edit and Resend: returns the text the composer gets to edit. It
@@ -1435,6 +1446,8 @@ public final class AgentChatStore {
             if newChatPickerLoading != loading { newChatPickerLoading = loading }
         case .harnessChoices(let harnesses):
             if harnessChoices != harnesses { harnessChoices = harnesses }
+        case .newChatFolder(let folder):
+            if newChatFolder != folder { newChatFolder = folder }
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
             if !earlier { dropFirstPage() }

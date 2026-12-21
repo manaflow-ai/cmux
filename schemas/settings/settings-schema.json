@@ -471,6 +471,7 @@
             "key" : "settings.group.appTheme",
             "rows" : [
               "appearance.mode",
+              "app.appIcon",
               "appearance.theme",
               "appearance.appTheme",
               "appearance.themeEdits",
@@ -2512,7 +2513,7 @@
           "text" : "Extensions"
         },
         "trail" : [
-
+          "helperApps"
         ]
       },
       {
@@ -2706,6 +2707,16 @@
             "title" : {
               "key" : "settings.group.usagePatterns",
               "text" : "Usage Patterns"
+            }
+          },
+          {
+            "key" : "settings.group.helpers",
+            "rows" : [
+              "helpers.allowedSources"
+            ],
+            "title" : {
+              "key" : "settings.group.helpers",
+              "text" : "Helpers"
             }
           },
           {
@@ -33857,6 +33868,212 @@
       "title" : {
         "key" : "settings.appearance.mode",
         "text" : "Appearance"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "automatic",
+        "light",
+        "dark",
+        "mono",
+        "tinted",
+        "tintedDark",
+        "clear",
+        "clearDark"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.automatic",
+            "text" : "Automatic"
+          },
+          "value" : "automatic"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appearanceMode.light",
+            "text" : "Light"
+          },
+          "value" : "light"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appearanceMode.dark",
+            "text" : "Dark"
+          },
+          "value" : "dark"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.mono",
+            "text" : "Mono"
+          },
+          "value" : "mono"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.tinted",
+            "text" : "Tinted"
+          },
+          "value" : "tinted"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.tintedDark",
+            "text" : "Tinted Dark"
+          },
+          "value" : "tintedDark"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.clear",
+            "text" : "Clear"
+          },
+          "value" : "clear"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.clearDark",
+            "text" : "Clear Dark"
+          },
+          "value" : "clearDark"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "automatic",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.appTheme",
+        "text" : "App Theme"
+      },
+      "help" : {
+        "key" : "settings.app.appIcon.help",
+        "text" : "Follow macOS or choose a fixed Dock icon."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "app.appIcon",
+      "keywords" : [
+        "dock",
+        "icon",
+        "light",
+        "dark",
+        "mono",
+        "tinted",
+        "tinted dark",
+        "clear",
+        "clear dark",
+        "system"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "app",
+        "appIcon"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "appearance",
+      "summary" : {
+        "key" : "settings.app.appIcon.help",
+        "text" : "Follow macOS or choose a fixed Dock icon."
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:app.appIcon"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.app.appIcon",
+        "text" : "App icon"
       },
       "validation" : "portable"
     },
@@ -151625,6 +151842,157 @@
       "title" : {
         "key" : "settings.internalDeveloperMode",
         "text" : "Internal Developer Mode"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "any",
+        "developerID"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.helpersAllowedSourcesAny",
+            "text" : "Any"
+          },
+          "value" : "any"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.helpersAllowedSourcesDeveloperID",
+            "text" : "Developer ID only"
+          },
+          "value" : "developerID"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "any",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.helpers",
+        "text" : "Helpers"
+      },
+      "help" : {
+        "key" : "settings.helpers.allowedSources.help",
+        "text" : "Choose which signed helpers may start in cmux panes."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "helpers.allowedSources",
+      "keywords" : [
+        "helpers",
+        "helper",
+        "remote layer",
+        "signed",
+        "signature",
+        "developer id",
+        "sealed",
+        "trust"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "helpers",
+        "allowedSources"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:helpers.allowedSources"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.helpers.allowedSources",
+        "text" : "Helpers: Allowed Sources"
       },
       "validation" : "portable"
     },

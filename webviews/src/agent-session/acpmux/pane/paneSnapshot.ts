@@ -118,7 +118,11 @@ import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
 import { setReadAloudState } from "../conversation/readAloud";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
-import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
+import {
+  interruptedResumeRunner,
+  shouldNoticeResumeFailure,
+  type InterruptedResumeState,
+} from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
 import type { ChatFind } from "../conversation/chatFind";
@@ -2175,7 +2179,11 @@ export function paneSnapshotEffect({
             return await runInterruptedResume({ sessionId, rowId });
           } catch (error) {
             if ((error as { taken?: unknown } | null)?.taken === true) return true;
-            if (directClient.current === client && client.selectedSession === sessionId)
+            if (
+              directClient.current === client &&
+              client.selectedSession === sessionId &&
+              shouldNoticeResumeFailure(error)
+            )
               client.notice(failedSendText(error, false));
             return false;
           }

@@ -2,7 +2,7 @@
 //! running turn ahead of anything queued, never left as a stuck note; and
 //! the flow ships as the first Chief skill (chief-skills-mcp-DESIGN.md).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

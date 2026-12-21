@@ -10,6 +10,8 @@ ML-DSA-87 signature must check; a required one must be present). Needs OpenSSL 3
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
+import functools
 import hashlib
 import json
 import os
@@ -32,36 +34,98 @@ def openssl_with_ml_dsa() -> str | None:
     for path in (os.environ.get("CMUX_OPENSSL"), shutil.which("openssl"), *KEGS):
         if not path or not os.access(path, os.X_OK):
             continue
-        out = subprocess.run([path, "version"], capture_output=True, text=True).stdout
+        out = subprocess.run([path, "version"], capture_output=True, text=True, timeout=60).stdout
         match = re.match(r"OpenSSL (\d+)\.(\d+)", out)
         if match and (int(match.group(1)), int(match.group(2))) >= (3, 5):
             return path
     return None
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _parallel_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        exc = self._case_results[fn.__name__]
+        if exc is not None:
+            raise exc
+
+    wrapper._is_parallel_case = True
+    return wrapper
+
+
 class HybridSignTest(unittest.TestCase):
+    @classmethod
+    def _gen_keypair(cls, tag: str) -> tuple[Path, Path, str, bytes, str, bytes]:
+        ed = cls._key_dir / f"ed-{tag}.pem"
+        pq = cls._key_dir / f"pq-{tag}.pem"
+        subprocess.run([cls._openssl, "genpkey", "-algorithm", "ed25519", "-out", str(ed)],
+                       check=True, capture_output=True, timeout=60)
+        subprocess.run([cls._openssl, "genpkey", "-algorithm", "ML-DSA-87", "-out", str(pq)],
+                       check=True, capture_output=True, timeout=60)
+        ed_raw = subprocess.run([cls._openssl, "pkey", "-in", str(ed), "-pubout", "-outform", "DER"],
+                                check=True, capture_output=True, timeout=60).stdout[len(ED25519_SPKI_PREFIX):]
+        pq_raw = subprocess.run([cls._openssl, "pkey", "-in", str(pq), "-pubout", "-outform", "DER"],
+                                check=True, capture_output=True, timeout=60).stdout[-2592:]
+        return (ed, pq, hashlib.sha256(ed_raw).hexdigest()[:16], ed_raw,
+                hashlib.sha256(pq_raw).hexdigest()[:16], pq_raw)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._openssl = openssl_with_ml_dsa()
+        if cls._openssl is None:
+            raise unittest.SkipTest("no OpenSSL 3.5+ openssl on this machine")
+        cls._key_dir = Path(tempfile.mkdtemp(prefix="web-ota-keys-"))
+        cls.addClassCleanup(shutil.rmtree, cls._key_dir, True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_primary = pool.submit(cls._gen_keypair, "primary")
+            f_extra = pool.submit(cls._gen_keypair, "extra")
+            cls._primary = f_primary.result()
+            cls._extra = f_extra.result()
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_parallel_case", False)
+        )
+
+        def run_one(name: str) -> tuple[str, BaseException | None]:
+            inst = cls(methodName=name)
+            inst._running_in_pool = True
+            try:
+                inst.setUp()
+                try:
+                    getattr(inst, name)()
+                finally:
+                    inst.tearDown()
+                    inst.doCleanups()
+                return name, None
+            except BaseException as exc:
+                return name, exc
+
+        workers = min(_usable_cpus(), len(case_names), 8)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            cls._case_results = dict(pool.map(run_one, case_names))
+
     def setUp(self) -> None:
-        self.openssl = openssl_with_ml_dsa()
-        if self.openssl is None:
-            self.skipTest("no OpenSSL 3.5+ openssl on this machine")
+        if not getattr(self, "_running_in_pool", False):
+            return
+        self.openssl = self._openssl
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.ed = self.tmp / "ed.pem"
-        self.pq = self.tmp / "pq.pem"
-        self.run_openssl("genpkey", "-algorithm", "ed25519", "-out", str(self.ed))
-        self.run_openssl("genpkey", "-algorithm", "ML-DSA-87", "-out", str(self.pq))
-        ed_raw = self.run_openssl("pkey", "-in", str(self.ed), "-pubout", "-outform", "DER")[len(ED25519_SPKI_PREFIX):]
-        pq_raw = self.run_openssl("pkey", "-in", str(self.pq), "-pubout", "-outform", "DER")[-2592:]
-        self.ed_id = hashlib.sha256(ed_raw).hexdigest()[:16]
-        self.pq_id = hashlib.sha256(pq_raw).hexdigest()[:16]
-        self.ed_raw, self.pq_raw = ed_raw, pq_raw
+        self.ed, self.pq, self.ed_id, self.ed_raw, self.pq_id, self.pq_raw = self._primary
         self.payload = self.tmp / "payload.json"
         self.payload.write_text(json.dumps({"schema": 1, "purpose": "cmux-test"}))
         self.env = {**os.environ, "CMUX_OPENSSL": self.openssl}
         self.env.pop("CMUX_PQ_SIGNING_KEY", None)
 
     def run_openssl(self, *argv: str) -> bytes:
-        return subprocess.run([self.openssl, *argv], check=True, capture_output=True).stdout
+        return subprocess.run([self.openssl, *argv], check=True, capture_output=True, timeout=60).stdout
 
     def keys(self, required: bool | None) -> Path:
         entry = {"id": self.ed_id, "ed25519": base64.b64encode(self.ed_raw).decode()}
@@ -74,7 +138,7 @@ class HybridSignTest(unittest.TestCase):
 
     def script(self, *argv: str, env: dict | None = None) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True,
-                              env=env or self.env)
+                              env=env or self.env, timeout=60)
 
     def sign(self, keys: Path, *extra: str, env: dict | None = None) -> tuple[subprocess.CompletedProcess, Path]:
         out = self.tmp / "out.json"
@@ -83,6 +147,7 @@ class HybridSignTest(unittest.TestCase):
                              "--out", str(out), *extra, env=env)
         return result, out
 
+    @_parallel_case
     def test_signs_with_both_keys_and_verifies(self) -> None:
         keys = self.keys(required=True)
         result, out = self.sign(keys, "--pq-key", str(self.pq))
@@ -95,6 +160,7 @@ class HybridSignTest(unittest.TestCase):
         verify = self.script("verify", "--pointer", str(out), "--keys", str(keys))
         self.assertEqual(verify.returncode, 0, verify.stderr)
 
+    @_parallel_case
     def test_the_ml_dsa_key_comes_from_the_environment(self) -> None:
         keys = self.keys(required=True)
         env = {**self.env, "CMUX_PQ_SIGNING_KEY": self.pq.read_text()}
@@ -103,12 +169,14 @@ class HybridSignTest(unittest.TestCase):
         self.assertIn(self.pq_id, out.read_text())
         self.assertNotIn("PRIVATE KEY", result.stderr + result.stdout)
 
+    @_parallel_case
     def test_a_required_partner_without_its_key_signs_nothing(self) -> None:
         result, out = self.sign(self.keys(required=True))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ML-DSA-87", result.stderr)
         self.assertFalse(out.exists())
 
+    @_parallel_case
     def test_a_named_partner_that_is_not_yet_required_still_needs_its_key(self) -> None:
         # One key signs several kinds of file; a reader whose ratchet armed refuses its classical-only files.
         result, out = self.sign(self.keys(required=False))
@@ -116,6 +184,7 @@ class HybridSignTest(unittest.TestCase):
         self.assertIn("ratchet", result.stderr)
         self.assertFalse(out.exists())
 
+    @_parallel_case
     def test_verify_refuses_a_stripped_file_when_the_partner_is_required(self) -> None:
         result, out = self.sign(self.keys(required=None))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -123,6 +192,7 @@ class HybridSignTest(unittest.TestCase):
         self.assertNotEqual(verify.returncode, 0)
         self.assertIn("ML-DSA-87", verify.stderr)
 
+    @_parallel_case
     def test_verify_refuses_a_bad_ml_dsa_signature(self) -> None:
         keys = self.keys(required=False)
         result, out = self.sign(keys, "--pq-key", str(self.pq))
@@ -138,12 +208,14 @@ class HybridSignTest(unittest.TestCase):
         self.assertNotEqual(verify.returncode, 0)
         self.assertIn("does not check", verify.stderr)
 
+    @_parallel_case
     def test_an_ml_dsa_key_the_keys_file_does_not_name_is_skipped(self) -> None:
         result, out = self.sign(self.keys(required=None), "--pq-key", str(self.pq))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped", result.stderr)
         self.assertNotIn(self.pq_id, out.read_text())
 
+    @_parallel_case
     def test_a_classical_keys_file_still_signs_and_verifies_as_before(self) -> None:
         keys = self.keys(required=None)
         result, out = self.sign(keys)
@@ -151,6 +223,7 @@ class HybridSignTest(unittest.TestCase):
         verify = self.script("verify", "--pointer", str(out), "--keys", str(keys))
         self.assertEqual(verify.returncode, 0, verify.stderr)
 
+    @_parallel_case
     def test_newer_still_orders_against_a_classical_published_file(self) -> None:
         # The published file predates the partner; once the partner is required it must still be compared.
         old_payload = {"schema": 1, "channel": "every-merge", "key": "a" * 64, "archive": f"web-bundles-{'b' * 64}.tar.gz",
@@ -170,14 +243,9 @@ class HybridSignTest(unittest.TestCase):
         self.assertNotEqual(newer.returncode, 0, newer.stderr)
         self.assertNotIn("replacing the published pointer", newer.stderr)
 
+    @_parallel_case
     def test_an_extra_keys_partner_signs_too(self) -> None:
-        extra = self.tmp / "ed2.pem"
-        extra_pq = self.tmp / "pq2.pem"
-        self.run_openssl("genpkey", "-algorithm", "ed25519", "-out", str(extra))
-        self.run_openssl("genpkey", "-algorithm", "ML-DSA-87", "-out", str(extra_pq))
-        ed2 = self.run_openssl("pkey", "-in", str(extra), "-pubout", "-outform", "DER")[len(ED25519_SPKI_PREFIX):]
-        pq2 = self.run_openssl("pkey", "-in", str(extra_pq), "-pubout", "-outform", "DER")[-2592:]
-        ed2_id, pq2_id = hashlib.sha256(ed2).hexdigest()[:16], hashlib.sha256(pq2).hexdigest()[:16]
+        extra, extra_pq, ed2_id, ed2, pq2_id, pq2 = self._extra
         keys = json.loads(self.keys(required=True).read_text())
         keys["keys"].append({"id": ed2_id, "ed25519": base64.b64encode(ed2).decode(),
                              "ml_dsa_87": {"id": pq2_id, "key": base64.b64encode(pq2).decode(), "required": True}})
@@ -192,6 +260,7 @@ class HybridSignTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(pq2_id, result.stderr)
 
+    @_parallel_case
     def test_an_ml_dsa_entry_without_its_alg_is_refused(self) -> None:
         keys = self.keys(required=False)
         result, out = self.sign(keys, "--pq-key", str(self.pq))
@@ -203,15 +272,9 @@ class HybridSignTest(unittest.TestCase):
         self.assertNotEqual(verify.returncode, 0)
 
     def _make_keypair(self, tag: str) -> tuple[Path, Path, str, bytes, str, bytes]:
-        ed = self.tmp / f"ed-{tag}.pem"
-        pq = self.tmp / f"pq-{tag}.pem"
-        self.run_openssl("genpkey", "-algorithm", "ed25519", "-out", str(ed))
-        self.run_openssl("genpkey", "-algorithm", "ML-DSA-87", "-out", str(pq))
-        ed_raw = self.run_openssl("pkey", "-in", str(ed), "-pubout", "-outform", "DER")[len(ED25519_SPKI_PREFIX):]
-        pq_raw = self.run_openssl("pkey", "-in", str(pq), "-pubout", "-outform", "DER")[-2592:]
-        return (ed, pq, hashlib.sha256(ed_raw).hexdigest()[:16], ed_raw,
-                hashlib.sha256(pq_raw).hexdigest()[:16], pq_raw)
+        return self._extra
 
+    @_parallel_case
     def test_cross_key_classical_downgrade_refused_when_any_key_requires_pq(self) -> None:
         ed2, _, ed2_id, ed2_raw, _, _ = self._make_keypair("s2")
         keys_path = self.tmp / "keys-mixed.json"
@@ -229,6 +292,7 @@ class HybridSignTest(unittest.TestCase):
         verify = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
         self.assertNotEqual(verify.returncode, 0, "classical-only sibling key must be refused when keyring requires PQ")
 
+    @_parallel_case
     def test_bad_ml_dsa_signature_never_falls_through_to_second_key(self) -> None:
         ed2, _, ed2_id, ed2_raw, _, _ = self._make_keypair("ft")
         keys_path = self.tmp / "keys-ft.json"
@@ -254,6 +318,7 @@ class HybridSignTest(unittest.TestCase):
         verify2 = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
         self.assertNotEqual(verify2.returncode, 0, "bad PQ signature must fail closed even without its paired Ed25519 entry")
 
+    @_parallel_case
     def test_encoding_duplicate_keys_alg_and_signature_count_checks(self) -> None:
         keys = self.keys(required=None)
         result, out = self.sign(keys)
@@ -290,6 +355,7 @@ class HybridSignTest(unittest.TestCase):
         p.write_text(json.dumps(bad_b64))
         self.assertNotEqual(self.script("verify", "--pointer", str(p), "--keys", str(keys)).returncode, 0)
 
+    @_parallel_case
     def test_multi_slot_ml_dsa_partners_and_concatenated_env_pem(self) -> None:
         _, pq2, _, _, pq2_id, pq2_raw = self._make_keypair("slot2")
         keys_path = self.tmp / "keys-multislot.json"
@@ -315,6 +381,7 @@ class HybridSignTest(unittest.TestCase):
         verify2 = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
         self.assertEqual(verify2.returncode, 0, verify2.stderr)
 
+    @_parallel_case
     def test_newer_upgrades_classical_current_to_hybrid_and_rejects_tampered_pq_current(self) -> None:
         p = {"schema": 1, "channel": "every-merge", "key": "a" * 64, "archive": f"web-bundles-{'b' * 64}.tar.gz",
              "sha256": "b" * 64, "size": 42, "outputs": "c" * 64, "abi": 2, "commit": "2" * 40,
@@ -347,6 +414,7 @@ class HybridSignTest(unittest.TestCase):
         self.assertEqual(replace.returncode, 0, replace.stderr)
         self.assertIn("replacing the published pointer", replace.stderr)
 
+    @_parallel_case
     def test_config_ring_keys_verifies_published_seq(self) -> None:
         ring_script = ROOT / "scripts/ci/cmux-config-ring.py"
         src = self.tmp / "ring-source.json"
@@ -356,7 +424,7 @@ class HybridSignTest(unittest.TestCase):
         for seq, dst in ((7, p7), (6, p6)):
             r = subprocess.run([sys.executable, str(ring_script), "payload", "--source", str(src),
                                 "--ring", "feat-cmux-next", "--seq", str(seq), "--now", "1000", "--out", str(dst)],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
         keys = self.keys(required=True)
         signed = self.tmp / "ring-signed.json"
@@ -369,17 +437,18 @@ class HybridSignTest(unittest.TestCase):
         forged.write_text(json.dumps({"schema": 1, "payload": base64.b64encode(forged_body).decode(), "signatures": []}))
         # With --keys: an unsigned or forged high-seq file is ignored (0) instead of blocking publishes.
         r_seq = subprocess.run([sys.executable, str(ring_script), "seq", "--published", str(forged), "--keys", str(keys)],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=60)
         self.assertEqual(r_seq.returncode, 0, r_seq.stderr)
         self.assertEqual(r_seq.stdout.strip(), "0")
         r_new = subprocess.run([sys.executable, str(ring_script), "newer", "--published", str(forged),
-                                "--payload", str(p7), "--keys", str(keys)], capture_output=True, text=True)
+                                "--payload", str(p7), "--keys", str(keys)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r_new.returncode, 0, r_new.stderr)
         # A legitimately signed higher-seq file still blocks a lower seq.
         r_old = subprocess.run([sys.executable, str(ring_script), "newer", "--published", str(signed),
-                                "--payload", str(p6), "--keys", str(keys)], capture_output=True, text=True)
+                                "--payload", str(p6), "--keys", str(keys)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r_old.returncode, 3, r_old.stdout + r_old.stderr)
 
+    @_parallel_case
     def test_machine_update_same_build_upgrade_verifies_per_binary_sha256(self) -> None:
         base = {
             "schema": 1,

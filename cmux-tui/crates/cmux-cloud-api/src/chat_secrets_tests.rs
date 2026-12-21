@@ -21,6 +21,7 @@ fn request(args: Value) -> Request {
         team: None,
         app_version: None,
         local_only: false,
+        cloud_backend: None,
         args,
     }
 }

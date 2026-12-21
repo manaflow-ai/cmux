@@ -147,7 +147,7 @@ impl Follows {
     }
 
     fn step_with(&self, hub: &Hub, local_sub: bool, ev: &HubEvent) -> Step {
-        let (id, rec) = (&ev.session_id, &ev.record);
+        let (id, rec) = (ev.session_id.as_str(), &ev.record);
         let local = ev.remote.is_none();
         let kind = if rec.dir == "mux" { rec.kind.as_str() } else { "" };
         let begins = local && kind == "transfer_out" && local_sub;
@@ -158,7 +158,7 @@ impl Follows {
         let Some(f) = map.get_mut(id) else {
             if begins {
                 map.insert(
-                    id.clone(),
+                    id.to_owned(),
                     Follow { held: Some(vec![ev.clone()]), ..Follow::default() },
                 );
                 self.any.store(true, Ordering::Relaxed);
@@ -366,7 +366,7 @@ async fn follow(
                 hub,
                 conn,
                 HubEvent {
-                    session_id: id.to_owned(),
+                    session_id: id.into(),
                     record: Arc::new(record),
                     remote: Some(RemoteRef {
                         peer: peer.name.clone(),

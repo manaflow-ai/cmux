@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice23_step_migration.py"
+lane = "manual"
+reason = "Step-table structural guard for Slice 23 migrated steps (fresh-chief-eval-unit, cmux-next-tab-switch-unit, ext-prompt-unit, web-bundles-report-env-unit) and host-ssh-fingerprints reuse=false invariant."

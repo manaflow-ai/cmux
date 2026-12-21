@@ -2,7 +2,9 @@
 //! symlink swap behind every `current` flip, read-only package trees and
 //! their removal.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+#[cfg(feature = "full")]
+use std::fs::TryLockError;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,9 +16,11 @@ use crate::sys;
 
 /// An acquired exclusive lock. Explicitly unlock before closing: a concurrent
 /// fork can inherit the descriptor until exec, keeping a close-only lock alive.
+#[cfg(feature = "full")]
 #[derive(Debug)]
 pub(crate) struct FileLock(File);
 
+#[cfg(feature = "full")]
 impl FileLock {
     pub(crate) fn try_acquire(file: File) -> std::result::Result<Self, TryLockError> {
         file.try_lock()?;
@@ -24,6 +28,7 @@ impl FileLock {
     }
 }
 
+#[cfg(feature = "full")]
 impl Drop for FileLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
@@ -220,7 +225,7 @@ fn write_fresh_if(
 /// also when another process creates it first (decision SV-R4: the server
 /// never changes a directory it did not just create; the policy paths in
 /// `cmux_server_core::access` are checked, and refused when wider, by
-/// [`crate::access`]).
+/// `crate::access`).
 pub fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
     if fs::metadata(path).is_ok_and(|m| m.is_dir()) {
         return Ok(());

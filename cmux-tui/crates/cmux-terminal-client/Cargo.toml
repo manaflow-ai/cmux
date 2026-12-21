@@ -27,10 +27,11 @@ getrandom.workspace = true
 ghostty-vt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 cmux-remote = { path = "../cmux-remote", default-features = false, features = ["direct-ws-server", "iroh-transport"] }
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["io-util", "net"] }

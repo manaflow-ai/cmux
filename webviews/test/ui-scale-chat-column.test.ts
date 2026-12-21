@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
+import { criticalNewTabCss, prerenderNewTabHtml } from "../scripts/agent-pane/prerenderNewTab.mjs";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -125,6 +126,15 @@ await requireBrowserLane("ui-scale-chat-column.test.ts", async () => {
 
       const newTab = await open("agent-pane.new-tab", "minimal-default", interfaceScale, chatZoom);
       const newTabBox = await measure(newTab, ".nt-box", effectiveScale);
+      // The interactive boot composer paints before React takes over, including in the tour.
+      await newTab.addStyleTag({ content: criticalNewTabCss() });
+      await newTab.evaluate((markup) => {
+        document.body.insertAdjacentHTML("afterbegin", markup);
+        document.getElementById("nt-boot")!.hidden = false;
+      }, prerenderNewTabHtml());
+      const bootBox = await measure(newTab, "#nt-boot .nt-box", effectiveScale);
+      expect(bootBox.left).toBeCloseTo(newTabBox.left, 1);
+      expect(bootBox.width).toBeCloseTo(newTabBox.width, 1);
       await newTab.close();
       // The New Tab composer takes the transcript's column, so Home's composer and the chat line up
       // (#34103): both keep the same fractional inset.

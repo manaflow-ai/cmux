@@ -5,7 +5,7 @@
 //! moved to claude-sr2-pipe, but nothing moved them, and a retry on the same
 //! login fails the same way until the limit resets five days later.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

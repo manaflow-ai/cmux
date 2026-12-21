@@ -10,25 +10,73 @@ description = "Per-machine git smart-HTTP cache: an agent's plain `git clone htt
 [lints]
 workspace = true
 
+[features]
+# Default enables the full smart-HTTP proxy, mirror manager, and cargo/archive caches.
+# Callers that only need pure git pkt-line framing, route parsing, gitconfig generation,
+# circuit-breaker/CPU helpers, switch markers, or auth-cache hashing (`auth`, `breaker`,
+# `cpu`, `gitconfig`, `pkt`, `route`, `switch`) can opt out of `server` to avoid pulling
+# `axum`, `reqwest`, `rustls`, `cmux-egress`, `tokio`, `futures-util`, and `flate2`.
+default = ["server"]
+server = [
+    "dep:axum",
+    "dep:bytes",
+    "dep:cmux-egress",
+    "dep:cmux-process",
+    "dep:cmux-scope",
+    "dep:cmux-transport-rewrite",
+    "dep:flate2",
+    "dep:futures-util",
+    "dep:libc",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:serde_json",
+    "dep:tokio",
+    "dep:tokio-util",
+]
+
 [dependencies]
-cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
-cmux-process.workspace = true
-cmux-scope.workspace = true
-cmux-transport-rewrite.workspace = true
-axum.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
+cmux-process = { workspace = true, optional = true }
+cmux-scope = { workspace = true, optional = true }
+cmux-transport-rewrite = { workspace = true, optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
 base64.workspace = true
-bytes.workspace = true
-flate2.workspace = true
-futures-util.workspace = true
+bytes = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
 hex.workspace = true
-libc.workspace = true
-reqwest = { workspace = true, features = ["stream"] }
-rustls.workspace = true
-serde_json.workspace = true
+libc = { workspace = true, optional = true }
+reqwest = { workspace = true, features = ["stream"], optional = true }
+rustls = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 sha2.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { workspace = true, features = ["io"] }
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"], optional = true }
+tokio-util = { version = "0.7", default-features = false, features = ["io"], optional = true }
 
 [dev-dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 tempfile = "3"
+
+[[example]]
+name = "git-cache"
+required-features = ["server"]
+
+[[test]]
+name = "archive"
+required-features = ["server"]
+
+[[test]]
+name = "crates"
+required-features = ["server"]
+
+[[test]]
+name = "seeded_secret"
+required-features = ["server"]
+
+[[test]]
+name = "tenant"
+required-features = ["server"]
+
+[[test]]
+name = "upstream_failing"
+required-features = ["server"]

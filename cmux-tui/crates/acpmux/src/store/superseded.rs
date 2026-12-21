@@ -135,10 +135,23 @@ fn leave_out_content(update: &mut Map<String, Value>) {
     }
 }
 
-/// A newest-first read of a log's records: what each tool call's newer updates already carry.
+/// Outcome of passing one record (scanned newest-first) through [`Superseded::read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupersededVerdict {
+    /// Keep `rec` as-is (possibly with superseded payload stripped in place).
+    Keep,
+    /// Keep `rec`, and drop the previously kept newer record at `slot`.
+    DropSlot(usize),
+    /// Omit `rec` itself: newer delivered record(s) in this read already supersede it completely.
+    DropCurrent,
+}
+
+/// A newest-first read of a log's records: what each tool call's and subagent's newer updates
+/// already carry.
 #[derive(Default)]
 pub struct Superseded {
     calls: HashMap<String, Call>,
+    subagents: HashMap<String, SubagentSeen>,
 }
 
 #[derive(Default)]
@@ -147,6 +160,95 @@ struct Call {
     fields: BTreeSet<String>,
     /// Where the read keeps the oldest update of the call it holds, when a newer one covers it.
     held: Option<usize>,
+}
+
+#[derive(Default)]
+struct SubagentSeen {
+    /// Non-cumulative fields of `_meta.acpmux.subagents[*]` already delivered by newer records.
+    fields: BTreeSet<String>,
+    /// `parentMessages[*].id` values already delivered by newer records.
+    parent_messages: HashSet<String>,
+    /// Whether a newer delivered record carried `workflowAgentsFull: true`.
+    workflow_agents_full: bool,
+    /// Whether at least one newer delivered record for this subagent was kept in this read.
+    seen_newer: bool,
+}
+
+/// Collects the tracked non-cumulative fields of a subagent change object (or unannotated update),
+/// plus whether it carries incremental `workflowAgents` and `workflowAgentsFull`.
+fn subagent_change_fields(
+    change: &Map<String, Value>,
+    seen_started_at: bool,
+) -> (BTreeSet<String>, bool, bool) {
+    let mut out = BTreeSet::new();
+    let mut has_workflow_agents = false;
+    let workflow_agents_full = change.get("workflowAgentsFull") == Some(&Value::Bool(true));
+    for (key, value) in change {
+        match key.as_str() {
+            "id" | "subagentSessionId" | "sessionUpdate" | "state" | "parentMessages"
+            | "workflowAgentsFull" => {}
+            // `elapsedMs` is derived from `startedAt`; once a newer record supplies `startedAt`,
+            // older `elapsedMs` ticks add no information.
+            "elapsedMs" if seen_started_at => {}
+            // `subagentFold.ts` only treats `background === true` as sticky.
+            "background" => {
+                if value == &Value::Bool(true) {
+                    out.insert(key.clone());
+                }
+            }
+            "workflowAgents" => {
+                if value.as_array().is_some_and(|a| !a.is_empty()) {
+                    has_workflow_agents = true;
+                }
+            }
+            _ => {
+                out.insert(key.clone());
+            }
+        }
+    }
+    (out, has_workflow_agents, workflow_agents_full)
+}
+
+/// Removes `params.update.parentMessages` when `_meta.acpmux.subagents` already holds
+/// `parentMessages`, eliminating the legacy 2x duplication on disk reads.
+fn strip_duplicate_update_parent_messages(rec: &mut EventRecord) {
+    let has_meta_msgs = rec
+        .msg
+        .pointer("/params/_meta/acpmux/subagents")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|c| c.get("parentMessages").is_some()));
+    if has_meta_msgs
+        && let Some(update) = rec.msg.pointer_mut("/params/update").and_then(Value::as_object_mut)
+    {
+        update.remove("parentMessages");
+    }
+}
+
+/// Filters `obj["parentMessages"]` in place to entries whose `id` is not in `seen`, returning
+/// whether any unseen entries remain. Entries lacking a string `id` are always preserved.
+fn retain_unseen_parent_messages(obj: &mut Map<String, Value>, seen: &HashSet<String>) -> bool {
+    let Some(Value::Array(msgs)) = obj.get_mut("parentMessages") else {
+        return false;
+    };
+    msgs.retain(|m| match m.get("id").and_then(Value::as_str) {
+        Some(id) => !seen.contains(id),
+        None => true,
+    });
+    let any_left = !msgs.is_empty();
+    if !any_left {
+        obj.remove("parentMessages");
+    }
+    any_left
+}
+
+fn record_parent_message_ids(obj: &Map<String, Value>, out: &mut HashSet<String>) {
+    if let Some(msgs) = obj.get("parentMessages").and_then(Value::as_array) {
+        for m in msgs {
+            if let Some(id) = m.get("id").and_then(Value::as_str) {
+                out.insert(id.to_owned());
+            }
+        }
+    }
 }
 
 impl Superseded {
@@ -159,9 +261,8 @@ impl Superseded {
     }
 
     /// Reads `rec`, the next older record of the read, which stays at `slot` of the read; its
-    /// content goes when a newer update of its call replaces it. Returns the slot of a newer
-    /// record that `rec` makes moot: an update of the same call newer ones cover, kept only while
-    /// it was the oldest of its call.
+    /// superseded content goes when a newer update replaces it. Returns whether to keep `rec`,
+    /// drop an older-kept slot (`DropSlot`), or omit `rec` itself (`DropCurrent`).
     ///
     /// `delivered` says whether a record goes out whole (a page stubs one too big for a message,
     /// `hub/paging.rs` `fit`): a newer record that does not supersedes nothing older.
@@ -170,26 +271,43 @@ impl Superseded {
         rec: &mut EventRecord,
         slot: usize,
         delivered: impl FnOnce(&EventRecord) -> bool,
-    ) -> Option<usize> {
-        // Older than a prompt: no newer update of this read is of the same call.
+    ) -> SupersededVerdict {
+        // Older than a prompt: no newer tool-call update of this read is of the same call.
+        // Subagent session ids are globally unique across turns (background subagents span many
+        // turns), so `self.subagents` is intentionally retained across prompts.
         if starts_prompt(rec.dir.as_bytes(), rec.kind.as_bytes()) {
             self.calls.clear();
-            return None;
+            return SupersededVerdict::Keep;
+        }
+        if rec.dir == "in"
+            && matches!(
+                rec.kind.as_str(),
+                "subagent_progress" | "subagent_state_update" | "subagent_spawned"
+            )
+        {
+            return self.read_subagent(rec, delivered);
         }
         if rec.kind != "tool_call" && rec.kind != "tool_call_update" {
-            return None;
+            return SupersededVerdict::Keep;
         }
-        let (key, plain) = call_of(rec)?;
+        let Some((key, plain)) = call_of(rec) else {
+            return SupersededVerdict::Keep;
+        };
         if rec.kind == "tool_call" {
             // The call's start: older than every update of it.
             return if delivered(rec) {
-                self.calls.remove(&key).and_then(|call| call.held)
+                self.calls
+                    .remove(&key)
+                    .and_then(|call| call.held)
+                    .map_or(SupersededVerdict::Keep, SupersededVerdict::DropSlot)
             } else {
-                None
+                SupersededVerdict::Keep
             };
         }
         let newer = self.calls.get(&key).map(|call| call.fields.contains("content"));
-        let update = update_of(rec)?;
+        let Some(update) = update_of(rec) else {
+            return SupersededVerdict::Keep;
+        };
         let fields = fields(update);
         let output = plain && only_output(update, &fields);
         if output && newer == Some(true) {
@@ -198,17 +316,137 @@ impl Superseded {
         let ends =
             matches!(update.get("status").and_then(Value::as_str), Some("completed" | "failed"));
         if !delivered(rec) {
-            return None;
+            return SupersededVerdict::Keep;
         }
         let Some(call) = self.calls.get_mut(&key) else {
             self.calls.insert(key, Call { fields, held: None });
-            return None;
+            return SupersededVerdict::Keep;
         };
         if output && !ends && fields.is_subset(&call.fields) {
-            return call.held.replace(slot);
+            return call
+                .held
+                .replace(slot)
+                .map_or(SupersededVerdict::Keep, SupersededVerdict::DropSlot);
         }
         call.fields.extend(fields);
-        call.held.take()
+        call.held.take().map_or(SupersededVerdict::Keep, SupersededVerdict::DropSlot)
+    }
+
+    fn read_subagent(
+        &mut self,
+        rec: &mut EventRecord,
+        delivered: impl FnOnce(&EventRecord) -> bool,
+    ) -> SupersededVerdict {
+        strip_duplicate_update_parent_messages(rec);
+        if rec.kind != "subagent_progress" {
+            // Never drop `subagent_state_update` / `subagent_spawned`, but record the fields and
+            // `parentMessages` IDs they already deliver so older `subagent_progress` ticks below
+            // them can be deduplicated cleanly.
+            if !delivered(rec) {
+                return SupersededVerdict::Keep;
+            }
+            if let Some(changes) =
+                rec.msg.pointer("/params/_meta/acpmux/subagents").and_then(Value::as_array)
+            {
+                for change in changes.iter().filter_map(Value::as_object) {
+                    let Some(id) = change.get("id").and_then(Value::as_str) else { continue };
+                    let entry = self.subagents.entry(id.to_owned()).or_default();
+                    let (rec_fields, _, wf_full) =
+                        subagent_change_fields(change, entry.fields.contains("startedAt"));
+                    entry.seen_newer = true;
+                    entry.fields.extend(rec_fields);
+                    if wf_full {
+                        entry.workflow_agents_full = true;
+                    }
+                    record_parent_message_ids(change, &mut entry.parent_messages);
+                }
+            }
+            return SupersededVerdict::Keep;
+        }
+
+        // Only deduplicate well-formed single-subagent `subagent_progress` updates.
+        let is_progress = rec.msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str)
+            == Some("subagent_progress");
+        if !is_progress {
+            return SupersededVerdict::Keep;
+        }
+        let (subagent_id, has_meta_entry) =
+            match rec.msg.pointer("/params/_meta/acpmux/subagents").and_then(Value::as_array) {
+                Some(arr) if arr.len() == 1 => {
+                    let Some(id) = arr[0].get("id").and_then(Value::as_str) else {
+                        return SupersededVerdict::Keep;
+                    };
+                    (id.to_owned(), true)
+                }
+                Some(_) => return SupersededVerdict::Keep,
+                None => {
+                    let Some(id) =
+                        rec.msg.pointer("/params/update/subagentSessionId").and_then(Value::as_str)
+                    else {
+                        return SupersededVerdict::Keep;
+                    };
+                    (id.to_owned(), false)
+                }
+            };
+
+        // Prune already-delivered `parentMessages` from this older `subagent_progress` BEFORE
+        // measuring its size so a legacy bloated tick shrinks cleanly if kept for unseen fields.
+        let mut has_unseen_parent_messages = false;
+        let seen_started_at =
+            self.subagents.get(&subagent_id).is_some_and(|s| s.fields.contains("startedAt"));
+        let (rec_fields, has_workflow_agents, wf_full) = {
+            let change_obj = if has_meta_entry {
+                rec.msg
+                    .pointer_mut("/params/_meta/acpmux/subagents/0")
+                    .and_then(Value::as_object_mut)
+            } else {
+                rec.msg.pointer_mut("/params/update").and_then(Value::as_object_mut)
+            };
+            let Some(change_obj) = change_obj else {
+                return SupersededVerdict::Keep;
+            };
+            if let Some(seen) = self.subagents.get(&subagent_id) {
+                has_unseen_parent_messages =
+                    retain_unseen_parent_messages(change_obj, &seen.parent_messages);
+            } else if change_obj
+                .get("parentMessages")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+            {
+                has_unseen_parent_messages = true;
+            }
+            subagent_change_fields(change_obj, seen_started_at)
+        };
+
+        if let Some(seen) = self.subagents.get(&subagent_id) {
+            let unseen_workflow_agents = has_workflow_agents && !seen.workflow_agents_full;
+            if seen.seen_newer
+                && !has_unseen_parent_messages
+                && !unseen_workflow_agents
+                && rec_fields.is_subset(&seen.fields)
+            {
+                return SupersededVerdict::DropCurrent;
+            }
+        }
+
+        if !delivered(rec) {
+            return SupersededVerdict::Keep;
+        }
+        let entry = self.subagents.entry(subagent_id).or_default();
+        entry.seen_newer = true;
+        entry.fields.extend(rec_fields);
+        if wf_full {
+            entry.workflow_agents_full = true;
+        }
+        let change_obj = if has_meta_entry {
+            rec.msg.pointer("/params/_meta/acpmux/subagents/0").and_then(Value::as_object)
+        } else {
+            rec.msg.pointer("/params/update").and_then(Value::as_object)
+        };
+        if let Some(obj) = change_obj {
+            record_parent_message_ids(obj, &mut entry.parent_messages);
+        }
+        SupersededVerdict::Keep
     }
 }
 

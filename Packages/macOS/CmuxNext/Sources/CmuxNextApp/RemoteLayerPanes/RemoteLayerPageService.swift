@@ -15,12 +15,13 @@ extension RemoteLayerPaneView: InternalPageFocusing { var focusTarget: NSView { 
 /// Any-content page tabs, the App's side (where tabs open and retitle); the panes are ``RemoteLayerPanes``.
 final class RemoteLayerPageService: InternalPageProvider {
     private weak var services: AppServices?
+    private var tabImages: [String: TabImage] = [:]
     let panes: RemoteLayerPanes
 
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: .of(.main))
+                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }))
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
         panes.storeTabID = { [weak services] key in
@@ -42,9 +43,13 @@ final class RemoteLayerPageService: InternalPageProvider {
     func route(for key: String) -> String? { panes.route(for: key) }
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
-    func tabClosed(_ key: String) { panes.close(key) }
+    func tabClosed(_ key: String) { panes.close(key); tabImages.removeValue(forKey: key) }
 
-    func tabImage(for key: String) -> TabImage? { panes.icon(for: key) }
+    func tabImage(for key: String) -> TabImage? {
+        guard let image = panes.icon(for: key) else { tabImages.removeValue(forKey: key); return nil }
+        if let cached = tabImages[key], cached.cgImage === image { return cached }
+        let wrapped = TabImage(image); tabImages[key] = wrapped; return wrapped
+    }
 
     /// The pane `remoteLayer.open`'s `pane` names where a window shows it, by its id or its resource id. One of a workspace
     /// no window shows (`workspace create` makes one in the background) has none: the one daemon that holds it has its model.

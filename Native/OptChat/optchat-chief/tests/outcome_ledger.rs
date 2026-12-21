@@ -11,7 +11,7 @@
 //! once its window passes instead (Lucas's latency plan, item 3): no
 //! `[untold]` Chief turn relays it.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

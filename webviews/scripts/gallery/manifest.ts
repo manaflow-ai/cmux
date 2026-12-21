@@ -108,26 +108,42 @@ export function manifestCases(entries: GalleryEntry[], options: ManifestOptions 
   const windows = options.windows === "all" ? Object.keys(WINDOW_PRESETS) : list(options.windows ?? "16x9");
   const layouts = options.layouts === "all" ? Object.keys(PANE_LAYOUTS) : list(options.layouts ?? "one");
   // Window mode varies the window and the panes; component mode varies the pane width.
+  // Hoist chrome metrics & pane size computation outside the 6-deep loop (avoids reading MetricTunables.swift per case).
+  const chromeMetrics = frame === "window" ? readChromeMetrics() : undefined;
   const shapes =
     frame === "window"
-      ? windows.flatMap((window) => layouts.map((layout) => ({ window, layout })))
+      ? windows.flatMap((window) =>
+          layouts.map((layout) => ({
+            window,
+            layout,
+            size: entryPaneSize(window, layout as never, "comfortable", chromeMetrics!),
+          })),
+        )
       : widths.map((width) => ({ width }));
+  const themeSchemes = themes.map((theme) => ({
+    theme,
+    colorScheme: themeIsDark(byName.get(theme)!) ? ("dark" as const) : ("light" as const),
+  }));
   const backgrounds = options.backgrounds === "all" ? [...BACKGROUNDS] : list(options.backgrounds ?? "none");
   for (const name of backgrounds)
     if (!(BACKGROUNDS as readonly string[]).includes(name))
       throw new Error(`no gallery background ${JSON.stringify(name)}`);
+  const wantedEntries = options.entries ?? [];
+  const variantFilter = options.variants?.length ? new Set(options.variants) : undefined;
+  const limit = typeof options.limit === "number" && options.limit > 0 ? Math.trunc(options.limit) : undefined;
+  if (limit === 0) return [];
   const cases: ManifestCase[] = [];
-  for (const entry of entries.filter((candidate) => matches(candidate.id, options.entries ?? []))) {
-    if (entry.host === "native") continue;
+  outer: for (const entry of entries) {
+    if (!matches(entry.id, wantedEntries) || entry.host === "native") continue;
     const presets = entry.widths ?? WIDTHS;
-    for (const variant of Object.keys(entry.variants).filter((name) =>
-      options.variants?.length ? options.variants.includes(name) : true,
-    ))
-      for (const locale of locales)
-        for (const theme of themes)
-          for (const shape of shapes)
+    const sourcePath = options.sourcePaths?.get(entry.id);
+    for (const variant of Object.keys(entry.variants)) {
+      if (variantFilter && !variantFilter.has(variant)) continue;
+      const height = frame === "component" ? stageHeight(entry, variant) : 0;
+      for (const locale of locales) {
+        for (const { theme, colorScheme } of themeSchemes) {
+          for (const shape of shapes) {
             for (const background of backgrounds) {
-              const colorScheme = themeIsDark(byName.get(theme)!) ? "dark" : "light";
               const base = {
                 entry: entry.id,
                 variant,
@@ -135,11 +151,11 @@ export function manifestCases(entries: GalleryEntry[], options: ManifestOptions 
                 theme,
                 colorScheme,
                 ...(background !== "none" ? { background } : {}),
-                ...(options.sourcePaths?.get(entry.id) ? { source: options.sourcePaths.get(entry.id)! } : {}),
+                ...(sourcePath ? { source: sourcePath } : {}),
               };
               if ("window" in shape) {
                 // The viewport is the surface's real pane size in that window (nothing native drawn).
-                const size = entryPaneSize(shape.window, shape.layout as never, "comfortable", readChromeMetrics());
+                const { size } = shape;
                 const id = [
                   entry.id,
                   variant,
@@ -178,20 +194,27 @@ export function manifestCases(entries: GalleryEntry[], options: ManifestOptions 
                 cases.push({
                   id,
                   path_or_url: "frame.html",
-                  params: { ...base, frame: "component", width: px, height: stageHeight(entry, variant) },
+                  params: { ...base, frame: "component", width: px, height },
                 });
               }
+              if (limit !== undefined && cases.length >= limit) break outer;
             }
+          }
+        }
+      }
+    }
   }
-  return options.limit ? cases.slice(0, options.limit) : cases;
+  return cases;
 }
 
 /** The experiment cases (`--experiments`): per arm, one measured run of the script and its strips. */
 export function experimentCases(entries: GalleryEntry[], options: ManifestOptions = {}): ManifestCase[] {
   const base = manifestCases(entries, { ...options, frame: "component", limit: undefined });
+  const entryById = new Map<string, GalleryEntry>();
+  for (const entry of entries) if (!entryById.has(entry.id)) entryById.set(entry.id, entry);
   const cases: ManifestCase[] = [];
   for (const item of base) {
-    const entry = entries.find((candidate) => candidate.id === item.params.entry);
+    const entry = entryById.get(String(item.params.entry));
     const experiment = entry?.experiment;
     if (!experiment) continue;
     for (const arm of Object.keys(experiment.definition.arms)) {

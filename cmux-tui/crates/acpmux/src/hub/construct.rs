@@ -291,6 +291,7 @@ impl Hub {
             recap_due: StdMutex::new(HashMap::new()),
             host_moved: StdMutex::new(HashSet::new()),
             recap_wake: Arc::new(Notify::new()),
+            migration_fence: migration_fence::OwnershipEpochFence::default(),
             surge_triage_due: StdMutex::new(HashMap::new()),
             surge_triager: StdMutex::new(None),
             surge_inbox: StdMutex::new(None),
@@ -547,6 +548,13 @@ impl Hub {
 
     pub fn subscribe(&self) -> broadcast::Receiver<HubEvent> {
         self.events.subscribe()
+    }
+
+    /// Subscribes to the control-plane event bus (all hub events except high-frequency local
+    /// streaming token/thinking chunks). Internal lifecycle/state watchers use this so streaming
+    /// bursts from many concurrent subagents never cause them to lag.
+    pub fn subscribe_control(&self) -> broadcast::Receiver<HubEvent> {
+        self.events.control.subscribe()
     }
 
     /// Which connections each event wakes (`server/interest.rs`): a connection's fan-out reads

@@ -393,6 +393,11 @@ pub trait AgentPort: Send + Sync {
     }
     /// Stops routing the session's signals and removes the session.
     fn end_session(&self, session: &str) -> Result<(), String>;
+    /// Retire a legacy turn with the wrong authority before replay,
+    /// keeping its journal until the last page is safely folded.
+    fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
+        self.cancel(session)
+    }
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
     /// The names of every session this daemon holds (`_acpmux/sessions`).
@@ -1817,6 +1822,16 @@ impl AgentPort for Acpmux {
             .and_then(|_| events(&client, session, after));
         client.close();
         read
+    }
+
+    fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
+        self.client()?
+            .request(
+                "_acpmux/kill",
+                json!({"sessionId": session, "purge": false}),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("stop: {e}"))
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {

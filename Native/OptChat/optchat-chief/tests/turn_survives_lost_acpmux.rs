@@ -8,7 +8,7 @@
 //! resume note once acpmux is back, and a failed `session/new` is tried
 //! again with a backoff.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

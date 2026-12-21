@@ -10,7 +10,14 @@ import type { Subagent } from "../subagents/subagent";
 import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
 import { AgentNamesContext, AgentOpenContext, agentViews } from "./agentNames";
 import { GuestActionsBoundary } from "./GuestActionsBoundary";
-import { buildHelperLinks, descendantSessions, findSessionByConversationId, HelperLinksContext } from "./helperLinks";
+import {
+  buildHelperLinks,
+  descendantSessions,
+  findSessionByConversationId,
+  helperDisplayTitle,
+  HelperLinksContext,
+  isHelperIdText,
+} from "./helperLinks";
 import { Markdown } from "./Markdown";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -111,7 +118,12 @@ test("8-char helper conversationId prefixes link to child subagents instead of G
   );
 
   const helperButtons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
-  expect(helperButtons.map((btn) => btn.textContent)).toEqual(["af37618c", "2b09c4c9", "201cce8a", "f8219bfa"]);
+  expect(helperButtons.map((btn) => btn.textContent)).toEqual([
+    "Codebase Researcher",
+    "Test Runner",
+    "PR Reviewer",
+    "Docs Auditor",
+  ]);
   expect(helperButtons[0]!.getAttribute("aria-label")).toBe("Codebase Researcher — Inspect markdown auto-linker");
   expect(helperButtons[1]!.getAttribute("aria-label")).toBe("Test Runner");
 
@@ -160,8 +172,8 @@ test("full UUIDs, inline code helper ids, and conversation:// links open matchin
 
   const buttons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
   expect(buttons.map((btn) => btn.textContent)).toEqual([
-    "af37618c-1111-4222-8333-444444444444",
-    "af37618c",
+    "Codebase Researcher",
+    "Codebase Researcher",
     "Codebase Researcher",
     "Short",
   ]);
@@ -210,7 +222,7 @@ test("child subsessions match by sessionId or agentSessionId (full or prefix) an
   );
 
   const buttons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
-  expect(buttons.map((btn) => btn.textContent)).toEqual(["b7e4d1a0", "sess-c0ffee12-9999", "Other"]);
+  expect(buttons.map((btn) => btn.textContent)).toEqual(["Build Verifier", "Build Verifier", "Other"]);
   expect(buttons[0]!.getAttribute("data-helper-kind")).toBe("subsession");
   expect(buttons[0]!.getAttribute("aria-label")).toBe("Build Verifier");
 
@@ -330,9 +342,112 @@ test("standalone AgentOpenContext and SubsessionContext resolve helpers and Gues
   expect(guest.querySelectorAll("button[data-helper-link]")).toHaveLength(0);
 
   const liveButtons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
-  expect(liveButtons.map((btn) => btn.textContent)).toEqual(["af37618c", "2b09c4c9"]);
+  expect(liveButtons.map((btn) => btn.textContent)).toEqual(["Explorer", "Helper Session"]);
   await act(async () => liveButtons[0]!.click());
   await act(async () => liveButtons[1]!.click());
   expect(openedAgents).toEqual(["toolu_sub"]);
   expect(openedSessions).toEqual(["sess-1"]);
+});
+
+test("raw helper id links upgrade to helper titles while custom labels and untitled helpers stay intact", async () => {
+  const opened: string[] = [];
+  const agents: Subagent[] = [
+    makeAgent({
+      id: "call_reviewer",
+      agentId: "47826000-1111-4222-8333-444444444444",
+      name: "Independent PR Reviewer & Lander",
+      harness: "antigravity",
+    }),
+    makeAgent({
+      id: "call_untitled_uuid",
+      agentId: "8dfcadcf-2222-4333-8444-555555555555",
+      name: "8dfcadcf-2222-4333-8444-555555555555",
+      harness: "antigravity",
+    }),
+    makeAgent({
+      id: "call_generic_name",
+      agentId: "7e6d5c4b-3333-4444-8555-666666666666",
+      name: "Subagent",
+      harness: "antigravity",
+    }),
+    makeAgent({
+      id: "call_generic_with_task",
+      agentId: "6d5c4b3a-4444-4555-8666-777777777777",
+      name: "Helper",
+      task: "Audit egress allowlist",
+      harness: "antigravity",
+    }),
+  ];
+  const childSessions: AcpmuxSessionEntry[] = [
+    makeSession({
+      sessionId: "sess-untitled-1",
+      agentSessionId: "5c4b3a29-5555-4666-8777-888888888888",
+      startedBy: "parent-chat",
+      displayTitle: "sess-untitled-1",
+    }),
+  ];
+  const helpers = buildHelperLinks({
+    agents,
+    childSessions,
+    openSubagent: (id) => opened.push(id),
+    openSession: (id) => opened.push(id),
+  });
+
+  const md = [
+    "Bare 47826000, code `47826000`, link [47826000](conversation://47826000-1111-4222-8333-444444444444),",
+    "code link [`47826000`](conversation://47826000-1111-4222-8333-444444444444),",
+    "href link [conversation://47826000-1111-4222-8333-444444444444](conversation://47826000-1111-4222-8333-444444444444),",
+    "custom [Wave 49 reviewer](conversation://47826000-1111-4222-8333-444444444444).",
+    "Untitled: 8dfcadcf, 7e6d5c4b, 5c4b3a29. Task promoted: 6d5c4b3a.",
+  ].join(" ");
+
+  const container = await render(
+    <HelperLinksContext.Provider value={helpers}>
+      <Markdown githubRepository="manaflow-ai/cmux">{md}</Markdown>
+    </HelperLinksContext.Provider>,
+  );
+
+  const buttons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
+  expect(buttons.map((btn) => btn.textContent)).toEqual([
+    "Independent PR Reviewer & Lander",
+    "Independent PR Reviewer & Lander",
+    "Independent PR Reviewer & Lander",
+    "Independent PR Reviewer & Lander",
+    "Independent PR Reviewer & Lander",
+    "Wave 49 reviewer",
+    "8dfcadcf",
+    "7e6d5c4b",
+    "5c4b3a29",
+    "Audit egress allowlist",
+  ]);
+
+  await act(async () => buttons[0]!.click());
+  await act(async () => buttons[6]!.click());
+  await act(async () => buttons[8]!.click());
+  expect(opened).toEqual(["call_reviewer", "call_untitled_uuid", "sess-untitled-1"]);
+});
+
+test("isHelperIdText and helperDisplayTitle distinguish real titles from raw ids and generic fallbacks", () => {
+  const target = {
+    id: "call_47826000",
+    label: "Independent PR Reviewer & Lander",
+    ids: ["call_47826000", "47826000-1111-4222-8333-444444444444"],
+  };
+  expect(isHelperIdText("47826000", target)).toBe(true);
+  expect(isHelperIdText("`47826000`", target)).toBe(true);
+  expect(isHelperIdText("47826000-1111-4222-8333-444444444444", target)).toBe(true);
+  expect(isHelperIdText("conversation://47826000-1111-4222-8333-444444444444", target)).toBe(true);
+  expect(isHelperIdText("call_47826000", target)).toBe(true);
+  expect(isHelperIdText("Wave 49 reviewer", target)).toBe(false);
+  expect(isHelperIdText("47826000 (reviewer)", target)).toBe(false);
+
+  expect(helperDisplayTitle(target)).toBe("Independent PR Reviewer & Lander");
+  expect(helperDisplayTitle({ ...target, label: "Subagent" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "Helper" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "Sub-session" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "Agent" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "47826000" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "call_47826000" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "claude/optchat-a1b2c3d4" })).toBeUndefined();
+  expect(helperDisplayTitle({ ...target, label: "Helper One" })).toBe("Helper One");
 });
