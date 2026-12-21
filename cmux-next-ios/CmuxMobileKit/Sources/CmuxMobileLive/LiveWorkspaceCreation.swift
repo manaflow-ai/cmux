@@ -734,6 +734,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         case .terminal: "terminal"
         case .browser: "browser"
         case .agent: "agent"
+        case .simulator: "simulator"
         }
     }
 
