@@ -147,7 +147,11 @@ public final class TerminalTabHost {
 
     /// The tab grid is about to show this tab's card.
     public func prepareCard() {
-        model.captureSnapshot()
+        // The page's frame is copied here and composed off the main thread: this runs in the
+        // tap that opens the grid, before the zoom's first frame, and the composing on the main
+        // thread held that frame 8 to 10 ms (a 60 Hz frame's budget is 16.7). The page itself
+        // flies in the zoom; its card shows this still only once the grid has settled.
+        model.refreshCardSnapshot()
         // The grid opens: the page becomes a picture in its card. TabsKit
         // does not lay the page out again until it zooms back in, so it is
         // taken out of accessibility and hit-testing here; the page's next

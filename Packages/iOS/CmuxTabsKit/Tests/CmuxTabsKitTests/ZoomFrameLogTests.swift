@@ -97,6 +97,25 @@ struct ZoomFrameLogTests {
         #expect(s.inputSource == "call" && abs(s.inputMs - 8) < 0.01 && s.missed == 0)
     }
 
+    /// A zoom that moved in the call that started it (its first step taken there) is timed to
+    /// the first frame that shows that step, not to the call (2026-12-20: a Done read 14 ms from
+    /// the touch when its first frame came 71 ms after the call, and that 71 ms counted as a
+    /// missed frame of its motion).
+    @Test func aStartThatMovedInTheCallIsTimedToItsFirstFrame() throws {
+        var log = ZoomFrameLog()
+        log.begin(at: 2, toOverview: false, input: 1.986)
+        log.moved()
+        log.frame(at: 2.071, nominal: 1.0 / 60)
+        log.moved()
+        log.frame(at: 2.071 + 1.0 / 60, nominal: 1.0 / 60)
+        log.frame(at: 2.071 + 2.0 / 60, nominal: 1.0 / 60)
+        let ended = log.end(maxFPS: 60)
+        let s = try #require(ended)
+        #expect(abs(s.inputMs - 85) < 0.01)
+        #expect(abs(s.startMs - 71) < 0.01)
+        #expect(s.missed == 0 && s.heldFrames == 0)
+    }
+
     /// A reversal mid-flight is timed from its input to the next frame shown.
     @Test func timesAReversalToItsNextFrame() throws {
         var log = ZoomFrameLog()
