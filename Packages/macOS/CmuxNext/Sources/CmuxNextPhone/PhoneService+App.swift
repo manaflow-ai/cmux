@@ -1,11 +1,8 @@
-import CmuxNextControl
-import CmuxNextPhone
-import Foundation
+public import Foundation
 
 extension PhoneService {
-    /// The app's phone service for `launch`: iOS simulators, Android emulators and real phones.
-    static func app(launch: LaunchIdentity) -> PhoneService {
-        let folder = SidebarSnapshotFile.buildDirectory(launch: launch).appending(path: "phone", directoryHint: .isDirectory)
+    /// The app's phone service, keeping recordings under `folder`: iOS simulators, Android emulators and real phones.
+    public static func app(folder: URL) -> PhoneService {
         // One SimulatorKit host serves the iOS backend's input and the phone tabs' live screens; one registry the real-phone drivers.
         let simulatorKit = SimulatorKitHID(developerDirectory: SimulatorKitHID.selectedDeveloperDirectory()), drivers = IPhoneDriverRegistry()
         let backend = PlatformPhoneBackend(ios: XcodePhoneBackend(simulatorKit: simulatorKit, drivers: drivers),

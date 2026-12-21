@@ -345,7 +345,7 @@ final class AppServices {
     private(set) lazy var tasks = TasksPageService(services: self)
     /// Phone tabs: iOS simulators, Android emulators and real phones, recordings, feedback to Chief
     /// (plans/cmux-next/phone.md, simulators-DESIGN.md).
-    private(set) lazy var phones = PhoneService.app(launch: environment.launch)
+    private(set) lazy var phones = PhoneService.app(folder: SidebarSnapshotFile.buildDirectory(launch: environment.launch).appending(path: "phone", directoryHint: .isDirectory))
     private(set) lazy var phoneFeedback = PhoneChiefFeedback(chief: home.chief)
     /// The Task Manager page and Kill Process (`TaskManagerPageService`).
     private(set) lazy var taskManager = TaskManagerPageService(services: self)
