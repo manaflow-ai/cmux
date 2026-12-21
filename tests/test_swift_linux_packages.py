@@ -315,7 +315,12 @@ def check_listed_fleet_priority(failures: list[str]) -> None:
         (scratch / "scripts/ci/swift-linux-packages.txt").write_text("Packages/Shared/Listed ListedTests\n")
         (scratch / "client").mkdir()
         (scratch / "client/ci-client.py").write_text(
-            "import json, os, sys\nopen(os.environ['FAKE_CLIENT_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            "import json, os, sys\n"
+            "fd = os.open(os.environ['FAKE_CLIENT_LOG'], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)\n"
+            "try:\n"
+            "    os.write(fd, (json.dumps(sys.argv[1:]) + '\\n').encode())\n"
+            "finally:\n"
+            "    os.close(fd)\n")
         (scratch / "tmp").mkdir()
         log = scratch / "client.log"
         env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(scratch / "tmp"), "HOME": str(scratch),
@@ -364,7 +369,12 @@ def check_listed_sharding(failures: list[str]) -> None:
         shutil.copy(LIST, scratch / "scripts/ci/swift-linux-packages.txt")
         (scratch / "client").mkdir()
         (scratch / "client/ci-client.py").write_text(
-            "import json, os, sys\nopen(os.environ['FAKE_CLIENT_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            "import json, os, sys\n"
+            "fd = os.open(os.environ['FAKE_CLIENT_LOG'], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)\n"
+            "try:\n"
+            "    os.write(fd, (json.dumps(sys.argv[1:]) + '\\n').encode())\n"
+            "finally:\n"
+            "    os.close(fd)\n")
         (scratch / "scripts/ci/package-test-lane.sh").write_text(
             "#!/bin/bash\n"
             "set -euo pipefail\n"
@@ -410,7 +420,7 @@ def check_listed_sharding(failures: list[str]) -> None:
 
         # 2) Local listed sharding + clean .build preservation when one package hands off to Mac fallback.
         local_by_shard: dict[int, list[str]] = {}
-        fail_pkg = fleet_by_shard[1][0]
+        fail_pkg = sorted(fleet_by_shard[1])[0]
         for shard in (1, 2, 3):
             log = scratch / f"local-{shard}.log"
             tmp = scratch / f"tmp-local-{shard}"
@@ -435,7 +445,10 @@ def check_listed_sharding(failures: list[str]) -> None:
                     if sibling != fail_pkg and (sibling not in passed or not (scratch / sibling / ".build/stamp").is_file()):
                         failures.append(f"passing sibling {sibling} lost its .build or passed record")
 
-        if local_by_shard != fleet_by_shard:
+        all_local = [p for shard in (1, 2, 3) for p in local_by_shard[shard]]
+        if len(all_local) != len(set(all_local)) or len(all_fleet) != len(set(all_fleet)):
+            failures.append(f"duplicate packages in shard assignment: local={local_by_shard}, fleet={fleet_by_shard}")
+        if {s: sorted(ps) for s, ps in local_by_shard.items()} != {s: sorted(ps) for s, ps in fleet_by_shard.items()}:
             failures.append("local listed shard assignment differs from fleet-suites shard assignment")
 
         # 3) Partial PR LISTED_ROWS runs only in the row's assigned shard and exits 0 in the other two.
