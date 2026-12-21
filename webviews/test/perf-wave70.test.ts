@@ -320,6 +320,16 @@ describe("perf-wave70: pages/tasks/model", () => {
       people: ["u1", "u2", "u3", "u4", "u5"],
       agents: ["claude", "codex", "opencode", "custom-a", "custom-b", "zeta"],
     });
+
+    // Duplicate terminal session IDs in a non-canonical map prefer the last-seen entry (matching sessions.at(-1)).
+    const first = mkSession("asess_dup", "t_dup", "done", "claude", "u1");
+    const second = mkSession("asess_dup", "t_dup", "failed", "codex", "u2");
+    const dupSessions = new Map<string, Session>([
+      ["key-1", first],
+      ["key-2", second],
+    ]);
+    expect(sessionsByTask(dupSessions).get("t_dup")).toBe(second);
+    expect(sessionFor({ me: mirror.me, sessions: dupSessions } as unknown as Mirror, "t_dup")).toBe(second);
   });
 });
 
@@ -355,6 +365,28 @@ describe("perf-wave70: agent-session/acpmux/mentionItems", () => {
       .filter((item): item is Extract<typeof item, { path: string }> => item.kind === "file" || item.kind === "folder")
       .map((item) => `${item.kind}:${item.path}`);
     expect(paths).toEqual(["folder:packages/go/", "file:src/go", "file:cmd/go"]);
+
+    // Unicode case-folding that expands UTF-16 length ("İ".toLowerCase() === "i\u0307") and root "/" path.
+    for (const query of ["İ", "i\u0307"]) {
+      const unicodeItems = mentionItems({
+        query,
+        files: [{ path: "src/İ" }, { path: "src/İ/" }, { path: "/" }],
+        recent: [{ kind: "folder", path: "pkg/İ/" }],
+      });
+      const unicodeFilePaths = unicodeItems.flatMap((item) => (item.kind === "file" ? [item.path] : []));
+      expect(unicodeFilePaths).toEqual(["src/İ", "src/İ/"]);
+      expect(unicodeItems.some((item) => item.kind === "folder" && item.path === "pkg/İ/")).toBe(true);
+    }
+    const rootNoMatch = mentionItems({
+      query: "a",
+      files: [{ path: "/" }],
+    });
+    expect(rootNoMatch.some((item) => item.kind === "file" && item.path === "/")).toBe(false);
+    const rootSlash = mentionItems({
+      query: "/",
+      files: [{ path: "/" }],
+    });
+    expect(rootSlash.some((item) => item.kind === "file" && item.path === "/")).toBe(true);
   });
 
   test("matchRuns matches reference across sorted, unsorted, duplicate, and out-of-bounds match arrays", () => {

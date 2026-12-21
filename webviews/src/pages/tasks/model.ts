@@ -465,7 +465,7 @@ function isBetterSession(current: Session, candidate: Session): boolean {
   const curLive = !isTerminal(current.status);
   const candLive = !isTerminal(candidate.status);
   if (candLive !== curLive) return candLive;
-  return candLive ? candidate.id < current.id : candidate.id > current.id;
+  return candLive ? candidate.id < current.id : candidate.id >= current.id;
 }
 
 /** The task's active agent session, else its most recent one. */

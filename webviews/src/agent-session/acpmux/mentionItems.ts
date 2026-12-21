@@ -213,8 +213,9 @@ const PATH_CHAR_RE = /[./]/;
 
 function pathBasenameEquals(path: string, lowerTarget: string): boolean {
   const end = path.endsWith("/") ? path.length - 1 : path.length;
+  if (end === 0) return lowerTarget.length === 0;
   const start = path.lastIndexOf("/", end - 1) + 1;
-  if (end - start !== lowerTarget.length) return false;
+  if (end - start > lowerTarget.length) return false;
   return path.slice(start, end).toLowerCase() === lowerTarget;
 }
 
