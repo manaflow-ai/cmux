@@ -60,6 +60,7 @@ extension AppOnboardingServices {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
         let notice: String
         var done = false
+        var retry = false
         do {
             let accept: @MainActor (ClassicImportPreview) async -> ClassicImportAnswer = { _ in .accepted }
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
@@ -70,17 +71,28 @@ extension AppOnboardingServices {
                     self.owner.classicRestoreProgress.publish(update)
                 })
             }
-            owner.classicRestoreProgress.finish(); let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
-            // An update from classic restores quietly: no "imported" toast over the person's own work.
-            guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil) else { return ended }
+            let warning = owner.classicRestoreProgress.finish(
+                outcome, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            done = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
+            // A quiet automatic import still reports anything left behind.
+            let usual = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil)
+            guard owner.setup.classicAnswer != .declined, let said = warning ?? usual else { return done }
             notice = said
-            done = ended
+            retry = !outcome.failures.isEmpty || outcome.summary.leftSSH
         } catch {
-            owner.classicRestoreProgress.finish(); services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
-            guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
-            (notice, owner.classicImportNotice) = (ClassicImportStrings.failed, ClassicImportStrings.failed)
+            owner.classicRestoreProgress.finish(nil, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
+            if !FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults).classicRestorePending {
+                guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
+            }
+            notice = ClassicImportStrings.failed
         }
-        ClassicImportStrings.toast(notice, in: services.windows.active?.window, importAgain: [ClassicImportPreviewStrings.notImported, ClassicImportStrings.failed].contains(notice) ? { [registry = services.registry] in _ = registry.perform("workspace.importClassic") } : nil)
+        owner.classicImportNotice = notice
+        guard !owner.classicRestoreProgress.waitingForWelcome, !services.environment.noActivate else { return done }
+        retry = retry || notice == ClassicImportPreviewStrings.notImported || notice == ClassicImportStrings.failed
+        ClassicImportStrings.toast(notice, in: services.windows.active?.window, importAgain: retry ? { [registry = services.registry] in
+            _ = registry.perform("workspace.importClassic")
+        } : nil)
         return done
     }
 
@@ -120,6 +132,17 @@ extension AppOnboardingServices {
         let firstContact = mode == .automatic && probe.ledger == "none"
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
+        // A v2 patch can find an old Classic save even if no import ledger
+        // was ever written. Only resume unfinished work on that path. The
+        // manual import command stays available and owns its own consent.
+        if mode == .automatic, services.environment.resumeClassicImportOnly, probe.decision?.decision != "resume" {
+            if probe.decision?.skips != true { outcome.decision = .init(decision: "skip", reason: "in_use_before") }
+            return outcome
+        }
+        if probe.decision?.reason == "ledger_not_usable" {
+            // An unreadable or newer ledger is not a completed restore.
+            throw ClassicMigrationFailure.daemon("ledger_not_usable")
+        }
         if firstContact, firstWorkspace == nil, !probe.available {
             // Beside an existing NEXT workspace tree with nothing of classic's to bring, record only the save's identity.
             // A save that is there is asked about like on an empty tree (cmux-window-rules `classic_probe`): a baseline
@@ -170,14 +193,14 @@ extension AppOnboardingServices {
         }
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
-            observed: settingsError == nil ? probe.observed : nil, progress: progress)
+            settingsImported: settingsError == nil, observed: probe.observed, progress: progress)
         if let settingsError { throw settingsError }
         return restored
     }
 
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
-                                          observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
+                                          settingsImported: Bool, observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
         var outcome = ClassicMigrationOutcome(decision: reply.decision)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
@@ -187,6 +210,7 @@ extension AppOnboardingServices {
             return outcome
         }
         guard let plan = reply.plan, let source = reply.source else {
+            guard settingsImported else { return outcome }
             if reply.settingsOnly {
                 try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed)
                 outcome.summary.settingsOnly = true
@@ -203,12 +227,23 @@ extension AppOnboardingServices {
         outcome.summary.leftCloudVMs = !plan.cloudVMKeys.isEmpty
         outcome.summary.alreadyHere = plan.alreadyMigrated
         guard !plan.isEmpty else {
+            guard settingsImported else { return outcome }
             try await client.record(.finish(source: source, cloudVMKeys: plan.cloudVMKeys, appVersion: appVersion), observed: observed)
             return outcome
         }
 
         // The daemon backs up the classic files this run read before anything changes here.
         try await client.record(.begin(source: source, backups: reply.backups, cloudVMKeys: plan.cloudVMKeys, appVersion: appVersion))
+
+        // Closing a half-made workspace can clear the active window. Save its
+        // owner first so a retry does not split one Classic window in two.
+        let windows = services.windows
+        var resumeWindow: String?
+        if outcome.decision?.decision == "resume", plan.windows.count == 1 {
+            let owners = Set(plan.cleanup.compactMap { windows.registry.value.owner(of: $0) })
+            if owners.count == 1 { resumeWindow = owners.first }
+        }
+        let firstWindow = resumeWindow ?? firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
 
         // A cut-off run's half-made workspaces close before they are made again.
         let store = services.daemon.store
@@ -220,8 +255,6 @@ extension AppOnboardingServices {
         }
         let groups = await makeClassicGroups(plan.groups, client: client)
 
-        let windows = services.windows
-        let firstWindow = firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
         // Every SSH host starts connecting now, all together. A workspace whose
         // host is not up when its turn comes is made after the local ones, so a
         // host that is off (a laptop away from its network) holds back nothing.
@@ -266,7 +299,9 @@ extension AppOnboardingServices {
         let lastError = run.lastError, reveal = run.reveal, openedInFirstWindow = run.openedInFirstWindow
         // Leave a wholly or partially failed import in progress so the next launch/retry resumes only what failed.
         if outcome.opened.isEmpty, let lastError { throw lastError }
-        if outcome.failures.isEmpty { try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed) }
+        // A finished ledger with a source is final even without a file stamp.
+        // Keep the workspace IDs in progress so a settings retry reuses them.
+        if settingsImported, outcome.failures.isEmpty { try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed) }
         // Set within the run, so whoever awaits the run reads it.
         if mode == .automatic, !outcome.opened.isEmpty { owner.classicImportNotice = ClassicImportStrings.notice(outcome.summary) }
 
@@ -350,82 +385,6 @@ extension AppOnboardingServices {
             _ = try await connection.request(ParkTabsRequest(surfaces: shape.screens.flatMap(\.panes).flatMap(\.surfaces)))
         } catch {
             services.daemon.logger.error("classic workspace not parked: \(String(describing: error), privacy: .public)")
-        }
-    }
-
-    /// Whether `ready` holds, now or within 5 s, woken by the store's own changes.
-    private static func awaitStore(_ ready: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
-        if ready() { return true }
-        let outcome = FirstOutcome<Bool>()
-        let watch = Task { @MainActor in
-            for await done in ObservationStream(ready) where done {
-                outcome.resolve(true)
-                return
-            }
-        }
-        // A bounded wait: the daemon's event normally lands within one turn.
-        let bound = DemandTimer(owner: "ClassicMigration.awaitStore")
-        bound.schedule(after: .seconds(5)) { outcome.resolve(false) }
-        let done = await outcome.value()
-        watch.cancel()
-        bound.cancel()
-        return done || ready()
-    }
-
-    /// Makes the plan's new groups (reusing ones an earlier run made) and
-    /// returns cmux-next group ids by classic group id. Needs the daemon's
-    /// state resources; on an older daemon workspaces come over loose.
-    private func makeClassicGroups(_ groups: [ClassicMigrationPlan.Group], client: ClassicImportClient) async -> [String: WorkspaceGroupID] {
-        var made: [String: WorkspaceGroupID] = [:]
-        let local = services.machines.local
-        guard let connection = local.connection, local.store.servesStateResources else { return [:] }
-        for group in groups {
-            if let existing = group.existing {
-                made[group.classic.id] = WorkspaceGroupID(rawValue: existing)
-                continue
-            }
-            do {
-                let name = SidebarGroup.named(group.classic.name)
-                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color).id
-                try await client.record(.group(classic: group.classic.id, next: id))
-                made[group.classic.id] = WorkspaceGroupID(rawValue: id)
-                let icon = local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil
-                let pinned: Bool? = local.supports(DaemonCapability.workspaceGroupPin.rawValue) && group.classic.pinned ? true : nil
-                if group.classic.collapsed || icon != nil || pinned != nil {
-                    try await connection.state.updateWorkspaceGroup(id, collapsed: group.classic.collapsed ? true : nil,
-                                                                    icon: icon.map { .set($0) } ?? .unchanged, pinned: pinned)
-                }
-            } catch {
-                services.daemon.logger.error("classic group not made: \(String(describing: error), privacy: .public)")
-            }
-        }
-        return made
-    }
-
-    /// The workspace's classic color, pin and group, on its new cmux-next workspace.
-    fileprivate func applyClassicIdentity(_ saved: ClassicSessionWorkspace, to id: String, groups: [String: WorkspaceGroupID]) async {
-        let local = services.machines.local
-        let store = local.store
-        // The create returns before the store mirrors the new workspace: its look would be dropped.
-        guard await Self.awaitStore({ store.workspace(id: id)?.key != nil }),
-              let connection = local.connection, let key = store.workspace(id: id)?.key else {
-            services.daemon.logger.error("classic workspace look not kept: \(id, privacy: .public) never showed")
-            return
-        }
-        do {
-            if let color = saved.color {
-                try await connection.state.setWorkspaceIdentity(key, resource: store.stateResourceID(workspace: key), color: .set(color))
-            }
-            if saved.pinned, local.supports(DaemonCapability.workspacePin.rawValue) {
-                _ = try await connection.setWorkspaceMetadata(key, pinned: true)
-            }
-            if let session = store.registryID, store.servesStateResources, case let group = saved.groupID.flatMap({ groups[$0] }) {
-                try await connection.state.placePersonalWorkspace(session: session, key: key, resource: store.personalStateID(session: session, key: key), group: group.map { .set($0) } ?? .clear,
-                                                                  index: group.flatMap { store.personal.index(afterLastMemberOf: $0, moving: key.rawValue, session: session) })
-                await local.appliedThroughReply(on: connection, after: "classic group") // the next member's index reads this row (#28425); a loose one always leaves its create's group (#37161): the store can trail that row
-            }
-        } catch {
-            services.daemon.logger.error("classic workspace look not kept: \(String(describing: error), privacy: .public)")
         }
     }
 }

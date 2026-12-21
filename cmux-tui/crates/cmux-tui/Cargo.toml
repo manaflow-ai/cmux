@@ -171,7 +171,7 @@ sha2.workspace = true
 cmux-vault-e2e.workspace = true
 # `cmux link sync pull` merges a text file both sides changed by line.
 diffy.workspace = true
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 wait-timeout.workspace = true
 # Verifies the signed invite-wave flags (feature_flags.rs); tests sign with it.
 ring.workspace = true
@@ -281,9 +281,9 @@ async-trait.workspace = true
 # The cloud conversations proxy (`cloud-conversations-v1`): cmux.wire/1
 # sockets to the cmux Cloud API. Both are already in the graph via acpmux.
 tokio-tungstenite.workspace = true
-futures-util.workspace = true
-# `cmux machine add|list`: the platform's RFC 3339 times; already in the graph via acpmux.
-cmux-chat-index.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# `cmux machine add|list`: the platform's RFC 3339 times only (skip adapters and rusqlite).
+cmux-chat-index = { path = "../cmux-chat-index", default-features = false }
 # `cmux repro` (cmuxterm-hq#23808): repro capsules, replayed on a Cloud machine by the journey.
 cmux-repro = { path = "../cmux-repro" }
 
@@ -352,7 +352,7 @@ cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
 cmux-app-host = { workspace = true, features = ["engine"] }
 # tests/carrier_dial.rs: a real relay for `cmux carrier dial`.
-axum.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 cmux-pty.workspace = true
 cmux-relay = { path = "../cmux-relay" }
 # Paused-clock tests of the Cloud dial's handshake wait.
@@ -370,7 +370,7 @@ cmux-composer-send.workspace = true
 # cli/apps_store.rs: what opening a pane cmux draws itself runs (the sidebar and `app.open` share it).
 cmux-layout-reducer.workspace = true
 # Seeded-secret tests: the gate sends each payload path's request to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The bench-only `mimalloc-mac` allocator; off unless that feature is on.

@@ -354,6 +354,7 @@ fn the_args_are_checked() {
         team: None,
         app_version: None,
         local_only: false,
+        cloud_backend: None,
         args: args.as_object().unwrap().clone(),
     };
     let parsed = parse(&request(json!({ "key": "run-7" }))).unwrap();

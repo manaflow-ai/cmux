@@ -3,6 +3,8 @@
 # (the `cmux-vm-schema-gate` job) so the step-table linux job and land gates run it directly.
 [step.cmux-vm-schema-gate]
 job = "linux"
+# reads_diff = false: pure-tree typecheck/oxlint/PGlite schema gate over workers/cmux-vm (full TS/test closure in inputs).
+reads_diff = false
 tier = "push"
 land_gate = true
 pr_scope = false
@@ -15,6 +17,9 @@ inputs = [
   "ci/steps.d/cmux-vm-schema-gate.toml",
   "workers/cmux-vm/migrations/**",
   "workers/cmux-vm/src/db/**",
+  "workers/cmux-vm/src/**/*.ts",
+  "workers/cmux-vm/test/**/*.ts",
+  "workers/cmux-vm/oxlint.config.ts",
   "workers/cmux-vm/test/node/**",
   "workers/cmux-vm/release-smoke.json",
   "workers/cmux-vm/package.json",
@@ -23,6 +28,7 @@ inputs = [
   "workers/cmux-vm/vitest.node.config.ts",
   ".github/workflows/release-rails.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 cd workers/cmux-vm

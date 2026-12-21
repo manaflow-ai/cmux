@@ -189,9 +189,16 @@ function stripImages(blocks: Block[], allowed: ReadonlySet<string>): string[] {
 
 /// One block's text (a text resource's after its URI), nothing for an image in the strip, or the
 /// block itself as JSON.
-function peelBlock(block: Block, into: Peeled) {
-  if (block.type === "content") return peelBlock(block.content as Block, into);
-  if (block.type === "image" && into.images?.includes(imageSource(block))) return;
+function peelBlock(block: Block, into: Peeled, imageSet?: ReadonlySet<string>) {
+  if (block.type === "content") return peelBlock(block.content as Block, into, imageSet);
+  if (
+    block.type === "image" &&
+    (imageSet
+      ? imageSet.has(imageSource(block))
+      : Boolean(into.images?.length && into.images.includes(imageSource(block))))
+  ) {
+    return;
+  }
   const resource = block.resource as Record<string, unknown> | undefined;
   if (block.type === "text") into.texts.push(block.text as string);
   else if (
@@ -207,13 +214,17 @@ function peelBlock(block: Block, into: Peeled) {
 /// content as text too), or -1. A text holding a number a double rounds is never a repeat: parsed,
 /// it could match a structured copy that lost the digit, and the text is the exact one.
 function repeated(texts: string[], structured: unknown): number {
-  if (!printable(structured)) return -1;
-  const printed = JSON.stringify(structured);
-  return texts.findIndex((text) => {
-    if (losesNumbers(text)) return false;
+  if (texts.length === 0 || !printable(structured)) return -1;
+  let printed: string | undefined;
+  for (let i = 0; i < texts.length; i += 1) {
+    const text = texts[i]!;
+    if (losesNumbers(text)) continue;
     const parsed = parseJSONValue(text);
-    return parsed !== undefined && JSON.stringify(parsed) === printed;
-  });
+    if (parsed === undefined) continue;
+    printed ??= JSON.stringify(structured);
+    if (JSON.stringify(parsed) === printed) return i;
+  }
+  return -1;
 }
 
 const says = (peeled: Peeled) => peeled.texts.some((text) => text.trim());
@@ -226,12 +237,14 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
   // A list of content blocks, or one block. Blocks with no text to read (audio alone) stay JSON.
   if (isBlocks(value) || isBlock(value)) {
     const blocks = Array.isArray(value) ? value : [value];
+    const stripped = images ? stripImages(blocks, images) : undefined;
+    const imageSet = stripped && stripped.length > 4 ? new Set(stripped) : undefined;
     const peeled: Peeled = {
       texts: [],
       rest: [],
-      images: images ? stripImages(blocks, images) : undefined,
+      images: stripped,
     };
-    for (const block of blocks) peelBlock(block, peeled);
+    for (let i = 0; i < blocks.length; i += 1) peelBlock(blocks[i]!, peeled, imageSet);
     return says(peeled) || Boolean(peeled.images?.length) ? peeled : undefined;
   }
   if (!isRecord(value)) return undefined;
@@ -243,12 +256,14 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
     onlyKeys(value, ["content", "structuredContent", "isError", "_meta"])
   ) {
     const blocks = value.content as Block[];
+    const stripped = images ? stripImages(blocks, images) : undefined;
+    const imageSet = stripped && stripped.length > 4 ? new Set(stripped) : undefined;
     const peeled: Peeled = {
       texts: [],
       rest: [],
-      images: images ? stripImages(blocks, images) : undefined,
+      images: stripped,
     };
-    for (const block of blocks) peelBlock(block, peeled);
+    for (let i = 0; i < blocks.length; i += 1) peelBlock(blocks[i]!, peeled, imageSet);
     const structured = value.structuredContent;
     if (structured !== undefined && structured !== null) {
       const index = repeated(peeled.texts, structured);
@@ -604,8 +619,13 @@ const identity = (text: string) => text;
 type Read = ToolResult & { images: string[] };
 
 function orderedImages(images: string[], allowed: ReadonlySet<string>): string[] {
-  if (!allowed.size) return images;
-  return [...allowed].filter((source) => images.includes(source));
+  if (!allowed.size || !images.length) return images.length ? images : [];
+  const present = images.length > 4 && allowed.size > 4 ? new Set(images) : undefined;
+  const out: string[] = [];
+  for (const source of allowed) {
+    if (present ? present.has(source) : images.includes(source)) out.push(source);
+  }
+  return out;
 }
 
 function read(output: string, clean: (text: string) => string, strip: boolean): Read {
@@ -646,7 +666,17 @@ function fromJSON(
       if (inner === undefined) return part;
       const nested = fromJSON(inner, part, depth + 1, clean, allowed);
       if (!nested.images.length) return part;
-      images = [...nested.images.filter((image) => !images.includes(image)), ...images];
+      if (images.length === 0) {
+        images = nested.images;
+      } else {
+        const existing = images.length > 4 ? new Set(images) : undefined;
+        const prepended: string[] = [];
+        for (let j = 0; j < nested.images.length; j += 1) {
+          const image = nested.images[j]!;
+          if (!(existing ? existing.has(image) : images.includes(image))) prepended.push(image);
+        }
+        if (prepended.length > 0) images = [...prepended, ...images];
+      }
       return nested.text;
     });
     const text = clean(textParts.join("\n\n")).replace(/\n$/, "");

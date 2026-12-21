@@ -4,7 +4,7 @@
 //! node stayed stuck for days (default Chief 2e448bc2, Nov 9-11 2026: 67 merges stuck, every
 //! later message "(not summarized yet)").
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

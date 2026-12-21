@@ -97,6 +97,7 @@ impl Brain {
                 self.adopt_orphans(false);
                 self.catch_up_background();
                 self.reconcile_children();
+                self.clear_usage_limit_hold_if_engine_changed();
                 self.maybe_start_turn();
                 self.prewarm_next_turn();
             }

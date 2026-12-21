@@ -116,6 +116,7 @@ import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
 import { FADE_BAND_PX } from "./markdownFieldModel";
 import { blockwiseMarkdown } from "./blockwiseMarkdown";
+import { plainDocAgentText } from "./composer/plainDocAgentText";
 import { draftFoot } from "./draftFoot.experiment";
 import { focusRoute } from "../../ui/focusRoute";
 
@@ -666,6 +667,7 @@ function asWritten(node: MdNode): MdNode {
  * `\\*`) so it reads back identically; the agent gets the typed characters, and formatted nodes keep
  * their markdown syntax. */
 function typedText(remark: RemarkParser, markdown: string): string {
+  if (!markdown) return "";
   // ProseMirror has no reference-definition node, so a serialized paragraph that looks like one is
   // literal text; protect it before inline-links can remove it on this second parse.
   const parsed = remark.parse(markdown);
@@ -1766,7 +1768,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 if (markdown === known.current) return;
                 known.current = markdown;
                 echoes.current.push(markdown);
-                if (echoes.current.length > 8) echoes.current.shift();
+                if (echoes.current.length > 64) echoes.current.shift();
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -2309,7 +2311,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           else if (standIn.current) standIn.current.textContent = markdown;
         },
         // Before the editor exists nothing was typed: the value is what came in.
-        agentText: (markdown) => (remark.current ? typedText(remark.current, markdown) : markdown),
+        agentText: (markdown) => {
+          if (!markdown) return "";
+          if (markdown === known.current && view.current) {
+            const fast = plainDocAgentText(view.current.state.doc);
+            if (fast !== undefined) return fast;
+          }
+          return remark.current ? typedText(remark.current, markdown) : markdown;
+        },
         format: (format, href) => {
           if (editor.current && view.current) applyFormat(editor.current, view.current, format, href);
         },

@@ -199,7 +199,8 @@ fn merge(request: &Value) -> Result<Value, OpError> {
     let team_name = team_in.get("teamName").and_then(Value::as_str).unwrap_or_default().to_owned();
     let team_defaults = policy_layer(&members(team_in, "defaults")?, &keys);
     let team_enforced = policy_layer(&members(team_in, "enforced")?, &keys);
-    let forced = policy_layer(&members(managed_in, "forced")?, &keys);
+    let forced =
+        crate::managed::forced_settings(policy_layer(&members(managed_in, "forced")?, &keys));
     let recommended = policy_layer(&members(managed_in, "recommended")?, &keys);
 
     let mut root =

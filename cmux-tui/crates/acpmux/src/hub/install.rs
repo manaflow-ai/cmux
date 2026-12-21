@@ -287,8 +287,10 @@ impl Hub {
         let parent_print = views::parent_print_of(&meta);
         // A fork not started at a restart starts as the first daemon would.
         let (fork_from, rehydrate, rehydrate_note) = fork_start::restored(&meta);
+        let id_shared = SharedSessionId::from(meta.id.as_str());
         let session = Arc::new(Session {
             id: meta.id.clone(),
+            id_shared,
             seq: AtomicU64::new(meta.last_seq),
             book_hint: Arc::new(AtomicU64::new(meta.last_seq)),
             found_at_start: meta.last_seq,

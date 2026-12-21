@@ -149,6 +149,8 @@ impl AgentTools {
                     true,
                 ));
             }
+        }
+        if claude && (self.plugin_dir.is_some() || !self.servers.is_empty()) {
             parts.push(source(
                 "bash-hook".into(),
                 "hook",

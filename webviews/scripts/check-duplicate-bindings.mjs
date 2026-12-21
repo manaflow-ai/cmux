@@ -25,10 +25,33 @@ import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { parseSync, rawTransferSupported } from "oxc-parser";
+import { changedWebviewsFiles } from "./changed-files-scope.mjs";
 
 const HERE = fileURLToPath(new URL("..", import.meta.url));
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "generated-out"]);
+const GLOBAL_INPUTS = ["webviews/scripts/check-duplicate-bindings.mjs", "webviews/package.json", "webviews/bun.lock"];
+
+/**
+ * Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed JS/TS source files under `src/`,
+ * or `null` for a full scan.
+ *
+ * @param {string | undefined} listPath
+ * @returns {string[] | null}
+ */
+export function changedDuplicateBindingFiles(listPath) {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed
+    .filter((rel) => {
+      if (!rel.startsWith("src/")) return false;
+      const parts = rel.slice("src/".length).split("/");
+      if (parts.slice(0, -1).some((dir) => SKIP_DIRS.has(dir))) return false;
+      const name = parts.at(-1) ?? "";
+      return SOURCE.test(name) && !name.endsWith(".d.ts");
+    })
+    .map((rel) => join(HERE, rel));
+}
 
 // TypeScript lets a name live once in each meaning: `import type { T }` beside `function T` is legal (a
 // component and its props type often share a name), `import type { T }` beside `type T` is TS2440, and so
@@ -171,11 +194,15 @@ function* walk(dir) {
 async function main(argv) {
   if (argv.includes("--self-test")) return selfTest();
   if (selfTest() !== 0) return 1;
+  const scopedFiles = argv.length === 0 ? changedDuplicateBindingFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES) : null;
   const dirs = argv.length ? argv : ["src"];
-  const paths = dirs.flatMap((dir) => {
-    const root = resolve(HERE, dir);
-    return statSync(root).isDirectory() ? [...walk(root)] : [root];
-  });
+  const paths =
+    scopedFiles !== null
+      ? scopedFiles
+      : dirs.flatMap((dir) => {
+          const root = resolve(HERE, dir);
+          return statSync(root).isDirectory() ? [...walk(root)] : [root];
+        });
   // Even with oxc's binary raw transfer, parsing 6k+ modules scales across cores, so slices go to bounded
   // worker threads (CMUX_WEB_AST_WORKERS=0|1 forces strictly serial execution).
   let cap = Math.min(availableParallelism(), 6);
@@ -242,7 +269,11 @@ async function main(argv) {
     console.error("a module binds one name twice (the web build fails on it, or tsc does):\n  " + bad.join("\n  "));
     return 1;
   }
-  console.log(`ok: no module binds one name twice (${files} files)`);
+  if (scopedFiles !== null) {
+    console.log(`ok: no module binds one name twice (scoped: ${files} files)`);
+  } else {
+    console.log(`ok: no module binds one name twice (${files} files)`);
+  }
   return 0;
 }
 

@@ -1991,6 +1991,17 @@
           ]
         },
         {
+          "id": "helpers",
+          "title": "Helpers",
+          "rows": [
+            {
+              "key": "helpers.allowedSources",
+              "title": "Helpers: Allowed Sources",
+              "summary": "Choose which signed helpers may start in cmux panes."
+            }
+          ]
+        },
+        {
           "id": "network-diagnostics",
           "title": "Network and Diagnostics",
           "rows": [

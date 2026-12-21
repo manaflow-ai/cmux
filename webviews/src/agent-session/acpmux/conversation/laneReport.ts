@@ -237,32 +237,53 @@ function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
   };
 }
 
+const INBOX_LINE_RE =
+  /^-\s+(?:\[blocker\]\s+)?(\d+)\s+new\s+in\s+(.+?)\s+from\s+(.+?)(?:\s*:\s*(.*?))?\s*\(thread\s+([^)\n]*[^)\s])\s*\)/i;
+const COMMA_OUTSIDE_PARENS_RE = /,\s*(?![^()]*\))/;
+const NEXT_BULLET_RE = /^\s*-\s+/;
+const QUOTE_BODY_RE = /^\s*>\s?(.*)$/;
+const SIGNED_LINE_RE = /^([^:]+):\s+(.+)$/;
+const THREAD_ID_PREFIX_RE = /^(?:from|declared):/;
+
 function inboxNotice(message: LaneNoticePayload): LaneNotice {
   const threads: LaneNoticeThread[] = [...(message.noticeThreads ?? [])];
+  const threadIndex = new Map<string, number>();
+  const structuredIds = new Set<string>();
+  for (let i = 0; i < threads.length; i += 1) {
+    const id = threads[i]!.id;
+    if (!threadIndex.has(id)) threadIndex.set(id, i);
+    structuredIds.add(id);
+  }
   // Structured thread ids are authoritative; the text repeats them for older clients.
   const lines = message.text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!.trim();
-    const match =
-      /^-\s+(?:\[blocker\]\s+)?(\d+)\s+new\s+in\s+(.+?)\s+from\s+(.+?)(?:\s*:\s*(.*?))?\s*\(thread\s+([^)\n]*[^)\s])\s*\)/i.exec(
-        line,
-      );
+    if (!line.startsWith("-")) continue;
+    const match = INBOX_LINE_RE.exec(line);
     if (!match) continue;
-    const [, countText, , fromText, inlinePreview, id] = match;
+    const [, countText, , fromText, inlinePreview, rawId] = match;
+    const id = rawId!;
     // An older acpmux wrote what it could not verify into the name ("lane (self-declared,
     // unauthenticated)"): the line names it bare and marks it (senderIdentity.ts). That suffix
     // holds a comma, so the senders split only on a comma outside parentheses.
-    const named = fromText!
-      .split(/,\s*(?![^()]*\))/)
-      .map((name) => bareSender(name))
-      .filter((sender) => sender.name);
-    const senderNames = named.map((sender) => sender.name);
-    const unverified = named.at(-1)?.declared ? ({ unverified: true } as const) : {};
+    const rawNames = fromText!.split(COMMA_OUTSIDE_PARENS_RE);
+    const senderNames: string[] = [];
+    let lastDeclared = false;
+    for (let i = 0; i < rawNames.length; i += 1) {
+      const parsedSender = bareSender(rawNames[i]!);
+      if (parsedSender.name) {
+        senderNames.push(parsedSender.name);
+        lastDeclared = Boolean(parsedSender.declared);
+      }
+    }
+    const senderSet = senderNames.length > 4 ? new Set(senderNames) : undefined;
+    const unverified = lastDeclared ? ({ unverified: true } as const) : {};
     // A thread acpmux named (`noticeThreads`) keeps its sender; the line only repeats it for older
     // clients, so a name read back from it never replaces it.
-    const existing = threads.find((thread) => thread.id === id);
-    const structured = message.noticeThreads?.some((thread) => thread.id === id) ? existing?.sender : undefined;
-    const lineSender = structured ?? senderNames.at(-1) ?? "inbox";
+    const at = threadIndex.get(id);
+    const existing = at !== undefined ? threads[at] : undefined;
+    const structured = structuredIds.has(id) ? existing?.sender : undefined;
+    const lineSender = structured ?? senderNames[senderNames.length - 1] ?? "inbox";
     const deliveries: LaneNoticeDelivery[] = [];
     // A relayed message's preview holds the broker's head first, often cut inside it: the message
     // alone, or nothing when the cut left none of it (relayEnvelope.ts).
@@ -276,17 +297,17 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
         if (current) deliveries.push({ ...current, text: withoutRelayLabel(current.text) });
         current = undefined;
       };
-      for (let next = index + 1; next < lines.length && !/^\s*-\s+/.test(lines[next]!); next += 1) {
-        const body = /^\s*>\s?(.*)$/.exec(lines[next]!);
+      for (let next = index + 1; next < lines.length && !NEXT_BULLET_RE.test(lines[next]!); next += 1) {
+        const body = QUOTE_BODY_RE.exec(lines[next]!);
         if (!body) continue;
         const content = body[1]!.trimEnd();
         if (!content.trim()) {
           if (current) current = { ...current, text: `${current.text}\n` };
           continue;
         }
-        const signed = /^([^:]+):\s+(.+)$/.exec(content.trimStart());
+        const signed = SIGNED_LINE_RE.exec(content.trimStart());
         const signer = signed ? bareSender(signed[1]!) : undefined;
-        if (signed && signer && senderNames.includes(signer.name)) {
+        if (signed && signer && (senderSet ? senderSet.has(signer.name) : senderNames.includes(signer.name))) {
           flush();
           current = {
             sender: signer.name,
@@ -304,35 +325,48 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
     const messages = deliveries.length ? deliveries : existing?.messages;
     const sender =
       structured ??
-      messages?.at(-1)?.sender ??
-      senderNames.at(-1) ??
+      messages?.[messages.length - 1]?.sender ??
+      senderNames[senderNames.length - 1] ??
       existing?.sender ??
-      id!.replace(/^(?:from|declared):/, "");
-    const preview = messages?.at(-1)?.text ?? existing?.preview;
+      id.replace(THREAD_ID_PREFIX_RE, "");
+    const preview = messages?.[messages.length - 1]?.text ?? existing?.preview;
     const next: LaneNoticeThread = {
-      id: id!,
+      id,
       sender,
       ...(preview ? { preview } : {}),
       ...(messages?.length ? { messages } : {}),
       ...unverified,
     };
-    const at = threads.findIndex((thread) => thread.id === id);
-    if (at >= 0) threads[at] = { ...threads[at], ...next };
-    else threads.push(next);
+    if (at !== undefined) threads[at] = { ...threads[at], ...next };
+    else {
+      threadIndex.set(id, threads.length);
+      threads.push(next);
+    }
     // The line's count may exceed the number of preview lines when older clients only expose a
     // single preview. Keep that one delivery; the count remains in the wrapper text.
     void countText;
   }
-  if (!threads.length)
+  if (!threads.length) {
     for (const match of message.text.matchAll(THREAD)) {
       const id = match[1]!;
-      const sender = id.replace(/^(?:from|declared):/, "").split("/pr:")[0]!;
-      if (!threads.some((thread) => thread.id === id)) threads.push({ id, sender });
+      if (threadIndex.has(id)) continue;
+      const sender = id.replace(THREAD_ID_PREFIX_RE, "").split("/pr:")[0]!;
+      threadIndex.set(id, threads.length);
+      threads.push({ id, sender });
     }
+  }
   // The batch head supplies its localized count. A member previews who wrote, not the harness's instructions.
-  const preview = threads.length
-    ? [...new Set(threads.map((thread) => thread.sender).filter(Boolean))].join(", ")
-    : firstSentence(message.text);
+  let preview: string;
+  if (threads.length) {
+    const uniqueSenders = new Set<string>();
+    for (let i = 0; i < threads.length; i += 1) {
+      const s = threads[i]!.sender;
+      if (s) uniqueSenders.add(s);
+    }
+    preview = [...uniqueSenders].join(", ");
+  } else {
+    preview = firstSentence(message.text);
+  }
   return { kind: "inbox", preview, body: message.text.trim(), ...(threads.length ? { threads } : {}) };
 }
 

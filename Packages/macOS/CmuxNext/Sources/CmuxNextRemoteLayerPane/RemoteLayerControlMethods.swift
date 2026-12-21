@@ -52,6 +52,7 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.helpers.add") { call in
                 guard let path = call.params["path"]?.stringValue else { return try answer(["error": "pass path", "code": "invalid_params"]) }
                 let check = await panes.check(path: path)
+                if let refusal = check.sourceRefusal { return try answer(refusal.merging(["added": false]) { $1 }) }
                 guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
                 if check.isAdded { return try answer(["added": true, "already": true]) }
                 let said = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
@@ -97,6 +98,12 @@ public struct RemoteLayerControlMethods {
                 if let socket = call.params["socket"]?.stringValue { return try answer(await panes.check(socket: socket).json) }
                 return try answer(["error": "pass path or socket", "code": "invalid_params"])
             },
+            .async("remoteLayer.helpers.doctor") { call in
+                guard let query = call.params["helper"]?.stringValue, !query.isEmpty else {
+                    return try answer(["error": "pass path or helper name", "code": "invalid_params"])
+                }
+                return try answer(await RemoteLayerHelperDoctor(panes: panes, appBundle: appBundle).run(query).json)
+            }.withDeadline(.fixed(.seconds(40))),
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
             // A pane's tree holds another app's words and, as each text field's value, what the person typed in it:
             // read by whom the picture is, no one else.
@@ -186,6 +193,8 @@ public struct RemoteLayerControlMethods {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
+        // Open a pane for the refusal. The launcher enforces the policy again before any code can run.
+        if check.sourceRefusal != nil { return Admission() }
         if let signer = check.signer, check.asksEachStart {
             let answer = await panes.askOnce(signer, requester: requester(asker), access: check.grantedAccess)
             return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true))

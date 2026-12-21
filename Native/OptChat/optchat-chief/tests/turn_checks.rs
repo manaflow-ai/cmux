@@ -4,7 +4,7 @@
 //! the beginnings and ends of turns"). In the per-turn tail after the delta,
 //! never in the cached prefix; a subagent's prompt never carries it.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -5,18 +5,17 @@ import Testing
 @testable import CmuxRemoteLayerKit
 
 /// ``RemoteLayerHelper/start(listen:)``: ``RemoteLayerHelper/run()`` without the event loop, for an app that runs its
-/// own (another cmux as a helper). A helper makes a window, which needs the window server: without one these skip.
-@MainActor @Suite(.serialized)
+/// own (another cmux as a helper). A helper makes a window, which needs the window server: without a display these
+/// report skipped, not passed.
+@MainActor @Suite(.serialized, .enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } })
 struct RemoteLayerHelperStartTests {
     @Test func withNothingToReachItStartsNothing() {
-        guard !NSScreen.screens.isEmpty else { return }
         let helper = RemoteLayerHelper(name: "start-test", view: NSView())
         // No CMUX_REMOTE_LAYER_FD, CMUX_REMOTE_LAYER_LISTEN or --listen in a test run, and no path given.
         #expect(!helper.start())
     }
 
     @Test func itListensAtThePathItIsGiven_onlyForThisUser() {
-        guard !NSScreen.screens.isEmpty else { return }
         let path = "/tmp/rlp-start-\(getpid()).sock"
         defer { unlink(path) }
         let helper = RemoteLayerHelper(name: "start-test", view: NSView())
@@ -30,7 +29,6 @@ struct RemoteLayerHelperStartTests {
     /// Listening with an admission (an embedded cmux's own code), a connection the admission refuses is closed and never
     /// connects the helper; one it admits does, and gets `ready`. Without one it took any process of this user.
     @Test func itClosesAConnectionItsAdmissionRefuses() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
         let path = "/tmp/rlp-admit-\(getpid()).sock"
         defer { unlink(path) }
         let admit = OSAllocatedUnfairLock(initialState: false)
@@ -55,7 +53,6 @@ struct RemoteLayerHelperStartTests {
     /// 2026-12-15 app campaign: an app set its tab's title before `run()`, when no pane was connected, and the title
     /// was dropped; the tab kept the helper's name. The title now goes to each pane that connects, right after `ready`.
     @Test func aTitleSetBeforeAPaneConnectsReachesIt() async {
-        guard !NSScreen.screens.isEmpty else { return }
         let path = "/tmp/rlp-title-\(getpid()).sock"
         defer { unlink(path) }
         let helper = RemoteLayerHelper(name: "title-test", view: NSView())

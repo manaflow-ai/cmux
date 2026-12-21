@@ -5,7 +5,7 @@
 //! with "line N is not a message in the conversation", and 14 were not
 //! retried at once.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

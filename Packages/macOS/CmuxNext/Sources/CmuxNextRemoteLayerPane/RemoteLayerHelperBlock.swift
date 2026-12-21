@@ -9,6 +9,8 @@ public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
     case notSealed(RemoteLayerHelperSigner)
     /// No valid code signature: nothing to add.
     case notSigned(String)
+    /// The helper cannot start under the current signing policy, even with approval.
+    case notAllowedSource
 
     /// The launcher's refusal as a block; nil for any other failure (a crash, a missing file).
     init?(_ error: any Error) {
@@ -16,6 +18,7 @@ public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
         switch failure {
         case .notAdded(let signer): self = .notAdded(signer)
         case .notSealed(let signer): self = .notSealed(signer)
+        case .notAllowedSource: self = .notAllowedSource
         case .notSigned(let problem): self = .notSigned(problem.description)
         default: return nil
         }
@@ -25,7 +28,7 @@ public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
     public var signer: RemoteLayerHelperSigner? {
         switch self {
         case .notAdded(let signer), .notSealed(let signer): signer
-        case .notSigned: nil
+        case .notSigned, .notAllowedSource: nil
         }
     }
 
@@ -35,6 +38,7 @@ public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
         case .notAdded: "not_added"
         case .notSealed: "not_sealed"
         case .notSigned: "not_signed"
+        case .notAllowedSource: "not_allowed_source"
         }
     }
 }

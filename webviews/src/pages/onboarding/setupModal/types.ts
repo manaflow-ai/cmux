@@ -12,7 +12,13 @@ export interface SetupModalPayload {
   canSwitchToClassic: boolean;
   switchingToClassic: boolean;
   classicMessage?: string;
-  classicRestoreProgress: { fraction: number; handled: number; total: number } | null;
+  classicRestoreProgress: {
+    fraction: number;
+    handled: number;
+    total: number;
+    restored?: boolean;
+    notice?: string;
+  } | null;
   step: SetupModalStepId;
   completedSteps: SetupModalStepId[];
   completedCount: number;
