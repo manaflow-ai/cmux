@@ -691,6 +691,10 @@ fn queued_with_limit(limit: Option<Duration>) -> Harness {
 }
 
 fn queued_with_predecessor(limit: Option<Duration>, with_older: bool) -> Harness {
+    queued_at_handoff(limit, with_older, false)
+}
+
+fn queued_at_handoff(limit: Option<Duration>, with_older: bool, hold_progress: bool) -> Harness {
     let script: Script = Box::new(move |turn, blocks| {
         if turn == 1 {
             if !with_older {
@@ -727,6 +731,18 @@ fn queued_with_predecessor(limit: Option<Duration>, with_older: bool) -> Harness
     h.agents.hold(true);
     h.agents.inner.lock().unwrap().steering = true;
     h.say("user_local", "two");
+    if hold_progress {
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if matches!(input, Input::TurnProgress { .. }) {
+                break;
+            }
+            h.brain.step(input);
+        }
+        h.agents.wait_prompts(2);
+        assert!(h.brain.state().turn.as_ref().unwrap().session_id.is_none());
+        return h;
+    }
     let deadline = std::time::Instant::now() + WAIT;
     while h.agents.inner.lock().unwrap().prompt_sessions.len() < 2
         || h.brain
@@ -830,7 +846,26 @@ fn a_gap_process_stop_before_replay_survives_unavailable_tail() {
 }
 
 fn stop_queued_history(restarting: bool, build: bool, fail_read: bool) {
-    let mut h = queued_reuse();
+    stop_queued_at(queued_reuse(), restarting, build, fail_read, false);
+}
+
+#[test]
+fn a_gap_process_daemon_exit_before_progress_keeps_the_old_build_recipient() {
+    stop_queued_at(queued_at_handoff(None, true, true), true, true, false, true);
+}
+
+#[test]
+fn a_gap_process_daemon_exit_after_progress_keeps_the_old_build_recipient() {
+    stop_queued_at(queued_reuse(), true, true, false, true);
+}
+
+fn stop_queued_at(
+    mut h: Harness,
+    restarting: bool,
+    build: bool,
+    fail_read: bool,
+    daemon_exit: bool,
+) {
     if fail_read {
         h.agents.inner.lock().unwrap().events_error = Some("journal link dropped".into());
     }
@@ -844,6 +879,13 @@ fn stop_queued_history(restarting: bool, build: bool, fail_read: bool) {
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
     let (reply, _) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
+    if daemon_exit {
+        use optchat_chief::acpmux::AgentEvent;
+        h.brain.step(Input::from(AgentEvent::Down));
+        h.brain.step(Input::from(AgentEvent::Ended));
+        assert!(h.brain.fatal().is_some());
+        assert!(h.brain.state().turn.is_none());
+    }
     if restarting {
         h.agents.hold(false);
         h = restart(h);

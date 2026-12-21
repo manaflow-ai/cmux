@@ -1500,7 +1500,16 @@ impl Brain {
         // the brain saves its reports. Preserve the previous reader even
         // for a matching orphan. Adoption will advance both cursors before
         // handing the session off to the independent reader.
-        if mid_turn && let Some(old) = kept.take() {
+        // A daemon exit can already have closed the foreground turn
+        // while its new prompt was queued. The retained pending_reuse
+        // record belongs to an orphan, and its predecessor still owns
+        // the outstanding work and its recipient.
+        let queued_orphan = kept
+            .as_ref()
+            .is_some_and(|old| state.pending_reuse.contains_key(&old.kept.session));
+        if (mid_turn || queued_orphan)
+            && let Some(old) = kept.take()
+        {
             let session = &old.kept.session;
             state.kept_session = None;
             state.kept_turn = None;
