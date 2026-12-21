@@ -86,6 +86,9 @@ public struct BlockLayoutContext {
     /// The block's item's whole text length in bytes. A tool header is laid out without the output (snapshot), so
     /// a presenter reads this to know whether the call has output to open.
     public var itemLength = 0
+    /// The time the block is laid out at (ms since 1970, the document's ``TranscriptDocument/clock``): words that
+    /// read the time (a message's age) read this one.
+    public var now: Double = 0
 
     public init(width: CGFloat, metrics: TranscriptMetrics, fonts: TranscriptFonts) {
         self.width = width; self.metrics = metrics; self.fonts = fonts

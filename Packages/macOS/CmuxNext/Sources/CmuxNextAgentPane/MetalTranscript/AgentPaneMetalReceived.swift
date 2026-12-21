@@ -26,7 +26,7 @@ nonisolated enum AgentPaneMetalReceived {
         let provenance = (msg["_meta"] as? [String: Any])?["provenance"] as? [String: Any]
         let text = msg["text"] as? String ?? ""
         if provenance?["kind"] as? String == "inbox_notice" {
-            return AgentPaneMetalInbox.rows(provenance ?? [:], text: text, id: id)
+            return AgentPaneMetalInbox.rows(provenance ?? [:], text: text, id: id, at: at)
         }
         guard provenance?["kind"] as? String == "agent_message", let from = provenance?["from"] as? String, !from.isEmpty,
               msg["text"] is String else { return nil }

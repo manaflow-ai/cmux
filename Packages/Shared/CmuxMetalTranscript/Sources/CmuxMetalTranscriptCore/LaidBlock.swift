@@ -28,12 +28,17 @@ public final class LaidBlock {
     /// The x (block coordinates) past which no glyph ink draws: a glyph across it is cut there, on the pixel, as a
     /// web page's scroll box cuts an unwrapped code line at its edge (`overflow-x: auto`). Infinity: no cut.
     public let glyphClipRight: CGFloat
+    /// When the block's words go stale (ms since 1970: a message's age turning from "4 hours ago" to "5 hours ago"),
+    /// nil for words that never do. A frame lays such a block out again once its time has come
+    /// (``TranscriptDocument/expire(_:)``).
+    public let changesAt: Double?
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
-                imageOutline: ColorIndex = TranscriptPalette.clear, glyphClipRight: CGFloat = .infinity) {
-        self.controls = controls; self.glyphClipRight = glyphClipRight
+                imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
+                glyphClipRight: CGFloat = .infinity) {
+        self.controls = controls; self.glyphClipRight = glyphClipRight; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
         self.text = text

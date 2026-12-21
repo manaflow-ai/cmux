@@ -40,6 +40,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
     let prose: LineHeight = .fixed(22.75)
     let caption = MacAgentPanePresenter.system(12, bold: false)
+    /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
+    let ageFont = MacAgentPanePresenter.system(11, bold: false)
 
     /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
     /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.
@@ -209,11 +211,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
-                imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear, clip: CGFloat = .infinity) -> LaidBlock {
+                imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear,
+                changesAt: Double? = nil, clip: CGFloat = .infinity) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
                   imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
-                  imageOutline: imageOutline, glyphClipRight: clip)
+                  imageOutline: imageOutline, changesAt: changesAt, glyphClipRight: clip)
     }
 
     /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
