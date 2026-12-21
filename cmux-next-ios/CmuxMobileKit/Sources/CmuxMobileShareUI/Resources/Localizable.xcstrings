@@ -3026,13 +3026,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "صورة واحدة"
+                  "value": "%lld صورة"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "صورتان"
+                  "value": "%lld صورتان"
                 }
               },
               "few": {
@@ -3205,13 +3205,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "فيديو واحد"
+                  "value": "%lld فيديو"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "فيديوان"
+                  "value": "%lld فيديوان"
                 }
               },
               "few": {
@@ -3241,19 +3241,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld video"
+                  "value": "%lld vídeo"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld de videos"
+                  "value": "%lld de vídeos"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld videos"
+                  "value": "%lld vídeos"
                 }
               }
             }
@@ -3384,13 +3384,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "ملف واحد"
+                  "value": "%lld ملف"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "ملفان"
+                  "value": "%lld ملفان"
                 }
               },
               "few": {
@@ -3557,19 +3557,19 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "لا مزيد"
+                  "value": "%lld أخرى"
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "واحد آخر"
+                  "value": "%lld آخر"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "اثنان آخران"
+                  "value": "%lld آخران"
                 }
               },
               "few": {
@@ -3736,19 +3736,19 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "لا عناصر تعذّرت قراءتها."
+                  "value": "تعذّرت قراءة %lld عنصر ولن تُرسل."
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تعذّرت قراءة عنصر واحد ولن يُرسل."
+                  "value": "تعذّرت قراءة %lld عنصر ولن يُرسل."
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تعذّرت قراءة عنصرين ولن يُرسلا."
+                  "value": "تعذّرت قراءة %lld عنصرين ولن يُرسلا."
                 }
               },
               "few": {

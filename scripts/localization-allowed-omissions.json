@@ -8815,5 +8815,54 @@
         ]
       }
     }
+  },
+  "mobile.share.section.chief": {
+    "class": "brand",
+    "source": "Chief"
+  },
+  "mobile.share.section.agents": {
+    "source": "Agents",
+    "identityLocales": {
+      "fr": {
+        "reason": "Agents is the standard French plural noun for AI agents.",
+        "values": [
+          "Agents"
+        ]
+      }
+    }
+  },
+  "mobile.share.section.terminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural of Terminal.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "mobile.share.offline": {
+    "source": "Offline",
+    "identityLocales": {
+      "de": {
+        "reason": "Offline is the standard German word for a disconnected device.",
+        "values": [
+          "Offline"
+        ]
+      }
+    }
+  },
+  "mobile.share.count.photos": {
+    "source": "%lld photos",
+    "identityLocales": {
+      "fr": {
+        "reason": "photo and photos are the standard French nouns.",
+        "values": [
+          "%lld photo",
+          "%lld photos"
+        ]
+      }
+    }
   }
 }
