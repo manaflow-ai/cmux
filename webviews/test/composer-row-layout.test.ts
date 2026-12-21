@@ -227,7 +227,10 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
     const page = await browser!.newPage({ viewport: { width, height: 300 } });
     await page.goto(stageURL(variant));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-    await page.locator(".acpmux-model .acpmux-model-detail:visible, .acpmux-effort .acpmux-picker-button:visible").first().waitFor();
+    await page
+      .locator(".acpmux-model .acpmux-model-detail:visible, .acpmux-effort .acpmux-picker-button:visible")
+      .first()
+      .waitFor();
     await page.evaluate(() => document.fonts.ready);
     if (draft) {
       await page.locator(".acpmux-composer-prompt [contenteditable]").click();
@@ -306,7 +309,9 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       await page.goto(stageURL("queued"));
       await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
       await page
-        .locator(".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible")
+        .locator(
+          ".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible",
+        )
         .first()
         .waitFor();
       const drawn = await page.evaluate(
@@ -353,7 +358,9 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       await page.goto(stageURL(variant));
       await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
       await page
-        .locator(".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible")
+        .locator(
+          ".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible",
+        )
         .first()
         .waitFor();
       const under = await page.evaluate(() => {
@@ -373,9 +380,11 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
     await page.goto(stageURL("claude-auto"));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
     await page
-        .locator(".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible")
-        .first()
-        .waitFor();
+      .locator(
+        ".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible",
+      )
+      .first()
+      .waitFor();
     const padding = await page.evaluate(() => {
       const composer = () => getComputedStyle(document.querySelector(".acpmux-dock > .acpmux-composer")!);
       const floating = composer().paddingBottom;

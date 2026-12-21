@@ -105,7 +105,9 @@ await requireBrowserLane("reasoning-own-control.test.ts", async () => {
         expect(level.length).toBeGreaterThan(0);
         expect(level).not.toContain("Reasoning");
         // No chevron on either chip (ChevronIcon's path).
-        expect(await page.locator(`${EFFORT_CHIP} path[d^="M4.6 6.3"], ${MODEL_CHIP} path[d^="M4.6 6.3"]`).count()).toBe(0);
+        expect(
+          await page.locator(`${EFFORT_CHIP} path[d^="M4.6 6.3"], ${MODEL_CHIP} path[d^="M4.6 6.3"]`).count(),
+        ).toBe(0);
         await page.close();
       });
 

@@ -1812,8 +1812,7 @@ export function ComposerPickers({
   // the level the chat starts on, until they pick or the chat reports (Leo 2026-11-28: "Never silently
   // change the model when reasoning effort is unsupported; show the incompatibility and keep the
   // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
-  const startUnfit =
-    awaiting && !opensListed && !effortLabel && !cloudStartChip ? effortStart?.effortUnfit : undefined;
+  const startUnfit = awaiting && !opensListed && !effortLabel && !cloudStartChip ? effortStart?.effortUnfit : undefined;
   const unfitShown =
     startUnfit &&
     named.id === startUnfit.model &&
@@ -1833,8 +1832,7 @@ export function ComposerPickers({
         })
       : undefined;
   // The level the row names, short for a narrow row ("Med"); before the session reports, the held pick.
-  const effortText =
-    unfitName ?? effortLabel ?? (effortAwaited ? (heldChoice?.name ?? pendingEffort) : undefined);
+  const effortText = unfitName ?? effortLabel ?? (effortAwaited ? (heldChoice?.name ?? pendingEffort) : undefined);
   const effortTextShort = unfitName
     ? unfitShortKey
       ? t(unfitShortKey)
