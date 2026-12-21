@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50739498195",
+  "recorded_at": "2026-12-21T06:22:49Z",
+  "reason": "cmux-tui 511ef35b4c47 changes the image's cmux-tui (pinned ea15a5628b16)",
+  "dry_run": false,
+  "cmux_tui": "511ef35b4c473f750eaccc3620183b29977630bd",
+  "fixes": [
+    {
+      "sha": "511ef35b4c473f750eaccc3620183b29977630bd",
+      "mergedAt": "2026-12-20T21:25:14-08:00",
+      "subject": "fix(acpmux,webviews): keep default Steer mid-stream and let Cmd+Return steer over queuedAhead (#87473)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T06:22:49Z",
+    "snapshot_id": "sh-dd3df43711494f428d8ef4d8d1ece826",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50739498195): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c4807d485814dcdfcdbd1434d25f771c80e95654",
+    "image": "cloud-native-auto-511ef35b-50739498195-1",
+    "revision": "ci-50739498195-1",
+    "at": "2026-12-21T06:22:49Z"
+  },
+  "rolled_back": false
+}
