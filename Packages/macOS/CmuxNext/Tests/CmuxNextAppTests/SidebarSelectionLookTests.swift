@@ -74,11 +74,9 @@ import Testing
         #expect(secondary.withAlpha(1) == selection.withAlpha(1), "\(name): one hue")
     }
 
-    /// `sidebar.selectedWorkspaceOutline` is opt-in: unset, the active row draws no border (the shipped look);
+    /// `sidebar.selectedWorkspaceOutline` is opt-in: unset, no row draws a border (the shipped look);
     /// set, the active row alone draws an outline in that color.
     @Test func activeWorkspaceOutlineIsOptIn() throws {
-        let (list, window, ids) = try Self.sidebar("Default")
-        defer { window.close() }
         let before = DesignSettings.shared.sidebarSections.selectedWorkspaceOutline
         defer {
             var preferences = DesignSettings.shared.sidebarSections
@@ -88,21 +86,23 @@ import Testing
         var preferences = DesignSettings.shared.sidebarSections
         preferences.selectedWorkspaceOutline = nil
         DesignSettings.shared.sidebarSections = preferences
-        let selected = try #require(list.displayed.rows.first { $0.key == .workspace(ids[1]) })
-        let secondary = try #require(list.displayed.rows.first { $0.key == .workspace(ids[2]) })
-        let resting = try #require(list.displayed.rows.first { $0.key == .workspace(ids[0]) })
-        for row in [selected, secondary, resting] {
+        let (list, window, _) = try Self.sidebar("Default")
+        defer { window.close() }
+        let rows = Self.rows(in: list)
+        let selected = try #require(rows.first { $0.isSelected })
+        let others = rows.filter { $0 !== selected }
+        #expect(!others.isEmpty, "the multi-selected and resting rows")
+        for row in rows {
             row.updateLayer()
             #expect(row.layer?.borderWidth == 0, "unset draws no outline")
         }
 
         preferences.selectedWorkspaceOutline = ThemeRGB(hex: 0xFFFFFF)
         DesignSettings.shared.sidebarSections = preferences
-        for row in [selected, secondary, resting] { row.updateLayer() }
+        rows.forEach { $0.updateLayer() }
         #expect(selected.layer?.borderWidth == Metrics.dividerThickness * 1.5)
         #expect(selected.layer?.borderColor == ThemeRGB(hex: 0xFFFFFF).nsColor.cgColor)
-        #expect(secondary.layer?.borderWidth == 0)
-        #expect(resting.layer?.borderWidth == 0)
+        for row in others { #expect(row.layer?.borderWidth == 0, "only the active row") }
     }
 
     /// A dragged selected row keeps its selection fill on the lifted card.
