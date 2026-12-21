@@ -553,7 +553,7 @@ impl Hub {
     /// streaming token/thinking chunks). Internal lifecycle/state watchers use this so streaming
     /// bursts from many concurrent subagents never cause them to lag.
     pub fn subscribe_control(&self) -> broadcast::Receiver<HubEvent> {
-        self.events.subscribe_control()
+        self.events.control.subscribe()
     }
 
     /// Which connections each event wakes (`server/interest.rs`): a connection's fan-out reads

@@ -702,25 +702,7 @@ fn control_bus_does_not_lag_during_ten_thousand_streaming_chunks() {
     for i in 0..10_000usize {
         let session = if i % 2 == 0 { &s1 } else { &s2 };
         let kind = chunk_kinds[i % chunk_kinds.len()];
-        let ev = HubEvent {
-            session_id: session.id_shared.clone(),
-            record: Arc::new(EventRecord {
-                seq: (i + 1) as u64,
-                at: 0,
-                dir: "in".into(),
-                kind: kind.into(),
-                msg: json!({}),
-                host_seq: None,
-            }),
-            remote: None,
-            update_line: Default::default(),
-            event_params: Default::default(),
-            row: Default::default(),
-            list_seq: 0,
-            peer_batch: false,
-        };
-        assert!(!is_control_event(&ev), "{kind} must be excluded from control_tx");
-        let _ = hub.events.send_live_stream(ev);
+        hub.append(session, "in", kind, json!({}));
     }
 
     // Control events after the token storm (including non-chunk `in` records like `claude.result`).

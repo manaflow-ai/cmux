@@ -17,10 +17,12 @@
 //! woken connection is sent, against its state when it reads the event, as before: routing only
 //! decides who wakes, and names a superset of whom `deliver` sends to.
 //!
-//! Order and lag are the broadcast's: every event is routed under one lock, in the order it is
-//! broadcast, so each inbox holds its events in that order; an inbox holds as many as the
-//! broadcast does and, full, drops its oldest and answers [`RecvError::Lagged`] once with the
-//! count, as a lagging broadcast receiver does. A connection now lags only on events it needed.
+//! Order and lag match the broadcast's: [`Router::send`] snapshots target inboxes under a shared
+//! read lock on `routes` and drops that lock before pushing to each inbox or broadcasting, so
+//! per-session sequential records and row-log-serialized `list_seq` events keep their order without
+//! serializing concurrent senders or blocking attach/detach updates. An inbox holds as many events
+//! as the broadcast does and, full, drops its oldest and answers [`RecvError::Lagged`] once with
+//! the count, as a lagging broadcast receiver does. A connection now lags only on events it needed.
 //!
 //! Per connection, interest changes with its state under the same locks that change that state:
 //! an attach, detach or watch toggle ([`Conn::set_watching`](super::Conn::set_watching)) takes

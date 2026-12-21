@@ -1,0 +1,159 @@
+//! Control-plane event broadcast bus and streaming-row classification helpers for `list_guard`.
+
+use super::Events;
+use crate::hub::HubEvent;
+use std::collections::{HashMap, HashSet};
+use tokio::sync::broadcast;
+
+/// Control-plane broadcast channel carrying every non-streaming-chunk [`HubEvent`]
+/// ([`is_control_event`]), isolating internal lifecycle/state watchers from high-frequency
+/// streaming token firehoses so they never lag during multi-subagent token storms.
+pub(crate) struct ControlBus(broadcast::Sender<HubEvent>);
+
+impl ControlBus {
+    pub(super) fn new(capacity: usize) -> Self {
+        Self(broadcast::channel(capacity).0)
+    }
+
+    pub(super) fn publish(&self, event: &HubEvent) {
+        if is_control_event(event) && self.0.receiver_count() > 0 {
+            let _ = self.0.send(event.clone());
+        }
+    }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<HubEvent> {
+        self.0.subscribe()
+    }
+}
+
+/// Whether `ev` belongs on the control-plane broadcast channel ([`ControlBus`]).
+///
+/// Everything except high-frequency local streaming delta chunks (`agent_message_chunk`,
+/// `agent_thought_chunk`, `user_message_chunk`, their `.replay` variants,
+/// `claude.system.thinking_tokens`, and `claude.stream_event`) is delivered to control-plane
+/// subscribers.
+pub(crate) fn is_control_event(ev: &HubEvent) -> bool {
+    if ev.remote.is_some() || ev.record.dir != "in" {
+        return true;
+    }
+    let kind = ev.record.kind.as_str();
+    let base = kind.strip_suffix(".replay").unwrap_or(kind);
+    !matches!(
+        base,
+        "agent_message_chunk"
+            | "agent_thought_chunk"
+            | "user_message_chunk"
+            | "claude.system.thinking_tokens"
+            | "claude.stream_event"
+    )
+}
+
+/// How often, at most, a row its agent's stream changed is told to the watchers.
+///
+/// A row only its stream changed is told at the next list read, not at each chunk. On a busy
+/// daemon something reads the list several times a second (pages, `acpmux ls`, peers, tools),
+/// and each read sent every streaming chat's whole row (4 to 6 KB) to every watching connection:
+/// the app's and the iPhone host's, with nobody using either (Leo's Mac, 2026-11-19: 312 MB in
+/// 90 s from acpmux, 45 MB of it to the iPhone host). What a watcher hears now is bounded by the
+/// chats that stream, not by how often anything reads. The stream's end (`turn_result`, `status`)
+/// is a record watchers hear at once, with the row as it is then.
+pub(crate) const STREAM_TELL_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The rows waiting to be told for their agent's stream, and when each row was last told.
+pub(crate) struct StreamedRows {
+    pub(super) waiting: HashSet<String>,
+    /// Last tell of each row; dropped once the row is quiet past `every` so closed chats do not
+    /// stay here.
+    told_at: HashMap<String, std::time::Instant>,
+    pub(super) every: std::time::Duration,
+    /// When set by a test (`Events::freeze_stream_clock`), `now()` reads this instead of the wall
+    /// clock.
+    pub(super) frozen: Option<std::time::Instant>,
+}
+
+impl StreamedRows {
+    pub(super) fn new(every: std::time::Duration) -> Self {
+        Self { waiting: HashSet::new(), told_at: HashMap::new(), every, frozen: None }
+    }
+
+    pub(super) fn now(&self) -> std::time::Instant {
+        self.frozen.unwrap_or_else(std::time::Instant::now)
+    }
+
+    /// Takes the waiting rows whose tell window passed (none already in `telling`, which are
+    /// told at once for a real change); rows still inside their window wait for a later read, and
+    /// stale `told_at` entries go.
+    pub(super) fn due(
+        &mut self,
+        telling: &HashSet<String>,
+        now: std::time::Instant,
+    ) -> Vec<String> {
+        let mut due = Vec::new();
+        self.waiting.retain(|id| {
+            if telling.contains(id) {
+                self.told_at.insert(id.clone(), now);
+                return false;
+            }
+            let ready = self
+                .told_at
+                .get(id)
+                .is_none_or(|at| now.saturating_duration_since(*at) >= self.every);
+            if ready {
+                self.told_at.insert(id.clone(), now);
+                due.push(id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for id in telling {
+            self.told_at.insert(id.clone(), now);
+        }
+        self.told_at.retain(|id, at| {
+            self.waiting.contains(id) || now.saturating_duration_since(*at) < self.every
+        });
+        due
+    }
+}
+
+/// A streamed text chunk from the agent: what [`Events::send_live_stream`] sends for a live chat.
+pub(crate) fn streamed_chunk(dir: &str, kind: &str) -> bool {
+    dir == "in"
+        && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk")
+}
+
+/// Whether a record may change another session's row: `tags` (a parent's `archived` and
+/// `spawnedBy` tags decide whether its children fold under it, `Hub::spawned_by`), and a session
+/// that comes or goes (a child names it as its parent). Every other record of a session changes
+/// its own row only; a child's count in its parent follows its status
+/// (`subsession_index::Index::generation`).
+pub(crate) fn reaches_other_rows(dir: &str, kind: &str) -> bool {
+    dir == "mux" && matches!(kind, "tags" | "created" | "purged" | "reopened")
+}
+
+#[cfg(test)]
+impl Events {
+    /// Tells a streamed row at most once per `every` (a test's short window).
+    pub(super) fn set_stream_tell_every(&self, every: std::time::Duration) {
+        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).every = every;
+    }
+
+    /// Stops the window's clock at now: from here only [`Self::advance_stream_clock`] moves it,
+    /// so a test's window passes when the test says, never because the runner was slow.
+    pub(super) fn freeze_stream_clock(&self) {
+        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).frozen =
+            Some(std::time::Instant::now());
+    }
+
+    /// Moves the window's clock on by `by`, from now when it was not frozen, and stops it there.
+    pub(super) fn advance_stream_clock(&self, by: std::time::Duration) {
+        let mut streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
+        let at = streamed.frozen.unwrap_or_else(std::time::Instant::now);
+        streamed.frozen = Some(at + by);
+    }
+
+    /// Whether `session`'s row waits to be told for its agent's stream.
+    pub(super) fn stream_untold(&self, session: &str) -> bool {
+        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).waiting.contains(session)
+    }
+}

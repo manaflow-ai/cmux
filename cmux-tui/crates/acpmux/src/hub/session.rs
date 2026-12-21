@@ -7,17 +7,15 @@ mod meta_cell;
 pub(super) use meta_cell::MetaCell;
 #[path = "short_text.rs"]
 mod short_text;
-pub(crate) use short_text::short_text;
-
 use super::steer_end::SteerNow;
+pub(crate) use short_text::short_text;
 
 pub struct Session {
     pub id: String,
     pub(crate) id_shared: SharedSessionId,
     pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
-    /// Held while a child is spawned and initialized, so concurrent
-    /// requests for a stopped session start one agent, not several.
+    /// Held while a child spawns/initializes so concurrent requests start one agent.
     pub(super) spawn_lock: Arc<Mutex<()>>,
     pub(super) fork_lock: Mutex<()>,
     /// Serializes close/purge with transfer retirement before an ID can be reused.
