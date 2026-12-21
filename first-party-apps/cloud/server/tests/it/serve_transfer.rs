@@ -2,10 +2,9 @@
 //! with a transfer id, other ops run while the copy runs, and the end
 //! arrives as a `cloud.file.transfer.changed` event.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::edge_common;
+use crate::serve_common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use cmux_cloud::ports::Edge;

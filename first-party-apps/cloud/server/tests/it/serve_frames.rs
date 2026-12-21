@@ -5,10 +5,9 @@
 //! link's carrier socket and `data`/`credit`/`end` frame lines, inside the
 //! credit, with one `end` per channel.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::edge_common;
+use crate::serve_common;
 
 use attach_common::{FakeSpawner, FakeTransport, attach};
 use base64::Engine as _;

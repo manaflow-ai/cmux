@@ -4,10 +4,10 @@
 //! its next read is due, and answers once. After `MAX_READS` reads it
 //! answers that the machine is starting.
 
-mod attach_common;
-mod common;
-mod edge_common;
-mod serve_common;
+use crate::attach_common;
+use crate::common;
+use crate::edge_common;
+use crate::serve_common;
 
 use attach_common::{FakeSpawner, FakeTransport, ManualClock, attach};
 use cmux_cloud::ports::Edge;

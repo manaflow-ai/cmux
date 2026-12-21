@@ -2,7 +2,7 @@
 //! forwards each op to the CloudDO op of the same name, projects the machine a boot made, and keeps
 //! build, boot and delete to a person (origin `user`).
 
-mod wire_common;
+use crate::wire_common;
 
 use cmux_cloud::{Origin, Request, Server};
 use serde_json::{Value, json};
