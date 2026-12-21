@@ -109,11 +109,11 @@ extension MetalTranscriptUIView {
         onControl?(itemID, control.action)
     }
 
-    /// Each visible control as a VoiceOver button, beside the text elements.
+    /// Each visible control as a VoiceOver button, beside the text elements (one with no words is part of its row's).
     func controlElements() -> [UIAccessibilityElement] {
         var elements: [UIAccessibilityElement] = []
         for visible in surface.lastVisible {
-            for (index, control) in visible.block.controls.enumerated() {
+            for (index, control) in visible.block.controls.enumerated() where !control.label.isEmpty {
                 let ref = TranscriptControlRef(block: visible.index, index: index)
                 let element = TranscriptControlElement(accessibilityContainer: self)
                 element.accessibilityLabel = control.label

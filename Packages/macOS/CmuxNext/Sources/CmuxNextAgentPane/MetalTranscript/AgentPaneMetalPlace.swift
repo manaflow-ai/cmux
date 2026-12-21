@@ -9,7 +9,7 @@ import Foundation
 /// | `user-<seq>`, `assistant-<seq>` | `u<seq>`, `a<seq>` |
 /// | `assistant-<segment>` (a reply acpmux stamped, ``AgentPaneMetalReply``) | `a<segment>` |
 /// | `activity-<seq>` (a run of thoughts and calls, by its first record) | the thought `t<seq>` |
-/// | `worked-<row>`, `working-<row>` (a turn's fold, by its prompt's row) | the first fold row after that prompt |
+/// | `worked-<row>`, `working-<row>` (a turn's fold, by its prompt's row) | the first fold row after that prompt; over a message's line, the fold above it |
 /// | a tool call (its `toolCallId`) | `c<toolCallId>` |
 /// | anything else (a row React draws itself) | the newest message item at or before the anchor's `seq` |
 ///
@@ -22,6 +22,35 @@ nonisolated enum AgentPaneMetalPlace {
         case seq(Int)
         /// Its records are not in yet (React reads the page around the place first).
         case notYet
+    }
+
+    /// A decided place, held through the half's size changes until the reader moves the view: a launch decides it in
+    /// the layout pass that first places the half, and the window can still change the pane's size before it settles,
+    /// while React places the reader at the size its page opens at. Decided at a size taller than the chat, the place
+    /// clamped to the top and stayed there once the half shrank (verify cc23b5d: Metal at offset 0 of 900, its first
+    /// prompt on top, React at the kept fold `worked-user-41` by the end).
+    struct Held {
+        /// The item at the view's top and how far into it.
+        let item: String
+        let within: Double
+        /// The viewport's reader moves when it was decided (``TranscriptViewport/readerMoves``).
+        let moves: Int
+
+        init(item: String, within: Double, viewport: TranscriptViewport) {
+            self.item = item; self.within = within; moves = viewport.readerMoves
+        }
+
+        /// Puts the reader back on the held item at the viewport's size now; false once the reader moved or the item
+        /// went (the place is let go).
+        func restore(in viewport: TranscriptViewport) -> Bool {
+            let document = viewport.document
+            guard viewport.readerMoves == moves, let index = document.items.firstIndex(where: { $0.id == item }) else {
+                return false
+            }
+            viewport.followsBottom = false
+            viewport.setOffset(document.top(of: document.firstBlock(ofItem: index)) + within, byReader: false)
+            return true
+        }
     }
 
     static func find(_ anchor: AgentPaneScrollAnchor, in items: [TranscriptItem]) -> Found {
@@ -48,6 +77,10 @@ nonisolated enum AgentPaneMetalPlace {
         }
         for prefix in ["worked-", "working-"] where rowId.hasPrefix(prefix) {
             guard let prompt = row(String(rowId.dropFirst(prefix.count)), in: items) else { return nil }
+            // A turn another agent's message started has no bubble: its fold stands over the message's line, its first
+            // work (verify cc23b5d: `worked-user-41` is the "Failed after 0s" over "cli Which step failed first?";
+            // looked for below the line, the next turn's fold was taken).
+            if items[prompt].role != .user, prompt > 0, items[prompt - 1].id.hasPrefix("fold-") { return prompt - 1 }
             // The turn's fold: after its prompt, before the next prompt.
             for at in items.indices.dropFirst(prompt + 1) {
                 if items[at].id.hasPrefix("fold-") { return at }

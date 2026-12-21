@@ -85,6 +85,46 @@ struct PaneSelectionInputTests {
         #expect(host.view.surface.selectionClipboard?.plain == paragraph)
     }
 
+    /// "Received 2 messages" lights its words under the pointer and never draws a plate behind the row: not while it
+    /// is pressed, and not after the click opened it with the pointer still on it, as React's group head
+    /// (MessageGroupHead.css: "it lights its words, never a plate behind them"; Metal kept a fill under it after the
+    /// click).
+    @Test func aMessageGroupHeadLeavesNoPlateAfterItsClick() throws {
+        let fields = ["received-group", "Received 2 messages", "0"].joined(separator: MacAgentPaneMarks.field)
+        let head = TranscriptItem(id: "u1", role: .assistant, kind: .tool, title: MacAgentPaneMarks.card + fields, text: [])
+        let host = try PaneHost(items: [head])
+        var ran: [String] = []
+        host.view.onControl = { item, action in ran.append("\(item) \(action)") }
+        let surface = host.view.surface
+        /// The frame's fills (plates and cards) and the other quads' colours, as the surface's overlay draws them now.
+        func frame(_ overlay: TranscriptRenderer.Overlay) -> (plates: Int, inks: [SIMD4<Float>]) {
+            let visible = surface.viewport.frame().blocks
+            surface.renderer.build(visible, document: host.document, overlay: overlay, scale: 1, width: 800)
+            let quads = surface.renderer.instances
+            return (quads.filter { $0.kind == 2 }.count, quads.filter { $0.kind != 2 }.map(\.color))
+        }
+        func shown() -> (plates: Int, inks: [SIMD4<Float>]) {
+            frame(.init(control: surface.hoveredControl, controlPressed: surface.controlPressed))
+        }
+        let row = try #require(surface.viewport.frame().blocks.first)
+        let words = try #require(row.block.controls.last)  // the words' control (the mark has its own before it)
+        let at = CGPoint(x: words.rect.minX + 30, y: CGFloat(row.y) + words.rect.midY)
+        let rest = frame(.init())
+
+        try host.press(at)
+        #expect(surface.controlPressed)
+        #expect(shown().plates == rest.plates, "pressed, the row drew a plate")
+        #expect(shown().inks != rest.inks, "pressed, the row's words did not light")
+        try host.release(at)
+        #expect(ran == ["u1 toggle"])
+        // The host opens it (the feed's replace), the pointer still on its line.
+        host.view.replaceItem(at: 0, with: TranscriptItem(id: "u1", role: .assistant, kind: .tool,
+                                                          title: head.title + MacAgentPaneMarks.open, text: []))
+        #expect(surface.hoveredControl != nil)
+        #expect(!surface.controlPressed)
+        #expect(shown().plates == frame(.init()).plates, "after the click, the row kept a plate")
+    }
+
     /// Code draws in the pane's code face, Menlo (appearance.ts `codeFontFamily`, the terminal's family, "Menlo" when
     /// none is set): 61 characters of a code card are 440.7 px wide as React draws them, so lines wrap at the same
     /// words (Metal drew SF Mono, 450 px where React's ink was 439). Diff and Shell lines draw in the same font.
@@ -107,13 +147,17 @@ private struct PaneHost {
     var document: TranscriptDocument { view.surface.document }
 
     init(text: String) throws {
+        try self.init(items: [TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array(text.utf8))])
+    }
+
+    init(items: [TranscriptItem]) throws {
         view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless],
                           backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = view
         view.setFrameSize(NSSize(width: 800, height: 600))
-        view.setItems([TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array(text.utf8))])
+        view.setItems(items)
     }
 
     func find(_ needle: String, offset: Int = 0) throws -> TranscriptPosition {
@@ -151,6 +195,10 @@ private struct PaneHost {
             view.mouseUp(with: try event(.leftMouseUp, at: at, count: clicks, shift: shift))
         }
     }
+
+    /// A press at view point `at`, and its release there.
+    func press(_ at: CGPoint) throws { view.mouseDown(with: try event(.leftMouseDown, at: at, count: 1)) }
+    func release(_ at: CGPoint) throws { view.mouseUp(with: try event(.leftMouseUp, at: at, count: 1)) }
 
     func drag(from start: TranscriptPosition, to end: TranscriptPosition) throws {
         let from = try point(start), to = try point(end)

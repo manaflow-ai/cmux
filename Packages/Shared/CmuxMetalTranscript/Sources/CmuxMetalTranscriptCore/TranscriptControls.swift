@@ -9,7 +9,7 @@ public struct PlacedControl: Sendable {
     public var rect: CGRect
     /// What the host runs, e.g. "retry", "sign-in", "toggle", "approve:<id>".
     public var action: String
-    /// What VoiceOver says.
+    /// What VoiceOver says; empty: part of the row's other control, no button of its own.
     public var label: String
     public var radius: Float
     /// Fills drawn under the control's content while hovered and while pressed (`TranscriptPalette.clear`: none).

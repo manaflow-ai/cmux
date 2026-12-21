@@ -44,8 +44,14 @@ public final class TranscriptViewport {
 
     public func setOffset(_ newOffset: Double, byReader: Bool) {
         offset = min(max(0, newOffset), maxOffset)
-        if byReader { followsBottom = isAtBottom }
+        guard byReader else { return }
+        followsBottom = isAtBottom
+        readerMoves &+= 1
     }
+
+    /// How many times the reader moved the view (a scroll, a drag, a disclosure they pressed): a host that placed the
+    /// reader itself keeps that place through size changes until this moves.
+    public private(set) var readerMoves = 0
 
     /// After the document changed (items appended, text streamed): a following reader stays at the bottom; any
     /// other reader keeps their offset (content above them did not move: only the newest item grows).

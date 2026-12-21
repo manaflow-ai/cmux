@@ -227,9 +227,10 @@ public final class MetalTranscriptNSView: NSView {
                            height: item.frame.height))
                 return element
             }
-            // Each visible control is a button VoiceOver can press: the same action as a click.
+            // Each visible control is a button VoiceOver can press: the same action as a click. One with no words is
+            // part of its row's button (a group head's mark), not a button of its own.
             for visible in surface.lastVisible {
-                for (index, control) in visible.block.controls.enumerated() {
+                for (index, control) in visible.block.controls.enumerated() where !control.label.isEmpty {
                     let ref = TranscriptControlRef(block: visible.index, index: index)
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.button)
