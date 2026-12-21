@@ -16,6 +16,42 @@ function normalizeRepoPath(raw) {
 }
 
 /**
+ * Read and normalize the repo-relative changed-file list from `CMUX_WEB_LINT_CHANGED_FILES`.
+ *
+ * Returns `null` (meaning fall back to a full-tree scan) when:
+ *   - `listPath` is unset, missing, a directory, or unreadable, OR
+ *   - any changed path normalizes to an entry in `globalInputs` (or this helper itself).
+ *
+ * @param {string | undefined} listPath
+ * @param {readonly string[]} globalInputs Repo-relative paths whose change requires a full scan.
+ * @returns {string[] | null}
+ */
+export function readChangedRepoPaths(listPath, globalInputs) {
+  if (!listPath) return null;
+  let raw;
+  try {
+    raw = readFileSync(listPath, "utf8");
+  } catch {
+    return null;
+  }
+  const globals = new Set([SELF_PATH, ...globalInputs.map(normalizeRepoPath)]);
+  /** @type {string[]} */
+  const repoPaths = [];
+  const seen = new Set();
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const norm = normalizeRepoPath(trimmed);
+    if (globals.has(norm)) return null;
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      repoPaths.push(norm);
+    }
+  }
+  return repoPaths;
+}
+
+/**
  * Under the fast gates (`CMUX_WEB_LINT_CHANGED_FILES`, matching `check-stable-ref-reads.mjs`),
  * read the repo-relative changed-file list and return deduplicated `webviews/`-relative paths
  * that exist as regular files strictly inside `webviews/` (non-symlinks, matching `readdirSync`).
@@ -29,27 +65,14 @@ function normalizeRepoPath(raw) {
  * @returns {string[] | null}
  */
 export function changedWebviewsFiles(listPath, globalInputs) {
-  if (!listPath) return null;
-  let raw;
-  try {
-    raw = readFileSync(listPath, "utf8");
-  } catch {
-    return null;
-  }
-  const globals = new Set([SELF_PATH, ...globalInputs.map(normalizeRepoPath)]);
-  const repoPaths = raw
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map(normalizeRepoPath);
-  if (repoPaths.some((file) => globals.has(file))) return null;
+  const repoPaths = readChangedRepoPaths(listPath, globalInputs);
+  if (repoPaths === null) return null;
   /** @type {string[]} */
   const out = [];
-  const seen = new Set();
   for (const rel of repoPaths) {
     if (!rel.startsWith("webviews/")) continue;
     const inside = rel.slice("webviews/".length);
-    if (!inside || seen.has(inside)) continue;
+    if (!inside) continue;
     const abs = path.resolve(WEBVIEW_ROOT, inside);
     const back = path.relative(WEBVIEW_ROOT, abs);
     if (!back || back.startsWith("..") || path.isAbsolute(back)) continue;
@@ -60,10 +83,49 @@ export function changedWebviewsFiles(listPath, globalInputs) {
       continue;
     }
     if (!isRegularFile) continue;
-    seen.add(inside);
     out.push(inside);
   }
   return out;
+}
+
+/**
+ * Partition changed `webviews/` paths into existing regular files and deleted/missing paths
+ * strictly inside `webviews/`, alongside the normalized `repoPaths`.
+ *
+ * Returns `null` (meaning fall back to a full-tree scan) when:
+ *   - `readChangedRepoPaths` returns `null`, OR
+ *   - any changed path inside `webviews/` exists as a non-regular file (e.g. symlink/directory)
+ *     or fails `lstatSync` with an error other than `ENOENT`/`ENOTDIR`.
+ *
+ * @param {string | undefined} listPath
+ * @param {readonly string[]} globalInputs Repo-relative paths whose change requires a full scan.
+ * @returns {{ existing: string[]; missing: string[]; repoPaths: string[] } | null}
+ */
+export function changedWebviewsFileStates(listPath, globalInputs) {
+  const repoPaths = readChangedRepoPaths(listPath, globalInputs);
+  if (repoPaths === null) return null;
+  /** @type {string[]} */
+  const existing = [];
+  /** @type {string[]} */
+  const missing = [];
+  for (const rel of repoPaths) {
+    if (!rel.startsWith("webviews/")) continue;
+    const inside = rel.slice("webviews/".length);
+    if (!inside) continue;
+    const abs = path.resolve(WEBVIEW_ROOT, inside);
+    const back = path.relative(WEBVIEW_ROOT, abs);
+    if (!back || back.startsWith("..") || path.isAbsolute(back)) continue;
+    try {
+      const st = lstatSync(abs);
+      if (st.isFile()) existing.push(inside);
+      else return null;
+    } catch (err) {
+      const code = /** @type {NodeJS.ErrnoException} */ (err)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") missing.push(inside);
+      else return null;
+    }
+  }
+  return { existing, missing, repoPaths };
 }
 
 /**
