@@ -253,8 +253,12 @@ def _wait_for_http(url: str, proc: subprocess.Popen[str], timeout_s: float = 90.
         if rc is not None:
             raise RuntimeError(f"Vite server exited early (rc={rc}) before {url} became ready")
         try:
-            req = urllib.request.Request(url, method="GET")
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
+            req = urllib.request.Request(
+                url,
+                method="GET",
+                headers={"User-Agent": "cmux-ui-proof-warm-web/1"},
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:  # user-agent: local loopback Vite healthcheck
                 if 200 <= resp.status < 400:
                     return
                 last_err = f"HTTP {resp.status}"

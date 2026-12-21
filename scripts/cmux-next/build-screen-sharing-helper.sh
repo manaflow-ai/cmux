@@ -156,6 +156,11 @@ mkdir -p "$build_root" "$cache_dir"
 build_screen_target() {
   local target="$1" target_dir="$2"
   echo "==> building the Screen Sharing helper ($source_key, $target)"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   mkdir -p "$target_dir"
   (cd "$crate" && env "${size_profile[@]}" CARGO_TARGET_DIR="$target_dir" cargo build --locked --release \
     --no-default-features --features "$features" --bin cmux-rd --target "$target")

@@ -142,6 +142,11 @@ mkdir -p "$build_root" "$cache_dir"
 build_mobile_target() {
   local target="$1" target_dir="$2"
   echo "==> building cmux-mobile-host ($source_key, $target)"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   mkdir -p "$target_dir"
   (cd "$rust_root" && env "${size_profile[@]}" CARGO_TARGET_DIR="$target_dir" cargo build --locked --release --package cmux-mobile-host --bin cmux-mobile-host --target "$target")
 }

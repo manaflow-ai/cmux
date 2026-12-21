@@ -1253,6 +1253,10 @@
 .sm-classic-restore {
   display: flex;
   flex-direction: column;
+  /* Keep Continue in place when the 15px note and its 8px gap disappear. */
+  box-sizing: content-box;
+  min-height: 52px;
+  justify-content: center;
   gap: 8px;
   flex: none;
   padding: 14px 28px;
