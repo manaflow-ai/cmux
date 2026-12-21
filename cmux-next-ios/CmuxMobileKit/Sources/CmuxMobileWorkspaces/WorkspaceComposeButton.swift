@@ -124,9 +124,6 @@ struct WorkspaceComposeButton: View, Equatable {
                     .accessibilityHidden(true)
                 morph(panelWidth: max(panelWidth, Self.size),
                       maxPanelHeight: Self.maxPanelHeight(in: proxy.size.height))
-                    // Out of accessibility on the button, never on this full-screen reader: an
-                    // accessibility modifier there takes the hit test for the whole list under it.
-                    .accessibilityHidden(steppedAside)
                     .padding(.trailing, theme.metrics.sideMargin)
                     .padding(.bottom, Self.gap)
             }
@@ -254,6 +251,10 @@ struct WorkspaceComposeButton: View, Equatable {
         .accessibilityLabel(newWorkspaceTitle)
         .accessibilityHint(pillHint)
         .accessibilityIdentifier(open ? "workspaces.new.primary" : "workspaces.new")
+        // Stepped aside for the inline composer: out of accessibility here, on the pill inside the
+        // glass (hidden outside the glass, it stayed in the tree on iOS 27), never on the full-screen
+        // host, where any accessibility modifier takes the hit test for the whole list under it.
+        .accessibilityHidden(steppedAside)
     }
 
     private var pillHint: String {
