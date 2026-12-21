@@ -19,7 +19,7 @@ extension TerminalGridReporter {
             // A reveal that owes a forced report (a new surface, an ownership change while hidden) waits too: the
             // layout's grid goes as that report, never the prediction (a dev build bounced every reveal of one
             // workspace this way, 0.8-2.3 ms each).
-            revealed(report, forced: force)
+            self.revealed(report, forced: force)
             view?.superview?.needsLayout = true // the host's layout ends the wait
         } else if force {
             now(report)
