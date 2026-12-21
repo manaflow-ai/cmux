@@ -31,8 +31,11 @@ from __future__ import annotations
 import argparse
 import bisect
 import importlib.util
+import os
 import posixpath
 import re
+import signal
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -180,12 +183,14 @@ def _follow(tree, directory: str, relative: str) -> str | None:
 
 
 def _walk(tree, directory: str, relative: str) -> str | None:
+    index = getattr(tree, "_tested_inputs_index", None)
+    real = index.real if index is not None else tree.real
     at = directory
     for part in relative.split("/"):
         if part in ("", "."):
             continue
         if part == "..":
-            at = tree.real(at) if at else at
+            at = real(at) if at else at
             if not at:
                 return None
             at = posixpath.dirname(at)
@@ -193,12 +198,19 @@ def _walk(tree, directory: str, relative: str) -> str | None:
             at = f"{at}/{part}" if at else part
     if _outside(at):
         return None
-    return tree.real(at)
+    return real(at)
 
 
 # A "../" string literal in a crate's source: an include_str!/include_bytes! path, or a test's CARGO_MANIFEST_DIR
 # join of a fixture outside the crate (scripts/ci/cargo_affected.py's RELATIVE_REF).
 RELATIVE_REF = re.compile(r'"(/?(?:\.\./)+[A-Za-z0-9_.][^"\s{}]*)"')
+_EMPTY_FS: frozenset[str] = frozenset()
+# Chunk size for pipelining OIDs through tree._batch (512 * 41 = 20,992 B, safely below 64 KB pipe buffer).
+_BATCH_CHUNK = 512
+
+
+def _has_include_macro(data: bytes) -> bool:
+    return b"include!(" in data or b"include_str!(" in data or b"include_bytes!(" in data
 
 
 def _root_package_dirs(tree, manifest: dict) -> set[str]:
@@ -207,13 +219,20 @@ def _root_package_dirs(tree, manifest: dict) -> set[str]:
     cmux-build-identity's stamp notices new workspace files, and that stamp is the commit, which every change moves
     anyway: counting all of cmux-tui/ as its input would make every file there an input of every crate that reaches
     cmux-build-identity (cmux-remote, cmux-tui), and route nothing."""
+    index = getattr(tree, "_tested_inputs_index", None)
     package = manifest.get("package", {})
     paths = [package.get("build"), manifest.get("lib", {}).get("path")]
     paths += [target.get("path") for kind in ("bin", "test", "bench", "example") for target in manifest.get(kind, [])]
     dirs = {posixpath.normpath(posixpath.join(WORKSPACE, posixpath.dirname(p))) for p in paths if isinstance(p, str)}
-    dirs |= {f"{WORKSPACE}/{name}" for name in ("src", "tests", "benches", "examples")
-             if tree.files(f"{WORKSPACE}/{name}", ".rs")}
-    if package.get("build") is None and tree.is_file(f"{WORKSPACE}/build.rs"):
+    if index is not None:
+        dirs |= {f"{WORKSPACE}/{name}" for name in ("src", "tests", "benches", "examples")
+                 if index.rust_under(f"{WORKSPACE}/{name}")}
+        has_build_rs = index.is_file(f"{WORKSPACE}/build.rs")
+    else:
+        dirs |= {f"{WORKSPACE}/{name}" for name in ("src", "tests", "benches", "examples")
+                 if tree.files(f"{WORKSPACE}/{name}", ".rs")}
+        has_build_rs = tree.is_file(f"{WORKSPACE}/build.rs")
+    if package.get("build") is None and has_build_rs:
         dirs.add(f"{WORKSPACE}/build.rs")
     return {d for d in dirs if d != WORKSPACE}
 
@@ -229,27 +248,53 @@ def crate_inputs(repo: Path, crate_dir: str, tree=None) -> tuple[list[str], list
     if tree is None:
         with git_tree.GitTree(repo) as owned:
             return crate_inputs(repo, crate_dir, owned)
-    shared = tomllib.loads(tree.text(f"{WORKSPACE}/Cargo.toml")).get("workspace", {}).get("dependencies", {})
+    index = _index(tree)
+    shared = index.workspace_shared()
     seen: set[str] = set()
-    queue = [posixpath.normpath(crate_dir)]
-    while queue:
-        crate = queue.pop()
-        if _outside(crate):
-            continue
-        crate = tree.real(crate)  # a symlinked crate directory is its target, as Path.resolve gave
-        if crate in seen or _outside(crate) or not tree.is_file(f"{crate}/Cargo.toml"):
-            continue
-        seen.add(crate)
-        queue += _path_dependencies(tomllib.loads(tree.text(f"{crate}/Cargo.toml")), crate, WORKSPACE, shared)
+    frontier = [posixpath.normpath(crate_dir)]
+    while frontier:
+        batch_crates: list[str] = []
+        batch_manifests: list[str] = []
+        for raw_crate in frontier:
+            if _outside(raw_crate):
+                continue
+            crate = index.real(raw_crate)  # a symlinked crate directory is its target, as Path.resolve gave
+            if crate in seen or _outside(crate) or crate in batch_crates:
+                continue
+            batch_crates.append(crate)
+            if crate not in index.manifests and crate not in index.manifest_errors and index.is_file(f"{crate}/Cargo.toml"):
+                batch_manifests.append(f"{crate}/Cargo.toml")
+        if batch_manifests:
+            index.prefetch_blobs(batch_manifests)
+        next_frontier: list[str] = []
+        for crate in batch_crates:
+            manifest = index.manifest(crate, wrap_toml_error=False)
+            if manifest is None:
+                continue
+            seen.add(crate)
+            next_frontier += _path_dependencies(manifest, crate, WORKSPACE, shared)
+        frontier = next_frontier
     dirs = sorted(seen)
-    files = set()
+    uncached = [crate for crate in seen if crate not in index.crate_includes_cache]
+    if uncached:
+        index.prefetch_blobs(source for crate in uncached for source in index.rust_under(crate))
+        for crate in uncached:
+            crate_files: set[str] = set()
+            for source in index.rust_under(crate):
+                text = index.read_source_for_include(source)
+                if text is None:
+                    continue
+                here = posixpath.dirname(source)
+                for match in INCLUDE.finditer(text):
+                    included = _follow(tree, here, match.group(1))
+                    if included is not None:
+                        crate_files.add(included)
+            index.crate_includes_cache[crate] = frozenset(crate_files)
+    files: set[str] = set()
     for crate in seen:
-        for source in tree.files(crate, ".rs"):
-            for match in INCLUDE.finditer(tree.text(source, errors="replace")):
-                included = _follow(tree, posixpath.dirname(source), match.group(1))
-                if included is not None:
-                    files.add(included)
-    return dirs, sorted(path for path in files if not any(path.startswith(f"{d}/") for d in dirs))
+        files |= index.crate_includes_cache[crate]
+    dir_prefixes = tuple(f"{d}/" for d in dirs)
+    return dirs, sorted(path for path in files if not path.startswith(dir_prefixes))
 
 
 # A dependency's targets that a build of the crates depending on it never compiles.
@@ -257,28 +302,355 @@ UNBUILT_TARGET_DIRS = ("tests", "benches", "examples")
 
 
 class _Index:
-    """One tree's Rust files, directory children and source texts, read once however many crates ask (a router
-    walks a hundred crates for each of several jobs)."""
+    """One tree's Rust files, directory children, parsed manifests and pipelined blob cache, read once however many
+    crates ask (a router walks a hundred crates for each of several jobs)."""
 
     def __init__(self, tree):
-        self.rust = tree.files("", ".rs")
+        self.tree = tree
+        entries = tree.entries()
+        self.entries = entries
         self.children: dict[str, set[str]] = {}
-        for path in tree.entries():
-            parent, _, _name = path.rpartition("/")
-            self.children.setdefault(parent, set()).add(path)
+        is_gt = isinstance(tree, git_tree.GitTree)
+        symlinks: list[str] = []
+        cargo_oids: set[str] = set()
+        if is_gt:
+            rust: list[str] = []
+            for path, (mode, oid) in entries.items():
+                parent, _, _name = path.rpartition("/")
+                self.children.setdefault(parent, set()).add(path)
+                if mode == git_tree.SYMLINK:
+                    symlinks.append(path)
+                    if path.endswith(".rs") and tree.is_file(path):
+                        rust.append(path)
+                elif mode in git_tree.REGULAR:
+                    if path.endswith(".rs"):
+                        rust.append(path)
+                        cargo_oids.add(oid)
+                    elif path == "Cargo.toml" or path.endswith("/Cargo.toml"):
+                        cargo_oids.add(oid)
+            rust.sort()
+            self.rust = rust
+        else:
+            self.rust = tree.files("", ".rs")
+            for path in entries:
+                parent, _, _name = path.rpartition("/")
+                self.children.setdefault(parent, set()).add(path)
+        self.symlink_set = frozenset(symlinks)
+        self.symlink_prefixes = tuple(f"{s}/" for s in symlinks)
+        self._complete_dirs = (
+            is_gt
+            and tree._read_blob is None
+            and all(p in entries and entries[p][0] == git_tree.DIRECTORY for p in self.children if p)
+        )
+        # All .rs and Cargo.toml OIDs in the tree: checked in ONE rev-list call instead of all ~90k repo blobs.
+        self._cargo_oids = cargo_oids
+        self._cargo_missing: set[str] | None = None
+        self._shared: dict | None = None
+        self.manifests: dict[str, dict | None] = {}
+        self.manifest_errors: dict[str, tomllib.TOMLDecodeError] = {}
+        self.root_package_dirs: set[str] | None = None
+        self.real_cache: dict[str, str] = {}
+        self.exists_cache: dict[str, bool] = {}
+        self.raw_blobs: dict[str, bytes] = {}
         self.texts: dict[str, str] = {}
-        # (crate, source) -> (paths its compile reads, "../" paths it reads at run time): every job and crate that
-        # builds a source asks the same question, so each is scanned once per tree (a route asks about 30 times).
+        # Memoized compile-time and run-time refs per (crate, source); compile-only scans never pay for RELATIVE_REF.
+        self.compiled_named: dict[tuple[str, str], frozenset[str]] = {}
+        self.runtime_named: dict[tuple[str, str], frozenset[str]] = {}
         self.named: dict[tuple[str, str], tuple[frozenset[str], frozenset[str]]] = {}
+        self.crate_dep_cache: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+        self.crate_root_cache: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {}
+        self.crate_includes_cache: dict[str, frozenset[str]] = {}
+
+    def _no_symlink(self, path: str) -> bool:
+        return not self.symlink_set or (path not in self.symlink_set and not path.startswith(self.symlink_prefixes))
+
+    def real(self, path: str) -> str:
+        if self._complete_dirs and path in self.entries and self._no_symlink(path):
+            return path
+        cached = self.real_cache.get(path)
+        if cached is not None:
+            return cached
+        resolved = self.tree.real(path)
+        self.real_cache[path] = resolved
+        return resolved
+
+    def exists(self, path: str) -> bool:
+        if self._complete_dirs and path in self.entries and self._no_symlink(path):
+            return True
+        cached = self.exists_cache.get(path)
+        if cached is not None:
+            return cached
+        found = self.tree.resolve(path) is not None
+        self.exists_cache[path] = found
+        return found
+
+    def is_file(self, path: str) -> bool:
+        if self._complete_dirs and self._no_symlink(path):
+            entry = self.entries.get(path)
+            if entry is not None:
+                return entry[0] in git_tree.REGULAR
+            if not self.symlink_set and path and not path.startswith("/") and not path.endswith("/") \
+                    and "//" not in path and ".." not in path and path != "." and "/./" not in path \
+                    and not path.startswith("./") and not path.endswith("/."):
+                return False
+        return self.tree.is_file(path)
+
+    def _missing_cargo_oids(self) -> set[str]:
+        """Missing OIDs among all .rs and Cargo.toml blobs in the tree, probed ONCE via rev-list --missing=print
+        (never fetching, and 6x fewer OIDs than probing every blob in the repository)."""
+        tree = self.tree
+        if tree._missing is not None:
+            return tree._missing
+        if self._cargo_missing is not None:
+            return self._cargo_missing
+        oids = sorted(self._cargo_oids)
+        if not oids:
+            self._cargo_missing = set()
+            return self._cargo_missing
+        try:
+            proc = subprocess.Popen(
+                ["git", "-C", str(tree.root), *git_tree.MISSING_ARGS],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=git_tree._env(), start_new_session=True,
+            )
+        except OSError as why:
+            raise git_tree.Unreadable(f"git rev-list failed in {tree.root}: {why}") from None
+        try:
+            out, err = proc.communicate("".join(f"{oid}\n" for oid in oids).encode(), timeout=git_tree.GIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.communicate()
+            raise git_tree.Unreadable(
+                f"git rev-list in {tree.root} could not say within {git_tree.GIT_SECONDS} s which of "
+                f"{len(oids)} blobs this clone holds"
+            ) from None
+        if proc.returncode:
+            raise git_tree.Unreadable(
+                f"git rev-list failed in {tree.root}: " + err.decode(errors="replace").strip()[:500]
+            )
+        present = {
+            line.split()[0] for line in out.decode(errors="replace").splitlines()
+            if line and not line.startswith("?")
+        }
+        self._cargo_missing = {oid for oid in oids if oid not in present}
+        return self._cargo_missing
+
+    def _ensure_batch(self) -> subprocess.Popen:
+        tree = self.tree
+        if tree._batch is None:
+            try:
+                tree._batch = subprocess.Popen(
+                    ["git", "-C", str(tree.root), "cat-file", "--batch"],
+                    env=git_tree._env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, start_new_session=True, bufsize=1 << 20,
+                )
+            except OSError as why:
+                raise git_tree.Unreadable(f"git cat-file failed in {tree.root}: {why}") from None
+        return tree._batch
+
+    def _text_strict(self, path: str) -> str:
+        """Read UTF-8 text of PATH using the batched blob cache when available (falling back to tree.text)."""
+        if self._complete_dirs and self._no_symlink(path):
+            entry = self.entries.get(path)
+            if entry is not None and entry[0] in git_tree.REGULAR and entry[1] in self._cargo_oids:
+                oid = entry[1]
+                data = self.raw_blobs.get(oid)
+                if data is None:
+                    self.prefetch_blobs((path,))
+                    data = self.raw_blobs.get(oid)
+                if data is not None:
+                    if b"\0" in data[:git_tree.BINARY_PROBE]:
+                        raise git_tree.Unreadable(f"{self.tree.ref}: {path} is binary, not text")
+                    try:
+                        return data.decode("utf-8", "strict")
+                    except UnicodeDecodeError as why:
+                        raise git_tree.Unreadable(f"{self.tree.ref}: {path} is not UTF-8 text ({why})") from None
+        return self.tree.text(path)
+
+    def workspace_shared(self) -> dict:
+        if self._shared is None:
+            self._shared = tomllib.loads(self._text_strict(f"{WORKSPACE}/Cargo.toml")).get("workspace", {}).get(
+                "dependencies", {}
+            )
+        return self._shared
+
+    def manifest(self, crate: str, *, wrap_toml_error: bool = True) -> dict | None:
+        if crate in self.manifests:
+            return self.manifests[crate]
+        if crate in self.manifest_errors:
+            why = self.manifest_errors[crate]
+            if wrap_toml_error:
+                raise ValueError(f"{crate}/Cargo.toml does not parse: {why}") from why
+            raise why
+        manifest_path = f"{crate}/Cargo.toml"
+        if not self.is_file(manifest_path):
+            self.manifests[crate] = None
+            return None
+        try:
+            parsed = tomllib.loads(self._text_strict(manifest_path))
+        except tomllib.TOMLDecodeError as why:
+            self.manifest_errors[crate] = why
+            if wrap_toml_error:
+                raise ValueError(f"{manifest_path} does not parse: {why}") from why
+            raise
+        self.manifests[crate] = parsed
+        return parsed
 
     def rust_under(self, directory: str) -> list[str]:
-        prefix = directory.rstrip("/") + "/"
+        stripped = directory.rstrip("/")
+        if not stripped or stripped == ".":
+            return list(self.rust)
+        prefix = stripped + "/"
         at = bisect.bisect_left(self.rust, prefix)
         found = []
         while at < len(self.rust) and self.rust[at].startswith(prefix):
             found.append(self.rust[at])
             at += 1
         return found
+
+    def prefetch_blobs(self, paths) -> None:
+        """Pipeline a batch of regular-file blobs through tree._batch in bounded chunks (zero extra processes,
+        zero pipe deadlocks, 128x fewer pipe flushes than reading one blob at a time)."""
+        if not self._complete_dirs:
+            return
+        oid_to_path: dict[str, str] = {}
+        for path in paths:
+            if path in self.texts or not self._no_symlink(path):
+                continue
+            entry = self.entries.get(path)
+            if entry is None or entry[0] not in git_tree.REGULAR:
+                continue
+            oid = entry[1]
+            if oid not in self._cargo_oids:
+                continue
+            if oid not in self.raw_blobs and oid not in oid_to_path:
+                oid_to_path[oid] = path
+        if not oid_to_path:
+            return
+        missing = self._missing_cargo_oids()
+        tree = self.tree
+        for oid, path in oid_to_path.items():
+            if oid in missing:
+                raise tree._needs_full_tree(path, oid)
+        batch = self._ensure_batch()
+        stdin = batch.stdin
+        stdout = batch.stdout
+        assert stdin is not None and stdout is not None
+        oids = list(oid_to_path)
+        raw_blobs = self.raw_blobs
+        for start in range(0, len(oids), _BATCH_CHUNK):
+            chunk = oids[start:start + _BATCH_CHUNK]
+            try:
+                stdin.write("".join(f"{oid}\n" for oid in chunk).encode())
+                stdin.flush()
+            except OSError as why:
+                tree._batch = None
+                batch.kill()
+                batch.wait()
+                stdout.close()
+                raise git_tree.Unreadable(
+                    f"git cat-file in {tree.root} ended reading {oid_to_path[chunk[0]]}: {why}"
+                ) from None
+            for oid in chunk:
+                path = oid_to_path[oid]
+                try:
+                    header = stdout.readline().split()
+                except OSError as why:
+                    tree._batch = None
+                    batch.kill()
+                    batch.wait()
+                    stdout.close()
+                    raise git_tree.Unreadable(f"git cat-file in {tree.root} ended reading {path}: {why}") from None
+                if not header:
+                    tree._batch = None
+                    batch.kill()
+                    code = batch.wait()
+                    stdout.close()
+                    raise git_tree.Unreadable(f"git cat-file in {tree.root} ended reading {path} (exit {code})")
+                if len(header) == 2 and header[1] == b"missing":
+                    raise tree._needs_full_tree(path, oid)
+                if len(header) != 3:
+                    raise git_tree.Unreadable(
+                        f"git cat-file answered {' '.join(h.decode(errors='replace') for h in header)!r} for {path}"
+                    )
+                size = int(header[2])
+                data = stdout.read(size)
+                stdout.read(1)
+                # For .rs files containing no directives/relative refs and no binary NUL, retain empty bytes
+                # instead of ~150 MB of source text across the whole workspace.
+                if path.endswith(".rs") and b"\0" not in data[:git_tree.BINARY_PROBE] and not _has_include_macro(data) \
+                        and b"../" not in data and b"#[path" not in data and b"# [path" not in data:
+                    raw_blobs[oid] = b""
+                else:
+                    raw_blobs[oid] = data
+
+    def _raw_bytes(self, source: str) -> bytes | None:
+        if self._complete_dirs and self._no_symlink(source):
+            entry = self.entries.get(source)
+            if entry is not None and entry[0] in git_tree.REGULAR:
+                return self.raw_blobs.get(entry[1])
+        return None
+
+    def read_source_for_include(self, source: str) -> str | None:
+        text = self.texts.get(source)
+        if text is not None:
+            return text if ("include!(" in text or "include_str!(" in text or "include_bytes!(" in text) else None
+        data = self._raw_bytes(source)
+        if data is not None:
+            if not data:
+                return None
+            if b"\0" in data[:git_tree.BINARY_PROBE]:
+                raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+            if not _has_include_macro(data):
+                return None
+            text = data.decode("utf-8", "replace")
+            self.texts[source] = text
+            return text
+        text = self.tree.text(source, errors="replace")
+        self.texts[source] = text
+        return text if ("include!(" in text or "include_str!(" in text or "include_bytes!(" in text) else None
+
+    def read_source_for_compile(self, source: str, is_build_rs: bool) -> str | None:
+        text = self.texts.get(source)
+        if text is not None:
+            return text
+        data = self._raw_bytes(source)
+        if data is not None:
+            if not data:
+                return None
+            if b"\0" in data[:git_tree.BINARY_PROBE]:
+                raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+            if not _has_include_macro(data) and b"#[path" not in data and b"# [path" not in data \
+                    and not (is_build_rs and b"../" in data):
+                return None
+            text = data.decode("utf-8", "replace")
+            self.texts[source] = text
+            return text
+        text = self.tree.text(source, errors="replace")
+        self.texts[source] = text
+        return text
+
+    def read_source_for_runtime(self, source: str) -> str | None:
+        text = self.texts.get(source)
+        if text is not None:
+            return text if "../" in text else None
+        data = self._raw_bytes(source)
+        if data is not None:
+            if not data:
+                return None
+            if b"\0" in data[:git_tree.BINARY_PROBE]:
+                raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+            if b"../" not in data:
+                return None
+            text = data.decode("utf-8", "replace")
+            self.texts[source] = text
+            return text
+        text = self.tree.text(source, errors="replace")
+        self.texts[source] = text
+        return text if "../" in text else None
 
 
 def _index(tree) -> _Index:
@@ -289,16 +661,19 @@ def _index(tree) -> _Index:
     return index
 
 
-def _source_names(tree, index: "_Index", crate: str, source: str) -> tuple[frozenset[str], frozenset[str]]:
-    """What SOURCE (of CRATE) names: (the files its compile reads: include!/include_str!/include_bytes!, plain or
-    through concat!, #[path] modules, and a build script's "../" literals; the "../" paths it reads at run time,
-    which count only for the tested crate's own tests). Memoized on INDEX."""
+def _source_compiled(tree, index: "_Index", crate: str, source: str) -> frozenset[str]:
+    """Files SOURCE (of CRATE) reads at compile time: include!/include_str!/include_bytes!, plain or through concat!,
+    #[path] modules, and a build script's "../" literals. Memoized on INDEX without paying for RELATIVE_REF on
+    ordinary dependency sources."""
     key = (crate, source)
-    if key in index.named:
-        return index.named[key]
-    if source not in index.texts:
-        index.texts[source] = tree.text(source, errors="replace")
-    text = index.texts[source]
+    cached = index.compiled_named.get(key)
+    if cached is not None:
+        return cached
+    is_build_rs = source == f"{crate}/build.rs"
+    text = index.read_source_for_compile(source, is_build_rs)
+    if text is None:
+        index.compiled_named[key] = _EMPTY_FS
+        return _EMPTY_FS
     here = posixpath.dirname(source)
     compiled: set[str] = set()
     if "include" in text:  # most sources include nothing: skip the regexes, which dominate a route's time
@@ -313,21 +688,46 @@ def _source_names(tree, index: "_Index", crate: str, source: str) -> tuple[froze
             named = _follow(tree, here, match.group(1))
             if named is not None:
                 compiled.add(named)
+    if is_build_rs and "../" in text:
+        compiled |= _source_runtime(tree, index, crate, source)
+    result = frozenset(compiled) if compiled else _EMPTY_FS
+    index.compiled_named[key] = result
+    return result
+
+
+def _source_runtime(tree, index: "_Index", crate: str, source: str) -> frozenset[str]:
+    """The "../" paths SOURCE (of CRATE) reads at run time (or build time for build.rs). Memoized on INDEX."""
+    key = (crate, source)
+    cached = index.runtime_named.get(key)
+    if cached is not None:
+        return cached
+    text = index.read_source_for_runtime(source)
+    if text is None:
+        index.runtime_named[key] = _EMPTY_FS
+        return _EMPTY_FS
+    here = posixpath.dirname(source)
     at_run_time: set[str] = set()
-    if "../" in text:
-        for literal in RELATIVE_REF.findall(text):
-            for anchor in (here, crate):
-                named = _follow(tree, anchor, literal.lstrip("/"))
-                # An ancestor of the crate (cmux-tui/, cmux-tui/crates/) is a tree walk, not a fixture: counting it
-                # would make the crate an input of every file beside it (cargo_affected.py skips them too).
-                if named and not crate.startswith(f"{named}/") and tree.resolve(named) is not None:
-                    at_run_time.add(named)
-    # A build script reads its "../" paths when the crate builds (cargo:rerun-if-changed, codegen inputs), so they
-    # count for a compile-only job and for every dependency, not only for the tested crate's run-time fixtures.
-    if source == f"{crate}/build.rs":
-        compiled |= at_run_time
-    index.named[key] = (frozenset(compiled), frozenset(at_run_time))
-    return index.named[key]
+    for literal in RELATIVE_REF.findall(text):
+        for anchor in (here, crate):
+            named = _follow(tree, anchor, literal.lstrip("/"))
+            # An ancestor of the crate (cmux-tui/, cmux-tui/crates/) is a tree walk, not a fixture: counting it
+            # would make the crate an input of every file beside it (cargo_affected.py skips them too).
+            if named and not crate.startswith(f"{named}/") and index.exists(named):
+                at_run_time.add(named)
+    result = frozenset(at_run_time) if at_run_time else _EMPTY_FS
+    index.runtime_named[key] = result
+    return result
+
+
+def _source_names(tree, index: "_Index", crate: str, source: str) -> tuple[frozenset[str], frozenset[str]]:
+    """What SOURCE (of CRATE) names: (compile-time reads, run-time "../" reads). Memoized on INDEX."""
+    key = (crate, source)
+    cached = index.named.get(key)
+    if cached is not None:
+        return cached
+    result = (_source_compiled(tree, index, crate, source), _source_runtime(tree, index, crate, source))
+    index.named[key] = result
+    return result
 
 
 def tested_crate_inputs(tree, crate_dir: str, features=(), references: bool = True, binaries: bool = False) -> list[str]:
@@ -350,56 +750,113 @@ def tested_crate_inputs(tree, crate_dir: str, features=(), references: bool = Tr
     binaries): CRATE_DIR is read like a dependency (no tests/, benches/, examples/, dev-dependencies or fixtures).
 
     Raises git_tree.Unreadable as crate_inputs does."""
-    shared = tomllib.loads(tree.text(f"{WORKSPACE}/Cargo.toml")).get("workspace", {}).get("dependencies", {})
-    root = tree.real(posixpath.normpath(crate_dir))
+    index = _index(tree)
+    shared = index.workspace_shared()
+    root = index.real(posixpath.normpath(crate_dir))
     # crate directory -> (features, default features on): grown until no edge adds one.
     built: dict[str, tuple[frozenset[str], bool]] = {}
-    manifests: dict[str, dict] = {}
-    queue = [(root, frozenset(features), True)]
-    while queue:
-        crate, wanted, uses_default = queue.pop()
-        if _outside(crate):
-            continue
-        crate = tree.real(crate)  # a symlinked crate directory is its target, as Path.resolve gave
-        if _outside(crate):
-            continue
-        if crate not in manifests:
-            if not tree.is_file(f"{crate}/Cargo.toml"):
+    frontier = [(root, frozenset(features), True)]
+    while frontier:
+        # Resolve frontier and pipeline any unread Cargo.toml manifests through tree._batch.
+        resolved_frontier: list[tuple[str, frozenset[str], bool]] = []
+        batch_manifests: list[str] = []
+        seen_manifests: set[str] = set()
+        for raw_crate, wanted, uses_default in frontier:
+            if _outside(raw_crate):
                 continue
-            try:
-                manifests[crate] = tomllib.loads(tree.text(f"{crate}/Cargo.toml"))
-            except tomllib.TOMLDecodeError as why:  # a ValueError still, now naming the manifest
-                raise ValueError(f"{crate}/Cargo.toml does not parse: {why}") from why
-        had, had_default = built.get(crate, (None, False))
-        now = (wanted | (had or frozenset()), uses_default or had_default)
-        if had is not None and now == (had, had_default):
-            continue
-        built[crate] = now
-        queue += _dependency_edges(manifests[crate], crate, WORKSPACE, shared, *now, dev=crate == root and not binaries)
+            crate = index.real(raw_crate)  # a symlinked crate directory is its target, as Path.resolve gave
+            if _outside(crate):
+                continue
+            resolved_frontier.append((crate, wanted, uses_default))
+            if crate not in index.manifests and crate not in index.manifest_errors and crate not in seen_manifests:
+                seen_manifests.add(crate)
+                if index.is_file(f"{crate}/Cargo.toml"):
+                    batch_manifests.append(f"{crate}/Cargo.toml")
+        if batch_manifests:
+            index.prefetch_blobs(batch_manifests)
+        next_frontier: list[tuple[str, frozenset[str], bool]] = []
+        for crate, wanted, uses_default in resolved_frontier:
+            manifest = index.manifest(crate, wrap_toml_error=True)
+            if manifest is None:
+                continue
+            had, had_default = built.get(crate, (None, False))
+            now = (wanted | (had or frozenset()), uses_default or had_default)
+            if had is not None and now == (had, had_default):
+                continue
+            built[crate] = now
+            next_frontier += _dependency_edges(manifest, crate, WORKSPACE, shared, *now, dev=crate == root and not binaries)
+        frontier = next_frontier
     if root not in built:
         raise git_tree.Unreadable(f"{tree.ref}: {crate_dir} has no Cargo.toml")
-    index = _index(tree)
-    inputs: set[str] = set()
-    scanned: list[tuple[str, str, bool]] = []  # (crate, source, its references count)
+    # Pipeline all needed .rs blobs for crates not yet aggregated on INDEX through tree._batch.
+    prefetch: list[str] = []
     for crate in built:
         if crate == WORKSPACE:
-            owned = sorted(_root_package_dirs(tree, manifests[crate]))
+            if index.root_package_dirs is None:
+                index.root_package_dirs = _root_package_dirs(tree, index.manifests[crate])
+            for d in index.root_package_dirs:
+                prefetch.extend(index.rust_under(d))
+        elif crate == root and not binaries:
+            cached_root = index.crate_root_cache.get(crate)
+            if cached_root is None or (references and cached_root[1] is None):
+                prefetch.extend(index.rust_under(crate))
+        elif crate not in index.crate_dep_cache:
+            prefix = f"{crate}/"
+            plen = len(prefix)
+            prefetch.extend(
+                s for s in index.rust_under(crate) if s[plen:].split("/", 1)[0] not in UNBUILT_TARGET_DIRS
+            )
+    if prefetch:
+        index.prefetch_blobs(prefetch)
+    inputs: set[str] = set()
+    for crate in built:
+        if crate == WORKSPACE:
+            owned = sorted(index.root_package_dirs)
             inputs |= set(owned)
-            scanned += [(crate, source, references and crate == root) for d in owned for source in index.rust_under(d)]
+            want_refs = references and crate == root
+            for d in owned:
+                for source in index.rust_under(d):
+                    inputs |= _source_compiled(tree, index, crate, source)
+                    if want_refs:
+                        inputs |= _source_runtime(tree, index, crate, source)
             continue
         if crate == root and not binaries:
             inputs.add(crate)
-            scanned += [(crate, source, references) for source in index.rust_under(crate)]
+            cached_root = index.crate_root_cache.get(crate)
+            if cached_root is None:
+                all_compiled: set[str] = set()
+                all_refs: set[str] | None = set() if references else None
+                for source in index.rust_under(crate):
+                    all_compiled |= _source_compiled(tree, index, crate, source)
+                    if all_refs is not None:
+                        all_refs |= _source_runtime(tree, index, crate, source)
+                cached_root = (frozenset(all_compiled), frozenset(all_refs) if all_refs is not None else None)
+                index.crate_root_cache[crate] = cached_root
+            elif references and cached_root[1] is None:
+                all_refs_set: set[str] = set()
+                for source in index.rust_under(crate):
+                    all_refs_set |= _source_runtime(tree, index, crate, source)
+                cached_root = (cached_root[0], frozenset(all_refs_set))
+                index.crate_root_cache[crate] = cached_root
+            inputs |= cached_root[0]
+            if references and cached_root[1]:
+                inputs |= cached_root[1]
             continue
-        prefix = f"{crate}/"
-        inputs |= {path for path in index.children.get(crate, ()) if path[len(prefix):] not in UNBUILT_TARGET_DIRS}
-        scanned += [(crate, source, False) for source in index.rust_under(crate)
-                    if source[len(prefix):].split("/", 1)[0] not in UNBUILT_TARGET_DIRS]
-    for crate, source, references in scanned:
-        compiled, at_run_time = _source_names(tree, index, crate, source)
-        inputs |= compiled
-        if references:
-            inputs |= at_run_time
+        cached_dep = index.crate_dep_cache.get(crate)
+        if cached_dep is None:
+            prefix = f"{crate}/"
+            plen = len(prefix)
+            children = frozenset(
+                path for path in index.children.get(crate, ()) if path[plen:] not in UNBUILT_TARGET_DIRS
+            )
+            dep_compiled: set[str] = set()
+            for source in index.rust_under(crate):
+                if source[plen:].split("/", 1)[0] not in UNBUILT_TARGET_DIRS:
+                    dep_compiled |= _source_compiled(tree, index, crate, source)
+            cached_dep = (children, frozenset(dep_compiled))
+            index.crate_dep_cache[crate] = cached_dep
+        inputs |= cached_dep[0]
+        inputs |= cached_dep[1]
     return sorted(inputs)
 
 

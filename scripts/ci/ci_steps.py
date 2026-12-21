@@ -128,6 +128,8 @@ wrong_pass stays 0 over a window. Off: CI_STEP_SHADOW=off.
 from __future__ import annotations
 
 import argparse
+import ast
+import shlex
 import bisect
 import hashlib
 import json
@@ -3169,6 +3171,395 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
                    alone_on_red=True, strict=True, named_step=name)
 
 
+PRISM_CHECKOUT_INCLUDE_ENV = "PRISM_CHECKOUT_INCLUDE"
+# Explicit opt-out knob (CI_PRISM_SPARSE_CHECKOUT=0|false|off|no -> fail-closed full checkout).
+SPARSE_CHECKOUT_OPT_OUT_ENV = "CI_PRISM_SPARSE_CHECKOUT"
+SPARSE_CHECKOUT_ALLOWED_JOBS = frozenset(("linux", "advisory"))
+# Always required so `ci/run` (scripts/ci/ci_steps.py), ci/steps.toml + ci/steps.d/*, and setup helpers exist.
+SPARSE_CHECKOUT_BASE_PREFIXES = ("ci", "scripts/ci")
+SPARSE_CHECKOUT_MAX_PREFIXES = 64
+SPARSE_CHECKOUT_MAX_BYTES = 4096
+# Commands / markers indicating a step may read outside its declared inputs (diff/base checkout, workspace builds,
+# repo-wide walkers, or nested ci_steps invocations) -> fail closed to full checkout.
+_SPARSE_UNSAFE_RUN_MARKERS = (
+    *_DIFF_READ_MARKERS,
+    "new_red_only.sh",
+    "git ",
+    "affected_jobs.py",
+    "ci_steps.py",
+    "ci/run",
+    "--root",
+    "$PWD",
+    "${PWD}",
+    "cargo ",
+    "xcodebuild",
+    "swift ",
+    "bun ",
+    "npm ",
+    "npx ",
+    "pnpm ",
+    "yarn ",
+    "go ",
+    "zig ",
+    "make ",
+    "cmake ",
+    "find ",
+)
+_SHELL_OPS = frozenset(("&&", "||", ";", "|", "&", ">", ">>", "<", "2>&1", "1>&2"))
+_PATH_EXT_OR_DIR_RE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.*?\-\[\]/]*/[A-Za-z0-9_.*?\-\[\]/]*$")
+
+
+@dataclass(frozen=True)
+class SparseCheckoutPlan:
+    """Result of planning PRISM_CHECKOUT_INCLUDE for a job's routed steps.
+
+    Empty `include` means fail-closed full checkout. `yielded=True` means Rule #0 Yield-If-Set honored a
+    caller-provided PRISM_CHECKOUT_INCLUDE verbatim (even when set to empty string).
+    """
+    prefixes: tuple[str, ...] = ()
+    include: str = ""
+    yielded: bool = False
+    reason: str = ""
+
+
+def validate_checkout_include_prefix(prefix: str) -> str | None:
+    """Validate and normalize one repo-relative PRISM_CHECKOUT_INCLUDE prefix (aligned with fast-checkout's
+    sanitize_checkout_include, plus strict rejection of glob metacharacters and ':'). Returns None when invalid."""
+    if not isinstance(prefix, str) or not prefix:
+        return None
+    if prefix.startswith("/") or any(c in prefix for c in ("\\", ":", "*", "?", "[", "]", " ", "\t", "\r", "\n", "\x00")):
+        return None
+    if any(ord(c) < 0x20 or ord(c) == 0x7f for c in prefix):
+        return None
+    trimmed = prefix.rstrip("/")
+    if not trimmed:
+        return None
+    if any(seg in ("", ".", "..") for seg in trimmed.split("/")):
+        return None
+    return trimmed
+
+
+def sanitize_prism_checkout_include(raw: str) -> tuple[int, str]:
+    """Validate a colon-separated PRISM_CHECKOUT_INCLUDE string (fail-closed -> (0, ''))."""
+    if not isinstance(raw, str) or not raw:
+        return 0, ""
+    clean: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(":"):
+        if not part:
+            continue
+        valid = validate_checkout_include_prefix(part)
+        if valid is None:
+            return 0, ""
+        if valid not in seen:
+            seen.add(valid)
+            clean.append(valid)
+    return (len(clean), ":".join(clean)) if clean else (0, "")
+
+
+def _glob_to_checkout_prefix(glob: str) -> str | None:
+    """Reduce a repo-relative input glob to its minimal valid literal directory/file prefix, or None (fail-closed)
+    when the glob can match repo-root paths or starts with a wildcard (e.g. '**', '*.md', '**/*.sh')."""
+    if not isinstance(glob, str) or not glob or glob.startswith(("/", "!")):
+        return None
+    wild = min((i for i, c in enumerate(glob) if c in "*?["), default=-1)
+    if wild == -1:
+        return validate_checkout_include_prefix(glob)
+    head = glob[:wild]
+    if not head:
+        return None
+    if head.endswith("/"):
+        return validate_checkout_include_prefix(head)
+    if "/" not in head:
+        return None
+    return validate_checkout_include_prefix(head.rsplit("/", 1)[0])
+
+
+def minimize_checkout_prefixes(prefixes: Iterable[str]) -> tuple[str, ...] | None:
+    """Return the minimal canonical sorted, ancestor-deduplicated tuple of validated prefixes, or None if any prefix
+    is invalid. Uses exact path-segment ancestor checks (never string-order tricks broken by '-' < '/')."""
+    valid: list[str] = []
+    for raw in prefixes:
+        clean = validate_checkout_include_prefix(raw)
+        if clean is None:
+            return None
+        valid.append(clean)
+    if not valid:
+        return ()
+    kept: list[str] = []
+    kept_set: set[str] = set()
+    for p in sorted(set(valid)):
+        parts = p.split("/")
+        if any("/".join(parts[:i]) in kept_set for i in range(1, len(parts))):
+            continue
+        kept.append(p)
+        kept_set.add(p)
+    return tuple(kept)
+
+
+def _prefix_covers(prefixes: Iterable[str], path: str) -> bool:
+    """Whether PATH (normalized repo-relative path) is covered by at least one prefix in PREFIXES."""
+    clean = validate_checkout_include_prefix(path)
+    if clean is None:
+        return False
+    return any(clean == p or clean.startswith(p + "/") for p in prefixes)
+
+
+def _table_load_prefixes(table: Table) -> tuple[str, ...] | None:
+    """Minimal prefixes needed for `ci/run` to load TABLE (ci/steps.toml, ci/steps.d, scripts/ci, and every
+    `inputs_from` file or BUILT_INPUTS_SPARSE closure that `parse()` reads when loading the table)."""
+    needed: list[str] = list(SPARSE_CHECKOUT_BASE_PREFIXES)
+    needs_built = False
+    for step in table.steps.values():
+        if not step.inputs_from:
+            continue
+        if step.inputs_from in BUILT_INPUTS:
+            needs_built = True
+        else:
+            valid = validate_checkout_include_prefix(step.inputs_from)
+            if valid is None:
+                return None
+            needed.append(valid)
+    if needs_built:
+        for glob in BUILT_INPUTS_SPARSE:
+            prefix = _glob_to_checkout_prefix(glob)
+            if prefix is None:
+                return None
+            needed.append(prefix)
+    return minimize_checkout_prefixes(needed)
+
+
+def _extract_run_path_refs(run: str) -> tuple[list[str], list[str]] | None:
+    """Extract (required_prefixes, invoked_py_scripts) referenced by STEP.run, or None (fail-closed) if STEP.run
+    uses unsafe shell constructs, heredocs, dynamic `cd`, parent traversal (`..`), or unparseable syntax."""
+    if not isinstance(run, str) or not run.strip():
+        return None
+    if "<<" in run or "`" in run or "$(" in run:
+        return None
+    refs: list[str] = []
+    py_scripts: list[str] = []
+    for raw_line in run.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(line, comments=True, posix=True)
+        except ValueError:
+            return None
+        expect_cd = False
+        for tok in tokens:
+            if tok in _SHELL_OPS:
+                expect_cd = False
+                continue
+            if expect_cd:
+                expect_cd = False
+                if tok.startswith(("/", "-", "$", "~")) or ".." in tok.split("/"):
+                    return None
+                clean_cd = validate_checkout_include_prefix(tok)
+                if clean_cd is None:
+                    return None
+                refs.append(clean_cd)
+                continue
+            if tok == "cd":
+                expect_cd = True
+                continue
+            if tok.startswith(("-", "/", "$", "~")) or "://" in tok:
+                continue
+            # Env assignment `KEY=VAL`: skip unless it looks like a relative path assignment containing '..'.
+            if "=" in tok and not tok.startswith("="):
+                lhs, rhs = tok.split("=", 1)
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lhs):
+                    if ".." in rhs.split("/"):
+                        return None
+                    continue
+            if "/" not in tok:
+                continue
+            if ".." in tok.split("/"):
+                return None
+            if not _PATH_EXT_OR_DIR_RE.match(tok):
+                return None
+            prefix = _glob_to_checkout_prefix(tok)
+            if prefix is None:
+                return None
+            refs.append(prefix)
+            if tok.endswith(".py") and not any(c in tok for c in "*?["):
+                py_scripts.append(prefix)
+        if expect_cd:
+            return None
+    return refs, py_scripts
+
+
+def _verify_python_imports_covered(root: Path, py_scripts: Iterable[str], prefixes: tuple[str, ...]) -> str | None:
+    """Fail-closed static check: when ROOT holds an invoked Python script, verify every repo-local module it
+    statically imports (from its own directory, scripts/ci, tests, or repo root) is covered by PREFIXES.
+    Returns None when verified, else a failure reason."""
+    search_bases = (Path("scripts/ci"), Path("tests"), Path("scripts/cmux-next"), Path("."))
+    for rel in py_scripts:
+        script_path = root / rel
+        if not script_path.is_file():
+            return f"invoked script {rel} missing in root"
+        try:
+            tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=rel)
+        except (OSError, UnicodeDecodeError, SyntaxError) as err:
+            return f"could not parse {rel}: {type(err).__name__}"
+        script_dir = Path(rel).parent
+        candidate_roots = (script_dir, *search_bases)
+        imported_modules: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported_modules.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level > 0:
+                    # Relative import inside the script's package directory
+                    base = script_dir
+                    for _ in range(node.level - 1):
+                        base = base.parent
+                    if node.module:
+                        rel_mod = (base / Path(*node.module.split("."))).as_posix()
+                        for cand in (f"{rel_mod}.py", f"{rel_mod}/__init__.py"):
+                            if (root / cand).is_file() and not _prefix_covers(prefixes, cand):
+                                return f"{rel} imports {cand} outside sparse prefixes"
+                elif node.module:
+                    imported_modules.add(node.module)
+        for mod in imported_modules:
+            parts = mod.split(".")
+            for base in candidate_roots:
+                rel_base = (base / Path(*parts)).as_posix() if str(base) != "." else "/".join(parts)
+                for cand in (f"{rel_base}.py", f"{rel_base}/__init__.py"):
+                    if (root / cand).is_file() and not _prefix_covers(prefixes, cand):
+                        return f"{rel} statically imports {cand} outside sparse prefixes"
+    return None
+
+
+def _step_sparse_prefixes(step: Step) -> tuple[tuple[str, ...] | None, list[str], str]:
+    """Derive exact minimal prefixes for one self-contained narrow STEP, or (None, [], reason) to fail closed."""
+    if step.workflow:
+        return None, [], f"step {step.name}: workflow-backed step"
+    if step.job not in SPARSE_CHECKOUT_ALLOWED_JOBS:
+        return None, [], f"step {step.name}: unsupported job {step.job!r}"
+    if step.inputs_from in BUILT_INPUTS:
+        return None, [], f"step {step.name}: dynamic BUILT_INPUTS ({step.inputs_from})"
+    if step.needs:
+        return None, [], f"step {step.name}: needs external tools {list(step.needs)}"
+    if not step.inputs:
+        return None, [], f"step {step.name}: empty inputs (unbounded)"
+    for marker in _SPARSE_UNSAFE_RUN_MARKERS:
+        if marker in step.run:
+            return None, [], f"step {step.name}: run contains unsafe/repo-wide marker {marker!r}"
+    prefixes: list[str] = []
+    for glob in step.inputs:
+        prefix = _glob_to_checkout_prefix(glob)
+        if prefix is None:
+            return None, [], f"step {step.name}: unbounded or invalid input glob {glob!r}"
+        prefixes.append(prefix)
+    extracted = _extract_run_path_refs(step.run)
+    if extracted is None:
+        return None, [], f"step {step.name}: run command has dynamic/unverifiable shell paths"
+    run_refs, py_scripts = extracted
+    step_minimal = minimize_checkout_prefixes(prefixes)
+    if step_minimal is None:
+        return None, [], f"step {step.name}: invalid prefix set"
+    # Every path referenced in step.run must already be covered by the step's declared inputs or base ci/scripts/ci.
+    step_and_base = minimize_checkout_prefixes((*SPARSE_CHECKOUT_BASE_PREFIXES, *step_minimal))
+    if step_and_base is None:
+        return None, [], f"step {step.name}: invalid combined prefix set"
+    for ref in run_refs:
+        if not _prefix_covers(step_and_base, ref):
+            return None, [], f"step {step.name}: run references {ref!r} outside declared inputs"
+    return step_minimal, py_scripts, "ok"
+
+
+def plan_prism_checkout_include(
+    table: Table,
+    job: str,
+    paths: list[str] | None,
+    *,
+    label: str | None = None,
+    pr_scope: bool = False,
+    tier: str = "full",
+    only: list[str] | None = None,
+    shard: tuple[int, int] | None = None,
+    env: Mapping[str, str] | None = None,
+    root: Path | None = None,
+    steps_toml_diff: StepsTomlDiff | None = None,
+) -> SparseCheckoutPlan:
+    """Derive a sound, minimal, fail-closed `PRISM_CHECKOUT_INCLUDE` value for JOB's routed steps.
+
+    - Rule #0 (Yield-If-Set): if `PRISM_CHECKOUT_INCLUDE` is already present in `env` (even empty), yield verbatim
+      and never override it.
+    - Explicit opt-out: `CI_PRISM_SPARSE_CHECKOUT=0|false|off|no` returns empty (full checkout).
+    - Fail-closed: any unsupported job, unknown diff, dynamic/unbounded step input, external tool dependency,
+      unsafe/repo-wide run command, uncovered run path or Python static import, or size/count limit returns empty
+      (full checkout) with an explanatory reason.
+    """
+    try:
+        if env is not None and PRISM_CHECKOUT_INCLUDE_ENV in env:
+            return SparseCheckoutPlan(
+                prefixes=(),
+                include=env[PRISM_CHECKOUT_INCLUDE_ENV],
+                yielded=True,
+                reason="yielded: PRISM_CHECKOUT_INCLUDE already set",
+            )
+        if env is not None and env.get(SPARSE_CHECKOUT_OPT_OUT_ENV, "1").strip().lower() in ("0", "false", "off", "no"):
+            return SparseCheckoutPlan(
+                prefixes=(),
+                include="",
+                yielded=False,
+                reason=f"disabled: {SPARSE_CHECKOUT_OPT_OUT_ENV} opt-out",
+            )
+        if job not in SPARSE_CHECKOUT_ALLOWED_JOBS:
+            return SparseCheckoutPlan(reason=f"unsupported job {job!r}")
+        if paths is None and not only:
+            return SparseCheckoutPlan(reason="unknown diff (paths is None)")
+        base_prefixes = _table_load_prefixes(table)
+        if base_prefixes is None:
+            return SparseCheckoutPlan(reason="table load closure could not be bounded")
+        names = route(table, paths, label, pr_scope=pr_scope, tier=tier, steps_toml_diff=steps_toml_diff).get(job, [])
+        if shard is not None:
+            index, count = shard
+            owner = shard_of(table, job, count)
+            names = [n for n in names if owner.get(n) == index]
+        if only:
+            names = [n for n in names if n in only]
+        steps = [table.steps[n] for n in names]
+        collected: list[str] = list(base_prefixes)
+        all_py_scripts: list[str] = []
+        all_run_refs: list[str] = []
+        for step in steps:
+            step_prefixes, py_scripts, why = _step_sparse_prefixes(step)
+            if step_prefixes is None:
+                return SparseCheckoutPlan(reason=why)
+            collected.extend(step_prefixes)
+            all_py_scripts.extend(py_scripts)
+            extracted = _extract_run_path_refs(step.run)
+            if extracted is None:
+                return SparseCheckoutPlan(reason=f"step {step.name}: re-verification of run paths failed")
+            all_run_refs.extend(extracted[0])
+        minimal = minimize_checkout_prefixes(collected)
+        if not minimal:
+            return SparseCheckoutPlan(reason="prefix minimization produced invalid or empty set")
+        if len(minimal) > SPARSE_CHECKOUT_MAX_PREFIXES:
+            return SparseCheckoutPlan(reason=f"prefix count {len(minimal)} exceeds cap {SPARSE_CHECKOUT_MAX_PREFIXES}")
+        joined = ":".join(minimal)
+        if len(joined.encode("utf-8")) > SPARSE_CHECKOUT_MAX_BYTES:
+            return SparseCheckoutPlan(reason=f"serialized length exceeds {SPARSE_CHECKOUT_MAX_BYTES} bytes")
+        # Final fail-closed verification: sanitize round-trip + coverage of every required prefix & run reference.
+        count_ok, sanitized = sanitize_prism_checkout_include(joined)
+        if count_ok != len(minimal) or sanitized != joined:
+            return SparseCheckoutPlan(reason="sanitize_prism_checkout_include round-trip failed")
+        for req in (*base_prefixes, *all_run_refs):
+            if not _prefix_covers(minimal, req):
+                return SparseCheckoutPlan(reason=f"final verification failed: {req!r} not covered")
+        if root is not None and all_py_scripts:
+            import_err = _verify_python_imports_covered(root, all_py_scripts, minimal)
+            if import_err is not None:
+                return SparseCheckoutPlan(reason=f"import verification failed: {import_err}")
+        return SparseCheckoutPlan(prefixes=minimal, include=joined, yielded=False, reason="ok")
+    except Exception as err:  # noqa: BLE001 - fail-closed on any unexpected planner error
+        return SparseCheckoutPlan(reason=f"planner error: {type(err).__name__}: {err}")
+
+
 def read_paths(path: str | None) -> list[str] | None:
     if not path:
         return None
@@ -3189,6 +3580,20 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--pr-scope", action="store_true", help="route by named inputs only (see the module's docs)")
     r.add_argument("--tier", choices=("pr", "full"), default="full",
                    help="pr: leave the steps marked `tier = \"push\"` to the push tier; full (default): every routed step")
+    ci_inc = sub.add_parser(
+        "checkout-include",
+        help="derive a sound, fail-closed PRISM_CHECKOUT_INCLUDE sparse prefix list for a job's routed steps",
+    )
+    ci_inc.add_argument("--job", required=True)
+    ci_inc.add_argument("--paths-file")
+    ci_inc.add_argument("--label", default="")
+    ci_inc.add_argument("--only", default="")
+    ci_inc.add_argument("--pr-scope", action="store_true")
+    ci_inc.add_argument("--tier", choices=("pr", "full"), default="full")
+    ci_inc.add_argument("--shard", default=os.environ.get("CI_RUN_SHARD", ""))
+    ci_inc.add_argument("--verify-root", action="store_true",
+                        help="also statically verify Python imports of invoked scripts against the current checkout")
+    ci_inc.add_argument("--json", action="store_true", help="emit plan details as JSON")
     one = sub.add_parser("step", help="run one step by name here and exit with its verdict (the module's docs)")
     one.add_argument("name")
     one.add_argument("--workers", type=int, default=0)
@@ -3223,6 +3628,33 @@ def main(argv: list[str] | None = None) -> int:
     paths = read_paths(getattr(args, "paths_file", None))
     if args.command == "route":
         print(json.dumps(route(table, paths, pr_scope=args.pr_scope, tier=args.tier), indent=1, sort_keys=True))
+        return 0
+    if args.command == "checkout-include":
+        if args.job not in table.jobs:
+            parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")
+        try:
+            shard = parse_shard(args.shard)
+        except ValueError as err:
+            parser.error(str(err))
+        plan = plan_prism_checkout_include(
+            table,
+            args.job,
+            paths,
+            label=args.label or None,
+            pr_scope=args.pr_scope,
+            tier=args.tier,
+            only=parse_only(args.only),
+            shard=shard,
+            env=os.environ,
+            root=Path.cwd() if args.verify_root else None,
+        )
+        if args.json:
+            print(json.dumps(
+                {"include": plan.include, "prefixes": list(plan.prefixes), "yielded": plan.yielded, "reason": plan.reason},
+                sort_keys=True,
+            ))
+        else:
+            print(plan.include)
         return 0
     if args.command == "step":
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())
