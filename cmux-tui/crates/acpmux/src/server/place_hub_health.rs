@@ -47,36 +47,30 @@ pub(super) async fn refresh(hub: &Hub) {
     refresh_drawn(&hub.scope, mesh, hub.hub_health.clone(), hosts, via, FIRST_WAIT, seed()).await;
 }
 
+/// Whether `host` has no usable reading in `h` at `now` (missing, stale, or newer failed read).
+fn needs_reading(h: &HubHealth, host: &str, now: u64) -> bool {
+    h.reading(host).is_none_or(|(at, _)| {
+        now.saturating_sub(at) > crate::placement::reach::STALE_MS
+            || h.failed_at(host).is_some_and(|failed| failed > at)
+    })
+}
+
 /// Whether any hub-listed machine with a fresh address-book heartbeat (`lastSeen <= STALE_MS`)
 /// lacks a fresh pushed or pulled health reading (or has a newer failed read).
 fn needs_background_refresh(hub: &Hub, now: u64) -> bool {
-    let targets = hub.mesh_health_hosts(now);
-    let live: Vec<String> = targets
-        .pull
-        .into_iter()
-        .filter(|host| {
-            hub.mesh_book_beat(host).is_some_and(|seen| {
-                seen > 0 && now.saturating_sub(seen) <= crate::placement::reach::STALE_MS
-            })
-        })
-        .collect();
+    let live = hub.mesh_live_pull_hosts(now);
     if live.is_empty() {
         return false;
     }
     // Taken after the book's lock is let go: the two are never held together.
     let health = hub.hub_health.lock().unwrap_or_else(|e| e.into_inner());
-    live.iter().any(|host| {
-        health.reading(host).is_none_or(|(at, _)| {
-            now.saturating_sub(at) > crate::placement::reach::STALE_MS
-                || health.failed_at(host).is_some_and(|failed| failed > at)
-        })
-    })
+    live.iter().any(|host| needs_reading(&health, host, now))
 }
 
 /// Trigger a coalesced non-blocking hub-health refresh for due machines, without waiting for
 /// answers. Called by `_acpmux/peers` when any hub-listed peer has a fresh `lastSeen` heartbeat
 /// but a missing or stale health reading so it refreshes automatically after `INTEREST_MS`.
-pub(in crate::server) fn refresh_background(hub: &Hub) {
+pub(super) fn refresh_background(hub: &Hub) {
     let Some(mesh) = hub.mesh.get() else { return };
     let now = crate::store::now_ms();
     if !needs_background_refresh(hub, now) {
@@ -119,7 +113,35 @@ fn trigger_background(
     }
 }
 
-/// Ask for the machines due, waiting only for the sampled ones missing a reading.
+/// Wakes placements waiting on a background health ask that was already in flight when they ran.
+fn in_flight_done() -> &'static tokio::sync::Notify {
+    static DONE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    DONE.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Wait until every host in `hosts` has finished its already-in-flight health ask.
+async fn wait_in_flight(cache: &Arc<StdMutex<HubHealth>>, hosts: Vec<String>) {
+    if hosts.is_empty() {
+        return;
+    }
+    let done = in_flight_done();
+    loop {
+        let notified = done.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let still_out = {
+            let h = cache.lock().unwrap_or_else(|e| e.into_inner());
+            hosts.iter().any(|host| h.in_flight(host))
+        };
+        if !still_out {
+            return;
+        }
+        notified.await;
+    }
+}
+
+/// Ask for the machines due, waiting only for the sampled ones missing a reading (including any
+/// whose read is already in flight from a background `_acpmux/peers` refresh).
 async fn refresh_drawn(
     scope: &cmux_scope::Scope,
     mesh: Arc<dyn MeshHub>,
@@ -138,20 +160,20 @@ async fn refresh_drawn(
             return;
         }
         let running = h.interested(now);
-        // Wait for a sampled machine when it has no usable reading.
+        // Wait for a sampled machine when it has no usable reading, including one whose ask is
+        // already in flight from a background `_acpmux/peers` refresh.
         let missing: BTreeSet<String> = due
             .iter()
-            .filter(|host| {
-                h.reading(host).is_none_or(|(at, _)| {
-                    now.saturating_sub(at) > crate::placement::reach::STALE_MS
-                        || h.failed_at(host).is_some_and(|failed| failed > at)
-                })
-            })
+            .chain(targets.pull.iter().filter(|host| h.in_flight(host)))
+            .filter(|host| needs_reading(&h, host, now))
             .cloned()
             .collect();
         (due, missing, running)
     };
     let missing = wait_on(&missing, seed);
+    let due_set: BTreeSet<&str> = due.iter().map(String::as_str).collect();
+    let already_out: Vec<String> =
+        missing.iter().filter(|host| !due_set.contains(host.as_str())).cloned().collect();
     let mut first = Vec::new();
     for host in due {
         let task = scope
@@ -160,8 +182,11 @@ async fn refresh_drawn(
             first.push(task);
         }
     }
-    if !first.is_empty() {
-        let _ = tokio::time::timeout(wait, futures::future::join_all(first)).await;
+    if !first.is_empty() || !already_out.is_empty() {
+        let _ = tokio::time::timeout(wait, async {
+            tokio::join!(futures::future::join_all(first), wait_in_flight(&cache, already_out));
+        })
+        .await;
     }
     if !running {
         scope.spawn_until_cancelled("hub health refresh", keep_fresh(mesh, cache, via, hosts));
@@ -232,6 +257,7 @@ async fn ask_through(
         reading,
         crate::store::now_ms(),
     );
+    in_flight_done().notify_waiters();
     if changed {
         crate::peer_health::changes().notify_waiters();
     }

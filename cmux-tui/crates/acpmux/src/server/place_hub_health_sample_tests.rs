@@ -224,6 +224,37 @@ async fn background_refresh_is_nonblocking_coalesced_and_refreshes_stale_reading
     assert!(refreshed_at > stale_at, "stale reading should refresh in background");
 }
 
+#[tokio::test(start_paused = true)]
+async fn placement_awaits_in_flight_background_refresh_for_missing_host() {
+    let cache: Arc<StdMutex<HubHealth>> = Arc::default();
+    let now = crate::store::now_ms();
+    let stale_at = now.saturating_sub(85 * 60_000);
+    cache.lock().unwrap().answered("lane-0", Some(serde_json::json!({"cpus": 4})), stale_at);
+
+    let hosts: Hosts = Arc::new(|_| HealthHosts {
+        listed: BTreeSet::from(["lane-0".to_owned()]),
+        pull: vec!["lane-0".to_owned()],
+    });
+    let via: Via = Arc::new(|host| Some(format!("{host}-session")));
+    let fleet = Arc::new(Fleet {
+        after: BTreeMap::from([("lane-0".to_owned(), Some(Duration::from_secs(1)))]),
+    });
+    let scope = cmux_scope::Scope::new("hub health drain race test");
+
+    // Simulate `_acpmux/peers` starting a non-blocking background refresh immediately before
+    // `_acpmux/place` (e.g., `acpmux machine drain --to auto`).
+    trigger_background(&scope, fleet.clone(), cache.clone(), hosts.clone(), via.clone(), now);
+    assert!(cache.lock().unwrap().in_flight("lane-0"));
+
+    // Placement must await the already-in-flight read instead of returning with a stale/missing
+    // reading.
+    let began = tokio::time::Instant::now();
+    refresh_drawn(&scope, fleet, cache.clone(), hosts, via, FIRST_WAIT, SEED).await;
+    assert_eq!(began.elapsed(), Duration::from_secs(1));
+    let (refreshed_at, _) = cache.lock().unwrap().reading("lane-0").expect("refreshed reading");
+    assert!(refreshed_at > stale_at, "placement must see the landed reading");
+}
+
 #[tokio::test]
 async fn refresh_background_triggers_pull_for_live_hub_peer_with_stale_health() {
     use crate::config::{Config, StoreMode};

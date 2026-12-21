@@ -17,7 +17,14 @@ use cmux_host_budget::place::{
 use serde_json::{Value, json};
 
 #[path = "place_hub_health.rs"]
-pub(super) mod hub_health;
+mod hub_health;
+
+/// `_acpmux/peers`: trigger a coalesced non-blocking hub-health refresh when any live hub peer
+/// has a missing or stale health reading, then return the current peer listing.
+pub(super) fn peers(hub: &Hub) -> Value {
+    hub_health::refresh_background(hub);
+    json!({"peers": hub.peers()})
+}
 
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
 /// "skip": [host]}` →
