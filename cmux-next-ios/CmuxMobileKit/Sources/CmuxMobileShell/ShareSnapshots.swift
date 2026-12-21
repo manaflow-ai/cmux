@@ -31,6 +31,8 @@ enum ShareSnapshots {
             .sorted { $0.lastActivityAt > $1.lastActivityAt }
             .prefix(maxWorkspaces)
         for workspace in workspaces {
+            // The Workspaces list's second line: the branch, else the folder's name.
+            let place = workspace.branch ?? (workspace.directory.isEmpty ? nil : (workspace.directory as NSString).lastPathComponent)
             for tab in workspace.tabs where !tab.isProvisional {
                 let kind: ShareDestination.Kind
                 switch tab.kind {
@@ -42,7 +44,8 @@ enum ShareSnapshots {
                     id: ShareDestination.tabID(kind: kind, macID: workspace.macID, workspaceID: workspace.id, tabID: tab.id),
                     kind: kind, title: tab.title.isEmpty ? workspace.title : tab.title, workspaceTitle: workspace.title,
                     macID: workspace.macID, macName: names[workspace.macID], workspaceID: workspace.id, tabID: tab.id,
-                    harness: tab.harness, activityAt: workspace.hasActivityTime ? workspace.lastActivityAt : nil))
+                    harness: tab.harness, activityAt: workspace.hasActivityTime ? workspace.lastActivityAt : nil,
+                    workspaceIcon: workspace.icon, workspacePlace: place))
                 if destinations.count >= maxDestinations { break }
             }
             if destinations.count >= maxDestinations { break }

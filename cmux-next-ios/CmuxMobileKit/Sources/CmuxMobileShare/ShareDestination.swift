@@ -26,10 +26,14 @@ public struct ShareDestination: Codable, Sendable, Hashable, Identifiable {
     /// Chief's avatar text (its monogram, as the app draws Chief: "C", initials or an emoji); nil
     /// for the others.
     public var avatar: String?
+    /// Its workspace's icon (an SF Symbol name or an emoji) and place (branch, else folder name), as
+    /// the Workspaces list draws the workspace's row.
+    public var workspaceIcon: String?
+    public var workspacePlace: String?
 
     public init(id: String, kind: Kind, title: String, workspaceTitle: String? = nil, macID: String? = nil,
                 macName: String? = nil, workspaceID: String? = nil, tabID: String? = nil, harness: String? = nil,
-                activityAt: Date? = nil, avatar: String? = nil) {
+                activityAt: Date? = nil, avatar: String? = nil, workspaceIcon: String? = nil, workspacePlace: String? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -41,6 +45,8 @@ public struct ShareDestination: Codable, Sendable, Hashable, Identifiable {
         self.harness = harness
         self.activityAt = activityAt
         self.avatar = avatar
+        self.workspaceIcon = workspaceIcon
+        self.workspacePlace = workspacePlace
     }
 
     /// Chief: one destination, whichever Chief the app has (its Mac's, else Cloud).

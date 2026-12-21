@@ -74,6 +74,23 @@ import Testing
         #expect(ShareDirectory(destinations: destinations, recents: recents, query: "a").sections.map(\.section).contains(.recents) == false)
     }
 
+    /// The Workspaces list: one row per workspace in the snapshot's (activity) order, opening to its
+    /// chats then terminals; Chief is not a workspace.
+    @Test func workspacesGroupChatsAndTerminals() {
+        let extra = ShareDestination(id: "terminal:m1:w1:t", kind: .terminal, title: "claude", workspaceTitle: "web",
+                                     macID: "m1", macName: "Studio", workspaceID: "w1", tabID: "t",
+                                     workspaceIcon: "globe", workspacePlace: "main")
+        let workspaces = ShareDirectory.workspaces(destinations + [extra])
+        #expect(workspaces.map(\.title) == ["web", "docs", "Café"])
+        #expect(workspaces[0].agents.map(\.id) == ["agent:m1:w1:a"])
+        #expect(workspaces[0].terminals.map(\.id) == ["terminal:m1:w1:t"])
+        #expect(workspaces[0].all.map(\.id) == ["agent:m1:w1:a", "terminal:m1:w1:t"])
+        #expect(workspaces[2].detail == "MacBook Air")
+        let placed = ShareWorkspace(id: "x", title: "web", icon: nil, place: "main", macID: nil, macName: "Studio",
+                                    activityAt: nil, agents: [], terminals: [])
+        #expect(placed.detail == "main · Studio")
+    }
+
     @Test func detailNamesWorkspaceAndMac() {
         #expect(destinations[1].detail == "web · Studio")
         #expect(ShareDestination.chief().detail == "")

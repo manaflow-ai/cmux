@@ -58,6 +58,13 @@ import Testing
         #expect(ShareStrings.messageTo("Chief").contains("Chief"))
     }
 
+    /// A workspace row's time, short as the Workspaces list's.
+    @Test func stampIsShort() {
+        #expect(ShareStamp.string(now.addingTimeInterval(-20), now: now) == ShareStrings.now)
+        #expect(ShareStamp.string(now.addingTimeInterval(-5 * 60), now: now).contains("5"))
+        #expect(ShareStamp.string(now.addingTimeInterval(-3 * 3600), now: now).contains("3"))
+    }
+
     /// The send button takes the app's accent from the snapshot; a bad value falls back.
     @Test func lookReadsTheAppsAccent() {
         #expect(ShareLook.uiColor("#0064D1") != nil)

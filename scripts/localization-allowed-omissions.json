@@ -8842,6 +8842,17 @@
       }
     }
   },
+  "mobile.share.section.workspaces": {
+    "source": "Workspaces",
+    "identityLocales": {
+      "de": {
+        "reason": "Workspaces is the German term the app uses for its Workspaces list.",
+        "values": [
+          "Workspaces"
+        ]
+      }
+    }
+  },
   "mobile.share.offline": {
     "source": "Offline",
     "identityLocales": {

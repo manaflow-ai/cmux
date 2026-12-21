@@ -19,6 +19,8 @@ public enum ShareStrings {
     static var chief: String { String(localized: "mobile.share.section.chief", defaultValue: "Chief", bundle: .module) }
     static var agents: String { String(localized: "mobile.share.section.agents", defaultValue: "Agents", bundle: .module) }
     static var terminals: String { String(localized: "mobile.share.section.terminals", defaultValue: "Terminals", bundle: .module) }
+    static var workspaces: String { String(localized: "mobile.share.section.workspaces", defaultValue: "Workspaces", bundle: .module) }
+    static var now: String { String(localized: "mobile.share.stamp.now", defaultValue: "now", bundle: .module) }
     static var offline: String { String(localized: "mobile.share.offline", defaultValue: "Offline", bundle: .module) }
     static var chiefDetail: String {
         String(localized: "mobile.share.chief.detail", defaultValue: "Your assistant across every Mac", bundle: .module)

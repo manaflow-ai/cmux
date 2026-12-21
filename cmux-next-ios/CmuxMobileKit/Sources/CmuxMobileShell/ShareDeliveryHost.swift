@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import CmuxMobileChief
 import CmuxMobileShare
 import CmuxMobileShareUI
 import SwiftUI
@@ -112,29 +113,30 @@ enum SharePreviewData {
 
     static var destinations: [ShareDestination] {
         [
-            .chief(macID: "mac-studio", macName: "Mac Studio"),
+            .chief(macID: "mac-studio", macName: "Mac Studio", avatar: ChiefSources.shared.primary.avatar),
             ShareDestination(id: "agent:mac-studio:w1:a1", kind: .agent, title: "Fix the login redirect", workspaceTitle: "web",
                              macID: "mac-studio", macName: "Mac Studio", workspaceID: "w1", tabID: "a1", harness: "claude",
-                             activityAt: now.addingTimeInterval(-120)),
+                             activityAt: now.addingTimeInterval(-120), workspaceIcon: "globe", workspacePlace: "fix/login-redirect"),
             ShareDestination(id: "agent:mac-studio:w2:a2", kind: .agent, title: "Release notes for 1.3", workspaceTitle: "docs",
                              macID: "mac-studio", macName: "Mac Studio", workspaceID: "w2", tabID: "a2", harness: "codex",
-                             activityAt: now.addingTimeInterval(-900)),
+                             activityAt: now.addingTimeInterval(-900), workspaceIcon: "📝", workspacePlace: "main"),
             ShareDestination(id: "agent:mbp:w3:a3", kind: .agent, title: "Onboarding screens", workspaceTitle: "ios",
                              macID: "mbp", macName: "MacBook Pro", workspaceID: "w3", tabID: "a3", harness: "claude",
-                             activityAt: now.addingTimeInterval(-3600)),
+                             activityAt: now.addingTimeInterval(-3600), workspacePlace: "ios-onboarding"),
             ShareDestination(id: "terminal:mac-studio:w1:t1", kind: .terminal, title: "zsh", workspaceTitle: "web",
                              macID: "mac-studio", macName: "Mac Studio", workspaceID: "w1", tabID: "t1",
-                             activityAt: now.addingTimeInterval(-300)),
+                             activityAt: now.addingTimeInterval(-120), workspaceIcon: "globe", workspacePlace: "fix/login-redirect"),
             ShareDestination(id: "terminal:mbp:w3:t2", kind: .terminal, title: "xcodebuild", workspaceTitle: "ios",
                              macID: "mbp", macName: "MacBook Pro", workspaceID: "w3", tabID: "t2",
-                             activityAt: now.addingTimeInterval(-7200)),
+                             activityAt: now.addingTimeInterval(-3600), workspacePlace: "ios-onboarding"),
         ]
     }
 
     static func snapshot(account: ShareSnapshot.Account = .ready, offline: Bool = false, age: TimeInterval = 60) -> ShareSnapshot {
         ShareSnapshot(account: account, userID: nil,
                       macs: [.init(id: "mac-studio", name: "Mac Studio", isOnline: !offline), .init(id: "mbp", name: "MacBook Pro", isOnline: false)],
-                      destinations: account == .ready ? destinations : [], writtenAt: now.addingTimeInterval(-age))
+                      destinations: account == .ready ? destinations : [], writtenAt: now.addingTimeInterval(-age),
+                      look: ShareSnapshots.look())
     }
 
     static func photo(_ index: Int, hue: Double) -> UIImage {

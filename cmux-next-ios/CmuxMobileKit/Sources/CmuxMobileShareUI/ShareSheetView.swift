@@ -16,7 +16,6 @@ public struct ShareSheetView: View {
     public var body: some View {
         NavigationStack {
             content
-                .background(Color(.systemGroupedBackground))
                 .navigationTitle(ShareStrings.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -25,6 +24,15 @@ public struct ShareSheetView: View {
                             .accessibilityIdentifier("share.cancel")
                     }
                 }
+                .navigationDestination(for: ShareWorkspace.self) { workspace in
+                    ShareWorkspacePage(model: model, workspace: workspace)
+                }
+        }
+        // The composer stays under every page: a workspace's chats as much as the first list.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.availability == .ready, model.phase != .handedOff(opened: false) {
+                ShareComposerCard(model: model, focused: $messageFocused)
+            }
         }
     }
 
@@ -61,25 +69,10 @@ public struct ShareSheetView: View {
         }
     }
 
-    /// Where it goes above; what is sent below, in the Workspaces list's composer card
-    /// (``ShareComposerCard``), riding the keyboard as that one does.
+    /// Where it goes, as the Workspaces list draws it: Chief first, the recent places, then each
+    /// workspace, which opens to its chats and terminals; the system's search field, as the list's.
     private var form: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // visible-only: at most three notices, one per kind.
-                ForEach(model.notices, id: \.self) { notice in
-                    ShareNoticeRow(notice: notice)
-                }
-                ShareDestinationPicker(model: model)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            ShareComposerCard(model: model, focused: $messageFocused)
-        }
+        ShareDestinationPicker(model: model)
     }
 }
 
@@ -487,68 +480,75 @@ struct ShareNoticeRow: View {
     }
 }
 
-/// Search, then Recents, Chief, Agents and Terminals, one selected.
+/// Chief, Recents and the Workspaces list (or, while searching, every chat and terminal that
+/// matches), in a plain list like the app's Workspaces list, with its search field.
 struct ShareDestinationPicker: View {
     @Bindable var model: ShareSheetModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(ShareStrings.sendTo)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
-                .padding(.top, 4)
-            searchField
-            let directory = model.directory
-            if directory.isEmpty {
-                Text(ShareStrings.noMatches)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
+        let directory = model.directory
+        let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        List {
+            // visible-only: at most three notices, one per kind.
+            ForEach(model.notices, id: \.self) { notice in
+                ShareNoticeRow(notice: notice).listRowSeparator(.hidden)
             }
-            ForEach(directory.sections) { entry in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title(entry.section))
-                        .font(.footnote.weight(.medium))
+            if searching {
+                if directory.isEmpty {
+                    Text(ShareStrings.noMatches)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .textCase(nil)
-                        .padding(.leading, 4)
-                    VStack(spacing: 0) {
-                        ForEach(Array(entry.destinations.enumerated()), id: \.element.id) { index, destination in
-                            if index > 0 { Divider().padding(.leading, 58) }
-                            ShareDestinationRow(destination: destination, selected: model.selectedID == destination.id,
-                                                online: model.snapshot.isOnline(destination)) {
-                                model.select(destination)
-                            }
-                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                        .listRowSeparator(.hidden)
+                }
+                ForEach(directory.sections) { entry in
+                    Section {
+                        ForEach(entry.destinations) { row($0, showsWorkspace: true) }
+                    } header: {
+                        ShareSectionHeader(title: ShareDestinationPicker.title(entry.section))
                     }
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+            } else {
+                ForEach(directory.sections.filter { $0.section == .chief || $0.section == .recents }) { entry in
+                    Section {
+                        ForEach(entry.destinations) { row($0, showsWorkspace: true) }
+                    } header: {
+                        if entry.section == .recents { ShareSectionHeader(title: ShareStrings.recents) }
+                    }
+                }
+                let workspaces = ShareDirectory.workspaces(model.snapshot.destinations)
+                if !workspaces.isEmpty {
+                    Section {
+                        // visible-only: the snapshot lists at most 80 workspaces.
+                        ForEach(workspaces) { workspace in
+                            NavigationLink(value: workspace) {
+                                ShareWorkspaceRow(workspace: workspace, holdsSelection: workspace.all.contains { $0.id == model.selectedID },
+                                                  online: workspace.macID.map { id in model.snapshot.macs.first { $0.id == id }?.isOnline ?? false } ?? true)
+                            }
+                            .accessibilityIdentifier("share.workspace.\(workspace.id)")
+                        }
+                    } header: {
+                        ShareSectionHeader(title: ShareStrings.workspaces)
+                    }
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
+        .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: ShareStrings.search)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(ShareStrings.search, text: $model.query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .accessibilityIdentifier("share.search")
-            if !model.query.isEmpty {
-                Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                    .buttonStyle(.plain)
-            }
+    private func row(_ destination: ShareDestination, showsWorkspace: Bool) -> some View {
+        ShareDestinationRow(destination: destination, selected: model.selectedID == destination.id,
+                            online: model.snapshot.isOnline(destination), showsWorkspace: showsWorkspace) {
+            model.select(destination)
         }
-        .font(.body)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
-    private func title(_ section: ShareDirectory.Section) -> String {
+    static func title(_ section: ShareDirectory.Section) -> String {
         switch section {
         case .recents: ShareStrings.recents
         case .chief: ShareStrings.chief
@@ -558,39 +558,149 @@ struct ShareDestinationPicker: View {
     }
 }
 
+/// A section's title as the Workspaces list draws one: small, semibold, secondary, not capitalized.
+struct ShareSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+    }
+}
+
+/// A workspace as the Workspaces list's row: its icon and name (semibold) with the time it was last
+/// active trailing, its branch or folder and Mac under them. A dot leads it while the chosen
+/// destination is one of its chats.
+struct ShareWorkspaceRow: View {
+    let workspace: ShareWorkspace
+    let holdsSelection: Bool
+    let online: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Circle()
+                .fill(holdsSelection ? Color.accentColor : .clear)
+                .frame(width: 8, height: 8)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    title.lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let at = workspace.activityAt {
+                        Text(ShareStamp.string(at))
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                }
+                let detail = [workspace.detail, online ? nil : ShareStrings.offline].compactMap { $0?.isEmpty == false ? $0 : nil }
+                    .joined(separator: " · ")
+                if !detail.isEmpty {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var title: Text {
+        let name = Text(verbatim: workspace.title).font(.body.weight(.semibold))
+            .foregroundStyle(online ? Color.primary : Color(.tertiaryLabel))
+        guard let icon = workspace.icon, !icon.isEmpty else { return name }
+        if UIImage(systemName: icon) != nil {
+            return Text("\(Text(Image(systemName: icon)).foregroundStyle(.secondary)) \(name)")
+        }
+        return icon.unicodeScalars.contains { $0.properties.isEmojiPresentation } ? Text("\(Text(verbatim: icon)) \(name)") : name
+    }
+}
+
+/// A workspace opened: its agent chats, then its terminals (where CLI agents run), one picked.
+struct ShareWorkspacePage: View {
+    @Bindable var model: ShareSheetModel
+    let workspace: ShareWorkspace
+
+    var body: some View {
+        List {
+            if !workspace.agents.isEmpty {
+                Section {
+                    ForEach(workspace.agents) { row($0) }
+                } header: { ShareSectionHeader(title: ShareStrings.agents) }
+            }
+            if !workspace.terminals.isEmpty {
+                Section {
+                    ForEach(workspace.terminals) { row($0) }
+                } header: { ShareSectionHeader(title: ShareStrings.terminals) }
+            }
+        }
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(workspace.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("share.workspacePage")
+    }
+
+    private func row(_ destination: ShareDestination) -> some View {
+        ShareDestinationRow(destination: destination, selected: model.selectedID == destination.id,
+                            online: model.snapshot.isOnline(destination), showsWorkspace: false) {
+            model.select(destination)
+        }
+    }
+}
+
+/// "now", "5m", "3h", "2d": the list's short stamp.
+enum ShareStamp {
+    static func string(_ date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 60 { return ShareStrings.now }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.maximumUnitCount = 1
+        formatter.allowedUnits = seconds < 3600 ? [.minute] : seconds < 86_400 ? [.hour] : seconds < 7 * 86_400 ? [.day] : [.weekOfMonth]
+        return formatter.string(from: seconds) ?? ""
+    }
+}
+
+/// A chat, terminal or Chief to send to: its mark, its title over where it runs, picked with a
+/// check as the system's pickers do.
 struct ShareDestinationRow: View {
     let destination: ShareDestination
     let selected: Bool
     let online: Bool
+    var showsWorkspace = true
     let pick: () -> Void
 
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 12) {
-                ShareDestinationIcon(destination: destination)
+                ShareDestinationIcon(destination: destination, side: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(destination.title)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(online ? Color.primary : Color(.tertiaryLabel))
                         .lineLimit(1)
-                    let detail = destination.kind == .chief && destination.detail.isEmpty ? ShareStrings.chiefDetail : destination.detail
-                    if !detail.isEmpty {
-                        Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    let detail = destination.kind == .chief && destination.detail.isEmpty ? ShareStrings.chiefDetail
+                        : showsWorkspace ? destination.detail : (destination.macName ?? "")
+                    let shown = [detail, online ? nil : ShareStrings.offline].compactMap { $0?.isEmpty == false ? $0 : nil }
+                        .joined(separator: " · ")
+                    if !shown.isEmpty {
+                        Text(shown).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
-                if !online {
-                    Text(ShareStrings.offline).font(.caption).foregroundStyle(.secondary)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
                 }
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 21))
-                    .foregroundStyle(selected ? Color.accentColor : Color(.tertiaryLabel))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(ShareRowButtonStyle())
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("share.destination.\(destination.id)")
