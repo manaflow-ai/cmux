@@ -4,10 +4,14 @@
 Found by replaying 216 merged cmux PR heads: ios-kit's key moved for a SECURITY.md edit its route skips."""
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import textwrap
 import tomllib
+import io
 import unittest
+import unittest.mock
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -551,6 +555,163 @@ class PrismActionCacheTest(unittest.TestCase):
         dual.post(k1, "web-typecheck", "fail", 3.0, audit=True)
         self.assertNotIn(f"ac/step.web-typecheck/{k1}", objects)
         self.assertIsNone(cloud_store.lookup(k1, "web-typecheck"))
+
+
+
+
+class WebviewsTypecheckCleanHeadReuseTest(unittest.TestCase):
+    """fast_gate_webviews_checks.py --only typecheck promotes clean head passes to diff-free tree keys
+    while refusing webviews-checks (--skip typecheck) and never caching base-excused or optional-only passes."""
+
+    def _table(self, run: str, name: str = "webviews-typecheck") -> ci_steps.Table:
+        step = ci_steps.Step(
+            name=name,
+            job="linux",
+            run=run,
+            inputs=("webviews/**", "scripts/ci/fast_gate_webviews_checks.py"),
+        )
+        return ci_steps.Table(steps={name: step}, setup={}, tools={}, jobs=("linux",))
+
+    def test_typecheck_only_is_clean_candidate_but_skip_typecheck_is_refused(self):
+        tc = ci_steps.Step(
+            name="webviews-typecheck",
+            job="linux",
+            run=(
+                'if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then\n'
+                '  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. '
+                '--base "$(git rev-parse HEAD^1)" --only typecheck\n'
+                "else\n  bun run typecheck\nfi\n"
+            ),
+        )
+        checks_step = ci_steps.Step(
+            name="webviews-checks",
+            job="linux",
+            run='python3 -I scripts/ci/fast_gate_webviews_checks.py --base "$(git rev-parse HEAD^1)" --skip typecheck',
+        )
+        multi = ci_steps.Step(
+            name="webviews-multi",
+            job="linux",
+            run='python3 -I scripts/ci/fast_gate_webviews_checks.py --base "$(git rev-parse HEAD^1)" --only typecheck --only check:design-tokens',
+        )
+        self.assertTrue(ci_steps._uses_webviews_typecheck_gate(tc))
+        self.assertTrue(ci_steps._clean_head_tree_candidate(tc))
+        self.assertFalse(ci_steps._uses_webviews_typecheck_gate(checks_step))
+        self.assertFalse(ci_steps._clean_head_tree_candidate(checks_step))
+        self.assertFalse(ci_steps._uses_webviews_typecheck_gate(multi))
+        self.assertFalse(ci_steps._clean_head_tree_candidate(multi))
+
+    def test_clean_head_pass_reuses_across_different_pr_diffs(self):
+        run = (
+            "# fast_gate_webviews_checks.py --no-install --repo .. --only typecheck\n"
+            "echo 'webviews checks: all passed'\n"
+        )
+        table = self._table(run)
+        files = [("webviews/src/App.tsx", "100644", "a" * 40), ("docs/a.md", "100644", "b" * 40)]
+
+        class MemStore:
+            write = True
+            write_down = False
+            shadow = False
+            nodiff_reuse = True
+            clean_reuse = True
+            error = ""
+            url = "https://mem.test"
+            stored = 0
+
+            def __init__(self):
+                self.entries = {}
+                self.posts = []
+
+            def lookup(self, key, step, audit=False):
+                return self.entries.get((step, key))
+
+            def post(self, key, step, status, seconds, audit=False):
+                self.posts.append((step, key, status, audit))
+                if status == "pass":
+                    self.entries[(step, key)] = {"run_url": "https://run/1", "runner": "r1", "seconds": seconds}
+                    self.stored += 1
+                elif status == "fail":
+                    self.entries.pop((step, key), None)
+
+        store = MemStore()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with unittest.mock.patch.dict(os.environ, {"CI_STEP_AUDIT_PERCENT": "0"}), \
+                    unittest.mock.patch.object(ci_steps, "tracked_files", return_value=files), \
+                    unittest.mock.patch.object(ci_steps, "head_tree", return_value="t" * 40), \
+                    unittest.mock.patch.object(ci_steps, "job_blocks", return_value={}):
+                # First PR touches webviews/src/App.tsx -> miss, runs, clean pass stored under diff-free tree key.
+                rc1 = ci_steps.run_job(table, "linux", ["webviews/src/App.tsx"], root=root, store=store, out=io.StringIO())
+                self.assertEqual(rc1, 0)
+                self.assertEqual(len(store.posts), 1)
+                self.assertEqual(store.posts[0][2], "pass")
+                # Second PR has the same tree but a DIFFERENT changed-paths list -> instant cache HIT!
+                out2 = io.StringIO()
+                rc2 = ci_steps.run_job(table, "linux", ["webviews/src/App.tsx", "docs/a.md"], root=root, store=store, out=out2)
+                self.assertEqual(rc2, 0)
+                self.assertEqual(len(store.posts), 1)
+                self.assertIn("Reused:", out2.getvalue())
+
+    def test_excused_webviews_typecheck_never_writes_and_evicts_on_audit(self):
+        # Test both EXCUSED_FILE_ENV marker AND defense-in-depth stdout marker fallback.
+        for label, run in (
+            (
+                "excused-file",
+                "# fast_gate_webviews_checks.py --no-install --repo .. --only typecheck\n"
+                'printf "typecheck:base-excused\n" >> "$CI_NEW_RED_ONLY_EXCUSED_FILE"\n'
+                "exit 0\n",
+            ),
+            (
+                "stdout-fallback",
+                "# fast_gate_webviews_checks.py --no-install --repo .. --only typecheck\n"
+                "echo 'webviews checks: typecheck fails on the base 1234567890ab too and this adds nothing to it'\n"
+                "exit 0\n",
+            ),
+        ):
+            with self.subTest(label=label):
+                table = self._table(run)
+                files = [("webviews/src/App.tsx", "100644", "a" * 40)]
+
+                class AuditStore:
+                    write = True
+                    write_down = False
+                    shadow = False
+                    nodiff_reuse = True
+                    clean_reuse = True
+                    error = ""
+                    url = "https://mem.test"
+                    stored = 0
+
+                    def __init__(self, preset_hit=False):
+                        self.preset_hit = preset_hit
+                        self.posts = []
+
+                    def lookup(self, key, step, audit=False):
+                        return {"run_url": "https://run/old"} if self.preset_hit else None
+
+                    def post(self, key, step, status, seconds, audit=False):
+                        self.posts.append((step, key, status, audit))
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    with unittest.mock.patch.object(ci_steps, "tracked_files", return_value=files), \
+                            unittest.mock.patch.object(ci_steps, "head_tree", return_value="t" * 40), \
+                            unittest.mock.patch.object(ci_steps, "job_blocks", return_value={}):
+                        # Normal run (miss -> excused exit 0): MUST NOT write a pass!
+                        s_miss = AuditStore(preset_hit=False)
+                        with unittest.mock.patch.dict(os.environ, {"CI_STEP_AUDIT_PERCENT": "0"}):
+                            rc = ci_steps.run_job(table, "linux", ["webviews/src/App.tsx"], root=root, store=s_miss, out=io.StringIO())
+                        self.assertEqual(rc, 0)
+                        self.assertEqual(s_miss.posts, [])
+
+                        # Audited run (hit -> excused exit 0): MUST evict stored clean pass!
+                        s_audit = AuditStore(preset_hit=True)
+                        with unittest.mock.patch.object(ci_steps, "audited", return_value=True):
+                            rc_a = ci_steps.run_job(table, "linux", ["webviews/src/App.tsx"], root=root, store=s_audit, out=io.StringIO())
+                        self.assertEqual(rc_a, 0)
+                        self.assertEqual(len(s_audit.posts), 1)
+                        self.assertEqual(s_audit.posts[0][2], "fail")
+                        self.assertTrue(s_audit.posts[0][3])
 
 
 if __name__ == "__main__":

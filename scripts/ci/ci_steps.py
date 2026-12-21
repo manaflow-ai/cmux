@@ -757,10 +757,36 @@ def uses_new_red_only(step: Step) -> bool:
     return "new_red_only.sh" in step.run
 
 
+# Defense-in-depth stdout markers emitted by fast_gate_webviews_checks.py whenever a failing head check is
+# excused (base comparison, new-check transition, optional-only typecheck, or nightly advisory), in addition
+# to CI_NEW_RED_ONLY_EXCUSED_FILE.
+_WEBVIEWS_EXCUSED_OUTPUT_MARKERS = (
+    "and this adds nothing to it",
+    "adds errors only in optional units",
+    "base has no command, so this transition is not charged",
+    "never fails the nightly",
+)
+
+
+def _uses_webviews_typecheck_gate(step: Step) -> bool:
+    """Whether STEP runs fast_gate_webviews_checks.py exclusively for whole-tree `typecheck` (never `--skip`
+    or lint checks that honor CMUX_WEB_LINT_CHANGED_FILES, so a clean head pass depends only on the head tree)."""
+    if "fast_gate_webviews_checks.py" not in step.run or "--skip" in step.run:
+        return False
+    only_args = re.findall(r"--only(?:=|\s+)(\S+)", step.run)
+    return bool(only_args) and all(arg == "typecheck" for arg in only_args)
+
+
 def _new_red_only_tree_candidate(step: Step) -> bool:
     """A new_red_only.sh step whose run does not itself name a git diff or base revision: a clean head pass
     (never excused by HEAD^1) depends only on the head tree and is measured under `@shadow-clean`."""
     return uses_new_red_only(step) and not any(marker in step.run for marker in _DIFF_READ_MARKERS)
+
+
+def _clean_head_tree_candidate(step: Step) -> bool:
+    """A base-fallback step whose clean head pass (CI_NEW_RED_ONLY_EXCUSED_FILE empty) depends only on the head
+    tree: pure-tree new_red_only.sh steps and fast_gate_webviews_checks.py --only typecheck."""
+    return _new_red_only_tree_candidate(step) or _uses_webviews_typecheck_gate(step)
 
 
 @dataclass
@@ -1073,7 +1099,7 @@ def shadow_keys(step: Step, table: Table, files: list[tuple[str, str, str]], tre
     if not step.reads_diff:
         # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
         out["nodiff"] = hash_doc({"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks)})
-    elif step.key != "diff" and _new_red_only_tree_candidate(step):
+    elif step.key != "diff" and _clean_head_tree_candidate(step):
         # A new_red_only.sh step whose head passes cleanly (not excused by HEAD^1) is a function of the head tree
         # alone; measure its diff-free hit rate and wrong_pass under `@shadow-clean` before promoting to reads_diff=false.
         out["clean"] = hash_doc({"shadow": "clean", "of": step_key(step, table, files, tree, None, real, blocks)})
@@ -1760,6 +1786,8 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
             excused = os.path.getsize(excused_path) > 0
         except OSError:
             excused = False
+        if not excused and _uses_webviews_typecheck_gate(step) and any(m in out for m in _WEBVIEWS_EXCUSED_OUTPUT_MARKERS):
+            excused = True
     finally:
         try:
             os.unlink(excused_path)
@@ -2026,7 +2054,7 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         s.name: step_key(
             s, table, files, tree,
             None if ((use_nodiff and not s.reads_diff)
-                     or (use_clean and s.key != "diff" and _new_red_only_tree_candidate(s)))
+                     or (use_clean and s.key != "diff" and _clean_head_tree_candidate(s)))
             else paths,
             env, blocks,
             covered=covered if s.name.startswith("python-tests-reading-changes") else None,
