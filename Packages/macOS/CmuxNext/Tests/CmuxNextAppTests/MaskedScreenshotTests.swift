@@ -354,7 +354,7 @@ import WebKit
     /// The mask lets through only the exact views a capture shows (an agent's own dev pane, ``AppPaneCapture``):
     /// the same app mounted in another tab, and a native scene host, stay covered.
     @Test func showingLetsThroughOnlyTheNamedPaneViews() throws {
-        let descriptor = PageDescriptor(id: "local.custom-pane", resource: "custom-pane", namespaces: [])
+        let descriptor = PageDescriptor(id: "local.custom-pane", resource: "files", namespaces: []) // a bundled page's files stand in for the app's
         let ownedWeb = try #require(PageWebView(descriptor: descriptor, routes: []))
         let otherWeb = try #require(PageWebView(descriptor: descriptor, routes: []))
         defer { ownedWeb.close(); otherWeb.close() }
