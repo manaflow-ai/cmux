@@ -320,8 +320,7 @@ struct InlineTaskComposer: View {
     @ViewBuilder private func leadingMarkImage(_ kind: LeadingMark) -> some View {
         switch kind {
         case .starting:
-            ProgressView()
-                .controlSize(.small)
+            CmuxSpinner(role: .inline)
         case .started:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.cmuxMobileSuccess)
