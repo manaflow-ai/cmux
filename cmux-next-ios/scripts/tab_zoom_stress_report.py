@@ -5,8 +5,8 @@ lines, a summary table per fixture, shape and transition, and the verdict on bar
 
 Exit 0: every transition of the matrix ran its repetitions and every repetition passed both bars.
 1: a repetition missed a frame or started late, or the bench could not drive one (a
-`TABZOOM_BENCH_UNDRIVEN` line: no card to tap, a second tap that did not turn the zoom) or a
-transition has fewer than its repetitions: a transition the bench cannot drive fails the run, it
+`TABZOOM_BENCH_UNDRIVEN` line: no card to tap, a second tap that did not turn the zoom), the app
+quit mid-bench (a `TABZOOM_BENCH_CRASHED` line), or a transition has fewer than its repetitions: a transition the bench cannot drive fails the run, it
 is not skipped. 2: no measurement found.
 """
 
@@ -23,6 +23,7 @@ from pathlib import Path
 LINE = re.compile(r"TABZOOM_BENCH (\{.*\})\s*$")
 UNDRIVEN = re.compile(r"TABZOOM_BENCH_UNDRIVEN (\{.*\})\s*$")
 CONFIG = re.compile(r"TABZOOM_BENCH_CONFIG (\{.*\})\s*$")
+CRASHED = re.compile(r"TABZOOM_BENCH_CRASHED (\{.*\})\s*$")
 REPS = 10
 # Every transition of the matrix, per fixture and shape (TabZoomStressUITests.bench): S adds a card deep in the grid.
 MATRIX = [("T1", "tabs"), ("T2", "done"), ("T4", "pinch-to-grid"), ("T2", "done-after-pinch"), ("T4", "pinch-back"),
@@ -81,9 +82,12 @@ def matched(source: Path, pattern: re.Pattern) -> list[dict]:
     return list(seen.values())
 
 
-def coverage(all_rows: list[dict], configs: list[dict]) -> list[str]:
-    """The transitions of the matrix with fewer than REPS measured repetitions, per fixture and shape run."""
-    runs = OrderedDict(((c.get("fixture"), c.get("shape")), None) for c in configs)
+def coverage(all_rows: list[dict], configs: list[dict], expected: list[tuple[str, str]] = ()) -> list[str]:
+    """The transitions of the matrix with fewer than REPS measured repetitions, per fixture and shape run, and per
+    fixture and shape `expected` (the tests the run asked for: one that crashed before it printed anything is short
+    every transition, not left out)."""
+    runs = OrderedDict(((f, s), None) for f, s in expected)
+    runs.update(((c.get("fixture"), c.get("shape")), None) for c in configs)
     for r in all_rows:
         runs.setdefault((r.get("fixture"), r.get("shape")), None)
     short = []
@@ -137,7 +141,9 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("source", type=Path)
     p.add_argument("--out", type=Path)
+    p.add_argument("--expect", default="", help="FIXTURE/SHAPE[,...] the run asked for (tab-zoom-stress.sh: from --only)")
     a = p.parse_args()
+    expected = [tuple(e.split("/", 1)) for e in a.expect.split(",") if "/" in e]
     all_rows = rows(a.source)
     if not all_rows:
         print(f"tab-zoom-stress: no TABZOOM_BENCH lines in {a.source}", file=sys.stderr)
@@ -145,15 +151,18 @@ def main() -> int:
     lines = [f"TABZOOM_BENCH {json.dumps(r, sort_keys=True)}" for r in all_rows]
     table, bar1_fail, bar2_fail = summary(all_rows)
     undriven = matched(a.source, UNDRIVEN)
-    short = coverage(all_rows, matched(a.source, CONFIG))
-    driven = not undriven and not short
+    short = coverage(all_rows, matched(a.source, CONFIG), expected)
+    crashed = matched(a.source, CRASHED)
+    driven = not undriven and not short and not crashed
     rates = sorted({int(r.get("maxFPS", 0)) for r in all_rows})
     nominal = sorted({float(r.get("nominalMs", 0)) for r in all_rows})
     verdict = (f"TABZOOM_BENCH_VERDICT reps={len(all_rows)} bar1_missed_reps={bar1_fail} bar2_late_reps={bar2_fail} "
-               f"undriven_reps={len(undriven)} short_transitions={len(short)} display_fps={rates} nominal_ms={nominal} "
+               f"undriven_reps={len(undriven)} short_transitions={len(short)} crashed={len(crashed)} display_fps={rates} nominal_ms={nominal} "
                f"{'PASS' if bar1_fail == 0 and bar2_fail == 0 and driven else 'FAIL'}")
     notes = [f"TABZOOM_BENCH_UNDRIVEN {u.get('fixture')} {u.get('shape')} {u.get('t')} {u.get('variant')} rep {u.get('rep')}: "
              f"{str(u.get('why', '')).splitlines()[0] if u.get('why') else ''}" for u in undriven]
+    notes += [f"TABZOOM_BENCH_CRASHED {c.get('fixture')} {c.get('shape')}: the app quit after {c.get('afterReps')} repetitions"
+              for c in crashed]
     notes += [f"TABZOOM_BENCH_SHORT {s}" for s in short]
     print("\n".join(lines))
     print()

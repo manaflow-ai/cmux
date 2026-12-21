@@ -47,8 +47,18 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$via" =~ ^(auto|slot|fleet)$ ]] || die "--via auto|slot|fleet"
 
+# The fixture and shape of each test asked for, so a test that crashed before its first line fails the run.
+expect=""
+IFS=, read -r -a tests <<<"${only:-testStressSafari,testStressViewport,testEasySafari,testEasyViewport}"
+for t in "${tests[@]}"; do
+  [[ "$t" =~ ^test(Stress|Easy)(Safari|Viewport)$ ]] || die "--only: $t is not one of the four tests"
+  fixture=M; [[ "${BASH_REMATCH[1]}" == Stress ]] && fixture=S
+  shape=safari; [[ "${BASH_REMATCH[2]}" == Viewport ]] && shape=viewport
+  expect+="${expect:+,}$fixture/$shape"
+done
+
 if [[ -n "$report" ]]; then
-  exec python3 -I "$here/tab_zoom_stress_report.py" "$report" ${out:+--out "$out"}
+  exec python3 -I "$here/tab_zoom_stress_report.py" "$report" --expect "$expect" ${out:+--out "$out"}
 fi
 
 cd "$top"
@@ -65,7 +75,6 @@ if [[ -n "$only" ]]; then
   ui=""
   IFS=, read -r -a tests <<<"$only"
   for t in "${tests[@]}"; do
-    [[ "$t" =~ ^test(Stress|Easy)(Safari|Viewport)$ ]] || die "--only: $t is not one of the four tests"
     ui+="${ui:+,}TabZoomStressUITests/$t"
   done
 fi
@@ -75,4 +84,4 @@ echo "tab-zoom-stress: $ref, ui=$ui, via $via, out $out" >&2
 status=0
 "$top/scripts/ci/ios-sim-run" --via "$via" "${args[@]}" || status=$?
 [[ -f "$out/evidence.zip" ]] || die "the run left no evidence.zip (exit $status)"
-python3 -I "$here/tab_zoom_stress_report.py" "$out/evidence.zip" --out "$out"
+python3 -I "$here/tab_zoom_stress_report.py" "$out/evidence.zip" --expect "$expect" --out "$out"
