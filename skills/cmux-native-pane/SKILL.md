@@ -1,6 +1,6 @@
 ---
 name: cmux-native-pane
-description: "Build a native macOS app (a SwiftUI or AppKit view) and show it live in a cmux pane: the pane SDK that matches this cmux, scaffold, build, sign, open, iterate. Use for a macOS app, native app, Swift view, or AppKit or SwiftUI in a cmux pane or tab. Not for a web or HTML panel."
+description: "Build a native macOS app (a SwiftUI or AppKit view) and show it live in a cmux pane: the pane SDK that matches this cmux, scaffold, build, sign, open, iterate. Use for a cmux helper app, the helper SDK (CmuxRemoteLayerKit, remote layer), embedding an app as a tab or pane, a native app, Swift view, or AppKit or SwiftUI in a cmux pane or tab. Not for a web or HTML panel."
 cmux-managed: true
 ---
 
