@@ -1,12 +1,23 @@
 //! The TCP LISTEN sockets of macOS's `net.inet.tcp.pcblist64` sysctl
 //! table, read without spawning a process. Shared by the browser host's
-//! egress service check and acpmux's port inventory.
+//! egress service check, acpmux's port inventory and the daemon's
+//! `machine-listening-tcp`. Also: this user's listeners with their
+//! processes (libproc, `own`), and the listening ports in any port tool's
+//! text table (`table`: `ss`, Linux and macOS `netstat`, `lsof`).
 //!
 //! The struct offsets are `offsetof` values from the SDK headers
 //! (`netinet/tcp_var.h` `xtcpcb64`), measured equal on macOS 26.5 and
 //! 27.0.1; a table of another layout is unreadable (`None`).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+#[cfg(target_os = "macos")]
+mod own;
+mod table;
+
+#[cfg(target_os = "macos")]
+pub use own::{OwnListener, own_listeners, process_name};
+pub use table::{Holder, bsd_netstat_listeners, endpoint_port, listening_ports, ss_rows};
 
 pub const XINPGEN_SIZE: usize = 24;
 pub const XTCPCB64_SIZE: usize = 472;
