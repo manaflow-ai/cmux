@@ -494,7 +494,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         let timeline = scroll["timeline"] as? [String] ?? []
         let renumbered = counters.filter { $0.key.hasPrefix("rows-renumbered.") }
         func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
-        let line = "READER_HOLD renumbered=\(counters.filter { $0.key.hasPrefix("rows-renumbered.") }) holds=\(counters.filter { $0.key.hasPrefix("reader-hold") }) prunes=\(counters.filter { $0.key.hasPrefix("history-prune.") }) \(timeline.filter { $0.contains("held for") }.prefix(3))"
+        let line = "READER_HOLD renumbered=\(counters.filter { $0.key.hasPrefix("rows-renumbered.") }) holds=\(counters.filter { $0.key.hasPrefix("reader-") }) prunes=\(counters.filter { $0.key.hasPrefix("history-prune.") }) \(timeline.filter { $0.contains("held for") }.prefix(3))"
         print(line)
         let said = XCTAttachment(string: line)
         said.name = "reader-hold"
@@ -504,29 +504,82 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThan(sum("reader-hold."), 1, "output was not held for the reader at the oldest rows both times (flicks, then the status bar): \(counters)")
         XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "output held for the reader did not go on: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
         XCTAssertGreaterThan(sum("reader-hold-ended.following"), 0, "the held output did not go on when the Jump to bottom's glide ended at the prompt: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
+        XCTAssertGreaterThan(sum("reader-drained."), 0, "no held output was fed to its end: \(counters.filter { $0.key.hasPrefix("reader-") })")
+        XCTAssertEqual(sum("reader-drain-late."), 0, "the held output was not on screen in time after Jump to bottom: \(timeline.filter { $0.contains("after it was due") })")
         XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 3.6 MB in 63 s; a host that runs the gestures at half speed goes over it)")
     }
 
-    /// The run both tests above make: `rest` seconds at the oldest row held before the pull.
+    /// What a person does at the oldest rows held reaches the terminal behind the output held for
+    /// them, so that output goes at once: a typed key brings the page to the prompt with the key's
+    /// echo on screen within two seconds, and Clear (the page menu's, or the Mac's Cmd-K) empties
+    /// the page. Held on, a clear waited in the queue and the page showed the old rows as if
+    /// nothing had been tapped; a few rows a frame, a key's echo came up to 30 s later.
     @MainActor
-    private func mirrorLimit(rest: TimeInterval, seconds: Int) throws -> [String: Any] {
+    func testAKeyAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams() throws {
         let app = XCUIApplication()
-        app.launchArguments += [
+        app.launchArguments += Self.fullCopyArguments(seconds: 170) + ["-CmuxMobileFloodBenchButtons", "1"]
+        app.launch()
+        defer { app.terminate() }
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ step: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "reader-hold-\(step)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        flickToTheOldestRowsHeld(app)
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom at the oldest row held")
+        hold(20)
+        keep("1-at-rest")
+        app.buttons["flood-bench.key"].tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "the page did not follow the prompt after a key")
+        hold(2)
+        keep("2-after-a-key")
+        let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
+        if bar.exists { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after the status bar's tap")
+        hold(15)
+        keep("3-at-rest-again")
+        app.buttons["flood-bench.clear"].tap()
+        // Nothing is above the prompt: no Jump to bottom.
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "the page still shows the old rows after Clear")
+        keep("4-after-a-clear")
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 240), "no bench result")
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let counters = (scroll["counters"] as? [String: Int] ?? [:]).filter { $0.key.hasPrefix("reader-") }
+        let flood = object["flood"] as? [String: Any] ?? [:]
+        let line = "READER_HOLD_ACTS holds=\(counters) echoes=\(flood["echoCount"] ?? "-") echoMaxms=\(flood["echoMaxms"] ?? "-") \((scroll["timeline"] as? [String] ?? []).filter { $0.contains("held for") })"
+        print(line)
+        let said = XCTAttachment(string: line)
+        said.name = "reader-hold-acts"
+        said.lifetime = .keepAlways
+        add(said)
+        func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
+        XCTAssertGreaterThan(sum("reader-hold."), 1, "output was not held at the oldest rows both times: \(counters)")
+        XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "held output did not go on: \(counters)")
+        XCTAssertEqual(sum("reader-drain-late."), 0, "held output was not on screen in time: \(counters)")
+        XCTAssertGreaterThan(flood["echoCount"] as? Int ?? 0, 0, "the key's echo was never on screen")
+        XCTAssertLessThan(flood["echoMaxms"] as? Double ?? .infinity, 2000, "the key's echo waited for the output held for the reader, ms")
+    }
+
+    /// A long session whose agent streams 120 rows a second, for a reader who goes to where the phone's copy is full.
+    private static func fullCopyArguments(seconds: Int) -> [String] {
+        [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "\(seconds)",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
         ]
-        app.launch()
-        defer { app.terminate() }
+    }
+
+    /// Flick after flick up through the rows held, and on at the top once the copy is full.
+    @MainActor
+    private func flickToTheOldestRowsHeld(_ app: XCUIApplication, onTheWay: () -> Void = {}) {
         let phase = app.staticTexts["flood-bench.phase"]
         XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
-        func keep(_ step: String) {
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "mirror-limit-\(step)"
-            shot.lifetime = .keepAlways
-            add(shot)
-        }
         let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
         XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
         hold(1)
@@ -536,16 +589,34 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         // The phone holds the screen alone: the first pull, finger kept down, brings the first rows.
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
         hold(1)
-        // Flick after flick up through the rows held, and on at the top once the copy is full.
         Self.withoutIdleWaits {
             for burst in 0..<14 {
                 for _ in 0..<8 {
                     top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
                 }
                 hold(1)
-                if burst == 3 { keep("1-on-the-way-up") }
+                if burst == 3 { onTheWay() }
             }
         }
+    }
+
+    /// The run the first two tests above make: `rest` seconds at the oldest row held before the pull.
+    @MainActor
+    private func mirrorLimit(rest: TimeInterval, seconds: Int) throws -> [String: Any] {
+        let app = XCUIApplication()
+        app.launchArguments += Self.fullCopyArguments(seconds: seconds)
+        app.launch()
+        defer { app.terminate() }
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ step: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "mirror-limit-\(step)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        flickToTheOldestRowsHeld(app) { keep("1-on-the-way-up") }
         hold(3)
         keep("2-at-rest-at-the-oldest-row-held")
         if rest > 3 {

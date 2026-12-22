@@ -1996,6 +1996,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     probeCount("reader-hold-ended")
                 }
                 readerDraining = false
+                readerDrainEnds = nil
                 pruneWitnesses = []
                 totalsLately = []
                 rebuildAwaitsReport = false
@@ -2219,14 +2220,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A reader above the end of a full mirror: each batch appends less than the mirror
         // drops at once, so the hold above is judged again before the reader's rows can go.
         let guarded = guardsReader()
-        // What waited for a reader who went back to the prompt is fed a few rows a frame, as an agent
-        // writes them: a batch of hundreds of rows drops a page of the mirror and appends most of
+        // What waited for a reader who went back to the prompt is spread over the frames of
+        // `readerDrainTime`: a batch of hundreds of rows drops a page of the mirror and appends most of
         // one, and the page then stood up to 11 rows short of the end for a frame.
-        let draining = !guarded && !catchUp && readerDraining
-        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : draining ? Self.readerDrainRows : nil
+        let drain = guarded || catchUp ? nil : readerDrainShare()
+        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : drain == nil ? nil : Self.readerDrainRows
         let budget = guarded
             ? min(TerminalOutputQueue.interactingBudget, max(1024, prunePageLeast * max(1, surface.grid.columns) / 2))
-            : draining
+            : drain != nil
             ? Self.readerDrainBudget
             : catchUp
             ? Self.hiddenFeedBudget
@@ -2235,7 +2236,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // main thread for 300 to 1000 ms per pull, ComposerPullDownFramesUITests).
             : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || composerPull?.isPulling == true)
                                          && !Self.legacyInteraction && !replayGate.isReplaying)
-        while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: budget, lineFeeds: lineFeeds) {
+        while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: max(budget, drain ?? 0), lineFeeds: lineFeeds, least: drain ?? 0) {
             switch step {
             case .alternateScreen(let on):
                 model.ingest(.alternateScreen(on))
@@ -2297,8 +2298,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if output.isEmpty, !feedInFlight {
             pacer.drained()
             stopOutputLink()
-            readerHoldSpent = false
-            readerDraining = false
+            readerDrained()
         }
     }
 
@@ -2326,8 +2326,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     static let readerHoldLimit = 6 << 20
     /// The fewest and the most rows the mirror dropped at once, since its last reset.
     private var prunePage: (least: Int, most: Int)?
-    /// (A count taken with a viewport request out can be a few rows: never less than 256.)
-    private var prunePageLeast: Int { max(256, prunePage?.least ?? 1024) }
+    /// (A count taken with a viewport request out can be a few rows: never less than 128, under a
+    /// page of any grid a phone or an iPad shows; about 230 rows at 200 columns.)
+    private var prunePageLeast: Int { max(128, prunePage?.least ?? 1024) }
     /// Notes of a hold's start and end left for the probe's timeline (a reader who scrolls down
     /// through held output starts and ends one per page of rows).
     private var readerHoldNotes = 6
@@ -2338,7 +2339,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// What waited for the reader is being fed, until the queue is empty (not what went over
     /// the limit: that goes at once).
     private var readerDraining = false
-    /// A frame's share of it: 3.6 MB of an agent's redraws in about 2.5 s at 60 frames a second.
+    /// When all of it is to be fed: `readerDrainTime` after its first frame, or as soon as it can
+    /// be for someone who types or clears (their key's echo and the clear wait behind it).
+    private var readerDrainEnds: CFTimeInterval?
+    static let readerDrainTime: CFTimeInterval = 2.5
+    /// A frame feeds this many rows of it (at most this many bytes), or its share of the time
+    /// left when that is more.
     static let readerDrainBudget = 24 << 10
     static let readerDrainRows = 48
     /// Rows from the mirror's oldest in which a reader holds the output: three of the pages it
@@ -2352,9 +2358,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func guardsReader() -> Bool {
         // Not while the session is paused for the queue's high water (held then, the queue would
         // stay there and the link close the unread channel), nor with a switch to or from a
-        // full-screen app waiting behind the bytes.
+        // full-screen app or a clear of the scrollback waiting behind the bytes.
         guard mirrorIsFull, !readerHoldSpent, !model.isTUI, !scroll.isFollowing, !outputPaused,
-              !replayGate.isReplaying, rebuild == nil, document != nil, !output.switchesScreen else { return false }
+              !replayGate.isReplaying, rebuild == nil, document != nil, !output.switchesScreen,
+              !output.clearsScrollback else { return false }
         if output.pendingBytes > Self.readerHoldLimit {
             readerHoldSpent = true
             probeCount("reader-hold-spent")
@@ -2362,6 +2369,34 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return false
         }
         return true
+    }
+
+    /// The least a frame feeds of what waited for a reader, so that all of it (what comes meanwhile
+    /// too) is on screen by `readerDrainEnds`; nil when nothing waited or its time is over.
+    private func readerDrainShare() -> Int? {
+        guard readerDraining else { return nil }
+        let now = CACurrentMediaTime()
+        let ends = readerDrainEnds ?? now + Self.readerDrainTime
+        readerDrainEnds = ends
+        guard ends > now else { return nil }
+        // (60 frames a second at most: a batch parsed late misses the next frame of a 120 Hz screen.)
+        let frames = max(1, (ends - now) * 60)
+        return min(TerminalOutputQueue.frameBudget, Int(Double(output.pendingBytes) / frames))
+    }
+
+    /// The queue is empty: nothing waits for a reader any more.
+    private func readerDrained() {
+        if readerDraining, let ends = readerDrainEnds {
+            let late = CACurrentMediaTime() - ends
+            probeCount("reader-drained")
+            if late > 1.5 {
+                probeCount("reader-drain-late")
+                probeNote(String(format: "output held for the reader was on screen %.1f s after it was due", late))
+            }
+        }
+        readerHoldSpent = false
+        readerDraining = false
+        readerDrainEnds = nil
     }
 
     /// The reader's rows are among the next the mirror drops: what waits is not fed.
@@ -2377,6 +2412,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard readerHolding else { return }
         readerHolding = false
         readerDraining = !readerHoldSpent && output.pendingBytes > Self.readerDrainBudget
+        if output.clearsScrollback { readerDrainEnds = CACurrentMediaTime() }
         probeCount("reader-hold-ended")
         guard readerHoldNotes > 0 else { return }
         readerHoldNotes -= 1
@@ -2386,6 +2422,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func readerHoldBegan() {
         guard !readerHolding else { return }
         readerHolding = true
+        readerDrainEnds = nil
         probeCount("reader-hold")
         guard readerHoldNotes > 0 else { return }
         readerHoldNotes -= 1
@@ -3220,10 +3257,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         pacer.finished()
         feedInFlightBytes = 0
         // (Here too: the last batch is in flight when the pump finds the queue empty.)
-        if output.isEmpty {
-            readerHoldSpent = false
-            readerDraining = false
-        }
+        if output.isEmpty { readerDrained() }
         probeCount("batch")
         // A full-screen app taller than the phone (the Mac's rows as of the
         // bytes fed, `feedHostRows`), or partly under the keyboard: keep its
@@ -3950,6 +3984,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         fling = nil
         stopGlide()
         dropPendingRestore()
+        // (What the key prints comes after output held for the reader: that goes at once.)
+        if readerHolding || readerDraining { readerDrainEnds = CACurrentMediaTime() }
         scroll.input()
         applyScroll()
     }
@@ -4129,6 +4165,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             placedSinceHold = true
             if heldFrameMayGo() { unfreeze() }
         }
+        // (This frame can be the one that says the reader left the oldest rows.)
+        readerHoldMayEnd()
     }
 
     /// A frame was placed since the frame was held (`presentedTop` is in

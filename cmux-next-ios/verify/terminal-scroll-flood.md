@@ -293,13 +293,18 @@ dropped cannot be shown again, so the output that would drop them waits instead
 (`holdsForReader`): while a reader is within three of those pages of the oldest row, with the
 copy full, for at most 6 MiB of output (105 s of this bench's agent, ten minutes at 10 KB a
 second). The session is never paused for it. Over the limit the output goes on, and those rows
-with it. Jump to bottom glides over the rows as they are, and what waited is then fed 48 rows a
-frame. A status bar tap asks for the first rows as its glide starts, so the output waits from
-there.
+with it. Jump to bottom glides over the rows as they are, and what waited is then spread over
+the frames of 2.5 s (48 rows a frame, or its share of the time left when that is more: 48 alone
+took up to 30 s, and an agent that writes more never caught up). A status bar tap asks for the
+first rows as its glide starts, so the output waits from there. A typed key and a Clear (the
+phone's or the Mac's: `ESC[3J` in the output) end the wait at once: what they print comes after
+the output held. Find does not see held output until it goes on.
 
 `testTheOldestRowsHeldStayUnderAReaderAtRestWhileAnAgentStreams`: 24 s at rest at the oldest row
 (three pages of output), a pull, Jump to bottom, then a status bar tap and 10 s more. Without
 the hold the rows under the page at rest were replaced 9 times.
+`testAKeyAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams`: a key typed there is on
+screen with the page at the prompt within 2 s, and a Clear leaves nothing above the prompt.
 
 ### A hard fling into the first row left the page empty
 
