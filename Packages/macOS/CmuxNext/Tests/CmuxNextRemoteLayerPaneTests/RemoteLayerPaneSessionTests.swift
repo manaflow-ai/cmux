@@ -55,6 +55,8 @@ struct RemoteLayerPaneSessionTests {
         let pid: pid_t
         /// The build each start reports as in Preview (nil: one the person uses).
         let preview: RemoteLayerHelperSigner?
+        /// Whether that build's code is reported as not sealed.
+        let previewNotSealed: Bool
         /// What a refused start throws (``refuseStarts()``).
         private let refusal = Mutex<(any Error)?>(nil)
 
@@ -65,9 +67,11 @@ struct RemoteLayerPaneSessionTests {
         let sealed: RemoteLayerAddedHelper?
 
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, app: String? = nil, sealed: RemoteLayerAddedHelper? = nil) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, previewNotSealed: Bool = false, app: String? = nil,
+             sealed: RemoteLayerAddedHelper? = nil) {
             self.pid = pid
             self.preview = preview
+            self.previewNotSealed = previewNotSealed
             self.app = app
             self.sealed = sealed
         }
@@ -92,7 +96,8 @@ struct RemoteLayerPaneSessionTests {
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: app, sealedHelper: sealed)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: previewNotSealed, app: app,
+                                           sealedHelper: sealed)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {
@@ -137,6 +142,8 @@ struct RemoteLayerPaneSessionTests {
         let helper = try #require(launcher.helpers.first)
         try await until { helper.messages.contains { $0.type == "hello" } }
         helper.send(.ready(.init(pid: 42, name: "Stand In")))
+        // As an SDK helper answers `hello`: it drew the pane's size, then names its context.
+        helper.send(.resized(.init(width: 480, height: 320)))
         helper.send(.context(.init(id: 77)))
         try await until { session.phase == .running }
         return (session, helper, window)

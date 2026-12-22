@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension AcpmuxEnvironment {
     /// Stops and deletes every chat this daemon recorded for cmux workspace `key` (its sub-sessions,

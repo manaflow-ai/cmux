@@ -320,7 +320,7 @@ impl Hub {
         }
         let (profile, defaults) = {
             let cfg = self.config.read().await;
-            match super::resolve::session_profile(&cfg, &m.harness, &m.cwd, m.remote_origin) {
+            match super::resolve::session_profile_for_meta(&cfg, &m) {
                 Ok(profile) => (profile, cfg.defaults_for(&m.harness)),
                 Err(_) => return false,
             }

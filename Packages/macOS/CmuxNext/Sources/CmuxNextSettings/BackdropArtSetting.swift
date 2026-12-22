@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// The optional public-domain painting in `appearance.backdropArt`.
 public struct BackdropArtSetting: Sendable {

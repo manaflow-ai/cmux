@@ -74,6 +74,10 @@ pub(super) struct Begun {
     /// (`tool_in_flight`, `compacting`): the move receipt names them, so a turn that ended while
     /// the move waited reads apart from one the move lost.
     pub(super) waits: Vec<&'static str>,
+    /// True when the caller's peer config or fleet registry marks the move target as a dedicated
+    /// VM boundary (`vmBoundary: true`). Sent on `_acpmux/transfer_receive` so a Linux Home VM
+    /// preserves `full-access` / `approve-all` on arrival without loosening macOS or Web guards.
+    pub(super) vm_boundary: bool,
 }
 
 /// A prefix of the chat staged on the target before the freeze (`hub/transfer_precopy.rs`).
@@ -254,6 +258,7 @@ async fn begin_with(
         history_after,
         begun_at,
         waits: Vec::new(),
+        vm_boundary: false,
     })
 }
 
@@ -588,6 +593,9 @@ async fn finish_noted(
     }
     if let Some(name) = &begun.as_harness {
         receive_params.set("asHarness", json!(name));
+    }
+    if begun.vm_boundary {
+        receive_params.set("vmBoundary", json!(true));
     }
     let receive = dst.call("_acpmux/transfer_receive", receive_params, Wait::Page, false);
     let receive = match receive.await {

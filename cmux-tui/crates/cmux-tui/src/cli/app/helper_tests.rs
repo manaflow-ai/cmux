@@ -244,6 +244,21 @@ fn open_moves_the_focus_only_when_asked() {
     assert!(refused(&["helper", "open", "/h", "--focus", "--no-focus"]).contains("--no-focus"));
 }
 
+/// A tab opened in a pane of a workspace no window shows is parked: the reply says so, and the
+/// CLI says what that means for a `--focus` (it moved nothing) instead of dropping it unsaid.
+#[test]
+fn a_parked_open_says_the_focus_did_not_move() {
+    let parked = json!({"tab": "remote-layer:1", "parked": true});
+    let note = super::parked_note("remoteLayer.open", &parked).expect("a note");
+    assert!(note.starts_with("Parked:"), "{note}");
+    assert!(note.contains("no focus"), "{note}");
+    assert_eq!(super::parked_note("remoteLayer.open", &json!({"tab": "remote-layer:1"})), None);
+    assert_eq!(super::parked_note("remoteLayer.open", &json!({"parked": false})), None);
+    assert_eq!(super::parked_note("remoteLayer.state", &parked), None);
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    assert!(help.contains("parked"), "{help}");
+}
+
 #[test]
 fn open_and_check_take_one_of_a_path_and_a_socket() {
     for verb in ["open", "check"] {
@@ -316,11 +331,11 @@ fn another_helper_word_runs_the_app_action_of_that_name() {
     assert_eq!(params["action"], "helper frobnicate");
 }
 
-/// Open, Add and Allow Shortcuts wait for the person's answer on cmux's card, and so does Access
-/// when it raises a level: the CLI waits for the app's answer with no deadline of its own (the
-/// card ends itself), and `cmux mcp`'s `action.run` of those rows gets the person deadline, as
-/// every row the catalog marks `waits_for_person` does. Revoking asks nothing, so it gets the read
-/// deadline.
+/// Open, Open Named, Add and Allow Shortcuts wait for the person's answer on cmux's card, and so
+/// does Access when it raises a level: the CLI waits for the app's answer with no deadline of its
+/// own (the card ends itself), and `cmux mcp`'s `action.run` of those rows gets the person deadline,
+/// as every row the catalog marks `waits_for_person` does. Revoking asks nothing, so it gets the
+/// read deadline.
 #[test]
 fn the_approval_verbs_wait_for_the_person() {
     let rows: Vec<_> = cmux_action_catalog::actions()

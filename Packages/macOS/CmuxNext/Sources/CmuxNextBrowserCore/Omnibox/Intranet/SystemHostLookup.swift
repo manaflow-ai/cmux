@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// ``HostLookup`` over `getaddrinfo`, which uses the Mac's resolver with the
 /// DNS search domains a VPN, DHCP or MDM profile set.

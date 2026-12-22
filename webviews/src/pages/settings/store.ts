@@ -451,6 +451,10 @@ export class SettingsStore {
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses);
         void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
       }),
+      // A helper's badge changed: Helper Apps reads its rows again (the event has the counts by path).
+      this.listen("cmux.settings.helpers.changed", () =>
+        this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "helperApps"] }),
+      ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),

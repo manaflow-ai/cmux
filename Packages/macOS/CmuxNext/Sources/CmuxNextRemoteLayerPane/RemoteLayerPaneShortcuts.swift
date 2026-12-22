@@ -49,7 +49,7 @@ final class RemoteLayerPaneShortcuts {
 extension RemoteLayerPaneSession {
     /// A start was admitted: the build in Preview, if it is one, and the helper the person's word on shortcuts is about.
     func admitted(_ handle: RemoteLayerHelperHandle) {
-        setPreview(handle.preview)
+        setPreview(handle.preview, notSealed: handle.previewNotSealed)
         shortcuts.helper = handle.preview == nil ? handle.sealedHelper : nil
         shortcuts.returned = false
         showShortcuts()

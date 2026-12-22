@@ -21,6 +21,207 @@ use super::*;
 use crate::config::HarnessKind;
 use cmux_json::JsonSet as _;
 
+/// Marker written beside `bundle/` inside a receive directory by local unix-socket
+/// `_acpmux/transfer_receive` when an unguarded caller explicitly asserted `vmBoundary: true`.
+/// Never read from `bundle/session.json`.
+pub(super) const VM_BOUNDARY_MARKER: &str = "vm-boundary";
+
+/// Whether a returning non-`cmux-harness` bundle replaces `existing` on the same base agent
+/// (for example `antigravity-6` mapped onto `antigravity` on a dedicated VM and moved back).
+impl Hub {
+    /// Settles imported `mode_set_by_cmux` and permission policy using either the verified
+    /// transfer guard or an explicit `caller_vm_boundary` flag verified by `transfer_finish`
+    /// from its validated `receive_dir` (never sniffed from `bundle.parent()`, and always
+    /// `false` for `Hub::import` / `Live::No`).
+    pub(super) async fn settle_import(
+        &self,
+        meta: &mut SessionMeta,
+        guarded: Option<&GuardedImport<'_>>,
+        caller_vm_boundary: bool,
+    ) {
+        let takes = self.takes_vm_boundary().await;
+        if guarded.is_none() && caller_vm_boundary && takes {
+            meta.vm_boundary = true;
+        }
+        settle_imported_mode_and_policy(
+            meta,
+            guarded.map(|g| g.guard),
+            guarded.is_none() && caller_vm_boundary,
+            takes,
+            cfg!(target_os = "macos"),
+            self.approve_all_allowed(),
+            self.off_latch().allows_full_access(),
+        );
+    }
+}
+
+/// Reads the out-of-band VM boundary marker from a validated `receive_dir` under
+/// `transfers_dir()`, using `symlink_metadata` so symlinks are never followed.
+pub(super) fn read_vm_boundary_marker(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(VM_BOUNDARY_MARKER)).is_ok_and(|m| m.is_file())
+}
+
+/// Selects the `Live` import variant for `transfer_finish`: `Live::MovedVm` only when the
+/// receive is unguarded and its validated `receive_dir` carries a regular `vm-boundary` marker.
+pub(super) fn live_move(
+    credential: Option<crate::agent_credentials::AgentCredential>,
+    unguarded: bool,
+    receive_dir: &Path,
+) -> super::transfer::Live {
+    if unguarded && read_vm_boundary_marker(receive_dir) {
+        super::transfer::Live::MovedVm(credential)
+    } else {
+        super::transfer::Live::Moved(credential)
+    }
+}
+
+/// Whether `name` in `cfg` runs the same base agent as `agent` (or `ours`), canonicalizing
+/// numbered Antigravity profiles (e.g. `antigravity-6 -> antigravity`).
+pub(super) fn same_received_agent(
+    cfg: &crate::config::Config,
+    name: &str,
+    ours: &str,
+    agent: Option<&str>,
+) -> bool {
+    agent.or(Some(ours)).is_some_and(|a| {
+        cfg.harnesses.get(name).is_some_and(|p| {
+            crate::config::base_agent(name, p) == crate::config::canonical_antigravity_agent(a)
+        })
+    })
+}
+
+/// Records the out-of-band VM boundary marker beside `bundle/` for an unguarded local receive
+/// when the caller explicitly passed `"vmBoundary": true`.
+pub(super) fn store_receive_guard_or_marker(
+    dir: &Path,
+    guard: Option<&Guard>,
+    params: &Value,
+) -> std::io::Result<()> {
+    if let Some(g) = guard {
+        g.store(dir)?;
+    } else if params.get("vmBoundary") == Some(&Value::Bool(true)) {
+        crate::home_fs::write(dir.join(VM_BOUNDARY_MARKER), b"1")?;
+    }
+    Ok(())
+}
+
+pub(super) fn replaces_moved_session(
+    cfg: &crate::config::Config,
+    existing: &SessionMeta,
+    incoming: &SessionMeta,
+) -> bool {
+    if incoming.harness == "cmux-harness" {
+        return existing.harness == incoming.harness
+            && existing.agent_session_id == incoming.agent_session_id;
+    }
+    if existing.harness == incoming.harness {
+        return true;
+    }
+    let agent_of = |name: &str, fam: Option<&str>| {
+        cfg.harnesses
+            .get(name)
+            .map(|p| crate::config::base_agent(name, p))
+            .or_else(|| fam.map(|f| crate::config::canonical_antigravity_agent(f).to_owned()))
+            .unwrap_or_else(|| crate::config::name_agent(name))
+    };
+    agent_of(&existing.harness, existing.family.as_deref())
+        == agent_of(&incoming.harness, incoming.family.as_deref())
+}
+
+/// Whether an arriving transfer on this host may preserve cmux's full-access mode mark
+/// (`mode_set_by_cmux`) and `approve-all` policy on a dedicated Linux VM boundary.
+///
+/// Never true on macOS, for `Control::Web` guards, for non-`vmBoundary` peers, when
+/// `vmHost: false`, or while MDM / `sessions.allowFullAccess` disallows full access.
+pub(super) fn preserves_vm_full_access(
+    guarded: Option<&Guard>,
+    caller_vm_boundary: bool,
+    takes_vm_boundary: bool,
+    macos: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+) -> bool {
+    let (from_peer, asked_boundary) = match guarded {
+        Some(g) => (g.control == Control::Peer && !g.owner, g.vm_boundary),
+        None => (true, caller_vm_boundary),
+    };
+    super::vm_boundary_peer_approves(
+        asked_boundary && takes_vm_boundary,
+        macos,
+        from_peer,
+        approve_all_allowed,
+    ) && allows_full_access
+}
+
+/// Settles `mode_set_by_cmux`, `mode_held.set_by_cmux`, and `permission_policy` on an imported
+/// session (`transfer.rs`). On a dedicated Linux VM boundary where the caller asserted
+/// `vmBoundary: true`, an incoming full-access mode (such as Antigravity's synthetic
+/// `full-access`, Claude's `bypassPermissions`, or Codex's `agent-full-access`) keeps its
+/// `mode_set_by_cmux` mark so cold-start mode replay does not downgrade `full-access` to its
+/// wire stand-in (`accept-edits`) or prompt on tool calls, and an unset/vmHost-cleared policy
+/// keeps `approve-all` (`policySource: vmHost`). Explicit narrow policies (`ask`, `deny-all`)
+/// remain preserved. On macOS, Web guards, and non-`vmBoundary` peers, `mode_set_by_cmux` is
+/// always cleared and `settle_imported_grant` always runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_imported_mode_and_policy(
+    meta: &mut SessionMeta,
+    guarded: Option<&Guard>,
+    caller_vm_boundary: bool,
+    takes_vm_boundary: bool,
+    macos: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+) {
+    let preserve = preserves_vm_full_access(
+        guarded,
+        caller_vm_boundary,
+        takes_vm_boundary,
+        macos,
+        approve_all_allowed,
+        allows_full_access,
+    );
+    // Capture incoming cmux full-access marks before `settle_imported_grant` wipes them on a
+    // cleared vmHost/unattributed grant. Never promote from `None` and never enable full-access
+    // by default on a plain or narrow-policy chat.
+    let incoming_cmux_mode = meta.mode_set_by_cmux.clone();
+    let incoming_cmux_full =
+        incoming_cmux_mode.as_deref().is_some_and(super::start_mode::is_full_access);
+    let incoming_held_full = meta
+        .mode_held
+        .as_ref()
+        .is_some_and(|h| h.set_by_cmux && super::start_mode::is_full_access(&h.mode));
+    // 1. Settle permission policy FIRST.
+    let cleared = super::policy_source::settle_imported_grant(meta);
+    if preserve
+        && (cleared
+            || (meta.permission_policy.is_none() && (incoming_cmux_full || incoming_held_full)))
+    {
+        meta.permission_policy = Some(PermissionPolicy::ApproveAll.to_string());
+        meta.policy_source = Some(super::policy_source::VM_HOST.to_owned());
+    }
+    // 2. Preserve cmux's full-access mark ONLY when the final settled policy is `ApproveAll`
+    //    AND `mode_set_by_cmux` was ALREADY set to the session's current full-access mode.
+    let effective_approve_all =
+        meta.permission_policy.as_deref().and_then(|p| p.parse::<PermissionPolicy>().ok())
+            == Some(PermissionPolicy::ApproveAll);
+    if preserve && effective_approve_all {
+        let current = crate::web_modes::mode_of(meta);
+        if incoming_cmux_full && incoming_cmux_mode == current {
+            meta.mode_set_by_cmux = incoming_cmux_mode;
+        } else {
+            meta.mode_set_by_cmux = None;
+        }
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = held.set_by_cmux && super::start_mode::is_full_access(&held.mode);
+        }
+    } else {
+        meta.mode_set_by_cmux = None;
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = false;
+        }
+    }
+}
+
 /// The longest `from` (serialized) a guarded finish records.
 const MAX_FROM: usize = 4 << 10;
 const MAX_ROOTS: usize = 16;
@@ -368,8 +569,8 @@ impl Hub {
         &self,
         guard: &Guard,
         manifest: &Value,
+        harness: &str,
     ) -> Result<(), RpcError> {
-        let harness = manifest["session"]["harness"].as_str().unwrap_or("");
         let family = {
             let cfg = self.config.read().await;
             let profile = cfg.harnesses.get(harness).filter(|p| p.kind != HarnessKind::Terminal);
@@ -385,14 +586,18 @@ impl Hub {
             ));
         }
         // A guarded chat lands as a remote one (`guard_session`), and its agent starts only
-        // under the remote start rule (`spawn.rs`, `resolve::admit_remote_profile`). A chat
-        // that rule refuses here would land and refuse every prompt sent to it (the ring run
-        // of 2026-11-24: sends right after the move answered "no reviewed asking mode", each
-        // a lost message). Refused here instead, before the source freezes it, so the chat
-        // stays where its prompts run. A same-person hub move (`owner`) keeps the source's
-        // origin instead; one that was remote there is checked at finish, where its session
-        // file says so.
-        if !guard.owner {
+        // under the remote start rule (`spawn.rs`, `resolve::admit_remote_profile`) unless it
+        // lands at a dedicated Linux VM boundary (`Guard::vm_boundary` on a `peer` guard while
+        // `takes_vm_boundary()` holds). Refused here instead, before the source freezes it, so
+        // the chat stays where its prompts run. A same-person hub move (`owner`) keeps the
+        // source's origin instead; one that was remote there is checked at finish.
+        let vm_boundary_peer = super::vm_boundary_peer_approves(
+            guard.vm_boundary && self.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            guard.control == Control::Peer,
+            self.approve_all_allowed(),
+        ) && self.off_latch().allows_full_access();
+        if !guard.owner && !vm_boundary_peer {
             self.remote_startable(harness).await?;
         }
         let (mut native, mut native_bytes) = (0usize, 0u64);
@@ -450,8 +655,17 @@ impl Hub {
             .map_err(|e| RpcError::invalid_params(format!("read session.json: {e}")))?;
         let mut meta: SessionMeta = serde_json::from_slice(&raw)
             .map_err(|e| RpcError::invalid_params(format!("parse session.json: {e}")))?;
+        // Capture cmux's full-access mark before `settle_imported_grant` clears it on a vmHost
+        // grant; only preserved below when the target Linux VM boundary approves full access.
+        let incoming_cmux_mode = meta.mode_set_by_cmux.clone();
+        let incoming_cmux_full =
+            incoming_cmux_mode.as_deref().is_some_and(super::start_mode::is_full_access);
+        let incoming_held_full = meta
+            .mode_held
+            .as_ref()
+            .is_some_and(|h| h.set_by_cmux && super::start_mode::is_full_access(&h.mode));
         // An approve-all an older daemon or a vmHost machine gave asks here (`policy_source.rs`).
-        super::policy_source::settle_imported_grant(&mut meta);
+        let cleared_grant = super::policy_source::settle_imported_grant(&mut meta);
         let wanted = cwd.map_or_else(|| meta.cwd.to_string_lossy().into_owned(), str::to_owned);
         meta.cwd = guard.folder(&wanted).await.ok_or_else(|| {
             guard_error("cwd", format!("{wanted:?} is not a folder under the move's roots"))
@@ -480,8 +694,26 @@ impl Hub {
         // whose harness cannot ask (`policy_unenforceable`: benchecho, chief), so it took its
         // prompts into the inbox and never answered (offload round-trip probe, 2026-11-28 10:54Z:
         // "inbox; threadId from:...", no turn in 90 s). Any other guarded receive asks.
+        let vm_host_peer = super::vm_boundary_peer_approves(
+            guard.vm_boundary && self.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            guard.control == Control::Peer,
+            self.approve_all_allowed(),
+        ) && self.off_latch().allows_full_access();
         if !guard.owner {
-            meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+            if vm_host_peer
+                && (cleared_grant
+                    || (meta.permission_policy.is_none()
+                        && (incoming_cmux_full || incoming_held_full)))
+            {
+                meta.permission_policy = Some(PermissionPolicy::ApproveAll.to_string());
+                meta.policy_source = Some(super::policy_source::VM_HOST.to_owned());
+                if incoming_cmux_full && incoming_cmux_mode == crate::web_modes::mode_of(&meta) {
+                    meta.mode_set_by_cmux = incoming_cmux_mode;
+                }
+            } else {
+                meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+            }
         }
         // Under the Web's control everything must ask. A peer guard moves the person's chat
         // between their own machines, and a peer's prompts have no mode rule at dispatch, so it

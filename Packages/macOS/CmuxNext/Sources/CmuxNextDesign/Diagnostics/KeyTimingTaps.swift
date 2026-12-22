@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CmuxNextCompat
 
 /// The two main-thread taps a key-latency measure reads (`perf.input_latency`, `perf.drive.keys`): the end of each

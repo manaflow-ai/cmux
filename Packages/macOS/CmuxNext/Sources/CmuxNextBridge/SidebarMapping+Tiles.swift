@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import CmuxNextDesign
+import CmuxNextDesign
 public import CmuxNextSidebar
 
 extension SidebarMapping {

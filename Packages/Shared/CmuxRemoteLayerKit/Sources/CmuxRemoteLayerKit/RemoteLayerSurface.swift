@@ -20,7 +20,8 @@ public final class RemoteLayerSurface {
     /// with cmux's only when the view draws it in time.
     public var onLiveResize: ((Bool) -> Void)?
     /// What the pane shows beyond the view while the view has not caught up with a larger pane (the first frames of a
-    /// live resize, when the view draws slower than cmux). Nil: the pane's background (``Theme/background``).
+    /// live resize, when the view draws slower than cmux), and what glass in the view samples where nothing of the view is
+    /// under it. Nil: clear, so what cmux draws under the pane shows (PROTOCOL.md, "The pane's background").
     public var backgroundColor: NSColor? {
         didSet { paintCanvas() }
     }
@@ -41,6 +42,11 @@ public final class RemoteLayerSurface {
     let accessibility: RemoteLayerAccessibility
     var drag: RemoteLayerDragSession?
     var sentContext: UInt32 = 0
+    /// The pane's size is drawn and committed on this connection (``apply(_:live:)``). Until then the context is not
+    /// named: it holds the size the helper started at. Named from the layout inside the first resize, it reached cmux
+    /// before that resize's commit, and cmux showed a small picture in the pane's corner for the frames the first draw
+    /// took (4 frames of a map helper, 2026-12-17).
+    var sizeCommitted = false
     var lastTextState: RemoteLayerMessage.TextState?
     var accessibilityPending = false
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
@@ -94,10 +100,12 @@ public final class RemoteLayerSurface {
     func bind(_ emit: @escaping (RemoteLayerMessage) -> Void) {
         self.emit = emit
         sentContext = 0
+        sizeCommitted = false
         lastTextState = nil
         accessibilitySent = nil
         pause(false)
         if let title { send(.title(.init(text: title))) }
+        if badge > 0 { send(.badge(.init(count: badge))) }
     }
 
     func close() {
@@ -135,7 +143,7 @@ public final class RemoteLayerSurface {
         // cannot keep it from sleeping.
         frameSignal = RemoteLayerFrameSignal(interval: { [weak self] in
             self?.window.screen?.minimumRefreshInterval ?? 1.0 / 120
-        }) { [weak self] in
+        }, trace: { [weak self] in RemoteLayerLatencyTrace(pane: self?.sentContext ?? 0) }) { [weak self] in
             guard let self, !self.drawingPaused else { return }
             self.send(.frame)
         }
@@ -152,6 +160,28 @@ public final class RemoteLayerSurface {
     public func setTitle(_ text: String) {
         title = text
         send(.title(.init(text: text)))
+    }
+
+    /// The count on this pane's tab (0: none), as set last: a pane that connects again gets it.
+    public private(set) var badge = 0
+
+    /// Shows `count` on this pane's tab and adds it to the helper's row in Settings > Helper Apps; 0 or less clears
+    /// it. Callable any time.
+    public func setBadge(_ count: Int) {
+        badge = max(count, 0)
+        send(.badge(.init(count: badge)))
+    }
+
+    /// Clears this pane's badge: ``setBadge(_:)`` with 0.
+    public func clearBadge() { setBadge(0) }
+
+    /// Posts a notification through cmux on this pane's tab (``RemoteLayerHelper/notify(title:body:)``).
+    /// - Returns: false when the pane is not connected: nothing was sent or kept.
+    @discardableResult
+    public func notify(title: String, body: String = "") -> Bool {
+        guard emit != nil else { return false }
+        send(.notify(.init(title: title, body: body)))
+        return true
     }
 
     /// The view changed on its own, not from cmux's input or a layout pass (a timer fired, work finished, a menu
@@ -217,7 +247,10 @@ public final class RemoteLayerSurface {
             window.hostActive = activation.active
             refreshKeyState()
         case .mouse(let mouse):
+            let trace = RemoteLayerLatencyTrace(pane: sentContext)
+            trace.mark("helper.recv", seq: mouse.seq)
             input.mouse(mouse)
+            trace.mark("helper.posted", seq: mouse.seq)
             acknowledge(mouse.seq)
         case .scroll(let scroll):
             input.scroll(scroll)
