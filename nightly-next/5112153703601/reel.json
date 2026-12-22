@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "build": "5112153703601",
+  "notes": "notes/5112153703601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87840,
+      "title": "Helper panes: a control that must keep its color draws its own fill",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87840/hv-355759b4d704-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87768,
+      "title": "iOS: a Mac file's page reaches its Mac's localhost dev server (pictures, video, API, new-window links)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87873,
+      "title": "Helper panes: a field keeps its focus and selection while its pane is hidden",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87873/hv-a180fa81e4f3-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
