@@ -4,25 +4,29 @@ import CmuxMobileModel
 import CmuxMobileSettings
 import SwiftUI
 
-/// PROTOTYPE (DEV switch `duo.teams`): where team switching lives on a wide window (iPhone Duo's
-/// inner display, iPad). There the Teams drawer slid over the Workspaces list, a second sidebar
-/// beside the first, opened by ≡ while the side bar's own sidebar button showed and hid the list.
+/// PROTOTYPE (DEV switch `duo.teams`): where team switching lives, on every layout. On a wide
+/// window (iPhone Duo's inner display, iPad) the Teams drawer slid over the Workspaces list, a
+/// second sidebar beside the first; on a phone its edge swipe took the rightward swipe that rows
+/// would use for leading swipe actions.
 ///
-/// - `drawer`: today's drawer (the default, and every phone and the folded Duo whatever the switch).
+/// - `menu` (the default): ≡ becomes the active team's avatar, a menu of the teams (Slack's and
+///   Discord's workspace switcher in a single button), and Settings → the team's page also lists
+///   the teams, as `settings` does; no drawer.
+/// - `drawer`: the old drawer, opened by ≡ or a swipe from the leading edge.
 /// - `settings`: no ≡; Settings → the team's page lists the teams to switch to, as Mail and
 ///   Calendar keep accounts in Settings.
 /// - `tab`: no ≡; Teams is a tab of its own in the side bar.
-/// - `menu`: ≡ becomes the active team's avatar, a menu of the teams (Slack's and Discord's
-///   workspace switcher in a single button); no drawer.
 enum WideTeams: String, Equatable, Sendable {
     case drawer, settings, tab, menu
 
-    /// The mode for a stored switch value and a layout class: the drawer on the phone layout.
-    static func mode(_ stored: String, layout: CmuxMobileLayoutClass) -> WideTeams {
-        guard layout == .wide else { return .drawer }
+    /// The mode for a stored switch value; missing or unknown values take the default.
+    static func mode(_ stored: String) -> WideTeams {
         let value = DevSwitch.duoTeams.allows(stored) ? stored : DevSwitch.duoTeams.defaultValue
-        return WideTeams(rawValue: value) ?? .drawer
+        return WideTeams(rawValue: value) ?? .menu
     }
+
+    /// Whether Settings → the team's page lists every team to switch to.
+    var listsTeamsInSettings: Bool { self == .settings || self == .menu }
 }
 
 extension ShellModel {
@@ -60,10 +64,12 @@ struct TeamsToolbarItem: ToolbarContent {
 }
 
 /// `menu`: the active team's avatar in a circle; its menu is a native inline picker of the teams
-/// (the system checkmark on the active one, each team's avatar beside its name) and Manage Teams
-/// (Settings → the team's page).
+/// (the system checkmark on the active one, each team's avatar beside its name), Create team and
+/// Join with invite link (the drawer's +), and Manage Teams (Settings → the team's page).
 struct TeamSwitcherMenu: View {
     let shell: ShellModel
+    @State private var creatingTeam = false
+    @State private var joiningTeam = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
 
@@ -85,6 +91,10 @@ struct TeamSwitcherMenu: View {
             }
             .pickerStyle(.inline)
             Section {
+                Button("Create team", systemImage: "person.2.badge.plus") { creatingTeam = true }
+                Button("Join with invite link", systemImage: "link") { joiningTeam = true }
+            }
+            Section {
                 Button("Manage Teams", systemImage: "gearshape") {
                     shell.navigate([.tab(.settings), .settings([.team])])
                 }
@@ -99,6 +109,7 @@ struct TeamSwitcherMenu: View {
         }
         .accessibilityLabel("Team")
         .accessibilityIdentifier("teams.menu")
+        .modifier(AddTeamAlerts(shell: shell, creatingTeam: $creatingTeam, joiningTeam: $joiningTeam))
     }
 }
 

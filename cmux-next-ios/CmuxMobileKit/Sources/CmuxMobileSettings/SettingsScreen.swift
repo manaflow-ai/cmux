@@ -19,7 +19,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let settings: SettingsStore
     let leading: () -> Leading
     let inviteToTeam: (Team) -> Void
-    /// PROTOTYPE (`duo.teams` = settings): the team's page lists the teams to switch to (nil: it
+    /// PROTOTYPE (`duo.teams` = settings or menu): the team's page lists the teams to switch to (nil: it
     /// does not, the drawer switches).
     let switchTeam: ((String) -> Void)?
     /// Saves a team's color and icon: the same path as the sidebar's editor

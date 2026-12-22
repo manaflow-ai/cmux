@@ -258,7 +258,7 @@ struct TeamPage: View {
     let auth: CmuxMobileAuthModel
     let edit: () -> Void
     let invite: () -> Void
-    /// PROTOTYPE (`duo.teams` = settings): every team, to switch to from here (empty: none shown).
+    /// PROTOTYPE (`duo.teams` = settings or menu): every team, to switch to from here (empty: none shown).
     var teams: [Team] = []
     var switchTeam: ((String) -> Void)?
     @State private var members: SettingsLoad<[TeamMember]> = .loading

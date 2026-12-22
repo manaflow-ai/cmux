@@ -71,7 +71,7 @@ struct ShellTabs: View {
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         // From launch, before a restore or a notification opens a workspace.
         .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }
-        .onChange(of: WideTeams.mode(duoTeamsSwitch, layout: layoutClass), initial: true) { _, mode in shell.applyWideTeams(mode) }
+        .onChange(of: WideTeams.mode(duoTeamsSwitch), initial: true) { _, mode in shell.applyWideTeams(mode) }
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.
@@ -358,7 +358,7 @@ private struct SettingsTabContent: View {
             ),
             inviteToTeam: { shell.invite(to: $0) },
             saveAppearance: { shell.saveAppearance($0, for: $1) },
-            switchTeam: shell.wideTeams == .settings ? { shell.switchTeam(to: $0) } : nil
+            switchTeam: shell.wideTeams.listsTeamsInSettings ? { shell.switchTeam(to: $0) } : nil
         ) {
             TeamsToolbarItem(shell: shell)
         }

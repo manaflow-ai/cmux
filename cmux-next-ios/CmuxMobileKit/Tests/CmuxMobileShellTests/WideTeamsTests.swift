@@ -1,23 +1,28 @@
 #if os(iOS)
-import CmuxMobileDesign
 import Testing
 @testable import CmuxMobileShell
 
-/// PROTOTYPE (`duo.teams`): the team switcher's place on a wide window. Phones and the folded
-/// Duo keep the drawer whatever the switch says; the Teams tab shows only in its mode.
+/// PROTOTYPE (`duo.teams`): where team switching lives, on every layout. The team menu with the
+/// team list in Settings is the default; the Teams tab shows only in its mode.
 @Suite struct WideTeamsTests {
-    @Test func thePhoneLayoutAlwaysKeepsTheDrawer() {
-        for value in ["drawer", "settings", "tab", "menu", "", "nonsense"] {
-            #expect(WideTeams.mode(value, layout: .phone) == .drawer)
-        }
+    @Test func everyLayoutTakesTheSwitchesMode() {
+        #expect(WideTeams.mode("settings") == .settings)
+        #expect(WideTeams.mode("tab") == .tab)
+        #expect(WideTeams.mode("menu") == .menu)
+        #expect(WideTeams.mode("drawer") == .drawer)
     }
 
-    @Test func aWideWindowTakesTheSwitchesMode() {
-        #expect(WideTeams.mode("settings", layout: .wide) == .settings)
-        #expect(WideTeams.mode("tab", layout: .wide) == .tab)
-        #expect(WideTeams.mode("menu", layout: .wide) == .menu)
-        #expect(WideTeams.mode("", layout: .wide) == .drawer)
-        #expect(WideTeams.mode("nonsense", layout: .wide) == .drawer)
+    /// The team menu, with the team list in Settings, replaces the drawer.
+    @Test func theDefaultIsTheTeamMenu() {
+        #expect(WideTeams.mode("") == .menu)
+        #expect(WideTeams.mode("nonsense") == .menu)
+    }
+
+    @Test func settingsListsTheTeamsInTheMenuAndSettingsModes() {
+        #expect(WideTeams.menu.listsTeamsInSettings)
+        #expect(WideTeams.settings.listsTeamsInSettings)
+        #expect(!WideTeams.drawer.listsTeamsInSettings)
+        #expect(!WideTeams.tab.listsTeamsInSettings)
     }
 
     @Test func theTeamsTabShowsOnlyInItsMode() {

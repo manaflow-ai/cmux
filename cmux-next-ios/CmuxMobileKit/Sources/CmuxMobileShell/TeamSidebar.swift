@@ -20,8 +20,6 @@ struct TeamSidebar: View {
     let sidebar: SidebarModel
     @State private var creatingTeam = false
     @State private var joiningTeam = false
-    @State private var newTeamName = ""
-    @State private var inviteLink = ""
     /// The header's extra leading room: the iPad window controls' corner over an iPhone app's
     /// window (close, minimize, arrange), so "Teams" starts past them as a navigation bar's
     /// title would. Zero on iPhone and iPhone Duo.
@@ -81,25 +79,7 @@ struct TeamSidebar: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { Color.clear.onTopCornerRoomChange { topCornerRoom = $0 } }
         .background(theme.colors.bg.color.ignoresSafeArea())
-        .alert("Create team", isPresented: $creatingTeam) {
-            TextField("Team name", text: $newTeamName)
-                // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Button("Cancel", role: .cancel) { newTeamName = "" }
-            Button("Create") { shell.createTeam(named: newTeamName); newTeamName = "" }
-                .keyboardShortcut(.defaultAction)
-        } message: {
-            Text("Teams share Macs and workspaces.")
-        }
-        .alert("Join with invite link", isPresented: $joiningTeam) {
-            TextField("Invite link", text: $inviteLink)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-            Button("Cancel", role: .cancel) { inviteLink = "" }
-            Button("Join") { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
-                .keyboardShortcut(.defaultAction)
-        }
+        .modifier(AddTeamAlerts(shell: shell, creatingTeam: $creatingTeam, joiningTeam: $joiningTeam))
     }
 
     /// Room above the header for a rounded screen corner over the drawer's top: UIKit's vertical
@@ -261,6 +241,37 @@ private struct SidebarRowStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: theme.metrics.selectedRowRadius, style: .continuous)
                     .fill(theme.colors.fillPressed)
                     .opacity(configuration.isPressed ? 1 : 0)
+            }
+    }
+}
+/// The Create team and Join with invite link prompts, shared by the drawer's + and the team menu.
+struct AddTeamAlerts: ViewModifier {
+    let shell: ShellModel
+    @Binding var creatingTeam: Bool
+    @Binding var joiningTeam: Bool
+    @State private var newTeamName = ""
+    @State private var inviteLink = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Create team", isPresented: $creatingTeam) {
+                TextField("Team name", text: $newTeamName)
+                    // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Cancel", role: .cancel) { newTeamName = "" }
+                Button("Create") { shell.createTeam(named: newTeamName); newTeamName = "" }
+                    .keyboardShortcut(.defaultAction)
+            } message: {
+                Text("Teams share Macs and workspaces.")
+            }
+            .alert("Join with invite link", isPresented: $joiningTeam) {
+                TextField("Invite link", text: $inviteLink)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                Button("Cancel", role: .cancel) { inviteLink = "" }
+                Button("Join") { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
+                    .keyboardShortcut(.defaultAction)
             }
     }
 }
