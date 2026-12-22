@@ -67,7 +67,8 @@ public struct TabsView<Source: TabsDataSource>: View {
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                // Through a back swipe that carries the screen away, the keyboard as it was
                                // before (`KeyboardPopCarry`).
-                               keyboard: popCarry.keyboard(inset: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0))
+                               keyboard: popCarry.keyboard(inset: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0),
+                               keyboardCarry: popCarry)
                         // The window controls' corner on iPad: the top
                         // row starts past it, as a navigation bar's leading items do. A corner the
                         // side inset already clears (iPhone Duo's rounded screen corner) moves nothing.
@@ -117,6 +118,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let safeTrailing: CGFloat
     /// Software keyboard height from the screen bottom (0 when hidden).
     let keyboard: CGFloat
+    /// A finger's pull on the keyboard, for the bottom row (`KeyboardPopCarry.PulledRow`).
+    let keyboardCarry: KeyboardPopCarry
 
     @State private var chrome = ChromeState()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
@@ -353,6 +356,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // when the zoom starts, in the tap's own update, so no frame of the flight takes it down.
             ZStack {
             if activeTab != nil, zoomState.phase == .page, !chrome.swiping || showsStrip, !chrome.editing {
+                // The row's distance from the bottom with no keyboard.
+                let accessoryRest = theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8
                 // Above the toolbar, riding the keyboard while it is up; only on the settled page,
                 // gone when the zoom starts (#73905).
                 // With live pages beside the active one (`livePageTabs`), each has its own row, laid
@@ -378,8 +383,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                             .onDisappear { paging.accessoryFrames[tab.viewID] = nil }
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
-                    .padding(.bottom, keyboard > 0 ? keyboard
-                             : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
+                    .padding(.bottom, keyboard > 0 ? keyboard : accessoryRest)
+                    .modifier(KeyboardPopCarry.PulledRow(carry: keyboardCarry, room: keyboard - accessoryRest))
                     // Between the side insets: its controls stay clear of a side bar.
                     .padding(.leading, safeLeading)
                     .padding(.trailing, safeTrailing)

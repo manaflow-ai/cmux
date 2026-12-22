@@ -16,6 +16,15 @@ import UIKit
 final class KeyboardPopCarry {
     /// The keyboard's height from the screen's bottom edge to lay out on, while a pop holds it.
     private(set) var held: CGFloat?
+    /// How far (pt) a finger has pulled the keyboard down from `held`: the bottom row alone follows it
+    /// (`PulledRow`). The screen stays laid out on the docked keyboard meanwhile, so a drag of a
+    /// chat's messages lays out one offset a frame, not the whole tab screen.
+    private(set) var pulled: CGFloat = 0
+    private enum Drag { case none, pulling, settling(shown: Bool) }
+    @ObservationIgnored private var drag = Drag.none
+    @ObservationIgnored private var dragSerial = 0
+    /// The dock whose drag the row follows. One that went with its page mid-drag announces no end.
+    @ObservationIgnored private weak var pullingDock: MobileKeyboardDock?
     @ObservationIgnored private var hold: MobileKeyboardPopHold?
     /// The keyboard height the screen was last laid out on, outside a hold (`keyboard(inset:)`).
     @ObservationIgnored private var laidOut: CGFloat = 0
@@ -32,6 +41,11 @@ final class KeyboardPopCarry {
             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.25)) { self.held = nil }
         }
         self.hold = hold
+        MobileKeyboardDock.observeDismissals(view) { [weak self] dock, window, dismissal in
+            guard let self, let window, window === self.view?.window else { return }
+            self.pullingDock = dock
+            self.dismissal(dismissal)
+        }
         guard observers.tokens.isEmpty else { return }
         let names = [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification]
         observers.tokens = names.map { name in
@@ -57,14 +71,71 @@ final class KeyboardPopCarry {
         return inset
     }
 
+    /// A finger moves the keyboard over a page (`MobileKeyboardDock`). SwiftUI's own keyboard inset
+    /// follows it too, but at the let-go it goes to its end in the hundredths of a second UIKit gives the
+    /// hide (0.011 s measured): the row crossed 187 pt in one frame. The row settles with the page's
+    /// content instead, on the same ease.
+    private func dismissal(_ dismissal: MobileKeyboardDock.Dismissal) {
+        switch dismissal {
+        case .began:
+            guard laidOut > 0, hold?.isHolding != true else { return }
+            drag = .pulling
+            dragSerial += 1
+            held = laidOut
+        case let .pulled(distance):
+            guard case .pulling = drag, pulled != distance else { return }
+            pulled = distance
+        case let .ended(shown):
+            guard case .pulling = drag else { return }
+            drag = .settling(shown: shown)
+            let serial = dragSerial
+            withAnimation(MobileKeyboardRelease.animation) {
+                pulled = 0
+                held = shown ? laidOut : 0
+            } completion: { [weak self] in
+                // The keyboard's inset is there too by now.
+                guard let self, self.dragSerial == serial, case .settling = self.drag else { return }
+                self.drag = .none
+                self.held = nil
+            }
+        }
+    }
+
     private func keyboardChanged(end: CGRect?) {
         guard let end, let hold else { return }
+        switch drag {
+        case .pulling:
+            guard pullingDock == nil else { return }
+            drag = .none
+            pulled = 0
+            held = nil
+            return
+        case let .settling(shown):
+            let shows = view?.window.map { end.height > 0 && end.minY < $0.screen.bounds.maxY - 1 } ?? false
+            guard shows != shown else { return }
+            // Turned round before the row landed: on the keyboard's own way back.
+            drag = .none
+            withAnimation(MobileKeyboardRelease.animation) { held = nil }
+            return
+        case .none: break
+        }
         if hold.holds(keyboardEnd: end) {
             if held == nil { held = laidOut }
             return
         }
         // The keyboard came back where it was after a cancelled swipe: the inset has it again.
         if held != nil { held = nil }
+    }
+
+    /// The bottom row under a finger's pull: its own view, so a drag's frame updates nothing else.
+    struct PulledRow: ViewModifier {
+        let carry: KeyboardPopCarry
+        /// From the docked row down to where it rests with no keyboard.
+        let room: CGFloat
+
+        func body(content: Content) -> some View {
+            content.offset(y: min(carry.pulled, max(0, room)))
+        }
     }
 
     /// The notification observers, removed with the carry.

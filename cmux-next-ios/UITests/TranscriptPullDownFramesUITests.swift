@@ -44,7 +44,6 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
         var surface = long
         surface.name = "gui-tab-streaming"
         surface.environment["CMUX_MOBILE_LIST_COUNT"] = "40"
-        surface.environment["CMUX_MOBILE_LIST_STREAM"] = "1"
         surface.streams = true
         return surface
     }()
@@ -113,6 +112,14 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
                                          contentRides: !surface.streams)
             let report = Pull.PullReport(frames: Self.frames(in: text, docked: Double(top)), geometry: geometry, hides: Pull.hides(in: text))
             save(report, text, "\(tag)-\(gesture.rawValue)")
+            let drag = Self.drag(in: text, docked: docked)
+            print(String(format: "transcript-bar %@-%@ field %.1f/%.1f stack %.1f/%.1f apart %.1f", tag, gesture.rawValue,
+                         drag.field, drag.asked, drag.stack, drag.asked, drag.apart))
+            // The report's floor is where the bar stopped, so a bar that never moved passes it.
+            let reach = Swift.min(drag.asked, 200) * 0.8
+            XCTAssertGreaterThanOrEqual(drag.field, reach, "\(tag) \(gesture.rawValue): the composer moved \(drag.field) of \(drag.asked) pt")
+            XCTAssertGreaterThanOrEqual(drag.stack, reach, "\(tag) \(gesture.rawValue): the messages' edge moved \(drag.stack) of \(drag.asked) pt")
+            XCTAssertLessThanOrEqual(drag.apart, 24, "\(tag) \(gesture.rawValue): the composer and the messages' edge came \(drag.apart) pt apart")
             attach(app, "\(tag)-\(gesture.rawValue)")
 
             XCTAssertGreaterThan(report.pullFrames, 0, "\(tag) \(gesture.rawValue): no drag reached the messages")
@@ -178,11 +185,30 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
 
     // MARK: Trace
 
+    /// Under the finger: how far the drawn field and the edge the messages keep to went down, how far the
+    /// finger asked, and the most the two came apart. A tab's composer is SwiftUI's and its messages
+    /// UIKit's: each follows the keyboard on its own.
+    static func drag(in text: String, docked: Pull.Reading) -> (field: Double, stack: Double, asked: Double, apart: Double) {
+        guard let top = docked.keyboardTop.map(Double.init), let bar = docked.composerTop.map(Double.init) else { return (0, 0, 0, 0) }
+        var result = (field: 0.0, stack: 0.0, asked: 0.0, apart: 0.0)
+        for frame in frames(in: text, docked: top) {
+            guard let pull = frame.pull, let ct = frame.ct else { continue }
+            let field = frame.fb - Double(docked.fieldBottom), stack = ct - bar
+            result.field = max(result.field, field)
+            result.stack = max(result.stack, stack)
+            result.asked = max(result.asked, pull - top)
+            result.apart = max(result.apart, abs(field - stack))
+        }
+        return result
+    }
+
     /// The display frames of `text`, each frame under the finger carrying where the keyboard is.
     static func frames(in text: String, docked: Double) -> [Pull.Frame] {
         text.split(separator: "\n").compactMap { raw -> Pull.Frame? in
             guard var frame = Pull.frames(in: String(raw)).first else { return nil }
             let values = Pull.Reading.values(String(raw))
+            // A fling's momentum is the reader's own scroll, as the finger's is.
+            if values["pdec"] == "1" { frame.tracking = true }
             if let finger = values["fin"].flatMap(Double.init), let padding = values["pad"].flatMap(Double.init) {
                 frame.pull = max(docked, finger + padding)
             }

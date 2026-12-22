@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+public import SwiftUI
 public import UIKit
 
 /// Layout that rides the keyboard's own animation, with a floor on how short that ride may be.
@@ -14,6 +15,19 @@ public struct MobileKeyboardRelease {
     public init() {}
     /// The shortest ride (s) a composer takes after the keyboard.
     public static let minimumRide: TimeInterval = 0.22
+
+    /// The same ride for a SwiftUI view on the keyboard, read inside the keyboard's animation, so a
+    /// SwiftUI bar and the UIKit content above it move together: the ease-out of ``ride(_:)`` for a
+    /// short one, else the keyboard's own spring. Nil outside an animation: place it at once.
+    @MainActor
+    public static var animation: Animation? {
+        let remaining = UIView.inheritedAnimationDuration
+        guard remaining > 0 else { return nil }
+        // motion: allow the keyboard's own time under Reduce Motion, as `ride` does.
+        if UIAccessibility.isReduceMotionEnabled { return .easeOut(duration: remaining) }
+        // motion: allow the UIKit ease in `ride`, and the system keyboard's spring (curve 7).
+        return remaining <= minimumRide ? .easeOut(duration: minimumRide) : .interpolatingSpring(mass: 3, stiffness: 1000, damping: 500)
+    }
 
     /// Lays out `body` in the keyboard's animation, or over ``minimumRide`` with an ease-out when the
     /// keyboard's remaining animation is shorter. Outside an animation it lays out at once.

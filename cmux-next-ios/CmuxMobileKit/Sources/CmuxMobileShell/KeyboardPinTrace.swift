@@ -295,7 +295,8 @@ final class KeyboardPinTrace: NSObject {
             pinnedContentY = contentY
             // The reader's own scroll: the finger, and the momentum it left.
             pin.add(composerTop: composerTop, contentY: contentY, fingerDriving: transcript.isTracking || transcript.isDecelerating)
-            parts.append(String(format: "ct=%.2f ca=%.2f ptrk=%d", composerTop, contentY, transcript.isTracking ? 1 : 0))
+            parts.append(String(format: "ct=%.2f ca=%.2f ptrk=%d pdec=%d", composerTop, contentY, transcript.isTracking ? 1 : 0,
+                                transcript.isDecelerating ? 1 : 0))
             // A transcript drag over the keyboard: the finger and the dismiss padding, whose sum is where UIKit
             // draws the keyboard's top edge once it is below the docked one (TranscriptPullDownFramesUITests).
             if transcript.isTracking, let guide = Self.keyboardGuide(above: transcript) {
