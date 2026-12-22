@@ -29,16 +29,27 @@ def main(argv=None) -> int:
     m.add_argument("--settle", type=float, default=0.3)
 
     ax = sub.add_parser("ax", help="a helper app in a cmux pane against its own window, by accessibility (a leased Mac)")
-    ax.add_argument("--condition", required=True, choices=["direct", "copy", "standalone"])
+    ax.add_argument("--condition", required=True, choices=["direct", "direct-first", "copy", "standalone"])
     ax.add_argument("--app", required=True, help="the .app whose bundled sample has the reminders helper")
     ax.add_argument("--axclient", required=True, help="ax/axclient.swift, built")
     ax.add_argument("--cua-driver", required=True)
     ax.add_argument("--rounds", type=int, default=4)
     ax.add_argument("--session", type=int, default=0)
     ax.add_argument("--only", help="a pattern of task names")
+    ax.add_argument("--clients", help="only these clients, by name, with commas")
+    ax.add_argument("--tool", action="append", default=[], metavar="NAME=PATH", help="another client (ax_clients.py), more than once")
+    ax.add_argument("--serve", action="store_true", help="the test Mac's side of ax-agent")
     ax.add_argument("--notes", action="store_true", help="what a tool author meets: processes, notifications, menus, a frozen helper")
     ax.add_argument("--ocr", type=int, metavar="LOOKS", help="the screenshot, OCR and click tier instead, LOOKS per scroll speed")
     ax.add_argument("--out", default="out")
+
+    ag = sub.add_parser("ax-agent", help="the same app by a Claude model, run where models may be called, acting over ssh")
+    ag.add_argument("--condition", required=True)
+    ag.add_argument("--serve", required=True, help="command that runs `cueval ax --serve` on the test Mac")
+    ag.add_argument("--driver", required=True, help="command that runs the computer-use MCP server on the test Mac")
+    ag.add_argument("--model", required=True)
+    ag.add_argument("--trials", default="0,1,2")
+    ag.add_argument("--out", default="out")
 
     ls = sub.add_parser("list", help="list tasks")
     ls.add_argument("--split", default="all")
@@ -104,15 +115,22 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "selftest":
         return selftest.main(a.out)
+    if a.cmd == "ax-agent":
+        from . import ax_agent
+        ax_agent.run(a.condition, a.serve, a.driver, a.model, [int(t) for t in a.trials.split(",")], a.out)
+        return 0
     if a.cmd == "ax":
         from . import ax_notes, ax_ocr, ax_tier
+        if a.serve:
+            ax_tier.serve(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
+            return 0
         if a.notes:
             ax_notes.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
             return 0
         if a.ocr:
             ax_ocr.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.ocr, a.session)
             return 0
-        ax_tier.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session, a.only)
+        ax_tier.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session, a.only, a.clients, a.tool)
         return 0
     if a.cmd == "tools":
         rs = tooltier.run(a.arm, a.out, settle=a.settle)

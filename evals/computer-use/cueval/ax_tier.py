@@ -112,11 +112,15 @@ class App:
             self.pid = self.helper = self.proc.pid
         if not wait(lambda: self.state(), 20):
             raise RuntimeError(f"the app wrote no state: {self.tab and self.rpc('remoteLayer.state', {'tab': self.tab})}")
-        self.recorder = subprocess.Popen([self.raw.binary, "window", "1250", "120", "420", "300", self.recorder_state],
+        self.recorder = subprocess.Popen([self.raw.binary, "window", "1190", "500", "220", "200", self.recorder_state],
                                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not wait(lambda: os.path.exists(self.recorder_state), 10):
             raise RuntimeError("no recorder window")
         self.window = self.find_window()
+        if self.in_pane:
+            size = self.layer()["size"]
+            if not (660 <= size[0] <= 780 and 600 <= size[1] <= 720):
+                raise RuntimeError(f"the pane is {size}, not about 700 x 640")
         self.front()
 
     def _start_cmux(self, binary: str) -> None:
@@ -124,7 +128,7 @@ class App:
             json.dump({"notifications": {"desktop": "never"}}, f)
         env = dict(self.env, CMUX_NEXT_SOCKET_PATH=self.sock, CMUX_NEXT_SOCKET_MODE="automation",
                    CMUX_NEXT_CONFIG_FILE=self.run + "/cmux.json", CMUX_NEXT_STATE_ROOT=self.run + "/state",
-                   CMUX_NEXT_TEST_WINDOW_FRAME="20,60,1200,860")
+                   CMUX_NEXT_TEST_WINDOW_FRAME="20,60,1400,700")
         with open(os.path.join(self.app, "Contents/Info.plist"), "rb") as f:
             self.info = plistlib.load(f)
         self.proc = subprocess.Popen([os.path.join(self.app, "Contents/MacOS", self.info["CFBundleExecutable"])], env=env,
@@ -139,14 +143,35 @@ class App:
         time.sleep(5)
         self.raw.ask("activate", pid=self.pid)
         for _ in range(8):
-            if "error" not in self.action("newWorkspace"):
+            if "error" not in self.action("new.terminal.workspace"):
                 break
             time.sleep(2)
         time.sleep(4)
+        w = wait(lambda: next(iter(self.raw.ask("windows", pid=self.pid)["windows"]), None), 10)
+        self.raw.ask("set", h=w["h"], name="AXPosition", point=[20, 60])
+        time.sleep(0.5)
+        self.raw.ask("set", h=w["h"], name="AXSize", size=[1400, 700])
+        time.sleep(0.5)
         self.tab = self.open(binary)
-        self.action("splitRight")
-        if not wait(lambda: self.keyboard()["terminal"], 15):
-            raise RuntimeError(f"no terminal beside the helper: {self.keyboard()}")
+        self.raw.ask("activate", pid=self.pid)
+        split = self.action("new.terminal.right")
+        for _ in range(4):
+            if wait(lambda: self.keyboard()["terminal"], 5):
+                break
+            self.raw.ask("activate", pid=self.pid)
+            if "error" in split:
+                split = self.action("new.terminal.right")
+            else:
+                self.action("focusRight")
+        else:
+            raise RuntimeError(f"no terminal beside the helper: {split} {self.keyboard()}")
+        self.action("focusLeft")
+        for _ in range(12):  # the app is laid out for 700 x 640; narrower, it runs under the sidebar
+            time.sleep(0.4)
+            if self.layer()["size"][0] > 680:
+                break
+            self.action("resizePaneRight")
+        self.action("focusRight")
         time.sleep(3)
         self.raw.ask("activate", pid=self.pid)
         time.sleep(0.5)
@@ -170,7 +195,7 @@ class App:
             raise RuntimeError(f"the helper did not open: {reply}")
         if not wait(lambda: self.layer(tab).get("phase") == "running", 30):
             raise RuntimeError(f"the helper is not running: {self.layer(tab)}")
-        if self.condition == "direct" and not wait(lambda: self.layer(tab).get("ax_own_elements"), 10):
+        if self.condition.startswith("direct") and not wait(lambda: self.layer(tab).get("ax_own_elements"), 10):
             raise RuntimeError("the pane shows the copy, not the helper's own elements")
         self.helper = self.layer(tab)["pid"]
         return tab
@@ -220,6 +245,16 @@ class App:
             raise RuntimeError("the app has no window in accessibility")
         return windows[0]
 
+    def window_number(self) -> int:
+        """The window server's number for the app's big window."""
+        if not getattr(self, "number", None):
+            p = subprocess.run([self.cua_bin, "call", "list_windows", json.dumps({"pid": self.pid})], capture_output=True, text=True, timeout=20)
+            big = [w for w in json.loads(p.stdout)["windows"] if w["bounds"]["height"] > 300 and w["bounds"]["width"] > 500 and w.get("layer", 0) == 0]
+            if not big:
+                raise Invalid(f"the window server lists no window: {p.stdout[:200]}")
+            self.number = big[0]["window_id"]
+        return self.number
+
     def front(self, pid: int | None = None) -> None:
         pid = pid or self.pid
         for _ in range(6):
@@ -235,6 +270,13 @@ class App:
         self.command(op="reset")
         if self.state().get("counts"):
             raise Invalid(f"reset not confirmed: {self.state()['counts']}")
+        # In a window of its own, a value set through accessibility is shown and never reaches the app, so its reset leaves it.
+        for id, want in (("detail-title", self.state()["values"]["title"]), ("kit-field", self.state()["values"]["kit"]["field"])):
+            e = self.raw.ask("find", pid=self.pid, id=id, first=True)["found"]
+            if e and e[0].get("AXValue") != want:
+                self.raw.ask("set", h=e[0]["h"], name="AXValue", value=want)
+                self.command(op="reset")
+        self.raw.ask("forget")
         self.front(self.recorder.pid if place == "background" else self.pid)
         if self.in_pane and self.keyboard()["terminal"] is not True:
             self.action("focusRight")
@@ -256,8 +298,56 @@ class App:
 
 # ---------------------------------------------------------------- clients: locate and act
 
+def box(e: dict) -> tuple[float, float, float, float]:
+    f = e["frame"]
+    return tuple(f) if isinstance(f, list) else (f["x"], f["y"], f["w"], f["h"])
+
+
+class Listing:
+    """A client that reads the whole window at once: `snapshot()` lists its elements, and a target is picked from the list."""
+    last: dict = {}
+    scrolled: dict = {}
+
+    def snapshot(self) -> list[dict]:
+        raise NotImplementedError
+
+    def role_is(self, e, role):
+        return e.get("role") == role
+
+    def label_is(self, e, label):
+        return str(e.get("label") or "") == label
+
+    def locate(self, id: str | None, role: str, label: str | None, value: str | None = None):
+        """By identifier, else by role and label, else by role and what it shows. A fresh reading each time."""
+        t = time.monotonic()
+        els = self.snapshot()
+        hit, by = None, "none"
+        if id:
+            hit, by = next((e for e in els if e.get("identifier") == id), None), "id"
+        if hit is None and label:
+            hit, by = next((e for e in els if self.role_is(e, role) and self.label_is(e, label)), None), "label"
+        if hit is None and value:
+            hit, by = next((e for e in els if self.role_is(e, role) and value == str(e.get("value") or "")), None), "value"
+        return hit, by if hit else "none", (time.monotonic() - t) * 1000
+
+    def feed(self) -> list[tuple[dict, str, float]]:
+        return [(e, str(e.get("label")), box(e)[1]) for e in self.snapshot()
+                if self.role_is(e, "AXButton") and str(e.get("label") or "").startswith("Open ") and e.get("frame")]
+
+    def center(self, e: dict, check: bool = False) -> tuple[float, float]:
+        x, y, w, h = box(e)
+        return x + (9 if check else w / 2), y + h / 2
+
+    def confirm(self, target) -> dict:
+        """The popover's button, in the window's own tree."""
+        e, _, _ = self.locate(*target)
+        return self.press(e) if e else {"err": None, "said_ok": False, "note": "no popover button"}
+
+
 class RawClient:
     name = "ax"
+    last: dict = {}
+    scrolled: dict = {}
 
     def __init__(self, app: App):
         self.app, self.r = app, app.raw
@@ -307,6 +397,17 @@ class RawClient:
         x, y = self.center(e)
         self.r.ask("wheel", x=x, y=y, dy=-dy)
 
+    def feed(self) -> list[tuple[dict, str, float]]:
+        rows = self.r.ask("find", pid=self.app.pid, role="AXButton")["found"]
+        return [(e, str(e["AXTitle"]), e["frame"][1]) for e in rows if str(e.get("AXTitle", "")).startswith("Open ") and e.get("frame")]
+
+    def confirm(self, target) -> dict:
+        for pid in dict.fromkeys([self.app.pid, self.app.helper]):
+            hit = self.r.ask("find", pid=pid, role=target[1], label=target[2], first=True)["found"]
+            if hit:
+                return {**self.press(hit[0]), "note": f"popover in pid {'app' if pid == self.app.pid else 'helper'}"}
+        return {"err": None, "said_ok": False, "note": "no popover button"}
+
     def choose(self, e: dict, item: str) -> dict:
         r = self.press(e)
         t = time.monotonic()
@@ -325,7 +426,7 @@ class RawClient:
                 "note": f"menu item in {'helper' if entry['pid'] == self.app.helper else 'cmux'} process"}
 
 
-class CuaClient:
+class CuaClient(Listing):
     name = "cua-driver"
 
     def __init__(self, app: App, stderr: str):
@@ -360,7 +461,7 @@ class CuaClient:
             self.window()
             data, error, text, _ = self.call("get_window_state", pid=self.app.pid, window_id=self.window_id, tree_format="both",
                                              max_elements=2000, include_screenshot=False, verbose=True, **more)
-        self.last = data or {"text": text[:400]}
+        self.last = {k: data.get(k) for k in ("elements_complete", "element_count", "nodes_visited", "walk_elapsed_ms", "truncated")} if data else {"text": text[:400]}
         return self.named(data)
 
     @staticmethod
@@ -371,18 +472,6 @@ class CuaClient:
         for e in els:
             e["identifier"] = ids.get(e.get("element_index"))
         return els
-
-    def locate(self, id: str | None, role: str, label: str | None, value: str | None = None):
-        t = time.monotonic()
-        els = self.snapshot()
-        hit, by = None, "none"
-        if id:
-            hit, by = next((e for e in els if e.get("identifier") == id), None), "id"
-        if hit is None and label:
-            hit, by = next((e for e in els if e.get("role") == role and label == str(e.get("label") or "")), None), "label"
-        if hit is None and value:
-            hit, by = next((e for e in els if e.get("role") == role and value == str(e.get("value") or "")), None), "value"
-        return hit, by if hit else "none", (time.monotonic() - t) * 1000
 
     def _acted(self, tool: str, **args) -> dict:
         data, error, text, ms = self.call(tool, **args)
@@ -414,8 +503,28 @@ class CuaClient:
         return {**r, "err": [first["err"], r["err"]], "said_ok": first["said_ok"] and r["said_ok"], "ms": first["ms"] + r["ms"],
                 "reply": first["reply"][:150] + " | " + r["reply"][:150]}
 
+    def before_scroll(self) -> None:
+        """Where the list is in the window's picture: the driver scrolls at a pixel of it."""
+        self.window()
+        data, *_ = self.call("get_window_state", pid=self.app.pid, window_id=self.window_id, tree_format="both", max_elements=2000,
+                             include_screenshot=True, verbose=True)
+        f = next((x for x in data.get("elements") or [] if x.get("label") == "book dentist 4"), {}).get("screenshot_frame")
+        self.spot = (f["x"] + f["w"] / 2, f["y"] + f["h"] / 2) if f else (0, 0)
+
     def wheel(self, e: dict, dy: int) -> None:
-        self.call("scroll", element_token=e["element_token"], direction="down" if dy > 0 else "up", amount=max(1, abs(dy) // 40))
+        self.scrolled = self._acted("scroll", pid=self.app.pid, window_id=self.window_id, x=self.spot[0], y=self.spot[1],
+                                    direction="down" if dy > 0 else "up", amount=max(1, abs(dy) // 40))
+
+    def confirm(self, target) -> dict:
+        for pid in dict.fromkeys([self.app.pid, self.app.helper]):
+            for w in self.call("list_windows", pid=pid)[0].get("windows") or []:
+                data, *_ = self.call("get_window_state", pid=pid, window_id=w["window_id"], tree_format="both", max_elements=2000,
+                                     include_screenshot=False, verbose=True)
+                hit = next((x for x in data.get("elements") or [] if x.get("label") == target[2]), None)
+                if hit:
+                    return {**self._acted("click", element_token=hit["element_token"]),
+                            "note": f"popover in {'app' if pid == self.app.pid else 'helper'} window"}
+        return {"err": None, "said_ok": False, "note": "no popover button"}
 
     def choose(self, e: dict, item: str) -> dict:
         if e["role"] == "AXPopUpButton":
@@ -444,9 +553,9 @@ class CuaClient:
 class Task:
     """`run(client, app)` acts and returns the client's reply. `expect` is {control: exact count}; `final` checks values."""
 
-    def __init__(self, name, run, expect, final=None, place="front", clients=("ax", "cua-driver"), before=None, after=None, panes_only=False):
+    def __init__(self, name, run, expect, final=None, place="front", not_for=(), before=None, after=None, panes_only=False):
         self.name, self.run, self.expect, self.final, self.place = name, run, expect, final, place
-        self.clients, self.before, self.after, self.panes_only = clients, before, after, panes_only
+        self.not_for, self.before, self.after, self.panes_only = not_for, before, after, panes_only
 
 
 SAVE = ("save", "AXButton", "Save")
@@ -512,7 +621,7 @@ def find_only(by, targets):
         for id, role, label in targets:
             e, how, ms = c.locate(id if by == "id" else None, role, label if by == "label" else None)
             total += ms
-            if e is None or e.get("AXRole", e.get("role")) != role:
+            if e is None or not (e["AXRole"] == role if "AXRole" in e else c.role_is(e, role)):
                 misses.append(id)
         c.by, c.locate_ms = by, total
         return {"err": 0, "said_ok": True, "ms": total, "misses": misses, "ok": not misses}
@@ -523,43 +632,32 @@ def scroll_and_press(c, a):
     """Wheel over the list until the row is there and inside the list, then press it."""
     target = ("done-40", "AXCheckBox", "plan the picnic 40")
     t = time.monotonic()
-    def middle(e):
-        f = e["frame"]
-        return (f[1] + f[3] / 2) if isinstance(f, list) else f["y"] + f["h"] / 2
     spot = found(c, ("done-4", "AXCheckBox", "book dentist 4"))
-    top = middle(spot) - 90
-    f = spot["frame"]
-    a.list_at = (f[0] + 20, middle(spot)) if isinstance(f, list) else (f["x"] + 20, middle(spot))
-    for _ in range(25):
+    x, y, _, h = box(spot)
+    middle, top = y + h / 2, y + h / 2 - 90
+    a.list_at = (x + 20, middle)
+    refused = 0
+    while time.monotonic() - t < 45:
         e, by, _ = c.locate(*target)
-        if e and e.get("frame") and top - 5 < middle(e) < top + 220:
+        if e and e.get("frame") and top - 5 < box(e)[1] + box(e)[3] / 2 < top + 220:
             c.by, c.locate_ms = by, (time.monotonic() - t) * 1000
             return c.press(e)
-        if isinstance(c, RawClient):
-            c.r.ask("wheel", x=c.center(spot)[0], y=middle(spot), dy=-200)
-        else:
-            c.call("scroll", pid=a.pid, window_id=c.window_id, x=c.spot[0], y=c.spot[1], direction="down", amount=4)
+        c.wheel(spot, 200)
+        refused = refused + 1 if c.scrolled.get("said_ok") is False else 0
+        if refused == 3:
+            raise NotFound(f"scrolling refused: {c.scrolled.get('err')} {c.scrolled.get('reply')}")
         time.sleep(0.15)
     raise NotFound("the row never came into the list")
 
 
-def scroll_cua_prepare(c, a):
-    if isinstance(c, CuaClient):
-        c.window()
-        data, *_ = c.call("get_window_state", pid=a.pid, window_id=c.window_id, tree_format="both", max_elements=2000, include_screenshot=True, verbose=True)
-        e = next((x for x in data.get("elements") or [] if x.get("label") == "book dentist 4"), None)
-        f = (e or {}).get("screenshot_frame") or {"x": 0, "y": 0, "w": 0, "h": 0}
-        c.spot = (f["x"] + f["w"] / 2, f["y"] + f["h"] / 2)
+def before_scroll(c, a):
+    if hasattr(c, "before_scroll"):
+        c.before_scroll()
 
 
 def visible_feed(c, a):
     """A row well inside the feed's box right now, by its frame."""
-    if isinstance(c, RawClient):
-        rows = [e for e in a.raw.ask("find", pid=a.pid, role="AXButton")["found"] if str(e.get("AXTitle", "")).startswith("Open ")]
-        rows = [(e, str(e["AXTitle"]), e["frame"][1]) for e in rows if e.get("frame")]
-    else:
-        rows = [(e, str(e.get("label")), e["frame"]["y"]) for e in c.snapshot() if e.get("role") == "AXButton"
-                and str(e.get("label") or "").startswith("Open ") and e.get("frame")]
+    rows = c.feed()
     if len(rows) < 3:
         raise NotFound(f"{len(rows)} feed rows")
     top = a.feed_top
@@ -674,7 +772,7 @@ def tasks() -> list[Task]:
         T("set text (AppKit)", write(KIT_FIELD), {"kit-field": 1}, wrote("kit-field")),
         T("type keys (SwiftUI)", type_in(TITLE, " typed"), {"title": 1}, lambda a, v: v["title"].endswith(" typed")),
         T("type keys (AppKit)", type_in(KIT_FIELD, " typed"), {"kit-field": 1}, lambda a, v: v["kit"]["field"].endswith(" typed")),
-        T("scroll to a row and press", scroll_and_press, {"done-40": 1}, before=scroll_cua_prepare, after=list_home),
+        T("scroll to a row and press", scroll_and_press, {"done-40": 1}, before=before_scroll, after=list_home),
         T("menu item", choose(("more", "AXMenuButton", "More"), "Archive"), {"archive": 1}, after=close_menus),
         T("pop-up (AppKit)", choose(KIT_POP, "Beta"), {"kit-pop": 1}, is_value("kit-pop", "Beta"), after=close_menus),
         T("picker (SwiftUI)", choose(("list-picker", "AXPopUpButton", "List", "Home"), "Work"), {"list": 1}, is_value("list", "Work"), after=close_menus),
@@ -689,7 +787,7 @@ def tasks() -> list[Task]:
         T("background: toggle", press(FLAG), {"flag": 1}, place="background"),
         T("background: set text", write(TITLE), {"title": 1}, wrote("title"), place="background"),
         T("background: type", type_in(KIT_FIELD, " typed"), {"kit-field": 1}, lambda a, v: v["kit"]["field"].endswith(" typed"),
-          place="background", clients=("cua-driver",)),
+          place="background", not_for=("ax",)),
         T("covered: press", press(KIT_PLAIN), {"kit-plain": 1}, before=cover, after=uncover),
         T("covered: set text", write(TITLE), {"title": 1}, wrote("title"), before=cover, after=uncover),
         T("minimized: press", press(KIT_PLAIN), {"kit-plain": 1}, before=minimize, after=restore),
@@ -700,23 +798,8 @@ def tasks() -> list[Task]:
 def popover(c, a):
     r = c.press(found(c, ("info", "AXButton", "Info")))
     time.sleep(0.6)
-    target = ("info-confirm", "AXButton", "Got it")
-    if isinstance(c, RawClient):
-        for pid in dict.fromkeys([a.pid, a.helper]):
-            hit = a.raw.ask("find", pid=pid, role=target[1], label=target[2], first=True)["found"]
-            if hit:
-                s = c.press(hit[0])
-                return {**s, "err": [r["err"], s["err"]], "note": f"popover in pid {'app' if pid == a.pid else 'helper'}"}
-    else:
-        for pid in dict.fromkeys([a.pid, a.helper]):
-            for w in c.call("list_windows", pid=pid)[0].get("windows") or []:
-                data, *_ = c.call("get_window_state", pid=pid, window_id=w["window_id"], tree_format="both", max_elements=2000,
-                                  include_screenshot=False, verbose=True)
-                hit = next((x for x in data.get("elements") or [] if x.get("label") == target[2]), None)
-                if hit:
-                    s = c._acted("click", element_token=hit["element_token"])
-                    return {**s, "err": [r["err"], s["err"]], "note": f"popover in {'app' if pid == a.pid else 'helper'} window"}
-    raise NotFound("no popover button")
+    s = c.confirm(("info-confirm", "AXButton", "Got it"))
+    return {**s, "err": [r["err"], s["err"]], "reply": s.get("reply") or r.get("reply")}
 
 
 # ---------------------------------------------------------------- one trial
@@ -737,9 +820,9 @@ def judge(task: Task, app: "App", want: dict, state: dict, reply: dict, leaks: s
 
 
 def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
-    row = {"tier": "ax-tool", "condition": app.condition, "client": client.name, "task": task.name, "session": session,
+    row = {"tier": "ax-tool", "condition": app.condition, "client": client.name, "version": getattr(client, "version", None), "task": task.name, "session": session,
            "round": round_, "at": time.time()}
-    client.by, client.locate_ms, app.want = None, None, None
+    client.by, client.locate_ms, client.last, client.scrolled, app.want = None, None, {}, {}, None
     started = False
     try:
         app.ready(task.place)
@@ -764,6 +847,7 @@ def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
         leaks = app.leaked_terminal()[len(terminal):] + "".join(e["value"] for e in app.recorded()[recorded:] if e["kind"] == "key")
         app.command(op="touch")  # a control changed behind the app's back shows in the values too
         row.update(judge(task, app, want, app.state(), reply, leaks), want=want, reply=reply, by=client.by, locate_ms=client.locate_ms,
+                   look=client.last,
                    values=app.state()["values"])
     except Invalid as e:
         row.update(ok=False, invalid=str(e))
@@ -778,7 +862,8 @@ def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
     return row
 
 
-def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds: int, session: int, only: str | None = None) -> None:
+def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds: int, session: int, only: str | None = None,
+        clients: str | None = None, tools: list[str] = ()) -> None:
     raw = Raw(axclient)
     if not raw.ask("trusted")["trusted"]:
         raise SystemExit("this Mac gives the accessibility client no permission")
@@ -787,14 +872,16 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds
     path = os.path.join(out, "ax-tool.jsonl")
     try:
         app.start()
-        clients = [RawClient(app), CuaClient(app, os.path.join(app.run, "cua.stderr"))]
+        from .ax_clients import extra
+        chosen = [RawClient(app), CuaClient(app, os.path.join(app.run, "cua.stderr")), *(extra(t, app, app.run) for t in tools)]
+        chosen = [c for c in chosen if not clients or c.name in clients.split(",")]
         with open(path, "a") as f:
             for r in range(rounds):
                 for task in tasks():
                     if only and not re.search(only, task.name):
                         continue
-                    for client in clients:
-                        if client.name not in task.clients:
+                    for client in chosen:
+                        if client.name in task.not_for:
                             continue
                         row = trial(task, client, app, r, session)
                         f.write(json.dumps(row) + "\n")
@@ -806,7 +893,46 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds
                         print(f"{mark} {condition:10} {client.name:10} {task.name:38} {row.get('total_ms')} {extra or ''}", flush=True)
                         if app.proc.poll() is not None:
                             raise SystemExit(f"{condition}: the app ended with {app.proc.returncode}")
-        clients[1].close()
+        for c in chosen[1:] if chosen[0].name == "ax" else chosen:
+            c.close()
+    finally:
+        app.stop()
+        raw.close()
+
+
+def serve(condition: str, app_path: str, out: str, axclient: str, cua: str, session: int) -> None:
+    """The test Mac's side of the agent tier (ax_agent.py): starts the app, then answers `reset` and `state` on stdin."""
+    import sys
+    raw = Raw(axclient)
+    os.makedirs(out, exist_ok=True)
+    app = App(condition, app_path, os.path.join(out, f"run-agent-{condition}-{session}"), raw, cua)
+    say = lambda **a: print(json.dumps(a), flush=True)
+    try:
+        app.start()
+        name = app.info.get("CFBundleName", "cmux") if app.in_pane else "cmux-remote-layer-sample"
+        say(ready=True, pid=app.pid, title=app.window.get("AXTitle"), app=name)
+        terminal, recorded = "", 0
+        for line in sys.stdin:
+            op = json.loads(line)["op"]
+            if op == "reset":
+                try:
+                    app.ready()
+                    x, y, *_ = app.window["frame"]
+                    e = raw.ask("find", pid=app.pid, role="AXCheckBox", label="water plants 1", first=True)["found"]
+                    if e and e[0].get("frame"):
+                        app.list_at = (e[0]["frame"][0] + 20, app.list_y) if hasattr(app, "list_y") else (e[0]["frame"][0] + 20, e[0]["frame"][1] + 60)
+                        app.list_y = app.list_at[1]
+                        list_home(None, app)
+                    app.ready()
+                    terminal, recorded = app.leaked_terminal(), len(app.recorded())
+                    say(reset=True)
+                except Exception as e:
+                    say(invalid=f"{type(e).__name__}: {e}")
+            else:
+                app.command(op="touch")
+                s = app.state()
+                keys = "".join(e["value"] for e in app.recorded()[recorded:] if e["kind"] == "key")
+                say(counts=s["counts"], values=s["values"], leaked=app.leaked_terminal()[len(terminal):] + keys)
     finally:
         app.stop()
         raw.close()

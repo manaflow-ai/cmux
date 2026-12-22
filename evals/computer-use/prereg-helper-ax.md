@@ -47,3 +47,18 @@ result counts: a lead there must not hide a loss elsewhere.
 **Amended 2026-12-22, second time, still before any pane result.** The pull request moved to a8552584, which fixes the
 false press error seen by others. `direct` is now that head, and the criteria are judged on it. The first head,
 cb1d7be8, runs one session (4 rounds) as `direct-first`, reported beside it and judged by nothing.
+
+**Amended 2026-12-22, third time. Before any result on the head the criteria judge (a8552584) or on the copy, but after two
+unscored shake-out rounds of the first head (cb1d7be8) with the plain client and cua-driver.** Those rounds were run to
+debug the harness, and they are in the raw data as `shake`. They showed the known press error and double click, and that a
+pane narrower than the app's layout hides part of it, so the pane is now set to the app's 700 points.
+
+- More clients, because the person asked for them: agent-desktop 1.4.1, Peekaboo 4.11.0 and mcp-server-macos-use 205c8880, on
+  the same tasks in the same order. Each criterion holds per client. The verdict needs it for every client that passes at
+  least half of the tasks standalone; a client below that is reported and decides nothing.
+- Every failure gets one of three names. `pane`: the task passes standalone in more than half of its trials and the pane does
+  worse. `tool`: it fails in both. `setup`: a missing permission, login or screen.
+- A client that a tool's own design keeps from a task (no keyboard focus in the background, for one) runs it anyway.
+- A public tool that merges accessibility and OCR runs next to our own Vision script, which stays the one judged by criterion 6.
+- If the lease does not last for 12 trials of every client, the plain client, cua-driver, agent-desktop and Peekaboo come
+  first, and the report gives each count.
