@@ -85,9 +85,29 @@ nonisolated final class RemoteLayerAccessibilityElement: NSAccessibilityElement 
     override func accessibilityPerformIncrement() -> Bool { perform(.increment) }
     override func accessibilityPerformDecrement() -> Bool { perform(.decrement) }
     override func accessibilityPerformShowMenu() -> Bool { perform(.showMenu) }
-    /// The one action with no method of its own.
+
+    /// An action the control does not take has no method here. AppKit tells a client that an action worked whatever its
+    /// method answers, so a tool that pressed a text field typed next, into the terminal that still had the keyboard.
+    /// Without the method AppKit asks ``accessibilityPerformAction(_:)``, which can answer with an error.
+    override func responds(to selector: Selector?) -> Bool {
+        guard let selector, let verb = Self.verbs[selector], Thread.isMainThread else { return super.responds(to: selector) }
+        return takes(verb)
+    }
+
+    private static let verbs: [Selector: RemoteLayerMessage.AccessibilityVerb] = [
+        #selector(NSAccessibilityProtocol.accessibilityPerformPress): .press,
+        #selector(NSAccessibilityProtocol.accessibilityPerformIncrement): .increment,
+        #selector(NSAccessibilityProtocol.accessibilityPerformDecrement): .decrement,
+        #selector(NSAccessibilityProtocol.accessibilityPerformShowMenu): .showMenu,
+    ]
+
+    /// AppKit's older call, for scrolling to the control (which has no method of its own) and for what the control does
+    /// not take. The client gets the error a text field in a window of its own gives for a press. AppKit has only an
+    /// exception for that; it catches it. Raised out here, never inside a main actor block.
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
-        if action == Self.scrollToVisible { perform(.scrollToVisible) }
+        if action == Self.scrollToVisible, perform(.scrollToVisible) { return }
+        NSException(name: NSExceptionName("NSAccessibilityException"), reason: "The control does not take \(action.rawValue)",
+                    userInfo: [NSAccessibility.ErrorCodeExceptionInfo: Int(AXError.actionUnsupported.rawValue)]).raise()
     }
 
     /// What an assistive app may set; AppKit says yes for any attribute the class has a setter for.

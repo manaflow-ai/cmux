@@ -479,6 +479,7 @@ Each node of `axTree` is an element in the pane with its role, label, value, ide
 - **Actions.** An element offers only the verbs its node lists. List a verb only where it does something: a client
   presses a text field that lists `press` instead of clicking it, and the field never gets the focus. Verbs past the
   original four go in `moreActions`; a cmux older than them refuses a tree that names one in `actions`.
+  A client that asks for a verb the node does not list gets `kAXErrorActionUnsupported`, never a success.
 - **Text.** A node with `setValue` lets a client set `AXValue`. The SDK lists it for editable text fields and text
   views, and tells the app as typing would, so delegates and SwiftUI bindings hear of it. A password field
   (`AXSecureTextField`) takes a value and never gives one: the SDK sends none, and cmux drops any it gets.
