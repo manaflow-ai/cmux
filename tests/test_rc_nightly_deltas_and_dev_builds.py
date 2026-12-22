@@ -39,13 +39,12 @@ class RcNightlyDeltasAndDevBuildsTest(unittest.TestCase):
         wf = _load_yaml(NIGHTLY_YML)
         jobs = wf["jobs"]
 
-        # 1. build-nightly-deltas checks out .publish-tooling with /.xcode-version + /scripts/ in non-cone mode.
+        # 1. build-nightly-deltas keeps cone-mode `sparse-checkout: scripts` (pinned by test_nightly_live_code_signer.py;
+        # cone mode includes root-level /.xcode-version).
         bld_steps = jobs["build-nightly-deltas"]["steps"]
         delta_co = next(s for s in bld_steps if s.get("id") == "delta-tools")
-        self.assertIs(delta_co["with"].get("sparse-checkout-cone-mode"), False)
-        patterns = [p.strip() for p in str(delta_co["with"]["sparse-checkout"]).splitlines() if p.strip()]
-        self.assertIn("/scripts/", patterns)
-        self.assertIn("/.xcode-version", patterns)
+        self.assertEqual(delta_co["with"]["sparse-checkout"], "scripts")
+        self.assertNotEqual(delta_co["with"].get("sparse-checkout-cone-mode"), False)
 
         # 2. nightly-next-deltas-prebuild checks out .nightly-next-deltas with /.xcode-version + /scripts/ in non-cone mode.
         pre_steps = jobs["nightly-next-deltas-prebuild"]["steps"]

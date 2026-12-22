@@ -5612,10 +5612,7 @@ jobs:
           filter: blob:none
           ref: ${{ github.sha }}
           path: .publish-tooling
-          sparse-checkout: |
-            /scripts/
-            /.xcode-version
-          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts
       - *wait-through-github-api-rate-l-2
       - name: Select Xcode
         run: ./.publish-tooling/scripts/select-ci-xcode.sh
