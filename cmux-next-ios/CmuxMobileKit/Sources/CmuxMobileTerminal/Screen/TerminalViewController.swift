@@ -842,7 +842,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         view.addSubview(jumpOverlay.view)
         jumpOverlay.didMove(toParent: self)
         jumpOverlayHost = jumpOverlay
-        JumpPillRise.set(jumpOverlay.view, shown: false)
+        JumpOverlayFade.set(jumpOverlay.view, shown: false, animated: false)
         jumpOverlayLeading = jumpOverlay.view.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor)
         NSLayoutConstraint.activate([
             jumpOverlay.view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
@@ -1575,7 +1575,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func setJumpOverlay(shown: Bool) {
         guard shown != jumpOverlayShown, let overlay = jumpOverlayHost?.view else { return }
         jumpOverlayShown = shown
-        JumpPillRise.set(overlay, shown: shown)
+        JumpOverlayFade.set(overlay, shown: shown)
     }
 
     /// The document's end moved by `added` rows.
@@ -4605,8 +4605,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// (Aziz, 2026-12-15, "a blinking-ish effect").
     private func placeScrollButton() {
         if model.isScrolledUp, readingMark != nil || pendingRestore != nil { return }
+        // Only the old row moves the page as it shows, so only it waits for a real scroll.
+        let row = TerminalJumpStyle.current == .row
         setScrollButton(visible: scrollButtonVisibility.update(
-            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
+            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY,
+            showDistance: row ? JumpToBottomVisibility.showDistance : JumpToBottomVisibility.overlayShowDistance,
+            hideDistance: row ? JumpToBottomVisibility.hideDistance : JumpToBottomVisibility.overlayHideDistance))
     }
 
     private func setScrollButton(visible requested: Bool) {
@@ -4633,8 +4637,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             host.layoutIfNeeded()
             setJumpPill(shown: false)
             setJumpRowSpace()
-            setJumpOverlay(shown: false)
         }
+        // Outside the block above, which would drop its fade. It starts in this same turn.
+        setJumpOverlay(shown: false)
         updateBottomBacking()
     }
 

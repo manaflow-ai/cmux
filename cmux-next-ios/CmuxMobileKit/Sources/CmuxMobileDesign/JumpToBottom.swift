@@ -12,6 +12,10 @@ import CoreGraphics
 public struct JumpToBottomVisibility: Equatable, Sendable {
     public static let showDistance: CGFloat = 120
     public static let hideDistance: CGFloat = 48
+    /// For a control drawn over the terminal's rows, which moves nothing as it comes and goes: it
+    /// answers the scroll at once, about a row away from the bottom.
+    public static let overlayShowDistance: CGFloat = 20
+    public static let overlayHideDistance: CGFloat = 8
 
     public private(set) var isShown: Bool
 
@@ -29,14 +33,16 @@ public struct JumpToBottomVisibility: Equatable, Sendable {
     /// Updates `isShown` for a scroll position and returns it.
     @discardableResult
     public mutating func update(offsetY: CGFloat, minOffsetY: CGFloat, maxOffsetY: CGFloat,
-                                keyboardDragging: Bool = false) -> Bool {
+                                keyboardDragging: Bool = false, showDistance: CGFloat = Self.showDistance,
+                                hideDistance: CGFloat = Self.hideDistance) -> Bool {
         isShown = Self.next(isShown: isShown, offsetY: offsetY, minOffsetY: minOffsetY, maxOffsetY: maxOffsetY,
-                            keyboardDragging: keyboardDragging)
+                            keyboardDragging: keyboardDragging, showDistance: showDistance, hideDistance: hideDistance)
         return isShown
     }
 
     public static func next(isShown: Bool, offsetY: CGFloat, minOffsetY: CGFloat, maxOffsetY: CGFloat,
-                            keyboardDragging: Bool = false) -> Bool {
+                            keyboardDragging: Bool = false, showDistance: CGFloat = Self.showDistance,
+                            hideDistance: CGFloat = Self.hideDistance) -> Bool {
         let away = distance(offsetY: offsetY, minOffsetY: minOffsetY, maxOffsetY: maxOffsetY)
         if isShown { return away > hideDistance }
         if keyboardDragging { return false }

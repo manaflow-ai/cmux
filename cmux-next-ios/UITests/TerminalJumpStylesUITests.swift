@@ -37,6 +37,42 @@ final class TerminalJumpStylesUITests: XCTestCase {
         }
     }
 
+    /// The shipped look (no switch set) is the corner button. It answers a short scroll, well under
+    /// the old row's 120 pt, sits at the trailing side above the keys, and leaves once back.
+    @MainActor
+    func testTheCornerAnswersAShortScroll() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launch()
+        let field = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "composer field")
+        field.tap()
+        field.typeText("cargo build")
+        app.buttons["terminal.composer.send"].tap()
+        let keyboardKey = app.descendants(matching: .any)["terminal.key.keyboard"]
+        if app.keyboards.firstMatch.exists { keyboardKey.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard went down")
+        Thread.sleep(forTimeInterval: 8)  // the build log's last rows
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertFalse(jump.exists, "nothing at the newest rows")
+        func drag(_ points: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: points)),
+                        withVelocity: XCUIGestureVelocity(150), thenHoldForDuration: 0.4)
+        }
+        drag(75)
+        XCTAssertTrue(jump.waitForExistence(timeout: 2), "a short scroll shows it")
+        XCTAssertGreaterThan(jump.frame.midX, app.windows.firstMatch.frame.width * 0.8, "at the trailing side")
+        XCTAssertLessThanOrEqual(jump.frame.maxY, keyboardKey.frame.minY, "above the keys")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "jump-corner-short-scroll"
+        shot.lifetime = .keepAlways
+        add(shot)
+        drag(-140)
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 2), "gone back at the newest rows")
+    }
+
     /// The flick style: a slow drag stays a scroll, a hard flick runs all the way.
     @MainActor
     func testAHardFlickRunsToTheBottom() throws {

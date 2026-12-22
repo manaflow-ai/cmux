@@ -24,7 +24,7 @@ public enum TerminalJumpStyle: String, CaseIterable, Sendable {
 
     public static let defaultsKey = "devswitch.terminal.jump"
     /// What a build without the switch draws (Release builds always).
-    public static let shipped: TerminalJumpStyle = .key
+    public static let shipped: TerminalJumpStyle = .corner
 
     /// The style stored under `defaultsKey`, or `shipped`.
     public init(stored: String?) {
@@ -38,8 +38,8 @@ public enum TerminalJumpStyle: String, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .row: "Row above the keys (before)"
-        case .corner: "1 · Corner button"
-        case .key: "2 · Key in the key row (recommended)"
+        case .corner: "1 · Corner button (recommended)"
+        case .key: "2 · Key in the key row"
         case .tab: "3 · Tab on the dock's edge"
         case .scroller: "4 · Scroll bar end cap"
         case .flick: "5 · Flick down, no button"

@@ -6,7 +6,7 @@ import UIKit
 /// The Jump to bottom styles drawn over the rows (`TerminalJumpStyle`): outside the dock's layout,
 /// its bottom on the dock's top edge, so it rides the keyboard with the dock and takes no height
 /// from the page. Built with the page; showing and hiding are the hosting view's alpha and
-/// transform (`JumpPillRise`), as for the row (`TerminalJumpToBottomRow`).
+/// transform (`JumpOverlayFade`).
 struct TerminalJumpOverlay: View {
     let model: TerminalModel
     @AppStorage(CmuxMobilePreferences.Key.terminalJumpToBottom)
@@ -87,8 +87,11 @@ private struct TerminalJumpCorner: View {
                     if let badge {
                         TerminalJumpCount(label: badge).offset(x: 5, y: -6)
                             .environment(\.colorScheme, model.themeColorScheme)
+                            .transition(.opacity)
                     }
                 }
+                // The count comes and goes with the button's own fade, never in one frame.
+                .animation(.easeOut(duration: 0.14), value: badge == nil)
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
