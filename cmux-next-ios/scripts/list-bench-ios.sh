@@ -5,10 +5,13 @@
 #
 # Usage: list-bench-ios.sh [--fixture n500] [--appearance dark|light] [--phases open,fling,...] [--renderer old|metal]
 #                          [--video] [--sample PHASE:SECONDS[:DELAY]] [--still STATE] [--out DIR] [--timeout S]
-#                          [--env KEY=VALUE]...
+#                          [--content-size large] [--env KEY=VALUE]...
 #   --sample fling:20      `sample` (1 ms) of the app on the slot's host for 20 s from the phase's start mark
 #   --sample launch:12     the same from the app's launch: the bench's store write of the fixture and the open's cold mount
 #   --still top            hold a state (top, middle, bottom, collapsed, empty) and take a screenshot
+#   --content-size large   the simulator's text size for the run (simctl's names: extra-small ... accessibility-
+#                          extra-extra-extra-large). Set on every run and read back into host.json: the simulator keeps
+#                          it across runs, and an accessibility size left by a stills run fits two rows on the screen
 # Output (default artifacts/list-bench): <fixture>-<appearance>[-<label>].{jsonl,log,png,mp4,sample.txt,host.json}.
 # The app's launch environment goes through the slot's launch.env (what `ios-live relaunch` launches with), written
 # before the launch and removed when the script ends.
@@ -19,7 +22,7 @@ live="$top/scripts/ios-live/ios-live"
 die() { echo "list-bench-ios: $*" >&2; exit 1; }
 
 fixture=n500; appearance=dark; phases="open,fling,collapse,drag,pin,insert-remove,stream"; renderer=old
-video=0; sample=""; still=""; out="$top/artifacts/list-bench"; timeout=900; extra=(); label=""
+video=0; sample=""; still=""; content_size=large; out="$top/artifacts/list-bench"; timeout=900; extra=(); label=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --fixture) fixture="${2:?}"; shift 2 ;;
@@ -31,6 +34,7 @@ while [[ $# -gt 0 ]]; do
     --still) still="${2:?}"; shift 2 ;;
     --out) out="${2:?}"; shift 2 ;;
     --label) label="${2:?}"; shift 2 ;;
+    --content-size) content_size="${2:?}"; shift 2 ;;
     --timeout) timeout="${2:?}"; shift 2 ;;
     --env) [[ "${2:-}" == [A-Z_]*=* ]] || die "--env KEY=VALUE"; extra+=("$2"); shift 2 ;;
     -h|--help) awk 'NR > 1 && /^set -/ {exit} NR > 1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -38,6 +42,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$fixture" =~ ^(n[0-9]+|empty)$ && "$appearance" =~ ^(dark|light)$ && "$renderer" =~ ^(old|metal)$ ]] || die "bad --fixture/--appearance/--renderer"
+[[ "$content_size" =~ ^(extra-small|small|medium|large|extra-large|extra-extra-large|extra-extra-extra-large|accessibility-(medium|large|extra-large|extra-extra-large|extra-extra-extra-large))$ ]] \
+  || die "bad --content-size $content_size"
 [[ "$phases" =~ ^[a-z,-]+$ && "$still" =~ ^[a-z]*$ && "$label" =~ ^[A-Za-z0-9_-]*$ ]] || die "bad --phases/--still/--label"
 name="$fixture-$appearance${label:+-$label}"
 
@@ -100,6 +106,10 @@ on_host "find ~/$root/sims -path '*/Documents/list-bench.*' -delete 2>/dev/null;
   || die "could not write the launch environment on $host"
 # The appearance of the device too (the system chrome around the app).
 on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot appearance $appearance" >/dev/null 2>&1 || true
+# The text size too, read back: a run at a size it did not ask for measures another list.
+on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size $content_size" >/dev/null 2>&1 || true
+content_size_read="$(on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size" 2>/dev/null | tr -d '[:space:]' || true)"
+[[ "$content_size_read" == "$content_size" ]] || die "the simulator's text size reads '$content_size_read', not $content_size"
 
 launched=""
 for try in 1 2 3; do
@@ -146,7 +156,7 @@ printf '%s\n' "$lines" >"$out/$name.log"
 on_host "f=\$($docs); [ -n \"\$f\" ] && cat \"\${f%.log}.jsonl\"" >"$out/$name.jsonl" 2>/dev/null || true
 [[ -s "$out/$name.jsonl" ]] || rm -f "$out/$name.jsonl"
 load_after="$(on_host 'sysctl -n vm.loadavg' 2>/dev/null | tr -d '{}' | xargs || true)"
-printf '{"host": "%s", "slot": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$load_before" "$load_after" >"$out/$name.host.json"
+printf '{"host": "%s", "slot": "%s", "contentSize": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$content_size_read" "$load_before" "$load_after" >"$out/$name.host.json"
 "$live" shot "$out/$name.png" >/dev/null 2>&1 || echo "list-bench-ios: no screenshot came back" >&2
 if [[ -n "$sample" ]]; then
   for i in $(seq 1 60); do on_host "test -s ~/$root/list-bench-sample.log.rc" 2>/dev/null && break; sleep 5; done
