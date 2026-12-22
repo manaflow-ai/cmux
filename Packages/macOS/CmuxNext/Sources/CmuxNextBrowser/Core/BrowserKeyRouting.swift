@@ -1,5 +1,5 @@
 public import AppKit
-public import Foundation
+import Foundation
 
 /// What the host did with a key equivalent.
 public nonisolated enum BrowserKeyDisposition: Hashable, Sendable {

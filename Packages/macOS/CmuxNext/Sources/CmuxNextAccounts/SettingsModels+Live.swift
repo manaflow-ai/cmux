@@ -1,8 +1,8 @@
 public import CmuxNextAgentPane
 import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// Where a pasted model API key goes on this Mac: the Keychain, before acpmux hears of it. acpmux gets
 /// only the returned reference (`keychain:SERVICE/ACCOUNT`) and resolves it itself at each request.

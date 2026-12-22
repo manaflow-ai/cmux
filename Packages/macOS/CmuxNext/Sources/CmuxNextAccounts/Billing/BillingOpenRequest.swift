@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Where `cmux billing checkout --open` asks the page to open.
 package nonisolated enum BillingOpenRequest: String, Sendable, Equatable {

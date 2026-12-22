@@ -1,6 +1,6 @@
 public import CmuxNextActions
 import CmuxNextCloud
-public import Foundation
+import Foundation
 
 /// The Cloud handlers' rules, asked of Rust (cmux-tui/crates/cmux-cloud-handlers, with their tests)
 /// over the app FFI's JSON channel (ops `cloud_handler_*`, ``CloudStartCore``). The handlers read

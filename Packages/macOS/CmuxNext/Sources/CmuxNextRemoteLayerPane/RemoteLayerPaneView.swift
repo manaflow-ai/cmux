@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
-package import CmuxNextScreenshots
+import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire

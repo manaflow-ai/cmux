@@ -1,5 +1,5 @@
 public import CmuxNextCloud
-public import CmuxNextPages
+import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 

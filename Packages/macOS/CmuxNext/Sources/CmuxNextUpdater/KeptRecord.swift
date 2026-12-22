@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CryptoKit
+import CryptoKit
 public import Foundation
 
 /// What is known about a kept build (`kept.json` beside it).

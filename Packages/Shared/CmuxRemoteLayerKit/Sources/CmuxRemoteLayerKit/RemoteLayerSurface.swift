@@ -41,6 +41,11 @@ public final class RemoteLayerSurface {
     let accessibility: RemoteLayerAccessibility
     var drag: RemoteLayerDragSession?
     var sentContext: UInt32 = 0
+    /// The pane's size is drawn and committed on this connection (``apply(_:live:)``). Until then the context is not
+    /// named: it holds the size the helper started at. Named from the layout inside the first resize, it reached cmux
+    /// before that resize's commit, and cmux showed a small picture in the pane's corner for the frames the first draw
+    /// took (4 frames of a map helper, 2026-12-17).
+    var sizeCommitted = false
     var lastTextState: RemoteLayerMessage.TextState?
     var accessibilityPending = false
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
@@ -94,6 +99,7 @@ public final class RemoteLayerSurface {
     func bind(_ emit: @escaping (RemoteLayerMessage) -> Void) {
         self.emit = emit
         sentContext = 0
+        sizeCommitted = false
         lastTextState = nil
         accessibilitySent = nil
         pause(false)

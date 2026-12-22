@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import Observation
 
 /// The app's windows over acpmux's chat index (`_acpmux/chats_window`, P-RUST 2026-10-30).

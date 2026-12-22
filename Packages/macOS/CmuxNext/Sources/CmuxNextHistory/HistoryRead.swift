@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One history read: its entries, newest first, and whether an owner did not answer after its
 /// retries, so an empty list is not taken for "nothing there".

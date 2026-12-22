@@ -1,5 +1,5 @@
 internal import CCmuxLayoutReducerFFI
-public import Foundation
+import Foundation
 
 /// One JSON call of the app FFI (`cmux_layout_reducer_json`): the Rust rules this target asks
 /// (`cloud_identity_device_slots`, `cloud_identity_device_list`). Nil when Rust does not answer.

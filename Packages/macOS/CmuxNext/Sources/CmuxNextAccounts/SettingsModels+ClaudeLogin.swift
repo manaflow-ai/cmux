@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextPages

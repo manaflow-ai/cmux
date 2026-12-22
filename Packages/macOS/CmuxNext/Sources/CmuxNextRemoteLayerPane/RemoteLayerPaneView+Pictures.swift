@@ -1,4 +1,4 @@
-public import AppKit
+package import AppKit
 package import CmuxNextScreenshots
 import CmuxNextDesign
 
