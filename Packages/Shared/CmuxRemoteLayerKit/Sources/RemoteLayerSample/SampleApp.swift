@@ -32,7 +32,7 @@ enum SampleMain {
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
             view.showPane(open.id, number: panes, instance: open.instance)
             view.onOpenAnother = { running?.requestSurface(args: ["--from", open.id]) }
-            let surface = RemoteLayerSurface(view: view)
+            let surface = RemoteLayerSurface(view: view, open: open)
             surface.onTheme = { view.apply($0) }
             surface.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
             if open.args.contains("--resize-markers") { view.showResizeMarkers() }

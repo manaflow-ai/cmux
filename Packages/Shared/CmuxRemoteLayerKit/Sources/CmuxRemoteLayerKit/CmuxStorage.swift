@@ -14,7 +14,7 @@ public import SwiftUI
 /// ```
 ///
 /// Two tabs of one helper each have their own `count`; closing one and reopening it, or opening its link, brings its
-/// count back. It works in the views of ``RemoteLayerSurface/init(rootView:)``, and in any view given
+/// count back. It works in the views of ``RemoteLayerSurface/init(rootView:open:)``, and in any view given
 /// ``SwiftUICore/View/cmuxStorage(of:shared:)``; elsewhere the value lives as long as the view.
 ///
 /// The value is saved through ``RemoteLayerStorage``, whose limits and errors apply. A stored value of another shape
@@ -99,7 +99,7 @@ extension EnvironmentValues {
 
 extension View {
     /// The storage ``CmuxStorage`` uses in this view: a tab's (``RemoteLayerSurface/storage``) and its helper's
-    /// (``RemoteLayerHelper/storage``). Only for a view hosted by hand; ``RemoteLayerSurface/init(rootView:)`` sets it.
+    /// (``RemoteLayerHelper/storage``). Only for a view hosted by hand; ``RemoteLayerSurface/init(rootView:open:)`` sets it.
     public func cmuxStorage(of instance: RemoteLayerStorage, shared: RemoteLayerStorage) -> some View {
         environment(\.cmuxStorageScopes, CmuxStorageScopes(instance: instance, shared: shared))
     }

@@ -135,7 +135,8 @@ the pane starts again.
 ## 8. The Swift API
 
 `surface.instance`, `surface.link`, `surface.storage`, `helper.storage` (shared), `@CmuxStorage("key")` and
-`@CmuxStorage("key", scope: .shared)` for SwiftUI, and `RemoteLayerSurface(rootView:)`, which connects them. A
+`@CmuxStorage("key", scope: .shared)` for SwiftUI, and `RemoteLayerSurface(rootView:)`, which connects them. A factory that reads saved values itself passes its
+`open` on (`RemoteLayerSurface(view:open:)`): the SDK keeps no global "tab being opened". A
 storage is a dictionary of JSON with `Codable` access, `observe`, `onError`, `directory` and `isPersistent`.
 `@CmuxStorage` follows `@SceneStorage`: same shape, any `Codable` value, per tab.
 

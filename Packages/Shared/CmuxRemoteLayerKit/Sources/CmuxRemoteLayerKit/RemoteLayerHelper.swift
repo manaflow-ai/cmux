@@ -250,7 +250,8 @@ public final class RemoteLayerHelper {
         case .surfaceOpen(let open):
             guard let makeSurface, surfaces[open.id] == nil else { return }
             if !storage.isLoaded { storage.load(nil) }  // an older cmux: it said nothing before its first pane
-            let surface = RemoteLayerSurface.making(open, shared: storage) { makeSurface(open, cmux) }
+            let surface = makeSurface(open, cmux)
+            surface.opened(open, shared: storage)
             surfaces[open.id] = surface
             if let title, surface.title == nil { surface.setTitle(title) }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }

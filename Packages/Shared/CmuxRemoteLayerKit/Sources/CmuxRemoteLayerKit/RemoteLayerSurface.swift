@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxRemoteLayerWire
+public import CmuxRemoteLayerWire
 
 /// One independent pane, including its context, input, layout and deferred replies.
 @MainActor
@@ -11,8 +11,10 @@ public final class RemoteLayerSurface {
     public internal(set) var instance: String?
     /// The tab's `cmux://tab/` link: opening it shows the tab, and reopens it when it is closed. Nil as ``instance``.
     public internal(set) var link: URL?
-    /// What cmux keeps for this tab (``RemoteLayerStorage``), ready as the surface is made.
+    /// What cmux keeps for this tab (``RemoteLayerStorage``). It holds the saved values from ``init(view:open:)`` on, or,
+    /// made without the `open`, as the factory returns.
     public let storage: RemoteLayerStorage
+    let shared: SharedStorage
     /// The pane's look changed (and once when cmux connects). The app's `NSApp.appearance` already follows it.
     public var onTheme: ((Theme) -> Void)?
     /// The pane got or lost cmux's keyboard.
@@ -65,15 +67,16 @@ public final class RemoteLayerSurface {
     /// When the accessibility tree was last sent (``RemoteLayerAccessibilityPacing``).
     var accessibilitySent: DispatchTime?
 
-    public convenience init(view: NSView) {
-        self.init(view: view, storage: RemoteLayerSurface.openedStorage())
+    /// `open`: what the factory got. With it, ``instance``, ``link`` and the saved values of ``storage`` are there at
+    /// once, for the factory to show; without it they come as the factory returns, before anything is drawn.
+    public convenience init(view: NSView, open: RemoteLayerMessage.SurfaceOpen? = nil) {
+        self.init(view: view, storage: RemoteLayerStorage(scope: .instance), shared: SharedStorage(), open: open)
     }
 
-    init(view: NSView, storage: RemoteLayerStorage) {
+    init(view: NSView, storage: RemoteLayerStorage, shared: SharedStorage, open: RemoteLayerMessage.SurfaceOpen?) {
         self.view = view
         self.storage = storage
-        instance = Self.opening?.open.instance
-        link = Self.opening?.open.link.flatMap { URL(string: $0) }
+        self.shared = shared
         window = RemoteLayerWindow(size: NSSize(width: 400, height: 300))
         input = RemoteLayerInput(window: window)
         accessibility = RemoteLayerAccessibility(window: window)
@@ -91,6 +94,7 @@ public final class RemoteLayerSurface {
         window.initialFirstResponder = view
         stage.onChange = { [weak self] in self?.contentChanged() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
+        if let open { take(open) }
     }
 
     /// A view that lays itself out with constraints (`translatesAutoresizingMaskIntoConstraints` off) ignores its

@@ -212,8 +212,8 @@ the Keychain.
 **Older versions.** All of this is optional fields and messages; the version stays 2. An older cmux sends none of it,
 and an older helper is not sent it. With the SDK, storage then works in memory (`isPersistent` is false).
 
-In Swift, `surface.storage` is the tab's and `helper.storage` the shared one, with the values there when your factory
-runs. In SwiftUI, `@CmuxStorage` is a property that stays with the tab:
+In Swift, `surface.storage` is the tab's and `helper.storage` the shared one. Make the surface with
+`RemoteLayerSurface(view: view, open: open)` and its values are there at once, for your factory to show. In SwiftUI, `@CmuxStorage` is a property that stays with the tab:
 
 ```swift
 struct CounterView: View {

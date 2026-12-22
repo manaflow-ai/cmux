@@ -184,17 +184,36 @@ struct RemoteLayerStorageTests {
             let open = Message.SurfaceOpen(id: UUID().uuidString, geometry: .init(width: 9, height: 9, screenX: 0, screenY: 0, scale: 1), appearance: look,
                                            focus: .init(focused: false), instance: tab, link: tab.map { "cmux://tab/\($0)" },
                                            storage: tab == nil ? nil : .init(values: ["count": count]))
-            return RemoteLayerSurface.making(open, shared: shared) {
-                let surface = RemoteLayerSurface(view: NSView())
-                #expect(surface.storage["count"] == (tab == nil ? nil : count))
-                return surface
-            }
+            let surface = RemoteLayerSurface(view: NSView(), open: open)
+            #expect(surface.storage["count"] == (tab == nil ? nil : count))
+            surface.opened(open, shared: shared)
+            #expect(surface.shared.storage === shared)
+            return surface
         }
         let (one, two, none) = (open("tab_1", 1), open("tab_2", 2), open(nil, 0))
         #expect(one.instance == "tab_1" && one.link?.absoluteString == "cmux://tab/tab_1")
         #expect(two.storage["count"] == 2 && one.storage !== two.storage)
         #expect(none.instance == nil && none.link == nil && none.storage.isLoaded && !none.storage.isPersistent)
         for surface in [one, two, none] { surface.close() }
+    }
+
+    /// A factory that does not hand its `open` on: the values are there as it returns, and a default its view wrote
+    /// meanwhile never replaces a saved one.
+    @Test func aSurfaceMadeWithoutItsOpenGetsItsValuesAsTheFactoryReturns() {
+        _ = NSApplication.shared
+        let open = Message.SurfaceOpen(id: "s", geometry: .init(width: 9, height: 9, screenX: 0, screenY: 0, scale: 1),
+                                       appearance: .init(dark: true, background: "#111111", foreground: "#eeeeee", accent: "#aa1177"),
+                                       focus: .init(focused: false), instance: "tab_1", link: "cmux://tab/tab_1", storage: .init(values: ["count": 4]))
+        let surface = RemoteLayerSurface(view: NSView())
+        surface.storage["count"] = 0
+        surface.storage["zoom"] = 1
+        surface.opened(open, shared: RemoteLayerStorage(scope: .shared))
+        #expect(surface.instance == "tab_1" && surface.storage["count"] == 4 && surface.storage["zoom"] == 1)
+        var sent: [Message] = []
+        surface.bind { sent.append($0) }
+        surface.storage.flush()
+        #expect(sent.compactMap { if case .storageSet(let set) = $0 { set.changes } else { nil } } == [["zoom": 1]])
+        surface.close()
     }
 
     /// `quit` ends the helper only once its last writes are sent, those its `onWillQuit` made included.

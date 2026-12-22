@@ -103,7 +103,7 @@ struct ContentView: View {
 
 MainActor.assumeIsolated {
     let helper = RemoteLayerHelper(name: "$NAME") { open, cmux in
-        RemoteLayerSurface(rootView: ContentView())  // one per tab; an NSView: RemoteLayerSurface(view:)
+        RemoteLayerSurface(rootView: ContentView())  // one per tab; an NSView: RemoteLayerSurface(view:open:)
     }
     helper.run()  // connects to cmux and never returns
 }
@@ -127,10 +127,10 @@ be two documents, and what they did to be there after a restart.
   `@CmuxStorage("key", scope: .shared)`. Every tab sees a change at once.
 - Keep `@State` for what may reset: hover, an open menu, text being typed.
 - **AppKit, or outside a view:** in the closure,
-  `let surface = RemoteLayerSurface(view: view)`, then `surface.storage["key"]`,
+  `let surface = RemoteLayerSurface(view: view, open: open)`, then `surface.storage["key"]`,
   `surface.storage.set(value, for: "key")`, `surface.storage.value(for: "key")`;
-  `helper.storage` is the shared one. The values are there when the closure
-  runs. `observe(view) { keys in ... }` says when they change.
+  `helper.storage` is the shared one. With `open:` the saved values are there
+  at once, so show them in the closure. `observe(view) { keys in ... }` says when they change.
 - **Large data** (images, a database, more than 64 KiB in one value or 256 KiB
   in a tab): a file in `surface.storage.directory` or `helper.storage.directory`.
   Never keep state in a global, `UserDefaults` or a file of your own for "the"

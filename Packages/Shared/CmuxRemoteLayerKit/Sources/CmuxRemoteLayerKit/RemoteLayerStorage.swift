@@ -26,8 +26,8 @@ public final class RemoteLayerStorage: ObservableObject {
     public let scope: RemoteLayerMessage.StorageScope
     /// Whether cmux keeps what is saved here. False until cmux said what the scope holds.
     public private(set) var isPersistent = false
-    /// cmux said what the scope holds. True before a factory's surface is made; a view given to
-    /// ``RemoteLayerHelper/init(name:view:)`` is made before cmux connects, and hears it by ``observe(_:_:)``.
+    /// cmux said what the scope holds. A view made before that (``RemoteLayerHelper/init(name:view:)`` makes its one
+    /// before cmux connects) hears it by ``observe(_:_:)``.
     public private(set) var isLoaded = false
     /// Why nothing is kept, when it is not: `preview`, `no_instance` or `unavailable`.
     public private(set) var temporaryReason: String?
@@ -42,9 +42,12 @@ public final class RemoteLayerStorage: ObservableObject {
     /// Changes not sent yet, and those sent and not answered, oldest first. Null deletes.
     private var unsent: [String: CmuxJSON] = [:]
     private var sent: [(id: UInt64, changes: [String: CmuxJSON])] = []
-    /// Changes made while nothing keeps them. When cmux opens the scope after all, those of keys it holds no value for
-    /// are saved; a value it holds wins, for the view changed its own without knowing it.
+    /// Changes made before cmux said what the scope holds, and while nothing keeps them. When cmux opens the scope,
+    /// those of keys it holds no value for are saved; a value it holds wins, for the view changed its own without
+    /// knowing it.
     private var unkept: [String: CmuxJSON] = [:]
+    /// cmux said once what the scope holds.
+    private var known = false
     private var lastID: UInt64 = 0
     /// One message at a time: what changes while one is on its way (a slider dragged) goes with its answer, newest only.
     private lazy var turnEnd = RemoteLayerTurnEnd { [weak self] in
@@ -148,7 +151,7 @@ public final class RemoteLayerStorage: ObservableObject {
         }
         objectWillChange.send()
         hold(value, for: key)
-        unsent[key] = value
+        if known { unsent[key] = value } else { unkept[key] = value }
         notify([key])
         turnEnd.schedule()
     }
@@ -176,7 +179,7 @@ public final class RemoteLayerStorage: ObservableObject {
         if let mine = self.owner, mine != owner { (unsent, kept, unkept) = ([:], [:], [:]) }  // another tab's
         self.owner = owner
         objectWillChange.send()
-        isLoaded = true
+        (isLoaded, known) = (true, true)
         isPersistent = contents.persistent
         temporaryReason = contents.persistent ? nil : contents.reason ?? "unavailable"
         folder = contents.persistent ? contents.directory.map { URL(filePath: $0, directoryHint: .isDirectory) } : nil
@@ -185,6 +188,8 @@ public final class RemoteLayerStorage: ObservableObject {
             kept = contents.values
             for (key, value) in unkept where kept[key] == nil && unsent[key] == nil && !value.isNull { unsent[key] = value }
             unkept = [:]
+        } else {
+            settle(unkept)
         }
         (values, sizes, used) = ([:], [:], 0)
         for (key, value) in kept.merging(unsent, uniquingKeysWith: { _, new in new }) { hold(value, for: key) }

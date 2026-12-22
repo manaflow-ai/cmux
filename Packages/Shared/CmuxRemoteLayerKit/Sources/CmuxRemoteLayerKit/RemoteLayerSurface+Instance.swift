@@ -1,5 +1,5 @@
 import AppKit
-import CmuxRemoteLayerWire
+public import CmuxRemoteLayerWire
 import Foundation
 public import SwiftUI
 
@@ -11,40 +11,44 @@ extension RemoteLayerSurface {
     ///     RemoteLayerSurface(rootView: CounterView())
     /// }.run()
     /// ```
-    public convenience init<Content: View>(rootView: Content) {
-        let storage = Self.openedStorage()
-        let shared = Self.opening?.shared ?? Self.emptyStorage(.shared)
-        let view = NSHostingView(rootView: rootView.cmuxStorage(of: storage, shared: shared))
+    ///
+    /// `open`: as in ``init(view:open:)``, for a factory that reads ``storage`` itself.
+    public convenience init<Content: View>(rootView: Content, open: RemoteLayerMessage.SurfaceOpen? = nil) {
+        let storage = RemoteLayerStorage(scope: .instance), shared = SharedStorage()
+        let view = NSHostingView(rootView: StoredRoot(content: rootView, instance: storage, shared: shared))
         view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
-        self.init(view: view, storage: storage)
+        self.init(view: view, storage: storage, shared: shared, open: open)
     }
 
-    /// The tab a factory is making its surface for: its storage is there before the view is, so a view starts with its
-    /// saved values instead of jumping to them.
-    struct Opening {
-        let open: RemoteLayerMessage.SurfaceOpen
-        let shared: RemoteLayerStorage
+    /// The helper's shared storage, which a surface gets once its factory made it.
+    @MainActor
+    final class SharedStorage: ObservableObject {
+        @Published var storage: RemoteLayerStorage
+
+        init() {
+            storage = RemoteLayerStorage(scope: .shared)
+            storage.load(nil)
+        }
     }
 
-    /// Set only while a factory runs.
-    @TaskLocal static var opening: Opening?
+    private struct StoredRoot<Content: View>: View {
+        let content: Content
+        let instance: RemoteLayerStorage
+        @ObservedObject var shared: SharedStorage
 
-    static func making(_ open: RemoteLayerMessage.SurfaceOpen, shared: RemoteLayerStorage,
-                       _ make: () -> RemoteLayerSurface) -> RemoteLayerSurface {
-        $opening.withValue(Opening(open: open, shared: shared)) { make() }
+        var body: some View { content.cmuxStorage(of: instance, shared: shared.storage) }
     }
 
-    /// The storage of the tab being opened; one that waits for cmux outside a factory (a single-view helper's pane).
-    static func openedStorage() -> RemoteLayerStorage {
-        let storage = RemoteLayerStorage(scope: .instance)
-        if let opening { storage.load(opening.open.storage, owner: opening.open.instance) }
-        return storage
+    /// The tab a factory made this surface for. The factory's turn is not over, so nothing was drawn without it.
+    func opened(_ open: RemoteLayerMessage.SurfaceOpen, shared: RemoteLayerStorage) {
+        self.shared.storage = shared
+        if !storage.isLoaded { take(open) }
     }
 
-    private static func emptyStorage(_ scope: RemoteLayerMessage.StorageScope) -> RemoteLayerStorage {
-        let storage = RemoteLayerStorage(scope: scope)
-        storage.load(nil)
-        return storage
+    func take(_ open: RemoteLayerMessage.SurfaceOpen) {
+        instance = open.instance
+        link = open.link.flatMap { URL(string: $0) }
+        storage.load(open.storage, owner: open.instance)
     }
 
     /// The tab a single-view helper's pane is, and what it saved.
