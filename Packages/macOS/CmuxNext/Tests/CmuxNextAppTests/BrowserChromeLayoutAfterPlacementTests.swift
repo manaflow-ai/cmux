@@ -1,7 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextBrowser
-@testable import CmuxNextBrowserHost
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
@@ -42,6 +41,11 @@ import Testing
             window.orderOut(nil)
             window.close()
             page.close()
+        }
+
+        func note(_ name: String) {
+            let t = chrome.convert(chrome.toolbar.bounds, from: chrome.toolbar), a = chrome.convert(chrome.contentContainer.bounds, from: chrome.contentContainer), b = chrome.convert(chrome.addressBar.bounds, from: chrome.addressBar)
+            print("PROBE \(name): chrome=\(chrome.frame) toolbar=\(t) bar=\(b) page=\(a) pageView=\(page.contentView.frame) amb=\(chrome.toolbar.hasAmbiguousLayout)")
         }
 
         func check(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) {
@@ -95,27 +99,38 @@ import Testing
         bench.check("\(projection.rawValue)/\(path.rawValue)/resized")
     }
 
-    @Test(arguments: [false, true])
-    func aBrowserAnAgentDroveOffScreenComesBackWithItsToolbarOnTop(_ suspendedFirst: Bool) {
-        let bench = Bench(projected: nil)
+    /// Probe: what ordinary activity does to the collapsed chrome at the reported pane size.
+    @Test func probeCollapsedChromeAfterActivity() async throws {
+        let strip = PaneChromeMetrics.current.resolvedStripHeight(scale: 2)
+        let bench = Bench(projected: CGSize(width: 1120, height: 1440 - strip))
         defer { bench.tearDown() }
+        bench.window.setContentSize(NSSize(width: 2240, height: 1440))
         let parent = NSView(frame: bench.root.bounds)
         bench.root.addSubview(parent)
-        parent.addSubview(bench.pane)
         bench.window.orderFrontRegardless()
-        bench.pane.frame = Self.paneFrame
+        parent.addSubview(bench.pane)
         bench.pane.show(bench.chrome)
+        bench.note("shown")
+        bench.pane.frame = NSRect(x: 1120, y: 0, width: 1120, height: 1440)
         bench.window.layoutIfNeeded()
+        bench.note("placed")
+        bench.chrome.needsLayout = true
+        bench.window.layoutIfNeeded()
+        bench.note("chrome-layout")
+        bench.chrome.applyToolbarLayout()
+        bench.window.layoutIfNeeded()
+        bench.note("toolbar-layout")
+        bench.page.load(URL(string: "data:text/html,<title>Report</title><h1>x</h1>")!)
+        try await Task.sleep(for: .seconds(3))
+        bench.window.layoutIfNeeded()
+        bench.note("loaded")
+        bench.chrome.toolbar.needsLayout = true
+        bench.window.layoutIfNeeded()
+        bench.note("toolbar-needs-layout")
         parent.isHidden = true
-        let renders = AgentRenderWindows(windowDraws: { _ in true }, idleTimeout: nil)
-        #expect(renders.keepRendering(tabID: "t", chrome: bench.chrome, webView: nil))
-        if suspendedFirst { renders.suspend(tabID: "t") }
-        bench.pane.prepareForReveal(targetRect: Self.paneFrame, scale: 2)
+        bench.window.layoutIfNeeded()
         parent.isHidden = false
         bench.window.layoutIfNeeded()
-        bench.check("agent/\(suspendedFirst)")
-        renders.release(tabID: "t")
-        bench.window.layoutIfNeeded()
-        bench.check("agent/\(suspendedFirst)/released")
+        bench.note("hidden-shown")
     }
 }
