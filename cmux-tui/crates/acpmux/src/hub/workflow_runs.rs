@@ -153,7 +153,7 @@ impl Hub {
         // strips fold-only OFF_ENV and WORKSPACE_KEY from the agent process env.
         let (profile, defaults) = {
             let config = self.config.read().await;
-            let profile = super::resolve::session_profile_for_meta(&config, &meta)
+            let profile = super::resolve::session_profile_for_meta(&config, meta)
             .map_err(|error| anyhow::anyhow!(error))?;
             (profile, config.defaults_for(&meta.harness))
         };

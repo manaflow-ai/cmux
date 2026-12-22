@@ -554,6 +554,8 @@ impl Hub {
             // The guard first: a receive with a manifest and no guard file is an unguarded one.
             if let Some(g) = &guard {
                 g.store(&dir)?;
+            } else if params.get("vmBoundary") == Some(&Value::Bool(true)) {
+                crate::home_fs::write(dir.join(super::transfer_guard::VM_BOUNDARY_MARKER), b"1")?;
             }
             // `transfer_finish` lands it on the `--as` harness.
             let mut stored = manifest.clone();

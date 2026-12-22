@@ -279,6 +279,7 @@ fn refuse_remote_launch_shape<'a>(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn admit_remote_profile(
     cfg: &crate::config::Config,
     name: &str,

@@ -266,12 +266,7 @@ impl Hub {
         // creator that is no agent's, lane's or remote connection gets that (`server/requests.rs`
         // `asks_to_wait_on_its_harness`); a bundle's own flag would hand it to any importer.
         meta.wait_start = false;
-        // Nor is a mode cmux set here, which only this daemon records (`SessionMeta::mode_set_by_cmux`).
-        meta.mode_set_by_cmux = None;
-        // A mode it holds for its next agent stays, but not as cmux's (`hub/held_mode.rs`).
-        if let Some(held) = meta.mode_held.as_mut() {
-            held.set_by_cmux = false;
-        }
+        // Mode mark + policy settled below via `transfer_guard::settle_imported_mode_and_policy`.
         // Nor what an agent of another daemon said at `initialize`, or the launch it started from:
         // an `asksBeforeTools` claim is believed only from an agent this daemon started
         // (`policy_mode.rs` `claim_distrust`). Its next start here records both again.
@@ -361,8 +356,12 @@ impl Hub {
             _ => meta.worktree.take().filter(|w| w.cwd == meta.cwd),
         };
         steps.step("git_state");
-        // An approve-all an older daemon or a vmHost machine gave asks here (`policy_source.rs`).
-        super::policy_source::settle_imported_grant(&mut meta);
+        let caller_vm = guarded.is_none()
+            && bundle.parent().is_some_and(|d| d.join(super::transfer_guard::VM_BOUNDARY_MARKER).is_file());
+        super::transfer_guard::settle_imported_mode_and_policy(
+            &mut meta, guarded.map(|g| g.guard), caller_vm, self.takes_vm_boundary().await,
+            cfg!(target_os = "macos"), self.approve_all_allowed(), self.off_latch().allows_full_access(),
+        );
         meta.subsession = None;
         meta.lineage = None;
         meta.created_by = None;

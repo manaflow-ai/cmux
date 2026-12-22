@@ -8,7 +8,7 @@ import UIKit
 /// for a UI test's real long press. A window element (`terminal.linkdemo.probe`) carries
 /// `ready SCENARIO link=URL|none point=X,Y`, then ` copied=TEXT` once the app copies
 /// something (a UI test runner cannot read the app's pasteboard), and ` opened=URL` once the
-/// menu's Open Link opens one.
+/// menu's Open Link or a tap opens one.
 @MainActor
 enum TerminalLinkDemo {
     /// A fixture row (found by `row`), then `text` on it (or `columns` of the row `below`
@@ -120,7 +120,7 @@ enum TerminalLinkDemo {
         static var value = "waiting"
         /// The text the app last put on the pasteboard while the demo ran.
         static var copied: String?
-        /// The link the menu's Open Link last opened.
+        /// The link the menu's Open Link or a tap last opened.
         static var opened: String?
         private static var observer: NSObjectProtocol?
 

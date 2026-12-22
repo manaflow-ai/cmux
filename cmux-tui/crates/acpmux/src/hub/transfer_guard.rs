@@ -21,6 +21,11 @@ use super::*;
 use crate::config::HarnessKind;
 use cmux_json::JsonSet as _;
 
+/// Marker written beside `bundle/` inside a receive directory by local unix-socket
+/// `_acpmux/transfer_receive` when an unguarded caller explicitly asserted `vmBoundary: true`.
+/// Never read from `bundle/session.json`.
+pub(super) const VM_BOUNDARY_MARKER: &str = "vm-boundary";
+
 /// Whether a returning non-`cmux-harness` bundle replaces `existing` on the same base agent
 /// (for example `antigravity-6` mapped onto `antigravity` on a dedicated VM and moved back).
 pub(super) fn replaces_moved_session(
@@ -44,6 +49,82 @@ pub(super) fn replaces_moved_session(
     };
     agent_of(&existing.harness, existing.family.as_deref())
         == agent_of(&incoming.harness, incoming.family.as_deref())
+}
+
+/// Whether an arriving transfer on this host may preserve cmux's full-access mode mark
+/// (`mode_set_by_cmux`) and `approve-all` policy on a dedicated Linux VM boundary.
+///
+/// Never true on macOS, for `Control::Web` guards, for non-`vmBoundary` peers, when
+/// `vmHost: false`, or while MDM / `sessions.allowFullAccess` disallows full access.
+pub(super) fn preserves_vm_full_access(
+    guarded: Option<&Guard>,
+    caller_vm_boundary: bool,
+    takes_vm_boundary: bool,
+    macos: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+) -> bool {
+    let (from_peer, asked_boundary) = match guarded {
+        Some(g) => (g.control == Control::Peer && !g.owner, g.vm_boundary),
+        None => (true, caller_vm_boundary),
+    };
+    super::vm_boundary_peer_approves(
+        asked_boundary && takes_vm_boundary,
+        macos,
+        from_peer,
+        approve_all_allowed,
+    ) && allows_full_access
+}
+
+/// Settles `mode_set_by_cmux`, `mode_held.set_by_cmux`, and `permission_policy` on an imported
+/// session (`transfer.rs`). On a dedicated Linux VM boundary where the caller asserted
+/// `vmBoundary: true`, an incoming full-access mode (such as Antigravity's synthetic
+/// `full-access`, Claude's `bypassPermissions`, or Codex's `agent-full-access`) keeps its
+/// `mode_set_by_cmux` mark so cold-start mode replay does not downgrade `full-access` to its
+/// wire stand-in (`accept-edits`) or prompt on tool calls, and an unset/vmHost-cleared policy
+/// keeps `approve-all` (`policySource: vmHost`). Explicit narrow policies (`ask`, `deny-all`)
+/// remain preserved. On macOS, Web guards, and non-`vmBoundary` peers, `mode_set_by_cmux` is
+/// always cleared and `settle_imported_grant` always runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_imported_mode_and_policy(
+    meta: &mut SessionMeta,
+    guarded: Option<&Guard>,
+    caller_vm_boundary: bool,
+    takes_vm_boundary: bool,
+    macos: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+) {
+    let preserve = preserves_vm_full_access(
+        guarded,
+        caller_vm_boundary,
+        takes_vm_boundary,
+        macos,
+        approve_all_allowed,
+        allows_full_access,
+    );
+    if preserve {
+        let current = crate::web_modes::mode_of(meta);
+        if current.as_deref().is_some_and(super::start_mode::is_full_access) {
+            meta.mode_set_by_cmux = current;
+        } else {
+            meta.mode_set_by_cmux = None;
+        }
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = held.set_by_cmux && super::start_mode::is_full_access(&held.mode);
+        }
+        let cleared = super::policy_source::settle_imported_grant(meta);
+        if meta.permission_policy.is_none() || cleared {
+            meta.permission_policy = Some(PermissionPolicy::ApproveAll.to_string());
+            meta.policy_source = Some(super::policy_source::VM_HOST.to_owned());
+        }
+    } else {
+        meta.mode_set_by_cmux = None;
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = false;
+        }
+        super::policy_source::settle_imported_grant(meta);
+    }
 }
 
 /// The longest `from` (serialized) a guarded finish records.

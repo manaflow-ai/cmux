@@ -35,6 +35,8 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
         public var conditions: @Sendable () async -> TelemetryConditions
         /// `TelemetryPreference.appStoreShares()`: the person's choice, else the App Store default.
         public var appStoreShares: @Sendable () -> Bool
+        /// `TelemetryPreference.userChoice()`: the person's choice on any build, nil until made.
+        public var userChoice: @Sendable () -> Bool?
         /// The Debug build's developer switch (``defaultDeveloperSwitch()``).
         public var developerSwitch: @Sendable () -> Bool
         /// How long after records arrive (app in front) they go out.
@@ -49,6 +51,7 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
                     now: @escaping @Sendable () -> Date = { Date() },
                     conditions: @escaping @Sendable () async -> TelemetryConditions = { await TelemetryConditions.current() },
                     appStoreShares: @escaping @Sendable () -> Bool = { TelemetryPreference.appStoreShares() },
+                    userChoice: @escaping @Sendable () -> Bool? = { TelemetryPreference.userChoice() },
                     developerSwitch: @escaping @Sendable () -> Bool = { TelemetryUplink.defaultDeveloperSwitch() },
                     debounce: Duration = .seconds(3), flushBytes: Int = 32 * 1024, policyInterval: TimeInterval = 900) {
             self.client = client
@@ -58,6 +61,7 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
             self.now = now
             self.conditions = conditions
             self.appStoreShares = appStoreShares
+            self.userChoice = userChoice
             self.developerSwitch = developerSwitch
             self.debounce = debounce
             self.flushBytes = flushBytes
@@ -185,7 +189,8 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
             guard let configuration = state.configuration else { return (nil, true) }
             let enablement = TelemetryEnablement(
                 config: configuration.client.buildConfig, isTeam: state.isTeam,
-                appStoreShares: configuration.appStoreShares(), developerSwitch: configuration.developerSwitch())
+                appStoreShares: configuration.appStoreShares(), developerSwitch: configuration.developerSwitch(),
+                userChoice: configuration.userChoice())
             // The session timeline keeps the uplink open for its own records when the policy says off (a Debug
             // build, an App Store build whose person does not share): the service granted that account.
             let open = enablement.isEnabled || state.timeline

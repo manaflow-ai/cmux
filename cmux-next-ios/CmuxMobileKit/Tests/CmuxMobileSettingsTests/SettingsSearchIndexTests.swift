@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite struct SettingsSearchIndexTests {
     private let everything = SettingsSearchAvailability(
         team: "Manaflow", screenSharing: true, chiefCalls: true, longPressMenus: true, matchMacTheme: true,
-        cloud: true, internalSettings: true, developer: true, diagnosticsChoice: true)
+        cloud: true, internalSettings: true, developer: true)
 
     @Test func everyRootPageHasAnEntry() {
         let roots = Set(SettingsSearchIndex.entries(everything).filter { $0.trail == nil }.compactMap(\.path.first))
@@ -31,7 +31,9 @@ import Testing
                                       .developer, .internalSettings] {
             #expect(!routes.contains(hidden), "\(hidden) shows without its gate")
         }
-        #expect(!entries.contains { $0.id == "appearance.matchMac" || $0.id == "privacy.diagnostics" })
+        #expect(!entries.contains { $0.id == "appearance.matchMac" })
+        // Share diagnostics has no gate: every build and account has the switch.
+        #expect(entries.contains { $0.id == "privacy.diagnostics" })
     }
 
     @Test func nestedSettingsPushTheirParentFirst() {

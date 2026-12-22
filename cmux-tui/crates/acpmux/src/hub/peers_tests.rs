@@ -803,6 +803,7 @@ async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission
     .unwrap();
     assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
     assert!(hub.peer_by_name("home-vm").unwrap().vm_boundary());
+    assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], true);
 
     hub.add_peer_from(&json!({
         "name": "home-vm",
@@ -823,5 +824,6 @@ async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission
     .unwrap();
     assert!(!hub.config.read().await.peers["home-vm"].vm_boundary);
     assert!(!hub.peer_by_name("home-vm").unwrap().vm_boundary());
+    assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], false);
     hub.peer_by_name("home-vm").unwrap().stop();
 }

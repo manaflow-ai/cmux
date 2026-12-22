@@ -388,6 +388,7 @@ pub(super) async fn move_steps(
         same_folder,
         offer,
     });
+    begun.vm_boundary = target_is_vm_boundary(src, &target.name).await;
     let stage = std::time::Instant::now();
     let finished = waiting(
         &name,
@@ -463,4 +464,24 @@ pub(super) async fn move_steps(
         o.name = name.to_owned();
     }
     Ok(())
+}
+
+/// Whether the initiating daemon marks `target_name` as a dedicated VM boundary peer
+/// (`PeerConfig::vm_boundary` via `_acpmux/peers`, or the local fleet registry).
+async fn target_is_vm_boundary(src: &Client, target_name: &str) -> bool {
+    let Ok(reply) = src.request("_acpmux/peers", json!({})).await else {
+        return false;
+    };
+    reply
+        .get("peers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|p| p.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(target_name)))
+        .is_some_and(|p| {
+            p.get("vmBoundary") == Some(&Value::Bool(true))
+                || p.get("url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|url| crate::hub::agent_vm::registry_agent_vm(target_name, url))
+        })
 }

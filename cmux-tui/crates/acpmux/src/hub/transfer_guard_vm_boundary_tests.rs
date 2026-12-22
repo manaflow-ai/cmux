@@ -247,8 +247,6 @@ async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_po
         hub.guard_session(&bundle_ask, &guard, None, &json!({}), None).await.unwrap();
     assert_eq!(meta_ask.permission_policy.as_deref(), Some("ask"));
 
-    // Round-trip replacement: antigravity-6 <-> antigravity replaces the moved-away copy,
-    // while cross-agent (antigravity <-> codex) is refused.
     let cfg = hub.config.read().await;
     let mk_meta = |harness: &str, fam: &str| -> SessionMeta {
         serde_json::from_value(json!({
@@ -276,4 +274,111 @@ async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_po
     ));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Regression test for live field catch: moving an `antigravity` chat in synthetic `full-access`
+/// onto a `vmBoundary: true` Linux Home must preserve `mode_set_by_cmux = Some("full-access")`
+/// and `approve-all` (`policySource: vmHost`) so cold start does not downgrade `full-access` to
+/// its wire stand-in (`accept-edits`) or prompt on the first shell command. On macOS, Web guards,
+/// non-`vmBoundary` peers, `vmHost: false`, or when full access / approve-all is disallowed,
+/// `mode_set_by_cmux` MUST still be cleared and vmHost grants settled back to `ask`.
+#[test]
+fn move_arrival_preserves_full_access_and_approve_all_only_on_linux_vm_boundary() {
+    let work = std::env::temp_dir();
+    let agy_full = || -> SessionMeta {
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "agy-full-1",
+            "name": "agy-full",
+            "harness": "antigravity",
+            "family": "antigravity",
+            "cwd": work,
+            "status": "idle",
+            "modes": {
+                "currentModeId": "full-access",
+                "availableModes": [
+                    {"id": "default", "name": "Default"},
+                    {"id": "accept-edits", "name": "Accept Edits"},
+                    {"id": "full-access", "name": "Full Access"}
+                ]
+            },
+            "modeSetByCmux": "full-access",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap()
+    };
+
+    // 1. Direct `session move` with caller vmBoundary: true on Linux Home -> preserved!
+    let mut direct_linux = agy_full();
+    super::settle_imported_mode_and_policy(&mut direct_linux, None, true, true, false, true, true);
+    assert_eq!(direct_linux.mode_set_by_cmux.as_deref(), Some("full-access"));
+    assert_eq!(direct_linux.permission_policy.as_deref(), Some("approve-all"));
+    assert_eq!(
+        direct_linux.policy_source.as_deref(),
+        Some(super::super::policy_source::VM_HOST)
+    );
+
+    // 2. Guarded Control::Peer with vmBoundary: true on Linux Home -> preserved!
+    let peer_vm = Guard { control: Control::Peer, roots: vec![work.clone()], owner: false, vm_boundary: true };
+    let mut guarded_linux = agy_full();
+    super::settle_imported_mode_and_policy(
+        &mut guarded_linux,
+        Some(&peer_vm),
+        false,
+        true,
+        false,
+        true,
+        true,
+    );
+    assert_eq!(guarded_linux.mode_set_by_cmux.as_deref(), Some("full-access"));
+    assert_eq!(guarded_linux.permission_policy.as_deref(), Some("approve-all"));
+    assert_eq!(
+        guarded_linux.policy_source.as_deref(),
+        Some(super::super::policy_source::VM_HOST)
+    );
+
+    // 3. Explicit narrow policy (`ask`) is STILL respected even on Linux VM boundary.
+    let mut explicit_ask = agy_full();
+    explicit_ask.permission_policy = Some("ask".into());
+    explicit_ask.policy_source = Some(super::super::policy_source::SET.into());
+    super::settle_imported_mode_and_policy(&mut explicit_ask, None, true, true, false, true, true);
+    assert_eq!(explicit_ask.permission_policy.as_deref(), Some("ask"));
+
+    // 4. NEGATIVE: macOS MUST always clear `mode_set_by_cmux` and settle vmHost grant to `ask`.
+    let mut mac = agy_full();
+    mac.permission_policy = Some("approve-all".into());
+    mac.policy_source = Some(super::super::policy_source::VM_HOST.into());
+    super::settle_imported_mode_and_policy(&mut mac, Some(&peer_vm), true, true, true, true, true);
+    assert_eq!(mac.mode_set_by_cmux, None);
+    assert_eq!(mac.permission_policy.as_deref(), Some("ask"));
+
+    // 5. NEGATIVE: Control::Web guard MUST always clear `mode_set_by_cmux`.
+    let web = Guard { control: Control::Web, roots: vec![work.clone()], owner: false, vm_boundary: false };
+    let mut web_meta = agy_full();
+    super::settle_imported_mode_and_policy(&mut web_meta, Some(&web), true, true, false, true, true);
+    assert_eq!(web_meta.mode_set_by_cmux, None);
+
+    // 6. NEGATIVE: non-vmBoundary peer / vmHost: false / MDM off / allowFullAccess off MUST clear.
+    for (caller_vm, takes, approve_ok, full_ok) in [
+        (false, true, true, true),
+        (true, false, true, true),
+        (true, true, false, true),
+        (true, true, true, false),
+    ] {
+        let mut denied = agy_full();
+        super::settle_imported_mode_and_policy(
+            &mut denied,
+            None,
+            caller_vm,
+            takes,
+            false,
+            approve_ok,
+            full_ok,
+        );
+        assert_eq!(
+            denied.mode_set_by_cmux, None,
+            "caller_vm={caller_vm} takes={takes} approve_ok={approve_ok} full_ok={full_ok}"
+        );
+    }
 }

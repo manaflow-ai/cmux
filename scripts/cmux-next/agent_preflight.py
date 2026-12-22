@@ -88,6 +88,8 @@ def _run(
             input=stdin_text,
             capture_output=True,
             text=True,
+            # A test fixture in another encoding (a Latin-1 page) is not a crash.
+            errors="replace",
             timeout=timeout,
             env=merged_env,
             check=False,

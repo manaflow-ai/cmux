@@ -43,6 +43,10 @@ fn agy_session(hub: &Hub, cwd: &Path, vm_boundary: bool) -> Arc<crate::hub::Sess
         "status": "idle",
         "remoteOrigin": true,
         "vmBoundary": vm_boundary,
+        "modes": {
+            "currentModeId": "accept-edits",
+            "availableModes": [{"id": "accept-edits"}, {"id": "full-access"}],
+        },
         "createdAt": 1,
         "updatedAt": 1,
     }))
