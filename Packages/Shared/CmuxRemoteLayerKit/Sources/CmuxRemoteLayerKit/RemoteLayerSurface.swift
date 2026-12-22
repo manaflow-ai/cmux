@@ -105,6 +105,7 @@ public final class RemoteLayerSurface {
         accessibilitySent = nil
         pause(false)
         if let title { send(.title(.init(text: title))) }
+        if badge > 0 { send(.badge(.init(count: badge))) }
     }
 
     func close() {
@@ -159,6 +160,28 @@ public final class RemoteLayerSurface {
     public func setTitle(_ text: String) {
         title = text
         send(.title(.init(text: text)))
+    }
+
+    /// The count on this pane's tab (0: none), as set last: a pane that connects again gets it.
+    public private(set) var badge = 0
+
+    /// Shows `count` on this pane's tab and adds it to the helper's row in Settings > Helper Apps; 0 or less clears
+    /// it. Callable any time.
+    public func setBadge(_ count: Int) {
+        badge = max(count, 0)
+        send(.badge(.init(count: badge)))
+    }
+
+    /// Clears this pane's badge: ``setBadge(_:)`` with 0.
+    public func clearBadge() { setBadge(0) }
+
+    /// Posts a notification through cmux on this pane's tab (``RemoteLayerHelper/notify(title:body:)``).
+    /// - Returns: false when the pane is not connected: nothing was sent or kept.
+    @discardableResult
+    public func notify(title: String, body: String = "") -> Bool {
+        guard emit != nil else { return false }
+        send(.notify(.init(title: title, body: body)))
+        return true
     }
 
     /// The view changed on its own, not from cmux's input or a layout pass (a timer fired, work finished, a menu

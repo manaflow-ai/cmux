@@ -5,8 +5,9 @@
 // asks on cmux's card as for any path; Show Helpers Folder shows that folder in Finder. An added helper also has Remove (it only narrows what cmux trusts; the app stays
 // on disk). The host runs each (`cmux.settings.helpers.run`, which forwards to `remoteLayer.open
 // {helper}` or `remoteLayer.helpers.remove`); the page only forwards. Opened at this card by
-// `#/settings/extensions?focus=card.helperApps`. The list is read with the section and after each
-// action; it does not poll.
+// `#/settings/extensions?focus=card.helperApps`. The list is read with the section, after each
+// action, and when a helper's badge changes (`cmux.settings.helpers.changed`); it does not poll. A
+// helper with a badge on its tabs shows their counts added beside its name.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
@@ -14,6 +15,7 @@ import { useStore } from "../context";
 import type { HelperAppsAction, HelperAppWire } from "../ops";
 import { HELPER_APPS_KEY, helperAppsQuery } from "../sectionQueries";
 import { t } from "../strings";
+import { badgeLabel } from "./helperBadgeLabel";
 
 export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
   const store = useStore();
@@ -58,7 +60,18 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
               <div className="row" data-helper-app={helper.id} key={helper.id}>
                 <div className="row-main">
                   <div className="row-label">
-                    <div className="row-title">{name}</div>
+                    <div className="row-title">
+                      {name}
+                      {(helper.badge ?? 0) > 0 && (
+                        <span
+                          className="helper-app-badge"
+                          data-helper-app-badge=""
+                          aria-label={t("settingsPage.helperApps.badge", String(helper.badge))}
+                        >
+                          {badgeLabel(helper.badge ?? 0)}
+                        </span>
+                      )}
+                    </div>
                     <div className="row-help" data-helper-app-detail="">
                       {helper.bundled ? t("settingsPage.helperApps.bundled") : helper.path}
                     </div>

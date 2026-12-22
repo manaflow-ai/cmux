@@ -226,6 +226,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   const comments = useDiffComments({
     bridgeAvailable,
     canSend: payload.commentsSend === true,
+    comments: state.comments,
     commentsThreads: payload.commentsThreads === true,
     dispatch,
     latestState,

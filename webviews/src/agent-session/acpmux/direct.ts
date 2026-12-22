@@ -2110,6 +2110,7 @@ export class AcpmuxDirectClient {
   private peerLinks: Record<string, PeerLinkDetail> = {};
   private peerResources: NonNullable<AcpmuxSnapshot["peerResources"]> = {};
   private peerGroups: NonNullable<AcpmuxSnapshot["peerGroups"]> = {};
+  private defaultMachine: string | null = null;
   /// Per-peer status: why a chat isn't listed.
   private peerStatus: Record<string, PeerStatus> = {};
   private reconnectTimer?: number;
@@ -2782,6 +2783,7 @@ export class AcpmuxDirectClient {
     this.origin = "pending";
     this.ownerCloud = false;
     this.peerEvents.configure(undefined);
+    this.defaultMachine = null;
     // Reconnect owns the copy's attach; a back-row waits (`copyBack`), no double.
     if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
     // Earlier copy attaches defer to this on failure.
@@ -13028,6 +13030,7 @@ export class AcpmuxDirectClient {
       peerLinks: this.peerLinks,
       peerResources: this.peerResources,
       peerGroups: this.peerGroups,
+      defaultMachine: this.defaultMachine,
       ...(this.forkedAtSeq !== undefined ? { forkedAtSeq: this.forkedAtSeq } : {}),
       ...(this.surge ? { surge: this.surge } : {}),
       summary: this.publishedSummary(summary, effort, limits),
@@ -18061,6 +18064,7 @@ export class AcpmuxDirectClient {
     if (applied && !this.closed && !this.opening && !this.snapshotHold) this.emit();
   }
   private applyPeerStates(): void {
+    if (this.peerEvents.authoritative) this.defaultMachine = this.peerEvents.defaultMachine;
     const peers = [...this.peerEvents.entries()];
     // A peer the status read lists but an authoritative snapshot omits is not connected; with no
     // entry the picker would read it as ready.
@@ -18105,7 +18109,8 @@ export class AcpmuxDirectClient {
   /// not a fresh read of every peer, which then never replaces an event entry.
   private readPeers(status: any, since?: number): void {
     // Asked before a status read that already landed: it would restore what that one replaced.
-    if (since !== undefined && !this.peerEvents.statusRead(since)) return;
+    if (since !== undefined && !this.peerEvents.statusRead(since, status)) return;
+    if (since !== undefined) this.defaultMachine = this.peerEvents.defaultMachine;
     this.peers = Array.isArray(status?.peers)
       ? status.peers
           .map((peer: any) => (typeof peer?.name === "string" ? peer.name : undefined))

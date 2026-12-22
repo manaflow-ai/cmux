@@ -17,7 +17,7 @@ export type ChatVirtualizerOptions = {
   getScrollElement: () => HTMLDivElement | null;
   estimateSize: (index: number) => number;
   getItemKey: (index: number) => string | number;
-  measureElement: (element: Element) => number;
+  measureElement: (element: Element, entry?: ResizeObserverEntry) => number;
   followOnAppend: boolean | ScrollBehavior;
   scrollEndThreshold: number;
   overscan: number;
@@ -349,6 +349,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const visibleSizeChange = useRef(false);
   const lastHoldOffsetRef = useRef(0);
   const inCommitRef = useRef(false);
+  const inExplicitMeasureRef = useRef(false);
   const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
@@ -372,16 +373,29 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
     : options.estimateSize;
   const measureElement = options.getItemGap
-    ? (element: Element, _entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
-        const body = options.measureElement(element);
+    ? (element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
         const index = instance.indexFromElement(element);
+        if (!entry && !inExplicitMeasureRef.current && index >= 0 && index < instance.options.count) {
+          const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
+          if (cached !== undefined) return cached;
+        }
+        const body = options.measureElement(element, entry);
         const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
         if (index >= 0 && index < instance.options.count) {
           gapHolder.noteMeasured(instance.options.getItemKey(index), gap);
         }
         return body + gap;
       }
-    : options.measureElement;
+    : (element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
+        if (!entry && !inExplicitMeasureRef.current) {
+          const index = instance.indexFromElement(element);
+          if (index >= 0 && index < instance.options.count) {
+            const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
+            if (cached !== undefined) return cached;
+          }
+        }
+        return options.measureElement(element, entry);
+      };
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
@@ -394,7 +408,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
     // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
     measureElement: (element, entry, instance) => {
-      if (!offsetReadRef.current) {
+      if (entry && !offsetReadRef.current) {
         offsetReadRef.current = true;
         queueMicrotask(() => {
           offsetReadRef.current = false;
@@ -548,17 +562,29 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     measureElement: (node) => latestRef.current.measureElement(node),
     remeasureElement: (node) => {
       const instance = latestRef.current;
-      // Registers and observes the node, and resizes it unless the person is scrolling.
-      instance.measureElement(node);
-      // That skipped resize: a cleared size with a box that does not change gets no ResizeObserver
-      // entry after it, so the row kept its estimate. During a scroll command it resized already.
-      if (!instance.isScrolling || !node.isConnected) return;
-      const index = instance.indexFromElement(node);
-      if (index < 0 || index >= instance.options.count) return;
-      const size = instance.options.measureElement(node, undefined, instance);
-      if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
+      inExplicitMeasureRef.current = true;
+      try {
+        // Registers and observes the node, and resizes it unless the person is scrolling.
+        instance.measureElement(node);
+        // That skipped resize: a cleared size with a box that does not change gets no ResizeObserver
+        // entry after it, so the row kept its estimate. During a scroll command it resized already.
+        if (!instance.isScrolling || !node.isConnected) return;
+        const index = instance.indexFromElement(node);
+        if (index < 0 || index >= instance.options.count) return;
+        const size = instance.options.measureElement(node, undefined, instance);
+        if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
+      } finally {
+        inExplicitMeasureRef.current = false;
+      }
     },
-    remeasureMounted: (nodes) => remeasureMountedInInstance(latestRef.current, nodes),
+    remeasureMounted: (nodes) => {
+      inExplicitMeasureRef.current = true;
+      try {
+        remeasureMountedInInstance(latestRef.current, nodes);
+      } finally {
+        inExplicitMeasureRef.current = false;
+      }
+    },
     getVirtualItems: () => latestRef.current.getVirtualItems(),
     getMeasurements: () => freshMeasurements(latestRef.current),
     getTotalSize: () => latestRef.current.getTotalSize(),

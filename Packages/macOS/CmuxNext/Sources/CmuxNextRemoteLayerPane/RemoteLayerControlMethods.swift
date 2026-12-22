@@ -66,7 +66,7 @@ public struct RemoteLayerControlMethods {
             },
             // The helpers `remoteLayer.open {helper}` opens by name: the sample this build carries, then the added ones.
             .async("remoteLayer.helpers.openable") { _ in
-                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle, helpersFolder: helpersFolder)])
+                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle, helpersFolder: helpersFolder, badges: await badges(panes))])
             },
             // The helpers folder's path, made when missing (empty: cmux never puts a helper in it). Shows nothing:
             // Settings' Show Helpers Folder reveals it on the person's click.
@@ -166,6 +166,9 @@ public struct RemoteLayerControlMethods {
             + "cmux: run `cmux helper tree` from a cmux terminal",
          "code": "outside_cmux"]
     }
+
+    /// The helpers' badges per path, read on the main actor, where the panes are.
+    @MainActor static func badges(_ panes: RemoteLayerPanes) -> [String: Int] { panes.badges.byPath }
 
     /// `remoteLayer.tree`'s reply, made on the main actor, where the panes are.
     @MainActor static func tree(_ panes: RemoteLayerPanes, _ call: ControlCall) throws -> JSONValue {

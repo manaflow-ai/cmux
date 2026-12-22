@@ -4,3 +4,20 @@
 module_name = "CmuxMobileLinkFFI"
 ffi_module_name = "CmuxMobileLinkFFIFFI"
 ffi_module_filename = "CmuxMobileLinkFFIFFI"
+
+[bindings.kotlin]
+package_name = "uniffi.cmux_mobile_link_ffi"
+cdylib_name = "cmux_mobile_link_ffi"
+android = true
+
+[bindings.kotlin.rename]
+# Keep transport shutdown separate from AutoCloseable.close (release a UniFFI object).
+"LinkHandle.close" = "disconnect"
+"BrowserStream.close" = "disconnect"
+# The generated exceptions already override Throwable.message.
+"CmuxMobileError.InvalidArgument.message" = "detail"
+"CmuxMobileError.Signaling.message" = "detail"
+"CmuxMobileError.Refused.message" = "detail"
+"CmuxMobileError.Transport.message" = "detail"
+"CmuxMobileError.Closed.message" = "detail"
+"WorkspacesListError.Disk.message" = "detail"

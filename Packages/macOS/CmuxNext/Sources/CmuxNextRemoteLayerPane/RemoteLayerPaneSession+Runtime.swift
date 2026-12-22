@@ -1,6 +1,7 @@
 import Foundation
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
+public import Darwin
 
 extension RemoteLayerPaneSession {
     func resolve(_ owner: RemoteLayerPanes, source: RemoteLayerHelperSource,
@@ -112,4 +113,21 @@ extension RemoteLayerPaneSession {
         hangTimer.cancel()
     }
 
+    /// Kills the helper (Force Quit on a hung helper, or the crash check). Its pid, or 0 when cmux does not own one.
+    @discardableResult
+    public func forceQuit() -> pid_t {
+        let killed = pid
+        if endedByCmux == nil { endedByCmux = RemoteLayerStrings.forcedToQuit }
+        if let runtime { runtime.forceQuit() }
+        else if killed > 0 { Darwin.kill(killed, SIGKILL) }
+        else { channel?.close() }
+        return killed
+    }
+
+    func readyWaitEnded() {
+        guard !readySeen, channel != nil else { return }
+        lastError = RemoteLayerStrings.didNotConnect
+        endedByCmux = lastError
+        forceQuit()
+    }
 }
