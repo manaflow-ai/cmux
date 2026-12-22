@@ -61,10 +61,7 @@ impl Hub {
         let args: &[String] = if claude { &profile.argv } else { &[] };
         let meta = session.meta();
         let remote = meta.remote_origin;
-        // Remote Claude Code still gets `--strict-mcp-config` in `remote_sandbox.rs`;
-        // ACP harnesses keep agent tools at a Linux `vmBoundary` owner VM (`vm_boundary.rs`).
-        let tools_stripped =
-            if claude { remote } else { self.remote_agent_tools_stripped(&meta).await };
+        let tools_stripped = self.remote_agent_tools_stripped_for(&meta, profile.kind).await;
         let left_out = crate::agent_tools::left_out(tools_stripped, &profile.env, args);
         session.launched_with_tools.store(if left_out { 2 } else { 1 }, Ordering::SeqCst);
         self.record_preview_format(session, crate::agent::preview_format(profile));

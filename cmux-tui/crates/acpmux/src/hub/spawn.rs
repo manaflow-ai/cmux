@@ -165,9 +165,8 @@ impl Hub {
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
-        // A stripped remote-origin chat with no answer of its own gets `off` (`agent_tools::left_out`);
-        // a Linux `vmBoundary` owner VM session that keeps agent tools keeps its own answer.
-        let stripped = self.remote_agent_tools_stripped(meta).await;
+        // Remote Claude keeps `--strict-mcp-config`; ACP keeps tools at Linux `vmBoundary`.
+        let stripped = self.remote_agent_tools_stripped_for(meta, p.kind).await;
         crate::agent_tools::remote_origin_answer(&mut p.env, stripped);
         // The person's per-agent switch (cmux#49395): a Claude Code or Codex chat switched off in
         // Settings > Agents gets the answer `off`.
