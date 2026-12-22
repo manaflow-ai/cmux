@@ -215,6 +215,17 @@ struct AuthEnvironmentTests {
         )
     }
 
+    @Test("tagged Release build signs in through the scheme it registers")
+    func taggedReleaseBuildKeepsItsCallbackScheme() {
+        #expect(
+            AuthEnvironment.callbackScheme(
+                environment: ["CMUX_AUTH_CALLBACK_SCHEME": "cmux-dev-probe"],
+                bundleIdentifier: "com.cmuxterm.app.debug.probe",
+                isDebugBuild: false
+            ) == "cmux-dev-probe"
+        )
+    }
+
     @Test("release Stack origin ignores ambient override")
     func releaseStackOriginIgnoresAmbientOverride() {
         #expect(AuthEnvironment.resolvedStackBaseURL(

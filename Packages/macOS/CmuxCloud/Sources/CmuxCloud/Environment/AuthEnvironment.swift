@@ -104,7 +104,11 @@ public enum AuthEnvironment: Sendable {
         bundleIdentifier: String?,
         isDebugBuild: Bool
     ) -> String {
-        if isDebugBuild,
+        // A dev bundle id is never shipped: `reload.sh --release --tag` builds one in the Release
+        // configuration, and it registers the `cmux-dev-<tag>` scheme its Info.plist names here.
+        let isDevBundle = bundleIdentifier == "com.cmuxterm.app.debug"
+            || bundleIdentifier?.hasPrefix("com.cmuxterm.app.debug.") == true
+        if isDebugBuild || isDevBundle,
            let overridden = environment["CMUX_AUTH_CALLBACK_SCHEME"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !overridden.isEmpty {
