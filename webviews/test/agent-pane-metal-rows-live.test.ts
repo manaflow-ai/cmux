@@ -39,7 +39,7 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
   /// only (the app has a reply's Markdown source). `tail` is the end of the page's.
   type Sample = { line: string; appLine: string; tail: string; appText: string };
   /// The element whose words grow in the page, and the app's row of them.
-  type Watched = { shown: string; kind: "text" | "thought" };
+  type Watched = { shown: string; kind: "text" | "cmd" | "thought" };
 
   const EVERY_MS = 100;
   /// The app may be this many samples behind the page: a post on its way, on a slow machine.
@@ -53,6 +53,7 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
           id: string;
           k: string;
           text?: string;
+          cmd?: string;
           label?: string;
           icon?: string;
           state?: string;
@@ -85,7 +86,11 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
           return words(copy?.textContent ?? "");
         };
         const mine = (row: Row) =>
-          watched.kind === "text" ? row.k === "text" : row.icon === "tool.thought" && row.text !== undefined;
+          watched.kind === "text"
+            ? row.k === "text"
+            : watched.kind === "cmd"
+              ? row.cmd !== undefined && row.state === "running"
+              : row.icon === "tool.thought" && row.text !== undefined;
         setInterval(() => {
           const live = app.rows.filter((row) => row.k === "live").at(-1);
           app.samples.push({
@@ -101,10 +106,10 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
       { watched, every: EVERY_MS },
     );
 
-  /// Presses the running turn's header in the app, and waits until its work shows there.
-  const openInApp = async (page: Page) => {
+  /// Presses the running turn's header in the app, or its running call's line, and waits until it is open there.
+  const openInApp = async (page: Page, find: "head" | "line") => {
     await page.waitForFunction(
-      () => {
+      (kind) => {
         const rows = (window as any).metalApp.rows as {
           id: string;
           k: string;
@@ -112,12 +117,12 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
           open?: true;
           state?: string;
         }[];
-        const row = rows.filter((one) => one.k === "head" && one.state === "running" && one.toggle).at(-1);
+        const row = rows.filter((one) => one.k === kind && one.state === "running" && one.toggle).at(-1);
         if (!row || row.open) return row?.open === true;
         window.dispatchEvent(new CustomEvent("cmux-metal-rows", { detail: { id: row.id, action: row.toggle } }));
         return false;
       },
-      null,
+      find,
       { timeout: 30_000, polling: 250 },
     );
   };
@@ -126,8 +131,8 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
   /// turn's first word to its end.
   const streamed = async (
     watched: Watched,
-    run: (page: Page) => Promise<unknown>,
-    options: { detail?: string; opens?: boolean } = {},
+    run: (page: Page, session: string) => Promise<unknown>,
+    options: { detail?: string; opens?: ("head" | "line")[] } = {},
   ): Promise<Sample[]> => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
     const { port } = vite!.httpServer!.address() as { port: number };
@@ -143,8 +148,10 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
     await listen(page, watched);
     await page.waitForFunction(() => (window as any).metalApp.rows.length > 0, null, { timeout: 60_000 });
     const [done] = await Promise.all([
-      run(page) as Promise<{ error?: string }>,
-      options.opens ? openInApp(page) : undefined,
+      run(page, seeded.session) as Promise<{ error?: string }>,
+      (async () => {
+        for (const row of options.opens ?? []) await openInApp(page, row);
+      })(),
     ]);
     expect(done.error).toBeUndefined();
     const samples = (await page.evaluate(() => (window as any).metalApp.samples)) as Sample[];
@@ -191,6 +198,65 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
     follows(samples);
   });
 
+  /// A turn that starts a command and goes on to a second one, which its running line names. The page shows what
+  /// a command prints while it runs only on the first one's own line.
+  const twoCommands = (page: Page, session: string) =>
+    page.evaluate(
+      async ({ target, client }) => {
+        const mock = (await import(client)).MockAcpmuxSocket.live;
+        const call = (toolCallId: string, command: string) =>
+          mock.emit(target, {
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId,
+              kind: "execute",
+              title: command,
+              status: "in_progress",
+              rawInput: { command },
+            },
+          });
+        const ends = (toolCallId: string) =>
+          mock.emit(target, { update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } });
+        mock.touch(target, { status: "running", indicator: "working" });
+        mock.emit(target, { mux: "user_message", msg: { text: "Run the checks and build it." } });
+        mock.emit(target, { mux: "turn_started" });
+        call("prints", "bun run checks");
+        mock.emit(target, {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "The checks run. The build starts beside them." },
+          },
+        });
+        call("named", "bun run build");
+        let output = "";
+        for (let tick = 1; tick <= 75; tick += 1) {
+          await new Promise((next) => setTimeout(next, 120));
+          output += `check ${tick} passed\n`;
+          mock.emit(target, {
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "prints",
+              status: "in_progress",
+              content: [{ type: "content", content: { type: "text", text: output } }],
+            },
+          });
+        }
+        ends("prints");
+        ends("named");
+        mock.emit(target, { mux: "turn_result", msg: { status: "completed" } });
+        mock.touch(target, { status: "idle", indicator: "done" });
+        return {};
+      },
+      { target: session, client: "/mock.ts" },
+    );
+
+  test("a running command's output reaches the app as it prints", async () => {
+    const samples = await streamed({ shown: ".cv-shell__body", kind: "cmd" }, twoCommands, {
+      opens: ["head", "line"],
+    });
+    follows(samples);
+  });
+
   test("a thought reaches the app as it streams", async () => {
     const samples = await streamed(
       { shown: ".cv-thought__text", kind: "thought" },
@@ -205,7 +271,7 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
             stream_kind: "thought",
           }),
         ),
-      { detail: "thinking", opens: true },
+      { detail: "thinking", opens: ["head"] },
     );
     follows(samples);
   });
