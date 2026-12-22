@@ -90,6 +90,8 @@ public final class VoiceCallSession: Identifiable {
     @ObservationIgnored private var requestedResponses = 0
     /// A response.create was refused because one was already running: ask again when it ends.
     @ObservationIgnored private var needsFollowUp = false
+    /// Something wanted an answer while the call was on hold (the opening, a tool's result).
+    @ObservationIgnored private var owesResponse = false
     private var responding: Bool { activeResponse || requestedResponses > 0 }
     /// Chief messages that arrived while the model was busy, spoken next.
     @ObservationIgnored private var pendingNotes: [String] = []
@@ -182,7 +184,12 @@ public final class VoiceCallSession: Identifiable {
         if held { interrupt() }
         onHold = held
         link.setMicrophoneEnabled(!isMuted && !held)
-        if !held { flushNotes() }
+        guard !held, isLive else { return }
+        let owed = owesResponse
+        let asked = requestedResponses
+        owesResponse = false
+        flushNotes()
+        if owed, requestedResponses == asked { requestResponse() }
     }
 
     public func setSpeaker(_ speaker: Bool) {
@@ -359,6 +366,12 @@ public final class VoiceCallSession: Identifiable {
     }
 
     private func requestResponse() {
+        // Nobody would hear it: Chief answers when the call comes back.
+        guard !onHold else {
+            owesResponse = true
+            chiefThinking = false
+            return
+        }
         link.send(RealtimeClientEvent.responseCreate.data)
         requestedResponses += 1
         chiefThinking = true

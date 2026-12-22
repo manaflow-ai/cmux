@@ -34,6 +34,19 @@ public final class ChiefIncomingCalls {
         set { ChiefVoIPPush.shared.tokenChanged = newValue }
     }
 
+    /// At launch, before any screen: a VoIP push can be what starts the app, and iOS stops sending
+    /// them to an app that takes one and reports no call.
+    public func registerAtLaunch(isOffered: Bool) {
+        ChiefVoIPPush.shared.update(isWanted: isOffered && preferences.callsWhenNeeded)
+    }
+
+    /// The account signed out: nothing rings, and the next person here turns calls on themselves.
+    public func signedOut() {
+        watch(nil)
+        preferences.callsWhenNeeded = false
+        call.lastWaitRing = nil
+    }
+
     /// The signed-in account's agents; nil when signed out or calls are off.
     public func watch(_ store: AppStore?) {
         generation += 1
@@ -46,8 +59,10 @@ public final class ChiefIncomingCalls {
 
     private func observe(_ generation: Int) {
         guard generation == self.generation, let store else { return }
+        var isLoaded = false
         let waiting = withObservationTracking {
             _ = preferences.callsWhenNeeded
+            isLoaded = !store.workspaces.isEmpty
             return Self.waiting(in: store)
         } onChange: {
             Task { @MainActor [weak self] in self?.observe(generation) }
@@ -58,11 +73,14 @@ public final class ChiefIncomingCalls {
             self.ringing = nil
             call.stopRinging()
         }
-        let ask = rules.next(waiting: waiting, isEnabled: preferences.callsWhenNeeded && call.canRing,
+        // No rows is a list not loaded (or a Mac gone), not agents that stopped waiting.
+        guard isLoaded else { return }
+        let ask = rules.next(waiting: waiting, isEnabled: preferences.callsWhenNeeded && call.canRing && !call.rangJustNow,
                              appIsActive: UIApplication.shared.applicationState == .active,
                              isOnCall: call.isOnCall, now: Date())
         guard let ask else { return }
         ringing = ask.id
+        call.lastWaitRing = Date()
         Task { [call] in await call.ring(about: ask.reason) }
     }
 
@@ -101,7 +119,11 @@ final class ChiefVoIPPush: NSObject {
     static let shared = ChiefVoIPPush()
 
     /// The VoIP token, or nil when there is none any more; the shell registers it with the service.
-    var tokenChanged: (@MainActor (Data?) -> Void)?
+    var tokenChanged: (@MainActor (Data?) -> Void)? {
+        // The token can arrive before the shell that registers it.
+        didSet { if let token { tokenChanged?(token) } }
+    }
+    private var token: Data?
     private var registry: PKPushRegistry?
 
     func update(isWanted: Bool, canPush: Bool = BuildCapabilities.current.push) {
@@ -114,6 +136,7 @@ final class ChiefVoIPPush: NSObject {
         } else if !isWanted, let registry {
             registry.desiredPushTypes = []
             self.registry = nil
+            token = nil
             tokenChanged?(nil)
         }
     }
@@ -122,10 +145,12 @@ final class ChiefVoIPPush: NSObject {
 // The registry's queue is the main queue (above).
 extension ChiefVoIPPush: @preconcurrency PKPushRegistryDelegate {
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        token = pushCredentials.token
         tokenChanged?(pushCredentials.token)
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        token = nil
         tokenChanged?(nil)
     }
 

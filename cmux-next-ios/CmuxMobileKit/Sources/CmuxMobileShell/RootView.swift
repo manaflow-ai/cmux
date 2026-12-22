@@ -612,6 +612,9 @@ public struct RootView: View {
         if !auth.isMock { PushActiveAccountMirror.shared.update(userID: nil) }
         // A live Chief call (even minimized) ends with the account; a call asked for while signed out is dropped.
         ChiefLiveCall.shared.signedOut()
+        #if DEBUG
+        ChiefIncomingCalls.shared.signedOut()
+        #endif
         ChiefCallLauncher.shared.cancelPending()
         AgentChatLauncher.shared.cancelPending()
         AgentSessionDirectory.shared.newChatDraft = nil

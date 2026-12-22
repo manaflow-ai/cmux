@@ -219,6 +219,19 @@ func liveCall(_ link: FakeLink = FakeLink(), toolbox: FakeToolbox = FakeToolbox(
         #expect(link.sentTypes.last == "response.create")
     }
 
+    /// A tool that finishes on hold gives its result, and Chief speaks when the call is back.
+    @Test func aToolFinishedOnHoldIsAnsweredAfterIt() async {
+        let link = FakeLink()
+        let session = await liveCall(link)
+        session.setHeld(true)
+        link.deliver(#"{"type":"response.done","response":{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"list_workspaces","arguments":"{}"}]}}"#)
+        await settle()
+        #expect(link.sentTypes.contains("conversation.item.create"))
+        #expect(!link.sentTypes.contains("response.create"))
+        session.setHeld(false)
+        #expect(link.sentTypes.filter { $0 == "response.create" }.count == 1)
+    }
+
     @Test func endCallHangsUpAfterTheGoodbyePlays() async {
         let link = FakeLink()
         let session = await liveCall(link)

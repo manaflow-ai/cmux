@@ -49,6 +49,10 @@ final class CallKitCallProvider: NSObject, SystemCallProvider {
         }.pngData()
     }
 
+    private static let observer = CXCallObserver()
+    /// Any call on this phone: cellular, FaceTime, another app's or Chief's.
+    static var systemHasCall: Bool { observer.calls.contains { !$0.hasEnded } }
+
     private static func update(name: String) -> CXCallUpdate {
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: name)
@@ -115,6 +119,14 @@ extension CallKitCallProvider: @preconcurrency CXProviderDelegate {
     }
     func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
         carryOut(action, .hold(action.callUUID, action.isOnHold))
+    }
+
+    /// The system gave up on a start or an answer: the call is over, and the next one may be placed.
+    func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
+        guard action is CXStartCallAction || action is CXAnswerCallAction, let call = action as? CXCallAction else { return }
+        log.error("the system timed out on a start or an answer")
+        _ = perform?(.end(call.callUUID))
+        provider.reportCall(with: call.callUUID, endedAt: nil, reason: .failed)
     }
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {

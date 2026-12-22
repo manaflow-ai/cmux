@@ -32,6 +32,10 @@ Turning it on asks for the microphone, because a Lock Screen can't. Two routes:
 | Running (in front of nothing, just left, or on another call) | `ChiefIncomingCalls` watches the agents the app shows. |
 | Suspended or closed | A VoIP push from the mobile Worker (PROTOCOL.md, "Ringing the phone"). Needs a build signed for push and `VOIP_PUSH_ENABLED`; off in every environment. |
 
+A push that finds the app closed is reported to iOS and ended at once, not rung: the account, its Chief
+and the key are only there once a signed-in screen has loaded. A suspended app has them and rings.
+Signing out turns Calls from Chief off.
+
 DEV builds are not signed for push and Release builds carry no voice (`VoiceBuild`), so today no build
 rings after iOS suspends the app. Settings says so.
 

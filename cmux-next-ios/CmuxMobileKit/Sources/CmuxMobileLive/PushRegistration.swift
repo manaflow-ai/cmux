@@ -104,7 +104,8 @@ public final class PushRegistration {
     public func withdrawToken() {
         token = nil
         pending = nil
-        guard let api, let deviceID, sent != nil || task != nil else { return }
+        // Always asked: a PUT whose answer was lost, or an earlier launch, may have left a row.
+        guard let api, let deviceID else { return }
         let inFlight = task
         task = nil
         taskID = nil

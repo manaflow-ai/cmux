@@ -157,6 +157,19 @@ final class FakeCallSystem: SystemCallProvider {
         #expect(!SystemCallSpeaker(startedInApp: false).usesSpeaker(hasHeadset: false), "answered at the ear")
         #expect(SystemCallSpeaker(chosen: true, startedInApp: false).usesSpeaker(hasHeadset: true), "the person's own tap wins")
     }
+
+    @Test func aChoiceOfSpeakerOutlivesAHold() {
+        var speaker = SystemCallSpeaker(startedInApp: true)
+        #expect(speaker.apply(hasHeadset: false))
+        speaker.overridden(isOnSpeaker: true) // the app's own change coming back
+        #expect(speaker.chosen == nil)
+        speaker.chosen = false
+        #expect(!speaker.apply(hasHeadset: false))
+        speaker.overridden(isOnSpeaker: false)
+        #expect(!speaker.apply(hasHeadset: false), "back from hold, still at the ear")
+        speaker.overridden(isOnSpeaker: true) // the system's Audio button
+        #expect(speaker.apply(hasHeadset: false))
+    }
 }
 
 @Suite struct ChiefRingTests {

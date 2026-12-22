@@ -6,6 +6,7 @@ import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileScreenSharing
 import CmuxMobileSettings
+import CmuxMobileVoice
 import CmuxSurfaceLatency
 import Foundation
 import OSLog
@@ -211,6 +212,9 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         PushReplies.shared.registerCategories()
         // One notification per Chief reply: the Mac's push when this phone gets them, else the app's own alert.
         ChiefAlerts.shared.macPushesReplies = { PushRegistration.shared.receivesChiefPushes }
+        #if DEBUG
+        ChiefIncomingCalls.shared.registerAtLaunch(isOffered: UnfinishedFeature.chiefCalls.isEnabled())
+        #endif
         // A cmux link tapped in a chat, the Feed or Chief opens here, not in Safari.
         CmuxLinkOpener.shared.handler = { NotificationRouter.shared.open(link: $0) }
         // Mute Chat Notifications: the chats muted on this phone, in the store the notification

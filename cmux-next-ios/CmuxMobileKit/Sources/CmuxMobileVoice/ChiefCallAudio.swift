@@ -77,7 +77,7 @@ final class ChiefCallAudio {
         let session = RTCAudioSession.sharedInstance()
         session.lockForConfiguration()
         defer { session.unlockForConfiguration() }
-        do { try session.overrideOutputAudioPort(speaker.usesSpeaker(hasHeadset: Self.hasHeadset) ? .speaker : .none) } catch {
+        do { try session.overrideOutputAudioPort(speaker.apply(hasHeadset: Self.hasHeadset) ? .speaker : .none) } catch {
             log.error("speaker route: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -94,9 +94,11 @@ final class ChiefCallAudio {
 
     private func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) {
         guard isSystemCall else { return }
+        let isOnSpeaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
         // AirPods put in, or the system's Audio button: that is the newer choice than the app's Speaker.
-        if reason == .newDeviceAvailable || reason == .override { speaker.chosen = nil }
-        onSpeakerRoute?(AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker })
+        if reason == .newDeviceAvailable { speaker.chosen = nil }
+        if reason == .override { speaker.overridden(isOnSpeaker: isOnSpeaker) }
+        onSpeakerRoute?(isOnSpeaker)
     }
 
     /// Something in or on the ears, or a car, takes the call.

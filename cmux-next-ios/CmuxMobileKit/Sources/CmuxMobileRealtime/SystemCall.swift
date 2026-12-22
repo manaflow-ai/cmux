@@ -238,4 +238,22 @@ public struct SystemCallSpeaker: Sendable, Equatable {
     public func usesSpeaker(hasHeadset: Bool) -> Bool {
         chosen ?? (startedInApp && !hasHeadset)
     }
+
+    /// What the app last asked the audio session for.
+    private var applied: Bool?
+
+    /// Where to send the sound now, remembered so its own route change isn't read as a choice.
+    public mutating func apply(hasHeadset: Bool) -> Bool {
+        let speaker = usesSpeaker(hasHeadset: hasHeadset)
+        applied = speaker
+        return speaker
+    }
+
+    /// The route was overridden. Not as the app asked: the person used the system's Audio button,
+    /// and that choice lasts as a tap on Speaker does.
+    public mutating func overridden(isOnSpeaker: Bool) {
+        guard isOnSpeaker != applied else { return }
+        chosen = isOnSpeaker
+        applied = isOnSpeaker
+    }
 }

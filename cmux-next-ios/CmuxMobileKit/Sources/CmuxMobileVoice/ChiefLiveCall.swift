@@ -6,6 +6,7 @@ public import CmuxMobileRealtime
 import CryptoKit
 import Foundation
 import Observation
+import UIKit
 
 /// The app's live Chief call: starts it (or says a key is missing), holds
 /// the one call that may run at a time, minimizes it to the pill and back,
@@ -60,6 +61,8 @@ public final class ChiefLiveCall {
     @ObservationIgnored private var dialing: ChiefSession?
     /// What an incoming call is about, told to Chief's voice when it is answered.
     @ObservationIgnored private var ringingAbout: String?
+    /// When Chief last rang about a waiting agent (not a try-out).
+    @ObservationIgnored var lastWaitRing: Date?
     #endif
 
     public init(sources: ChiefSources = .shared, keys: OpenAIKeyModel = .shared,
@@ -122,8 +125,10 @@ public final class ChiefLiveCall {
             guard let self else { return }
             let placed = await self.phone.place(name: name)
             // The system won't take the call (or has no call system): it runs in the app alone.
-            if !placed, self.dialing === target { self.begin(target, system: nil) }
+            // Taken, the target waits for the system's start action, which may come after this.
+            guard !placed, self.dialing === target else { return }
             self.dialing = nil
+            self.begin(target, system: nil)
         }
         return true
         #else
@@ -142,7 +147,7 @@ public final class ChiefLiveCall {
         let incoming = system?.direction == .incoming
         if system != nil { ChiefCallAudio.shared.begin(startedInApp: !incoming) }
         let toolbox = ChiefCallToolbox(chief: target, store: store, userName: userName, navigator: navigator)
-        let opening = ringingAbout.map(VoiceCallSessionConfig.calledAbout) ?? VoiceCallSessionConfig.greeting
+        let opening = (incoming ? ringingAbout : nil).map(VoiceCallSessionConfig.calledAbout) ?? VoiceCallSessionConfig.greeting
         ringingAbout = nil
         let config = VoiceCallSessionConfig(model: preferences.modelID, voice: preferences.voiceID,
                                             instructions: toolbox.briefing().instructions(now: Date()), opening: opening)
@@ -182,11 +187,14 @@ public final class ChiefLiveCall {
         let phone = SystemCallCoordinator(provider: provider)
         phone.onBegin = { [weak self] call in
             guard let self else { return false }
-            return self.begin(self.dialing ?? self.sources.primary, system: call)
+            let target = self.dialing ?? self.sources.primary
+            self.dialing = nil
+            return self.begin(target, system: call)
         }
         phone.onEnd = { [weak self] _ in
             // Hung up here, on the Lock Screen or on AirPods; or declined.
             self?.ringingAbout = nil
+            self?.dialing = nil
             self?.session?.hangUp()
         }
         phone.onMute = { [weak self] in self?.session?.setMuted($0) }
@@ -207,10 +215,14 @@ public final class ChiefLiveCall {
     }
 
     /// A VoIP push arrived: iOS requires a call for each one. One that can't be answered (signed
-    /// out, no key, a call already up) rings nobody: it is reported and ended at once.
+    /// out, no key, a call already up) or isn't needed (cmux is in front, or Chief rang about a wait
+    /// just now) rings nobody: it is reported and ended at once.
     func ringForPush(_ push: ChiefRingPush?) async {
         let reason = push?.kind == .permission ? "an agent needs permission to go on" : "an agent has a question"
-        if canRing, await ring(about: reason) { return }
+        if canRing, !rangJustNow, UIApplication.shared.applicationState != .active {
+            lastWaitRing = Date()
+            if await ring(about: reason) { return }
+        }
         let refused = UUID()
         try? await provider.ring(refused, name: chiefName)
         provider.reportEnded(refused, .failed)
@@ -220,6 +232,13 @@ public final class ChiefLiveCall {
     public var canRing: Bool {
         store != nil && keys.hasKey && dialing == nil && (session?.hasEnded ?? true)
             && AVAudioApplication.shared.recordPermission == .granted
+            && !CallKitCallProvider.systemHasCall
+    }
+
+    /// Chief rang about a wait within ``ChiefRingRules/cooldown``, from the app or a push: both
+    /// can hear of the same one.
+    var rangJustNow: Bool {
+        lastWaitRing.map { Date().timeIntervalSince($0) < ChiefRingRules.cooldown } ?? false
     }
 
     /// A call is ringing, starting or running.

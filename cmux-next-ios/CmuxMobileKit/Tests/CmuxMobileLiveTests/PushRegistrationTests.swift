@@ -57,13 +57,14 @@ struct PushRegistrationTests {
         let registration = makeRegistration(server)
         registration.setPreferences(original)
         registration.withdrawToken()
-        #expect(registration.cleanup == nil, "nothing was registered")
+        await registration.cleanup?.value
+        #expect(server.events == ["delete"], "an earlier launch may have registered")
         registration.didRegister(deviceToken: Data([1, 2]))
         await registration.task?.value
         registration.withdrawToken()
         registration.didRegister(deviceToken: Data([3, 4]))
         await registration.task?.value
-        #expect(server.events == ["put", "delete", "put"])
+        #expect(server.events == ["delete", "put", "delete", "put"])
     }
 
     /// Chief's local alerts stand down only once the service has accepted a
