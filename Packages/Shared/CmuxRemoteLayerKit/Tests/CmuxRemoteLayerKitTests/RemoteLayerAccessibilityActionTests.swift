@@ -83,7 +83,7 @@ struct RemoteLayerAccessibilityActionTests {
         for node in nodes { accessibility.perform(.init(seq: 1, id: node.id, verb: .setValue, value: "new")) }
         #expect(field.stringValue == "new" && target.typed == ["new"])
         #expect(locked.stringValue == "locked")
-        #expect(accessibility.snapshot().first { $0.value == "new" }?.focused == true)
+        #expect(accessibility.snapshot().first { $0.value == "new" }?.focused == false, "setting a value is not focusing the field")
     }
 
     @Test("a password field takes a value and shows none")

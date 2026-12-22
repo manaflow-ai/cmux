@@ -181,7 +181,9 @@ struct RemoteLayerAccessibilityHostTests {
     @Test func aSetTextReachesTheAppAsTypingDoes() async throws {
         let field = NSTextField(string: "old"), typed = Typed()
         field.delegate = typed
-        let pane = try Pane(field)
+        let content = NSView()  // a view of its own: a pane's only view gets the focus when it opens
+        content.addSubview(field)
+        let pane = try Pane(content)
         defer { pane.close() }
         try await pane.until { pane.surface != nil }
         try pane.offer()
@@ -189,6 +191,107 @@ struct RemoteLayerAccessibilityHostTests {
         try set("AXValue", #selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), to: "from outside", on: try #require(field.cell))
         #expect(field.stringValue == "from outside")
         #expect(typed.texts == ["from outside"])
+        #expect(field.currentEditor() == nil && pane.focusAsked == 0, "no focus moves, as in an app of its own")
+    }
+
+    @Test func aSetTextReachesASwiftUIBindingWithoutFocus() async throws {
+        let model = Bound()
+        let pane = try Pane(NSHostingView(rootView: BoundField(model: model)))
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        func field(_ view: NSView) -> NSTextField? { (view as? NSTextField) ?? view.subviews.lazy.compactMap(field).first }
+        let shown = try #require(pane.surface.flatMap { field($0.view) })
+        try set("AXValue", #selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), to: "from outside", on: try #require(shown.cell))
+        try await pane.until { model.text == "from outside" }
+        #expect(shown.currentEditor() == nil && pane.focusAsked == 0)
+    }
+
+    final class Bound: ObservableObject { @Published var text = "" }
+    struct BoundField: View {
+        @ObservedObject var model: Bound
+        var body: some View { TextField("Name", text: $model.text) }
+    }
+
+    /// Counts what each press did to the app, which changes its view each time, as most buttons do.
+    @MainActor final class Presses: NSObject {
+        var count = 0
+        weak var surface: RemoteLayerSurface?
+        @objc func pressed(_ sender: NSButton) {
+            count += 1
+            sender.title = "Pressed \(count)"
+            surface?.contentDidChange()
+        }
+    }
+
+    /// The element of this process with `identifier`, as an assistive app holds it. A process may ask itself without
+    /// the accessibility permission, and from the main thread it gets the codes another process gets. AppKit serves an
+    /// app's elements only once it has launched, which a test's process otherwise never does.
+    private func client(_ identifier: String) -> AXUIElement? {
+        NSApp.finishLaunching()
+        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        func find(_ element: AXUIElement, _ depth: Int) -> AXUIElement? {
+            if read(element, "AXIdentifier") as? String == identifier { return element }
+            guard depth < 20 else { return nil }
+            return (read(element, "AXChildren") as? [AXUIElement] ?? []).lazy.compactMap { find($0, depth + 1) }.first
+        }
+        let windows = read(AXUIElementCreateApplication(getpid()), "AXWindows") as? [AXUIElement] ?? []
+        return windows.lazy.compactMap { find($0, 0) }.first
+    }
+
+    /// A press worked and was reported as failed, because the helper read its tree while AppKit waited out the press;
+    /// a client that believes the report presses again, and a checkbox went on and off (CuaDriver, 2026-12-22).
+    /// Needs a display: a window is one of the app's only on a screen.
+    @Test(.enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } }, arguments: ["button", "checkbox"])
+    func aPressAnswersThatItWorkedAndIsDoneOnce(_ kind: String) async throws {
+        let presses = Presses()
+        let button = kind == "button" ? NSButton(title: "Press Me", target: presses, action: #selector(Presses.pressed))
+            : NSButton(checkboxWithTitle: "Check", target: presses, action: #selector(Presses.pressed))
+        button.setAccessibilityIdentifier("pressed.\(kind)")
+        let pane = try Pane(button)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        let surface = try #require(pane.surface)
+        surface.pause(false)
+        presses.surface = surface
+        func trees() -> Int { pane.messages.filter { if case .surface(_, .accessibilityTree) = $0 { true } else { false } }.count }
+        for press in 1...3 {
+            surface.accessibilitySent = nil  // the tree may go at once: nothing but the press holds it back
+            let element = try #require(client("pressed.\(kind)")), before = trees()
+            #expect(AXUIElementPerformAction(element, "AXPress" as CFString).rawValue == AXError.success.rawValue)
+            #expect(presses.count == press)
+            try await pane.until { trees() > before }  // the change still reaches cmux, after the answer
+        }
+    }
+
+    /// The same for a client's focus request, which waits for cmux's keyboard.
+    @Test func theTreeWaitsForTheKeyboardAsked() async throws {
+        let field = Counting(string: "")
+        let pane = try Pane(field)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        let surface = try #require(pane.surface)
+        surface.pause(false)
+        surface.accessibilitySent = nil
+        surface.contentChanged()
+        field.reads = 0
+        surface.takeHostKeyboard()  // cmux does not answer here: the whole wait
+        #expect(field.reads == 0)
+        try await pane.until { field.reads > 0 }
+    }
+
+    @MainActor final class Counting: NSTextField {
+        var reads = 0
+        override func accessibilityChildren() -> [Any]? {
+            reads += 1
+            return super.accessibilityChildren()
+        }
     }
 
     @Test func aPointFindsTheControlUnderIt() async throws {
