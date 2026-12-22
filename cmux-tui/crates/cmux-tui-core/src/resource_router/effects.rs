@@ -431,3 +431,16 @@ fn hex_digest(digest: &[u8; 32]) -> String {
 #[cfg(test)]
 #[path = "effects_tests.rs"]
 mod tests;
+
+pub(super) fn indeterminate_error(idempotency_key: &str, operation: &str) -> ResourceError {
+    ResourceError::new(
+        "mutation.indeterminate",
+        "the external effect may have run before its outcome was recorded",
+        json!({
+            "idempotency_key":idempotency_key,
+            "operation":operation,
+            "recovery":"inspect_state_then_retry_with_new_key",
+        }),
+        false,
+    )
+}
