@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""The iPhone list bench runs at the text size it asks for.
+
+The slot's simulator keeps its text size across runs. A stills run at an accessibility size left one slot there, and
+a day of the Workspaces list bench (old and Metal alike) measured a list that fit two rows on the screen, with the pin
+phase failing at n50 for want of a row in view. cmux-next-ios/scripts/list-bench-ios.sh now sets the size before each
+launch (`--content-size`, default `large`), reads it back, refuses a run whose simulator reads another size, and records
+the size in the run's host.json.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "cmux-next-ios/scripts/list-bench-ios.sh"
+
+
+class ListBenchContentSizeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.source = SCRIPT.read_text()
+
+    def test_a_bad_size_is_refused_before_any_host_is_touched(self) -> None:
+        run = subprocess.run(["bash", str(SCRIPT), "--content-size", "huge"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("bad --content-size huge", run.stderr)
+
+    def test_the_default_is_the_systems_default_size(self) -> None:
+        self.assertRegex(self.source, r"(?m)^video=0;.*\bcontent_size=large;")
+
+    def test_the_size_is_set_and_read_back_before_the_launch(self) -> None:
+        set_at = self.source.index("content_size $content_size\"")
+        check_at = self.source.index('[[ "$content_size_read" == "$content_size" ]] || die')
+        relaunch_at = self.source.index('hostsh "relaunch ')
+        self.assertLess(set_at, check_at)
+        self.assertLess(check_at, relaunch_at)
+
+    def test_host_json_names_the_size_read(self) -> None:
+        line = next(l for l in self.source.splitlines() if "host.json" in l and l.startswith("printf"))
+        self.assertIn('"contentSize": "%s"', line)
+        self.assertIn('"$content_size_read"', line)
+
+    def test_every_size_simctl_takes_is_accepted(self) -> None:
+        pattern = re.search(r'\[\[ "\$content_size" =~ (\^.*\$) \]\]', self.source)
+        self.assertIsNotNone(pattern)
+        accepted = re.compile(pattern.group(1))
+        for size in ["extra-small", "large", "extra-extra-extra-large", "accessibility-large",
+                     "accessibility-extra-extra-extra-large"]:
+            self.assertTrue(accepted.fullmatch(size), size)
+        self.assertFalse(accepted.fullmatch("accessibility-small"))
+
+
+if __name__ == "__main__":
+    unittest.main()
