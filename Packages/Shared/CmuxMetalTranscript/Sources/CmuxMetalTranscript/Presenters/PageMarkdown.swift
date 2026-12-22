@@ -98,7 +98,7 @@ public struct PageWords: Equatable, Sendable, ExpressibleByStringLiteral, Expres
 extension PageWords: Codable {
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer()
-        if let plain = try? value.decode(String.self) { self.init(stringLiteral: plain) } else { spans = try value.decode([PageSpan].self) }
+        if let plain = try? value.decode(String.self) { self.init(stringLiteral: plain) } else { self.init(try value.decode([PageSpan].self)) }
     }
 
     public func encode(to encoder: Encoder) throws {
