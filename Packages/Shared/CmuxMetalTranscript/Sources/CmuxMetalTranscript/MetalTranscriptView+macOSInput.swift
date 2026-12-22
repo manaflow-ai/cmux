@@ -31,22 +31,24 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     /// What a wheel gesture scrolls.
     enum WheelTarget {
-        case transcript, box(TranscriptViewport.SidewaysHit)
+        case transcript, box(TranscriptViewport.SidewaysHit), run(String)
     }
 
     /// One wheel event at `point`. A gesture scrolls one thing to its end, momentum included, picked by the way it first
-    /// moves, as Chromium latches one: a sideways swipe over a table or card with more past its edge scrolls that,
-    /// anything else the transcript. `begins`: a new gesture, or a wheel's notch (Shift turns those sideways).
+    /// moves, as Chromium latches one: a sideways swipe over a table or card with more past its edge scrolls that, one up
+    /// or down over a long output, diff or run of calls with more that way scrolls it, anything else the transcript. `begins`: a new gesture, or a wheel's notch (Shift turns those sideways).
     func wheel(by delta: CGVector, at point: CGPoint, begins: Bool) {
         if begins { wheelTarget = nil }
         if wheelTarget == nil, delta != .zero {
             let box = abs(delta.dx) > abs(delta.dy) ? surface.viewport.sidewaysBox(at: point) : nil
-            wheelTarget = box.map { .box($0) } ?? .transcript
+            wheelTarget = box.map { .box($0) } ?? surface.viewport.scrollBox(at: point, by: -Double(delta.dy)).map { .run($0) } ?? .transcript
         }
         if case .box(let hit) = wheelTarget {
             surface.viewport.sideways.glides = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             surface.scrollSideways(surface.viewport.sidewaysBox(at: point).flatMap { $0.key == hit.key ? $0 : nil } ?? hit,
                                    by: -delta.dx)
+        } else if case .run(let key) = wheelTarget {
+            surface.scrollBox(key, by: -Double(delta.dy))
         } else {
             surface.scroll(by: -Double(delta.dy))
         }

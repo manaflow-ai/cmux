@@ -154,6 +154,11 @@ public final class TranscriptSurface {
         if viewport.sideways.scroll(hit.key, hit.box, by: delta) { needsDraw = true }
     }
 
+    /// Scrolls the output, diff or run of calls a gesture is on by `delta` (down: more of its end).
+    public func scrollBox(_ key: String, by delta: Double) {
+        if document.scrollBox(key, by: delta) { needsDraw = true }
+    }
+
     public func setOffset(_ offset: Double, byReader: Bool) {
         viewport.setOffset(offset, byReader: byReader)
         if byReader { lastScroll = CACurrentMediaTime() }
@@ -304,6 +309,7 @@ public final class TranscriptSurface {
     public func autoscroll(pointer point: CGPoint, frameSeconds: Double) -> Bool {
         guard drag != nil else { return false }
         let sideways = autoscrollSideways(pointer: point, frameSeconds: frameSeconds)
+        if autoscrollBox(pointer: point, frameSeconds: frameSeconds) { return true }
         let height = viewport.height
         let past = point.y < 0 ? Double(point.y) : point.y > CGFloat(height) ? Double(point.y) - height : 0
         guard past != 0 else { return sideways }
@@ -313,6 +319,18 @@ public final class TranscriptSurface {
         guard viewport.offset != before else { return sideways }
         autoscrolledDuringDrag = true
         lastScroll = CACurrentMediaTime()
+        extendSelection(to: point)
+        needsDraw = true
+        return true
+    }
+
+    /// The same in the long output, diff or run of calls the drag began in, while it has more that way.
+    private func autoscrollBox(pointer point: CGPoint, frameSeconds: Double) -> Bool {
+        guard let drag, let box = viewport.boxEdges(ofBlock: drag.anchorLower.block) else { return false }
+        let past = Double(point.y) < box.top ? Double(point.y) - box.top : max(0, Double(point.y) - box.bottom)
+        guard past != 0 else { return false }
+        let pointsPerSecond = min(1200, 120 + abs(past) * 18)
+        guard document.scrollBox(box.key, by: (past < 0 ? -pointsPerSecond : pointsPerSecond) * frameSeconds) else { return false }
         extendSelection(to: point)
         needsDraw = true
         return true

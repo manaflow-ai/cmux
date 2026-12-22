@@ -238,7 +238,8 @@ public final class MetalTranscriptNSView: NSView {
                     element.setAccessibilityRole(.button)
                     element.setAccessibilityLabel(control.label)
                     element.setAccessibilityParent(self)
-                    let frame = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    let place = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    guard let frame = visible.shown(place) else { continue }
                     element.setAccessibilityFrameInParentSpace(
                         NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
                     element.press = { [weak self] in
@@ -260,7 +261,7 @@ public final class MetalTranscriptNSView: NSView {
                         let right = min(max(place.maxX - look.offset, left + 1), box.maxX)
                         place = CGRect(x: left, y: place.minY, width: right - left, height: place.height)
                     }
-                    let frame = place.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    guard let frame = visible.shown(place.offsetBy(dx: 0, dy: CGFloat(visible.y))) else { continue }
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.link)
                     element.setAccessibilityLabel((laid.text as NSString).substring(with: range))

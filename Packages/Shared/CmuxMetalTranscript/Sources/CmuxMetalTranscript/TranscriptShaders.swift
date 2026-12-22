@@ -12,10 +12,16 @@ enum TranscriptShaders {
         float4 color;    // straight sRGB
         float radius;    // pixels
         uint corners;    // 1 TL, 2 TR, 4 BR, 8 BL
-        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons)
+        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons); from bit 8 on: its Band
         float stroke;    // pixels: a border inside the rect's edge
         float4 strokeColor;
         float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade (below 0: an even one); right 0: none
+    };
+
+    // The boxes a run scrolls in: each one's top and bottom edge, and each edge's fade, in pixels.
+    struct Band {
+        float4 inner;
+        float4 outer;
     };
 
     struct Uniforms {
@@ -35,17 +41,26 @@ enum TranscriptShaders {
         float stroke;
         float4 strokeColor;
         float4 clip [[flat]];
+        float4 inner [[flat]];
+        float4 outer [[flat]];
     };
 
     vertex Fragment transcript_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
                                       const device Instance *instances [[buffer(0)]],
-                                      constant Uniforms &uniforms [[buffer(1)]]) {
+                                      constant Uniforms &uniforms [[buffer(1)]],
+                                      const device Band *bands [[buffer(2)]]) {
         Instance i = instances[iid];
+        Band band = bands[i.kind >> 8];
         float2 corner = float2(float(vid & 1), float((vid >> 1) & 1));
         float2 pixel = i.origin + corner * i.size;
         if (i.clip.y > 0) {
             pixel.x = clamp(pixel.x, i.clip.x, i.clip.y);
             corner.x = i.size.x > 0 ? (pixel.x - i.origin.x) / i.size.x : 0;
+        }
+        if (i.kind >> 8) {
+            float top = max(band.inner.x, band.outer.x);
+            pixel.y = clamp(pixel.y, top, max(top, min(band.inner.y, band.outer.y)));
+            corner.y = i.size.y > 0 ? (pixel.y - i.origin.y) / i.size.y : 0;
         }
         Fragment out;
         out.position = float4(pixel.x / uniforms.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / uniforms.viewport.y * 2.0, 0, 1);
@@ -56,10 +71,12 @@ enum TranscriptShaders {
         out.size = i.size;
         out.radius = i.radius;
         out.corners = i.corners;
-        out.kind = i.kind;
+        out.kind = i.kind & 0xFF;
         out.stroke = i.stroke;
         out.strokeColor = i.strokeColor;
         out.clip = i.clip;
+        out.inner = band.inner;
+        out.outer = band.outer;
         return out;
     }
 
@@ -86,6 +103,13 @@ enum TranscriptShaders {
         if (t >= 0.6) return mix(0.8, 1.0, (t - 0.6) / 0.4);
         if (t >= 0.3) return mix(0.45, 0.8, (t - 0.3) / 0.3);
         return mix(0.0, 0.45, max(t, 0.0) / 0.3);
+    }
+
+    // How much shows at `y` in a box whose edges fade evenly while more lies past them.
+    float band_ink(float y, float4 band) {
+        float top = band.z > 0 ? clamp((y - band.x) / band.z, 0.0, 1.0) : 1.0;
+        float bottom = band.w > 0 ? clamp((band.y - y) / band.w, 0.0, 1.0) : 1.0;
+        return top * bottom;
     }
 
     float4 quad_ink(Fragment in, texture2d<float> mono, texture2d<float> colorAtlas, texture2d<float> image) {
@@ -133,6 +157,7 @@ enum TranscriptShaders {
                                         texture2d<float> colorAtlas [[texture(1)]],
                                         texture2d<float> image [[texture(2)]]) {
         float4 ink = quad_ink(in, mono, colorAtlas, image);
+        ink *= band_ink(in.position.y, in.inner) * band_ink(in.position.y, in.outer);
         if (in.clip.y <= 0) return ink;
         return ink * edge_ink(in.position.x - in.clip.x, in.clip.z) * edge_ink(in.clip.y - in.position.x, in.clip.w);
     }

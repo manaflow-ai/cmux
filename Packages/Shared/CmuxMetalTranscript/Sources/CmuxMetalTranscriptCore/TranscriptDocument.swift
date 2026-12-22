@@ -13,7 +13,7 @@ public final class TranscriptDocument {
     public private(set) var blocks: [Block] = []
     /// The index of each item's first block.
     private var itemStarts: [Int] = []
-    public private(set) var heights = HeightIndex()
+    public private(set) var heights = PageHeights()
     private var exact: [Bool] = []
     private var cache: [Int: LaidBlock] = [:]
     private var epoch: UInt64 = 0
@@ -67,6 +67,7 @@ public final class TranscriptDocument {
 
     /// Appends items (a new turn): O(their size).
     public func append(_ newItems: [TranscriptItem]) {
+        defer { foldBoxes() }
         for item in newItems {
             // The previous item's last block stays its item's last (a prompt bubble's or a card's bottom edge);
             // it is laid out again only for what now follows it.
@@ -87,7 +88,9 @@ public final class TranscriptDocument {
         let itemIndex = items.count - 1
         items[itemIndex].text.append(contentsOf: bytes)
         switch items[itemIndex].kind {
-        case .text, .thought: rescanTail(of: itemIndex)
+        case .text, .thought:
+            rescanTail(of: itemIndex)
+            foldBoxes()
         case .tool, .diff, .image: replaceItem(at: itemIndex, with: items[itemIndex])
         }
     }
@@ -114,6 +117,7 @@ public final class TranscriptDocument {
         heights.rebuild(newHeights)
         for i in start..<(start + scanned.count) { heights.set(i, estimate(i)) }
         shiftCache(from: start, oldEnd: end, delta: delta)
+        foldBoxes()
     }
 
     private func rescanTail(of itemIndex: Int) {
@@ -228,7 +232,61 @@ public final class TranscriptDocument {
         var estimates = [Double](repeating: 0, count: blocks.count)
         for index in blocks.indices { estimates[index] = estimate(index) }
         heights.rebuild(estimates)
+        foldBoxes()
     }
+
+    // MARK: Boxes
+
+    /// Folds the runs that show in a box of their own height, from the first block an edit touched. Every edit ends here.
+    func foldBoxes() {
+        var from = blocks.count, first = items.count
+        while true {
+            from = heights.unfold(from: from)
+            guard from < blocks.count else { break }
+            // A run of calls is folded whole, from its first call.
+            first = Int(blocks[from].item)
+            if let run = presenter.runBox(items[first], context: context)?.key {
+                while first > 0, presenter.runBox(items[first - 1], context: context)?.key == run { first -= 1 }
+            }
+            guard itemStarts[first] < from else { break }
+            from = itemStarts[first]
+        }
+        var lines: [ScrollBox] = [], runs: [ScrollBox] = []
+        for index in first..<items.count {
+            let item = items[index], range = itemRange(ofItem: index)
+            if let box = lineBox(item, range) { lines.append(box) }
+            guard let (key, rule) = presenter.runBox(item, context: context) else { continue }
+            if let last = runs.last, last.key == key, last.blocks.upperBound == range.lowerBound {
+                runs[runs.count - 1].blocks = last.blocks.lowerBound..<range.upperBound
+            } else {
+                runs.append(ScrollBox(key: key, blocks: range, rule: rule))
+            }
+        }
+        heights.fold([lines, runs])
+    }
+
+    /// The box `item`'s output or diff lines (among its blocks, `range`) show in.
+    private func lineBox(_ item: TranscriptItem, _ range: Range<Int>) -> ScrollBox? {
+        guard item.kind == .tool || item.kind == .diff else { return nil }
+        func isLine(_ index: Int) -> Bool { blocks[index].kind == .toolLine || blocks[index].kind == .diffLine }
+        guard let first = range.first(where: isLine), let last = range.last(where: isLine) else { return nil }
+        var context = context
+        guard var rule = presenter.lineBox(item, context: context) else { return nil }
+        // Lines that wrap keep no lane, and eight that do not fit the box: only then is their width worth the reading.
+        if last - first >= 8, presenter.keepsLane(item) {
+            context.runWidth = runWidth(last)
+            rule = presenter.lineBox(item, context: context) ?? rule
+        }
+        return ScrollBox(key: item.id, blocks: first..<(last + 1), rule: rule)
+    }
+
+    /// Scrolls box `key` (``PageHeights/boxes(at:x:)``) by `delta`. Returns whether it moved.
+    @discardableResult
+    public func scrollBox(_ key: String, by delta: Double) -> Bool { heights.scroll(key, by: delta) }
+
+    /// Scrolls the boxes block `index` is in just far enough to show it.
+    @discardableResult
+    public func revealInBoxes(_ index: Int) -> Bool { heights.reveal(index) }
 
     public func isLaidOut(_ index: Int) -> Bool { cache[index] != nil }
 
@@ -252,10 +310,10 @@ public final class TranscriptDocument {
     /// Drops the layouts in `range` whose words went stale (``LaidBlock/changesAt``: a message's age), so the frame
     /// lays them out again with the time now. Their heights stay until then. Whether any went.
     @discardableResult
-    public func expire(_ range: Range<Int>) -> Bool {
+    public func expire(_ blocks: some Sequence<Int>) -> Bool {
         var now: Double?
         var any = false
-        for index in range {
+        for index in blocks {
             guard let changes = cache[index]?.changesAt else { continue }
             let time = now ?? clock()
             now = time
@@ -330,13 +388,16 @@ public final class TranscriptDocument {
             && a.meta == b.meta && a.extra == b.extra
     }
 
-    /// Drops laid-out blocks far from `keep` (memory stays flat at any length).
-    public func trimCache(keeping keep: Range<Int>, limit: Int = 3000) {
-        guard cache.count > limit else { return }
-        let margin = limit / 2
-        let low = keep.lowerBound - margin
-        let high = keep.upperBound + margin
-        cache = cache.filter { $0.key >= low && $0.key < high }
+    /// Drops laid-out blocks far from the `shown` ones, which are in order (memory stays flat at any length). What is
+    /// near the ends of a long box's hidden part is near what shows on its other side too.
+    public func trimCache(keeping shown: [Int], limit: Int = 3000) {
+        guard cache.count > limit, let first = shown.first else { return }
+        var near: [ClosedRange<Int>] = [first...first]
+        for index in shown.dropFirst() {
+            if let last = near.last, index <= last.upperBound + 1 { near[near.count - 1] = last.lowerBound...max(last.upperBound, index) } else { near.append(index...index) }
+        }
+        let margin = limit / 2 / near.count
+        cache = cache.filter { entry in near.contains { entry.key >= $0.lowerBound - margin && entry.key <= $0.upperBound + margin } }
     }
 
     /// The layout context of one block: the shared one plus the item before its item, which a presenter's spacing reads
@@ -389,7 +450,12 @@ public final class TranscriptDocument {
 
     // MARK: Queries
 
-    /// The blocks that intersect `offset ..< offset + height`.
+    /// What shows between page offsets `offset` and `offset + height`, from the top down.
+    public func pieces(in offset: Double, height: Double) -> [PageHeights.Piece] {
+        heights.pieces(from: max(0, offset), to: offset + height)
+    }
+
+    /// The blocks that intersect `offset ..< offset + height`, a long box's hidden lines between them included.
     public func blockRange(in offset: Double, height: Double) -> Range<Int> {
         guard !blocks.isEmpty else { return 0..<0 }
         let first = heights.block(at: max(0, offset)).index

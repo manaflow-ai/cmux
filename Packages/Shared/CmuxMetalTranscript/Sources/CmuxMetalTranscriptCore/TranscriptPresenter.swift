@@ -40,6 +40,11 @@ public protocol TranscriptPresenter: AnyObject {
     /// Whether an item's output lines scroll sideways in a box that grows by its thumb's lane when they run past it: its
     /// last line is then laid out knowing how wide they run (``BlockLayoutContext/runWidth``).
     func keepsLane(_ item: TranscriptItem) -> Bool
+    /// The box an item's output or diff lines show in, once they are taller than it (nil: they show whole). `context` has
+    /// the width of the widest line when the item keeps a lane.
+    func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule?
+    /// The box a run of items shows in, and the run's name: the items next to each other that give one name share one box.
+    func runBox(_ item: TranscriptItem, context: BlockLayoutContext) -> (key: String, rule: ScrollBoxRule)?
 }
 
 public extension TranscriptPresenter {
@@ -51,6 +56,8 @@ public extension TranscriptPresenter {
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex { ColorRole.selection.rawValue }
     func lineWidth(_ block: Block, bytes: UnsafeBufferPointer<UInt8>) -> CGFloat { 0 }
     func keepsLane(_ item: TranscriptItem) -> Bool { false }
+    func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? { nil }
+    func runBox(_ item: TranscriptItem, context: BlockLayoutContext) -> (key: String, rule: ScrollBoxRule)? { nil }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the

@@ -60,11 +60,11 @@ extension MacAgentPanePresenter {
     /// One output line of a Shell card: 12/18 mono muted, 12 in; the last closes the card 12 under it and keeps 8
     /// below, as a row's own room. Unwrapped, the lines scroll sideways together between the card's paddings, their right
     /// edge fading while more lies past it, over an 8 px lane for the thumb (`.cv-shell__body[data-cmux-sideways]`).
-    func shellOutputLine(_ text: TextLayout, wraps: Bool, last: Bool, col: Column, context: BlockLayoutContext) -> LaidBlock {
+    func shellOutputLine(_ text: TextLayout, wraps: Bool, live: Bool, last: Bool, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var box: SidewaysBox?, lane: CGFloat = 0
         if !wraps {
             let width = col.right - col.left - 24, thumb = SidewaysBox.Thumb.page
-            if last, max(context.runWidth, text.maxLineWidth) > width + 0.5 { lane = thumb.lane }
+            if last { lane = Self.shellLane(live: live, runWidth: max(context.runWidth, text.maxLineWidth), col: col) }
             box = SidewaysBox(rect: CGRect(x: col.left + 12, y: 0, width: width, height: text.bottom + lane),
                               content: text.maxLineWidth, key: 0, edges: .fadeRight(32), thumb: lane > 0 ? thumb : nil,
                               shared: 0..<text.glyphs.count)
@@ -72,6 +72,55 @@ extension MacAgentPanePresenter {
         let bottom = text.bottom + lane + (last ? 12 : 0)
         let rects = shellSlice(CGRect(x: col.left, y: 0, width: col.right - col.left, height: bottom), top: false, bottom: last)
         return finish(text, height: bottom + (last ? 8 : 0), rects: rects, sideways: box)
+    }
+
+    /// The room under unwrapped output for the thumb: while a line runs past the card, and all the while its command runs,
+    /// so a line that starts or stops running past moves nothing (`.cv-shell__body[data-live]`).
+    static func shellLane(live: Bool, runWidth: CGFloat, col: Column) -> CGFloat {
+        live || runWidth > col.right - col.left - 24 + 0.5 ? SidewaysBox.Thumb.page.lane : 0
+    }
+
+    /// The box a call's output or an edit's lines scroll in once they are more than eight rows tall (blockPartsModel.ts
+    /// `PREVIEW_LINES`; an edit counts its lines, not its rows), its foot fading out while more lies under it. A Shell
+    /// card's keeps a swipe at its end to itself and stays at its newest line while its command runs. An `Edited` card
+    /// shows its files' lines whole.
+    public func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? {
+        guard opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item) else { return nil }
+        let col = column(context.width)
+        var rule = ScrollBoxRule(height: 8 * 18)
+        rule.left = Double(col.left)
+        rule.right = Double(col.right)
+        rule.fadeBottom = 28
+        // Under the last line: its lane or padding, what the card keeps below that, and the row's own room.
+        if item.kind == .diff {
+            if detail == .normal && MacAgentPaneMarks.title(item).hasPrefix("Edited ") || !Self.isLongDiff(item.text) { return nil }
+            rule.under = Double(SidewaysBox.Thumb.code.lane)
+            rule.foot = 16
+        } else if let shell = MacAgentPaneMarks.shell(item) {
+            let live = item.status == .running
+            rule.under = Self.wrapsOutput(shell) ? 0 : Double(Self.shellLane(live: live, runWidth: context.runWidth, col: col))
+            rule.foot = rule.under + 20
+            rule.contains = true
+            rule.follows = live
+        } else {
+            rule.over = 8
+            rule.under = 8
+            rule.foot = 16
+        }
+        return rule
+    }
+
+    /// Whether an edit has more than eight lines, its headers and the hunks' own lines aside.
+    static func isLongDiff(_ patch: [UInt8]) -> Bool {
+        patch.withUnsafeBufferPointer { bytes in
+            var lines = 0, start = 0
+            while start < bytes.count, lines <= 8 {
+                let end = bytes[start...].firstIndex(of: UInt8(ascii: "\n")) ?? bytes.count
+                if end > start, bytes[start] != UInt8(ascii: "@"), !isPatchHeader(bytes, start..<end) { lines += 1 }
+                start = end + 1
+            }
+            return lines > 8
+        }
     }
 
     /// Whether a Shell card's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but

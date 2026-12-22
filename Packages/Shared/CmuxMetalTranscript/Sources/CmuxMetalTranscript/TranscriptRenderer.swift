@@ -20,6 +20,14 @@ struct QuadInstance {
     var clip: SIMD4<Float> = .zero
 }
 
+/// The boxes a run scrolls in, as the shader reads them (`TranscriptShaders.Band`): each one's top and bottom edge and
+/// how far each edge fades, in pixels.
+struct QuadBand: Equatable {
+    static let open = SIMD4<Float>(-1e6, 1e6, 0, 0)
+    var inner = QuadBand.open
+    var outer = QuadBand.open
+}
+
 /// Draws a viewport's visible blocks into a CAMetalLayer: one instanced draw for every rectangle and glyph, one
 /// more per visible image. The CPU work of a frame is a copy of cached glyph positions plus an atlas lookup each.
 final class TranscriptRenderer {
@@ -32,6 +40,8 @@ final class TranscriptRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     private(set) var instances: [QuadInstance] = []
     private var imageQuads: [(QuadInstance, MTLTexture)] = []
+    /// The frame's boxes: a quad's kind carries its place here from bit 8 on. The first is no box.
+    private(set) var bands = [QuadBand()]
     private let emptyTexture: MTLTexture
     private let textureLoader: MTKTextureLoader
     private var imageTextures: [String: MTLTexture] = [:]
@@ -169,6 +179,12 @@ final class TranscriptRenderer {
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(buffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
+        let bandBytes = bands.count * MemoryLayout<QuadBand>.stride
+        if bandBytes <= 4096 {
+            encoder.setVertexBytes(&bands, length: bandBytes, index: 2)
+        } else {
+            encoder.setVertexBuffer(device.makeBuffer(bytes: &bands, length: bandBytes, options: .storageModeShared), offset: 0, index: 2)
+        }
         encoder.setFragmentTexture(atlas.mono, index: 0)
         encoder.setFragmentTexture(atlas.color, index: 1)
         encoder.setFragmentTexture(emptyTexture, index: 2)
@@ -256,6 +272,24 @@ final class TranscriptRenderer {
                      clip: SIMD4((Float(box.rect.minX) * scale).rounded(), right.rounded(), Float(look.left) * scale, fade))
     }
 
+    /// A quad kind of `block`, held in the boxes the block scrolls in: `fades`, it fades at their edges with the text; else
+    /// it is only cut there, but for a box whose fades mask everything in it.
+    private func held(_ kind: UInt32, in block: TranscriptViewport.VisibleBlock, fades: Bool, shift: Float, scale: Float) -> UInt32 {
+        guard let inner = block.bands.first else { return kind }
+        func edges(_ band: PageHeights.Band) -> SIMD4<Float> {
+            let faded: Float = fades || band.fadesAll ? scale : 0
+            return SIMD4(((Float(band.top - (fades ? band.over : 0)) + shift) * scale).rounded(), ((Float(band.bottom) + shift) * scale).rounded(),
+                         Float(band.fadeTop) * faded, Float(band.fadeBottom) * faded)
+        }
+        let band = QuadBand(inner: edges(inner), outer: block.bands.count > 1 ? edges(block.bands[1]) : QuadBand.open)
+        // A box's blocks come one after another, each with quads that fade and quads that do not.
+        for index in stride(from: bands.count - 1, through: max(1, bands.count - 4), by: -1) where bands[index] == band {
+            return kind | UInt32(index) << 8
+        }
+        bands.append(band)
+        return kind | UInt32(bands.count - 1) << 8
+    }
+
     /// The glyphs of `block` in the runs they draw in, each with how it scrolls: all of them; or, of a line that scrolls
     /// with its card's others, the part that shows (one line can run for megabytes) and what stays put beside it.
     private func runs(of block: LaidBlock, _ slide: Slide, scale: Float) -> [(Range<Int>, Slide)] {
@@ -285,6 +319,7 @@ final class TranscriptRenderer {
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
         imageQuads.removeAll(keepingCapacity: true)
+        bands.removeSubrange(1...)
         // Rectangles under text.
         let shift = overlay.shift
         for (position, block) in visible.enumerated() {
@@ -293,7 +328,10 @@ final class TranscriptRenderer {
             // block's top can differ by a pixel's part. A slice that runs on into the next block (a card's middle,
             // square at its foot) meets that top exactly; it showed the page as a 1 px line through a code card
             // (verify 627660d 3-code-stray-line).
-            let step = position + 1 < visible.count ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
+            let step = position + 1 < visible.count && visible[position + 1].index > block.index
+                ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
+            let cut = held(0, in: block, fades: false, shift: shift, scale: scale)
+            let faded = held(0, in: block, fades: true, shift: shift, scale: scale)
             // The card a line scrolls in stays: only a box of the block's own moves its rectangles.
             let box = scrolled(block, scale: scale, veiled: false)
             let slide = block.block.sideways?.shared == nil ? box : Slide()
@@ -308,7 +346,7 @@ final class TranscriptRenderer {
                     origin: SIMD2(Float(rect.rect.minX) * scale - slide.by, (top + Float(rect.rect.minY)) * scale),
                     size: SIMD2(Float(rect.rect.width) * scale, (Float(rect.rect.height) + (joins ? step : 0)) * scale),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
-                    kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor),
+                    kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
             }
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
@@ -318,7 +356,7 @@ final class TranscriptRenderer {
                     instances.append(QuadInstance(
                         origin: SIMD2(Float(control.rect.minX) * scale, (top + Float(control.rect.minY)) * scale),
                         size: SIMD2(Float(control.rect.width) * scale, Float(control.rect.height) * scale),
-                        uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2))
+                        uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
                 }
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
@@ -330,7 +368,7 @@ final class TranscriptRenderer {
                     origin: SIMD2((Float(icon.rect.minX) * scale).rounded(), ((top + Float(icon.rect.minY)) * scale).rounded()),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: color(ink), radius: 0, corners: 0, kind: 4))
+                    color: color(ink), radius: 0, corners: 0, kind: 4 | cut))
             }
             if let frame = block.block.imageFrame {
                 let id = document.items[Int(document.blocks[block.index].item)].id
@@ -345,13 +383,13 @@ final class TranscriptRenderer {
                         origin: SIMD2(left, upper),
                         size: SIMD2(right - left, lower - upper),
                         uv: laid.imageFills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
-                        color: SIMD4(1, 1, 1, 1), radius: Float(laid.imageRadius) * scale, corners: 15, kind: 3), texture))
+                        color: SIMD4(1, 1, 1, 1), radius: Float(laid.imageRadius) * scale, corners: 15, kind: 3 | faded), texture))
                     // Its outline goes over it, on the same pixels (a browser paints an outline above the image).
                     if laid.imageOutline != TranscriptPalette.clear {
                         imageQuads.append((QuadInstance(
                             origin: SIMD2(left, upper), size: SIMD2(right - left, lower - upper), uv: .zero,
                             color: color(TranscriptPalette.clear), radius: Float(laid.imageRadius) * scale, corners: 15,
-                            kind: 2, stroke: scale, strokeColor: color(laid.imageOutline)), emptyTexture))
+                            kind: 2 | faded, stroke: scale, strokeColor: color(laid.imageOutline)), emptyTexture))
                     }
                 }
             }
@@ -371,11 +409,12 @@ final class TranscriptRenderer {
                 guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
                 let slide = block.block.sideways?.shared?.isEmpty == true ? Slide()
                     : scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
+                let fill = held(2, in: block, fades: true, shift: shift, scale: scale)
                 for rect in block.block.selectionRects(lower, upper, contentWidth: CGFloat(width)) {
                     instances.append(QuadInstance(
                         origin: SIMD2(Float(rect.minX) * scale - slide.by, (Float(block.y) + shift + Float(rect.minY)) * scale),
                         size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
-                        uv: .zero, color: selectionColor, radius: 0, corners: 0, kind: 2, // square, as a web page's
+                        uv: .zero, color: selectionColor, radius: 0, corners: 0, kind: fill, // square, as a web page's
                         clip: slide.clip))
                 }
             }
@@ -388,7 +427,7 @@ final class TranscriptRenderer {
             let item = Int(document.blocks[block.index].item)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             let scrolls = scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
-            let glyphs = block.block.glyphs
+            let glyphs = block.block.glyphs, faded = held(0, in: block, fades: true, shift: shift, scale: scale)
             for (run, slide) in runs(of: block.block, scrolls, scale: scale) {
                 let box = slide.clip
                 for index in run {
@@ -408,7 +447,7 @@ final class TranscriptRenderer {
                         size: SIMD2(Float(entry.width), Float(entry.height)),
                         uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
                         color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
-                        radius: 0, corners: 0, kind: entry.color ? 1 : 0, clip: box))
+                        radius: 0, corners: 0, kind: (entry.color ? 1 : 0) | faded, clip: box))
                 }
             }
             // The box's thumb, while it scrolls and a moment after, under the same fades (they mask the whole box).
@@ -420,7 +459,8 @@ final class TranscriptRenderer {
                 instances.append(QuadInstance(
                     origin: SIMD2(Float(look.thumb.minX) * scale, (top + Float(look.thumb.minY)) * scale),
                     size: SIMD2(Float(look.thumb.width) * scale, Float(look.thumb.height) * scale),
-                    uv: .zero, color: ink, radius: Float(look.thumb.height) * scale / 2, corners: 15, kind: 2, clip: box))
+                    uv: .zero, color: ink, radius: Float(look.thumb.height) * scale / 2, corners: 15,
+                    kind: held(2, in: block, fades: false, shift: shift, scale: scale), clip: box))
             }
         }
         roleColors.removeAll()

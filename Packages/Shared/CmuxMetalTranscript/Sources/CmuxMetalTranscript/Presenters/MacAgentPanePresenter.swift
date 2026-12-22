@@ -180,7 +180,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
         switch block.kind {
         case .toolHeader: return first + 32
-        case .toolLine, .toolMore, .diffLine: return opened(item) ? 18 : 0
+        case .diffLine: return opened(item) ? 18 : 0
+        case .toolLine, .toolMore:
+            guard opened(item) else { return 0 }
+            let shell = MacAgentPaneMarks.shell(item), columns = Int(max(20, (column(context.width).proseWidth - 24) / 7.23))
+            let rows = shell.map(Self.wrapsOutput) == false ? 1
+                : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0, columns: columns)
+            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? shell == nil ? 16 : 20 : 0)
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:
@@ -442,7 +448,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         builder.setTabs(every: 4 * Self.hanging(code))
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0, width: col.right - col.left - 24,
                                            lineHeight: .fixed(18), wrap: wraps, hanging: wraps ? Self.hanging(code) : 0)
-        if shell != nil { return shellOutputLine(text, wraps: wraps, last: last, col: col, context: context) }
+        if shell != nil { return shellOutputLine(text, wraps: wraps, live: item.status == .running, last: last, col: col, context: context) }
         let slice = card(CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + (last ? 8 : 0)),
                          top: false, bottom: last)
         return finish(text, height: text.bottom + (last ? 16 : 0), rects: slice)

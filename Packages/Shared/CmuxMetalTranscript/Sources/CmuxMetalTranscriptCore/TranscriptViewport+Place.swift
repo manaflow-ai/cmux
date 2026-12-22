@@ -14,12 +14,7 @@ extension TranscriptViewport {
         followsBottom = false
         guard document.items.indices.contains(item), !document.itemRange(ofItem: item).isEmpty else { return }
         let first = document.firstBlock(ofItem: item)
-        var index = first
-        while index < min(document.blockCount, first + Self.placeReach),
-              document.top(of: index) < document.top(of: first) + within + height {
-            _ = document.laidBlock(index)
-            index += 1
-        }
+        layOut(from: first, to: document.top(of: first) + within + height, most: Self.placeReach)
         setOffset(document.top(of: first) + within, byReader: false)
     }
 

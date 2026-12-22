@@ -97,12 +97,31 @@ public final class TranscriptViewport {
         // past the view's foot, what the next frame draws anyway. A replaced row's estimate can be far under its
         // height (the chat's last footer, which holds the pane's bottom room), so opening the last turn's fold at the
         // end read as still at the bottom, and the next frame's layout pinned the row 41 up (verify 627660d).
-        var index = after
-        while index < document.blockCount, document.top(of: index) < top + height + bottomSlack {
-            _ = document.laidBlock(index)
-            index += 1
-        }
+        layOut(from: after, to: top + height + bottomSlack)
         setOffset(top, byReader: true)
+    }
+
+    /// Lays out what shows from block `block` down to page offset `bottom`, `most` blocks at most.
+    func layOut(from block: Int, to bottom: Double, most: Int = .max) {
+        guard block < document.blockCount else { return }
+        _ = document.laidBlock(block)
+        var laid = 1
+        // A layout changes what shows under it: settle, as a frame does.
+        for _ in 0..<6 {
+            var changed = false
+            for piece in document.heights.pieces(from: document.top(of: block), to: bottom) where !document.isLaidOut(piece.index) {
+                guard laid < most else { return }
+                changed = settle(piece.index).changed || changed
+                laid += 1
+            }
+            if !changed { return }
+        }
+    }
+
+    /// Lays block `index` out: how much taller the page got, and whether the block's own height changed.
+    private func settle(_ index: Int) -> (delta: Double, changed: Bool) {
+        let before = document.heights.height(index), delta = document.laidBlock(index).heightDelta
+        return (delta, document.heights.height(index) != before)
     }
 
     /// The block at the top of the viewport (the reading anchor).
@@ -120,10 +139,11 @@ public final class TranscriptViewport {
     public var readingAnchor: ReadingAnchor {
         guard !followsBottom, document.blockCount > 0 else { return ReadingAnchor(followsBottom: followsBottom, marks: []) }
         let items = document.items
-        let top = document.heights.block(at: offset)
-        let topItem = Int(document.blocks[top.index].item)
+        // Lines of a box scroll there: the box holds the place.
+        let top = document.heights.entry(of: anchorBlock)
+        let topItem = Int(document.blocks[top].item)
         var marks: [(id: String, block: Int, within: Double)] = [
-            (items[topItem].id, top.index - document.firstBlock(ofItem: topItem), top.within),
+            (items[topItem].id, top - document.firstBlock(ofItem: topItem), offset - document.top(of: top)),
         ]
         var below = topItem + 1
         while below < items.count, marks.count < 8 {
@@ -162,13 +182,16 @@ public final class TranscriptViewport {
     /// A new width keeps the block at the top of the viewport, and how far into it the reader was (as a fraction).
     public func setWidth(_ width: CGFloat) {
         guard abs(width - document.context.width) > 0.5 else { return }
-        let anchor = document.heights.block(at: offset)
+        let anchor = document.heights.block(at: offset), entry = document.heights.entry(of: anchor.index)
         let fraction = document.blockCount > 0 ? anchor.within / max(1, document.heights.height(anchor.index)) : 0
+        let inBox = document.blockCount > 0 ? offset - document.top(of: entry) : 0
         document.setWidth(width)
         if followsBottom {
             offset = maxOffset
         } else if document.blockCount > 0 {
-            offset = min(maxOffset, document.top(of: anchor.index) + fraction * document.heights.height(anchor.index))
+            // A box is as tall at any width: a view whose top is in one stays as far into it.
+            let within = entry == anchor.index ? fraction * document.heights.height(anchor.index) : inBox
+            offset = min(maxOffset, document.top(of: entry) + within)
         }
     }
 
@@ -186,6 +209,19 @@ public final class TranscriptViewport {
         public let y: Double
         /// How its sideways box is scrolled and faded now (nil: it has none, or everything fits).
         public let sideways: SidewaysScroll.Look?
+        /// The boxes it shows in, from the viewport's top, the innermost first (``PageHeights/Piece/bands``).
+        public var bands: [PageHeights.Band] = []
+
+        /// The part of it from `top` to `bottom` (from the viewport's top) that its boxes let show.
+        public func shown(_ top: Double, _ bottom: Double) -> (top: Double, bottom: Double) {
+            bands.reduce((top, bottom)) { (min(max($0.0, $1.top), $1.bottom), max(min($0.1, $1.bottom), $1.top)) }
+        }
+
+        /// The part of `rect` its boxes let show; nil when they hide it all.
+        public func shown(_ rect: CGRect) -> CGRect? {
+            let (top, bottom) = shown(Double(rect.minY), Double(rect.maxY))
+            return bands.isEmpty ? rect : bottom - top < 0.5 ? nil : CGRect(x: rect.minX, y: top, width: rect.width, height: bottom - top)
+        }
     }
 
     /// What this frame draws. Lays out (on this thread) any visible block the background has not, keeping the
@@ -194,57 +230,68 @@ public final class TranscriptViewport {
     public func frame() -> (blocks: [VisibleBlock], syncLayouts: Int) {
         guard document.blockCount > 0, height > 0 else { lastFrameVisible = []; return ([], 0) }
         var syncLayouts = 0
+        var pieces = document.pieces(in: offset, height: height)
         // Words that read the time (a message's age) are laid out again once they went stale.
-        document.expire(document.blockRange(in: offset, height: height))
+        document.expire(pieces.lazy.map(\.index))
         // Layout changes heights, which changes what is visible: settle (estimates are close, so 1-3 passes).
         for _ in 0..<6 {
             let anchor = anchorBlock
-            let range = document.blockRange(in: offset, height: height)
             var changed = false
-            for index in range where !document.isLaidOut(index) {
-                let (_, delta) = document.laidBlock(index)
+            for index in pieces.lazy.map(\.index) where !document.isLaidOut(index) {
+                let laid = settle(index)
                 syncLayouts += 1
-                if delta != 0 {
-                    applyHeightChange(block: index, delta: delta, anchor: anchor)
+                if laid.changed {
+                    applyHeightChange(block: index, delta: laid.delta, anchor: anchor)
                     changed = true
                 }
             }
             if !changed { break }
+            pieces = document.pieces(in: offset, height: height)
         }
-        let range = document.blockRange(in: offset, height: height)
-        var visible: [VisibleBlock] = []
-        visible.reserveCapacity(range.count)
-        var y = document.top(of: range.lowerBound) - offset
-        for index in range {
-            let laid = document.laidBlock(index).block
-            // Half a pixel rounds up on both sides of the viewport's top: `rounded()` took a block above it (y < 0)
-            // down and the next one up, a pixel apart for a whole-pixel height (verify 627660d 3-code-stray-line).
-            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y,
-                                        sideways: box(index, laid).flatMap { sideways.look(sidewaysKey(index, $0), $0) }))
-            y += document.heights.height(index)
+        let visible = pieces.map { piece -> VisibleBlock in
+            let laid = document.laidBlock(piece.index).block
+            return VisibleBlock(index: piece.index, block: laid, y: snapped(piece.top - offset),
+                                sideways: box(piece.index, laid).flatMap { sideways.look(sidewaysKey(piece.index, $0), $0) },
+                                bands: piece.bands.map { band in
+                                    var band = band
+                                    band.top = snapped(band.top - offset)
+                                    band.bottom = snapped(band.bottom - offset)
+                                    return band
+                                })
         }
-        prefetchAround(range)
-        document.trimCache(keeping: range)
+        prefetchAround(pieces)
+        document.trimCache(keeping: pieces.map(\.index))
         lastFrameVisible = visible
         return (visible, syncLayouts)
     }
 
-    private var lastPrefetch: Range<Int>?
+    /// On a whole pixel. Half a pixel rounds up on both sides of the viewport's top: `rounded()` took a block above it
+    /// (y < 0) down and the next one up, a pixel apart for a whole-pixel height (verify 627660d 3-code-stray-line).
+    private func snapped(_ y: Double) -> Double { scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y }
 
-    private func prefetchAround(_ range: Range<Int>) {
+    private var lastPrefetch: [Int]?
+    /// How many lines past each end of what a long box shows are laid out ahead: one swipe's worth.
+    private static let boxReach = 40
+
+    private func prefetchAround(_ shown: [PageHeights.Piece]) {
         let margin = height * prefetchScreens
-        let wide = document.blockRange(in: max(0, offset - margin), height: height + 2 * margin)
-        guard wide != lastPrefetch else { return }
-        lastPrefetch = wide
-        // Nearest first: below then above, outward.
+        let below = document.pieces(in: offset + height, height: margin).map(\.index)
+        let above = offset > 0 ? document.heights.pieces(from: max(0, offset - margin), to: offset).map(\.index) : []
+        // Nearest first: a box's hidden lines, then below and above, outward.
         var order: [Int] = []
-        order.reserveCapacity(wide.count)
-        var below = range.upperBound
-        var above = range.lowerBound - 1
-        while below < wide.upperBound || above >= wide.lowerBound {
-            if below < wide.upperBound { order.append(below); below += 1 }
-            if above >= wide.lowerBound { order.append(above); above -= 1 }
+        order.reserveCapacity(below.count + above.count)
+        for (at, piece) in shown.enumerated() where !piece.bands.isEmpty {
+            if at == 0 || shown[at - 1].index < piece.index - 1 { order += (max(0, piece.index - Self.boxReach)..<piece.index).reversed() }
+            if at + 1 == shown.count || shown[at + 1].index > piece.index + 1 {
+                order += (piece.index + 1)..<max(piece.index + 1, min(document.blockCount, piece.index + 1 + Self.boxReach))
+            }
         }
+        for step in 0..<max(below.count, above.count) {
+            if step < below.count { order.append(below[step]) }
+            if step < above.count { order.append(above[above.count - 1 - step]) }
+        }
+        guard order != lastPrefetch else { return }
+        lastPrefetch = order
         document.prefetch(order, anchor: { [weak self] in self?.anchorBlock ?? 0 }) { [weak self] landed, anchor in
             guard let self else { return }
             for (index, delta) in landed { self.applyHeightChange(block: index, delta: delta, anchor: anchor) }
@@ -295,6 +342,7 @@ public struct TranscriptAccessibilityItem {
                                width: CGFloat) -> [TranscriptAccessibilityItem] {
         var out: [TranscriptAccessibilityItem] = []
         var current: (item: Int, top: Double, bottom: Double, text: [String], links: [String])?
+        var lastBlock = -1
         func flush() {
             guard let current else { return }
             let item = document.items[current.item]
@@ -318,11 +366,15 @@ public struct TranscriptAccessibilityItem {
             let item = Int(document.blocks[visible.index].item)
             // Chrome (an action row) is read as its buttons, not as an item.
             guard item < document.items.count, !document.presenter.isChrome(document.items[item]) else { continue }
+            let shown = visible.shown(visible.y, visible.y + Double(visible.block.height))
             if current?.item != item {
                 flush()
-                current = (item, visible.y, visible.y, [], [])
+                current = (item, shown.top, shown.top, [], [])
             }
-            current?.bottom = visible.y + Double(visible.block.height)
+            current?.bottom = shown.bottom
+            // A long box's first and last line can show in two parts.
+            if visible.index == lastBlock { continue }
+            lastBlock = visible.index
             current?.text.append(visible.block.text)
             current?.links.append(contentsOf: visible.block.links)
         }
