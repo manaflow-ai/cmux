@@ -9,7 +9,7 @@ protocol VoiceSpeechModel: AnyObject, Sendable {
     /// Loads the model, fetching it the first time (`progress`: the fraction fetched).
     func prepare(progress: @escaping @Sendable (Double) -> Void) async throws
     /// More sound (16 kHz mono).
-    func hear(_ samples: AVAudioPCMBuffer) async throws -> [VoiceWords]
+    func hear(_ samples: [Float]) async throws -> [VoiceWords]
     /// Forgets the sentence in progress.
     func reset() async
 }
@@ -72,7 +72,7 @@ final class MicrophoneVoiceListener: VoiceListening {
             return
         }
         guard !Task.isCancelled else { return }
-        let sound: AsyncStream<AVAudioPCMBuffer>
+        let sound: AsyncStream<[Float]>
         do {
             sound = try openMicrophone()
         } catch {
@@ -82,10 +82,10 @@ final class MicrophoneVoiceListener: VoiceListening {
         }
         watchInterruptions(sink)
         sink.yield(.ready)
-        for await buffer in sound {
+        for await samples in sound {
             guard !Task.isCancelled else { break }
             do {
-                for words in try await model.hear(buffer) {
+                for words in try await model.hear(samples) {
                     switch words {
                     case .partial(let text): sink.yield(.partial(text))
                     case .final(let text): sink.yield(.final(text))
@@ -101,7 +101,7 @@ final class MicrophoneVoiceListener: VoiceListening {
     }
 
     /// The microphone's sound as the model takes it.
-    private func openMicrophone() throws -> AsyncStream<AVAudioPCMBuffer> {
+    private func openMicrophone() throws -> AsyncStream<[Float]> {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
         try session.setActive(true)
@@ -110,7 +110,7 @@ final class MicrophoneVoiceListener: VoiceListening {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, let converter = VoiceSoundConverter(from: format) else { throw AudioSessionRecorderError.couldNotStart }
         // A slow moment loses the oldest sound instead of growing without end.
-        let (stream, sink) = AsyncStream.makeStream(of: AVAudioPCMBuffer.self, bufferingPolicy: .bufferingNewest(64))
+        let (stream, sink) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingNewest(64))
         input.installTap(onBus: 0, bufferSize: 2048, format: format, block: Self.tap(converter, sink))
         engine.prepare()
         try engine.start()
@@ -120,7 +120,7 @@ final class MicrophoneVoiceListener: VoiceListening {
 
     /// Off the main actor: the audio thread calls it.
     private nonisolated static func tap(_ converter: VoiceSoundConverter,
-                                        _ sink: AsyncStream<AVAudioPCMBuffer>.Continuation) -> AVAudioNodeTapBlock {
+                                        _ sink: AsyncStream<[Float]>.Continuation) -> AVAudioNodeTapBlock {
         { buffer, _ in
             if let sound = converter.convert(buffer) { sink.yield(sound) }
         }
@@ -171,7 +171,7 @@ final class VoiceSoundConverter: @unchecked Sendable {
         ratio = format.sampleRate / input.sampleRate
     }
 
-    func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    func convert(_ buffer: AVAudioPCMBuffer) -> [Float]? {
         let room = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
         guard let format = Self.format, let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: room) else { return nil }
         nonisolated(unsafe) var given = false
@@ -182,7 +182,8 @@ final class VoiceSoundConverter: @unchecked Sendable {
             defer { given = true }
             return given ? nil : input
         }
-        return failure == nil && out.frameLength > 0 ? out : nil
+        guard failure == nil, out.frameLength > 0, let samples = out.floatChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: samples, count: Int(out.frameLength)))
     }
 }
 #endif

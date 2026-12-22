@@ -40,9 +40,9 @@ actor ParakeetSpeechModel: VoiceSpeechModel {
         await reset()
     }
 
-    func hear(_ samples: AVAudioPCMBuffer) async throws -> [VoiceWords] {
-        nonisolated(unsafe) let samples = samples
-        _ = try await recognizer.process(audioBuffer: samples)
+    func hear(_ samples: [Float]) async throws -> [VoiceWords] {
+        guard let sound = Self.buffer(samples) else { return [] }
+        _ = try await recognizer.process(audioBuffer: sound)
         let words = await recognizer.getPartialTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
         if await recognizer.eouDetected {
             last = ""
@@ -53,6 +53,16 @@ actor ParakeetSpeechModel: VoiceSpeechModel {
         guard words != last else { return [] }
         last = words
         return words.isEmpty ? [] : [.partial(words)]
+    }
+
+    /// 16 kHz mono samples as the recognizer takes them.
+    private static func buffer(_ samples: [Float]) -> sending AVAudioPCMBuffer? {
+        guard !samples.isEmpty, let format = VoiceSoundConverter.format,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let room = buffer.floatChannelData?[0] else { return nil }
+        room.update(from: samples, count: samples.count)
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        return buffer
     }
 
     func reset() async {
