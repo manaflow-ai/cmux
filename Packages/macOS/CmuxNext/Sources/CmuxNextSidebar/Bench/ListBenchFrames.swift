@@ -25,6 +25,10 @@ final class ListBenchFrames {
         var over8ms = 0, over16ms = 0, hitches = 0
         var hitchRatioMsPerS = 0.0
         var cpuP50 = 0.0, cpuP95 = 0.0, cpuP99 = 0.0, cpuMax = 0.0
+        /// The main thread's time over every frame, and the frames it took more than 16 ms in: a percentile alone
+        /// does not tell a change done in one heavy frame from the same work spread over two (n5000 pin, r17: Metal
+        /// CPU p95 42 ms against 32, with fewer frames over 16 ms and a lower p99).
+        var cpuTotalMs = 0.0, cpuOver16 = 0
         var blankFrames = 0
         var refreshMs = 0.0
     }
@@ -111,6 +115,7 @@ final class ListBenchFrames {
             hitches: hitches, hitchRatioMsPerS: seconds > 0 ? hitchMs / seconds : 0,
             cpuP50: Self.percentile(cpu, 0.5), cpuP95: Self.percentile(cpu, 0.95),
             cpuP99: Self.percentile(cpu, 0.99), cpuMax: cpu.max() ?? 0,
+            cpuTotalMs: cpu.reduce(0, +), cpuOver16: cpu.filter { $0 > 16 }.count,
             blankFrames: blankFrames, refreshMs: refreshMs)
     }
 
@@ -186,6 +191,8 @@ extension ListBenchRecord {
         (mainCpuP50, mainCpuP95, mainCpuP99, mainCpuMax) = (summary.cpuP50, summary.cpuP95, summary.cpuP99, summary.cpuMax)
         blankFrames = summary.blankFrames
         counters["refreshMs"] = summary.refreshMs
+        counters["mainCpuTotalMs"] = summary.cpuTotalMs
+        counters["mainCpuOver16"] = Double(summary.cpuOver16)
     }
 }
 #endif
