@@ -39,12 +39,12 @@ struct PeerChatRemoteResolutionTests {
         services.machines.add(dupA)
         services.machines.add(dupB)
 
-        // Direct canonicalPeerMachineID checks: route host succeeds; sidebar label & duplicate host return nil.
-        #expect(services.machines.canonicalPeerMachineID(peer: "move-vm") == unique.machineID)
+        // Direct canonicalPeerMachineID checks: exact canonical host/route succeeds; short host, sidebar label & duplicate host return nil.
         #expect(services.machines.canonicalPeerMachineID(peer: "move-vm.invalid") == unique.machineID)
+        #expect(services.machines.canonicalPeerMachineID(peer: "move-vm") == nil, "short-host guess must never authorize routing")
         #expect(services.machines.canonicalPeerMachineID(peer: "Move VM") == nil, "sidebar label alone must never authorize routing")
-        #expect(services.machines.canonicalPeerMachineID(peer: "dup-vm") == nil, "ambiguous duplicate host must fail closed")
         #expect(services.machines.canonicalPeerMachineID(peer: "dup-vm.invalid") == nil, "ambiguous duplicate host must fail closed")
+        #expect(services.machines.canonicalPeerMachineID(peer: "alice@dup-vm.invalid") == dupA.machineID)
 
         let routeTabID = "peer-route-tab", routeSession = "peer-route-\(UUID().uuidString)"
         let labelTabID = "peer-label-tab", labelSession = "peer-label-\(UUID().uuidString)"
@@ -66,9 +66,9 @@ struct PeerChatRemoteResolutionTests {
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])
         services.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "local", screens: [screen])]))
 
-        services.agentLanes.lanes[routeSession] = AgentActivityLane(id: routeSession, name: "move-vm/w", title: "w", peer: "move-vm", parent: nil, state: .idle, since: nil, error: nil)
+        services.agentLanes.lanes[routeSession] = AgentActivityLane(id: routeSession, name: "move-vm.invalid/w", title: "w", peer: "move-vm.invalid", parent: nil, state: .idle, since: nil, error: nil)
         services.agentLanes.lanes[labelSession] = AgentActivityLane(id: labelSession, name: "Move VM/w", title: "w", peer: "Move VM", parent: nil, state: .idle, since: nil, error: nil)
-        services.agentLanes.lanes[dupSession] = AgentActivityLane(id: dupSession, name: "dup-vm/w", title: "w", peer: "dup-vm", parent: nil, state: .idle, since: nil, error: nil)
+        services.agentLanes.lanes[dupSession] = AgentActivityLane(id: dupSession, name: "dup-vm.invalid/w", title: "w", peer: "dup-vm.invalid", parent: nil, state: .idle, since: nil, error: nil)
         services.agentLanes.lanes[localSession] = AgentActivityLane(id: localSession, name: "local/w", title: "w", peer: nil, parent: nil, state: .idle, since: nil, error: nil)
         defer {
             for s in [routeSession, labelSession, dupSession, localSession] { services.agentLanes.lanes[s] = nil }
@@ -119,6 +119,7 @@ struct PeerChatRemoteResolutionTests {
         #expect(provider.machine == services.machines.machineName(remote.machineID))
         let config = provider.withOpenFile(["ops": .array([])])
         #expect(config["ops"]?.arrayValue?.contains(.string(DiffPageProvider.openFileOp)) == true)
+        #expect(diff.route(for: key).flatMap(DiffTabRoute.init) == .machine(id: remote.machineID, root: fixture.root.path))
 
         // Once the remote machine is disconnected/removed, openFile must fail closed and never open locally.
         _ = services.machines.removeSSH(remote.machineID)

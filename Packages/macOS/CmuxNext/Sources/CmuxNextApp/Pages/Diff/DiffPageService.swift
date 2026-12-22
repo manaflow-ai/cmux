@@ -149,7 +149,7 @@ final class DiffPageService: InternalPageProvider {
         guard let repository = await tabRuntime.repository(at: folder) else { throw .notRepository }
         let chat = DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services))
         return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: tabRuntime,
-                    in: pane, focus: focus, on: remoteDaemon(for: link), chat: chat, created: created, failed: failed)
+                    in: pane, focus: focus, chat: chat, created: created, failed: failed)
     }
 
     /// Whether an open from a pane on the machine of `link` reads there. A selected chat's diff
@@ -311,9 +311,9 @@ final class DiffPageService: InternalPageProvider {
     /// A store tab came back on `route` (Reopen Closed, relaunch): it shows what that names, read again with its view.
     func restore(_ route: String, for key: String) {
         guard tabs[key] == nil else { return }
-        let restored = DiffTabRoute(route), daemon = restored?.machineID.flatMap { services.machines.daemon(machine: $0) }.flatMap { $0.isLocal ? nil : $0 }, link = daemon.map { services.agentGit.link(for: $0) }
+        let restored = DiffTabRoute(route), link = restored?.machineID.flatMap { services.machines.daemon(machine: $0) }.flatMap { $0.isLocal ? nil : services.agentGit.link(for: $0) }
         tabs[key] = Tab(repository: restored?.repository(reachable: link != nil), source: .default, gitLink: link ?? services.agentGit.local,
-                        runtime: runtime(for: link ?? services.agentGit.local), machine: daemon, route: restored)
+                        runtime: runtime(for: link ?? services.agentGit.local), route: restored)
     }
     func title(forRoute route: String) -> String? { DiffTabRoute(route)?.title }
 
