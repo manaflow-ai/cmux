@@ -17,14 +17,18 @@ if [[ "${CMUX_SCHED_GRANT_CORES:-}" =~ ^[1-9][0-9]?$ ]]; then
   xcode_jobs=(-jobs "$CMUX_SCHED_GRANT_CORES")
   printf 'golden compile parallelism: %s scheduler cores\n' "$CMUX_SCHED_GRANT_CORES"
 fi
-derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
-mkdir -p "$derived"
-derived="$(cd "$derived" && pwd)"
-source_packages="$derived/SourcePackages"
-# Dispatches from other branches can run alongside the production golden compile.
+# Dispatches never share production's mutable tree or publish a source seed.
+files_seed=1
 if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/feat-cmux-next ]]; then
-  source_packages="${RUNNER_TEMP:?}/golden-source-packages"
+  derived="${CMUX_GOLDEN_DERIVED_DATA:-${RUNNER_TEMP:?}/golden-derived-data}"
+  files_seed=0
+else
+  derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
 fi
+if [[ "${CMUX_GOLDEN_SKIP_SEED_PUBLISH:-0}" == 1 ]]; then files_seed=0; fi
+mkdir -p "$derived"
+derived="$(cd "$derived" && pwd -P)"
+source_packages="$derived/SourcePackages"
 package_cache="$source_packages/.package-cache"
 # SwiftPM sources and binary artifacts keyed by the Package.resolved hash: the first job for a lock files its
 # resolved SourcePackages in a host store, every later job clones that (APFS clone, no network) before xcodebuild.
@@ -46,7 +50,17 @@ read_seed_dir="$seed_dir"
 swiftpm_seed_state=none
 if [[ -n "$resolved_key" && -d "$read_seed_dir/SourcePackages" && ! -d "$source_packages/checkouts" ]]; then
   mkdir -p "$source_packages"
-  if cp -cR "$read_seed_dir/SourcePackages/." "$source_packages/" 2>/dev/null; then swiftpm_seed_state=hit; else swiftpm_seed_state=copy-failed; fi
+  if cp -cR "$read_seed_dir/SourcePackages/." "$source_packages/" 2>/dev/null; then
+    swiftpm_seed_state=hit
+    # A cloned seed may name another build's absolute artifact paths.
+    if ! python3 -I scripts/ci/swiftpm_seed_rebase.py "$source_packages"; then
+      rm -rf -- "$source_packages"
+      swiftpm_seed_state=stale
+    fi
+  else
+    swiftpm_seed_state=copy-failed
+    rm -rf -- "$source_packages"
+  fi
 elif [[ -d "$source_packages/checkouts" ]]; then
   swiftpm_seed_state=kept
 else
@@ -142,7 +156,7 @@ if [[ "$swiftpm_seed_state" == hit && "${CMUX_GOLDEN_ALLOW_PACKAGE_FETCH:-0}" !=
   [[ "$status" != 0 ]] || status=1
 fi
 # A green build with a resolved tree and no store entry files it for the next job (atomic rename; best effort).
-if [[ "$status" == 0 && -n "$resolved_key" && ! -d "$seed_dir/SourcePackages" && ! -d "$vol_seed/SourcePackages" && -d "$source_packages/checkouts" ]]; then
+if [[ "$status" == 0 && "$files_seed" == 1 && -n "$resolved_key" && ! -d "$seed_dir/SourcePackages" && ! -d "$vol_seed/SourcePackages" && -d "$source_packages/checkouts" ]]; then
   if mkdir -p "$seed_root" 2>/dev/null && tmp_seed="$(mktemp -d "$seed_root/.tmp.XXXXXX" 2>/dev/null)"; then
     mkdir -p "$tmp_seed/SourcePackages"
     if cp -cR "$source_packages/." "$tmp_seed/SourcePackages/" 2>/dev/null && mv "$tmp_seed" "$seed_dir" 2>/dev/null; then
@@ -151,6 +165,26 @@ if [[ "$status" == 0 && -n "$resolved_key" && ! -d "$seed_dir/SourcePackages" &&
     else
       rm -rf "$tmp_seed"
     fi
+  fi
+fi
+# Capture the required arm64 product while its lease is still held, before any
+# optional x86_64 build can replace it. Failure to produce shadow evidence does
+# not change the required compile verdict.
+if [[ "$status" == 0 && -n "${CMUX_GOLDEN_MANIFEST:-}" ]]; then
+  manifest_start=$SECONDS
+  if manifest_tmp="$(mktemp "${CMUX_GOLDEN_MANIFEST}.XXXXXX")"; then
+    if [[ "${CMUX_GOLDEN_MANIFEST_SHA:-}" =~ ^[0-9a-f]{40}$ ]] &&
+        python3 -I scripts/ci/release_product_manifest.py write \
+        "$derived/Build/Products/Release/cmux.app" "$manifest_tmp" \
+        --sha "${CMUX_GOLDEN_MANIFEST_SHA:?}" --recipe nightly-golden-compile &&
+        mv -f "$manifest_tmp" "$CMUX_GOLDEN_MANIFEST"; then
+      echo "golden product manifest: captured seconds=$((SECONDS - manifest_start))"
+    else
+      rm -f "$manifest_tmp"
+      echo "::warning::golden product manifest unavailable"
+    fi
+  else
+    echo "::warning::golden product manifest temporary file unavailable"
   fi
 fi
 # Optional cross-architecture warming must never change the required arm64 log or verdict.
@@ -215,7 +249,9 @@ if [[ "$status" == 0 && "${CMUX_GOLDEN_X86_64:-1}" == 1 &&
       # Use the existing checksum-keyed package preparation and resolver.
       # If a seed is available, clone it just as the required arm does.
       if [[ ! -d "$x86_source_packages/checkouts" && -n "$resolved_key" && -d "$read_seed_dir/SourcePackages" ]]; then
-        if ! cp -cR "$read_seed_dir/SourcePackages/." "$x86_source_packages/"; then
+        if ! cp -cR "$read_seed_dir/SourcePackages/." "$x86_source_packages/" ||
+           ! python3 -I scripts/ci/swiftpm_seed_rebase.py "$x86_source_packages"; then
+          rm -rf -- "$x86_source_packages"
           echo "golden x86_64 warm: skipped (isolated package seed unavailable)"
           exit "$status"
         fi

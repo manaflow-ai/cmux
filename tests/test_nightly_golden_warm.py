@@ -18,7 +18,7 @@ class GoldenWarmTest(unittest.TestCase):
     def run_golden(self, *, cache="shared", enabled=True, arm_exit=0,
                    arm_fetch=False, x86_exit=9, x86_log_blocked=False,
                    split=False, split_alias=False, split_cache_off=False,
-                   split_clang_map_missing=False, repetitions=1):
+                   split_clang_map_missing=False, repetitions=1, capture_manifest=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -40,7 +40,17 @@ class GoldenWarmTest(unittest.TestCase):
             write(lockfile, lock.decode())
             key = hashlib.sha256(lock).hexdigest()[:16]
             write(f"volume/swiftpm-seed/{key}/SourcePackages/checkouts/fixture", "seeded")
+            write(f"volume/swiftpm-seed/{key}/SourcePackages/artifacts/fixture", "artifact")
+            write(f"volume/swiftpm-seed/{key}/SourcePackages/workspace-state.json",
+                  '{"object":{"artifacts":[{"path":"/previous/SourcePackages/artifacts/fixture"}]}}')
+            shutil.copyfile(ROOT / "scripts/ci/swiftpm_seed_rebase.py",
+                            write("scripts/ci/swiftpm_seed_rebase.py", ""))
             write("scripts/ci/swiftpm_prefetch_binary_artifacts.py", "pass\n")
+            write("scripts/ci/release_product_manifest.py", """import sys
+from pathlib import Path
+product = Path(sys.argv[2]).parents[1] / "fixture-owner"
+Path(sys.argv[3]).write_text(product.read_text())
+""")
             write("scripts/cmux-next/lib/nightly-swift-defines.sh", "CMUX_NIGHTLY_NEXT_SWIFT_DEFINES=''\n")
             write("scripts/cmux-next/lib/swift-size-opt.sh", "swift_size_opt_xcodebuild_args() { :; }\n")
             write("scripts/ci/lib/compile-output-cache.sh", 'cmux_compile_cache_run() { shift 5; "$@"; }\n')
@@ -126,10 +136,24 @@ exit 99
                 "FIXTURE_CALLS": str(calls), "FIXTURE_ARM_EXIT": str(arm_exit),
                 "FIXTURE_ARM_FETCH": str(int(arm_fetch)), "FIXTURE_X86_EXIT": str(x86_exit),
             }
+            manifest = root / "manifest"
+            if capture_manifest:
+                env["CMUX_GOLDEN_MANIFEST"] = str(manifest)
+                env["CMUX_GOLDEN_MANIFEST_SHA"] = "a" * 40
             for _ in range(repetitions):
                 result = subprocess.run(["bash", str(root / "scripts/ci/nightly-golden-compile.sh"), str(log)],
                                         cwd=root, env=env, capture_output=True, text=True, timeout=20)
             self.assertTrue(calls.exists(), result.stdout + result.stderr)
+            import json
+            for tree in [root / "derived"] + ([root / "derived.x86_64"] if split and split_alias is False and
+                                               split_cache_off is False and split_clang_map_missing is False else []):
+                state = tree / "SourcePackages/workspace-state.json"
+                if state.exists():
+                    artifact = json.loads(state.read_text())["object"]["artifacts"][0]["path"]
+                    self.assertEqual(artifact, str(tree / "SourcePackages/artifacts/fixture"))
+            if capture_manifest:
+                self.assertTrue(manifest.exists(), "required arm64 manifest is missing")
+                self.assertEqual(manifest.read_text(), "arm64\n")
             return (result, calls.read_text().splitlines(), log.read_text(),
                     x86_log.read_text() if x86_log.is_file() else "")
 
@@ -186,6 +210,11 @@ exit 99
                 self.assertEqual(calls, ["arm64"])
                 self.assertIn("golden x86_64 warm: skipped", result.stdout)
 
+    def test_manifest_captures_arm_before_optional_shared_product_is_overwritten(self):
+        result, calls, _, _ = self.run_golden(x86_exit=0, capture_manifest=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["arm64", "x86_64"])
+
     def test_repeated_builds_preserve_each_architecture_state(self):
         for split in (False, True):
             with self.subTest(split=split):
@@ -197,6 +226,119 @@ exit 99
                 x86_prior = "x86_64" if split else "arm64"
                 self.assertEqual(primary.count(f"fixture prior owner: {arm_prior}\n"), 2)
                 self.assertEqual(optional.count(f"fixture prior owner: {x86_prior}\n"), 2)
+
+
+class GoldenSlotTest(unittest.TestCase):
+    def test_concurrent_compile_and_manifest_have_distinct_owners(self):
+        import json
+        import sys
+        import time
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / "scripts/ci"
+            scripts.mkdir(parents=True)
+            script = scripts / "nightly-golden-compile.sh"
+            # A second writer to the same tree reproduces a locked build.db.
+            # Hold the first job until the second finishes, including its manifest.
+            script.write_text("""#!/bin/bash
+set -eu
+derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
+mkdir -p "$derived"
+mkdir "$derived/fixture-build.db.lock" || exit 7
+trap 'rmdir "$derived/fixture-build.db.lock"' EXIT
+printf '%s' "$FIXTURE_SHA" > "$derived/product"
+printf '%s' "$derived" > "$1"
+if [[ "$FIXTURE_HOLD" == 1 ]]; then
+    touch "$FIXTURE_READY"
+    while [[ ! -e "$FIXTURE_RELEASE" ]]; do sleep 0.02; done
+fi
+if [[ "$FIXTURE_FAIL" == 1 ]]; then exit 9; fi
+if [[ -n "${CMUX_GOLDEN_MANIFEST:-}" ]]; then
+    cat "$derived/product" > "$CMUX_GOLDEN_MANIFEST"
+fi
+""")
+            home = root / "home"
+            home.mkdir()
+            warm = root / "warm"
+            warm.mkdir()
+            marker = warm / "golden.json"
+            marker.write_text('{"commit":"old"}')
+            runner_temp = root / "runner"
+            runner_temp.mkdir()
+            release = root / "release"
+            ready = root / "ready"
+            wrapper = ROOT / "scripts/ci/nightly_golden_slot.py"
+
+            def start(sha, *, hold=False, fail=False, ref="refs/heads/feat-cmux-next"):
+                log = root / f"{sha}.log"
+                manifest = root / f"{sha}.manifest"
+                env = {**os.environ, "HOME": str(home), "RUNNER_TEMP": str(runner_temp),
+                       "CMUX_CI_WARM_DIR": str(warm), "GITHUB_REPOSITORY_OWNER": "manaflow-ai",
+                       "GITHUB_REF": ref, "FIXTURE_SHA": sha, "FIXTURE_HOLD": str(int(hold)),
+                       "FIXTURE_FAIL": str(int(fail)), "FIXTURE_READY": str(ready),
+                       "FIXTURE_RELEASE": str(release)}
+                env.pop("CMUX_GOLDEN_DERIVED_DATA", None)
+                cmd = ([sys.executable, str(wrapper), "--sha", sha, "--log", str(log),
+                        "--manifest", str(manifest)] if wrapper.is_file()
+                       else ["bash", str(script), str(log)])
+                return subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True), log, manifest
+
+            def finish(proc, expected=0):
+                out, err = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, expected, out + err)
+                return out
+
+            first, log1, manifest1 = start("a" * 40, hold=True)
+            try:
+                deadline = time.monotonic() + 5
+                while not ready.exists() and first.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready.exists())
+                second, log2, manifest2 = start("b" * 40)
+                self.assertIn("isolated-busy", finish(second))
+                self.assertFalse(marker.exists(), "an in-flight retained tree must not be advertised")
+                self.assertNotEqual(log1.read_text(), log2.read_text())
+                self.assertEqual(manifest2.read_text(), "b" * 40)
+            finally:
+                release.touch()
+                finish(first)
+            self.assertEqual(manifest1.read_text(), "a" * 40)
+            self.assertEqual(json.loads(marker.read_text())["commit"], "a" * 40)
+
+            third, log3, _ = start("c" * 40)
+            self.assertIn("retained", finish(third))
+            self.assertEqual(log1.read_text(), log3.read_text())
+            self.assertEqual(json.loads(marker.read_text())["commit"], "c" * 40)
+
+            failed, _, failed_manifest = start("d" * 40, fail=True)
+            finish(failed, expected=9)
+            self.assertFalse(marker.exists())
+            self.assertFalse(failed_manifest.exists())
+            dispatch, log4, _ = start("e" * 40, ref="refs/heads/test")
+            self.assertIn("isolated-dispatch", finish(dispatch))
+            self.assertNotEqual(log1.read_text(), log4.read_text())
+            self.assertFalse(marker.exists())
+
+            # Killing the supervisor must not release its still-running child's lease.
+            release.unlink()
+            ready.unlink()
+            interrupted, interrupted_log, _ = start("f" * 40, hold=True)
+            try:
+                deadline = time.monotonic() + 5
+                while not ready.exists() and interrupted.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready.exists())
+                interrupted.kill()
+                interrupted.wait(timeout=5)
+                survivor, survivor_log, _ = start("1" * 40)
+                self.assertIn("isolated-busy", finish(survivor))
+                self.assertNotEqual(interrupted_log.read_text(), survivor_log.read_text())
+            finally:
+                release.touch()
+                interrupted.communicate(timeout=10)
+            self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":
