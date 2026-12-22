@@ -72,7 +72,8 @@ import Testing
 
     @Test func aProfileDeletedAfterwardsStaysDeleted() async throws {
         try await Self.withFile(Self.alreadyUpdated) { url in
-            let file = BrowserProfileBookFile(url: url, classicProfiles: { Self.classic })
+            let classic = Self.classic
+            let file = BrowserProfileBookFile(url: url, classicProfiles: { classic })
             var book = await file.load()
             try book.delete(Self.personal)
             #expect(!book.recordsToCopy.contains { $0.id == Self.personal }, "nor does a waiting copy bring it back")
@@ -154,7 +155,8 @@ import Testing
     @Test func aDamagedProfileFileIsNotReplaced() async throws {
         try await Self.withFile("{") { url in
             #expect(await Self.load(url, Self.classic) == BrowserProfileBook())
-            #expect(try Data(contentsOf: url) == Data("{".utf8))
+            let left = try Data(contentsOf: url)
+            #expect(left == Data("{".utf8))
         }
     }
 }
