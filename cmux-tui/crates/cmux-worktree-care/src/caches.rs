@@ -16,7 +16,8 @@
 //! program has it open. A link is never followed or removed. What cannot be
 //! read whole (its activity unknown) stays, and so does what the
 //! never-delete list names. Nothing outside the home folder (and the user's
-//! own entries in `/tmp`) is ever touched.
+//! own entries in `/tmp`) is ever touched. A pass nobody asked for keeps
+//! every clone, and every `/tmp` folder that is or directly holds a checkout.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -812,6 +813,37 @@ pub struct Options<'a> {
     pub store: Option<&'a Store>,
     /// Families switched off (`care.families.<name>`).
     pub off: &'a [String],
+    /// A pass nobody asked for: it keeps every checkout ([`kept_checkout`]).
+    pub automatic: bool,
+}
+
+/// Why a pass nobody asked for keeps `path`: it is a git checkout, or a
+/// `/tmp` folder with one directly in it. Nothing records who made a clone
+/// (one cmux made for a chat is the person's working copy too), so none is
+/// known to be cmux's to remove (cmux#85944).
+fn kept_checkout(options: &Options, family: &Family, path: &Path) -> Option<Verdict> {
+    let kept = options.automatic
+        && match family.source {
+            Source::Clones { .. } => true,
+            Source::TmpEntries => holds_checkout(path),
+            _ => false,
+        };
+    kept.then(|| verdict(Action::Keep, "a git checkout not known to be made by cmux"))
+}
+
+/// Whether the folder `path`, or a folder directly in it, is a git checkout
+/// (a clone's `.git` folder or a linked worktree's `.git` file). One that
+/// cannot be read may be.
+fn holds_checkout(path: &Path) -> bool {
+    let checkout = |dir: &Path| std::fs::symlink_metadata(dir.join(".git")).is_ok();
+    if !real_dir(path) {
+        return false;
+    }
+    if checkout(path) {
+        return true;
+    }
+    let Ok(children) = std::fs::read_dir(path) else { return true };
+    children.flatten().map(|child| child.path()).any(|child| real_dir(&child) && checkout(&child))
 }
 
 fn bytes_of(path: &Path) -> Option<u64> {
@@ -850,6 +882,11 @@ pub fn scan(options: &Options) -> Report {
         }
         if let Some(glob) = options.never.holds(options.home, &entry.path) {
             decided = verdict(Action::Keep, format!("never-delete: {glob}"));
+        }
+        if decided.action == Action::Reclaim
+            && let Some(kept) = kept_checkout(options, family, &entry.path)
+        {
+            decided = kept;
         }
         let goes = decided.action == Action::Reclaim;
         let reportable = matches!(family.source, Source::ReportOnly);
@@ -1045,6 +1082,9 @@ fn remove(
         return Err(verdict(Action::Keep, format!("never-delete: {glob}")));
     }
     still_an_entry(options, family, path)?;
+    if let Some(kept) = kept_checkout(options, family, path) {
+        return Err(kept);
+    }
     let command = matches!(family.source, Source::Docker | Source::Simulators);
     let again = if command {
         verdict(Action::Reclaim, "a command, not a folder")

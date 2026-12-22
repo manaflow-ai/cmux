@@ -36,6 +36,7 @@ fn options<'a>(
         never: &crate::never_delete::NONE,
         store: None,
         off: &[],
+        automatic: false,
     }
 }
 
@@ -268,6 +269,113 @@ fn a_clone_reached_through_a_link_out_of_home_is_not_an_entry() {
     assert!(elsewhere.join("repo/.git").exists());
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
+/// Idle, clean, pushed clones in `<home>/src` (one a folder down), and in a stand-in for `/tmp`:
+/// a clone, a folder holding one, a linked worktree and a folder that is none of these. With the
+/// two families that act on them.
+fn checkouts(home: &Path) -> (Vec<PathBuf>, PathBuf, Vec<Family>) {
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let origin = home.join("origin");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "-b", "main"]);
+    git(&origin, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let (src, tmp) = (home.join("src"), home.join("tmp"));
+    let mut kept = Vec::new();
+    for clone in [src.join("app"), src.join("group/lib"), tmp.join("clone"), tmp.join("holder/r")] {
+        std::fs::create_dir_all(clone.parent().unwrap()).unwrap();
+        git(home, &["clone", "-q", "origin", clone.to_str().unwrap()]);
+        kept.push(if clone.ends_with("holder/r") { tmp.join("holder") } else { clone });
+    }
+    kept.push(tmp.join("linked"));
+    git(&origin, &["worktree", "add", "-q", "-b", "side", tmp.join("linked").to_str().unwrap()]);
+    let plain = tmp.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("f"), "x").unwrap();
+    age(&src, 30);
+    age(&tmp, 30);
+    let family = |name, root: &Path, kind, source| Family {
+        name,
+        root: root.to_path_buf(),
+        per_child: true,
+        idle_hours: [Some(1); 3],
+        kind,
+        source,
+    };
+    let families = vec![
+        family("lane-clones", &src, Kind::Unique, Source::Clones { roots: vec![src.clone()] }),
+        family("tmp-files", &tmp, Kind::Regenerable, Source::TmpEntries),
+    ];
+    (kept, plain, families)
+}
+
+/// cmux#85944: a pass nobody asked for removes no clone, and no `/tmp` folder with a checkout,
+/// at any pressure; one someone asked for still does.
+#[cfg(unix)]
+#[test]
+fn an_automatic_pass_keeps_every_checkout_and_a_requested_one_does_not() {
+    let home = scratch("caches-checkouts");
+    let (clones, plain, families) = checkouts(&home);
+    let store = Store::open(home.join("store")).unwrap();
+    let now = crate::inventory::now_ms();
+    let mut opts = options(&home, Pressure::Critical, now, true, &no_uses, &not_open);
+    opts.families = families;
+    opts.store = Some(&store);
+    opts.automatic = true;
+    let planned = scan(&opts).items;
+    let goes: Vec<_> = planned.iter().filter(|i| i.verdict.action != Action::Keep).collect();
+    assert!(goes.len() == 1 && goes[0].path == plain, "the scan already keeps them: {goes:?}");
+    let report = run(&opts);
+    for path in &clones {
+        let item = report.items.iter().find(|i| &i.path == path).expect("listed");
+        assert_eq!(item.verdict.action, Action::Keep, "{item:?}");
+        assert!(item.verdict.reason.contains("not known to be made by cmux"), "{item:?}");
+        assert!(path.exists(), "{} was removed", path.display());
+    }
+    assert!(!plain.exists(), "an idle folder with no checkout still goes: {report:?}");
+
+    opts.automatic = false;
+    let report = run(&opts);
+    for path in &clones {
+        assert!(!path.exists(), "{} stayed: {report:?}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The check runs again right before the removal, whatever the scan said.
+#[cfg(unix)]
+#[test]
+fn an_automatic_pass_checks_for_a_checkout_again_before_it_removes() {
+    let home = scratch("caches-checkouts-again");
+    let (clones, plain, families) = checkouts(&home);
+    let store = Store::open(home.join("store")).unwrap();
+    let now = crate::inventory::now_ms();
+    let mut opts = options(&home, Pressure::Critical, now, true, &no_uses, &not_open);
+    opts.families = families;
+    opts.store = Some(&store);
+    let mut report = scan(&opts);
+    assert!(report.items.iter().all(|i| i.verdict.action == Action::Reclaim), "{report:?}");
+    // A clone made there after the scan.
+    std::fs::create_dir_all(plain.join("late/.git")).unwrap();
+    age(&plain, 30);
+    opts.automatic = true;
+    for index in 0..report.items.len() {
+        apply(&opts, &mut report, index);
+    }
+    for path in clones.iter().chain([&plain]) {
+        assert!(path.exists(), "{} was removed: {report:?}", path.display());
+    }
+    assert!(!store.dir.join("clones").exists(), "nothing was archived");
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

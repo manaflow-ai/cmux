@@ -22,8 +22,8 @@
 //! The `worktrees.autoCleanup` setting (default on) turns the automatic
 //! passes off; `_acpmux/worktree/clean` (the machine view's Clean up now)
 //! runs one regardless. An automatic pass acts only on worktrees cmux made
-//! (`cmux_worktree_care::made`), however full the disk; one asked for
-//! considers every worktree under the roots. Either way a worktree goes only
+//! (`cmux_worktree_care::made`) and keeps every clone, however full the disk;
+//! one asked for considers every worktree under the roots. Either way a worktree goes only
 //! after its quiet time, archived first, with no session in it and nothing
 //! holding it open (`procs::open_inside`, right before the removal).
 //!
