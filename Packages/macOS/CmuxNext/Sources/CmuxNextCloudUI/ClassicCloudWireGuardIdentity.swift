@@ -2,14 +2,14 @@ import CryptoKit
 import Foundation
 
 /// Ephemeral WireGuard client identity for one classic VM tunnel.
-struct ClassicCloudWireGuardIdentity {
+nonisolated struct ClassicCloudWireGuardIdentity: Sendable {
     private let key = Curve25519.KeyAgreement.PrivateKey()
 
     var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
 
     enum ConfigurationError: Error { case missingInterface }
 
-    func config(byFilling enrolled: String) throws -> String {
+    @concurrent func config(byFilling enrolled: String) async throws -> String {
         var lines = enrolled.components(separatedBy: "\n")
         guard let start = lines.firstIndex(where: {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "[interface]"

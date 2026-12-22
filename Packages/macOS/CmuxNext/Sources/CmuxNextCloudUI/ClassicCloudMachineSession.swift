@@ -79,7 +79,7 @@ public final class ClassicCloudMachineSession {
                                             deviceFingerprint: fingerprint, deviceName: deviceName)
         try Task.checkCancellation()
         let link = link
-        let configuration = try wireguard.config(byFilling: enrolled)
+        let configuration = try await wireguard.config(byFilling: enrolled)
         await link.configure(.init(route: attach.route, wireguardConfig: configuration))
         try Task.checkCancellation()
         daemon.shutdownConnection()
