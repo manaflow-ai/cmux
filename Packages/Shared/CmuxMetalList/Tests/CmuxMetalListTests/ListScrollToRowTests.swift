@@ -35,12 +35,14 @@ import Testing
         #expect(abs(row.bottom - (600 - 80)) < 0.5)
     }
 
-    @MainActor @Test func theFirstRowAtTheTopIsTheListAtRest() throws {
+    @MainActor @Test func theFirstItemAtTheTopIsTheListAtRest() throws {
         let (engine, ids) = engine()
         _ = try drawn(engine, ids[200], .top)
-        let row = try drawn(engine, ids[0], .top)
+        // The list's first item (its first section's header), not the first row under it.
+        let first = try #require(ListFixture.make(count: 500).snapshot().flattened().first?.row.id)
+        let row = try drawn(engine, first, .top)
         #expect(engine.offset == 0)
-        #expect(row.top >= 100)
+        #expect(abs(row.top - 100) < 0.5)
     }
 
     @MainActor @Test func aRowBehindTheTopBarComesOutNearestUnderIt() throws {
