@@ -19,10 +19,10 @@ public struct RemoteLayerControlMethods {
     /// (``RemoteLayerApprovalPrompt/lifetime``), so the caller always hears its answer.
     public static let personWait: Duration = .seconds(200)
 
-    /// `caller`: the process on a call's connection. `target`: the refusal of an open whose tab has no place (a `pane`
-    /// no workspace has), nil when it has one. `open`: opens an admitted helper's tab where the App puts tabs.
+    /// `caller`: the process on a call's connection. `hasPane`: whether a workspace has the `pane` an open
+    /// names. `open`: opens an admitted helper's tab where the App puts tabs.
     public static func make(_ panes: RemoteLayerPanes, appBundle: URL, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
-                            target: @escaping @MainActor @Sendable ([String: Any]) -> [String: Any]? = { _ in nil },
+                            hasPane: @escaping @MainActor @Sendable (String) -> Bool = { _ in true },
                             open: @escaping @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any]) -> [ControlMethod] {
         var methods: [ControlMethod] = [
             .async("remoteLayer.open") { call in
@@ -40,7 +40,7 @@ public struct RemoteLayerControlMethods {
                     do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
                 }
                 // Before the card: the person is not asked about a tab with no place now (a `pane` no workspace has).
-                try await placed(target, call)
+                try await placed(hasPane, call)
                 var admitted = Admission()
                 if let source { admitted = await admission(source, panes: panes, asker: await caller(call)) }
                 if let refusal = admitted.refusal { return try answer(refusal) }
@@ -240,10 +240,10 @@ public struct RemoteLayerControlMethods {
         key.map { ["error": "no pane \($0)", "code": "not_found"] } ?? ["error": "no pane"]
     }
 
-    /// Throws the App's refusal of the call's target (``make(_:appBundle:caller:target:open:)``), read on the main actor.
-    static func placed(_ target: @MainActor @Sendable ([String: Any]) -> [String: Any]?, _ call: ControlCall) throws {
-        guard let refusal = target(call.params.mapValues(\.foundationObject)) else { return }
-        _ = try answer(refusal.merging(["error": "no place for the tab"]) { kept, _ in kept })
+    /// Refuses an open whose `pane` no workspace has.
+    static func placed(_ hasPane: @MainActor @Sendable (String) -> Bool, _ call: ControlCall) throws {
+        guard let pane = call.params["pane"]?.stringValue, !hasPane(pane) else { return }
+        _ = try answer(noPane(pane))
     }
 
     /// The admitted helper's tab, opened on the main actor: one tab per call.

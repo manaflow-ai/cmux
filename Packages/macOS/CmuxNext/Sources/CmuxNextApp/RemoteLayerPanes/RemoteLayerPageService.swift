@@ -29,9 +29,7 @@ final class RemoteLayerPageService: InternalPageProvider {
             _ = self.open(["focus": false], source: source, services: services)
         }
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
-        panes.tabLink = { [weak services] id in
-            services.flatMap { services in services.linkText(DeepLink(.tab(id))) }
-        }
+        panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
         panes.storageBackend = .daemon(link: services.daemon.cloudAPILink)
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
@@ -47,15 +45,8 @@ final class RemoteLayerPageService: InternalPageProvider {
     func route(for key: String) -> String? { panes.route(for: key) }
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
+    func tab(_ key: String, is id: String, in store: DaemonStore) { panes.place(key, as: id, in: store, own: services?.daemon.store) }
     func tabClosed(_ key: String) { panes.close(key); tabImages.removeValue(forKey: key) }
-
-    /// The tab store says which tab a pane is, whether or not a window shows it: `cmux tab` commands name it by that id,
-    /// and what its helper saves is kept under it.
-    func tab(_ key: String, is id: String, in store: DaemonStore?) {
-        guard let store else { return panes.place(key, as: .appOnly) }
-        guard !ProvisionalTab.isProvisional(id) else { return panes.place(key, as: .creating) }
-        panes.place(key, as: .tab(id, lasting: store === services?.daemon.store))
-    }
 
     func tabImage(for key: String) -> TabImage? {
         guard let image = panes.icon(for: key) else { tabImages.removeValue(forKey: key); return nil }
@@ -70,11 +61,8 @@ final class RemoteLayerPageService: InternalPageProvider {
             ?? services.machines.daemons.uniquePane(key).flatMap { services.paneController(for: $0.pane) }
     }
 
-    /// `remoteLayer.open`'s refusal of a `pane` no workspace has, read before the person is asked; nil when it has a place.
-    func target(_ params: [String: Any], services: AppServices) -> [String: Any]? {
-        guard let key = params["pane"] as? String, shown(key, services) == nil, services.machines.daemons.uniquePane(key) == nil else { return nil }
-        return RemoteLayerControlMethods.noPane(key)
-    }
+    /// Whether a workspace has the `pane` `remoteLayer.open` names, read before the person is asked.
+    func has(_ pane: String, _ services: AppServices) -> Bool { shown(pane, services) != nil || services.machines.daemons.uniquePane(pane) != nil }
 
     /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them); no pane named: the focused one, or beside its dock (``WorkspaceContentController/pageTabPane``).
     /// A pane no window shows gets the tab unselected, nothing focused or raised (as ``MacScreenPageService/open(_:parkedIn:byPerson:)``).

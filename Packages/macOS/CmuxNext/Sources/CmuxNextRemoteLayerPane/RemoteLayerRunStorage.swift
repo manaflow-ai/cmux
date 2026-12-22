@@ -132,6 +132,7 @@ final class RemoteLayerRunStorage {
         private var waiting: CheckedContinuation<Value, Never>?
 
         init(_ waiting: CheckedContinuation<Value, Never>) { self.waiting = waiting }
+        nonisolated deinit {}
 
         /// False when it was given before.
         func give(_ value: Value) -> Bool {

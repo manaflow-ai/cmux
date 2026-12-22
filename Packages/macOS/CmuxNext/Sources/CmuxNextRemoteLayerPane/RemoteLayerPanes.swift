@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDaemon
 public import CmuxRemoteLayerWire
 import Foundation
 
@@ -83,7 +84,13 @@ public final class RemoteLayerPanes {
         throw OpenError.noSource
     }
 
-    /// The app's tab store says which tab `key` is; until it does, it is the app's only.
+    /// The app's tab store says tab `key` is the daemon's tab `id` in `store` (a stand-in's id until the daemon made
+    /// it), whether or not a window shows it. `own`: this Mac's daemon's store.
+    public func place(_ key: String, as id: String, in store: DaemonStore, own: DaemonStore?) {
+        place(key, as: ProvisionalTab.isProvisional(id) ? .creating : .tab(id, lasting: store === own))
+    }
+
+    /// Which tab `key` is; until it is said, it is the app's only.
     public func place(_ key: String, as place: RemoteLayerTabIdentity.Place) { identity(key).set(place) }
 
     func identity(_ key: String) -> RemoteLayerTabIdentity {

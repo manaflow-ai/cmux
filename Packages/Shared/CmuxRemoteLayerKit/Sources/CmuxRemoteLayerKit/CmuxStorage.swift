@@ -87,7 +87,7 @@ struct CmuxStorageScopes {
 }
 
 private struct CmuxStorageScopesKey: EnvironmentKey {
-    static let defaultValue: CmuxStorageScopes? = nil
+    static var defaultValue: CmuxStorageScopes? { nil }
 }
 
 extension EnvironmentValues {

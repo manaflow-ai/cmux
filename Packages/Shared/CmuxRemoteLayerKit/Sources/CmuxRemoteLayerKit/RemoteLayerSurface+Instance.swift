@@ -26,13 +26,12 @@ extension RemoteLayerSurface {
         let shared: RemoteLayerStorage
     }
 
-    private(set) static var opening: Opening?
+    /// Set only while a factory runs.
+    @TaskLocal static var opening: Opening?
 
     static func making(_ open: RemoteLayerMessage.SurfaceOpen, shared: RemoteLayerStorage,
                        _ make: () -> RemoteLayerSurface) -> RemoteLayerSurface {
-        opening = Opening(open: open, shared: shared)
-        defer { opening = nil }
-        return make()
+        $opening.withValue(Opening(open: open, shared: shared)) { make() }
     }
 
     /// The storage of the tab being opened; one that waits for cmux outside a factory (a single-view helper's pane).

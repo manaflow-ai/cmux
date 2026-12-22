@@ -46,7 +46,10 @@ public final class RemoteLayerStorage: ObservableObject {
     /// are saved; a value it holds wins, for the view changed its own without knowing it.
     private var unkept: [String: CmuxJSON] = [:]
     private var lastID: UInt64 = 0
-    private var flushQueued = false
+    /// One message at a time: what changes while one is on its way (a slider dragged) goes with its answer, newest only.
+    private lazy var turnEnd = RemoteLayerTurnEnd { [weak self] in
+        if let self, sent.isEmpty { flush() }
+    }
     private var emit: ((RemoteLayerMessage) -> Void)?
     private var folder: URL?
     /// Bytes of each key and value in `values`, and their sum.
@@ -99,7 +102,7 @@ public final class RemoteLayerStorage: ObservableObject {
 
     /// Sends what is not sent yet now, instead of at the end of the run loop's turn.
     public func flush() {
-        flushQueued = false
+        turnEnd.cancel()
         guard isLoaded, !unsent.isEmpty else { return }
         guard isPersistent, let emit else {
             // Nothing keeps it: the value stays in memory.
@@ -147,17 +150,7 @@ public final class RemoteLayerStorage: ObservableObject {
         hold(value, for: key)
         unsent[key] = value
         notify([key])
-        guard !flushQueued else { return }
-        flushQueued = true
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            // main-proof: blocks performed on RunLoop.main run on the main thread
-            MainActor.assumeIsolated {
-                // One message at a time: what changes meanwhile (a slider dragged) goes with the answer, newest only.
-                guard let self, self.flushQueued else { return }
-                self.flushQueued = false
-                if self.sent.isEmpty { self.flush() }
-            }
-        }
+        turnEnd.schedule()
     }
 
     // MARK: cmux's side

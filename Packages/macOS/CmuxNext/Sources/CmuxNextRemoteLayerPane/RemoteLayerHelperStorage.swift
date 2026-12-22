@@ -105,15 +105,18 @@ final class RemoteLayerHelperStorage {
     /// Asks the daemon, again while it cannot be reached: a person's change is not undone because the daemon restarted.
     /// Repeating is safe: a scope's requests run in order, and each says whole values.
     private func reach<Value: Sendable>(_ request: (RemoteLayerStorageBackend) async throws(Refusal) -> Value) async -> Result<Value, Refusal> {
-        var waits = retries.makeIterator()
-        while true {
-            let refusal: Refusal
-            if let backend {
-                do throws(Refusal) { return .success(try await request(backend)) } catch { refusal = error }
-            } else { refusal = .unavailable }
-            guard refusal == .unavailable, let wait = waits.next() else { return .failure(refusal) }
+        var answer = await once(request)
+        for wait in retries {
+            guard case .failure(.unavailable) = answer else { break }
             await pause(wait)
+            answer = await once(request)
         }
+        return answer
+    }
+
+    private func once<Value: Sendable>(_ request: (RemoteLayerStorageBackend) async throws(Refusal) -> Value) async -> Result<Value, Refusal> {
+        guard let backend else { return .failure(.unavailable) }
+        do throws(Refusal) { return .success(try await request(backend)) } catch { return .failure(error) }
     }
 
     private func pause(_ duration: Duration) async {

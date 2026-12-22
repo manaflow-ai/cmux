@@ -82,7 +82,6 @@ final class InternalPageTabStore {
         windows[key] = window
         paneStores[paneKey] = store
         watch(store)
-        providers[page]?.tab(key, is: key, in: nil)
         return key
     }
 
@@ -325,7 +324,7 @@ final class InternalPageTabStore {
     /// and the selection move to it.
     func storeTabCreated(_ provisional: String, as real: String, surface: SurfaceID) {
         guard provisional != real, let key = storeKeys[provisional] else { return }
-        track(real, key: key, in: storeTabStores[provisional], window: nil)
+        if let store = storeTabStores[provisional] { track(real, key: key, in: store, window: nil) } else { setKey(real, key) }
         // The provisional id resolves until the tree drops it.
         seenLive.insert(provisional)
         for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? [] where pane.stripModel.selectedID?.rawValue == provisional { pane.selectWhenReported(surface: surface) }
@@ -372,11 +371,10 @@ final class InternalPageTabStore {
         forgetUnusedStores()
     }
 
-    private func track(_ id: String, key: String, in store: DaemonStore?, window: WindowController?) {
+    private func track(_ id: String, key: String, in store: DaemonStore, window: WindowController?) {
         setKey(id, key)
         storeTabStores[id] = store
         if let window { windows[key] = window }
-        guard let store else { return }
         watch(store)
         LocalPageTab.page(of: key).flatMap { providers[$0] }?.tab(key, is: id, in: store)
     }
