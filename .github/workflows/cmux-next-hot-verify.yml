@@ -1406,9 +1406,6 @@ jobs:
             /scripts/cmux-next/ui_proof_suites.py
             /scripts/cmux-next/ui_proof_exec.py
             /scripts/cmux-next/ui_proof_clip.py
-            /scripts/ci/proof_record.py
-            /scripts/ci/ui_proof_verdict.py
-            /.github/actions/ci-infra-lay
             /.gitmodules
       - name: Drop the stalled trusted scripts clone
         if: ${{ steps.checkout-trusted.outcome == 'failure' }}
@@ -1424,10 +1421,6 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: *swift-math-trusted-sparse
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.build/trusted-scripts/.github/actions/ci-infra-lay
-        with:
-          path: .build/trusted-scripts/scripts/ci
       - name: Select pinned Xcode
         run: test -x ./scripts/select-ci-xcode.sh && ./scripts/select-ci-xcode.sh || true
       - name: Run Swift Tier 0/1 math & offscreen render proofs
