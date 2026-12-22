@@ -111,6 +111,9 @@ nonisolated struct StudioClosed: Codable {
     var window: String?
     var at: UInt64?
     var token: String?
+    /// Older saves only have a position for the workspace. Keep the original
+    /// tab positions as well, without copying the drafts of open siblings.
+    var tabPositions: [String: Int]?
 }
 
 nonisolated struct StudioLayout: Codable {
@@ -123,15 +126,35 @@ nonisolated struct StudioLayout: Codable {
         guard version == 1, (1...12).contains(preferences.previews) else { return false }
         var keys = Set<String>()
         for work in works {
-            guard StudioKey.valid(work.id), keys.insert(work.id).inserted, !work.panes.isEmpty, work.panes.count <= 64 else { return false }
+            guard StudioKey.valid(work.id), keys.insert(work.id).inserted, !work.panes.isEmpty, work.panes.count <= 64,
+                  work.panes.contains(where: { $0.id == work.focused }) else { return false }
             for pane in work.panes {
-                guard StudioKey.valid(pane.id), keys.insert(pane.id).inserted, !pane.tabs.isEmpty else { return false }
+                guard StudioKey.valid(pane.id), keys.insert(pane.id).inserted,
+                      pane.tabs.contains(where: { $0.id == pane.selection }) else { return false }
                 for tab in pane.tabs {
-                    guard StudioKey.valid(tab.id), keys.insert(tab.id).inserted, tab.pending.map({ StudioKey.valid($0.id) }) ?? true else { return false }
+                    guard valid(tab), keys.insert(tab.id).inserted else { return false }
                 }
             }
         }
+        for record in closed {
+            guard StudioKey.valid(record.work.id), (1...64).contains(record.work.panes.count),
+                  record.token.map(StudioKey.valid) ?? true else { return false }
+            var panes = Set<String>()
+            var tabs = Set<String>()
+            for pane in record.work.panes {
+                guard StudioKey.valid(pane.id), panes.insert(pane.id).inserted else { return false }
+                for tab in pane.tabs {
+                    guard valid(tab), keys.insert(tab.id).inserted else { return false }
+                    tabs.insert(tab.id)
+                }
+            }
+            guard !tabs.isEmpty, tabs == record.tabs else { return false }
+        }
         return true
+    }
+
+    private func valid(_ tab: StudioTab) -> Bool {
+        StudioKey.valid(tab.id) && (tab.pending.map { tab.kind == .chat && StudioKey.valid($0.id) } ?? true)
     }
 }
 
