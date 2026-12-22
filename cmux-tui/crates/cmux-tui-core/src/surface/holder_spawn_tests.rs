@@ -61,7 +61,7 @@ fn holder_children_identify_as_cmux() {
 }
 
 #[test]
-fn shell_launch_rechecks_the_directory_without_redirecting_a_program() {
+fn cmux_next_shell_launch_rechecks_the_directory_without_redirecting_a_program() {
     let path = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
     std::fs::create_dir(&path).unwrap();
     let requested = path.to_string_lossy().into_owned();
@@ -79,7 +79,7 @@ fn shell_launch_rechecks_the_directory_without_redirecting_a_program() {
 }
 
 #[test]
-fn holder_replay_keeps_a_foreign_directory_out_of_inheritance() {
+fn cmux_next_holder_replay_keeps_a_foreign_directory_out_of_inheritance() {
     let mux = Mux::new_for_test("holder-remote-cwd", SurfaceOptions::default());
     let spawn = |id| {
         let opts = SurfaceOptions { cwd: Some("/tmp".into()), ..SurfaceOptions::default() };

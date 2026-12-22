@@ -70,10 +70,13 @@ fn cmux_next_host_loss_during_ssh_restores_local_shells_and_new_tabs() {
         let expected = expected.to_str().unwrap();
         assert_eq!(echo_value(&harness, surface, "recovered", "$PWD"), expected);
 
-        // The replacement shell's first local prompt and the next tab in
-        // its pane, with no explicit cwd and no manual rescue tab.
-        send_line(&harness.socket, surface, local_report);
-        wait_cwd(name, Some(expected));
+        // Open the tab before the first local prompt in the collision case.
+        // A fresh OSC 7 could otherwise hide an inherited remote /usr.
+        // Exercise ordinary prompt inheritance in the other two panes.
+        if name != "iterm" {
+            send_line(&harness.socket, surface, local_report);
+            wait_cwd(name, Some(expected));
+        }
         let tree = request(&harness.socket, serde_json::json!({"cmd":"list-workspaces"}));
         let workspace =
             tree["workspaces"].as_array().unwrap().iter().find(|w| w["name"] == name).unwrap();
@@ -81,6 +84,16 @@ fn cmux_next_host_loss_during_ssh_restores_local_shells_and_new_tabs() {
         let created = request(&harness.socket, serde_json::json!({"cmd":"new-tab","pane":pane}));
         let next = created["surface"].as_u64().expect("new-tab returned no surface");
         assert_ne!(next, surface);
-        assert_eq!(echo_value(&harness, next, "inherited", "$PWD"), expected);
+        let inherited = echo_value(&harness, next, "inherited", "$PWD");
+        assert_ne!(inherited, "/usr", "new tab inherited the remote folder");
+        if name == "iterm" && inherited != expected {
+            // A cleared folder selects the daemon's default. This harness
+            // starts it in the test runner's cwd with a private HOME.
+            let default = fs::canonicalize(".").unwrap();
+            let default = if default.parent().is_some() { &default } else { &root };
+            assert_eq!(fs::canonicalize(&inherited).unwrap(), *default, "{tab}");
+        } else {
+            assert_eq!(inherited, expected, "{tab}");
+        }
     }
 }

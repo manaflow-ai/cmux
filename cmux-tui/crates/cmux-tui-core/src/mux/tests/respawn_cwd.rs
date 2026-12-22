@@ -14,7 +14,7 @@ fn home() -> Option<String> {
 }
 
 #[test]
-fn a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
+fn cmux_next_a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let terminal = surface.terminal_public_id().cloned().unwrap();
@@ -74,7 +74,7 @@ fn a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
 }
 
 #[test]
-fn a_respawn_skips_a_deleted_folder_for_the_last_one_that_exists() {
+fn cmux_next_a_respawn_skips_a_deleted_folder_for_the_last_one_that_exists() {
     let gone = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
     let gone = gone.to_string_lossy().into_owned();
     let kept = std::env::temp_dir().to_string_lossy().into_owned();

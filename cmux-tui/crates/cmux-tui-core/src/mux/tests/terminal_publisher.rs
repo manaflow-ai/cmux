@@ -270,7 +270,7 @@ fn a_resource_commit_publishes_only_the_directory_reports_that_wait() {
 }
 
 #[test]
-fn foreign_and_missing_directory_reports_clear_the_local_folder() {
+fn cmux_next_foreign_and_missing_directory_reports_clear_the_local_folder() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let report = |bytes: &[u8]| {
