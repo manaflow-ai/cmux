@@ -271,7 +271,7 @@ _MATCH_PATTERNS = {
 }
 
 
-_FAST_STRIP_RE = re.compile(r'//[^\n]*|"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?$)')
+_FAST_STRIP_RE = re.compile(r'//[^\n]*|"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?\Z)')
 
 
 def _blank_span(chunk: str) -> str:
