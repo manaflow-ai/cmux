@@ -6,7 +6,7 @@ CMUX_CEF_API_VERSION 45 or later).
 The site is this script, on http://localhost (a secure context, RP ID `localhost`). It gives each request a new
 challenge and checks the answer as a site does: client data, RP ID hash, flags, and the P-256 signature.
 
-1. create: a click on the page (`debug.mouse`), the phone's sheet, Create Passkey: the site keeps the public key.
+1. create: a click on the page (`debug.mouse`), the phone's sheet, Create Passkey, Face ID (simulated): the site keeps the public key.
 2. sign-in: the same with `get`; the signature must verify with that key.
 3. declined: Don't Allow on the phone; the page gets NotAllowedError.
 4. navigated: the page leaves while the phone's sheet is up; the sheet goes with no tap.
@@ -169,8 +169,8 @@ class Site:
             return f"client data type {said.get('type')}"
         if said.get("challenge") != b64(self.challenge) or said.get("origin") != self.origin:
             return "client data names another challenge or origin"
-        if data[:32] != hashlib.sha256(b"localhost").digest() or not data[32] & 1:
-            return "authenticator data: RP ID hash or presence"
+        if data[:32] != hashlib.sha256(b"localhost").digest() or data[32] & 5 != 5:
+            return f"authenticator data: RP ID hash, or not present and verified (flags {data[32]:#x})"
         if op == "create":
             if data not in unb64(response["attestationObject"]) or not data[32] & 0x40:
                 return "attestation object without this authenticator data"
@@ -265,6 +265,31 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
             print(f"passkey {op}: no sheet yet: click {json.dumps(clicked)[:200]}, page {json.dumps(early)[:200]}", flush=True)
         return f"the phone never showed the sheet ({json.dumps(opened)[:200]})"
 
+    def notify(*args):
+        """A notification in the simulator: how its simulated Face ID is enrolled and shown a face."""
+        ran = subprocess.run(simctl + ["spawn", udid, "notifyutil", *args], capture_output=True, text=True, timeout=30)
+        if ran.returncode:
+            print(f"passkey: notifyutil {' '.join(args)}: {ran.stderr.strip()[-200:]}", flush=True)
+
+    def owner_answer(op):
+        """What the page got once the phone's owner check saw the enrolled face. A match before the system asks
+        for one does nothing, so it is given again until the page has its answer."""
+        for _ in range(10):
+            time.sleep(1.5)
+            # The app's first use of Face ID: iOS asks the person for it once.
+            allow = next((n for n in ui_nodes(udid) if n.get("AXLabel") in ("Allow", "OK") and n.get("type") == "Button"), None)
+            if allow:
+                f = allow["frame"]
+                subprocess.run(["axe", "tap", "--udid", udid, "-x", f"{f['x'] + f['width'] / 2:.1f}",
+                                "-y", f"{f['y'] + f['height'] / 2:.1f}", "--tap-style", "simulator"],
+                               capture_output=True, timeout=25)
+                continue
+            notify("-p", "com.apple.BiometricKit_Sim.pearl.match")
+            got = site.wait(lambda r: r.get("op") == op and not r.get("ready"), 2)
+            if got:
+                return got
+        return {"error": f"nothing from the page; {phone_shot(f'passkey-{op}-owner-check')}"}
+
     def answer(op, seconds=30):
         return site.wait(lambda r: r.get("op") == op and not r.get("ready"), seconds) or {"error": "nothing from the page"}
 
@@ -287,7 +312,7 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
         def act():
             if not ui_tap(udid, "passkey.approve"):
                 return "no approve button"
-            got = answer(name)
+            got = owner_answer(name)
             return site.judge(name, got["credential"]) if "credential" in got else f"the page got {got}"
         return act
 
@@ -310,6 +335,8 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
         if count < 2:  # only the app itself, or nothing: every step would fail for the reader's reason
             note(f"- passkey: NOT JUDGED, the phone's screen could not be read: {said}")
             return False
+        notify("-s", "com.apple.BiometricKit.enrollmentChanged", "1")
+        notify("-p", "com.apple.BiometricKit.enrollmentChanged")
         step("create", approved("create"))
         step("sign-in", approved("sign-in"))
         step("declined", refused("declined", lambda: "" if ui_tap(udid, "passkey.decline") else "no decline button"))
