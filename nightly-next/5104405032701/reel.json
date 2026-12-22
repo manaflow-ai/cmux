@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5104405032701",
+  "notes": "notes/5104405032701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87514,
+      "title": "Helper apps: notifications and badges (SDK, tab pill, Settings row, sample)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87514/hv-f33031a04120-flow-after.mp4",
+      "source": "manual",
+      "note": "20 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87842,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-17ceb63560a352cd156b40f2a9eb943ce5e7b394",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
