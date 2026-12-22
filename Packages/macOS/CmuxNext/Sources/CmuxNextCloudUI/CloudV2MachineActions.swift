@@ -91,10 +91,14 @@ public struct CloudV2MachineActions {
 
     /// A failed create or open, logged, as the run's failure (the registry shows it when no caller awaits the run).
     func failed(_ label: String, _ error: any Error) -> ActionWorkFailure {
-        log("\(label) failed: \(String(describing: error))")
-        let refused: CloudV2MachineFlow.Refused? = (error as? CloudV2MachineAPI.Refusal)?.signedOut == true
-            ? CloudV2MachineFlow.Refused(CloudStrings.signInFirst) : error as? CloudV2MachineFlow.Refused
-        if let refused { return ActionWorkFailure(refusal: refused.notFound ? .notFound : .unavailable, reason: refused.reason) }
+        if let refusal = error as? CloudV2MachineAPI.Refusal {
+            log("\(label) failed: HTTP \(refusal.status)")
+            return ActionWorkFailure(refusal: .unavailable, reason: refusal.description)
+        }
+        log("\(label) failed: \(String(describing: type(of: error)))")
+        if let refused = error as? CloudV2MachineFlow.Refused {
+            return ActionWorkFailure(refusal: refused.notFound ? .notFound : .unavailable, reason: refused.reason)
+        }
         return ActionWorkFailure(refusal: .unavailable, reason: errorText(error))
     }
 }
@@ -109,12 +113,49 @@ extension AgentPaneCloudMachines.Machine {
 }
 
 extension CloudV2MachineAPI {
-    /// The active team's machines as the signed-in person, through the daemon's account route (``CloudAccountAPI``);
-    /// a create may take 60 s.
+    /// Capture the account and team when the action starts, before any list read or confirmation.
+    @MainActor struct Scope: Sendable {
+        let expected: String?
+        let current: @MainActor @Sendable () -> String?
+
+        init(current: @escaping @MainActor @Sendable () -> String?) {
+            self.current = current
+            expected = current()
+        }
+
+        func check() throws {
+            guard let expected, let active = current() else { throw CloudV2MachineFlow.Refused(CloudStrings.signInFirst) }
+            guard active == expected else { throw CloudV2MachineFlow.Refused(CloudStrings.createRetryOtherTeam) }
+        }
+
+        func bearer(_ read: @MainActor @Sendable () async throws -> String) async throws -> String {
+            try check()
+            let token = try await read()
+            try check()
+            return token
+        }
+    }
+
+    init(scope: Scope, call: @escaping Call) {
+        self.init { method, path, body in
+            try await scope.check()
+            let reply = try await call(method, path, body)
+            try await scope.check()
+            return reply
+        }
+    }
+
+    /// The active team's machines through the daemon's account route. The team and token are
+    /// read separately, so each read checks the same scope, including after a token refresh.
     @MainActor public init(auth: CloudAuth, configuration: CloudConfiguration) {
+        let scope = Scope { auth.accountKey }
         let api = CloudAccountAPI(baseURL: CloudAccountAPI.baseURL(apiOrigin: configuration.ownerAPIBaseURL()), buildSpace: configuration.buildSpace,
-                                  bearer: { try await auth.tokens().access }, team: { try await auth.accessTokenTeam(requested: nil) },
+                                  bearer: { try await scope.bearer { try await auth.tokens().access } },
+                                  team: { try await MainActor.run {
+                                      try scope.check()
+                                      return try auth.accessTokenTeam(requested: nil)
+                                  } },
                                   timeout: .seconds(60), machineIO: auth.machineIO)
-        self.init { try await api.send($0, $1, body: $2) }
+        self.init(scope: scope) { try await api.send($0, $1, body: $2) }
     }
 }

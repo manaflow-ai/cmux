@@ -112,6 +112,75 @@ import Testing
         } catch { Issue.record("\(error)") }
     }
 
+    @MainActor final class Account {
+        var key: String? = "alice|one"
+    }
+
+    @MainActor private func actions(api: CloudV2MachineAPI, confirm: @escaping (String) async -> Bool) -> CloudV2MachineActions {
+        CloudV2MachineActions(api: { api }, defaultSize: { nil }, confirm: confirm, show: { _, _ in },
+                              errorText: { _ in "unexpected transport fallback" }, listChanged: {},
+                              openWorkspace: { _, _ in false }, log: { _ in })
+    }
+
+    @Test @MainActor func switchingTeamOrAccountDuringConfirmationNeverSendsTheCreate() async {
+        for next: String? in ["alice|two", "bob|one", nil] {
+            let account = Account()
+            let calls = Calls()
+            let api = CloudV2MachineAPI(scope: .init { account.key }) { method, path, body in
+                await calls.note(method, path, body)
+                throw Down()
+            }
+            let bound = actions(api: api) { _ in
+                account.key = next
+                return true
+            }
+            do {
+                _ = try await bound.create(.init(size: "sm"), CloudV2MachineFlow(api: api), ActionInvocation(origin: .script))
+                Issue.record("a switched account must refuse the create")
+            } catch {
+                #expect(error is CloudV2MachineFlow.Refused)
+            }
+            #expect(account.key == next)
+            let requests = await calls.seen
+            #expect(requests.isEmpty)
+        }
+    }
+
+    @Test @MainActor func tokenRefreshCannotCrossTeams() async throws {
+        let account = Account()
+        let scope = CloudV2MachineAPI.Scope { account.key }
+        let unchanged = try await scope.bearer { "original" }
+        #expect(unchanged == "original")
+        do {
+            _ = try await scope.bearer {
+                account.key = "alice|two"
+                return "other"
+            }
+            Issue.record("a token from another team must be refused")
+        } catch {
+            #expect(error is CloudV2MachineFlow.Refused)
+        }
+    }
+
+    @Test @MainActor func serverAndDecoderDetailsStayOutOfActionFailures() async {
+        for (status, body) in [(500, #"{"error":"internal database","code":"private_code"}"#), (200, "{}")] {
+            let api = flow(body, listStatus: status).api
+            let bound = actions(api: api) { _ in true }
+            do {
+                _ = try await api.list()
+                Issue.record("an invalid response must throw")
+            } catch let refusal as CloudV2MachineAPI.Refusal {
+                let failure = bound.failed("list", refusal)
+                #expect(failure.message == refusal.localizedDescription)
+                #expect(!failure.message.isEmpty)
+                #expect(!failure.message.contains("internal database"))
+                #expect(!failure.message.contains("private_code"))
+                #expect(!failure.message.contains("unreadable answer"))
+                #expect(!failure.message.contains("keyNotFound"))
+            } catch { Issue.record("\(error)") }
+        }
+    }
+
     /// The app's machine list rows (`cloudMachine.list`): a Cloud v2 machine with its provider, stage and size.
     @Test @MainActor func aV2MachineIsAListRowWithItsProvider() {
         let row = AgentPaneCloudMachines.Machine(v2: CloudV2Machine(id: "m_1", name: "paint", size: "lg", state: "resuming"))

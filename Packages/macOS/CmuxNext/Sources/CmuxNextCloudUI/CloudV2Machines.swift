@@ -1,3 +1,4 @@
+import CmuxNextDaemonService
 public import Foundation
 
 /// One Cloud v2 machine as the control plane lists it (cloud-ts protocol `MachineInfo`).
@@ -70,7 +71,10 @@ public nonisolated struct CloudV2MachineAPI: Sendable {
         public var message: String?
         public init(status: Int, code: String? = nil, message: String? = nil) { (self.status, self.code, self.message) = (status, code, message) }
         public var errorDescription: String? { description }
-        public var description: String { message ?? code ?? "HTTP \(status)" } // l10n-allow: the control plane's own words
+        public var description: String {
+            if signedOut { return CloudStrings.signInFirst }
+            return String(localized: "cloud.v2.requestFailed", defaultValue: "cmux couldn’t complete the Cloud machine request.", table: "Cloud", bundle: .localizedModule)
+        }
         /// The person is not signed in (or the sign-in expired).
         public var signedOut: Bool { status == 401 || code == "not_signed_in" }
     }
