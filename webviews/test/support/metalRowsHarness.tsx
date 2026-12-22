@@ -1,7 +1,7 @@
 // The app's side of the Metal transcript's rows (src/agent-session/acpmux/metalRows): a simulated chat
 // drawn by the real reducer and turn view, the page's row source mounted on it, and the ordered list the
 // app keeps from what it is sent.
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "./domTeardown";
@@ -29,7 +29,13 @@ const DOM_GLOBALS = [
   "cancelAnimationFrame",
 ] as const;
 
-export async function metalRowsHarness(scenario: SimScenario) {
+export type HarnessOptions = {
+  /** What the pane provides around its transcript. */
+  around?: (transcript: ReactNode) => ReactNode;
+};
+
+export async function metalRowsHarness(scenario: SimScenario, options: HarnessOptions = {}) {
+  const { around = (transcript) => transcript } = options;
   const dom = new JSDOM('<!doctype html><html data-metal-rows="page"><body><main></main></body></html>', {
     url: "http://localhost/",
     pretendToBeVisual: true,
@@ -118,14 +124,16 @@ export async function metalRowsHarness(scenario: SimScenario) {
     const rows = viewed();
     root!.render(
       <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
-        <MetalRowSource
-          rows={rows}
-          expanded={folds}
-          sessionId={scenario.sessionId}
-          registry={defaultRegistry}
-          onToggleActivity={toggle}
-          client={{ current: client }}
-        />
+        {around(
+          <MetalRowSource
+            rows={rows}
+            expanded={folds}
+            sessionId={scenario.sessionId}
+            registry={defaultRegistry}
+            onToggleActivity={toggle}
+            client={{ current: client }}
+          />,
+        )}
       </SubagentClockContext.Provider>,
     );
   };

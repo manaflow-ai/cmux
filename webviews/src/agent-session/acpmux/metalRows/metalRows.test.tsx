@@ -4,9 +4,11 @@ import {
   drawnShape,
   drawnWords,
   metalRowsHarness,
+  type HarnessOptions,
   type MetalRowsHarness,
 } from "../../../../test/support/metalRowsHarness";
 import { answersAlone, call, diff, workshop } from "../../../../test/support/metalRowsPosts";
+import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
@@ -16,7 +18,8 @@ afterEach(async () => {
   await open?.close();
   open = undefined;
 });
-const chat = async (scenario: SimScenario) => (open = await metalRowsHarness(scenario));
+const chat = async (scenario: SimScenario, options?: HarnessOptions) =>
+  (open = await metalRowsHarness(scenario, options));
 
 const lastStep = (scenario: SimScenario) => scenario.steps.length - 1;
 const stepOf = (scenario: SimScenario, label: string, nth = 0) =>
@@ -50,6 +53,17 @@ test("a running turn shows its time and the live call, its finished calls folded
   expect(opened[1]).toStartWith("head open: Working for");
   for (const file of ["cat shed.txt", "sort shed.txt", "uniq shed.txt"]) expect(opened).toContain(`line: ${file}`);
   expect(drawnWords(await pane.press(rows[1]!.id))).toHaveLength(4);
+});
+
+test("a running command's line says the command, without the hint that shows under the pointer", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario, {
+    around: (transcript) => (
+      <RunInBackgroundContext.Provider value={() => {}}>{transcript}</RunInBackgroundContext.Provider>
+    ),
+  });
+  const live = (await pane.at(lastStep(scenario))).filter((row) => row.k === "live");
+  expect(drawnWords(live)).toEqual([expect.stringMatching(/^live: wc -l shed\.txt( …)?$/)]);
 });
 
 test("a message sent into a streaming reply leaves no gap before the rest of it", async () => {
