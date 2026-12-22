@@ -111,7 +111,7 @@ final class WorkspacesMetalController: NSObject {
     var metal: WorkspacesMetalActions?
 
     /// The items and sections shown now.
-    var items: [String: WorkspacesListItem] = [:]
+    var items: WorkspacesListItems = [:]
     var shownSections: [ListSectionIDs] = []
     var pending: WorkspacesListModel?
     var pendingAnimated = false

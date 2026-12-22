@@ -72,7 +72,7 @@ struct OnMinute<Content: View>: View {
 /// The Workspaces list's sections and items, as the collection shows them.
 struct WorkspacesListModel: Equatable {
     var sections: [ListSectionIDs] = []
-    var items: [String: WorkspacesListItem] = [:]
+    var items: WorkspacesListItems = [:]
     /// Which model this is (the inbox memo's build), and, for a model updated from another one
     /// with the same sections, that model's version and the items it changed: the list applies
     /// those items alone instead of comparing every section and item.
@@ -584,7 +584,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     var dataSource: UICollectionViewDiffableDataSource<String, String>?
     var actions: WorkspacesCollectionActions?
     /// The shown items' values (what the cells were configured from).
-    var items: [String: WorkspacesListItem] = [:]
+    var items: WorkspacesListItems = [:]
     var shownSections: [ListSectionIDs] = []
     /// The latest model, applied once per run-loop turn.
     var pending: WorkspacesListModel?
@@ -2201,7 +2201,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// One row's height for the rows not held, from the items of `sections` whose height is known.
-    private func measureRow(_ sections: [ListSectionIDs], _ items: [String: WorkspacesListItem], in view: UICollectionView) {
+    private func measureRow(_ sections: [ListSectionIDs], _ items: WorkspacesListItems, in view: UICollectionView) {
         let size = heights.textSize
         let width = itemWidth(view)
         guard width > 0 else { return }

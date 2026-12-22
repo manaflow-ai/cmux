@@ -18,7 +18,7 @@ enum WorkspaceDropGapNaming {
 
     /// Whether `id` (an item of `section`) is a place the dragged row may land next to: a row of its Mac in its tier
     /// (Pinned or the list), or, in the list, a group header of its Mac.
-    static func inLane(_ id: String, of drag: RowDrag, section: String, items: [String: WorkspacesListItem]) -> Bool {
+    static func inLane(_ id: String, of drag: RowDrag, section: String, items: WorkspacesListItems) -> Bool {
         guard section == drag.section, id != drag.id, case let .row(dragged) = drag.item, let item = items[id] else { return false }
         let ws = dragged.workspace
         switch item {
@@ -32,7 +32,7 @@ enum WorkspaceDropGapNaming {
     }
 
     /// The neighbour of the gap an item is, as the owner names it.
-    static func neighbor(_ id: String, items: [String: WorkspacesListItem]) -> WorkspaceDropGap.Neighbor? {
+    static func neighbor(_ id: String, items: WorkspacesListItems) -> WorkspaceDropGap.Neighbor? {
         switch items[id] {
         case let .row(model)?: .workspace(model.workspace.id)
         case let .group(header)?: .group(header.group.id, open: !header.group.isCollapsed)
@@ -42,7 +42,7 @@ enum WorkspaceDropGapNaming {
 
     /// The indices of `list` (the dragged row's section without it) the row may land between: the gap before
     /// `first` up to the gap after `last`. Nil: no place in this section.
-    static func lane(of drag: RowDrag, list: [String], items: [String: WorkspacesListItem]) -> ClosedRange<Int>? {
+    static func lane(of drag: RowDrag, list: [String], items: WorkspacesListItems) -> ClosedRange<Int>? {
         let lane = list.indices.filter { inLane(list[$0], of: drag, section: drag.section, items: items) }
         guard let first = lane.first, let last = lane.last else { return nil }
         return first...(last + 1)
@@ -51,7 +51,7 @@ enum WorkspaceDropGapNaming {
     /// The gap before item `at` of `list` (the section as it will be: without the dragged row), if the row may
     /// land there. `inner(aboveID, belowID)`: for a gap that closes a group (under its last member, over a row
     /// outside it), whether the finger is in its upper half, which joins the group (the Mac's card edge).
-    static func gap(for drag: RowDrag, list: [String], at index: Int, items: [String: WorkspacesListItem],
+    static func gap(for drag: RowDrag, list: [String], at index: Int, items: WorkspacesListItems,
                     inner: (_ above: String, _ below: String?) -> Bool) -> WorkspaceDropGap? {
         let at = min(max(index, 0), list.count)
         guard let lane = lane(of: drag, list: list, items: items), lane.contains(at) else { return nil }
@@ -72,13 +72,13 @@ enum WorkspaceDropGapNaming {
     }
 
     /// The group header a drop "into" names, when `id` is a header of the dragged row's lane.
-    static func intoGroup(_ id: String, of drag: RowDrag, items: [String: WorkspacesListItem]) -> WorkspaceGroupHeaderModel? {
+    static func intoGroup(_ id: String, of drag: RowDrag, items: WorkspacesListItems) -> WorkspaceGroupHeaderModel? {
         guard inLane(id, of: drag, section: drag.section, items: items), case let .group(header)? = items[id] else { return nil }
         return header
     }
 
     /// The header of the group a gap's upper half joins (`gap.inner`), for its highlight.
-    static func joinedHeader(_ gap: WorkspaceDropGap, sections: [ListSectionIDs], items: [String: WorkspacesListItem]) -> String? {
+    static func joinedHeader(_ gap: WorkspaceDropGap, sections: [ListSectionIDs], items: WorkspacesListItems) -> String? {
         guard gap.inner, case let .workspace(above)? = gap.above, case let .row(model)? = items[WorkspacesListModel.rowID(above)],
               let group = model.workspace.group else { return nil }
         return sections.lazy.flatMap(\.items).first { id in

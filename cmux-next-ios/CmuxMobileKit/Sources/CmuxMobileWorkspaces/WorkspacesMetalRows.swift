@@ -137,7 +137,7 @@ final class WorkspacesMetalSnapshotBuilder {
 
     /// The whole list. `changed`: the items that may differ from the ones converted (a patched model); every other
     /// id reuses its row without comparing its item. Nil: every item is compared (a model built whole).
-    func snapshot(_ sections: [ListSectionIDs], items: [String: WorkspacesListItem], now: Date,
+    func snapshot(_ sections: [ListSectionIDs], items: WorkspacesListItems, now: Date,
                   changed: Set<String>? = nil) -> ListSnapshot {
         var out: [ListSection] = []
         out.reserveCapacity(sections.count)
@@ -205,7 +205,7 @@ final class WorkspacesMetalSnapshotBuilder {
     /// The rows of `ids` converted again, for an update in place (`MetalListView.update(rows:)`): the model's
     /// sections are the shown ones and only these items changed. Nil when that cannot be done row by row (an id
     /// never converted, or the minute turned since: every row's time reads it).
-    func patch(_ ids: Set<String>, items: [String: WorkspacesListItem], now: Date) -> [ListRow]? {
+    func patch(_ ids: Set<String>, items: WorkspacesListItems, now: Date) -> [ListRow]? {
         // The last snapshot's rows of these ids are no longer the ones drawn.
         patchedSince.formUnion(ids)
         var rows: [ListRow] = []
