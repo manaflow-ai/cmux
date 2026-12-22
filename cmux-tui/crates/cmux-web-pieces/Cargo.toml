@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 base64.workspace = true
 # The envelope every signed cmux file opens through, before any payload field is read.
-cmux-signed-envelope = { path = "../cmux-signed-envelope" }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 
