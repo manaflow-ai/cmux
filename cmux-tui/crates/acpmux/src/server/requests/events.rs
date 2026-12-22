@@ -10,6 +10,13 @@ pub(super) async fn dispatch(
     params: &Value,
     caller: Option<&str>,
 ) -> Result<Value, RpcError> {
+    let needs_epoch = crate::hub::migration_fence::parse_ownership_epoch_param(params)?.is_some()
+        || (method == method::MUX_EVENTS
+            && crate::hub::migration_fence::parse_after_hash_param(params)?.is_some());
+    if needs_epoch {
+        let s = hub.resolve(session_key(params)?)?;
+        hub.session_log(&s).await;
+    }
     // Wait without occupying a blocking thread. Queued reads of the same page can use
     // the cached reply while the log stays unchanged.
     let _read = if method == method::MUX_EVENTS {

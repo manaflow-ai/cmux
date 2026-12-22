@@ -459,3 +459,47 @@ fn delta_events_page_retries_once_on_log_stamp_race_and_fails_closed_when_persis
         DeltaResult::ResetRequired { reason: DeltaResetReason::Pruned, .. }
     ));
 }
+
+#[test]
+fn deferred_unloaded_session_fails_closed_for_sync_epoch_and_append_fenced() {
+    let store = MemoryStore::default();
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "def-s1",
+        "name": "def-s1",
+        "harness": "fake",
+        "cwd": "/tmp",
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "lastSeq": 1,
+        "eventCount": 1,
+    }))
+    .expect("valid meta");
+    store.save(&meta).expect("save meta");
+    let transfer_ev: EventRecord = serde_json::from_value(json!({
+        "seq": 1,
+        "at": 10,
+        "dir": "mux",
+        "kind": "transferred_in",
+        "msg": {"epoch": 7},
+    }))
+    .expect("transfer event");
+    store.append("def-s1", &transfer_ev).expect("append transfer event");
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let hub = Hub::new_deferred(cfg, Box::new(store), crate::mailbox::Mailbox::memory());
+    let session = hub.resolve("def-s1").expect("resolve deferred session");
+    assert!(!hub.session_log_loaded(&session));
+
+    // Sync callers must never trust unloaded epoch 0 before session_log finishes.
+    assert_eq!(hub.session_ownership_epoch(&session), Err(EpochFenceError::Invalid));
+    assert_eq!(hub.validate_session_ownership_epoch(&session, 0), Err(EpochFenceError::Invalid));
+    assert_eq!(hub.advance_session_ownership_epoch(&session, 1), Err(EpochFenceError::Invalid));
+    assert_eq!(hub.bump_session_ownership_epoch(&session), Err(EpochFenceError::Invalid));
+    assert_eq!(
+        hub.append_fenced(&session, "in", "agent_message_chunk", json!({"text": "stale"}), 0),
+        Err(EpochFenceError::Invalid)
+    );
+}

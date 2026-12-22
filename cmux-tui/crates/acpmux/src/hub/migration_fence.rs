@@ -520,7 +520,7 @@ pub(super) fn bump_session_epoch_locked(session: &Session) -> Result<u64, EpochF
 impl Hub {
     /// Returns the session's authoritative ownership epoch, failing closed if unreadable.
     pub fn session_ownership_epoch(&self, session: &Session) -> Result<u64, EpochFenceError> {
-        if !session.ownership_epoch_is_valid() {
+        if !self.session_log_loaded(session) || !session.ownership_epoch_is_valid() {
             return Err(EpochFenceError::Invalid);
         }
         Ok(session.ownership_epoch())
@@ -550,7 +550,7 @@ impl Hub {
         new_epoch: u64,
     ) -> Result<u64, EpochFenceError> {
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !session.ownership_epoch_is_valid() {
+        if !self.session_log_loaded(session) || !session.ownership_epoch_is_valid() {
             return Err(EpochFenceError::Invalid);
         }
         match session.ownership_epoch.fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
@@ -566,6 +566,9 @@ impl Hub {
 
     /// Increments the session's ownership epoch under `session.append_lock` (fails closed at `u64::MAX`).
     pub fn bump_session_ownership_epoch(&self, session: &Session) -> Result<u64, EpochFenceError> {
+        if !self.session_log_loaded(session) {
+            return Err(EpochFenceError::Invalid);
+        }
         bump_session_epoch_locked(session)
     }
 

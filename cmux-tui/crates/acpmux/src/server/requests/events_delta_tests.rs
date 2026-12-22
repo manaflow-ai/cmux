@@ -169,3 +169,83 @@ fn events_delta_rpc_resumes_paginated_cursor_with_page_hash() {
     .expect("in_sync");
     assert_eq!(done.get("deltaStatus").and_then(Value::as_str), Some("in_sync"));
 }
+
+#[tokio::test]
+async fn dispatch_loads_deferred_session_epoch_and_fails_closed_on_unreadable_epoch() {
+    let make_deferred = |id: &str, epoch_val: Value| {
+        let store = MemoryStore::default();
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "fake",
+            "cwd": "/tmp",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "lastSeq": 1,
+            "eventCount": 1,
+        }))
+        .expect("valid meta");
+        store.save(&meta).expect("save meta");
+        let rec: crate::store::EventRecord = serde_json::from_value(json!({
+            "seq": 1,
+            "at": 10,
+            "dir": "mux",
+            "kind": "transferred_in",
+            "msg": {"epoch": epoch_val},
+        }))
+        .expect("valid transfer record");
+        store.append(id, &rec).expect("append transfer record");
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        Hub::new_deferred(cfg, Box::new(store), crate::mailbox::Mailbox::memory())
+    };
+
+    // Valid durable epoch 7: dispatch loads the deferred log, rejects stale epoch 0/6, accepts 7.
+    let hub = make_deferred("def-valid", json!(7));
+    let stale = dispatch(
+        &hub,
+        method::MUX_EVENTS,
+        &json!({"sessionId": "def-valid", "ownershipEpoch": 0}),
+        None,
+    )
+    .await
+    .expect_err("stale epoch 0 must be rejected after deferred log load");
+    assert_eq!(stale.code, -32000);
+    assert_eq!(
+        stale.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some("stale_ownership_epoch")
+    );
+    assert_eq!(
+        stale.data.as_ref().and_then(|d| d.get("currentEpoch")).and_then(Value::as_u64),
+        Some(7)
+    );
+
+    let ok = dispatch(
+        &hub,
+        method::MUX_EVENTS,
+        &json!({"sessionId": "def-valid", "ownershipEpoch": 7, "afterHash": GENESIS_HASH}),
+        None,
+    )
+    .await
+    .expect("epoch 7 delta succeeds after deferred log load");
+    assert_eq!(ok.get("ownershipEpoch").and_then(Value::as_u64), Some(7));
+    assert_eq!(ok.get("deltaStatus").and_then(Value::as_str), Some("delta"));
+
+    // Unreadable/malformed durable epoch: dispatch fails closed with ownership_epoch_invalid.
+    let bad_hub = make_deferred("def-bad", json!("corrupt"));
+    let invalid = dispatch(
+        &bad_hub,
+        method::MUX_EVENTS,
+        &json!({"sessionId": "def-bad", "afterHash": GENESIS_HASH}),
+        None,
+    )
+    .await
+    .expect_err("unreadable durable epoch must fail closed");
+    assert_eq!(invalid.code, -32000);
+    assert_eq!(
+        invalid.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some("ownership_epoch_invalid")
+    );
+}
