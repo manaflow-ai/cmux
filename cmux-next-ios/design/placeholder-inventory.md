@@ -157,7 +157,7 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 
 ## Kept on purpose
 
-21 hits are real waits with nothing to cache: first sign-in and pairing, billing purchases, voice and call setup, the terminal's skeleton when no frame was ever cached, and older-page loading in a conversation. Each gets a `placeholder-ok:` reason when it is next edited.
+21 hits are real waits with nothing to cache: first sign-in and pairing, billing purchases, voice and call setup, the terminal's loading mark when no frame was ever cached (a dot-matrix prompt, `TerminalLoadingMark`; grey bars until 2026-12-17), and older-page loading in a conversation. Each gets a `placeholder-ok:` reason when it is next edited.
 The other spinners are mostly in-flight actions the person started (send, connect, retry buttons).
 
 ## Proof

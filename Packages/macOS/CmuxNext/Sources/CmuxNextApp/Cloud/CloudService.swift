@@ -43,10 +43,9 @@ final class CloudService {
     @ObservationIgnored let hostReplica: CloudHostReplicaFollower
     /// Cloud model setup readiness and Settings > Cloud > Cloud models connector (`cloud.setup.state`, `cloud.setUp`, `cloud.connect`).
     @ObservationIgnored let setup = CloudSetup()
-    /// Chief hands: levels, presence key and requests waiting for the owner.
     @ObservationIgnored let hands: HandsService
+    @ObservationIgnored lazy var staffFlags = StaffFlagsService.live(auth: auth, configuration: configuration); @ObservationIgnored let staffFlagsPresenter = StaffFlagsWindowPresenter()
     @ObservationIgnored let machines: MachineRegistry
-    /// Bundled `cmux-tui` binary and daemon state directory.
     @ObservationIgnored let binary: URL?
     @ObservationIgnored let tuiState: URL?
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
@@ -285,7 +284,7 @@ final class CloudService {
             for share in await shareInstalls.ended(except: installIdentity) { await share.signOut(stackUser: stackUser, session: { try await auth.tokens().access }) }
         }
         do { try await clearPeerTails(LaunchIdentity.current().build, work) } catch { logger.error("clear peer tails on sign-out: \(String(describing: error), privacy: .public)") }
-        await auth.signOut()
+        staffFlags.clear(); staffFlagsPresenter.close(); await auth.signOut()
     }
 
     private func installSignedIn() async {

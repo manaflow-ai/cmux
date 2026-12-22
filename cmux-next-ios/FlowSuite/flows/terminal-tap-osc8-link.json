@@ -1,0 +1,21 @@
+{
+  "id": "terminal-tap-osc8-link",
+  "title": "A tap on any word of an OSC 8 link's label in the terminal (Claude Code, Codex) opens the link the program set; a tap on prose opens nothing",
+  "source": [
+    "regression:terminal-tap-osc8-link",
+    "aziz:2026-12-21"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalSelectionLinkTests"
+  ],
+  "ui": ["TerminalLinkSelectionUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView+TapLink.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalLinkRoute.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalLinkDemo.swift",
+    "cmux-next-ios/UITests/TerminalLinkSelectionUITests.swift"
+  ]
+}

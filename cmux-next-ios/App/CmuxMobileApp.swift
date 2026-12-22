@@ -56,6 +56,11 @@ struct CmuxMobileApp: App {
         if CommandLine.arguments.contains("-cmux-mobile-seed-projection-era") {
             TerminalOriginalReset.seedProjectionEraForTesting()
         }
+        // `-cmux-mobile-fresh-diagnostics-choice` (OnboardingDiagnosticsUITests): a phone that never answered
+        // Share diagnostics, so setup offers its page again.
+        if CommandLine.arguments.contains("-cmux-mobile-fresh-diagnostics-choice") {
+            DiagnosticsSharingMode.forgetChoiceForTesting()
+        }
         #endif
         // Projection-era terminal choices give way to the original terminal, once.
         TerminalOriginalReset.runIfDue()

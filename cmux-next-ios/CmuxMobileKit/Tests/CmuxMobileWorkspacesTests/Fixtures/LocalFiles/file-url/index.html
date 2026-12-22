@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>file-url/index.html</title>
+<script>
+window.__expected = 7; window.__checks = []; window.__checksExpected = 2;
+</script>
+</head>
+<body>
+<p>file:///abs refs, rewritten by the document-start script.</p>
+<img src="file://__ROOT__/assets/img/green.png" width=32>
+<img srcset="file://__ROOT__/assets/img/red.png 1x, file://__ROOT__/assets/img/red.png 3x" src="file://__ROOT__/assets/img/red.png" width=32>
+<div style="width:32px;height:32px;background:url('file://__ROOT__/assets/img/blue.png')"></div>
+<video src="file://__ROOT__/assets/media/tiny.mp4" poster="file://__ROOT__/assets/img/poster.png" muted playsinline preload="metadata" width=64></video>
+<p><a href="file://__ROOT__/relative/index.html">navigation link (not a subresource)</a></p>
+<script>
+fetch('file://__ROOT__/assets/data/a.json').then(r => r.json()).then(j => { if (j.ok === true) __checks.push('fetch-json'); }).catch(() => {});
+(function () { var x = new XMLHttpRequest(); x.open('GET', 'file://__ROOT__/assets/data/c.json');
+  x.onload = function () { try { if (JSON.parse(x.responseText).ok === true) __checks.push('xhr-json'); } catch (e) {} };
+  x.send(); })();
+</script>
+</body></html>
