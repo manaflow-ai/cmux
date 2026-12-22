@@ -306,7 +306,11 @@ impl Hub {
         // Make sure the child is up so its option list is known, then map
         // portable names (effort) onto the harness's own id.
         let _ = self.child_for(session).await?;
-        let config_id = resolve_config_id(&session.meta(), config_id);
+        let (config_id, value) = if crate::web_modes::speed_id(config_id) {
+            super::super::meta_fast::speed_pick(&session.meta(), config_id, &value)?
+        } else {
+            (resolve_config_id(&session.meta(), config_id), value)
+        };
         let config_id = config_id.as_str();
         // A model the option does not list exactly, as the catalog names it (`model_alias.rs`).
         let value = match value.as_str() {
