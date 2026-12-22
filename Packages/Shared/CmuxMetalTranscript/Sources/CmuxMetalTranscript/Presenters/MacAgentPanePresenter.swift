@@ -120,7 +120,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let above = rowClass(previous.role, previous.kind), this = rowClass(item.role, item.kind)
         // An `Edited` card under its turn's fold sits 16 lower, as a reply does: 35 under the fold's line (React 25 from
         // the line's middle to the card; verify 9fd0e4ac inj-diff-dark).
-        if item.kind == .diff, detail == .normal, item.title.hasPrefix("Edited "), above == .line { return 16 }
+        if item.kind == .diff, detail == .normal, MacAgentPaneMarks.isEdit(item), above == .line { return 16 }
         switch (above, this) {
         case (.prompt, _), (_, .prompt): return 32
         case (.line, .line): return 0
@@ -132,27 +132,41 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     // MARK: Layout
 
     public func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
+        let title = MacAgentPaneMarks.split(item.title)
+        guard title.room != 0 else { return laid(block, item: item, room: 0, context: context) }
+        var plain = item
+        plain.title = title.title
+        return laid(block, item: plain, room: CGFloat(title.room), context: context)
+    }
+
+    private func laid(_ block: Block, item: TranscriptItem, room: CGFloat, context: BlockLayoutContext) -> LaidBlock {
         let first = block.flags.contains(.firstInItem)
         // Normal detail draws no thought rows (chatDetail.ts:45-108).
         if item.kind == .thought, detail == .normal { return Self.empty }
         // An opened message's words keep their own room under their line (MacAgentPaneMessage).
         if MacAgentPaneMarks.isMessage(item) { return messageBody(block, item: item, col: column(context.width), context: context) }
-        let top = first ? gapAbove(item, context) : 0
+        let top = first ? gapAbove(item, context) + room : 0
         let col = column(context.width)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
         switch block.kind {
         case .toolHeader where MacAgentPaneMarks.isHidden(item): return Self.empty
-        case .toolHeader where MacAgentPaneMarks.isCard(item): return cardBlock(item, top: top, col: col, context: context)
+        case .toolHeader where MacAgentPaneMarks.isCard(item):
+            return footerWords(cardBlock(item, top: top, col: col, context: context), item, col: col, context: context)
         case .toolHeader where context.itemLength == 0 && MacAgentPaneMarks.isFold(item):
-            return foldRow(item, top: top, col: col, context: context)
-        case .toolHeader where item.kind == .diff && detail == .normal && item.title.hasPrefix("Edited "):
+            return foldRow(item, page: nil, top: top, col: col, context: context)
+        case .toolHeader where detail == .normal && MacAgentPaneMarks.isEdit(item):
             return editCard(item, top: top, col: col, context: context)
-        case .toolHeader: return toolRow(item, top: top, col: col, context: context)
+        case .toolHeader where MacAgentPaneMarks.isFile(item): return fileCard(item, top: top, col: col, context: context)
+        case .toolHeader:
+            guard let page = MacAgentPanePageRow(item) else { return toolRow(item, page: nil, top: top, col: col, context: context) }
+            return pageRow(item, page, top: top, col: col, context: context)
+        case .toolLine where MacAgentPanePageRow(item)?.thought == true:
+            return opened(item) ? thoughtLine(block, item: item, col: col, context: context) : Self.empty
         // An opened message's Details: the envelope on the card's left edge (MacAgentPaneMessage).
         case .toolLine where MacAgentPaneMarks.isCard(item), .toolMore where MacAgentPaneMarks.isCard(item):
             return opened(item) ? detailsLine(block, item: item, col: col, context: context) : Self.empty
         case .toolLine, .toolMore: return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
-        case .diffLine where detail == .normal && MacAgentPaneMarks.title(item).hasPrefix("Edited "):
+        case .diffLine where MacAgentPaneMarks.isFile(item) || detail == .normal && MacAgentPaneMarks.isEdit(item):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine: return opened(item) ? diffLine(block, item: item, col: col, context: context) : Self.empty
         case .codeLine: return codeLine(block, item: item, top: top, col: col, context: context)
@@ -393,7 +407,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index) }
         }
         // Measured at 2x: the pane's code ink starts 21.5 in from the card, its header icon 22.5 and language 47.5.
-        let wraps = item.title == MacAgentPaneMarks.wrapped
+        let wraps = item.title.hasSuffix(MacAgentPaneMarks.wrapped)
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 20.5, top: top + header,
                                            width: col.right - col.left - 34, lineHeight: .fixed(20), wrap: wraps)
         // Unwrapped, a long line is cut mid-glyph at the card's ring, as React's scroll box (body margin-right 1) cuts it.
@@ -432,9 +446,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
     /// prose edge, a chevron when it hides tool work, and a 1 px rule 28.5 px below the line's top across the column
     /// (measured off the React pane at 2x). Its height stops at 19 so the reply below lands 35 px under it.
-    private func foldRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+    /// `page`: the same line as the page drew it, whose time ticks while its turn runs (``MacAgentPanePageRow``).
+    func foldRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let words = page?.words(at: context.now) ?? MacAgentPaneMarks.title(item)
         var builder = DisplayBuilder()
-        builder.append(MacAgentPaneMarks.title(item), font: body, color: MacColor.muted.index)
+        builder.append(words, font: body, color: MacColor.muted.index)
+        if let word = page?.word, !word.isEmpty { builder.append("  " + word, font: body, color: MacColor.failure.index) }
         // 4 more than the 32 under a prompt: the React row's own top padding (measured: 36 from the bubble).
         // A turn another agent's message started has no bubble: its fold keeps a turn's room under the footer above
         // (React 57 from the footer's buttons to the fold's line, against 28; verify ea00197c agentmsg-4).
@@ -443,7 +460,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top,
                                            width: col.proseWidth, lineHeight: prose, wrap: false)
         // The fold opens when it hides work (`foldEmpty` draws no chevron and no button: TurnRows.tsx WorkedFor).
-        let folds = item.status == .completed
+        let folds = page?.toggles ?? (item.status == .completed)
         let open = MacAgentPaneMarks.isOpen(item)
         let icons = folds
             ? [PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 6.5, width: 10, height: 10),
@@ -452,18 +469,19 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             : []
         let controls = folds
             ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top, width: text.maxLineWidth + 15, height: 22.75),
-                             action: "toggle", label: MacAgentPaneMarks.title(item), radius: 4)]
+                             action: "toggle", label: words, radius: 4)]
             : []
         // A failed turn's fold has no rule under it while its error card follows it (measured off the pane), only
         // opened over its work; nor has a closed fold of a turn with no reply (`data-alone`: the rule shows once it opens).
-        let failed = MacAgentPaneMarks.title(item).hasPrefix("Failed after ")
-        let ruled = failed ? folds && open : open || !MacAgentPaneMarks.isAlone(item)
+        let failed = page == nil && words.hasPrefix("Failed after ")
+        let ruled = failed ? folds && open : open || !(page?.alone ?? MacAgentPaneMarks.isAlone(item))
         let rules = !ruled ? [] : [
             PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 28.5, width: col.right - col.proseLeft, height: 1),
                        color: MacColor.rule.index),
         ]
         // Opened, its first row's line sits 40 under the fold's (measured off the pane at 1x), 17 more than closed.
-        return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls)
+        return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls,
+                      changesAt: page?.nextTick(after: context.now))
     }
 
     /// An opened tool's output (cc:5136-5152): a card, 12/18 Menlo in the muted color, 12 px in.

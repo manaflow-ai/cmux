@@ -1,0 +1,186 @@
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+import Foundation
+#if DEBUG || CMUX_BENCH_HOOKS
+
+/// A page row (``AgentPaneMetalPageRow``) as the item the Metal transcript draws: the same drawings the records path uses
+/// (``MacAgentPaneMarks``), with the page's words in them. One row is one item, so a place in the page's list is a place in
+/// the view's.
+///
+/// | row | item |
+/// | --- | --- |
+/// | `prompt`, `text`, `body` | `.text`: the bubble (its `date` over it), a reply's Markdown, an opened message's words |
+/// | `line`, `head`, `live`, `note` | `.tool` titled ``MacAgentPanePageRow``; an opened line's text is its output |
+/// | `diff`, `edit` | `.diff`: one file's patch in a card, an edited-files card's head |
+/// | `error`, `received`, `footer`, `end` | `.tool` titled as a card |
+nonisolated struct AgentPaneMetalPageItem {
+    /// What a row's room depends on: the row over it.
+    enum Above: Equatable {
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, file, card, footer, error
+
+        init(_ row: AgentPaneMetalPageRow?) {
+            guard let row else { self = .none; return }
+            switch row.k {
+            case .prompt: self = .prompt
+            case .text:
+                let end = row.text?.reversed().prefix { $0 == "`" || $0 == "~" || $0.isWhitespace }.filter { !$0.isWhitespace } ?? []
+                self = .text(fenced: end.count >= 3)
+            case .head: self = .head(open: row.open == true)
+            case .line, .live, .received, .body, .note: self = .line
+            case .diff: self = row.joins == true ? .card : .file
+            case .edit: self = .card
+            case .footer: self = .footer
+            case .error: self = .error
+            case .end: self = .none
+            }
+        }
+    }
+
+    let row: AgentPaneMetalPageRow
+    let above: Above
+    /// The reader flipped its code's, output's or diff's Wrap lines (kept on this side: the page's own row is not drawn).
+    let wrapped: Bool
+
+    var item: TranscriptItem {
+        switch row.k {
+        case .prompt:
+            return text(role: .user, title: row.date.map { MacAgentPaneMarks.date + $0 } ?? "")
+        case .text: return text(role: .assistant, title: wrapped ? MacAgentPaneMarks.wrapped : "")
+        case .body: return text(role: .assistant, title: MacAgentPaneMarks.message)
+        case .line, .head, .live, .note: return words
+        case .diff: return file
+        case .edit: return edits
+        case .error: return tool(card(["error", sentence, actions, row.text ?? "", Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : ""]))
+        case .received:
+            return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? ""]))
+        case .footer: return tool(card([row.shown == true ? "footer" : "footer-rest", footerRoom] + footerButtons + (row.word.map { ["say:" + $0] } ?? [])))
+        case .end: return tool(card(["end"]))
+        }
+    }
+
+    private func text(role: TranscriptItem.Role, title: String) -> TranscriptItem {
+        TranscriptItem(id: row.id, role: role, kind: .text, title: MacAgentPaneMarks.roomed(title, room), string: row.text ?? "")
+    }
+
+    private func tool(_ title: String, status: TranscriptItem.Status = .completed, text: String = "", image: CGSize = .zero) -> TranscriptItem {
+        TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.roomed(title, room) + openMark, status: status,
+                       string: text, imageSize: image)
+    }
+
+    private var openMark: String { row.open == true ? MacAgentPaneMarks.open : "" }
+
+    private func card(_ fields: [String]) -> String {
+        MacAgentPaneMarks.card + fields.map { Self.plain($0) }.joined(separator: MacAgentPaneMarks.field)
+    }
+
+    /// Words with none of the title's own marks in them.
+    private static func plain(_ words: String) -> String {
+        guard words.unicodeScalars.contains(where: { (0x14...0x1F).contains($0.value) }) else { return words }
+        return String(String.UnicodeScalarView(words.unicodeScalars.map { (0x14...0x1F).contains($0.value) ? " " : $0 }))
+    }
+
+    // MARK: One-line rows
+
+    private var words: TranscriptItem {
+        let kinds: [AgentPaneMetalPageRow.Kind: MacAgentPanePageRow.Kind] = [.line: .line, .head: .head, .live: .live]
+        var page = MacAgentPanePageRow(kind: kinds[row.k] ?? (row.date == nil ? .note : .date))
+        page.label = row.date ?? row.label ?? ""
+        page.icon = row.icon ?? "tool.group"
+        page.word = row.word ?? ""
+        page.counts = row.counts ?? []
+        page.clock = row.clock.map { .init(before: $0.before, after: $0.after, base: $0.base, from: $0.from ?? 0) }
+        page.command = row.cmd
+        page.toggles = row.toggle != nil
+        page.alone = row.alone == true
+        page.thought = row.icon == "tool.thought"
+        let output = row.open == true ? row.text ?? "" : ""
+        page.wrapped = wrapped
+        page.table = row.cmd != nil && !MacAgentPanePresenter.outputWraps(Array(output.utf8))
+        let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
+        return tool(page.title, status: status, text: output, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
+    }
+
+    // MARK: Edits
+
+    /// An edit card's or a file's title: its words, counts, flags, first hunk, path, and the words on its Undo.
+    private func edit(_ mark: String, _ words: String, flags: String, hunk: String = "", undo: String = "-") -> String {
+        let counts = row.counts ?? []
+        let fields = [words, counts.first ?? "", counts.count > 1 ? counts[1] : "", flags, hunk, words, undo].map(Self.plain)
+        return MacAgentPaneMarks.roomed(mark + fields.joined(separator: MacAgentPaneMarks.field), room) + openMark
+    }
+
+    private var edits: TranscriptItem {
+        let words = [row.label, row.word].compactMap(\.self).joined(separator: " \u{B7} ")
+        let title = edit(MacAgentPaneMarks.edit, words, flags: row.more == true ? "j" : "", undo: undo?.label ?? "-")
+        return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title, status: .completed, text: [])
+    }
+
+    private var file: TranscriptItem {
+        // The page's patch opens with git's own line, which no card draws.
+        let lines = (row.text ?? "").split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("diff --git ") }
+        let patch = lines.last?.isEmpty == true ? lines.dropLast() : lines[...]
+        let flags = [(row.open != true, "f"), (wrapped, "w"), (row.joins == true, "c"), (row.more == true, "j"), (row.toggle == nil, "s")]
+        let hunk = patch.first { $0.hasPrefix("@@") }.map(String.init) ?? ""
+        let title = edit(MacAgentPaneMarks.file, row.label ?? "", flags: flags.filter(\.0).map(\.1).joined(), hunk: hunk)
+        return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title, status: .completed, string: patch.joined(separator: "\n"))
+    }
+
+    private var undo: AgentPaneMetalPageRow.Button? { row.buttons?.first { $0.icon == "action.undo" } }
+
+    // MARK: Cards
+
+    private var sentence: String { [row.label, row.word].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n") }
+
+    /// An error card's buttons but its ×, which the card draws itself.
+    private var actions: String {
+        (row.buttons ?? []).filter { $0.icon != "action.close" }
+            .map { [$0.id, Self.unmarked($0.label), $0.primary == true ? "1" : "0"].joined(separator: "=") }.joined(separator: "\t")
+    }
+
+    private var footerButtons: [String] {
+        (row.buttons ?? []).compactMap { button in button.icon.map { [button.id, $0, Self.unmarked(button.label)].joined(separator: "=") } }
+    }
+
+    private static func unmarked(_ label: String) -> String {
+        label.replacingOccurrences(of: "=", with: " ").replacingOccurrences(of: "\t", with: " ")
+    }
+
+    // MARK: Room
+
+    private static func isWork(_ above: Above) -> Bool { above == .line || above == .file || above == .head(open: true) }
+
+    /// What a footer stands under, for its room (`MacAgentPaneCards` `footer`).
+    private var footerRoom: String {
+        switch above {
+        case .text(let fenced): fenced ? "" : "pad"
+        case .head(open: false), .prompt: "fold"
+        case .card: "card"
+        case .error, .footer, .none: ""
+        case .head, .line, .file: "pad"
+        }
+    }
+
+    /// Points more over the row than the presenter's own gap (``MacAgentPanePresenter``, by the kinds of the two items): the
+    /// pairs React spaces by what they are (transcriptGrid.ts `transcriptGap`), which their kinds do not say.
+    private var room: Double {
+        switch (row.k, above) {
+        // A turn that began by itself, right under the one before: its turn's room.
+        case (.text, .footer): 16
+        case (.head, .footer): 29
+        case (.head, .line), (.head, .file), (.head, .card), (.head, .error): 21
+        case (.head, .text): 5
+        // The status under a bubble (waiting to be read, how it was sent) belongs to it.
+        case (.note, .prompt): -26
+        // Under a turn's closed line the first row of its work clears the line's rule.
+        case (.line, .head(open: false)), (.live, .head(open: false)), (.received, .head(open: false)), (.note, .head(open: false)): 17
+        case (.line, .footer), (.received, .footer), (.note, .footer), (.live, .footer): 16
+        case (.received, .prompt): 32
+        case (.received, .text), (.received, .card), (.line, .card), (.note, .card): 16
+        // The live line stands 8 under any row, a block under a bubble.
+        case (.live, .text), (.live, .prompt): -8
+        case (.live, .line), (.live, .file), (.live, .card): 8
+        default: 0
+        }
+    }
+}
+#endif

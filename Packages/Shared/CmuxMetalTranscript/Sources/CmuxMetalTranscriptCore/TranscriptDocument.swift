@@ -9,20 +9,20 @@ import Foundation
 /// not laid out yet; the background queue lays out what is near the viewport ahead of time. A background result
 /// lands only if its block is unchanged and the width is the same.
 public final class TranscriptDocument {
-    public private(set) var items: [TranscriptItem] = []
-    public private(set) var blocks: [Block] = []
+    public internal(set) var items: [TranscriptItem] = []
+    public internal(set) var blocks: [Block] = []
     /// The index of each item's first block.
-    private var itemStarts: [Int] = []
-    public private(set) var heights = HeightIndex()
-    private var exact: [Bool] = []
-    private var cache: [Int: LaidBlock] = [:]
-    private var epoch: UInt64 = 0
+    var itemStarts: [Int] = []
+    public internal(set) var heights = HeightIndex()
+    var exact: [Bool] = []
+    var cache: [Int: LaidBlock] = [:]
+    var epoch: UInt64 = 0
     public private(set) var context: BlockLayoutContext
     public let presenter: TranscriptPresenter
     private let queue = DispatchQueue(label: "dev.cmux.metal-transcript.layout", qos: .userInitiated)
     private var prefetchToken: UInt64 = 0
     /// Bumped each time an item is replaced in place (a prefetch of its old text must not land).
-    private var revisions: [Int32: UInt32] = [:]
+    var revisions: [Int32: UInt32] = [:]
     /// The time layout reads (ms since 1970; a test sets its own).
     public var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 
@@ -112,7 +112,7 @@ public final class TranscriptDocument {
         shiftCache(from: start, oldEnd: end, delta: delta)
     }
 
-    private func rescanTail(of itemIndex: Int) {
+    func rescanTail(of itemIndex: Int) {
         let start = itemStarts[itemIndex]
         let lastBlock = blocks.count - 1
         guard lastBlock >= start else {
@@ -169,14 +169,14 @@ public final class TranscriptDocument {
         blocks[blocks.count - 1].flags.insert(.lastInItem)
     }
 
-    private func markItemEdges(_ list: inout [Block], item: Int) {
+    func markItemEdges(_ list: inout [Block], item: Int) {
         // An empty item still takes a block, so it has a place.
         if list.isEmpty { list.append(Block(item: Int32(item), kind: .paragraph, start: 0, end: 0)) }
         list[0].flags.insert(.firstInItem)
         list[list.count - 1].flags.insert(.lastInItem)
     }
 
-    private func markStale(_ index: Int) {
+    func markStale(_ index: Int) {
         cache[index] = nil
         exact[index] = false
     }

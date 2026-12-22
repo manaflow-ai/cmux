@@ -185,6 +185,13 @@ public final class MetalTranscriptNSView: NSView {
         rehover()
     }
 
+    /// Replaces items `range` with `items` (``TranscriptSurface/splice(_:with:)``), and adds text to any item's end.
+    public func splice(_ range: Range<Int>, with items: [TranscriptItem]) {
+        surface.splice(range, with: items)
+        rehover()
+    }
+    public func appendText(_ text: [UInt8], toItem index: Int) { surface.appendText(text, toItem: index); setNeedsRedraw() }
+
     /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row where it is on screen
     /// (``TranscriptViewport/keeping(itemID:_:)``).
     public func keepingItem(_ id: String?, _ edit: () -> Void) {

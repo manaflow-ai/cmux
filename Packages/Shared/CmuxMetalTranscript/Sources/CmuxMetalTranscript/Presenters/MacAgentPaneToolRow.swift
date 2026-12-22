@@ -6,19 +6,24 @@ import Foundation
 extension MacAgentPanePresenter {
     /// A tool or edit row (ToolRow.tsx, cc:4125-6470): 32 px, a 16 px glyph, then the label ("Ran cargo test",
     /// "Edited layout.rs", "Read screenshot.png") at 13/20 in the activity color; a failed call says so in red.
-    func toolRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let (verb, icon) = Self.rowLabel(item)
+    /// `page`: the same line as the page drew it, its words and counts, and a time that ticks (``MacAgentPanePageRow``).
+    func toolRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let (verb, icon) = page.map { ($0.label, $0.icon) } ?? Self.rowLabel(item)
         let picture = item.imageSize.width > 0 && item.imageSize.height > 0
         let shell = MacAgentPaneMarks.shell(item)
-        let discloses = (context.itemLength > 0 || picture || shell != nil) && detail == .normal
+        let discloses = page?.toggles ?? ((context.itemLength > 0 || picture || shell != nil) && detail == .normal)
         // One line, as `.cv-command__text` (`white-space: nowrap`, `text-overflow: ellipsis`): the label takes the
         // ellipsis, "failed" after it never cut, then the chevron and a closed picture's chip.
-        let failed = item.status == .failed ? "  failed" : ""
-        let room = col.proseWidth - 24 - Self.lineWidth(failed, row) - (discloses ? 16 : 0) - (picture && !opened(item) ? 42 : 0)
+        let failed = page.map { $0.word.isEmpty ? "" : "  " + $0.word } ?? (item.status == .failed ? "  failed" : "")
+        var after = (page?.counts ?? []).map { ("  " + $0, $0.hasPrefix("+") ? MacColor.diffAddCount : .diffDeleteCount) }
+        if let time = page?.time(at: context.now) { after.append(("  " + time, .muted)) }
+        let trail = after.reduce(0) { $0 + Self.lineWidth($1.0, row) }
+        let room = col.proseWidth - 24 - Self.lineWidth(failed, row) - trail - (discloses ? 16 : 0) - (picture && !opened(item) ? 42 : 0)
         var builder = DisplayBuilder()
         builder.append(Self.oneLine(verb, font: row, width: room), font: row,
                        color: item.status == .running ? MacColor.muted.index : MacColor.activity.index)
         if !failed.isEmpty { builder.append(failed, font: row, color: MacColor.failure.index) }
+        for (words, color) in after { builder.append(words, font: row, color: color.index) }
         var rects: [PlacedRect] = []
         var rowTop = top
         if detail == .verbose, item.kind == .diff {
@@ -70,7 +75,8 @@ extension MacAgentPanePresenter {
         let chip = picture && !opened(item)
         text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
-                      imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear)
+                      imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear,
+                      changesAt: page?.nextTick(after: context.now))
     }
 
     /// `text` on one line in `font`, at most `width` wide: its whitespace runs (newlines too) one space, as CSS

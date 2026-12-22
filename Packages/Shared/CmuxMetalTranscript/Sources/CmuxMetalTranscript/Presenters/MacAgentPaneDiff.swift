@@ -22,6 +22,9 @@ extension MacAgentPanePresenter {
 
     public static func editFlags(_ item: TranscriptItem) -> String { editField(item, 3) ?? "" }
 
+    /// The words on an edit card's Undo, when its host names them (``MacAgentPaneMarks/edit``).
+    static func editUndo(_ item: TranscriptItem) -> String? { editField(item, 6) }
+
     /// The card's file: its title's path, else (a whole item) its patch's `---` line.
     static func editPath(_ item: TranscriptItem) -> String { editField(item, 5) ?? diffPath(item.text) }
 
@@ -46,25 +49,31 @@ extension MacAgentPanePresenter {
         var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
         let fit = Self.fileRowFit(name: laid(path, .codeText).maxLineWidth,
                                   counts: added.maxLineWidth + 8 + removed.maxLineWidth, width: col.right - col.left)
-        let text = ellipsized(path, font: row, color: MacColor.codeText.index, left: col.left + 28, top: top + head + 6,
+        // A file under its own line (`s`) never folds and opens nowhere: no chevron, no Open in Changes.
+        let plain = flags.contains("s"), nameLeft = col.left + (plain ? 12 : 28), shift: CGFloat = plain ? 27.5 : 0
+        let text = ellipsized(path, font: row, color: MacColor.codeText.index, left: nameLeft, top: top + head + 6,
                               width: fit.name, context: context)
-        added.offset(dx: col.left + 28 + fit.name + 8, dy: 0)
-        removed.offset(dx: col.left + 28 + fit.name + 8 + added.maxLineWidth + 8, dy: 0)
+        added.offset(dx: nameLeft + fit.name + 8, dy: 0)
+        removed.offset(dx: nameLeft + fit.name + 8 + added.maxLineWidth + 8, dy: 0)
         let mid = top + head + 16
-        var icons = [PlacedIcon(rect: CGRect(x: col.left + 12, y: mid - 6, width: 12, height: 12),
-                                name: MacAgentPaneMarks.icon(folded ? "disclosure.collapsed" : "disclosure.expanded"),
-                                color: MacColor.muted.index)]
-        var controls = [PlacedControl(rect: CGRect(x: col.left + 8, y: top + head + 2, width: text.maxLineWidth + 24, height: 28),
-                                      action: "toggle-file", label: path, radius: 6)]
+        var icons = plain ? [] : [
+            PlacedIcon(rect: CGRect(x: col.left + 12, y: mid - 6, width: 12, height: 12),
+                       name: MacAgentPaneMarks.icon(folded ? "disclosure.collapsed" : "disclosure.expanded"),
+                       color: MacColor.muted.index),
+        ]
+        var controls = plain ? [] : [
+            PlacedControl(rect: CGRect(x: col.left + 8, y: top + head + 2, width: text.maxLineWidth + 24, height: 28),
+                          action: "toggle-file", label: path, radius: 6),
+        ]
         // `cornerAction()` buttons, 26 px around each glyph: Wrap lines (on: the glyph at full ink), Copy diff, Open in
         // Changes (`link.external` at 14).
         let buttons: [(x: CGFloat, size: CGFloat, icon: String, action: String, label: String, color: MacColor)] = [
-            (col.right - 32.5 - fit.button * 1.5, 16, "text.wrap", "wrap-diff", "Wrap lines",
+            (col.right - 32.5 - fit.button * 1.5 + shift, 16, "text.wrap", "wrap-diff", "Wrap lines",
              flags.contains("w") ? .text : .codeActions),
-            (col.right - 32.5 - fit.button / 2, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
+            (col.right - 32.5 - fit.button / 2 + shift, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
             (col.right - 18.5, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
         ]
-        for button in buttons {
+        for button in buttons.prefix(plain ? 2 : 3) {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
             icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
             let side = button.action.hasPrefix("open-changes:") ? 26 : fit.button
@@ -94,7 +103,7 @@ extension MacAgentPanePresenter {
         let flags = Self.editFlags(item)
         if flags.contains("f") { return Self.empty }
         let language = Self.language(path: Self.editPath(item))
-        let last = block.flags.contains(.lastInItem), firstHunk = Array((Self.editField(item, 4) ?? "").utf8)
+        let last = block.flags.contains(.lastInItem) && !flags.contains("j"), firstHunk = Array((Self.editField(item, 4) ?? "").utf8)
         return item.text.withUnsafeBufferPointer { bytes -> LaidBlock in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
             let mark = range.isEmpty ? UInt8(ascii: " ") : bytes[range.lowerBound]
