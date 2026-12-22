@@ -115,24 +115,6 @@ extension ConversationVideoBackend {
     }
 }
 
-/// Part of a video's bytes and the whole file's size (-1 when the owner did not say).
-public struct ConversationVideoRange: Sendable, Equatable {
-    public var data: Data
-    public var byteCount: Int64
-
-    public init(data: Data, byteCount: Int64) {
-        self.data = data
-        self.byteCount = byteCount
-    }
-}
-
-/// A backend that reads a video's bytes in parts: a large video then streams as it plays
-/// (CmuxStreamingVideo) instead of being read whole first.
-public protocol ConversationVideoRangeBackend: ConversationVideoBackend {
-    /// At most `length` bytes from `offset`; fewer only at the file's end.
-    func videoBytes(for attachment: ConversationAttachment, offset: Int64, length: Int) async throws -> ConversationVideoRange
-}
-
 /// A video no read can produce (a backend that reads no videos, an id the owner never stored): playing
 /// it fails at once instead of retrying.
 public struct ConversationVideoUnavailable: Error, Sendable, Equatable {
@@ -168,20 +150,6 @@ extension ConversationStore {
             return try await ConversationRetry.run(retrying: retrying) { try await videos.videoData(for: attachment) }
         }
         throw ConversationVideoUnavailable()
-    }
-}
-
-/// Reads a video's bytes in parts (``ConversationStore/videoRangeReader(for:)``).
-public typealias ConversationVideoRangeReader = @Sendable (_ offset: Int64, _ length: Int) async throws -> ConversationVideoRange
-
-extension ConversationStore {
-    /// A reader of the video's bytes in parts, when its bytes are the backend's to read
-    /// (``ConversationVideoRangeBackend``): not held here, and with no URL of their own. Nil: the
-    /// video plays from ``videoData(for:)`` or its URL, as before.
-    public func videoRangeReader(for attachment: ConversationAttachment) -> ConversationVideoRangeReader? {
-        guard attachment.kind == .video, attachment.localData == nil, attachment.url == nil,
-              let videos = backend as? any ConversationVideoRangeBackend else { return nil }
-        return { offset, length in try await videos.videoBytes(for: attachment, offset: offset, length: length) }
     }
 }
 

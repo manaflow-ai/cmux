@@ -7,7 +7,6 @@ import CmuxConversationUI
 #endif
 import CmuxEgress
 import CmuxMobileArtifacts
-import CmuxStreamingVideo
 import Foundation
 
 /// A recording an agent names in a Chief message, played on the phone (Lawrence, 2026-12-05: "like if the agent
@@ -122,23 +121,11 @@ public struct ChiefMacMovie: Sendable {
         try? handle.close()
         guard ChiefLocalVideo.isMovie(head) else { return nil }
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        return await described(url, byteCount: size, keep: keep)
-    }
-
-    /// A recording streamed from the Mac (`cmux-stream:`, CmuxStreamingVideo): `head` is its first
-    /// bytes. Its length, size and first frame come from the bytes the player reads for them (the
-    /// movie's index and one frame), never the whole file.
-    static func streamed(_ url: URL, byteCount: Int64, head: Data) async -> ChiefMacMovie? {
-        guard ChiefLocalVideo.isMovie(head) else { return nil }
-        return await described(url, byteCount: byteCount, keep: nil)
-    }
-
-    private static func described(_ url: URL, byteCount: Int64, keep: (any Sendable)?) async -> ChiefMacMovie? {
         #if canImport(CmuxConversationUI)
         // The same facts and poster a video sent from the phone gets (one rule for both).
-        let video = await ConversationVideoInfo.describe(StreamingVideo.asset(for: url))
+        let video = await ConversationVideoInfo.describe(AVURLAsset(url: url))
         guard video.durationMs > 0 else { return nil }
-        return ChiefMacMovie(url: url, byteCount: byteCount, video: video, keep: keep)
+        return ChiefMacMovie(url: url, byteCount: size, video: video, keep: keep)
         #else
         // Only the phone plays them (the video bubble is UIKit's).
         return nil
@@ -164,16 +151,11 @@ public struct ChiefMacMovies: Sendable {
         self.load = load
     }
 
-    /// Recordings read over `source`'s link: a large one streamed as it plays (any size: only its
-    /// index and first frame load before a tap), a small one read whole, at most
-    /// ``ChiefLocalVideo/maximumBytes``.
+    /// Recordings read over `source`'s link, at most ``ChiefLocalVideo/maximumBytes`` each.
     public static func over(_ source: LinkFileArtifactSource) -> ChiefMacMovies {
         ChiefMacMovies { path in
-            switch try? await source.openMovie(path: path, maximumBytes: ChiefLocalVideo.maximumBytes) {
-            case .local(let file): return await ChiefMacMovie.read(file.url, keep: file)
-            case .stream(let url, let byteCount, let head): return await ChiefMacMovie.streamed(url, byteCount: byteCount, head: head)
-            case nil: return nil
-            }
+            guard let file = try? await source.loadMovie(path: path, maximumBytes: ChiefLocalVideo.maximumBytes) else { return nil }
+            return await ChiefMacMovie.read(file.url, keep: file)
         }
     }
 }

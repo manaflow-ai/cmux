@@ -68,27 +68,16 @@ final class ConversationImageLoader {
         return image
     }
 
-    /// The local file ``fileURL(for:data:)`` wrote for the attachment before, or nil: nothing is read.
-    func cachedFileURL(for attachment: ConversationAttachment) -> URL? {
-        let target = Self.fileTarget(for: attachment)
-        return FileManager.default.fileExists(atPath: target.path) ? target : nil
-    }
-
-    private static func fileTarget(for attachment: ConversationAttachment) -> URL {
+    /// The attachment's original bytes as a local file named for Quick Look
+    /// (a document keeps its name; a photo is "Photo.<ext>"). `provided`: bytes
+    /// read elsewhere (a video read from the owner to play).
+    func fileURL(for attachment: ConversationAttachment, data provided: Data? = nil) async -> URL? {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("ConversationAttachments", isDirectory: true)
             .appendingPathComponent(attachment.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_"), isDirectory: true)
         let fallbackExtension = attachment.url?.pathExtension.isEmpty == false ? attachment.url!.pathExtension : "jpg"
         let name = attachment.file?.name ?? "Photo.\(fallbackExtension)"
-        return folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-"))
-    }
-
-    /// The attachment's original bytes as a local file named for Quick Look
-    /// (a document keeps its name; a photo is "Photo.<ext>"). `provided`: bytes
-    /// read elsewhere (a video read from the owner to play).
-    func fileURL(for attachment: ConversationAttachment, data provided: Data? = nil) async -> URL? {
-        let target = Self.fileTarget(for: attachment)
-        let folder = target.deletingLastPathComponent()
+        let target = folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-"))
         if FileManager.default.fileExists(atPath: target.path) { return target }
         let session = session
         return await Task.detached(priority: .userInitiated) { () -> URL? in

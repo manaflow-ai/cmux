@@ -1,6 +1,5 @@
 #if os(iOS)
 import AVFoundation
-import CmuxStreamingVideo
 import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
@@ -97,8 +96,7 @@ enum ArtifactThumbnail: Equatable, @unchecked Sendable {
     }
 
     private static func videoFrame(_ url: URL) async -> UIImage? {
-        // A streamed video reads only its index and the frame's bytes.
-        let generator = AVAssetImageGenerator(asset: StreamingVideo.asset(for: url))
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = pixelSize
         guard let image = try? await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image else { return nil }

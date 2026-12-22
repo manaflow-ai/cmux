@@ -1,5 +1,4 @@
 import CmuxMobileTransport
-import CmuxStreamingVideo
 import CmuxSurfaceLatency
 import Foundation
 
@@ -50,12 +49,6 @@ public struct LinkFileArtifactSource: ArtifactSource {
         guard let link = await link() else {
             throw ArtifactUnavailable("Connect to \(macName) to open \(artifact.name).")
         }
-        // A large video plays as it arrives (CmuxStreamingVideo) unless a copy read before is
-        // still the file; a small one is read whole, as before.
-        if artifact.kind == .video, !hasKeptCopy(path: path),
-           let stream = try await Self.videoStreamURL(path: path, over: link, macName: macName, reconnect: self.link) {
-            return .file(stream)
-        }
         let file = try await Self.read(path: path, over: link, macName: macName, for: artifact,
                                        capacity: availableCapacity, store: fileStore, keptFor: thumbnailCacheScope)
         return try Self.content(for: artifact, file: file)
@@ -72,28 +65,6 @@ public struct LinkFileArtifactSource: ArtifactSource {
         let artifact = TerminalArtifact(reference: path, kind: .video)
         return try await Self.read(path: path, over: link, macName: macName, for: artifact,
                                    capacity: availableCapacity, store: fileStore, maximumBytes: maximumBytes)
-    }
-
-    /// Whether a whole copy of `path` was kept from an earlier read (it opens from disk instead).
-    func hasKeptCopy(path: String, kept: PreviewCopyCache = .shared) -> Bool {
-        guard let thumbnailCacheScope else { return false }
-        return kept.kept(scope: thumbnailCacheScope, path: path) != nil
-    }
-
-    /// A movie of the Mac's for a Chief message: streamed when it is large
-    /// (``StreamingVideoPolicy``; its first bytes are read to check it is a movie), else read
-    /// whole to a local copy when it is at most `maximumBytes` (``loadMovie(path:maximumBytes:)``).
-    public func openMovie(path: String, maximumBytes: Int64) async throws -> LinkMovie {
-        guard path.hasPrefix("/") else { throw ArtifactUnavailable("\(path) isn't an absolute path on \(macName).") }
-        guard let link = await link() else {
-            throw ArtifactUnavailable("Connect to \(macName) to open \((path as NSString).lastPathComponent).")
-        }
-        if !hasKeptCopy(path: path),
-           let stream = try await Self.videoStream(path: path, over: link, macName: macName, reconnect: self.link) {
-            let head = try await stream.source.read(offset: 0, length: 12)
-            return .stream(url: stream.url, byteCount: stream.source.byteCount, head: head)
-        }
-        return .local(try await loadMovie(path: path, maximumBytes: maximumBytes))
     }
 
     /// Absolute path for a reference: absolute stays, `./x` and `x/y` join the base; `~` can't be resolved here.
@@ -190,10 +161,6 @@ public struct LinkFileArtifactSource: ArtifactSource {
     struct PreviewHeader: Decodable, Equatable {
         let size: Int64
         var tag: String?
-        /// Where the bytes that follow start, and when the file was last modified (milliseconds
-        /// since 1970): a Mac before ranges sends neither.
-        var offset: Int64?
-        var modified: Int64?
     }
 
     static func previewSize(_ channel: any LinkChannel, path: String, macName: String) async throws -> Int64 {

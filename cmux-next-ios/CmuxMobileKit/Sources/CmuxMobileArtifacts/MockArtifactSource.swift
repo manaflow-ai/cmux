@@ -1,6 +1,5 @@
 // In every build: DEBUG mock mode and the App Review demo account (server-flagged,
 // AppStore.loadReviewDemo) use it. A live account never does (TerminalSessionChoice).
-import CmuxStreamingVideo
 import Foundation
 #if os(iOS)
 import AVFoundation
@@ -31,10 +30,6 @@ public struct MockArtifactSource: ArtifactSource {
             #endif
             throw ArtifactNotFound(reference: artifact.reference)
         case .video:
-            #if os(iOS) && DEBUG
-            // The streaming runs: a 30 MB recording over a slow demo link (StreamingVideoDemoFiles).
-            if StreamingVideoDemo.isEnabled { return try await StreamingVideoDemoFiles.content() }
-            #endif
             #if os(iOS)
             if let url = try? await Self.recordingURL() { return .file(url) }
             #endif
