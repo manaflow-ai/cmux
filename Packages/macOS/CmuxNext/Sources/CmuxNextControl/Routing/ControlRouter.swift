@@ -77,6 +77,8 @@ public final class ControlRouter: Sendable {
     public let snapshots = ControlSnapshotStore()
     /// Events for `events.stream` (ControlRouter+EventStream).
     public let events = ControlEventBus()
+    /// What `workspace.changed`'s followers were last told (``publishRebuilt(topology:settings:tabSearch:)``).
+    let workspaceEvents = Mutex(ControlWorkspaceEvents())
     public let workQueue: MainActorWorkQueue
     /// Recent `action.run` results by idempotency key.
     let idempotency = ControlIdempotencyCache()
