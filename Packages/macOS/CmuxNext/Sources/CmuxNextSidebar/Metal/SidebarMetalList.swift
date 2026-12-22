@@ -26,6 +26,8 @@ final class SidebarMetalList {
     let templates = SidebarMetalTemplates()
     /// The rows' drawings by what they show (`SidebarMetalLooks`).
     let looks = SidebarMetalLooks()
+    /// The group line slices' drawings by what they show (`drawLine`).
+    let lineLooks = SidebarMetalLooks()
     /// The group line view each line slice is drawn from.
     let lineTemplate = GroupLineView()
     /// Debug counters (the bench's counters).
@@ -40,7 +42,7 @@ final class SidebarMetalList {
         /// Rows whose content the list patched in `displayed` with no new snapshot (`patchingContent`).
         var contentPatches = 0
         /// Rows drawn from a kept recording, and rows recorded as they drew (`SidebarMetalLooks`).
-        var looksReplayed = 0, looksRecorded = 0
+        var looksReplayed = 0, looksRecorded = 0, linesReplayed = 0
         /// Main thread time in `flush` and in drawing rows (`draw`), milliseconds: the sum and the longest one.
         var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
         /// Rows drawn before the turn's commit (`drawAhead`), not in the display link's tick.
@@ -304,6 +306,7 @@ final class SidebarMetalList {
         changedRows.removeAll()
         if all || statesDirtyNow {
             looks.removeAll()
+            lineLooks.removeAll()
         }
         if all {
             drawnInputs.removeAll()

@@ -79,6 +79,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.rowsDrawnAhead"] = Double(own.rowsDrawnAhead)
         counters["metal.looksReplayed"] = Double(own.looksReplayed)
         counters["metal.looksRecorded"] = Double(own.looksRecorded)
+        counters["metal.linesReplayed"] = Double(own.linesReplayed)
         counters["metal.flushMs"] = own.flushMs
         counters["metal.flushMsMax"] = own.flushMsMax
         counters["metal.drawMs"] = own.drawMs

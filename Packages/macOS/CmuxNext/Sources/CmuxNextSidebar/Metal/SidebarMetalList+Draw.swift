@@ -86,7 +86,26 @@ extension SidebarMetalList {
         tally(compiler)
     }
 
+    /// A group line slice drawn as it was before (a row beside it changed, not the line) replays what it drew then: the
+    /// line view laid out and displayed again in full for every row that changed (`needsDisplay`), 11% of the Metal
+    /// rows' drawing in the n500 stream profile on cmux19.
     private func drawLine(_ slice: SidebarMetalLineSlice, into b: inout ListDisplayBuilder) {
+        var hasher = Hasher()
+        hasher.combine(slice)
+        hasher.combine(list?.effectiveAppearance.name.rawValue)
+        hasher.combine(b.context.appearance)
+        hasher.combine(b.context.scale)
+        let look = hasher.finalize()
+        if let recording = lineLooks.recording(for: look) {
+            b.replay(recording)
+            counters.linesReplayed += 1
+            return
+        }
+        let recording = b.record { drawLineNow(slice, into: &$0) }
+        lineLooks.keep(recording, for: look)
+    }
+
+    private func drawLineNow(_ slice: SidebarMetalLineSlice, into b: inout ListDisplayBuilder) {
         let view = lineTemplate
         if view.superview !== shelf { shelf.addSubview(view) }
         if view.frame.size != slice.frame.size { view.frame = CGRect(origin: .zero, size: slice.frame.size) }

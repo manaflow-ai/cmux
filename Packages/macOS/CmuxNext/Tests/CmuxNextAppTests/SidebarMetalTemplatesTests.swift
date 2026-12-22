@@ -105,4 +105,30 @@ struct SidebarMetalTemplatesTests {
                 "the row the hover left configured a template")
         #expect(after == before, "the replayed row does not draw as it did before the hover")
     }
+
+    /// A group member drawn again (the hover came) replays its group line's slices, which did not change, and draws as a
+    /// list with no kept drawing does. Regression: each slice laid the line view out and displayed it in full for every
+    /// row that changed, 11% of the Metal rows' drawing in the n500 stream profile on cmux19.
+    @Test func aMemberDrawnAgainReplaysItsGroupLine() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        func frame() -> Data? {
+            metal.flush()
+            return metal.view.surface.renderImage().flatMap { $0.dataProvider?.data as Data? }
+        }
+        let m1 = SidebarRowKey.workspace(WorkspaceID("m1"))
+        run.list.hoveredKey = nil
+        _ = try #require(frame(), "the Metal list rendered no frame")
+        let replayed = metal.counters.linesReplayed
+        run.list.hoveredKey = m1
+        let hovered = try #require(frame(), "no frame with the hover on m1")
+        #expect(metal.counters.linesReplayed > replayed, "m1 drew its group line again instead of replaying it")
+
+        metal.looks.removeAll()
+        metal.lineLooks.removeAll()
+        metal.rowsChanged([m1])
+        let fresh = try #require(frame(), "no frame with nothing kept")
+        #expect(fresh == hovered, "m1 with its replayed line does not draw as it does with nothing kept")
+    }
 }
