@@ -2488,9 +2488,12 @@ fn start(
         );
     }
     brain.set_agent_keys(agent_keys, crate::agent_keys::REVOKE_AFTER_DONE);
-    // No cap on subagents at work unless OPTCHAT_MAX_LIVE_SUBAGENTS sets one.
-    brain.set_max_live(crate::subagents::live_limit(
-        env(crate::subagents::MAX_LIVE_ENV).as_deref(),
+    // Keep the native Chief bounded by default. OPTCHAT_MAX_LIVE_SUBAGENTS=0
+    // is the explicit operator override for an uncapped host.
+    let max_live_env = env(crate::subagents::MAX_LIVE_ENV);
+    brain.set_max_live(crate::subagents::live_limit(max_live_env.as_deref()));
+    brain.set_default_max_live(crate::subagents::default_live_limit(
+        max_live_env.as_deref(),
     ));
     // The machine's own helper limit (machine_limits.rs): a ceiling from its
     // cores and memory, and a hold while it is over budget. Queues, never
