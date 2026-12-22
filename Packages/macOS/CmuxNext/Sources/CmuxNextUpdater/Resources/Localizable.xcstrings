@@ -15984,6 +15984,268 @@
         }
       }
     },
+    "updater.notice.majorUpgrade": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Major Upgrade"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メジャーアップグレード"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ترقية رئيسية"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velika nadogradnja"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Større opgradering"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Großes Upgrade"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualización mayor"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à niveau majeure"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiornamento importante"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការដំឡើងកំណែធំ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주요 업그레이드"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stor oppgradering"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duża aktualizacja"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualização importante"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Крупное обновление"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การอัปเกรดครั้งใหญ่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Büyük yükseltme"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Велике оновлення"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nâng cấp lớn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重大升级"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重大升級"
+          }
+        }
+      }
+    },
+    "updater.notice.majorUpgradeGeneric": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A major version can change defaults, shortcuts and themes. Check Release Notes before updating."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メジャーバージョンでは、デフォルト設定、ショートカット、テーマが変わる場合があります。アップデートの前に「リリースノート」を確認してください。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قد يغيّر الإصدار الرئيسي الإعدادات الافتراضية والاختصارات والسمات. راجع «ملاحظات الإصدار» قبل التحديث."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Glavna verzija može promijeniti zadane postavke, prečice i teme. Prije ažuriranja pogledajte Napomene o izdanju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny hovedversion kan ændre standardindstillinger, genveje og temaer. Læs Noter til udgivelse, før du opdaterer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine neue Hauptversion kann Standardeinstellungen, Kurzbefehle und Designs ändern. Lies vor dem Update die Versionshinweise."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una versión principal puede cambiar los valores predeterminados, los atajos y los temas. Consulta las Notas de la versión antes de actualizar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une version majeure peut modifier les réglages par défaut, les raccourcis et les thèmes. Consultez les Notes de version avant de mettre à jour."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una versione principale può cambiare le impostazioni predefinite, le scorciatoie e i temi. Leggi le Note di rilascio prima di aggiornare."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំណែធំអាចផ្លាស់ប្តូរការកំណត់លំនាំដើម ផ្លូវកាត់ និងរូបរាង។ សូមពិនិត្យ «កំណត់ចំណាំការចេញផ្សាយ» មុនពេលធ្វើបច្ចុប្បន្នភាព។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주요 버전에서는 기본 설정, 단축키, 테마가 변경될 수 있습니다. 업데이트하기 전에 릴리스 노트를 확인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny hovedversjon kan endre standardinnstillinger, snarveier og temaer. Les versjonsmerknadene før du oppdaterer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nowa wersja główna może zmienić ustawienia domyślne, skróty i motywy. Przed aktualizacją przeczytaj Informacje o wersji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma versão principal pode mudar padrões, atalhos e temas. Confira as Notas da Versão antes de atualizar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новая основная версия может изменить настройки по умолчанию, сочетания клавиш и темы. Перед обновлением прочитайте «Примечания к выпуску»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เวอร์ชันหลักอาจเปลี่ยนค่าเริ่มต้น ปุ่มลัด และธีม โปรดอ่านบันทึกประจำรุ่นก่อนอัปเดต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ana sürüm varsayılanları, kısayolları ve temaları değiştirebilir. Güncellemeden önce Sürüm Notları'na göz atın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нова основна версія може змінити типові налаштування, сполучення клавіш і теми. Перед оновленням прочитайте «Примітки до випуску»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên bản chính có thể thay đổi cài đặt mặc định, phím tắt và giao diện. Hãy xem Ghi chú phát hành trước khi cập nhật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主要版本可能会更改默认设置、快捷键和主题。更新前请查看“发行说明”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主要版本可能會變更預設設定、快速鍵和主題。更新前請查看「版本附註」。"
+          }
+        }
+      }
+    },
     "updater.pulled.wait": {
       "extractionState": "manual",
       "localizations": {
