@@ -97,11 +97,16 @@ import Testing
         try FileManager.default.copyItem(at: grants.folder(.chrome), to: fork)
         let services = MockOnboardingServices()
         var row = try #require(ImportBrowser.chrome.row)
-        row.id = "found.slack"
-        row.name = "Slack"
-        let embedded = ImportBrowser(row: row)
-        services.awaitingAccess = grants.awaiting() + [embedded]
-        let browser = try #require(services.awaitingAccess.first { $0.isFoundOnDisk && grants.folder($0) == fork })
+        row.id = "found.fixturefork"
+        row.name = "FixtureFork"
+        row.dataDirectories = ["Library/Application Support/FixtureFork"]
+        row.profiles = .chromiumLocalState
+        let browser = ImportBrowser(row: row)
+        var embeddedRow = row
+        embeddedRow.id = "found.slack"
+        embeddedRow.name = "Slack"
+        let embedded = ImportBrowser(row: embeddedRow)
+        services.awaitingAccess = grants.awaiting() + [browser, embedded]
         let model = OnboardingModel(services: services, step: .importData)
         let setup = SetupModalState(model: model)
         defer { setup.stop() }
