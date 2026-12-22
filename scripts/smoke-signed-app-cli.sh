@@ -266,7 +266,12 @@ done
 STEP="cmux app ping"
 until CLI_TIMEOUT_SECONDS=5 cli --app-socket "$SOCKET_PATH" app ping >/dev/null 2>&1; do
   kill -0 "$APP_PID" 2>/dev/null || fail "app exited while waiting for app ping"
-  (( SECONDS < deadline )) || fail "cmux app ping did not answer within ${SOCKET_TIMEOUT_SECONDS}s"
+  if (( SECONDS >= deadline )); then
+    # The socket exists, but the app has not answered. Sample before cleanup kills it.
+    echo "--- sample of app pid $APP_PID (3 s) ---" >&2
+    /usr/bin/sample "$APP_PID" 3 -mayDie 2>/dev/null | head -n 160 >&2 || true
+    fail "cmux app ping did not answer within ${SOCKET_TIMEOUT_SECONDS}s"
+  fi
   sleep 0.5
 done
 echo "ok: cmux app ping"
