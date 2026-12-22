@@ -50,14 +50,4 @@ final class HomePageTab: InternalPageProvider {
     var tabs: [(key: String, view: TopHomePageView)] {
         order.compactMap { key in views[key].map { (key, $0) } }
     }
-
-    /// `home.tab`: one more Home tab in the active window, after the focused
-    /// pane's selected tab. A user run selects and focuses it (and leaves a
-    /// top page); automation opens it without changing the view. False when
-    /// the window has no pane to hold it.
-    @discardableResult
-    static func open(_ services: AppServices, focus: Bool) -> Bool {
-        if services.pages.provider(.homeTab) == nil { services.pages.register(HomePageTab(services: services)) }
-        return services.pages.openNew(.homeTab, in: services.windows.active, focus: focus) != nil
-    }
 }

@@ -83,7 +83,7 @@ struct ContextMenuStandardTests {
             default: "?"
             }
         }
-        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "palette.newCloudChat", "—", "browserProfile.newTab", "newTab.page"])
+        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "palette.newCloudChat", "home.tab", "—", "browserProfile.newTab", "newTab.page"])
     }
 
     /// Delete, Remove and Forget rows (a trash icon) end their menu, after a separator.
