@@ -4,6 +4,7 @@
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
 import { DATE, WORKED, WORKING } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
+import { sameJson } from "../sameJson";
 import { diffRows } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
 import { isBubble, projectRow } from "./projectRow";
@@ -124,7 +125,7 @@ export class RowSource {
   captured(capture: Capture, rows: MetalRow[]): void {
     const { capture: key, row } = capture;
     const before = this.read.get(key);
-    const same = before && JSON.stringify(before.rows) === JSON.stringify(rows);
+    const same = before && sameJson(before.rows, rows);
     this.read.set(key, { row, rows: same ? before.rows : rows });
     if (this.unread.get(key)?.row === row) this.unread.delete(key);
     const piece = this.byCapture.get(key);
@@ -432,7 +433,7 @@ type Laid = { piece: Piece; rows: MetalRow[]; count: number };
 
 const sameRow = (a: MetalRow, b: MetalRow): boolean => {
   if (a.k !== b.k || a.text !== b.text || a.label !== b.label) return false;
-  return JSON.stringify({ ...a, v: 0, text: undefined }) === JSON.stringify({ ...b, v: 0, text: undefined });
+  return sameJson({ ...a, v: 0 }, { ...b, v: 0 });
 };
 
 const size = (row: MetalRow) => 80 + (row.text?.length ?? 0) + (row.label?.length ?? 0) + (row.image?.length ?? 0);

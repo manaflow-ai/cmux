@@ -118,6 +118,10 @@ export default function Source(props: SourceProps) {
   ));
 }
 
+/// The record a row was made by, asked of the chat's client as it is then (outside the memo below: the React
+/// Compiler skips a hook whose memo reads a ref).
+const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.current?.rowSeq(id);
+
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
 function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOpen" | "toggleTurn"> {
   const t = useT();
@@ -166,7 +170,7 @@ function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOp
       countsWork,
       turn,
       fork,
-      recordOf: (id: string) => client?.current?.rowSeq(id),
+      recordOf: recordsOf(client),
       now: Date.now,
     }),
     [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, client],

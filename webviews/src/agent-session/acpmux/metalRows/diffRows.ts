@@ -1,7 +1,6 @@
 // What changed between the list the app has and the one the page draws now, as ops on the app's list.
+import { sameJson } from "../sameJson";
 import type { MetalOp, MetalRow } from "./schema";
-
-const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** The row only had text put on its end: what was added. */
 function added(a: MetalRow, b: MetalRow): string | undefined {
@@ -12,13 +11,13 @@ function added(a: MetalRow, b: MetalRow): string | undefined {
   if (first >= 0xdc00 && first <= 0xdfff) return undefined;
   const { text: _a, v: _v, ...before } = a;
   const { text: _b, v: _w, ...after } = b;
-  return same(before, after) ? b.text.slice(a.text.length) : undefined;
+  return sameJson(before, after) ? b.text.slice(a.text.length) : undefined;
 }
 
 function unchanged(a: MetalRow, b: MetalRow): boolean {
   if (a === b) return true;
   if (a.id !== b.id || a.k !== b.k || a.text !== b.text || a.label !== b.label) return false;
-  return same({ ...a, v: 0 }, { ...b, v: 0 });
+  return sameJson({ ...a, v: 0 }, { ...b, v: 0 });
 }
 
 /**

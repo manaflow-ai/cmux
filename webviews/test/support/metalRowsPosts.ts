@@ -15,7 +15,7 @@ type Step = {
 export type PostsFixture = { session: string; steps: Step[] };
 
 /** What to do next: go to the last step of a longer build of the same chat, or press a row. */
-type Go = { label: string; to?: number; press?: (rows: readonly MetalRow[]) => MetalRow };
+type Go = { label: string; to?: number; press?: (rows: readonly MetalRow[]) => MetalRow | undefined };
 
 const last = (scenario: SimScenario) => scenario.steps.length - 1;
 const head = (rows: readonly MetalRow[]) => rows.find((row) => row.k === "head")!;
@@ -99,7 +99,99 @@ const alone = (): [SimScenario, Go[]] => {
   ];
 };
 
-export const POSTS = { running, "mid-text": midText, stopped, alone };
+/** One call as the harness reports it, whole: what it is, then how it ended. */
+const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Record<string, unknown>) => {
+  const update = (sessionUpdate: string, fields: Record<string, unknown>) => ({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "agent-1", update: { sessionUpdate, toolCallId: id, ...fields } },
+  });
+  b.record("in", "tool_call", update("tool_call", { status: "in_progress", ...first }), 200);
+  b.record("in", "tool_call_update", update("tool_call_update", { status: "completed", ...end }), 900);
+};
+const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
+const diff = (path: string, oldText: string | null, newText: string) => ({ type: "diff", path, oldText, newText });
+
+/** A turn of every common kind of call: read, written, edited, searched, fetched, failed, an MCP server's. */
+export const workshop = (ends = true): SimScenario => {
+  const b = new SimBuilder("workshop", "every common kind of call in one turn").prompt("Put up the bird boxes.");
+  const file = (name: string) => ({
+    rawInput: { file_path: `/garden/${name}` },
+    locations: [{ path: `/garden/${name}` }],
+  });
+  b.say("Reading the plans first.");
+  call(b, "read-1", { title: "Read plans.md", kind: "read", ...file("plans.md") }, says("# Boxes\n\nFour of them."));
+  call(b, "find-1", { title: 'grep "oak"', kind: "search", rawInput: { pattern: "oak" } }, says("plans.md:3: oak"));
+  call(
+    b,
+    "run-1",
+    { title: "ls -la boxes", kind: "execute", rawInput: { command: "ls -la boxes" } },
+    says("box-1\nbox-2"),
+  );
+  b.think("The south wall is too warm. I'll use the oak.\n\nThe oak has two forks at the right height.");
+  call(
+    b,
+    "run-2",
+    {
+      title: "measure",
+      kind: "execute",
+      rawInput: { command: "measure oak | tail -3", description: "Measure the oak" },
+    },
+    says("4.2 m"),
+  );
+  call(
+    b,
+    "run-3",
+    { title: "nail box-1", kind: "execute", rawInput: { command: "nail box-1 --to oak" } },
+    { status: "failed", ...says("Exit code 2\nnail: box-1: no such nail") },
+  );
+  b.say("One nail short. Changing the list.");
+  call(
+    b,
+    "edit-1",
+    { title: "Edit list.md", kind: "edit", ...file("list.md") },
+    { content: [diff("/garden/list.md", "nails: 3\nboxes: 4\n", "nails: 12\nboxes: 4\nladder: 1\n")] },
+  );
+  call(
+    b,
+    "edit-2",
+    { title: "Write map.md", kind: "edit", ...file("map.md") },
+    { content: [diff("/garden/map.md", null, "oak: box-1, box-2\n")] },
+  );
+  call(
+    b,
+    "web-1",
+    { title: "Fetch https://example.com/birds", kind: "fetch", rawInput: { url: "https://example.com/birds" } },
+    says("Robins nest in April."),
+  );
+  call(
+    b,
+    "mcp-1",
+    {
+      title: "mcp__weather__forecast",
+      kind: "other",
+      rawInput: { place: "garden" },
+      _meta: { claude: { tool: "mcp__weather__forecast" } },
+    },
+    says("Dry until Friday"),
+  );
+  if (!ends) return b.build();
+  b.say("The boxes are up: two in the oak, two by the pond.");
+  return b.turnEnd().build();
+};
+
+/** The first line that opens and is shut. */
+const shut = (rows: readonly MetalRow[]) =>
+  rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
+
+/** Every kind of call, then each line of it opened, one press after another. */
+const opened = (): [SimScenario, Go[]] => {
+  const scenario = workshop();
+  const presses = Array.from({ length: 16 }, (_, at): Go => ({ label: `opened ${at + 1}`, press: shut }));
+  return [scenario, [{ label: "ended", to: last(scenario) }, ...presses]];
+};
+
+export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened };
 
 /** Records fixture `name`: the page's own posts, its list numbered from 1. */
 export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixture> {
@@ -111,6 +203,7 @@ export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixtur
     for (const go of goes) {
       const from = pane.app.batches.length;
       const row = go.press?.(pane.app.rows);
+      if (go.press && !row) continue;
       if (row) await pane.press(row.id, row.toggle);
       else await pane.at(go.to!);
       const at = scenario.steps[go.to ?? 0];

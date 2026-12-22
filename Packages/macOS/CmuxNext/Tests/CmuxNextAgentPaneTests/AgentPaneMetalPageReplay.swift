@@ -11,7 +11,7 @@ import Testing
 /// A chat as its pane gets it while the Metal transcript is on: each step's records as the transport hands them over, then
 /// what the page posts for them (``AgentPaneMetalPageRows``), read back as the rows the Metal half draws.
 ///
-/// The fixtures (`webviews/test/fixtures/metal-rows`) are invented chats run through the page's own code, which writes
+/// The fixtures (`Tests/Fixtures/MetalTranscript/page-rows`) are invented chats run through the page's own code, which writes
 /// them: `METAL_ROWS_RECORD=1 bun test test/metal-rows-posts.test.ts` in `webviews`. The page's tests fail when it would
 /// post anything else, so both sides test one contract.
 @MainActor
@@ -69,9 +69,8 @@ final class AgentPaneMetalPageReplay {
 
     /// The fixture's steps, its chat's id replaced by `session`: the app's kept rows are by chat, and tests share them.
     static func steps(_ name: String, session: String) throws -> [Step] {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        let text = try String(contentsOf: root.appending(path: "webviews/test/fixtures/metal-rows/\(name).json"), encoding: .utf8)
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: tests.appending(path: "Fixtures/MetalTranscript/page-rows/\(name).json"), encoding: .utf8)
         let recorded = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
         let mine = text.replacingOccurrences(of: try #require(recorded["session"] as? String), with: session)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(mine.utf8)) as? [String: Any])

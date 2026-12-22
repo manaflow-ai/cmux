@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 import { afterEach, expect, test } from "bun:test";
 import { drawnWords, metalRowsHarness, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
-import { answersAlone } from "../../../../test/support/metalRowsPosts";
+import { answersAlone, workshop } from "../../../../test/support/metalRowsPosts";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
@@ -224,87 +224,6 @@ test("a row names the transcript row and the record its place is kept by", async
   expect(calls.length).toBeGreaterThanOrEqual(3);
   for (const call of calls) expect(call.seq).toBeNumber();
 });
-
-/** One call as the harness reports it, whole: what it is, then how it ended. */
-const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Record<string, unknown>) => {
-  const update = (sessionUpdate: string, fields: Record<string, unknown>) => ({
-    jsonrpc: "2.0",
-    method: "session/update",
-    params: { sessionId: "agent-1", update: { sessionUpdate, toolCallId: id, ...fields } },
-  });
-  b.record("in", "tool_call", update("tool_call", { status: "in_progress", ...first }), 200);
-  b.record("in", "tool_call_update", update("tool_call_update", { status: "completed", ...end }), 900);
-};
-const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
-const diff = (path: string, oldText: string | null, newText: string) => ({ type: "diff", path, oldText, newText });
-
-/** A turn of every common kind of call: read, written, edited, searched, fetched, failed, an MCP server's. */
-const workshop = (ends = true) => {
-  const b = new SimBuilder("workshop", "every common kind of call in one turn").prompt("Put up the bird boxes.");
-  const file = (name: string) => ({
-    rawInput: { file_path: `/garden/${name}` },
-    locations: [{ path: `/garden/${name}` }],
-  });
-  b.say("Reading the plans first.");
-  call(b, "read-1", { title: "Read plans.md", kind: "read", ...file("plans.md") }, says("# Boxes\n\nFour of them."));
-  call(b, "find-1", { title: 'grep "oak"', kind: "search", rawInput: { pattern: "oak" } }, says("plans.md:3: oak"));
-  call(
-    b,
-    "run-1",
-    { title: "ls -la boxes", kind: "execute", rawInput: { command: "ls -la boxes" } },
-    says("box-1\nbox-2"),
-  );
-  b.think("The south wall is too warm. I'll use the oak.\n\nThe oak has two forks at the right height.");
-  call(
-    b,
-    "run-2",
-    {
-      title: "measure",
-      kind: "execute",
-      rawInput: { command: "measure oak | tail -3", description: "Measure the oak" },
-    },
-    says("4.2 m"),
-  );
-  call(
-    b,
-    "run-3",
-    { title: "nail box-1", kind: "execute", rawInput: { command: "nail box-1 --to oak" } },
-    { status: "failed", ...says("Exit code 2\nnail: box-1: no such nail") },
-  );
-  b.say("One nail short. Changing the list.");
-  call(
-    b,
-    "edit-1",
-    { title: "Edit list.md", kind: "edit", ...file("list.md") },
-    { content: [diff("/garden/list.md", "nails: 3\nboxes: 4\n", "nails: 12\nboxes: 4\nladder: 1\n")] },
-  );
-  call(
-    b,
-    "edit-2",
-    { title: "Write map.md", kind: "edit", ...file("map.md") },
-    { content: [diff("/garden/map.md", null, "oak: box-1, box-2\n")] },
-  );
-  call(
-    b,
-    "web-1",
-    { title: "Fetch https://example.com/birds", kind: "fetch", rawInput: { url: "https://example.com/birds" } },
-    says("Robins nest in April."),
-  );
-  call(
-    b,
-    "mcp-1",
-    {
-      title: "mcp__weather__forecast",
-      kind: "other",
-      rawInput: { place: "garden" },
-      _meta: { claude: { tool: "mcp__weather__forecast" } },
-    },
-    says("Dry until Friday"),
-  );
-  if (!ends) return b.build();
-  b.say("The boxes are up: two in the oak, two by the pond.");
-  return b.turnEnd().build();
-};
 
 /** Runs `check` where the chat of each scenario is part way through and at its end, folds shut and open. */
 async function everyChat(check: (pane: MetalRowsHarness, rows: MetalRow[], where: string) => Promise<void> | void) {
