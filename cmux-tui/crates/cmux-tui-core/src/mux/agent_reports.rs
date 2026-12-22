@@ -520,7 +520,11 @@ impl Mux {
                 last_prompt: agent.last_prompt.clone(),
             });
             if matches!(agent.state, AgentState::Idle | AgentState::Done) {
-                self.clear_agent_presence(&agent.terminal_id, agent.surface);
+                self.clear_agent_presence(
+                    &agent.terminal_id,
+                    agent.surface,
+                    agent.state == AgentState::Done,
+                );
                 // The terminal's agent turn ended: its Computer Use is no longer active
                 // (its cursor hides, its live preview turns done).
                 #[cfg(unix)]
