@@ -1,0 +1,98 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import CoreText
+import Foundation
+
+extension MacAgentPanePresenter {
+    /// A tool or edit row (ToolRow.tsx, cc:4125-6470): 32 px, a 16 px glyph, then the label ("Ran cargo test",
+    /// "Edited layout.rs", "Read screenshot.png") at 13/20 in the activity color; a failed call says so in red.
+    func toolRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let (verb, icon) = Self.rowLabel(item)
+        let picture = item.imageSize.width > 0 && item.imageSize.height > 0
+        let shell = MacAgentPaneMarks.shell(item)
+        let discloses = (context.itemLength > 0 || picture || shell != nil) && detail == .normal
+        // One line, as `.cv-command__text` (`white-space: nowrap`, `text-overflow: ellipsis`): the label takes the
+        // ellipsis, "failed" after it never cut, then the chevron and a closed picture's chip.
+        let failed = item.status == .failed ? "  failed" : ""
+        let room = col.proseWidth - 24 - Self.lineWidth(failed, row) - (discloses ? 16 : 0) - (picture && !opened(item) ? 42 : 0)
+        var builder = DisplayBuilder()
+        builder.append(Self.oneLine(verb, font: row, width: room), font: row,
+                       color: item.status == .running ? MacColor.muted.index : MacColor.activity.index)
+        if !failed.isEmpty { builder.append(failed, font: row, color: MacColor.failure.index) }
+        var rects: [PlacedRect] = []
+        var rowTop = top
+        if detail == .verbose, item.kind == .diff {
+            // The opened edit card's header (cc:2419-2538): margin 4 0 8, 32 px, the card fill and ring.
+            rowTop += 4
+            rects += card(CGRect(x: col.left, y: rowTop, width: col.right - col.left, height: 32), top: true, bottom: false)
+        }
+        var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
+                                           width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
+        var icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16),
+                                name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
+        // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
+        var controls: [PlacedControl] = []
+        // A call that returned an image (a read of a picture): a 34 x 24 chip at the row's edge, the picture itself
+        // (at most 320 wide, 4 above and 8 below) once the row opens (ToolVisualPreview.tsx, ToolRow.tsx ToolImages).
+        var height = rowTop + 32
+        var imageFrame: CGRect?
+        var glyphs: [PlacedGlyph] = []
+        if let shell, opened(item) {
+            let card = shellCard(command: shell.command, rowBottom: height, hasOutput: context.itemLength > 0,
+                                 col: col, context: context)
+            height = card.height
+            glyphs = card.glyphs
+            rects += card.rects
+            icons += card.icons
+            controls += card.controls
+        } else if picture, opened(item) {
+            let width = min(320, col.proseWidth, item.imageSize.width)
+            imageFrame = CGRect(x: col.proseLeft, y: height + 4, width: width, height: width * item.imageSize.height / item.imageSize.width)
+            height = (imageFrame?.maxY ?? height) + 8
+        } else if picture {
+            // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip (`object-fit: cover`), not inset by its ring
+            // (verify 9fd0e4ac chip-zoom); its corners are the loaded picture's own `--cv-media-radius` 8, inside the
+            // chip's 4 (chips.css `.cv-thumb--sized .cv-thumb__img`; verify 7ca739aa chip-image-zoom: Metal drew 4),
+            // its 1 px outline over it (`mediaOutline`; verify on 558bb23: the ring under the picture drew the chip a
+            // pixel larger, rounder and higher, unlined). 4 under the row's top: 6 over the name's ink, as React (cmux23).
+            imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
+        }
+        if discloses {
+            let open = MacAgentPaneMarks.isOpen(item)
+            icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + 24 + text.maxLineWidth + 6, y: rowTop + 11, width: 10, height: 10),
+                                    name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
+                                    color: MacColor.muted.index))
+            controls.append(PlacedControl(rect: CGRect(x: col.proseLeft - 4, y: rowTop + 2, width: text.maxLineWidth + 48, height: 28),
+                                          action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
+                                          pressed: MacColor.controlPressed.index))
+        }
+        // The chip crops to cover at the picture's radius 8; the opened picture keeps its shape at `.cv-thumb`'s 10.
+        let chip = picture && !opened(item)
+        text.glyphs += glyphs
+        return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
+                      imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear)
+    }
+
+    /// `text` on one line in `font`, at most `width` wide: its whitespace runs (newlines too) one space, as CSS
+    /// `white-space: nowrap` draws it, and cut at the tail with an ellipsis where it would overflow.
+    static func oneLine(_ text: String, font: CTFont, width: CGFloat) -> String {
+        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard lineWidth(flat, font) > width else { return flat }
+        let characters = Array(flat)
+        var low = 0, high = characters.count
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if lineWidth(String(characters[0..<mid]) + "\u{2026}", font) <= width { low = mid } else { high = mid - 1 }
+        }
+        return String(characters[0..<low]).trimmingCharacters(in: .whitespaces) + "\u{2026}"
+    }
+
+    /// `text`'s width on one line in `font`.
+    static func lineWidth(_ text: String, _ font: CTFont) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+        ]) as CFAttributedString)
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+}

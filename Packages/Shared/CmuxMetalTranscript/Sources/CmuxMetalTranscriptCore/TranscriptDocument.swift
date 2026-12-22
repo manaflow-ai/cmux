@@ -27,12 +27,14 @@ public final class TranscriptDocument {
     public var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 
     /// Counters a bench reads.
-    public private(set) var stats = Stats()
+    public internal(set) var stats = Stats()
     public struct Stats {
         public var syncLayouts = 0
         public var syncLayoutMs = 0.0
         public var backgroundLayouts = 0
         public var scanMs = 0.0
+        /// DEBUG: blocks laid out whose text ran outside their height (``LaidBlock/textOverflow``), and the last one's.
+        public var unfitBlocks = 0, lastUnfit: String?
     }
 
     public init(metrics: TranscriptMetrics, fonts: TranscriptFonts? = nil, width: CGFloat = 600,
@@ -216,6 +218,7 @@ public final class TranscriptDocument {
         var timed = context(for: block)
         timed.now = clock()
         let laid = presenter.layout(block, item: item, context: timed)
+        noteFit(laid)
         stats.syncLayouts += 1
         stats.syncLayoutMs += (CFAbsoluteTimeGetCurrent() - started) * 1000
         cache[index] = laid
@@ -286,6 +289,7 @@ public final class TranscriptDocument {
                           Self.same(self.blocks[index], originals[offset]),
                           (self.revisions[self.blocks[index].item] ?? 0) == revisionsAtStart[offset] else { continue }
                     self.cache[index] = laid
+                    self.noteFit(laid)
                     self.exact[index] = true
                     self.stats.backgroundLayouts += 1
                     landed.append((index, self.heights.set(index, Double(laid.height))))
