@@ -1,0 +1,295 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51099114682",
+  "recorded_at": "2026-12-22T15:54:53Z",
+  "reason": "cmux-tui 7c19bd72db1a changes the image's cmux-tui (pinned 511ef35b4c47)",
+  "dry_run": false,
+  "cmux_tui": "7c19bd72db1ade1eedb20cbf8d45085874d69a61",
+  "fixes": [
+    {
+      "sha": "7c19bd72db1ade1eedb20cbf8d45085874d69a61",
+      "mergedAt": "2026-12-22T15:18:32Z",
+      "subject": "acpmux: transfer non-secret Antigravity conversation DB and brain artifacts on session move (#87846)"
+    },
+    {
+      "sha": "bff6c9715143902100e628334af7fcd10450b835",
+      "mergedAt": "2026-12-22T10:14:16-05:00",
+      "subject": "feat(cmux-next): wire acpmux defaultMachine into webview New Tab start machine (#87871)"
+    },
+    {
+      "sha": "1237c9d66a3685b44dff197c731a39a761e825ea",
+      "mergedAt": "2026-12-22T12:12:25Z",
+      "subject": "perf(acpmux): pipeline session-move transfers and eliminate redundant serial round-trips (#87835)"
+    },
+    {
+      "sha": "84990f7bc322e414db3798d214651b4db5c77281",
+      "mergedAt": "2026-12-22T04:03:57-08:00",
+      "subject": "Add a native Android preview for cmux NEXT using the shared mobile Rust crates (#85649)"
+    },
+    {
+      "sha": "476d433b8afc3b0e2ab4d0ad49062fff40ed8190",
+      "mergedAt": "2026-12-22T10:46:34Z",
+      "subject": "feat(acpmux): preserve agent_tools at Linux vmBoundary owner VM sessions (#87837)"
+    },
+    {
+      "sha": "c5a9ea23bb2b8d7fa1ec71b80c0eac5ea8de7a92",
+      "mergedAt": "2026-12-22T09:49:18Z",
+      "subject": "feat(acpmux): add defaultMachine config and CLI new/run/exec default target (#87830)"
+    },
+    {
+      "sha": "17ceb63560a352cd156b40f2a9eb943ce5e7b394",
+      "mergedAt": "2026-12-22T00:59:37-08:00",
+      "subject": "Any-content panes: polish from review (card lifetime, decline memory, Preview disclosure, parked opens) (#86280)"
+    },
+    {
+      "sha": "0773bff63741cd15929828a1089454a227beefd3",
+      "mergedAt": "2026-12-22T00:04:18-08:00",
+      "subject": "Link: a direct LAN route's bulk window tolerates Wi-Fi jitter (#86775)"
+    },
+    {
+      "sha": "ba9a435aaa59dc2d152d2550b89397b2f6e52df4",
+      "mergedAt": "2026-12-22T07:48:59Z",
+      "subject": "Worktree care: automatic passes act only on worktrees cmux made, and keep every clone (#87766)"
+    },
+    {
+      "sha": "a17797a1ee6f43feb5301f846606fbf021d8e1bc",
+      "mergedAt": "2026-12-22T01:43:59-05:00",
+      "subject": "feat(acpmux): seamless vmBoundary peer starts, full-access move preservation, and 1:1 antigravity mapping (#87801)"
+    },
+    {
+      "sha": "6a0c2c0fa40d331fce93ee5baee7e96b71ca7327",
+      "mergedAt": "2026-12-22T06:43:37Z",
+      "subject": "feat: add signed Linux package install resources (#85236)"
+    },
+    {
+      "sha": "a60d523a58481474598d6b887fce350601b8ba8f",
+      "mergedAt": "2026-12-21T22:41:12-08:00",
+      "subject": "Clean up after the client-config test split: formatting and a stale baseline row (#87814)"
+    },
+    {
+      "sha": "f0f9c3c529fadebccc41c153679603e173ea7a2e",
+      "mergedAt": "2026-12-21T21:56:35-08:00",
+      "subject": "Merge pull request #87811 from manaflow-ai/fix/release-auth-audit"
+    },
+    {
+      "sha": "6d4cb14ece022c0f8ed0a8fd4f8d77a94ebcff4f",
+      "mergedAt": "2026-12-22T05:50:31Z",
+      "subject": "fix(acpmux): harden ownershipEpoch fencing and afterHash delta pagination (#87788)"
+    },
+    {
+      "sha": "a4399c21ee750a4d51ecca049062dd41611acf6a",
+      "mergedAt": "2026-12-21T21:17:47-08:00",
+      "subject": "Merge pull request #87805 from manaflow-ai/fix/release-auth-followup-v2"
+    },
+    {
+      "sha": "51498609b3aa0f890f664761fa39f79292f7f7c3",
+      "mergedAt": "2026-12-21T21:14:54-08:00",
+      "subject": "Merge pull request #87804 from manaflow-ai/repair/revert-accidental-auth"
+    },
+    {
+      "sha": "1e4b028876d928384669ecd7b26edbe512a2250b",
+      "mergedAt": "2026-12-21T21:09:42-08:00",
+      "subject": "fix next release auth follow-up review findings"
+    },
+    {
+      "sha": "6948739a37d4f7d30b091d03f898e456d28505f2",
+      "mergedAt": "2026-12-21T21:09:01-08:00",
+      "subject": "Settings: show Extensions in the sidebar; list helpers from the helpers folder (#87672)"
+    },
+    {
+      "sha": "52b8e7f8996387d41392bf53c3edbd820a165a28",
+      "mergedAt": "2026-12-21T20:44:31-08:00",
+      "subject": "Pin shipped auth to production origins (#87798)"
+    },
+    {
+      "sha": "d0d4d3a4f2f4020757c5850f089ab3bdfe40f411",
+      "mergedAt": "2026-12-21T20:34:08-08:00",
+      "subject": "Merge feat-cmux-next (c15225dac7fb) into fix/87741-codex-tier"
+    },
+    {
+      "sha": "59327c42246517ceb9877142942e6d5252510430",
+      "mergedAt": "2026-12-21T17:52:26-08:00",
+      "subject": "Format the MCP speed parameter description"
+    },
+    {
+      "sha": "66ca6510f665ec52f4970028c1027980c88820bb",
+      "mergedAt": "2026-12-21T17:47:39-08:00",
+      "subject": "Apply the running model’s Fast option across chat and Chief"
+    },
+    {
+      "sha": "0dff1c8e66af5837b9b122516d8b5d0702282513",
+      "mergedAt": "2026-12-21T17:26:42-08:00",
+      "subject": "Exercise advertised Fast switches in Claude, Grok and Chief"
+    },
+    {
+      "sha": "dd447c44ec15d04a8c33c168c454342f83a642c8",
+      "mergedAt": "2026-12-21T17:22:28-08:00",
+      "subject": "Split session child startup, side-chat helpers, approval tests and CLI controls to meet file limits"
+    },
+    {
+      "sha": "bf06f9221e806ce4526c777851d004ca7ca27c7c",
+      "mergedAt": "2026-12-21T17:17:27-08:00",
+      "subject": "Apply Codex service tiers before the first turn and resolve Chief Fast against the model catalog"
+    },
+    {
+      "sha": "1aa68a620a92b5f3b2c8d3750ce7c3808a5fa6d5",
+      "mergedAt": "2026-12-21T16:59:21-08:00",
+      "subject": "Cover Codex service tier creation, permission checks and priority-only catalogs"
+    },
+    {
+      "sha": "d21c33084259917cb2a77a196f78654e6271188f",
+      "mergedAt": "2026-12-21T16:17:13-08:00",
+      "subject": "iOS: a simpler, calmer agent chat composer (#85597)"
+    },
+    {
+      "sha": "2280bfcd21769d652c9ffe83c23cc2d5514c0758",
+      "mergedAt": "2026-12-21T15:48:21-08:00",
+      "subject": "iOS agent chat: older pages in about 1 s, long turns load on demand, lean and zstd-compressed history (#86755)"
+    },
+    {
+      "sha": "1072f3b9b595432669f3710a59dbe19b4ebc7ee9",
+      "mergedAt": "2026-12-21T15:04:11-08:00",
+      "subject": "Cmd-Shift-T reopens the tab you just closed in this window (#87669)"
+    },
+    {
+      "sha": "3406152720cd980fd190e44057df47ea7de6d8a9",
+      "mergedAt": "2026-12-21T14:04:48-08:00",
+      "subject": "cmux-tui: the app draws browser tabs no provider will start (#87697)"
+    },
+    {
+      "sha": "62da3d443eecacb9808855290eb0fcaae0c9dc02",
+      "mergedAt": "2026-12-21T13:44:44-08:00",
+      "subject": "Restore the Mac Dock icon choice in Appearance settings (#86803)"
+    },
+    {
+      "sha": "f8be96228aa7041a7e7953ff2326c6bbbd24a9b9",
+      "mergedAt": "2026-12-21T11:07:54-08:00",
+      "subject": "Check helper apps before opening a pane with cmux helper doctor (#86811)"
+    },
+    {
+      "sha": "5983f3da3164f1453124d0ad0790b409af70e038",
+      "mergedAt": "2026-12-21T18:11:20Z",
+      "subject": "build(rust): trim unused dependency features across 17 cmux-tui crates (wave 39) (#87638)"
+    },
+    {
+      "sha": "1cf8bef6fcf2fd059885b410c1f0661650b55803",
+      "mergedAt": "2026-12-21T09:39:32-08:00",
+      "subject": "feat(flags): add cmux flags CLI and staff-only flags UI (#87611)"
+    },
+    {
+      "sha": "cc664f9ca0266f2dfee8a484c6e5325f1d46a243",
+      "mergedAt": "2026-12-21T17:21:48Z",
+      "subject": "build(rust): trim tokio, axum, futures-util, hyper, regex, and chrono default features across 12 crates (wave 37) (#87509)"
+    },
+    {
+      "sha": "38dc503f0a9f85ab33b6cfaa91267f35d77c6c42",
+      "mergedAt": "2026-12-21T09:20:02-08:00",
+      "subject": "Let people and admins require Developer ID signing for pane helpers (#86809)"
+    },
+    {
+      "sha": "8685135282d887e6f0f3a87738a79bb012bc4bbc",
+      "mergedAt": "2026-12-21T16:42:58Z",
+      "subject": "fix(acpmux): bind AF_VSOCK before readiness and reclaim stalled clients (#87646)"
+    },
+    {
+      "sha": "fb2069e2f15f4998554e5594d92de8c567a1c911",
+      "mergedAt": "2026-12-21T16:11:27Z",
+      "subject": "feat(acpmux): add ownership_epoch split-brain fence and afterHash delta sync (#87639)"
+    },
+    {
+      "sha": "f34c8bdfe1c52387c7f421852a0cbf3bff80163a",
+      "mergedAt": "2026-12-21T15:32:03Z",
+      "subject": "feat(acpmux): add Linux AF_VSOCK guest listener and --cloud-v3-guest mode (#87637)"
+    },
+    {
+      "sha": "78c07253b219941381e5555de448654b0999fbbe",
+      "mergedAt": "2026-12-21T15:03:32Z",
+      "subject": "ci: refresh api-registry.json and trim cmux-next-ios/CLAUDE.md under budget (#87634)"
+    },
+    {
+      "sha": "36520c7df85187d74d3a5815a82aa9c4f3e1614f",
+      "mergedAt": "2026-12-21T14:45:23Z",
+      "subject": "perf(cmux-next): convert static SwiftPM plugins to .buildCommand, add warm prebuild stamps, and declare remote-layer-sample Xcode phase deps (#87578)"
+    },
+    {
+      "sha": "bf200383e54d295ffdf1187c9009e7d0a5cb8d32",
+      "mergedAt": "2026-12-21T14:38:36Z",
+      "subject": "perf(acpmux): split control-plane event bus from token firehose and de-contend Router::send (Wave 131D) (#87577)"
+    },
+    {
+      "sha": "0ee065006b7e3b19e890c2c068ea6f2083a40491",
+      "mergedAt": "2026-12-21T06:36:58-08:00",
+      "subject": "perf(rust): consolidate 126 integration test binaries into 74 across 6 crates (#87584)"
+    },
+    {
+      "sha": "0aa436d0ae88b8c70417d1f4fcbb96218fc25b6a",
+      "mergedAt": "2026-12-21T06:33:15-08:00",
+      "subject": "build(cache): unify external Rust dep profiles across standalone workspaces and align Release scheme compile with swift-size-opt (#87533)"
+    },
+    {
+      "sha": "eb292aa5dc8dacd21e3001fb1e280bdce2e90f09",
+      "mergedAt": "2026-12-21T06:25:42-08:00",
+      "subject": "perf(ci): adopt fast-test profile, conditional lld, and parallel sim-sweep chunks (Wave 128C) (#87603)"
+    },
+    {
+      "sha": "0c7e2a3b9404ce269d96249ac67f0e374593c7ed",
+      "mergedAt": "2026-12-21T14:01:55Z",
+      "subject": "acpmux: pause idle sessions with an npx MCP server; stop ends what it daemonized (#87555)"
+    },
+    {
+      "sha": "44e3035a6cf8ff7de2ae01ff6d0216d1239e0c7a",
+      "mergedAt": "2026-12-21T13:56:32Z",
+      "subject": "perf(acpmux): eliminate Linux idle wakeup storm (~1,320+/min -> ~7/min) (#87580)"
+    },
+    {
+      "sha": "190eff9a74b3f7972a46d664387ebe4fa4fa970f",
+      "mergedAt": "2026-12-21T13:41:06Z",
+      "subject": "fix(acpmux): refresh stale hub health on live peers instead of marking unreachable (#87575)"
+    },
+    {
+      "sha": "588505205def817c401dc77d0f8a1f651b4e4653",
+      "mergedAt": "2026-12-21T02:10:49-08:00",
+      "subject": "feat(cloud): add Debug-only Cloud v3 dev hook for cmux-next (#87556)"
+    },
+    {
+      "sha": "e64f3ce0a3b44a5be44a3f28fa633d50d0bc1b6a",
+      "mergedAt": "2026-12-21T08:58:19Z",
+      "subject": "fix(ci): clear bench-coverage-map and acpmux test-shard base reds on feat-cmux-next (#87547)"
+    },
+    {
+      "sha": "7e7ff19289939c15ed46e7d2643f6d22ce97f31a",
+      "mergedAt": "2026-12-21T07:39:07Z",
+      "subject": "build(rust): unify external dependency debuginfo and dev codegen-units in cmux-tui/Cargo.toml for cross-channel kache/sccache reuse (#87532)"
+    },
+    {
+      "sha": "203d11894cd932dfe679a72c2de60b2f5fd34f9e",
+      "mergedAt": "2026-12-20T23:29:35-08:00",
+      "subject": "test(acpmux): update agent_tools integration test for default-off forum and slow-foreground settings (#87530)"
+    },
+    {
+      "sha": "8e51bb3f33719b4a87e35959378d41954253e646",
+      "mergedAt": "2026-12-21T06:54:31Z",
+      "subject": "perf(rust): decouple remaining core library crates from per-commit build stamps (#87520)"
+    },
+    {
+      "sha": "876354c471c3f996a63aee4e315ac916a4f71215",
+      "mergedAt": "2026-12-20T21:28:02-08:00",
+      "subject": "refactor(acpmux,ci): gate Claude bundled skills on agents.guidance.claude and prefetch hot-verify tree inputs (#87499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-22T15:54:53Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
