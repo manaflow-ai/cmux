@@ -4836,10 +4836,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // 250 jumps drew it on the first moved frame; SwiftUI's own pass
         // came one frame later).
         guard !visible, let host = jumpRowHost?.view else { return }
+        model.jumpRowHides += 1
         UIView.performWithoutAnimation {
-            // SwiftUI's pass now, so its next report is of a change from
-            // hidden (a show that follows in this turn would otherwise be
-            // no change to it); the pill and its row go here.
+            // SwiftUI's pass now; the pill and its row go here. A show that
+            // follows in this turn is a change to it by the count.
             host.setNeedsLayout()
             host.layoutIfNeeded()
             setJumpPill(shown: false)
