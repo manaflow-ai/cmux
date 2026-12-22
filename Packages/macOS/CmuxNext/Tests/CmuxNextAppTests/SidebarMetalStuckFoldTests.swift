@@ -116,7 +116,9 @@ struct SidebarMetalStuckFoldTests {
     /// The rows whose own view shows in the window while the Metal list draws them too.
     func drawnTwice(_ list: SidebarListView, _ metal: SidebarMetalList) -> [SidebarRowKey] {
         shownRowViews(list).compactMap { view in
-            guard list.displayed.row(for: view.key) != nil, !metal.leavesSlot(view.key, in: list) else { return nil }
+            // A live row (the hover, a spinner) is drawn by its own view alone: its Metal slot draws only its lines.
+            guard list.displayed.row(for: view.key) != nil, !metal.leavesSlot(view.key, in: list),
+                  !metal.liveRows.contains(view.key) else { return nil }
             return view.key
         }
     }

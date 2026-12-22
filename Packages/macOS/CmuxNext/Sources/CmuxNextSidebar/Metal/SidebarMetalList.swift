@@ -40,6 +40,9 @@ final class SidebarMetalList {
     /// Kept rows whose own view moved (`recheckKeptViews`): their next draw is from the template, so it says whether
     /// they are live, and not from their kept look.
     var redrawsFresh: Set<SidebarRowKey> = []
+    /// Live rows live only because their own view draws them (`isLit`: the hover, a lit control), with no template laid
+    /// out: once that ends and their view is still, they replay their kept look (`drawSlot`).
+    var litRows: Set<SidebarRowKey> = []
     let liveTimer = DemandTimer(owner: "SidebarMetalList.liveEnds")
     /// The row being drawn's configure, settle and compile, milliseconds (`Counters.drawMaxConfigureMs`).
     var rowStages: (configure: Double, settle: Double, compile: Double) = (0, 0, 0)
@@ -359,7 +362,12 @@ final class SidebarMetalList {
             let target = list.frame(for: row)
             let view = list.dequeue(key, rebinding: true)
             view.targetSize = target.size
+            // A hover a scroll moved takes its view as the list's views take it in the scroll's tick: lit at once, no
+            // fade and no marquee (`drawRow`). The hovered row's own view draws it (`drawsHoverWithItsView`).
+            let followed = list.hoverFollowsScroll
+            list.hoverFollowsScroll = followed || (key == list.hoveredKey && list.hoverSetByScroll)
             list.configure(view, row: row, animated: false)
+            list.hoverFollowsScroll = followed
             if view.superview !== list { list.addSubview(view, positioned: .above, relativeTo: list.decorations) }
             RowMotion.place(view, at: target, opening: nil, hidden: list.suppressed.contains(key), in: list)
             list.rowViews[key] = view

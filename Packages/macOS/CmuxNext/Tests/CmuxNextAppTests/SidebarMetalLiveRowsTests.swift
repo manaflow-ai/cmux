@@ -84,8 +84,8 @@ struct SidebarMetalLiveRowsTests {
         #expect(SidebarMetalList.liveUntil(root, now: now, skipsRowMotion: true) != nil, "a layer moving inside the row is not live")
     }
 
-    /// A kept row (the hover) whose own view the list moves costs a flush or two, not one every turn of the move; one
-    /// whose view moves inside turns live, so it too is looked at once.
+    /// A kept row (the selection) whose own view the list moves costs a flush or two, not one every turn of the move;
+    /// one whose view moves inside turns live, so it too is looked at once.
     ///
     /// Regression: a kept row whose view moved was marked changed, drew from its kept look (which never says whether
     /// the row moves) and was looked at again the next turn, for as long as the view moved: n50 drag on cmux19, 2,930
@@ -110,11 +110,15 @@ struct SidebarMetalLiveRowsTests {
         let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
         let key = SidebarRowKey.workspace(WorkspaceID(id))
         subject.apply([.status(id: id, .idle)])
-        list.hoveredKey = key
+        // The selection: a kept row the Metal list draws (the hover is drawn by its own view, `drawsHoverWithItsView`).
+        list.hoveredKey = nil
+        subject.model.click(WorkspaceID(id))
+        list.reload(animated: false)
         await settle(metal, subject)
         await settleUntilStill(metal, subject, key)
-        let layer = try #require(list.rowViews[key]?.layer, "the hovered row has no view of its own")
-        try #require(!metal.liveRows.contains(key), "the idle hovered row is live before anything moves")
+        try #require(list.selectedRowKey == key, "the row is not selected")
+        let layer = try #require(list.rowViews[key]?.layer, "the selected row has no view of its own")
+        try #require(!metal.liveRows.contains(key), "the idle selected row is live before anything moves")
 
         // The list moves the row (a drag, a fold): its frame and fade on the row's own layer.
         for path in ["position", "opacity"] {
@@ -175,8 +179,9 @@ struct SidebarMetalLiveRowsTests {
         row.layoutSubtreeIfNeeded()
         let more = try #require(row.moreSlot.made, "the hovered row made no more button")
         func shows() -> Bool { row.layer?.isHidden == false }
-        await settleUntilStill(metal, subject, key)
-        #expect(!metal.liveRows.contains(key) && !shows(), "a hovered row with nothing lit is not drawn by the Metal list")
+        await settle(metal, subject)
+        // The hovered row is drawn by its own view, as today's list draws it (`drawsHoverWithItsView`).
+        #expect(metal.liveRows.contains(key) && shows(), "the hovered row is not drawn by its own view")
 
         more.hover.state.pressed = true
         await settle(metal, subject)
@@ -186,9 +191,14 @@ struct SidebarMetalLiveRowsTests {
         #expect(shows(), "the row's own view does not show while its more button is pressed")
 
         more.hover.state.pressed = false
+        await settle(metal, subject)
+        #expect(shows(), "the hovered row's own view hid when its button was released")
+
+        // The pointer leaves: the row's hover fill fades on its own view, then the Metal list draws the row again.
+        list.setHovered(nil)
         await settleUntilStill(metal, subject, key)
         print("METALLIVERELEASE live=\(metal.liveRows.contains(key)) shows=\(shows())")
-        #expect(!metal.liveRows.contains(key), "the row stayed live after its button was released and its fill faded")
+        #expect(!metal.liveRows.contains(key), "the row stayed live after its button was released and the pointer left")
         #expect(!shows(), "the row's own view still shows over the row the Metal list draws")
         #expect(metal.view.engine.lastFrame.blankRows == 0, "a visible row drew nothing")
     }

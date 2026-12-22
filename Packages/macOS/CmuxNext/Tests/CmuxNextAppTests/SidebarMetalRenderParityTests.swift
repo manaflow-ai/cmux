@@ -58,6 +58,10 @@ struct SidebarMetalRenderParityTests {
             list.reload(animated: false)
         case "hover":
             list.setHovered(.workspace(WorkspaceID("w3")))
+            // The hovered row's own view draws it, shown in the turn the Metal list draws the row (`drawAhead`).
+            list.layoutSubtreeIfNeeded()
+            list.metal?.flush()
+            _ = list.metal?.view.surface.renderImage()
         case "middrag":
             let w2 = try run.row(.workspace(WorkspaceID("w2")))
             try run.drag(.workspace(WorkspaceID("w1"))) { card in w2.y + w2.height / 2 + 1 - card.maxY }

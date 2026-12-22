@@ -41,6 +41,7 @@ extension SidebarMetalList {
         guard kept.count != liveRows.count else { return }
         for key in liveRows.subtracting(kept) { liveEnds[key] = nil }
         liveRows = kept
+        litRows.formIntersection(kept)
     }
 
     /// Until when `key`'s row is live: its controls lit (`isLit`), or an animation on its template (`template`, laid out
@@ -107,6 +108,7 @@ extension SidebarMetalList {
             liveRows.insert(key)
         } else {
             liveRows.remove(key)
+            litRows.remove(key)
             if let list, let view = list.rowViews[key], !keeps(key), !leavesSlot(key, in: list) {
                 view.layer?.isHidden = true
             }
@@ -121,7 +123,22 @@ extension SidebarMetalList {
     /// Whether `key`'s own view has a control lit now: asked of the view each time, so a view reused for another row
     /// leaves nothing behind.
     func isLit(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
-        (list.rowViews[key] as? WorkspaceRowView)?.controlsLit == true
+        (list.rowViews[key] as? WorkspaceRowView)?.controlsLit == true || drawsHoverWithItsView(key, in: list)
+    }
+
+    /// The hovered row is drawn by its own view, as today's list draws it: the list realizes and configures that view
+    /// for the hover anyway (`realizeKept`), so its hover look, its fade and its timing are today's by construction,
+    /// and no template is laid out to draw the same row again. Drawn from a template, every row a fling carried under a
+    /// still pointer laid out and recorded a hovered look once (n5000 over-list fling on cmux19, r19: frame p95 old 8.3,
+    /// Metal 16.7 ms; CPU p95 old 6.3 to 7.4, Metal 9.1 to 9.5). Not mid-drag, where no row shows a hover.
+    func drawsHoverWithItsView(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
+        list.hoveredKey == key && list.drag == nil && list.rowViews[key] != nil
+    }
+
+    /// Whether nothing moves on `key`'s own view now but the list's row motion (a hover fill fading out keeps it live).
+    func ownViewIsStill(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
+        guard let layer = list.rowViews[key]?.layer else { return true }
+        return Self.liveUntil(layer, now: CACurrentMediaTime(), skipsRowMotion: true) == nil
     }
 
     /// Arms the one timer for the earliest end of a live row's animations; when it fires those rows draw again, and a row

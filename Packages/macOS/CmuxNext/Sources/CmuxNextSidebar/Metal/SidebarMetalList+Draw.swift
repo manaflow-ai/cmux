@@ -37,8 +37,19 @@ extension SidebarMetalList {
         // A live row draws no look: it says each time it draws whether it still moves (`liveRows`). Nor does a kept row
         // whose own view moved, once (`redrawsFresh`).
         let fresh = redrawsFresh.remove(row.key) != nil
-        let look = fresh || liveRows.contains(row.key) || isLit(row.key, in: list)
-            ? nil : look(of: metal, row: row, in: list, context: builder.context)
+        let lit = isLit(row.key, in: list)
+        var look = fresh || lit ? nil : look(of: metal, row: row, in: list, context: builder.context)
+        if let kept = look, liveRows.contains(row.key) {
+            // A row its own view drew only while lit (the hover a fling carried past, a released button) replays its
+            // kept look once that view is still: a kept look was recorded from a template with nothing moving, for
+            // these same inputs. Laid out again, each row a fling carried out from under a still pointer cost a
+            // template, as the row it carried in did before its own view drew it.
+            if litRows.contains(row.key), looks.recording(for: kept) != nil, ownViewIsStill(row.key, in: list) {
+                noteLive(row.key, until: nil)
+            } else {
+                look = nil
+            }
+        }
         builder.clip(slot) { b in
             if let look, let recording = looks.recording(for: look) {
                 b.replay(recording)
@@ -85,6 +96,14 @@ extension SidebarMetalList {
 
     /// Draws `row` from its template; true when the row is live (`liveUntil`): the row's own view draws it instead.
     private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) -> Bool {
+        // A row its own view draws (lit controls, the hover): no template is laid out for it.
+        if isLit(row.key, in: list) {
+            noteLive(row.key, until: .infinity)
+            litRows.insert(row.key)
+            counters.spinnerRows += 1
+            return true
+        }
+        litRows.remove(row.key)
         let view = template(for: row.key, in: list)
         let frame = list.frame(for: row)
         if view.frame.size != frame.size { view.frame = CGRect(origin: .zero, size: frame.size) }

@@ -108,9 +108,10 @@ struct SidebarMetalTemplatesTests {
         #expect(fresh == scrolled, "rows drawn from spares do not draw as rows given new views do")
     }
 
-    /// A hover that moved onto a row with no view gives that row its view, hidden under the Metal row, without another
-    /// realize pass of the list. Regression: the flush ran the list's whole realize pass for it, twice a frame in a
-    /// fling under a still pointer (n5000 over-list fling on cmux19: 4,158 passes in 2,141 frames; old 2,361 in 2,362).
+    /// A hover that moved onto a row with no view gives that row its view, which draws the row (as today's list draws
+    /// its hovered row), without another realize pass of the list. Regression: the flush ran the list's whole realize
+    /// pass for it, twice a frame in a fling under a still pointer (n5000 over-list fling on cmux19: 4,158 passes in
+    /// 2,141 frames; old 2,361 in 2,362).
     @Test func aHoverWithNoViewTakesOneWithoutARealizePass() throws {
         let run = Run(metal: true, height: 520)
         defer { run.close() }
@@ -124,10 +125,63 @@ struct SidebarMetalTemplatesTests {
         metal.flush()
         let view = try #require(run.list.rowViews[w5], "the hovered row has no view")
         #expect(SidebarPerfCounters.count(.scrollRealizes) == realizes, "the hover's view came with a realize pass")
-        #expect(view.layer?.isHidden == true, "the hovered row's view draws over its Metal row")
+        _ = metal.view.surface.renderImage()
+        metal.flush()
+        #expect(view.layer?.isHidden == false, "the hovered row's own view does not draw it")
+        #expect(metal.liveRows.contains(w5), "the hovered row is not drawn by its own view")
     }
 
-    /// A hover a scroll moved under a still pointer draws as the list's views take it: at once, with no marquee.
+    /// A fling under a still pointer carries the hover from row to row: each row it reaches is drawn by its own view
+    /// (today's view, with today's hover look), and each row it leaves replays the look it had before. No template is
+    /// laid out, no look recorded, and no row shows twice (its view over its Metal row).
+    /// Regression: each row the hover reached laid a template out and recorded a hovered look once, every frame or two of
+    /// the fling (n5000 over-list fling on cmux19, r19: frame p95 old 8.3, Metal 16.7 ms; CPU p95 old 6.3 to 7.4,
+    /// Metal 9.1 to 9.5).
+    @Test func aHoverAFlingCarriesLaysNoTemplateOut() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        func frame() {
+            metal.flush()
+            _ = metal.view.surface.renderImage()
+            metal.flush()
+        }
+        run.list.hoveredKey = nil
+        frame()
+        let keys = (2...8).map { SidebarRowKey.workspace(WorkspaceID("w\($0)")) }
+        // Each row once hovered and left, as a first pass of the pointer would: their views made, their looks kept.
+        func carry(to key: SidebarRowKey?) {
+            run.list.hoverFollowsScroll = true
+            run.list.setHovered(key)
+            run.list.hoverFollowsScroll = false
+            frame()
+        }
+        for key in keys { carry(to: key) }
+        carry(to: nil)
+
+        let recorded = metal.counters.looksRecorded
+        let templates = (metal.templates.made, metal.templates.kept, metal.templates.retaken)
+        var shown: [String] = []
+        for key in keys {
+            carry(to: key)
+            let showing = run.list.rowViews.filter { $0.value.layer?.isHidden == false }.map(\.key)
+            shown.append("\(showing.count)")
+            #expect(showing == [key], "with the hover on \(key), the shown views are \(showing)")
+            #expect(metal.liveRows == [key], "with the hover on \(key), the live rows are \(metal.liveRows)")
+            #expect(metal.view.engine.lastFrame.blankRows == 0, "a visible row drew nothing")
+        }
+        print("METALHOVERFLING recorded=\(metal.counters.looksRecorded - recorded) shown=\(shown)")
+        #expect(metal.counters.looksRecorded == recorded, "a hover the fling carried recorded a look")
+        #expect((metal.templates.made, metal.templates.kept, metal.templates.retaken) == templates,
+                "a hover the fling carried laid a template out")
+
+        carry(to: nil)
+        #expect(metal.liveRows.isEmpty, "the rows stayed live after the hover left the list")
+        #expect(!run.list.rowViews.values.contains { $0.layer?.isHidden == false }, "a row view shows with no hover")
+    }
+
+    /// A hover a scroll moved under a still pointer draws as the list's views take it: at once, with no marquee, also on a
+    /// view the flush makes for it after the scroll's tick (`realizeKept`), which now draws the row.
     /// Regression: a template sits on the Metal list's shelf and is configured in the Metal frame, after the scroll's
     /// tick, so its `hoverChanged` found no list and no scroll, and started a marquee (and a synchronous layout) on every
     /// row the hover crossed in a fling over the list (n5000 over-list fling, CPU p95 old 6.9 ms, Metal 10.3).
@@ -147,14 +201,19 @@ struct SidebarMetalTemplatesTests {
         run.list.hoverFollowsScroll = false
         metal.flush()
         _ = metal.view.surface.renderImage()
-        let scrolled = try #require(metal.templates.existing(w5) as? WorkspaceRowView, "w5 drew from no workspace template")
-        #expect(scrolled.hostList === run.list, "a template on the shelf does not find its list")
+        // The hovered row's own view draws it, made in the flush after the scroll's tick (`realizeKept`).
+        let scrolled = try #require(run.list.rowViews[w5] as? WorkspaceRowView, "w5 has no view of its own")
+        #expect(scrolled.isHovered, "w5's own view does not show the hover")
         #expect(!scrolled.title.isMarqueeActive, "a hover a scroll moved started the row's marquee")
+        // Regression: the view was configured as a pointer's hover, so its fill faded in from clear; the row turned live
+        // and showed that view, and in a fling the row under a still pointer drew blank or unlit in most frames, where
+        // today's list lights it in every frame (cmux19 capture of the n5000 over-list fling, r19: 5 of 12 frames lit).
+        #expect(metal.ownViewIsStill(w5, in: run.list), "the view made for a hover a scroll moved fades its hover in")
 
         run.list.hoveredKey = w6
         metal.flush()
         _ = metal.view.surface.renderImage()
-        let pointed = try #require(metal.templates.existing(w6) as? WorkspaceRowView, "w6 drew from no workspace template")
+        let pointed = try #require(run.list.rowViews[w6] as? WorkspaceRowView, "w6 has no view of its own")
         print("METALHOVER scrolled=\(scrolled.title.isMarqueeActive) pointed=\(pointed.title.isMarqueeActive) truncated=\(pointed.title.isTruncated)")
         if pointed.title.isTruncated {
             #expect(pointed.title.isMarqueeActive, "a pointer's own hover on a clipped title started no marquee")
