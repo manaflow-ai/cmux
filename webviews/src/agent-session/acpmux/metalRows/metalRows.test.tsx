@@ -1,7 +1,12 @@
 // l10n-allow-file: test fixtures.
 import { afterEach, expect, test } from "bun:test";
-import { drawnWords, metalRowsHarness, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
-import { answersAlone, workshop } from "../../../../test/support/metalRowsPosts";
+import {
+  drawnShape,
+  drawnWords,
+  metalRowsHarness,
+  type MetalRowsHarness,
+} from "../../../../test/support/metalRowsHarness";
+import { answersAlone, call, diff, workshop } from "../../../../test/support/metalRowsPosts";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
@@ -225,6 +230,117 @@ test("a row names the transcript row and the record its place is kept by", async
   for (const call of calls) expect(call.seq).toBeNumber();
 });
 
+/** Opens every line that opens, and what is under it. */
+async function openAll(pane: MetalRowsHarness): Promise<void> {
+  const shut = () => pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
+  for (let row = shut(); row; row = shut()) await pane.press(row.id, row.toggle);
+}
+
+test("a card wraps by the reader's one choice for its kind, and a press in the app changes it for them all", async () => {
+  const b = new SimBuilder("wraps", "prose, code, a line of output and a table").prompt("Plan the beds.");
+  call(b, "edit-1", { title: "Edit notes.md", kind: "edit" }, { content: [diff("/garden/notes.md", "a\n", "b\n")] });
+  call(b, "edit-2", { title: "Edit beds.ts", kind: "edit" }, { content: [diff("/garden/beds.ts", "a\n", "b\n")] });
+  const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
+  const table = "bed    row    seeds\nnorth  1      40\nsouth  2      12";
+  call(b, "run-1", { title: "dig", kind: "execute", rawInput: { command: "dig north" } }, says("dug"));
+  call(b, "run-2", { title: "count", kind: "execute", rawInput: { command: "count seeds" } }, says(table));
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  await openAll(pane);
+  const card = (words: string) => pane.app.rows.find((row) => row.label === words || row.cmd === words)!;
+  const names = ["notes.md", "beds.ts", "dig north", "count seeds"];
+  const wraps = async () => {
+    await pane.drawn();
+    expect(drawnShape(pane.app.rows)).toBe(pane.shape());
+    return names.map((name) => card(name).wrap);
+  };
+  expect(await wraps()).toEqual([true, false, true, false]);
+  await pane.press(card("beds.ts").id, "wrap");
+  expect(await wraps()).toEqual([true, true, true, false]);
+  await pane.press(card("count seeds").id, "wrap");
+  expect(await wraps()).toEqual([true, true, true, true]);
+  await pane.press(card("dig north").id, "wrap");
+  expect(await wraps()).toEqual([true, true, false, false]);
+  // A card opened after the choice follows it too.
+  await pane.press(card("dig north").id);
+  await pane.press(card("notes.md").id, "wrap");
+  await openAll(pane);
+  expect(await wraps()).toEqual([false, true, false, false]);
+});
+
+test("a file a turn edited twice is one card row with both changes, and a new file has no removed lines", async () => {
+  const b = new SimBuilder("twice", "two edits to one file").prompt("Move the beds.");
+  const beds = (from: string, to: string) => ({ content: [diff("/garden/beds.ts", from, to)] });
+  call(b, "edit-1", { title: "Edit beds.ts", kind: "edit" }, beds("north: 2\n", "north: 3\n"));
+  call(b, "edit-2", { title: "Edit beds.ts", kind: "edit" }, beds("south: 1\neast: 5\n", "south: 4\neast: 6\n"));
+  b.say("The beds are moved.").turnEnd();
+  b.prompt("And draw the map.");
+  const map = Array.from({ length: 12 }, (_, at) => `row ${at + 1}\n`).join("");
+  call(b, "write-1", { title: "Write map.ts", kind: "edit" }, { content: [diff("/garden/map.ts", null, map)] });
+  b.say("The map is drawn.").turnEnd();
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  const cards = pane.app.rows.filter((row) => row.k === "edit");
+  expect(cards.map((row) => row.counts)).toEqual([
+    ["+3", "-3"],
+    ["+12", "-0"],
+  ]);
+  for (const { id, toggle } of cards) await pane.press(id, toggle);
+  await openAll(pane);
+  const files = pane.app.rows.filter((row) => row.k === "diff" && row.joins);
+  expect(files.map((row) => row.counts)).toEqual(cards.map((row) => row.counts));
+  for (const file of files) expect(file.wrap).toBe(false);
+  await pane.press(files[1]!.id, "wrap");
+  for (const file of pane.app.rows.filter((row) => row.k === "diff")) expect(file.wrap).toBe(true);
+});
+
+test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {
+  const b = new SimBuilder("edits", "one call that changes three files").prompt("Move the beds.");
+  const edits = [
+    diff("/garden/beds.md", "north: 2\n", "north: 3\n"),
+    diff("/garden/beds.md", "south: 1\n", "south: 1\n"),
+    diff("/garden/ponds.md", null, "one, by the oak\n"),
+  ];
+  call(b, "edit-1", { title: "Edit beds.md", kind: "edit" }, { content: edits });
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  await openAll(pane);
+  const files = pane.app.rows.filter((row) => row.k === "diff");
+  expect(files.map((row) => [row.label, row.inset])).toEqual([
+    ["beds.md", true],
+    ["ponds.md", true],
+  ]);
+  const [beds, ponds] = files;
+  expect(beds!.bare).toEqual([0, 1]);
+  expect(beds!.none).toBeString();
+  expect(beds!.text!.match(/^diff --git /gm)).toHaveLength(2);
+  expect([ponds!.bare, ponds!.none]).toEqual([undefined, undefined]);
+  await pane.drawn();
+  expect(drawnShape(pane.app.rows)).toBe(pane.shape());
+});
+
+test("a list kept up change by change is the one a new ask is sent whole", async () => {
+  for (const make of [workshop, ...Object.values(SCENARIOS)]) {
+    const scenario = make();
+    const pane = await chat(scenario);
+    const end = lastStep(scenario);
+    for (let at = 0; at < end; at += Math.max(1, Math.floor(end / 40))) await pane.at(at);
+    await pane.at(end);
+    for (const id of pane.app.rows.filter((row) => row.k === "head" && row.toggle).map((row) => row.id))
+      await pane.press(id);
+    const said = () => [...spoken(drawnWords(pane.app.rows)), drawnShape(pane.app.rows)].join("\n");
+    const kept = said();
+    await pane.ask(false);
+    await pane.ask(true);
+    expect(said(), scenario.name).toBe(kept);
+    await pane.close();
+    open = undefined;
+  }
+}, 120_000);
+
 /** Runs `check` where the chat of each scenario is part way through and at its end, folds shut and open. */
 async function everyChat(check: (pane: MetalRowsHarness, rows: MetalRow[], where: string) => Promise<void> | void) {
   for (const [name, make] of Object.entries(SCENARIOS)) {
@@ -261,12 +377,15 @@ test("an opened call, run or thought opens in the app as it does in the transcri
   for (const scenario of [workshop(), workshop(false), SCENARIOS.churn!(), SCENARIOS["background-task"]!()]) {
     const pane = await chat(scenario);
     await pane.at(lastStep(scenario));
+    // A shell call's card whole: its command, output, folder, time and exit code.
     const lines = (rows: string[]) =>
-      rows.filter((line) => /^(line|head)/.test(line)).map((line) => line.split("\n")[0]);
+      rows
+        .filter((line) => /^(line|head)/.test(line))
+        .map((line) => (line.includes("\n$ ") ? line : line.split("\n")[0]));
     for (let round = 0; round < 40; round += 1) {
       const shut = pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
-      const app = lines(drawnWords(pane.app.rows.map((row) => ({ ...row, text: undefined }))));
-      const components = lines(await pane.drawn());
+      const app = [...lines(drawnWords(pane.app.rows)), drawnShape(pane.app.rows)];
+      const components = [...lines(await pane.drawn()), pane.shape()];
       if (app.join("\n") !== components.join("\n"))
         wrong.push(
           `== ${scenario.name} ${round}`,

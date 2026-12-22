@@ -369,7 +369,7 @@
         "title": "measure",
         "kind": "execute",
         "rawInput": {
-         "command": "measure oak | tail -3",
+         "command": "cd /garden/shed && measure oak | tail -3",
          "description": "Measure the oak"
         }
        }
@@ -1050,6 +1050,9 @@
          "k": "line",
          "icon": "tool.read",
          "label": "Read plans.md",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         },
@@ -1060,6 +1063,9 @@
          "icon": "tool.search",
          "label": "Search for oak",
          "toggle": "toggle",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         },
@@ -1070,6 +1076,9 @@
          "icon": "tool.shell",
          "label": "Listed boxes",
          "toggle": "toggle",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         },
@@ -1080,6 +1089,9 @@
          "icon": "tool.thought",
          "label": "The south wall is too warm. I'll use the oak.",
          "toggle": "toggle",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         },
@@ -1090,6 +1102,9 @@
          "icon": "tool.shell",
          "label": "Measure the oak",
          "toggle": "toggle",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         },
@@ -1101,6 +1116,9 @@
          "label": "Ran nail box-1 --to oak",
          "word": "Failed",
          "toggle": "toggle",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         }
@@ -1138,6 +1156,9 @@
          "toggle": "toggle",
          "open": true,
          "text": "pattern: oak\nplans.md:3: oak",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         }
@@ -1176,6 +1197,11 @@
          "open": true,
          "cmd": "ls -la boxes",
          "text": "box-1\nbox-2",
+         "took": "900ms",
+         "wrap": true,
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         }
@@ -1213,6 +1239,9 @@
          "toggle": "toggle",
          "open": true,
          "text": "The oak has two forks at the right height.",
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         }
@@ -1251,6 +1280,12 @@
          "open": true,
          "cmd": "measure oak | tail -3",
          "text": "4.2 m",
+         "folder": "shed",
+         "took": "900ms",
+         "wrap": true,
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         }
@@ -1290,6 +1325,12 @@
          "open": true,
          "cmd": "nail box-1 --to oak",
          "text": "nail: box-1: no such nail",
+         "took": "900ms",
+         "exit": "Exit code 2",
+         "wrap": true,
+         "run": [
+          "run:read-1"
+         ],
          "row": "activity-8",
          "seq": 8
         }
@@ -1343,6 +1384,9 @@
           "-1"
          ],
          "toggle": "toggle",
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1355,6 +1399,9 @@
           "+1"
          ],
          "toggle": "toggle",
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1364,6 +1411,9 @@
          "icon": "link.web",
          "label": "Fetch https://example.com/birds",
          "toggle": "toggle",
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         }
        ]
@@ -1388,6 +1438,9 @@
          "toggle": "b0",
          "id": "activity-24:fold|mcp-1",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         }
        ]
@@ -1427,6 +1480,9 @@
          ],
          "toggle": "toggle",
          "open": true,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1441,6 +1497,14 @@
          ],
          "open": true,
          "text": "diff --git a/list.md b/list.md\n--- a/list.md\n+++ b/list.md\n@@ -1,2 +1,3 @@\n-nails: 3\n+nails: 12\n boxes: 4\n+ladder: 1\n",
+         "bare": [
+          0
+         ],
+         "wrap": true,
+         "inset": true,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         }
        ]
@@ -1479,6 +1543,9 @@
          ],
          "toggle": "toggle",
          "open": true,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1493,6 +1560,11 @@
          ],
          "open": true,
          "text": "diff --git a/map.md b/map.md\n--- /dev/null\n+++ b/map.md\n@@ -0,0 +1,1 @@\n+oak: box-1, box-2\n",
+         "wrap": true,
+         "inset": true,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         }
        ]
@@ -1529,6 +1601,9 @@
          "toggle": "toggle",
          "open": true,
          "text": "url: https://example.com/birds\nRobins nest in April.",
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         }
        ]
@@ -1564,6 +1639,9 @@
          "open": true,
          "id": "activity-24:fold|mcp-1",
          "v": 1,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1571,6 +1649,9 @@
          "label": "mcp__weather__forecast",
          "id": "activity-24:fold|mcp-1:1",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1578,6 +1659,9 @@
          "label": "Input",
          "id": "activity-24:fold|mcp-1:2",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1585,6 +1669,9 @@
          "label": "place",
          "id": "activity-24:fold|mcp-1:3",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1592,6 +1679,9 @@
          "label": "garden",
          "id": "activity-24:fold|mcp-1:4",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1599,6 +1689,9 @@
          "label": "Output",
          "id": "activity-24:fold|mcp-1:5",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1606,6 +1699,9 @@
          "text": "```\nDry until Friday\n```",
          "id": "activity-24:fold|mcp-1:6",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         },
         {
@@ -1614,6 +1710,9 @@
          "toggle": "b3",
          "id": "activity-24:fold|mcp-1:7",
          "v": 0,
+         "run": [
+          "run:edit-1"
+         ],
          "row": "activity-24:fold"
         }
        ]

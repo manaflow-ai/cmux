@@ -86,13 +86,14 @@ export async function metalRowsHarness(scenario: SimScenario) {
   const client = AcpmuxDirectClient.replay(scenario.sessionId, [...scenario.events], (next) => (snapshot = next));
   let folds = new Set<string>();
   let last: ReturnType<typeof turnViewFrom> | undefined;
+  let shape = "";
   let step = -1;
   let working = false;
   let since: number | undefined;
   let root: Root | undefined;
   const container = dom.window.document.querySelector("main")!;
 
-  const shape = (): readonly AcpmuxRow[] => {
+  const viewed = (): readonly AcpmuxRow[] => {
     if (!snapshot) return [];
     last = turnViewFrom(
       snapshot.rows,
@@ -114,7 +115,7 @@ export async function metalRowsHarness(scenario: SimScenario) {
     draw();
   };
   const draw = () => {
-    const rows = shape();
+    const rows = viewed();
     root!.render(
       <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
         <MetalRowSource
@@ -175,6 +176,8 @@ export async function metalRowsHarness(scenario: SimScenario) {
       return app.rows;
     },
     settle,
+    /** The components last drawn (`drawn`), as `drawnShape` says the app's rows. */
+    shape: () => shape,
     /** Every row as its own component draws it, read off the page (readRow.ts), in drawnWords' form. */
     async drawn(): Promise<string[]> {
       const page = dom.window.document.createElement("section");
@@ -212,6 +215,21 @@ export async function metalRowsHarness(scenario: SimScenario) {
         if (row.kind === "assistant") return text ? [{ id: "", v: 0, k: "text", text }] : [];
         return read;
       });
+      const boxes = [...page.querySelectorAll(".cv-run-scroll")].map((box) => box.querySelectorAll(".cv-tool").length);
+      const files = [...page.querySelectorAll(".cv-edit-diff:not([data-flat])")].map((file) => {
+        const empty = file.querySelector(".cv-edit-diff__empty")?.textContent;
+        const name = file.querySelector(".cv-edit-diff__name")?.textContent;
+        const inset = file.closest(".cv-tool-group")?.matches(":not(.is-flat)");
+        const wraps = file.getAttribute("data-wrap") === "true";
+        return [inset && "inset", name, empty, wraps && "wraps"].filter(Boolean).join(" ");
+      });
+      // A server's call is read as text, which has no such choice in the app.
+      const inCall = (block: Element) =>
+        block.closest(".cv-mcp-call") ?? block.closest(".cv-tool-detail")?.querySelector(".cv-mcp-call__name");
+      const wraps = [...page.querySelectorAll(".cv-shell__body, .cv-tool-output")]
+        .filter((block) => !inCall(block))
+        .map((block) => block.getAttribute("data-wrap"));
+      shape = `boxes ${boxes.join()}; files ${files.join()}; outputs wrap ${wraps.join()}`;
       await act(async () => shown.unmount());
       return drawnWords(out);
     },
@@ -235,13 +253,29 @@ export async function metalRowsHarness(scenario: SimScenario) {
 
 export type MetalRowsHarness = Awaited<ReturnType<typeof metalRowsHarness>>;
 
+/** How many lines each opened run's scroll box holds, the cards of an opened edit's files, and which outputs wrap. */
+export function drawnShape(rows: readonly MetalRow[]): string {
+  const runs = rows.flatMap((row) => (row.k === "line" ? (row.run ?? []) : []));
+  const boxes = [...new Set(runs)].map((run) => runs.filter((one) => one === run).length);
+  const files = rows
+    .filter((row) => row.k === "diff" && !row.joins)
+    .map((row) => [row.inset && "inset", row.label, row.none, row.wrap && "wraps"].filter(Boolean).join(" "));
+  const wraps = rows.flatMap((row) => (row.k === "line" && row.wrap !== undefined ? [row.wrap] : []));
+  return `boxes ${boxes.join()}; files ${files.join()}; outputs wrap ${wraps.join()}`;
+}
+
 /** A list as one line a row: what the app draws, words only. */
 export const drawnWords = (rows: readonly MetalRow[]): string[] =>
   rows
     .filter((row) => row.k !== "end")
     .map((row) => {
       const clock = row.clock && `${row.clock.before}…${row.clock.after}`;
-      const words = [row.date, row.label ?? clock, row.word, ...(row.counts ?? []), row.text].filter(Boolean).join(" ");
+      const under = row.k === "line" && row.text ? `\n${row.text}` : "";
+      const text = under ? undefined : row.text;
+      const words = [row.date, row.label ?? clock, row.word, ...(row.counts ?? []), text].filter(Boolean).join(" ");
       const buttons = row.buttons?.map((button) => button.label).join(", ");
-      return `${row.k}${row.open ? " open" : ""}: ${[words, buttons && `[${buttons}]`].filter(Boolean).join(" ")}`;
+      const shell =
+        row.cmd !== undefined && `\n${[row.folder, row.took, `$ ${row.cmd}`, row.exit].filter(Boolean).join(" | ")}`;
+      const said = [words, buttons && `[${buttons}]`].filter(Boolean).join(" ") + under + (shell || "");
+      return `${row.k}${row.open ? " open" : ""}: ${said}`;
     });

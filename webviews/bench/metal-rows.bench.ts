@@ -4,7 +4,7 @@
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import type { MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
+import type { Capture, MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
 import { RowSource } from "../src/agent-session/acpmux/metalRows/RowSource";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { longRun } from "../src/agent-session/acpmux/sim/scenarios";
@@ -28,6 +28,8 @@ const env: MetalEnv = {
     capacityTurn: undefined,
     workingLabels: "",
   },
+  wraps: { file: () => false, output: () => true },
+  folds: undefined,
   turnOpen: () => false,
   toggleTurn: () => {},
   fork: undefined,
@@ -77,6 +79,7 @@ async function run(turns: number, open: boolean) {
   let posts = 0;
   let bytes = 0;
   const waiting: (() => void)[] = [];
+  let mounted: readonly Capture[] = [];
   const timed = (work: () => void) => {
     const from = performance.now();
     work();
@@ -92,10 +95,15 @@ async function run(turns: number, open: boolean) {
       },
       later: (work) => waiting.push(work),
       clock: () => performance.now(),
-      capture: (wanted) =>
-        waiting.push(() =>
-          wanted.forEach((one) => source.captured(one, [{ id: one.row.id, v: 0, k: "note", label: "card" }])),
-        ),
+      // As CapturedRow.tsx reads: each once as it is mounted, not those that stay.
+      capture: (wanted) => {
+        const fresh = wanted.filter((one) => !mounted.includes(one));
+        mounted = wanted;
+        if (fresh.length)
+          waiting.push(() =>
+            fresh.forEach((one) => source.captured(one, [{ id: one.row.id, v: 0, k: "note", label: "card" }])),
+          );
+      },
     },
     1,
   );

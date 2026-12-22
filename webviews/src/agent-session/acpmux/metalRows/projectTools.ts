@@ -1,17 +1,21 @@
 // A run of calls and thoughts as the lines ToolRows (conversation/TurnRows.tsx) draws, by the same model
 // functions: the groups, the folded runs, which are open, and each line's words. An entry with a card
 // of its own (a sent message, an MCP call, a dispatch) is read from its component instead.
-import { editPatch, toolFiles } from "../diff";
+import { toolFiles } from "../diff";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { toolKind } from "../toolNames";
 import { toolLabel } from "../toolPaths";
+import { experimentArm } from "../../../experiments/experiment";
 import { commandLine, commandLook, commandSaid } from "../conversation/commandActions";
+import { commandFolder } from "../conversation/commandFolder";
 import { useEditTotals as editTotalsOf } from "../conversation/editCountsModel";
+import { fileCard } from "../conversation/fileResults";
 import { cleanText, mcpCall } from "../conversation/mcpCalls";
 import { visibleToolItems } from "../conversation/mcpPresentation";
 import { readPath } from "../conversation/readPath";
 import { RUNNING_TIME_FROM_MS } from "../conversation/RunningTime";
+import { runScroll } from "../conversation/runScroll.experiment";
 import { tagWord } from "../conversation/tagWord";
 import { isQuietThought, isThought } from "../conversation/thoughts";
 import { thoughtChoices } from "../conversation/thoughtChoices";
@@ -25,6 +29,7 @@ import {
   isRunning,
   runStretches,
   stretchStart,
+  toolDuration,
   toolGroupKind,
   toolGroupLabel,
   toolGroups,
@@ -36,8 +41,10 @@ import { toolResult } from "../conversation/toolResult";
 import { isMixedToolRun, mainToolRunCategory, toolRunSummary } from "../conversation/toolRunSummary";
 import { callDisclosureKey, callDisclosureKeys, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "../conversation/turnRowsModel";
+import { stripAnsi } from "../conversation/toolOutputModel";
 import { writeCall } from "../conversation/writeLabelModel";
-import { lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool } from "./drawn";
+import { isCapture, lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool } from "./drawn";
+import { counts, fileRow } from "./fileChange";
 import type { MetalRow } from "./schema";
 
 const GROUP_ICONS: Record<ToolGroupKind, string> = {
@@ -70,6 +77,9 @@ const IMAGE_CHARS = 1_500_000;
 
 type Around = readonly string[];
 
+/** What a line opens to, worked out only while it is open. */
+type Card = () => Partial<MetalRow>;
+
 class ToolProjection {
   readonly drawn: Drawn = { parts: [], press: new Map() };
   constructor(
@@ -85,6 +95,15 @@ class ToolProjection {
     this.drawn.press.set(row.id, press);
     this.drawn.parts.push(row);
     return open;
+  }
+
+  /** The rows drawn since `from` are in the scroll box the line over them opened (RunScroll.tsx `running`). */
+  private box(from: number, items: readonly AcpmuxActivity[]): void {
+    const { parts } = this.drawn;
+    const line = parts[from - 1];
+    if (experimentArm(runScroll) !== "box" || !line || isCapture(line)) return;
+    if (items.some((item) => item.tool && isRunning(item.tool))) line.follows = true;
+    for (const part of parts.slice(from)) part.run = [line.id, ...(part.run ?? [])];
   }
 
   run(stretch: RunStretch, opens: boolean, thoughtsBefore: number): void {
@@ -113,12 +132,14 @@ class ToolProjection {
       [],
     );
     if (!open) return;
+    const from = this.drawn.parts.length;
     let thought = 0;
     items.forEach((item, at) => {
       if (item.tool) this.step(item, `${this.row.id}:step:${at}`, [key]);
       else if (item.kind === "note") this.note(item, `${this.row.id}:note:${at}`);
       else this.stepThought(item, thoughts[thought++]!, at === 0);
     });
+    this.box(from, items);
   }
 
   /** A call in an opened run, as ToolRunSteps draws it. */
@@ -182,18 +203,9 @@ class ToolProjection {
     );
     if (!open) return;
     const inside = [...around, key];
+    const from = this.drawn.parts.length;
     if (kind === "edits") {
-      for (const file of files)
-        this.drawn.parts.push({
-          id: `${key}:${file.path}`,
-          v: 0,
-          k: "diff",
-          icon: "diff.file",
-          label: file.displayPath,
-          counts: counts(file.additions, file.deletions, true),
-          open: true,
-          text: file.edits.map((edit) => editPatch(file, edit)).join(""),
-        });
+      for (const file of files) this.drawn.parts.push(fileRow(this.env, key, file));
     }
     let thought = 0;
     for (const item of items) {
@@ -201,6 +213,8 @@ class ToolProjection {
       else if (kind === "commands") this.command(item, inside, true);
       else if (kind !== "edits" || !item.tool.diffs?.length) this.call(item, inside, kind !== "edits");
     }
+    if (kind !== "edits") this.box(from, items);
+    else for (const part of this.drawn.parts.slice(from)) if (!isCapture(part)) part.inset = true;
   }
 
   private command(item: AcpmuxActivity, around: Around, step: boolean): void {
@@ -219,10 +233,9 @@ class ToolProjection {
         ? t("tools.failed")
         : undefined
       : failure && failureWord(t, failure, step);
-    this.callLine(tool, `${label}${this.backgroundWord(tool)}`, read ? "tool.read" : "tool.shell", word, around, {
-      cmd: tool.command,
-      text: (failure?.output ?? tool.output)?.replace(/\n$/, ""),
-    });
+    const icon = read ? "tool.read" : "tool.shell";
+    const card = shellCard(this.env, tool, failure);
+    this.callLine(tool, `${label}${this.backgroundWord(tool)}`, icon, word, around, card);
   }
 
   private call(item: AcpmuxActivity, around: Around, step: boolean): void {
@@ -248,11 +261,7 @@ class ToolProjection {
           ));
     const shell = Boolean(tool.command) && (tool.kind === "execute" || tool.kind === "read");
     const images = toolImages(tool);
-    const details = shell
-      ? { cmd: tool.command, text: (failure?.output ?? tool.output)?.replace(/\n$/, "") }
-      : read
-        ? {}
-        : { text: callDetails(tool, failure) };
+    const card = shell ? shellCard(this.env, tool, failure) : read ? undefined : callDetails(this.env, tool, failure);
     const icon = CALL_ICONS[(read ? "read" : toolKind(tool)) ?? ""] ?? "tool.group";
     const image = images.find((source) => source.startsWith("data:") && source.length <= IMAGE_CHARS);
     this.callLine(
@@ -261,20 +270,20 @@ class ToolProjection {
       icon,
       failure && failureWord(t, failure, step),
       around,
-      { ...details, image },
-      words?.counts,
+      card,
+      { image, changed: words?.counts, hasDiff: !shell && !read && Boolean(tool.diffs?.length) },
     );
   }
 
-  /** One call's line, open to its shell card, its output or its picture. */
+  /** One call's line, open to its shell card, its files' changes, its output or its picture. */
   private callLine(
     tool: Tool,
     label: string,
     icon: string,
     word: string | undefined,
     around: Around,
-    details: { cmd?: string; text?: string; image?: string },
-    changed?: string[],
+    card: Card | undefined,
+    { image, changed, hasDiff = false }: { image?: string; changed?: string[]; hasDiff?: boolean } = {},
   ): void {
     const foreground = isRunning(tool);
     const running = foreground || tool.background?.state === "running";
@@ -287,7 +296,7 @@ class ToolProjection {
       ...(running && { state: "running" as const }),
       ...(word && { word: tagWord(word) }),
       ...(changed && { counts: changed }),
-      ...(details.image && { image: details.image }),
+      ...(image && { image }),
       ...(running &&
         tool.startedAt !== undefined && {
           clock: {
@@ -298,13 +307,14 @@ class ToolProjection {
           },
         }),
     };
-    if (details.cmd === undefined && !details.text && !details.image) {
+    if (!card && !image && !hasDiff) {
       this.drawn.parts.push(row);
       return;
     }
-    if (!this.line(row, callDisclosureKey(tool.id), false, {}, around)) return;
-    if (details.cmd !== undefined) row.cmd = details.cmd;
-    if (details.text) row.text = details.text;
+    if (!this.line(row, row.id, false, {}, around)) return;
+    const files = hasDiff ? toolFiles([tool]) : [];
+    if (!files.length) Object.assign(row, card?.());
+    for (const file of files) this.drawn.parts.push(fileRow(this.env, row.id, file));
   }
 
   private backgroundWord(tool: Tool): string {
@@ -364,8 +374,26 @@ class ToolProjection {
   }
 }
 
-const counts = (additions: number, deletions: number, zero: boolean): string[] =>
-  zero || deletions > 0 ? [`+${additions}`, `-${deletions}`] : [`+${additions}`];
+/** A shell call's opened card (ShellBlock.tsx): its command, what it printed, and what stands around them. */
+function shellCard({ t, wraps }: MetalEnv, tool: Tool, failure: ToolFailure | undefined): Card | undefined {
+  const output = (failure?.output ?? tool.output)?.replace(/\n$/, "");
+  if (tool.command === undefined && !output) return undefined;
+  return () => {
+    const text = output && stripAnsi(output);
+    const { folder, rest } = commandFolder(tool.command ?? "");
+    const live = isRunning(tool) || tool.background?.state === "running";
+    const took = live ? undefined : toolDuration(t, tool);
+    const code = failure?.exitCode ?? tool.exitCode ?? tool.background?.exitCode;
+    return {
+      ...(tool.command !== undefined && { cmd: rest }),
+      ...(text && { text }),
+      ...(folder && { folder }),
+      ...(took && { took }),
+      ...(code && { exit: t("shell.exit", { code }) }),
+      wrap: wraps.output(text),
+    };
+  };
+}
 
 const readWords = ({ t }: MetalEnv, path: string) =>
   t("command.read", { file: path.replace(/\/+$/, "").split("/").pop() || path });
@@ -382,12 +410,8 @@ function writeWords({ t }: MetalEnv, tool: Tool): { label: string; counts?: stri
   return { label, counts: deletions === undefined ? [`+${additions}`] : [`+${additions}`, `-${deletions}`] };
 }
 
-/** What a call that is not a shell opens to: its diff, or its input's fields over its result. */
-function callDetails(tool: Tool, failure: ToolFailure | undefined): string | undefined {
-  if (tool.diffs?.length)
-    return toolFiles([tool])
-      .flatMap((file) => file.edits.map((edit) => editPatch(file, edit)))
-      .join("");
+/** What a call that is no shell and changed no file opens to: its input's fields over its result (ToolRow.tsx). */
+function callDetails({ cwd, wraps }: MetalEnv, tool: Tool, failure: ToolFailure | undefined): Card | undefined {
   const output = callOutput(tool, failure);
   const result = output
     ? toolResult(output, cleanText, stripsEnvelopeImages(tool), {
@@ -398,8 +422,13 @@ function callDetails(tool: Tool, failure: ToolFailure | undefined): string | und
     : undefined;
   const fields = opensToFields(tool, failure) ? inputFields(tool.inputSummary) : undefined;
   const lines = (fields ?? []).map((field) => `${field.key}: ${field.text}`);
-  if (result?.text.trim()) lines.push(result.text);
-  return lines.join("\n") || undefined;
+  if (!result?.text.trim()) return lines.length ? () => ({ text: lines.join("\n") }) : undefined;
+  return () => {
+    const said = stripAnsi(result.text);
+    // What a read or a search found, and a result shown as Markdown, have no Wrap lines button.
+    const plain = result.lang !== "markdown" && (failure || !fileCard(tool, result.text, cwd));
+    return { text: [...lines, said].join("\n"), ...(plain && { wrap: wraps.output(said) }) };
+  };
 }
 
 export function projectTools(row: AcpmuxRow, env: MetalEnv): Drawn {

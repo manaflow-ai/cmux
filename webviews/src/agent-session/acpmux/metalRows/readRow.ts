@@ -1,9 +1,12 @@
 // A row with a card or context of its own, read from what its component drew (CapturedRow.tsx): its
 // words, its counts, its buttons. A button is `b<n>`, the nth one in the row, so a press finds the
 // same one in the row React has on screen.
-import { turnFiles, editPatch } from "../diff";
+import { commandFolder } from "../conversation/commandFolder";
+import { menuPartAt } from "../conversation/menuParts";
+import { turnFiles } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { agentTone } from "../subagents/agentTones";
+import { filePatch } from "./fileChange";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
 const PRESSABLE = "button, summary, a[href]";
@@ -40,6 +43,12 @@ const isOpen = (node: Element) =>
   node.getAttribute("aria-expanded") === "true" ||
   (node.tagName === "SUMMARY" && node.closest("details")?.open === true);
 
+/** The card's `wrap`, when its block has the choice. */
+function wrapped(card: Element): Partial<MetalRow> {
+  const wrap = card.querySelector("[data-wrap]")?.getAttribute("data-wrap");
+  return wrap ? { wrap: wrap === "true" } : {};
+}
+
 const TIME = /(?:\d+h ?)?(?:\d+m ?)?\d+s$|\d+m$|\d+h(?: \d+m)?$/;
 const seconds = (time: string) =>
   [...time.matchAll(/(\d+)([hms])/g)].reduce(
@@ -61,6 +70,7 @@ type Reading = { row: AcpmuxRow; id: string; last: ReadonlyMap<string, MetalRow>
 
 class Reader {
   readonly rows: MetalRow[] = [];
+  private inset = false;
   private readonly targets: Map<HTMLElement, number>;
   constructor(
     root: Element,
@@ -80,6 +90,8 @@ class Reader {
     if (node.matches(".cv-tool")) return this.line(node);
     if (node.matches(".cv-user")) return this.status(node);
     if (node.matches(".cv-mcp-call")) return this.call(node);
+    if (node.matches(".cv-shell") && this.shell(node)) return;
+    if (node.matches(".cv-tool-group:not(.is-flat)")) return this.group(node);
     if (node.matches("pre")) return this.add({ k: "text", text: `\`\`\`\n${node.textContent ?? ""}\n\`\`\`` });
     const own = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim());
     if (own || node.matches(`p, output, label, ${PRESSABLE}`) || node.children.length === 0) return this.note(node);
@@ -88,7 +100,14 @@ class Reader {
 
   private add(row: Omit<MetalRow, "id" | "v"> & { id?: string }): void {
     const id = row.id ?? (this.rows.length ? `${this.from.id}:${this.rows.length}` : this.from.id);
-    this.rows.push({ ...row, id, v: 0 });
+    this.rows.push({ ...row, id, v: 0, ...(this.inset && { inset: true as const }) });
+  }
+
+  /** An opened group with a hairline at its left. */
+  private group(node: Element): void {
+    this.inset = true;
+    for (const child of node.children) this.visit(child);
+    this.inset = false;
   }
 
   private action(node: Element | null | undefined): string | undefined {
@@ -140,6 +159,25 @@ class Reader {
       ...(toggle && { toggle }),
       ...(toggle && pressed && isOpen(pressed) && { open: true as const }),
     });
+  }
+
+  /** An opened command's card, drawn with the line over it; false when no line opened it. */
+  private shell(node: Element): boolean {
+    const line = this.rows.at(-1);
+    const { command, output } = menuPartAt(node) ?? {};
+    if (line?.k !== "line" || !line.open || line.cmd !== undefined || command === undefined) return false;
+    const said = (part: string) => words(node.querySelector(`.cv-shell__${part}`));
+    const [folder, took, exit] = [said("folder"), said("time"), said("exit")];
+    Object.assign(line, {
+      cmd: commandFolder(command).rest,
+      ...(output && { text: output }),
+      ...(folder && { folder }),
+      ...(took && { took }),
+      ...(exit && { exit }),
+      ...wrapped(node),
+    } satisfies Partial<MetalRow>);
+    for (const foot of node.querySelectorAll(".cv-bgtask__foot")) this.visit(foot);
+    return true;
   }
 
   /** An opened MCP call: its name, then each part under its heading. */
@@ -221,7 +259,8 @@ class Reader {
         ...(note && { word: words(note.querySelector("span")) }),
         ...(toggle && { toggle: this.action(toggle) }),
         ...((!toggle || isOpen(toggle)) && { open: true as const }),
-        ...(file && { text: file.edits.map((edit) => editPatch(file, edit)).join("") }),
+        ...(file && filePatch(file, words(section.querySelector(".cv-edit-diff__empty")))),
+        ...wrapped(section),
         ...(changes && {
           buttons: [
             { id: this.action(changes)!, label: changes.getAttribute("aria-label") ?? "", icon: "link.external" },

@@ -100,7 +100,7 @@ const alone = (): [SimScenario, Go[]] => {
 };
 
 /** One call as the harness reports it, whole: what it is, then how it ended. */
-const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Record<string, unknown>) => {
+export const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Record<string, unknown>) => {
   const update = (sessionUpdate: string, fields: Record<string, unknown>) => ({
     jsonrpc: "2.0",
     method: "session/update",
@@ -110,7 +110,12 @@ const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Re
   b.record("in", "tool_call_update", update("tool_call_update", { status: "completed", ...end }), 900);
 };
 const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
-const diff = (path: string, oldText: string | null, newText: string) => ({ type: "diff", path, oldText, newText });
+export const diff = (path: string, oldText: string | null, newText: string) => ({
+  type: "diff",
+  path,
+  oldText,
+  newText,
+});
 
 /** A turn of every common kind of call: read, written, edited, searched, fetched, failed, an MCP server's. */
 export const workshop = (ends = true): SimScenario => {
@@ -135,7 +140,7 @@ export const workshop = (ends = true): SimScenario => {
     {
       title: "measure",
       kind: "execute",
-      rawInput: { command: "measure oak | tail -3", description: "Measure the oak" },
+      rawInput: { command: "cd /garden/shed && measure oak | tail -3", description: "Measure the oak" },
     },
     says("4.2 m"),
   );

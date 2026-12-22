@@ -22,7 +22,7 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `text`: Markdown (a reply).
  * - `line`: one quiet line (a call, a group, a run, a thought); opened, `text` is under it, or its
  *   shell card when it has a `cmd`.
- * - `diff`: one file's change under an opened line; `text` is its patch.
+ * - `diff`: one file's change under an opened line; `text` is its patch, each edit from its `diff --git` line.
  * - `head`: a turn's "Worked for" or ticking "Working for" line.
  * - `live`: the running turn's status line.
  * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
@@ -57,6 +57,15 @@ export type MetalRow = {
   row?: string;
   /** The record that row was made by, for the page of history a reopened chat reads first. */
   seq?: number;
+  /**
+   * The opened runs and groups whose scroll boxes it is in (RunScroll.tsx), outermost first, by their lines' ids. The page
+   * draws no box in another today, so one at most. Rows of one box follow each other.
+   */
+  run?: string[];
+  /** The line of a run or group with a call still running: its box stays at its end as lines arrive. */
+  follows?: true;
+  /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
+  inset?: true;
   text?: string;
   label?: string;
   icon?: string;
@@ -70,6 +79,15 @@ export type MetalRow = {
   toggle?: string;
   open?: true;
   cmd?: string;
+  /** Around `cmd` in its shell card: the folder it ran in, how long it took, and a failed one's "Exit code 1". */
+  folder?: string;
+  took?: string;
+  exit?: string;
+  /**
+   * Whether an opened card (a `diff`, a shell card, a call's output) wraps its long lines now. With it the card has
+   * a Wrap lines button, action `wrap`, which flips every card of its kind; without, none, and its lines wrap.
+   */
+  wrap?: boolean;
   /** A picture the call returned, as a data URL: a chip at the line's end, whole once open. */
   image?: string;
   buttons?: MetalButton[];
@@ -79,6 +97,10 @@ export type MetalRow = {
   /** A `diff` in the card of the row above it, and one another file follows in the same card. */
   joins?: true;
   more?: true;
+  /** A `diff`'s edits with no line numbers, by their order in `text`: fragments with no known place in the file. */
+  bare?: number[];
+  /** A `diff`'s words for an edit that changed no line, when one of them has none. */
+  none?: string;
   /** A `head` with no reply under it, or a footer that shows at rest. */
   alone?: true;
   shown?: true;

@@ -1,14 +1,16 @@
 // The transcript's drawn rows, kept as one ordered list and sent to the app as what changed in it.
 // Each transcript row is a piece: its own drawn rows, projected again only when the row or its open
-// state changed, so a streamed chunk costs one piece and an identity pass over the rest.
+// state changed. Between two passes only the rows that are other objects are looked at, and the list
+// (rowList.ts) changes only where they stand, so a streamed chunk costs one piece.
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
 import { DATE, WORKED, WORKING } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
-import { diffRows } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
 import { isBubble, projectRow } from "./projectRow";
+import { replace, RowList } from "./rowList";
 import type { MetalBatch, MetalOp, MetalReply, MetalRow } from "./schema";
+import { flipWrap, WRAP, type Wraps } from "./wraps";
 
 /** Work done in one go before the page gets its turn back. */
 const SLICE_MS = 2;
@@ -23,6 +25,7 @@ const MOUNTED_WITHIN = 200;
 
 type Piece = {
   row: AcpmuxRow;
+  /** A bubble's date line; a date's own row once the bubble under it draws it. */
   date: AcpmuxRow | undefined;
   /** A header's fold and what a header or footer read (`MetalTurnEnv`); undefined for any other row. */
   open: boolean | undefined;
@@ -31,10 +34,12 @@ type Piece = {
   /** `drawn` with its captures' rows in place; undefined while one was never read. */
   rows: MetalRow[];
   waits: boolean;
+  /** The choices its open cards wrap by; undefined when it has none. */
+  wraps: Wraps | undefined;
   /** The list state it was projected in (`epoch`); any other is projected again. */
   epoch: number;
-  /** Its rows are in the list. */
-  laid: boolean;
+  /** Its rows as they are in the list; undefined while it is not in it. */
+  laid: MetalRow[] | undefined;
 };
 
 export type Ports = {
@@ -58,13 +63,15 @@ export class RowSource {
   private readonly unread = new Map<string, Capture>();
   private wanted: readonly Capture[] = [];
   private live: ReadonlySet<string> = new Set();
-  private readonly used = new Set<string>();
   private rows: readonly AcpmuxRow[] = [];
+  /** The rows the pieces were made of, the last pieces the last rows (older ones may not have theirs yet). */
+  private known: readonly AcpmuxRow[] = [];
+  /** Nothing but the rows themselves changed what the pieces draw, but for those from `stale[0]` to `stale[1]`. */
+  private calm = false;
+  private stale: [number, number] | undefined;
   private env: MetalEnv | undefined;
   private revision = disclosureRevision();
-  private flat: MetalRow[] = [];
-  private shown: string | undefined;
-  private sent: readonly MetalRow[] = [];
+  private readonly list = new RowList();
   private generation = 0;
   private batch = 0;
   private busy = false;
@@ -72,7 +79,11 @@ export class RowSource {
   private queued = false;
   /** Every row has its piece. */
   private whole = false;
+  /** Rows were read that are not in the list yet. */
+  private late = false;
   private stopped = false;
+  /** When this task's share of the work is over: its first pass says so, for the ones after it too. */
+  private until: number | undefined;
   /** A list has gone, and whether its last part still has to. */
   private started = false;
   private open = false;
@@ -101,6 +112,8 @@ export class RowSource {
   /** The transcript's rows as they are drawn now. */
   update(rows: readonly AcpmuxRow[], env: MetalEnv): void {
     if (!sameBase(this.env, env)) this.forget();
+    else if (this.env?.turn !== env.turn || this.env.folds !== env.folds) this.calm = false;
+    if (this.env?.wraps !== env.wraps) this.rewrap();
     this.env = env;
     this.rows = rows;
     this.work();
@@ -114,10 +127,12 @@ export class RowSource {
     if (!changed) this.forget();
     else if (changed.size === 0) return;
     else
-      for (const piece of this.pieces) {
+      this.pieces.forEach((piece, at) => {
         const { row } = piece;
-        if (changed.has(row.id) || row.items?.some((item) => item.tool && changed.has(item.tool.id))) piece.epoch = -1;
-      }
+        if (!changed.has(row.id) && !row.items?.some((item) => item.tool && changed.has(item.tool.id))) return;
+        piece.epoch = -1;
+        this.touch(at);
+      });
     this.work();
   }
 
@@ -130,17 +145,28 @@ export class RowSource {
     if (this.unread.get(key)?.row === row) this.unread.delete(key);
     const piece = this.byCapture.get(key);
     if (!piece) return;
-    if (!same || piece.waits) this.place(piece, { ...piece });
-    if (this.live.has(key) || !this.backlog().length) this.work();
-    else this.soon();
+    // One that reads as it did changes nothing (a mounted card drawn again): no pass over the chat.
+    const moved = !same || piece.waits;
+    if (moved) {
+      this.place(piece, { ...piece });
+      this.touch(this.pieces.lastIndexOf(piece));
+    }
+    this.late ||= moved;
+    if (this.backlog().length && !(moved && this.live.has(key))) this.soon();
+    else if (this.late) this.flushSoon();
   }
 
   lastOf(key: string): readonly MetalRow[] {
     return this.read.get(key)?.rows ?? [];
   }
 
-  /** Runs a press on a drawn row's button. False: a captured row's, whose button is in its component. */
+  /** Runs a press on a drawn row's button. A captured row's button is in its component: that row comes back. */
   press(id: string, action: string): Capture | undefined {
+    const card = action === WRAP && this.list.find(id);
+    if (card) {
+      flipWrap(card);
+      return undefined;
+    }
     const plain = id.replace(/#\d+$/, "");
     for (let at = this.pieces.length - 1; at >= 0; at -= 1) {
       const { drawn } = this.pieces[at]!;
@@ -155,10 +181,26 @@ export class RowSource {
     return undefined;
   }
 
+  /** The piece at `at` is not what the list has of it. */
+  private touch(at: number): void {
+    if (at < 0) return;
+    const { stale } = this;
+    this.stale = stale ? [Math.min(stale[0], at), Math.max(stale[1], at)] : [at, at];
+  }
+
   private forget(): void {
     this.epoch += 1;
+    this.calm = false;
     // Their rows stay drawn until they are read again.
     for (const read of this.read.values()) read.row = undefined;
+  }
+
+  /** Another choice of wrapping: the open cards are drawn again, and their captured rows read again. */
+  private rewrap(): void {
+    for (const read of this.read.values()) if (read.rows.some((row) => row.wrap !== undefined)) read.row = undefined;
+    this.pieces.forEach((piece, at) => {
+      if (piece.wraps) this.touch(at);
+    });
   }
 
   /** The row's piece as it was last projected, whatever changed since. */
@@ -171,25 +213,27 @@ export class RowSource {
   private piece(at: number): Piece | undefined {
     const row = this.rows[at]!;
     const found = this.held(at);
-    if (!found || found.epoch !== this.epoch || (row.kind === "user" && found.date !== this.dateAt(at)))
-      return undefined;
+    if (!found || found.epoch !== this.epoch || found.date !== this.dateAt(at)) return undefined;
+    if (found.wraps && found.wraps !== this.env!.wraps) return undefined;
     if (!TURN_KINDS.has(row.kind)) return found;
     return found.turn === this.env!.turn && found.open === this.env!.turnOpen(row.id) ? found : undefined;
   }
 
   private dateAt(at: number): AcpmuxRow | undefined {
-    const row = this.rows[at - 1];
-    return row?.kind === DATE && isBubble(this.rows[at]) ? row : undefined;
+    const row = this.rows[at]!;
+    if (row.kind === DATE) return isBubble(this.rows[at + 1]) ? row : undefined;
+    const before = row.kind === "user" ? this.rows[at - 1] : undefined;
+    return before?.kind === DATE && isBubble(row) ? before : undefined;
   }
 
   private project(at: number): Piece {
     const row = this.rows[at]!;
     const env = this.env!;
-    const date = row.kind === "user" ? this.dateAt(at) : undefined;
-    const merged = row.kind === DATE && isBubble(this.rows[at + 1]);
-    const drawn = merged
-      ? nothing()
-      : (projectRow(row, env, date) ?? { parts: [{ capture: row.id, row, whole: true }], press: new Map() });
+    const date = this.dateAt(at);
+    const drawn =
+      date === row
+        ? nothing()
+        : (projectRow(row, env, date) ?? { parts: [{ capture: row.id, row, whole: true }], press: new Map() });
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
     const piece: Piece = {
@@ -200,14 +244,11 @@ export class RowSource {
       drawn,
       rows: [],
       waits: false,
+      wraps: undefined,
       epoch: this.epoch,
-      laid: false,
+      laid: undefined,
     };
-    for (const part of drawn.parts) {
-      if (!isCapture(part)) continue;
-      this.byCapture.set(part.capture, piece);
-      if (this.read.get(part.capture)?.row !== part.row) this.unread.set(part.capture, part);
-    }
+    for (const part of drawn.parts) if (isCapture(part)) this.byCapture.set(part.capture, piece);
     this.place(piece, this.byId.get(row.id));
     this.byRow.set(row, piece);
     return piece;
@@ -220,24 +261,50 @@ export class RowSource {
     const seq = this.env?.recordOf(from) ?? piece.row.seq;
     piece.waits = piece.drawn.parts.some((part) => isCapture(part) && !this.read.has(part.capture));
     piece.rows = piece.drawn.parts
-      .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture) : [part]))
+      .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part]))
       .map((drawn) => {
         const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
         const old = kept.get(row.id);
         return old && sameRow(old, row) ? old : row;
       });
+    piece.wraps = piece.rows.some((row) => row.wrap !== undefined) ? this.env?.wraps : undefined;
   }
 
   private work(): void {
+    this.pass();
+    this.flushSoon();
+  }
+
+  /** Sends what changed, with this commit's captures, which React draws before this runs. */
+  private flushSoon(): void {
+    if (this.queued) return;
+    this.queued = true;
+    queueMicrotask(() => {
+      this.queued = false;
+      this.flush();
+    });
+  }
+
+  private flush(): void {
+    if (this.late) this.pass();
+    this.until = undefined;
+    this.send();
+  }
+
+  /** Projects the rows that changed, for a slice at most, and puts them in the list. */
+  private pass(): void {
     if (this.stopped || !this.env) return;
-    const until = this.ports.clock() + SLICE_MS;
+    this.late = false;
+    const until = (this.until ??= this.ports.clock() + SLICE_MS);
     const { rows } = this;
+    const [from, kept] = this.settled();
     // Newest first: they are on screen. One row at least is done, whatever it costs.
+    const next: Piece[] = [];
     let projected = 0;
-    let first = rows.length;
+    let held = false;
     this.whole = true;
-    let next: Piece[] = Array.from({ length: rows.length });
-    for (let at = rows.length - 1; at >= 0; at -= 1) {
+    let at = rows.length - kept - 1;
+    for (; at >= from; at -= 1) {
       let piece = this.piece(at);
       if (!piece && (projected === 0 || this.ports.clock() <= until)) {
         piece = this.project(at);
@@ -247,22 +314,33 @@ export class RowSource {
         // The rest as it last was, or not yet: the app shows nothing of it before it is whole.
         piece = this.held(at);
         if (!piece) break;
+        held = true;
       }
-      next[at] = piece;
-      first = at;
+      next.push(piece);
     }
     if (!this.whole) this.soon();
-    if (first > 0) next = next.slice(first);
-    if (next.length < Math.min(this.laid.length, rows.length)) return;
-    this.lay(next);
+    const cut = at >= from;
+    if (cut && next.length + kept < Math.min(this.pieces.length, rows.length)) return;
+    this.lay(cut ? 0 : from, kept, next.reverse());
+    this.known = rows;
+    this.calm = !held;
     this.want();
-    if (this.queued) return;
-    this.queued = true;
-    // With this commit's captures, which React draws before this runs.
-    queueMicrotask(() => {
-      this.queued = false;
-      this.send();
-    });
+  }
+
+  /** How many pieces at each end are what the list has of them. */
+  private settled(): [number, number] {
+    if (!this.calm) return [0, 0];
+    const { rows, known, pieces, stale } = this;
+    const shorter = Math.min(rows.length, pieces.length);
+    let from = 0;
+    if (pieces.length === known.length) while (from < shorter && rows[from] === known[from]) from += 1;
+    if (stale) from = Math.min(from, stale[0]);
+    let kept = 0;
+    const most = shorter - from;
+    while (kept < most && rows[rows.length - 1 - kept] === known[known.length - 1 - kept]) kept += 1;
+    if (stale) kept = Math.min(kept, pieces.length - 1 - stale[1]);
+    // A bubble draws the date over it, so the row beside one that changed is looked at too.
+    return [Math.max(0, from - 1), Math.max(0, kept - 1)];
   }
 
   private soon(): void {
@@ -276,77 +354,47 @@ export class RowSource {
     });
   }
 
-  /** Puts `next` in the flat list, touching only what is between the pieces that stayed. */
-  private lay(next: Piece[]): void {
-    const last = this.laid;
-    let from = 0;
-    let offset = 0;
-    const shorter = Math.min(last.length, next.length);
-    while (from < shorter && last[from]!.piece === next[from] && last[from]!.rows === next[from]!.rows)
-      offset += last[from++]!.count;
-    let lastEnd = last.length;
-    let nextEnd = next.length;
-    let tail = 0;
-    while (
-      lastEnd > from &&
-      nextEnd > from &&
-      last[lastEnd - 1]!.piece === next[nextEnd - 1] &&
-      last[lastEnd - 1]!.rows === next[nextEnd - 1]!.rows
-    ) {
-      tail += last[lastEnd - 1]!.count;
-      lastEnd -= 1;
-      nextEnd -= 1;
+  /** Puts `next` in place of the pieces between the first `from` and the last `kept`. */
+  private lay(from: number, kept: number, next: readonly Piece[]): void {
+    const { pieces } = this;
+    const same = (old: Piece, now: Piece) => old === now && now.laid === now.rows;
+    let end = pieces.length - kept;
+    let first = 0;
+    let last = next.length;
+    while (from < end && first < last && same(pieces[from]!, next[first]!)) {
+      from += 1;
+      first += 1;
     }
-    this.pieces = next;
-    if (from === lastEnd && from === nextEnd && this.flat.length) return;
-    const flatTail = this.flat.length ? this.flat.length - 1 - tail : 0;
-    for (let at = offset; at < flatTail; at += 1) this.used.delete(this.flat[at]!.id);
-    for (let at = from; at < lastEnd; at += 1) {
-      const { piece } = last[at]!;
-      piece.laid = false;
+    while (end > from && last > first && same(pieces[end - 1]!, next[last - 1]!)) {
+      end -= 1;
+      last -= 1;
+    }
+    this.stale = undefined;
+    if (from === end && first === last) return;
+    const count = (start: number, stop: number) => {
+      let sum = 0;
+      for (let at = start; at < stop; at += 1) sum += pieces[at]!.laid?.length ?? 0;
+      return sum;
+    };
+    const removed = count(from, end);
+    const offset =
+      from < pieces.length - end ? count(0, from) : this.list.length - 1 - count(end, pieces.length) - removed;
+    for (let at = from; at < end; at += 1) {
+      const piece = pieces[at]!;
+      piece.laid = undefined;
       if (this.byId.get(piece.row.id) === piece) this.byId.delete(piece.row.id);
     }
     const placed: MetalRow[] = [];
-    const laid: Laid[] = [];
-    for (let at = from; at < nextEnd; at += 1) {
-      const piece = next[at]!;
-      piece.laid = true;
+    const laid = next.slice(first, last);
+    for (const piece of laid) {
+      piece.laid = piece.rows;
       this.byId.set(piece.row.id, piece);
-      laid.push({ piece, rows: piece.rows, count: piece.rows.length });
-      for (const row of piece.rows) placed.push(this.unique(row));
+      for (const row of piece.rows) placed.push(row);
+      for (const part of piece.drawn.parts)
+        if (isCapture(part) && this.read.get(part.capture)?.row !== part.row) this.unread.set(part.capture, part);
     }
-    const end = this.flat.at(-1) ?? { id: "end", v: 0, k: "end" };
-    const rest = this.flat.slice(flatTail, this.flat.length - 1);
-    this.flat = [...this.flat.slice(0, offset), ...placed, ...rest, end];
-    this.laid = [...last.slice(0, from), ...laid, ...last.slice(lastEnd)];
-    this.dress();
-  }
-
-  private laid: Laid[] = [];
-
-  private unique(row: MetalRow): MetalRow {
-    let id = row.id;
-    for (let n = 2; this.used.has(id); n += 1) id = `${row.id}#${n}`;
-    this.used.add(id);
-    return id === row.id ? row : { ...row, id };
-  }
-
-  /** The one footer shown at rest is the list's last. */
-  private dress(): void {
-    const { flat } = this;
-    let last = flat.length - 1;
-    while (last >= 0 && flat[last]!.k !== "footer") last -= 1;
-    const shown = flat[last]?.id;
-    if (last >= 0 && !flat[last]!.shown) flat[last] = { ...flat[last]!, shown: true };
-    if (this.shown !== undefined && this.shown !== shown) {
-      let old = Math.min(last - 1, flat.length - 1);
-      while (old >= 0 && !(flat[old]!.id === this.shown && flat[old]!.shown)) old -= 1;
-      if (old >= 0) {
-        const { shown: _, ...rest } = flat[old]!;
-        flat[old] = rest;
-      }
-    }
-    this.shown = shown;
+    replace(pieces, from, end - from, laid);
+    this.list.replace(offset, removed, placed);
   }
 
   /** Mounts the newest captured rows, and reads the older ones a few at a time (`soon`). */
@@ -370,7 +418,7 @@ export class RowSource {
   private backlog(): Capture[] {
     const older: Capture[] = [];
     for (const [key, capture] of this.unread) {
-      if (!this.byCapture.get(key)?.laid) this.unread.delete(key);
+      if (this.byCapture.get(key)?.laid === undefined) this.unread.delete(key);
       else if (!this.live.has(key)) older.push(capture);
       if (older.length === BACKLOG) break;
     }
@@ -381,14 +429,12 @@ export class RowSource {
     if (this.busy || this.stopped) return;
     // The first list waits for the cards near its end; older ones go in as they are read.
     if (!this.started && this.pieces.slice(-MOUNTED_CAPTURES).some((piece) => piece.waits)) return;
-    const next = this.flat;
-    const ops = diffRows(this.sent, next);
+    const ops = this.list.take();
     if (!ops.length && !(this.open && this.whole)) return;
-    this.sent = next;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, next.length, this.open);
+    void this.deliver(ops, this.list.length, this.open);
   }
 
   /** `open`: older rows follow (`work`), so the app waits to show these. */
@@ -421,7 +467,7 @@ export class RowSource {
   resync(): void {
     this.generation += 1;
     this.batch = 0;
-    this.sent = [];
+    this.list.restart();
     this.open = false;
   }
 }
@@ -429,7 +475,7 @@ export class RowSource {
 /** Rows that also read `MetalTurnEnv`: a turn's header and its footer. */
 const TURN_KINDS = new Set([WORKED, WORKING, "turnSummary"]);
 
-type Laid = { piece: Piece; rows: MetalRow[]; count: number };
+const inBox = (row: MetalRow, run: string[] | undefined): MetalRow => (run === undefined ? row : { ...row, run });
 
 const sameRow = (a: MetalRow, b: MetalRow): boolean => {
   if (a.k !== b.k || a.text !== b.text || a.label !== b.label) return false;
