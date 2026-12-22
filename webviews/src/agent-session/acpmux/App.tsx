@@ -845,7 +845,7 @@ import {
   type HelperLinkIndex,
 } from "./conversation/helperLinks";
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
-import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
+import { SessionHoverStore, startedMentionsKey, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
 import { SubsessionStore, type Subsessions, subsessionRows } from "./subagents/subsessions";
 import {
@@ -3274,12 +3274,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => (startedOn ? withSessionIds([], snapshot.sessions, snapshot.sessionId) : []),
     [startedOn, snapshot.sessions, snapshot.sessionId],
   );
-  const mentionsKey = JSON.stringify([
-    startedOn,
-    started.map((child) => [child.sessionId, child.title, child.named, child.state]),
-    // Ids only: other sessions' state reaches their card via the hover store, never a redraw.
-    otherIds.map((mention) => mention.sessionId),
-  ]);
+  const mentionsKey = useMemo(() => startedMentionsKey(startedOn, started, otherIds), [startedOn, started, otherIds]);
   const startedMentions = useMemo<StartedMentions>(
     () => {
       const mentions = startedOn ? withSessionIds(sessionMentions(started), snapshot.sessions, snapshot.sessionId) : [];
