@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import android.content.Context
 import android.content.Intent
 import androidx.activity.BackEventCompat
 import androidx.core.view.ViewCompat
@@ -117,18 +118,30 @@ class ComposerBackSwipeDeviceTest {
             waitForIme(scenario)
         }
 
-    @Test fun standaloneAgentPredictiveBackCancelKeepsComposerAttached() =
-        launch("agent-markdown", "agent.page", "agent.composer.dock") { scenario ->
-            val page = node("agent.page")
-            val pageBefore = bounds("agent.page")
-            val composerBefore = bounds("agent.composer.dock")
-            dispatchBack(scenario, page, "agent.composer.dock", progress = .36f, cancel = true)
-            val pageAfter = bounds("agent.page")
-            val composerAfter = bounds("agent.composer.dock")
-            assertEquals(pageBefore.left, pageAfter.left, 1f)
-            assertEquals(composerBefore.left, composerAfter.left, 1f)
-            assertEquals(pageBefore.left - composerBefore.left, pageAfter.left - composerAfter.left, 1f)
+    @Test fun standaloneAgentPredictiveBackCancelKeepsComposerAttached() {
+        check(BuildConfig.DEBUG)
+        val prefs = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+        val key = "demo.embedAgentInWorkspace"
+        val prior = if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+        try {
+            check(prefs.edit().putBoolean(key, false).commit())
+            launch("agent-markdown", "agent.page", "agent.composer.dock") { scenario ->
+                val page = node("agent.page")
+                val pageBefore = bounds("agent.page")
+                val composerBefore = bounds("agent.composer.dock")
+                dispatchBack(scenario, page, "agent.composer.dock", progress = .36f, cancel = true)
+                val pageAfter = bounds("agent.page")
+                val composerAfter = bounds("agent.composer.dock")
+                assertEquals(pageBefore.left, pageAfter.left, 1f)
+                assertEquals(composerBefore.left, composerAfter.left, 1f)
+                assertEquals(pageBefore.left - composerBefore.left, pageAfter.left - composerAfter.left, 1f)
+            }
+        } finally {
+            val restore = prefs.edit()
+            if (prior == null) restore.remove(key) else restore.putBoolean(key, prior)
+            check(restore.commit())
         }
+    }
 
     @Test fun pushedChiefPredictiveBackCancelKeepsDraftAndComposerAttached() =
         launch("chief-keyboard", "chief.page", "chief.composer") { scenario ->

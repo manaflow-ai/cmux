@@ -30,7 +30,11 @@ APPLE_ONLY = re.compile(r"\b(?:iPhones?|iPads?|iOS|App Store|Apple ID|Face ID|To
 EXPLICIT_OWNERS = {
     ("AgentChat", "mobile.agentChat.menu.copyLink"),
     ("Chief", "mobile.chief.colors.automatic"),
+    ("Design", "recovery.retry"),
+    ("Model", "mobile.presence.offline"),
     ("Settings", "mobile.diagnostics.share"),
+    ("Settings", "mobile.signOut.confirm.cancel"),
+    ("Voice", "chiefLive.button.send"),
 }
 
 

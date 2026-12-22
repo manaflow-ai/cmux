@@ -289,7 +289,19 @@ class AgentComposerDeviceTest {
             val start = SystemClock.uptimeMillis()
             part("field").performTextInput("/")
             val commands = part("commands").assertIsDisplayed()
-            assertTrue(bounds("commands").bottom <= bounds("card").top)
+            // The IME can advance between separate semantics queries. Sample both
+            // live positions in one frame and wait for the dock to stop moving.
+            val menu = commands.fetchSemanticsNode()
+            val card = part("card").assertIsDisplayed().fetchSemanticsNode()
+            var edges = ui.runOnIdle { menu.boundsInWindow.bottom to card.boundsInWindow.top }
+            var stableSince = SystemClock.uptimeMillis()
+            ui.waitUntil(10_000) {
+                val current = ui.runOnIdle { menu.boundsInWindow.bottom to card.boundsInWindow.top }
+                if (current != edges) stableSince = SystemClock.uptimeMillis()
+                edges = current
+                SystemClock.uptimeMillis() - stableSince >= 200
+            }
+            assertTrue(edges.first <= edges.second)
             assertTrue("Slash stalled", SystemClock.uptimeMillis() - start < 10_000)
             commands.performScrollToIndex(available.size - 1)
             ui.onNodeWithText("/clear").assertIsDisplayed()

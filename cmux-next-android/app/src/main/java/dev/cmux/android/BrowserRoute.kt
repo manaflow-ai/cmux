@@ -114,6 +114,7 @@ fun BrowserRoute(start: String, tabId: String, open: (String) -> Unit) {
                 // Explicitly mirroring a page opened through the address bar should
                 // use that URL, not the one the workspace started with.
                 mirrorUrl = currentUrl
+                explicitChoice = true
                 mirror = true
             }
         }

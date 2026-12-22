@@ -83,6 +83,34 @@ class ImportTests(unittest.TestCase):
             self.assertEqual([row["name"] for row in rows], ["ios_settings_mobile_diagnostics_share"])
             self.assertEqual(rows[0]["values"]["fr"], "Settings")
 
+    def test_share_ui_keeps_existing_android_translation_owners(self):
+        owners = (
+            ("Design", "recovery.retry", "Retry", "mobile.share.delivery.retry"),
+            ("Model", "mobile.presence.offline", "Offline", "mobile.share.offline"),
+            ("Settings", "mobile.signOut.confirm.cancel", "Cancel", "mobile.share.cancel"),
+            ("Voice", "chiefLive.button.send", "Send", "mobile.share.send"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Sources"
+            share = {}
+            for module, key, english, share_key in owners:
+                path = source / ("CmuxMobile" + module) / "Resources"
+                path.mkdir(parents=True)
+                values = {locale: english if locale == "en" else module for locale in importer.LOCALES}
+                (path / "Localizable.xcstrings").write_text(json.dumps(catalog({key: values})))
+                share[share_key] = {**values, "fr": "ShareUI"}
+            path = source / "CmuxMobileShareUI" / "Resources"
+            path.mkdir(parents=True)
+            (path / "Localizable.xcstrings").write_text(json.dumps(catalog(share)))
+            rows, skipped = importer.collect(source)
+            self.assertEqual(skipped["ambiguous"], 4)
+            self.assertEqual({row["name"]: row["values"]["fr"] for row in rows}, {
+                "ios_design_recovery_retry": "Design",
+                "ios_model_mobile_presence_offline": "Model",
+                "ios_settings_mobile_signout_confirm_cancel": "Settings",
+                "ios_voice_chieflive_button_send": "Voice",
+            })
+
     def test_placeholder_signatures_must_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "Sources" / "CmuxMobileChief" / "Resources"
