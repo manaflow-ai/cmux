@@ -8,7 +8,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux can keep the data this app saved in cmux, for when you add it again, or delete it now. The app itself stays on your Mac."
+            "value" : "cmux can keep the data this app saved, for when you add it again, or delete it now. The app stays on your Mac."
           }
         },
         "ar" : {

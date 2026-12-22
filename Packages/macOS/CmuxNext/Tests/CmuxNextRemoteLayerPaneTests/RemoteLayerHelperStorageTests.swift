@@ -4,7 +4,7 @@ import CmuxNextSettings
 import CmuxNextWakeupsTestSupport
 import CmuxRemoteLayerWire
 import Foundation
-import Synchronization
+import os
 import Testing
 
 /// Each tab of a helper is an instance with an id, a link and values of its own (PROTOCOL.md, "Instances and storage"):
@@ -17,7 +17,7 @@ struct RemoteLayerHelperStorageTests {
 
     /// The daemon's part, in memory.
     nonisolated final class Kept: Sendable {
-        private let state = Mutex<(values: [Scope: [String: RemoteLayerJSON]], refused: Int, writes: Int)>(([:], 0, 0))
+        private let state = OSAllocatedUnfairLock<(values: [Scope: [String: RemoteLayerJSON]], refused: Int, writes: Int)>(initialState: ([:], 0, 0))
 
         subscript(helper: String, tab: String?) -> [String: RemoteLayerJSON]? {
             state.withLock { $0.values[Scope(helper: RemoteLayerHelperStanding.daemonKey(helper), tab: tab)] }
@@ -319,7 +319,7 @@ struct RemoteLayerHelperStorageTests {
 
     /// Holds requests until it opens.
     nonisolated final class Gate: Sendable {
-        private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+        private let state = OSAllocatedUnfairLock<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>(initialState: (false, []))
         func wait() async {
             await withCheckedContinuation { waiter in
                 let now = state.withLock { state in
