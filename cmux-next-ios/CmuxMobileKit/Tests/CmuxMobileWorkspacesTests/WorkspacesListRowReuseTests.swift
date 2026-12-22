@@ -1,4 +1,4 @@
-import CmuxMobileModel
+@testable import CmuxMobileModel
 import Foundation
 import Testing
 @testable import CmuxMobileWorkspaces
