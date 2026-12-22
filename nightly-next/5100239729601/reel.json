@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5100239729601",
+  "notes": "notes/5100239729601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86266,
+      "title": "Any-content panes: a helper's picture first shows at the pane's size",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86266/hv-ab449562f59f-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
