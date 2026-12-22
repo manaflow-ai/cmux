@@ -43,7 +43,6 @@ import {
   firstProject,
   homePath,
   isAgentHome,
-  projectLabel,
   sessionMark,
   isTemporaryFolder,
   SessionsBy,
@@ -2638,8 +2637,6 @@ export function NewTabScreen(props: Props) {
     pickPeerForCloud(next?.peer);
     saved.pick(undefined);
     touch();
-    // A machine picked with a folder (the location row picks its first known one) is a project pick:
-    // the chat starts there, so No folder ends. A machine alone keeps the choice.
     if (next?.folder) setNone(false);
     setMachine(next);
     field.current?.focus();
@@ -2975,12 +2972,6 @@ export function NewTabScreen(props: Props) {
     () => (snapshot.peers ?? []).filter((peer) => snapshot.peerKinds?.[peer] === "ssh"),
     [snapshot.peers, snapshot.peerKinds],
   );
-  const machineFolders = (machine: string) =>
-    [
-      ...new Set(
-        snapshot.sessions.filter((session) => session.peer === machine && session.cwd).map((session) => session.cwd!),
-      ),
-    ].map((cwd) => ({ id: cwd, label: projectLabel(cwd) }));
   const environmentPanel = saved.on && saved.editing !== undefined && (
     <SavedEnvironmentPanel
       key={saved.editing?.id ?? "new"}
@@ -2991,7 +2982,6 @@ export function NewTabScreen(props: Props) {
         .map((choice) => ({ id: choice.cwd, label: choice.label }))}
       {...(props.onBrowseProject ? { onBrowse: browseSavedEnvironment } : {})}
       machines={sshMachines}
-      machineFolders={machineFolders}
       {...(props.onConnect ? { onConnectSSH: () => props.onConnect!("ssh") } : {})}
       onSave={async (draft) => {
         await saved.save(draft);
@@ -3006,6 +2996,11 @@ export function NewTabScreen(props: Props) {
   );
   // Button row: right-click shows the mic hidden from its own menu (composerChrome.tsx); no context
   // ring on this page.
+  // Chips need the draft's SSH destination too. The snapshot still describes the local tab.
+  const pickerSnapshot =
+    targetHost && snapshot.peerKinds?.[targetHost] === "ssh"
+      ? { ...chipSnapshot, summary: { ...chipSnapshot.summary, sessionId: "", peer: targetHost } }
+      : chipSnapshot;
   const pickers = (
     <ChromeArea className="acpmux-chrome-area" items={[chrome.dictation]}>
       {/* Without the split (a page with no chips) this row holds + and the actions and is the one
@@ -3022,7 +3017,7 @@ export function NewTabScreen(props: Props) {
         {!split && Chips && (
           <ChipsSlot
             chips={Chips}
-            snapshot={chipSnapshot}
+            snapshot={pickerSnapshot}
             {...(chipFolder ? { cwd: chipFolder } : {})}
             onAddAgent={openSetup}
           />
@@ -3444,7 +3439,7 @@ export function NewTabScreen(props: Props) {
                 <ComposerFoot ref={foot} plain={plainFooter}>
                   <ChipsSlot
                     chips={Chips}
-                    snapshot={chipSnapshot}
+                    snapshot={pickerSnapshot}
                     {...(chipFolder ? { cwd: chipFolder } : {})}
                     onAddAgent={openSetup}
                   />

@@ -78,7 +78,6 @@ async function renderPanel(
           folders={[{ id: "/Users/you/src/cmux", label: "cmux" }]}
           onBrowse={onBrowse}
           machines={[]}
-          machineFolders={() => []}
           onSave={async () => undefined}
           onClose={() => {}}
         />

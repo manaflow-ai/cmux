@@ -66,6 +66,9 @@ const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   // A remote link's folder outside the machine's webRoots and known projects
   // (server/remote_guard.rs `outside_roots`): a save that can never pass reads as one.
   "remote.cwd_outside_roots": "error.cwdOutsideRoots",
+  "remote.cwd_not_checkout": "error.cwdNotCheckout",
+  "remote.cwd_missing": "transport.pathInvalid",
+  "remote.mode_refused": "picker.modeRefused",
   // Switch to Chat on a terminal whose conversation one process runs (hub/terminal_owner.rs): the
   // terminal's agent did not quit, or the program in front there is not the agent.
   "terminal.still_runs": "error.terminalStillRuns",
