@@ -11489,6 +11489,25 @@ agent runs. The app checks the person's gesture (and its full-access rule)
 before it sends one; an app without the capability says the pick needs that
 machine's cmux-tui updated.
 
+### agent-session-set-policy
+
+`{id, cmd:"agent-session-set-policy", surface, policy, policy_nonce?,
+person_policy?}` sends acpmux's `_acpmux/set_policy {sessionId, policy}` on the
+attached tab's own session. `policy` is `ask`, `deny-all`, `approve-reads`,
+`approve-edits` or `approve-all`. This daemon is never the person on acpmux's
+socket, so a raise counts only with the person's own proof, which acpmux checks
+itself (`hub/person/policy_grant.rs`); nothing else in the request (a
+`person_instance`, a permission mode) widens a chat. Unproved, acpmux refuses a
+raise with a challenge, answered as `{applied: false, challenge: {sessionId,
+personInstance, nonce}}` only when it names the attached chat. With
+`policy_nonce` and `person_policy` (each 64 lowercase hex digits, both or
+neither) they go to acpmux as `_meta.acpmux.policyNonce` and `personPolicy`;
+`{applied: true}` when acpmux took the policy, else acpmux's refusal. An
+observation attachment gets `agent_session.read_only`, and a teammate's or link
+guest's `agent_session.not_trusted`. The Mac app sends it only after the person
+authenticated on that Mac and granted Full access to that machine's current
+daemon run.
+
 ### agent-session-login
 
 `agent-session-login-v1` (advertised with `agent-session-attach-v1`): a Cloud
