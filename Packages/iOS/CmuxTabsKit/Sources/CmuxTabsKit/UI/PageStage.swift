@@ -57,8 +57,20 @@ final class PageStage {
 
     var view: PageStageView { controller.stageView }
 
-    /// The island left the screen (`PageIsland.dismantleUIViewController`): the stage lets go of
-    /// everything the screen's body gave it. Its pages and the geometry closure hold the screen's
+    /// Islands showing the stage: SwiftUI can make a new island (the same controller) before it
+    /// dismantles the old one, so only the last island's leaving tears the stage down, and a
+    /// stage that comes back is never torn down under it.
+    private var islands = 0
+
+    func islandMade() { islands += 1 }
+
+    func islandDismantled() {
+        islands = max(0, islands - 1)
+        if islands == 0 { tearDown() }
+    }
+
+    /// The last island left the screen (`PageIsland.dismantleUIViewController`): the stage lets go
+    /// of everything the screen's body gave it. Shown again, it builds its pages afresh. Its pages and the geometry closure hold the screen's
     /// values, and through them its `@State` (this stage among it): kept, the screen and its
     /// source were never freed (`ClosedPageFreedTests`).
     func tearDown() {
@@ -76,6 +88,7 @@ final class PageStage {
     /// a card lands in its place), each in a hosting controller of its own (`PageStageController`).
     struct PageSlot {
         var id: AnyHashable
+        /// Built when its host's root runs (`LazyPage`), never in the screen's body.
         var content: AnyView
         /// Its place in the row, from the active page.
         var x: CGFloat
@@ -468,6 +481,14 @@ final class PageStageController: UIViewController {
     }
 }
 
+/// A page's content, built when the page's host runs its root and not where the slot is made: what
+/// the content reads (the source's values a page or its context read) is the page's dependency,
+/// and never the screen's body's, as it was when each page was a `ForEach` element.
+struct LazyPage<Content: View>: View {
+    let make: @MainActor () -> Content
+    var body: some View { make() }
+}
+
 /// The stage's views: the fade mask over everything, the grid-follow translation, the card shadow,
 /// the two clips (trailing and leading corners), the scaled page, and the close glyph.
 @MainActor
@@ -593,6 +614,7 @@ struct PageIsland: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> PageStageController {
         let c = stage.controller
         c.stage = stage
+        stage.islandMade()
         c.stageView.hitRect = { [weak stage] in stage?.hitRect ?? .zero }
         return c
     }
@@ -617,7 +639,7 @@ struct PageIsland: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ controller: PageStageController, coordinator: ()) {
-        if let stage = controller.stage { stage.tearDown() } else { controller.tearDown() }
+        if let stage = controller.stage { stage.islandDismantled() } else { controller.tearDown() }
     }
 }
 #endif

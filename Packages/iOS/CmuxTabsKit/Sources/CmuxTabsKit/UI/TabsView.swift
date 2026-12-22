@@ -978,7 +978,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// out of the window until it comes back, not a mounted view told to pause.
     private func pageSlots(phase: TabZoomState.Phase) -> [PageStage.PageSlot] {
         pageLayerTabs.map { tab in
-            PageStage.PageSlot(id: AnyHashable(tab.viewID), content: AnyView(pageContent(tab, phase: phase)), x: livePageX(tab.id),
+            PageStage.PageSlot(id: AnyHashable(tab.viewID), content: AnyView(LazyPage { pageContent(tab, phase: phase) }), x: livePageX(tab.id),
                                // The page kept until the zoom lands (`LandingPage.departing`) is not drawn.
                                shown: !landingPage.keepsUnseen(tab.id, active: activeID), active: tab.id == activeID)
         }

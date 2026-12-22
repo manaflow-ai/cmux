@@ -135,6 +135,43 @@ import UIKit
         #expect(weakSource == nil, "the removed tab view still holds its source")
     }
 
+    /// The tab view's slot with the grid's binding, to take the view out while its page zooms.
+    @Observable @MainActor final class ZoomSlot { var source: PageSource?; var grid = false }
+
+    struct ZoomSlotted: View {
+        @Bindable var slot: ZoomSlot
+        var body: some View {
+            if let source = slot.source { TabsView(source: source, isShowingOverview: $slot.grid) } else { Color.clear }
+        }
+    }
+
+    /// A tab view taken out while its page zooms to the grid, a neighbour's page kept built beside
+    /// it: the page stage lets go of every page and the flight, so the source is freed.
+    @Test func aTabsViewRemovedMidZoomFreesItsSource() async throws {
+        let slot = ZoomSlot()
+        weak var weakSource: PageSource?
+        do {
+            let source = PageSource()
+            source.tabs.append(TabsKitTab(id: "u", kind: .web, title: "U", address: .title("U"), features: [.pageMenu]))
+            weakSource = source
+            slot.source = source
+        }
+        let window = host(ZoomSlotted(slot: slot))
+        defer { window.isHidden = true }
+        await settle(window) { (weakSource?.contentCalls ?? 0) > 0 }
+        #expect((weakSource?.contentCalls ?? 0) > 0, "the tab view never rendered its page")
+
+        slot.grid = true
+        // Two frames into the zoom: the flight is the render server's, the page still on its way.
+        for _ in 0 ..< 2 {
+            window.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16)) // test: lets the zoom's first frames run
+        }
+        slot.source = nil
+        await settle(window) { weakSource == nil }
+        #expect(weakSource == nil, "the tab view removed mid-zoom still holds its source")
+    }
+
     @Observable @MainActor final class PageSource: TabsDataSource {
         var tabs = [TabsKitTab(id: "t", kind: .web, title: "T", address: .title("T"), features: [.pageMenu])]
         var activeTabID: TabsKitTab.ID? = "t"
