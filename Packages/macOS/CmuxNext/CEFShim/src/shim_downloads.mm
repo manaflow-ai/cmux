@@ -72,7 +72,12 @@ class Handler : public CefDownloadHandler {
            std::to_string(item->GetCurrentSpeed()), item->IsPaused() ? "paused" : "");
       return;
     }
-    downloads().Finish(token);
+    // Chromium retries transient download interruptions by calling
+    // OnBeforeDownload again with the same request-context/id. Keep the
+    // token and its latest callback so the host can answer that retry with
+    // the existing temporary path. Finishing here would make the retry look
+    // like a new download and the host would discard the partial file.
+    if (state != 3) downloads().Finish(token);
     Emit(CMUX_SHIM_DOWNLOAD_DONE, browser_id, token, state, item->GetInterruptReason(), item->GetFullPath().ToString());
   }
 

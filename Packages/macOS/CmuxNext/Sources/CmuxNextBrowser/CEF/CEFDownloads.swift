@@ -136,6 +136,15 @@ final class CEFDownloads {
         case let .done(id, end, reason, path):
             // Chromium ended it while the question was open: nothing started.
             if admitting.remove(id) != nil || placing.remove(id) != nil { return }
+            // A transient Chromium interruption is followed by another
+            // OnBeforeDownload for the same token. Keep the item and its
+            // temporary path so Chromium resumes into the bytes already
+            // written instead of creating a fresh zero-byte download.
+            if end == .interrupted, let item = items[id] {
+                logger.notice("download \(id) interrupted; retaining partial file for Chromium retry (reason \(reason))")
+                item.update(received: item.receivedBytes, total: item.totalBytes, bytesPerSecond: nil, paused: false)
+                return
+            }
             guard let item = items.removeValue(forKey: id) else { return }
             if end == .complete, let written = item.placement?.temporaryURL, !path.isEmpty,
                URL(filePath: path).standardizedFileURL != written.standardizedFileURL {
