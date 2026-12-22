@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_swift_test_compile_handoff.py"
+lane = "linux-guard"
