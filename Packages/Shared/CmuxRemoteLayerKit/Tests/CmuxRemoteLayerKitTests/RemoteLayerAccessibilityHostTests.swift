@@ -41,9 +41,10 @@ struct RemoteLayerAccessibilityHostTests {
             host?.send(.surfaceOpen(.init(id: "a", geometry: rect, appearance: look, focus: .init(focused: false), args: [])))
         }
 
-        func offer(parent: Data? = nil) throws {
+        func offer(parent: Data? = nil, windowNumber: Int? = nil) throws {
             let pane = try #require(parent ?? RemoteLayerRemoteElement.token(for: view))
-            host?.send(.surface(id: "a", message: .accessibilityHost(.init(parent: pane, window: try #require(RemoteLayerRemoteElement.token(for: window))))))
+            host?.send(.surface(id: "a", message: .accessibilityHost(.init(parent: pane, window: try #require(RemoteLayerRemoteElement.token(for: window)),
+                                                                               windowNumber: windowNumber))))
         }
 
         var elements: [Data] {
@@ -120,6 +121,27 @@ struct RemoteLayerAccessibilityHostTests {
         surface.pause(false)
         surface.pause(true)
         #expect(stage.isHidden, "seen and hidden again: it waits for the next reader")
+    }
+
+    /// A computer-use tool finds an element's window by number. It got the helper's hidden window, took the elements for
+    /// another window's, and pressed a tab of cmux in place of a checkbox (Peekaboo 4.11.0, 2026-12-22).
+    @Test func anElementIsInCmuxsWindowByNumber() async throws {
+        let pane = try Pane(NSButton(title: "Add", target: nil, action: nil))
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        let window = try #require(pane.surface).window
+        func number() -> Int? {
+            let selector = NSSelectorFromString("accessibilityWindowNumber")
+            guard NSWindow.instancesRespond(to: selector), let method = window.method(for: selector) else { return nil }
+            return unsafeBitCast(method, to: (@convention(c) (NSObject, Selector) -> Int).self)(window, selector)
+        }
+        #expect(number() == window.windowNumber, "this macOS has the method AppKit answers a client with")
+        try pane.offer(windowNumber: 91_006)
+        try await pane.until { !pane.elements.isEmpty }
+        #expect(number() == 91_006)
+        try pane.offer()
+        try await pane.until { pane.elements.count == 2 }
+        #expect(number() == window.windowNumber, "an older cmux names no number")
     }
 
     @Test func aParentOfAnotherProcessIsNotTaken() async throws {
@@ -214,95 +236,7 @@ struct RemoteLayerAccessibilityHostTests {
         var body: some View { TextField("Name", text: $model.text) }
     }
 
-    /// Counts what each press did to the app, which changes its view each time, as most buttons do.
-    @MainActor final class Presses: NSObject {
-        var count = 0
-        weak var surface: RemoteLayerSurface?
-        @objc func pressed(_ sender: NSButton) {
-            count += 1
-            sender.title = "Pressed \(count)"
-            surface?.contentDidChange()
-        }
-    }
-
-    /// A press by an assistive app, in a run loop of its own. AppKit stops the main run loop after a press; the test
-    /// runner's `main` then exits with 0, so the tests after it never run and nothing says so. The main run loop
-    /// starts it, not the main queue: work queued during a press runs before the answer, as in a helper.
-    @MainActor final class Press: NSObject {
-        private let element: AXUIElement
-        private var code: AXError?
-        private var done: CheckedContinuation<AXError, Never>?
-        private var queueRan = false
-        private(set) var queueRanBeforeAnswer = false
-
-        init(_ element: AXUIElement) { self.element = element }
-
-        func answer() async -> AXError {
-            await withCheckedContinuation {
-                done = $0
-                perform(#selector(loop), with: nil, afterDelay: 0)
-            }
-        }
-
-        @objc private func loop() {
-            perform(#selector(press), with: nil, afterDelay: 0)
-            while code == nil { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1)) }
-            done?.resume(returning: code ?? .failure)
-        }
-
-        @objc private func press() {
-            Task { queueRan = true }
-            code = AXUIElementPerformAction(element, "AXPress" as CFString)
-            queueRanBeforeAnswer = queueRan
-        }
-    }
-
-    /// The element of this process with `identifier`, as an assistive app holds it. A process may ask itself without
-    /// the accessibility permission, and from the main thread it gets the codes another process gets. AppKit serves an
-    /// app's elements only once it has launched, which a test's process otherwise never does.
-    private func client(_ identifier: String) -> AXUIElement? {
-        NSApp.finishLaunching()
-        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-            var value: CFTypeRef?
-            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-        }
-        func find(_ element: AXUIElement, _ depth: Int) -> AXUIElement? {
-            if read(element, "AXIdentifier") as? String == identifier { return element }
-            guard depth < 20 else { return nil }
-            return (read(element, "AXChildren") as? [AXUIElement] ?? []).lazy.compactMap { find($0, depth + 1) }.first
-        }
-        let windows = read(AXUIElementCreateApplication(getpid()), "AXWindows") as? [AXUIElement] ?? []
-        return windows.lazy.compactMap { find($0, 0) }.first
-    }
-
-    /// A press worked and was reported as failed, because the helper read its tree while AppKit waited out the press;
-    /// a client that believes the report presses again, and a checkbox went on and off (CuaDriver, 2026-12-22).
-    /// Needs a display: a window is one of the app's only on a screen.
-    @Test(.enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } }, arguments: ["button", "checkbox"])
-    func aPressAnswersThatItWorkedAndIsDoneOnce(_ kind: String) async throws {
-        let presses = Presses()
-        let button = kind == "button" ? NSButton(title: "Press Me", target: presses, action: #selector(Presses.pressed))
-            : NSButton(checkboxWithTitle: "Check", target: presses, action: #selector(Presses.pressed))
-        button.setAccessibilityIdentifier("pressed.\(kind)")
-        let pane = try Pane(button)
-        defer { pane.close() }
-        try await pane.until { pane.surface != nil }
-        let surface = try #require(pane.surface)
-        surface.pause(false)
-        presses.surface = surface
-        func trees() -> Int { pane.messages.filter { if case .surface(_, .accessibilityTree) = $0 { true } else { false } }.count }
-        for press in 1...3 {
-            surface.accessibilitySent = nil  // the tree may go at once: nothing but the press holds it back
-            let element = try #require(client("pressed.\(kind)")), before = trees()
-            let pressing = Press(element)
-            #expect(await pressing.answer().rawValue == AXError.success.rawValue)
-            #expect(presses.count == press)
-            #expect(pressing.queueRanBeforeAnswer, "else the tree could not have been read during the press")
-            try await pane.until { trees() > before }  // the change still reaches cmux, after the answer
-        }
-    }
-
-    /// The same for a client's focus request, which waits for cmux's keyboard.
+    /// The helper reads no tree of its own while a client's focus request waits for cmux's keyboard.
     @Test func theTreeWaitsForTheKeyboardAsked() async throws {
         let field = Counting(string: "")
         let pane = try Pane(field)

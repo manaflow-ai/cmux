@@ -6,13 +6,16 @@ extension RemoteLayerMessage {
     /// cmux shows the helper's own elements in its accessibility tree (`axHost`): `parent` names the pane and `window`
     /// cmux's window, as ``RemoteLayerRemoteElement/token(for:)`` makes them. Sent once the helper shows a picture, and
     /// again when the pane moves to another window. A helper that can answers ``AccessibilityElement``; one that
-    /// cannot (an older SDK) skips it, and cmux goes on showing its copy of ``AccessibilityTree``.
+    /// cannot (an older SDK) skips it, and cmux goes on showing its copy of ``AccessibilityTree``. `windowNumber` is
+    /// the window server's number of cmux's window (nil from an older cmux).
     public struct AccessibilityHost: Codable, Equatable, Sendable {
         public var parent: Data
         public var window: Data
-        public init(parent: Data, window: Data) {
+        public var windowNumber: Int?
+        public init(parent: Data, window: Data, windowNumber: Int? = nil) {
             self.parent = parent
             self.window = window
+            self.windowNumber = windowNumber
         }
     }
 

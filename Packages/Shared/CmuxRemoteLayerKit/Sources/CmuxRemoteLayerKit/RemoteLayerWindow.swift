@@ -67,6 +67,13 @@ final class RemoteLayerWindow: NSWindow {
     var hostActive = false
     /// The pane has cmux's keyboard.
     var hostFocused = false
+    /// The window server's number of cmux's window, while the helper's elements stand in it.
+    var hostWindowNumber: Int?
+
+    /// The window an assistive app is told an element here is in, by number. AppKit asks this private method of
+    /// `NSWindow` for it. With this window's own, a computer-use tool that works in cmux's window took the helper's
+    /// elements for another window's, and pressed a tab of cmux in place of a checkbox (Peekaboo 4.11.0, 2026-12-22).
+    @objc(accessibilityWindowNumber) func numberForAssistiveApps() -> Int { hostWindowNumber ?? windowNumber }
 
     override var isKeyWindow: Bool { hostFocused && hostActive }
     override var isMainWindow: Bool { hostActive }

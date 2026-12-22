@@ -19,8 +19,8 @@ extension RemoteLayerPaneView {
     /// The names of the pane and its window for the helper (``RemoteLayerMessage/AccessibilityHost``).
     func accessibilityHost() -> RemoteLayerMessage.AccessibilityHost? {
         guard let window, let pane = RemoteLayerRemoteElement.token(for: self),
-              let window = RemoteLayerRemoteElement.token(for: window) else { return nil }
-        return .init(parent: pane, window: window)
+              let token = RemoteLayerRemoteElement.token(for: window) else { return nil }
+        return .init(parent: pane, window: token, windowNumber: window.windowNumber)
     }
 
     /// The helper gave an element for its view, or is gone (nil). `pid` is the process at the other end of its socket.

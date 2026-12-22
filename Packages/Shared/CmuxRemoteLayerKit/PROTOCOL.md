@@ -158,7 +158,7 @@ The v2 additions use these shapes:
 | `edit` | `seq`, `action` | An Edit action aimed at the pane: `copy:`, `cut:`, `paste:`, `selectAll:`, `undo:`, `redo:` or `delete:`. Send it down your responder chain; if nothing there takes it, treat it as its shortcut key. |
 | `drag` | `seq`, `phase`, `x`, `y`, `operations`, `items` | A drag over the pane. `phase` is `enter`, `update`, `exit` or `drop`. `operations` is what the source allows. `items` (on `enter` and `drop` only) holds the first pasteboard item, one entry per type: `{type, string?, base64?}`, with `type` a UTI such as `public.file-url`. |
 | `axAction` | `seq`, `id`, `verb`, `value` (optional) | An assistive app acted on node `id` of your last `axTree`. `verb` is one the node lists: `press`, `focus`, `increment`, `decrement`, `setValue` (`value` is the whole new text), `showMenu` or `scrollToVisible`. Do nothing when the node is gone (see [Accessibility](#accessibility)). |
-| `axHost` | `parent`, `window` | cmux takes your own accessibility elements into its tree: `parent` is a token for the pane, `window` one for its window (base64; see [Your own elements](#your-own-elements)). Sent after each new `context`, and when the pane moves to another window. Not input: no `ack`. Skip it if you cannot, and cmux shows its copy of `axTree`. |
+| `axHost` | `parent`, `window`, `windowNumber` (optional) | cmux takes your own accessibility elements into its tree: `parent` is a token for the pane, `window` one for its window (base64; see [Your own elements](#your-own-elements)), and `windowNumber` that window's number in the window server. Sent after each new `context`, and when the pane moves to another window. Not input: no `ack`. Skip it if you cannot, and cmux shows its copy of `axTree`. |
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
 | `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image), or for `remoteLayer.shot`. Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
 | `access` | `access`, `blocked`, `socket`, `cli`, `env`, `request`, `answer` (all but `access` optional) | Your access to cmux changed, or the answer to your `accessRequest` `request`: the fields of `hello.cmux` without `api`, replacing all of what you knew (see [Using cmux from a helper](#using-cmux-from-a-helper)). Not input: no `ack`. |
@@ -420,7 +420,8 @@ window. Observe the process an element belongs to (`AXUIElementGetPid`): its not
 
 The SDK does this. Without it: on `axHost`, make elements of both tokens with AppKit's private
 `NSAccessibilityRemoteUIElement` (`initWithRemoteToken:`), set the window's on the pane's (`setWindowUIElement:`,
-`setTopLevelUIElement:`), answer the pane's as your view's `accessibilityParent`, call `setRemoteUIApp:` once, and answer
+`setTopLevelUIElement:`), answer the pane's as your view's `accessibilityParent`, `windowNumber` as your window's `accessibilityWindowNumber`
+(a private method; clients compare the number to tell which window an element is in), call `setRemoteUIApp:` once, and answer
 `axElement` with `remoteTokenForLocalUIElement:` of your view. Your view must be an accessibility element, and answer
 `accessibilityHitTest:` for the whole view. cmux checks that the token is of your process and never calls it.
 

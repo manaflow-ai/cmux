@@ -45,6 +45,13 @@ struct RemoteLayerOwnElementTests {
         let (session, helper, window) = try await running()
         defer { window.close() }
         try await Session.until { helper.messages.contains { $0.type == "axHost" } }
+        let numbers = helper.messages.compactMap {
+            switch $0 {
+            case .accessibilityHost(let host), .surface(_, .accessibilityHost(let host)): host.windowNumber
+            default: nil
+            }
+        }
+        #expect(numbers.last == window.windowNumber, "a client is told the helper's elements are in this window")
         // An older helper never answers: cmux's copy stays.
         #expect(!isOwn(session) && (session.view.accessibilityChildren()?.first as? RemoteLayerAccessibilityElement)?.node.id == 2)
         helper.send(try element())
