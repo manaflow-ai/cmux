@@ -382,3 +382,26 @@ extension ConversationVideoInfo {
     }
 }
 #endif
+
+#if canImport(UIKit)
+/// A movie file made ready for a conversation as a picked one is (``ConversationVideoImport``): its
+/// tracks copied without location, re-encoded at 720p when over the owner's 100 MB, refused when
+/// still over it. For a video that arrives from outside the composer (the Share extension's).
+public struct ConversationVideoPreparation {
+    public init() {}
+    public enum Failure: Error, Equatable, Sendable {
+        case tooLarge
+        case unreadable
+    }
+
+    /// `url`'s movie as a pending file. `progress` (0...1) is called on any thread.
+    public static func prepare(fileURL url: URL, name: String? = nil,
+                               progress: @escaping @Sendable (Double) -> Void) async throws -> ConversationPendingFile {
+        do {
+            return try await ConversationVideoImport.prepare(fileURL: url, name: name, progress: progress)
+        } catch let failure as ConversationVideoImport.Failure {
+            throw failure == .tooLarge ? Failure.tooLarge : Failure.unreadable
+        }
+    }
+}
+#endif

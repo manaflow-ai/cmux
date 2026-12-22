@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">Clair</string>
+    <string name="icon_dark">Sombre</string>
+    <string name="icon_mono">Mono</string>
+    <string name="icon_tinted">Teinté</string>
+    <string name="icon_tinted_dark">Teinté sombre</string>
+    <string name="icon_clear">Transparent</string>
+    <string name="icon_clear_dark">Transparent sombre</string>
+    <string name="icon_note">Automatique utilise l’icône système. Le lanceur peut adapter la forme et les couleurs. Le changement peut prendre un instant.</string>
+    <string name="icon_failed">Impossible de modifier l’icône. Réessayez.</string>
+    <string name="workspace_create_failure_title">Impossible de créer un espace de travail.</string>
+    <string name="action_dismiss">Fermer</string>
+</resources>

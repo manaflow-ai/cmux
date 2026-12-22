@@ -1,8 +1,8 @@
 internal import CmuxNextCompat
-package import CmuxNextWakeups
-package import CryptoKit
+import CmuxNextWakeups
+import CryptoKit
 public import Foundation
-package import os
+import os
 
 /// The recovery-draft backstop (R96 quit hook). Participants call `update`
 /// on every edit; after a short debounce on the injected clock the draft is

@@ -1,5 +1,6 @@
 [package]
 name = "cmux-rd-link"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -48,11 +49,29 @@ windows-sys = { version = "0.61", features = [
 [[test]]
 name = "net"
 required-features = ["net"]
+path = "tests/net.rs"
 
 [[test]]
 name = "turn"
 required-features = ["net"]
+path = "tests/turn.rs"
 
 [[test]]
 name = "dlink_turn"
 required-features = ["net"]
+
+path = "tests/dlink_turn.rs"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "link"
+path = "tests/link.rs"
+
+# owns submodule(s): stun
+[[test]]
+name = "turn_client"
+path = "tests/turn_client.rs"

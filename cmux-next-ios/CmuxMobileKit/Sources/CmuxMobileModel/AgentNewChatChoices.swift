@@ -78,6 +78,21 @@ public struct AgentNewChatChoices: Hashable, Sendable {
         AgentNewChatChoices(harness: other).models(AgentChatStart())
     }
 
+    /// The Mac's older releases of another agent (``olderModels()``), for its Older Models submenu.
+    public static func olderModels(of other: AgentHarnessChoice) -> [AgentModelChoice] {
+        AgentNewChatChoices(harness: other).olderModels()
+    }
+
+    /// The harness's older releases the Mac lists (acpmux leaves them out of `topModels`) that the
+    /// Mac's account can run, without the "Default" stand-in or a row that is another's alias.
+    /// Aziz, 2026-12-19: "is it possible to also show older models".
+    public func olderModels() -> [AgentModelChoice] {
+        harness.models.filter { model in
+            model.id != "default" && !model.isCurrent && model.unavailableReason == nil
+                && !harness.models.contains { $0.id != model.id && $0.aliases.contains(model.id) }
+        }
+    }
+
     /// The models the picker lists: the harness's current releases (acpmux `topModels`) that the
     /// Mac's account can run, without the "Default" stand-in or a row that is another's alias, as
     /// the phone's New Task lists them; the model in force joins them when it is an older release.

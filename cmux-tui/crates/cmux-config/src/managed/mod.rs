@@ -68,6 +68,17 @@ pub const LINUX_MANAGED_FILE: &str = "/etc/cmux/managed.json";
 #[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
 pub(crate) const PERSONAL_GITHUB_LOGIN: &str = "cloud.useMyGitHubLogin";
 
+/// Expose the forced profile policy on the corresponding Settings row, including its device lock.
+/// A recommended value for this policy key carries no authority.
+pub(crate) fn forced_settings(mut layer: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    if let Some(value) = layer.get("HelpersAllowedSources")
+        && matches!(value.as_str(), Some("any" | "developerID"))
+    {
+        layer.insert("helpers.allowedSources".into(), value.clone());
+    }
+    layer
+}
+
 /// A credential-sharing opt-in can originate only in the user's file.
 #[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
 pub(crate) fn allows_non_personal_value(key: &str, value: &Value) -> bool {

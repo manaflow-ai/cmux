@@ -1,6 +1,8 @@
 //! Part of `Hub`; see `hub/mod.rs`. Cursor paging and kind filters over a
 //! session's event log, shared by `_acpmux/events` and `_acpmux/attach`.
 
+use super::page_bytes::ByteCounter;
+pub(super) use super::page_bytes::record_bytes;
 use super::*;
 
 /// `session/update` kinds that carry no renderable transcript content.
@@ -155,6 +157,9 @@ pub struct EventFilter {
     /// A durable watch's `match` text (`_acpmux/events` `match`): a stub of a reply chunk says
     /// whether its whole text held it, since the stub no longer holds that text.
     pattern: Option<String>,
+    /// The page as the phone draws it, without what no reader draws (`_acpmux/events` `lean`,
+    /// `hub/lean.rs`). Pages only; a live stream ignores it.
+    lean: bool,
 }
 
 impl EventFilter {
@@ -211,6 +216,17 @@ impl EventFilter {
     pub fn cutting_tool_output(mut self, bytes: Option<usize>) -> Self {
         self.tool_output_max = bytes.filter(|b| *b > 0);
         self
+    }
+
+    /// The page without what no reader draws (``lean``).
+    pub fn leaning(mut self, on: bool) -> Self {
+        self.lean = on;
+        self
+    }
+
+    /// Whether the page goes lean (``lean``).
+    pub fn is_lean(&self) -> bool {
+        self.lean
     }
 
     /// A newest-first page joins each run of streamed chunks into one record (``chunk_join``).
@@ -405,28 +421,6 @@ fn transcript_may_match(dir: &[u8], kind: &[u8]) -> bool {
 fn is_wire(rec: &EventRecord) -> bool {
     let live_update = is_agent_update(rec) && !rec.kind.ends_with(".replay");
     (rec.dir == "in" || rec.dir == "out") && !live_update
-}
-
-struct ByteCounter(usize);
-
-impl std::io::Write for ByteCounter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. Uses a zero-allocation counting writer instead of allocating a
-/// serialized String per candidate record.
-pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    let mut counter = ByteCounter(0);
-    let len = if serde_json::to_writer(&mut counter, rec).is_ok() { counter.0 } else { 0 };
-    len + 120
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may
@@ -802,6 +796,9 @@ impl Hub {
                 first_match.get_or_insert(rec.seq);
                 let mut rec = rec;
                 self.display_logged(session.as_deref(), &mut rec);
+                if filter.lean && !super::lean::trim(&mut rec) {
+                    return true;
+                }
                 let (rec, rec_bytes) = filter.shape(rec, None, over);
                 if full(rec_bytes, found) {
                     page.has_more = true;
@@ -837,6 +834,8 @@ impl Hub {
             filter.surely_skips(dir, kind) && !(omit && crate::store::starts_prompt(dir, kind))
         };
         let mut superseded = omit.then(crate::store::Superseded::default);
+        // A lean page's records a newer one in it replaces whole (`hub/lean.rs`).
+        let mut newest = super::lean::Newest::default();
         // A page of prompts, the queue or turn results reads the log's copies of those kinds
         // where they are good, segment by segment, newest first: read back from the end, a page
         // of a chat's last 16 prompts walked its whole log when it had fewer, and every open asks
@@ -868,6 +867,11 @@ impl Hub {
             let mut rec = rec;
             if matches {
                 self.display_logged(session.as_deref(), &mut rec);
+                // What a lean page leaves out takes no slot and no part of the fold: it folds to
+                // nothing, or newer records of the page replace it.
+                if filter.lean && (!super::lean::trim(&mut rec) || newest.replaced(&rec)) {
+                    return true;
+                }
             }
             // Its bytes, once its superseded content is out: whether it goes out whole.
             let mut sized = None;
@@ -886,6 +890,15 @@ impl Hub {
             };
             if !matches || verdict == crate::store::SupersededVerdict::DropCurrent {
                 return true;
+            }
+            // A lean page's increment goes once a newer update of its call holds the output.
+            let newer_output =
+                filter.lean && superseded.as_ref().is_some_and(|s| s.holds_output(&rec));
+            if filter.lean
+                && superseded.is_some()
+                && super::lean::after_fold(&mut rec, newer_output)
+            {
+                sized = None;
             }
             let moot = match verdict {
                 crate::store::SupersededVerdict::DropSlot(slot) => Some(slot),

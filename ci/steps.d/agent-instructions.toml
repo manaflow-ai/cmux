@@ -21,13 +21,21 @@ inputs = [
   "**/AGENTS.md",
   "**/CLAUDE.md",
   "**/GEMINI.md",
-  ".cursor/**",
+  ".cursor/rules/**",
+  ".github/copilot-instructions.md",
   "skills/**/SKILL.md",
   "plans/**.md",
   "ci/steps.d/agent-instructions.toml",
   "scripts/ci/agent_instructions.py",
   "scripts/ci/agent-instructions-budget.json",
   "tests/test_agent_instructions.py",
+]
+# Match excluded() in scripts/ci/agent_instructions.py so ignored archive/fixture files never bust the key.
+ignore = [
+  "legacy-skills/**",
+  "archive/**",
+  "**/fixtures/**",
+  "**/testdata/**",
 ]
 run = '''
 python3 -I scripts/ci/agent_instructions.py

@@ -975,6 +975,9 @@
       "method:_acpmux/elevation_request",
       "method:_acpmux/secret_submit"
     ],
+    "events-lean-v1": [
+      "method:_acpmux/events"
+    ],
     "feature:agent_login": [
       "method:_acpmux/agent_login/api_key",
       "method:_acpmux/agent_login/cancel",

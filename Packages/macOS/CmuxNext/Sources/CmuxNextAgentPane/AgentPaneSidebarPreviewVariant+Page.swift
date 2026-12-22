@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// The native Debug Settings sidebar preview choice reaches the page as a host event and as the

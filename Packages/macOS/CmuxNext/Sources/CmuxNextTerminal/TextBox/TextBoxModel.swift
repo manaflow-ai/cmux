@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 package import Observation
 
 /// One terminal's TextBox: its draft, whether it shows, and the submit action Return uses.

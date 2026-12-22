@@ -71,5 +71,5 @@ jobs:
           persist-credentials: false
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
-      - name: Build the resolver and renderer
-        run: swift build --package-path Packages/Shared/CmuxAgentBrands
+      - name: Build and test the resolver, renderer and trio tiles
+        run: swift test --package-path Packages/Shared/CmuxAgentBrands

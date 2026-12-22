@@ -624,6 +624,7 @@
         "CmuxNextProcessEnvironment",
         "CmuxNextRemote",
         "CmuxNextRemoteFetch",
+        "CmuxNextRemoteLayerPane",
         "CmuxNextRemoteLocalhostService",
         "CmuxNextRemoteViewSessions",
         "CmuxNextScreenshots",
@@ -974,7 +975,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextAgentActivity",
-        "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
@@ -1099,7 +1099,9 @@
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
-      "packages": []
+      "packages": [
+        "CmuxEgress"
+      ]
     },
     "CmuxNextCloudUITests": {
       "kind": "test",
@@ -1665,7 +1667,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHibernation",
       "targets": [
-        "CmuxNextBridge",
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextSettings",
@@ -2102,7 +2103,6 @@
         "CmuxNextKeepAwake",
         "CmuxNextMobile",
         "CmuxNextPages",
-        "CmuxNextRemoteBrowser",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -2385,6 +2385,7 @@
         "CmuxNextBrowser",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextMobile",
         "CmuxNextRemoteView"
       ],
       "packages": []
@@ -2430,6 +2431,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextControl",
+        "CmuxNextDesign",
         "CmuxNextRemoteLayerPane",
         "CmuxNextSettings",
         "CmuxNextWakeupsTestSupport"

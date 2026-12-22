@@ -146,15 +146,10 @@ impl Brain {
                 None => choice.compactor_harness.clone(),
             }
             .map_or_else(|| self.family_of(turn_harness), |h| self.family_of(&h));
-            for (value, family) in [
-                (&speed, self.family_of(turn_harness)),
-                (&compactor_speed, compactor_family),
-            ] {
-                if let Some(v) = value.as_deref()
-                    && let Err(reason) = crate::engine::check_speed(v, family)
-                {
-                    return error("invalid_speed", reason);
-                }
+            if let Some(v) = compactor_speed.as_deref()
+                && let Err(reason) = crate::engine::check_speed(v, compactor_family)
+            {
+                return error("invalid_speed", reason);
             }
             for h in [
                 set(&harness),
@@ -191,7 +186,45 @@ impl Brain {
             probe.extend(set(&harness));
             let summary = set(&compactor_harness);
             let editing_summary = compactor_harness.is_some() || compactor_model.is_some();
+            let switching_model = model.is_some();
             apply(&mut choice.model, model);
+            // A model-only edit can inherit Fast from the previous model. Clear it
+            // when the new model rules it out. Refuse an explicit unsupported pick.
+            let requested = speed
+                .as_deref()
+                .or_else(|| switching_model.then_some(choice.speed.as_deref()).flatten());
+            if let Some(v) = requested {
+                let family = self.family_of(turn_harness);
+                let available = if crate::engine::is_fast(Some(v)) {
+                    self.agents
+                        .model_catalog(turn_harness, &[])
+                        .ok()
+                        .and_then(|catalog| {
+                            // A speed-only edit inherits the same host model as the next
+                            // turn. Switching harnesses drops that model in resolve_engine.
+                            let engine = self.resolve_engine(&choice);
+                            let id = self
+                                .configured_turn_model(&engine)
+                                .cloned()
+                                .or_else(|| catalog.default_model(turn_harness));
+                            model_fast(catalog.models(turn_harness), id.as_deref())
+                        })
+                } else {
+                    None
+                };
+                if speed.is_none() {
+                    if available == Some(false) {
+                        choice.speed = None;
+                    }
+                } else if !available
+                    .unwrap_or_else(|| crate::engine::check_speed(v, family).is_ok())
+                {
+                    return error(
+                        "invalid_speed",
+                        "The selected model does not offer this speed.",
+                    );
+                }
+            }
             apply(&mut choice.effort, effort);
             apply(&mut choice.speed, speed);
             apply(&mut choice.compactor_speed, compactor_speed);
@@ -265,7 +298,23 @@ impl Brain {
                 probe.push(h);
             }
         }
+        if self.clear_usage_limit_hold_if_engine_changed() {
+            self.maybe_start_turn();
+            self.prewarm_next_turn();
+        }
         self.engine_answer(&choice, &probe, &direct, harnesses)
+    }
+
+    fn configured_turn_model<'a>(
+        &'a self,
+        engine: &'a crate::engine::TurnEngine,
+    ) -> Option<&'a String> {
+        engine.model.as_ref().or_else(|| {
+            self.settings
+                .codex_default_model
+                .as_ref()
+                .filter(|_| self.family_of(&engine.harness) == crate::acpmux::Family::Codex)
+        })
     }
 
     fn engine_answer(
@@ -273,7 +322,7 @@ impl Brain {
         choice: &EngineChoice,
         probe: &[String],
         direct: &crate::compactor::DirectModels,
-        harnesses: Vec<Value>,
+        mut harnesses: Vec<Value>,
     ) -> Value {
         // The reaction classifier this Chief runs now (its engine.json over
         // the user's cmux.json, reaction_wake.rs).
@@ -307,7 +356,6 @@ impl Brain {
         // until a turn runs on it.
         let family = self.family_of(&engine.harness);
         let codex_default = family == crate::acpmux::Family::Codex && engine.model.is_none();
-        let profile = s.codex_default_model.as_ref().filter(|_| codex_default);
         // Each host installs a fresh private profile. A previous host's
         // receipt or one before a model-less answer cannot name its default.
         // Keep the full turn history in the recent list above.
@@ -326,7 +374,9 @@ impl Brain {
         };
         let served_model =
             served_model(receipts, &engine.harness, engine.model.as_deref(), &models);
-        let effective = served_model.as_ref().or(engine.model.as_ref()).or(profile);
+        let effective = served_model
+            .as_ref()
+            .or_else(|| self.configured_turn_model(&engine));
         if choice.model.is_none()
             && let Some(model) = effective
         {
@@ -337,12 +387,25 @@ impl Brain {
                 crate::compactor::opencode_turn_models(&*self.agents, &s.session_dir)
             });
         }
-        // The speeds the turns' harness runs (Fast only on codex), as a set checks.
-        let speeds: Vec<&str> = crate::engine::SPEEDS
-            .iter()
-            .copied()
-            .filter(|speed| crate::engine::check_speed(speed, family).is_ok())
-            .collect();
+        // A model-specific answer takes precedence over the adapter default.
+        let fast = model_fast(&models, effective.map(String::as_str))
+            .unwrap_or_else(|| crate::engine::check_speed("fast", family).is_ok());
+        let speeds = if fast {
+            crate::engine::SPEEDS
+        } else {
+            &["default"]
+        };
+        for row in &mut harnesses {
+            if row["id"] == engine.harness {
+                row["capabilities"]["speeds"] = json!(speeds);
+            } else if catalog
+                .models(row["id"].as_str().unwrap_or_default())
+                .iter()
+                .any(|m| m["fast"] == true)
+            {
+                row["capabilities"]["speeds"] = json!(crate::engine::SPEEDS);
+            }
+        }
         // The summary picker follows its own selection. Expand just one
         // harness's models: individual catalogs can contain hundreds.
         let summary = choice
@@ -400,6 +463,7 @@ impl Brain {
             // The open-source brains (brain_home.rs): `{family: {state, reason?, harness?,
             // base_url?, fallback?}}`, so a picker shows which one runs and why one does not.
             "brains": self.settings.brains.root.as_deref().map(crate::brain_home::load_states).unwrap_or_default(),
+            "usage_limit_pause": self.state.usage_limit_hold,
         })
     }
 
@@ -542,6 +606,16 @@ fn include_profile_models(
             );
         }
     }
+}
+
+fn model_fast(models: &[Value], selected: Option<&str>) -> Option<bool> {
+    let id = selected.unwrap_or("default");
+    let id = offered_row(id, models).unwrap_or(id);
+    let row = models.iter().find(|m| m["id"] == id)?;
+    row["fast"].as_bool().or_else(|| {
+        let resolved = row["resolvedModel"].as_str()?;
+        models.iter().find(|m| m["id"] == resolved)?["fast"].as_bool()
+    })
 }
 
 /// The offered row for a model id the API named: the row with that id or alias, else the row of

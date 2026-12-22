@@ -290,7 +290,7 @@ final class TabCell {
         if previous?.profileBadge != item.profileBadge { updateProfileBadge() }
         if previous?.presence != item.presence { updatePresenceDot() }
         if previous?.audio != item.audio { updateAudioBadge() }
-        if previous?.agentBadgeCount != item.agentBadgeCount { updateCountPill(from: previous?.agentBadgeCount, animated: previous != nil) }
+        if previous?.agentBadgeCount != item.agentBadgeCount || previous?.contentBadgeCount != item.contentBadgeCount { updateCountPill(from: previous.flatMap { TabCountPill.count(of: $0, agentPills: metrics.agentBadges.showsPills) }, animated: previous != nil) }
         // Animated only for a tab that hibernates or wakes while it is in the strip.
         if (previous?.isDormant ?? false) != item.isDormant { updateHibernationRing(animated: previous != nil) }
         updateColors(animated: false)

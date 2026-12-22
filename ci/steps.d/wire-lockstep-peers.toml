@@ -32,8 +32,16 @@ inputs = [
   "cmux-next-ios/rust/crates/cmux-mobile-host/**",
   "cmux-tui/crates/cmux-transport/src/relay_frame.rs",
   "cmux-tui/crates/cmux-transport/tests/wire_lockstep.rs",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 export CMUX_WIRE_BASE_DIR="$(mktemp -d)"
 cd cmux-tui
 # Do not run peer tests against a partial export: missing base files fall back to the head.

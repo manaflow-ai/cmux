@@ -1638,12 +1638,13 @@ so a prompt carrying an image reaches acpmux whole. A frame sequence that is
 not JSON closes the channel with `bad_request`. This adds no new method and
 does not change acpmux's own guard.
 
-## `acpmux`: one zstd stream per channel (`zstd-stream-v1`, 2026-11-24)
+## `acpmux`: one zstd stream per channel (`zstd-stream-v2`, 2026-12-18)
 
-A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
+A phone that lists `zstd-stream-v2` in the channel's `compressions` gets every
 acpmux message from the Mac through one zstd stream kept for the channel's
 life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
-policy: hostd compresses what acpmux sends this phone. Two things to know:
+policy: hostd compresses what acpmux sends this phone, after its exposure
+filter. Three things to know:
 
 - **Size hints across messages.** Like WebSocket permessage-deflate's context
   takeover, a message that repeats something earlier on the channel comes out
@@ -1653,10 +1654,23 @@ policy: hostd compresses what acpmux sends this phone. Two things to know:
   per-message deflate. The stream carries only the Mac's messages to the
   phone, so the phone cannot mix chosen text with the Mac's secrets in one
   context (the CRIME/BREACH shape), and no relay or Worker sees either.
-- **Decoder bounds.** The phone's decoder (Rust, `ZstdStreamDecoder`) refuses a
-  window over 1 MiB, a text over 64 MiB and any envelope that does not decode
-  to exactly its stated length; a refusal closes the channel. Before the
-  pairing check the joiner's held-byte budget still bounds what it keeps.
+- **Decoder bounds.** The phone's reader (Rust, cmux-mobile-link
+  `stream_zstd.rs`) refuses a window over 16 MiB, a text over 64 MiB, a zstd
+  length past zstd's bound for its text, and any envelope that does not decode
+  to exactly its stated length; a refusal closes the channel. A data frame is
+  only kept when it comes in: the reader decodes one envelope per call, as the
+  channel's reader takes messages, so a frame packed with envelopes that each
+  expand to 64 MiB (about 2 KiB each on the wire) costs one 64 MiB message at a
+  time, never the frame's whole expansion. So one channel decodes at most a
+  16 MiB window and one 64 MiB message at a time on the phone, the same message
+  bound as before (review of 2026-12-19).
+- **Before the pairing check.** The reader decodes a message whole before the
+  Swift joiner sees it, so a held channel's byte budget
+  (`AcpmuxConnection.heldByteLimit`) applies to what is kept, not to the one
+  decode: a peer that never passes the check can make the phone decode one
+  message of at most 64 MiB before the channel is cut off, where a deflate
+  envelope was refused by its header. The bound is the one every answer to the
+  phone's own requests already had.
 
 ## `upload`: phone attachments into this Mac
 
@@ -1976,8 +1990,11 @@ connect?" prompt, exactly as Allow would (`IPhoneDevAutoApprove`,
 - the paired list it would join is the signed-in user's (`account.userID == list.userID`), and the
   Mac was not removed from the account. Admission is already same-user only (hostd serves a dial
   only when the backend stamped it with the Mac's own user, "Who the peer is");
-- the phone names its app as `dev.cmux.mobile.<the same tag>` (the `auth` arg `bundleId`, which
-  hostd forwards as `bundle_id`, PROTOCOL.md "Pairing");
+- the phone names the same tag in its `auth` argument `bundleId`. hostd forwards the value as
+  `bundle_id` (PROTOCOL.md “Pairing”). iOS sends `dev.cmux.mobile.<tag>`. A tagged Android DEBUG
+  build sends its installed package `dev.cmux.android.t<tag>` with dashes encoded as underscores.
+  The host accepts the canonical lowercase Android format and checks the decoded tag. Untagged and
+  release Android apps omit this argument. Malformed and reserved Android tags cannot auto-approve.
 - the launch did not set `CMUX_NEXT_IPHONE_APPROVE_FIRST=1` (`review.sh --approve-first`), which
   keeps the prompt to test it.
 
@@ -2282,3 +2299,29 @@ That is a missing feature, not a limit: under T45 the owner's approved phone may
 Mac app does, once a phone surface carries them.
 
 Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md`.
+
+## The Share extension: photos, videos and files from other apps (`ios-share-extension`)
+
+The system share sheet runs cmux's Share extension (`<app>.share`) in its own process. It reads the
+shared items, lets the person pick Chief, an agent chat or a terminal and add a message, and hands the
+job to the app through the App Group `group.<app>`. The extension holds no session, no link and no
+keys: only the app sends, over the same link and the same requests a share from the app's own
+composer makes (Chief `send`, the agent chat's upload and prompt, the terminal upload and a bracketed
+paste). So the Mac sees nothing it would not see from the app itself, and this adds no phone-only
+rule on the Mac.
+
+| Threat | What stops it | What's left |
+| --- | --- | --- |
+| Another app or extension writes a job into the inbox | the App Group container is readable and writable only by apps signed by the team with that group in their entitlements; the app resolves the group only when its own signed entitlements carry it (`ShareSpace.resolver`) | none beyond the team's own apps |
+| A job written while the phone is locked, or read by a later process | every job file is written with complete file protection (`.completeFileProtection`), so it exists only from an unlocked phone and cannot be read while it is locked | none |
+| A job file name walks out of its folder (`../`) | `ShareInbox.commit` refuses a name that is not one plain path component; the app re-checks each name when it claims the job | none |
+| A job sent to the wrong account | the job names the account the directory snapshot was written for; the app refuses a job for another account (`failureOtherAccount`), and signing out removes every job, the snapshot and the recents | none |
+| A terminal gets input nobody meant to send | the terminal paste is bracketed (`paste: true`) and runs only when the app is active and not behind the app lock; the person picked that terminal and pressed Send in the sheet | the person reads what they send, as with the app's own paste |
+| A job waits for days | jobs older than 7 days, and a half-written job older than an hour, are removed at the next look | none |
+| The share URL (`<app>://share?job=UUID`) opened by another app | the URL only names a job; the app sends only a job it finds in its own inbox, so a forged URL sends nothing | none |
+| The directory snapshot (workspace, tab and Mac names) in the App Group | written only by the app, with protection until first unlock so the sheet can list it; it holds names and ids, no content or credentials | names are readable by the team's other apps in that group |
+
+Builds: the App Store and TestFlight configurations build without the extension until
+`group.com.cmux.app` and the extension's profiles exist (`CMUX_MOBILE_SHARE_EXTENSION`,
+`verify/share-extension.md`). A dev device build whose profile lacks the group installs the
+extension, which then says sharing is not available in that build.

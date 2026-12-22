@@ -356,6 +356,7 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
         never: &never,
         store: Some(&config.store),
         off: &off,
+        automatic: options.made.is_some(),
     };
     let mut cache_report = caches::scan(&cache_options);
 
@@ -592,6 +593,7 @@ pub fn why(config: &Config, path: &Path) -> Why {
         never: &never,
         store: None,
         off: &[],
+        automatic: config.pass.made.is_some(),
     };
     let now = caches::scan(&options)
         .items

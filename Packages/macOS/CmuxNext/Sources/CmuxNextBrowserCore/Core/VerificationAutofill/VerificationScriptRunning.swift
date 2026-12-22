@@ -1,6 +1,6 @@
-package import CmuxNextCompat
-package import CmuxNextWakeups
-public import Foundation
+import CmuxNextCompat
+import CmuxNextWakeups
+import Foundation
 
 /// Runs `/usr/bin/osascript` with arguments and returns its standard output: the seam that
 /// ``MailAppVerificationSource`` reads Mail through, so tests pass a fake.

@@ -116,6 +116,9 @@ pub struct OwnerFacts {
     pub recorded_open: Option<bool>,
     /// The window that lists the item's workspace, if any.
     pub workspace_window: Option<String>,
+    /// The window Cmd-Shift-T is pressed in shows the item's workspace now
+    /// (a tab or screen of a live workspace).
+    pub shown_here: bool,
 }
 
 /// Who owns an entry seen from window `window`. The window record a close
@@ -123,6 +126,13 @@ pub struct OwnerFacts {
 /// window item of an unknown window is not reopenable here; else the
 /// workspace's window decides.
 pub fn owner(facts: &OwnerFacts, window: Option<&str>) -> Owner {
+    // A tab or screen of the workspace this window shows is this window's,
+    // whatever window record the close named: a window that only views
+    // another window's workspaces (Open Space in New Window) has no record
+    // of its own, so its closes name the workspace's owner.
+    if facts.shown_here && matches!(facts.kind, ItemKind::Tab | ItemKind::Screen) {
+        return Owner::Window;
+    }
     if facts.local
         && let Some(recorded) = facts.recorded_window.as_deref()
         && let Some(open) = facts.recorded_open

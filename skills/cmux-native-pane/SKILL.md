@@ -1,6 +1,6 @@
 ---
 name: cmux-native-pane
-description: "Build a native macOS app (a SwiftUI or AppKit view) and show it live in a cmux pane: the pane SDK that matches this cmux, scaffold, build, sign, open, iterate. Use for a macOS app, native app, Swift view, or AppKit or SwiftUI in a cmux pane or tab. Not for a web or HTML panel."
+description: "Build a native macOS app (a SwiftUI or AppKit view) and show it live in a cmux pane: the pane SDK that matches this cmux, scaffold, build, sign, open, iterate. Use for a cmux helper app, the helper SDK (CmuxRemoteLayerKit, remote layer), embedding an app as a tab or pane, a native app, Swift view, or AppKit or SwiftUI in a cmux pane or tab. Not for a web or HTML panel."
 cmux-managed: true
 ---
 
@@ -36,6 +36,24 @@ nodes). Lay it out for any size:
   rows of controls in a `ViewThatFits` with a vertical stack as the fallback.
 - Check it after every build (step 4): `helper state` gives the pane's `size`
   in points, and `helper shot` saves what the pane really shows. Look at it.
+
+## Glass and other materials
+
+Liquid Glass (`.glassEffect`, `.buttonStyle(.glass)`, `GlassEffectContainer`),
+`NSGlassEffectView` and in-window `NSVisualEffectView` render in a pane: the
+SDK's canvas is clear, so glass refracts your content and what cmux draws
+under the pane (the theme background, or the window's glass or picture in a
+see-through window). Keep your root view's background clear where glass should
+show through. Glass in a pane always draws its inactive look (darker surfaces,
+no accent tint on `.glassProminent`), as in a window that is not key: the
+helper's window never is, and nothing in the view changes that. Accent colors
+on controls go with it: `.glassEffect(.regular.tint(.blue))`, `.glassProminent`
+and `.borderedProminent` with `.tint(.blue)` are blue in an active window and
+grey in a pane (`.regular.interactive()` has no color to keep), so never let a
+control's accent color alone carry meaning in a pane. `helper shot`
+puts the theme background under your view's picture but draws glass flat
+(AppKit's drawing, not the screen's): judge glass on screen. PROTOCOL.md, "The
+pane's background", has the detail.
 
 ## 1. Make the project
 
@@ -275,9 +293,18 @@ click Add. A failure exits non-zero, leaves `tab.json` empty (step 4 needs the
 tab) and prints a `code`:
 
 - `declined`: they clicked Not Now. No tab opened. Ask before trying again: for
-  two minutes cmux answers `declined` again without showing a card.
+  two minutes cmux answers a program `declined` again without showing a card,
+  and the message says so. The person can still ask at once: their own
+  `cmux helper open` typed at a cmux terminal's prompt gets the card. Do not
+  type it for them.
+- `withdrawn`: the question was taken back before they answered (the request
+  ended). Nothing was declined; run it again.
 - `timed_out`: no answer in 3 minutes. Ask whether they still want it.
 - `not_signed`: run `build.sh` again; `helper check` says what is wrong.
+
+A reply with `"parked": true` opened the tab in a pane of a workspace no window
+shows: it is there, unselected, and `--focus` moved nothing. Tell the person
+which workspace holds it.
 
 ## 4. Look at it after every build
 
@@ -315,7 +342,9 @@ DIR=$HOME/cmux-helpers/Counter
 The new build needs no card. It shows in Preview: a strip over the pane says
 so, and none of the person's input reaches it until they click
 **Use This Build** on the strip (a new build could be anyone's code). Tell them
-after each reload. Keep the same `.app` path; a new path is a new helper to add.
+after each reload. A build that is not sealed (`helper state` says
+`"preview_sealed": false`; `build.sh` signs with `--options runtime`, which
+seals it) says on the strip that cmux will go on asking at each start. Keep the same `.app` path; a new path is a new helper to add.
 The tab keeps its key, so the shot block above works again as it is.
 
 More of what the pane shows:
@@ -394,7 +423,7 @@ helper.run()
 | `phase` | What happened | What to do |
 | --- | --- | --- |
 | `blocked: not_signed` | The file has no valid signature (a script, an edited or copied app). | Run `build.sh` again; `codesign --verify --verbose "$APP"` says why. Scripts and interpreters can never be helpers. |
-| `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined). |
+| `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined; their own `cmux helper open` at a cmux terminal's prompt asks at once). |
 | `blocked: not_sealed` | The person added it, but it is not signed with the hardened runtime (or its entitlements turn library checks off), so cmux asks about each start. | The pane offers Show Once. Sign it as `build.sh` does (`--options runtime`, no `disable-library-validation` or `get-task-allow`); `helper check` then says `"sealed":true`. |
 | `starting` that never ends | The app never connected or never drew. | `main.swift` must call `helper.run()` on the main thread. Run `"$APP/Contents/MacOS/Counter"` alone: it should say to start it from cmux and exit with status 64. |
 | `crashed: ...` | It crashed or exited non-zero; the reason follows. | See its output below. `the helper speaks protocol N, cmux M`: cmux was updated since the build; run `build.sh` again (it fetches the new SDK). |
@@ -437,5 +466,23 @@ Views:
 - **Title and changes.** `helper.setTitle("...")` names the tab. After a change
   no input caused (a timer, finished work), call `helper.contentDidChange()` so
   the accessibility tree and caret follow.
+- **Keep it cheap.** Every main-thread wake sends cmux a frame signal, and
+  nothing tells the app its tab is hidden: no repeating timers or polling on
+  the main thread, stop animations when nothing changes, and stop work in
+  `helper.onConnection = { connected in ... }` when it is false. Call
+  `helper.run()` before loading data. `helper.cmux.call` opens a connection
+  and `helper.cmux.run` starts a process each time: never in a draw, a timer
+  or a per-item loop; use one `cmux.events` stream and notify once per real
+  change. Details: the SDK's `PROTOCOL.md`, "Performance".
 - **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
   starts another copy.
+
+## Performance and functionality
+
+- Draw only when visible and dirty. Pause display links and timers when hidden.
+  Sleep between events when idle. Bound caches and release old frames on resize.
+- Honor each resize fence. Draw, attach the fence, commit and flush, then send
+  `resized`. If you cannot commit in time, release it and send `fenceReleased`.
+- Answer `ping` on the main thread with `ack` and the same `seq` within 3 seconds,
+  even when hidden. On `quit` or EOF, stop work and exit cleanly within 2 seconds.
+- Run `cmux helper doctor` to check the helper before handing it off.

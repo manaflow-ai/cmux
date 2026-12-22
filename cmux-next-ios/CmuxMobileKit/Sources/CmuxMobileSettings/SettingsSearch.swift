@@ -32,8 +32,6 @@ struct SettingsSearchAvailability: Equatable, Sendable {
     var cloud = false
     var internalSettings = false
     var developer = false
-    /// Share diagnostics is the person's own switch on this build (``HelpPage/Sharing/choice``).
-    var diagnosticsChoice = false
 }
 
 /// Settings search: every page and setting a person can reach, as ``SettingsSearchEntry`` values, and the
@@ -151,10 +149,8 @@ enum SettingsSearchIndex {
         add("privacy", privacy, [.privacy], Self.privacy, ["security", "lock"])
         add("privacy.faceID", String(localized: "Require Face ID"), in: privacy, [.privacy], Self.privacy, ["passcode", "lock", "biometric", "touch id"])
         add("privacy.folders", String(localized: "Folders on Macs"), in: privacy, [.privacy, .folderAccess], Self.privacy, ["files", "browse", "access"])
-        if available.diagnosticsChoice {
-            add("privacy.diagnostics", String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module),
-                in: privacy, [.privacy], Self.privacy, ["telemetry", "analytics", "crash reports"])
-        }
+        add("privacy.diagnostics", String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module),
+            in: privacy, [.privacy], Self.privacy, ["telemetry", "analytics", "crash reports"])
 
         if available.developer {
             add("developer", String(localized: "Developer"), [.developer], Self.developer,

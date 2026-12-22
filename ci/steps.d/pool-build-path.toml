@@ -103,12 +103,15 @@ inputs = [
   ".github/rust-workspaces.toml",
   ".github/scripts/rust-workspaces.py",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
 set -euo pipefail
 root="$PWD"
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
   bash "$root/scripts/ci/apt-retry.sh" -y clang libclang-dev pkg-config

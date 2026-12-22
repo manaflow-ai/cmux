@@ -44,7 +44,7 @@ impl EffectiveSettings {
         team.defaults = policy_layer(&team.defaults);
         team.enforced = policy_layer(&team.enforced);
         let managed = &ManagedPreferences {
-            forced: policy_layer(&managed.forced),
+            forced: crate::managed::forced_settings(policy_layer(&managed.forced)),
             recommended: policy_layer(&managed.recommended),
         };
         // The file's own old keys likewise answer for the row before a lower layer fills it.

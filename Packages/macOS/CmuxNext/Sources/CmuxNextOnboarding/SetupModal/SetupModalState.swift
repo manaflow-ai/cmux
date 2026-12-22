@@ -1,8 +1,8 @@
-public import AppKit
+import AppKit
 import CmuxNextBrowserImport
-public import CmuxNextDesign
-public import CmuxNextSettings
-public import Foundation
+import CmuxNextDesign
+import CmuxNextSettings
+import Foundation
 public import Observation
 
 /// Ordered essential setup steps in the separated in-window Checklist Rail Onboarding Modal.
@@ -69,12 +69,8 @@ public final class SetupModalState {
         self.mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(mobileQRURL)
         self.mobileQRDataURI = qrGenerator.dataURI(for: self.mobileQRURL)
 
-        let images = self.images
         model.importer.excludeBlockedProfiles = true
-        model.importer.browserFilter = { browser, appURL in
-            browser.listsForBookmarks && !browser.isFoundOnDisk
-                && images.installedBrowserURL(browser, appURL: appURL) != nil
-        }
+        model.importer.browserFilter = ImportStepModel.isSetupBrowser
         LaunchAtLoginItem.readOffMain { [weak self] enabled in
             if let self, !self.didToggleLaunchAtLogin {
                 self.launchAtLogin = enabled

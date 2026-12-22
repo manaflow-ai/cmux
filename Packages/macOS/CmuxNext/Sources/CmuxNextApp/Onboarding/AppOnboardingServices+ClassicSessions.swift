@@ -64,7 +64,7 @@ extension AppOnboardingServices {
         if saved.leftOutPanels { summary.leftTabs = true }
         guard let layout = saved.layout.keeping({ browsers || $0.url == nil }) else { return nil }
         if saved.remote != nil, layout.tabs.contains(where: { $0.scrollback != nil }) { summary.leftSSHScrollback = true }
-        var node = WorkspaceBlueprint.Node.pane([])
+        var node = WorkspaceBlueprint.Node.pane([]), half: String?
         do {
             node = blueprintNode(layout, replays: saved.remote == nil)
             // Recreated in their saved order: each one after the last loose row. An
@@ -81,6 +81,7 @@ extension AppOnboardingServices {
                 if let replay { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
             }
             let id = try await windows.createWorkspace(spawn, on: daemon, into: target, frame: frame)
+            half = id
             await created(id)
             guard let connection = daemon.connection else { throw ClassicImportFailure.noDaemon }
             try await restoreClassicLayout(node, workspaceID: id, browsers: browsers, daemon: daemon, connection: connection)
@@ -92,7 +93,8 @@ extension AppOnboardingServices {
             summary.opened += 1
             return id
         } catch {
-            // A workspace that did not open leaves no saved scrollback behind.
+            // Close the half-made workspace now, before anyone works in it: the retry at the next launch closes it with its terminals.
+            if let half { _ = try? await daemon.connection?.closeWorkspace(WorkspaceKey(rawValue: half), endTerminals: true) }
             for case .terminal(_, let replay?) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
             logger.error("classic session import failed: \(String(describing: error), privacy: .public)")
             throw error
@@ -245,24 +247,22 @@ extension AppOnboardingServices {
         return file
     }
 
-    /// Match within each pane. A terminal that exited during creation must never shift a
-    /// resume to a different terminal. Restore selection even for an unmounted workspace.
+    /// Match within each pane. A terminal that exited during creation must never shift a resume or a title to a
+    /// different terminal: its pane keeps its own titles, and the workspace still comes over. Restores selection too.
     private func restoreClassicTabs(_ layout: ClassicSessionLayout, workspaceID: String, target: String, local: Bool,
                                     daemon: DaemonService, connection: DaemonConnection) async throws -> [SurfaceID: ClassicSessionAgent] {
         let key = WorkspaceKey(rawValue: workspaceID)
-        guard let screen = try await daemon.shape(of: key, after: connection)?.screens.first,
-              screen.layout.paneIDs.count == layout.panes.count else { throw ClassicImportFailure.layoutChanged }
+        guard let screen = try await daemon.shape(of: key, after: connection)?.screens.first else { throw ClassicImportFailure.layoutChanged }
+        guard screen.layout.paneIDs.count == layout.panes.count else { return [:] }
         var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         for (paneID, saved) in zip(screen.layout.paneIDs, layout.panes) {
-            guard let pane = screen.panes.first(where: { $0.handle == paneID }),
-                  pane.surfaces.count == saved.tabs.count else { throw ClassicImportFailure.layoutChanged }
+            guard let pane = screen.panes.first(where: { $0.handle == paneID }), pane.surfaces.count == saved.tabs.count else { continue }
             for (surface, tab) in zip(pane.surfaces, saved.tabs) {
                 if local, tab.url == nil, let agent = tab.agent, agent.autoResume != nil {
                     resumes[surface] = agent
                 }
                 guard let title = tab.title, !title.isEmpty else { continue }
-                if tab.url != nil { try? await connection.renameTab(surface, to: title) }
-                else { try await daemon.renameTab(surface, to: title, in: key, on: connection) }
+                if tab.url != nil { try? await connection.renameTab(surface, to: title) } else { try? await daemon.renameTab(surface, to: title, in: key, on: connection) }
             }
             if pane.surfaces.indices.contains(saved.selectedTab), let model = daemon.store.pane(paneID),
                let tab = daemon.store.tab(surface: pane.surfaces[saved.selectedTab]) {

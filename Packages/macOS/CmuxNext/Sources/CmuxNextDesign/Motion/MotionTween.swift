@@ -1,6 +1,6 @@
 public import AppKit
 import CCmuxMotionFFI
-public import CoreGraphics
+import CoreGraphics
 public import Foundation
 public import CmuxNextDesignTokens
 

@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `appearance.selection` in cmux.json: what the selection fill takes (`CmuxTheme.ThemeSelection`).
 /// "accent" (the default) tints the selected row and tab with the accent, as before; "neutral" keeps

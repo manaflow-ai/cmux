@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice21_step_migration.py"
+lane = "manual"
+reason = "YAML-Exodus Slice 21 verification test for cloud-vm-guest-unit, cmux-tui-installers-unit, cmux-next-notices-unit, and cloud-ops-readers-unit step migrations; run via cmux-ci test and local validation."

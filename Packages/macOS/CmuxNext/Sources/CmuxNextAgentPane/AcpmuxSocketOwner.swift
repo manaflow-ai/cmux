@@ -1,5 +1,5 @@
 import Darwin
-public import Foundation
+import Foundation
 import os
 import CmuxNextCompat
 import CmuxNextWakeups

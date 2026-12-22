@@ -143,6 +143,7 @@ final class ThemeCoordinator {
             if store.accentFollowsArt, let hue = ThemeScope.app.backdropArt?.accentHue { input.accentColor = hue }
             return input
         })
+        (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.appearanceChanged()
     }
 
     func start() {
@@ -252,6 +253,7 @@ final class ThemeCoordinator {
         defer { services.windows.recordSaver.launchRecord.schedule() }
         applies.advance()
         for controller in services.windows.controllers { windowDidChange(controller) }
+        (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.appearanceChanged()
         if forceSurfaces { for entry in Array(services.cache.terminals.values) + services.cache.guestTerminals.values.map(\.entry) { entry.themeBinding.syncSurface(force: true) } }
     }
 

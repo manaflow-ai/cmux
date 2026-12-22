@@ -2,6 +2,15 @@
 
 use super::*;
 
+// npm's `npx`, as npm renames it (`npm_title.rs`).
+#[path = "npm_title.rs"]
+mod npm_title;
+
+/// Whether `who` is server `s` (`runs`), or an `npx` server npm renamed (`npm_title.rs`).
+fn is_server(who: &crate::agent_host::tree::Identity, s: &Sidecar) -> bool {
+    runs(who, s) || npm_title::retitled(who, s)
+}
+
 pub(super) fn unaccounted<'a>(
     found: &'a [crate::agent_host::tree::Under],
     leader: u32,
@@ -56,7 +65,7 @@ pub(super) fn unaccounted<'a>(
             .is_some_and(|who| names_agent(who, w, path) && !names_other_session(who, w));
         let server = |pid: u32| {
             let who = identities.entry(pid).or_insert_with(|| identity_of(pid));
-            who.as_ref().is_some_and(|who| sidecars.iter().any(|s| runs(who, s)))
+            who.as_ref().is_some_and(|who| sidecars.iter().any(|s| is_server(who, s)))
         };
         let below: Vec<u32> = found.iter().filter(|p| p.ppid == only.pid).map(|p| p.pid).collect();
         if agent && !below.is_empty() && below.into_iter().all(server) {
@@ -102,7 +111,7 @@ pub(super) fn unaccounted<'a>(
                 .iter()
                 .find(|(pid, ..)| *pid == p.ppid)
                 .and_then(|(_, l, box_path)| launcher(l, box_path.as_deref()));
-            if sidecars.iter().any(|s| runs(who, s)) {
+            if sidecars.iter().any(|s| is_server(who, s)) {
                 allowed.push(p.pid);
             } else if (p.ppid == leader || in_box.is_some())
                 && let Some(b) = sandbox(who, in_box.map_or(path, |b| b.path.as_deref()), passed_on)
