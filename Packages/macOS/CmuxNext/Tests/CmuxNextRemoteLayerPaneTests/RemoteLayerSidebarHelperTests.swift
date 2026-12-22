@@ -354,9 +354,9 @@ struct RemoteLayerSidebarHelperTests {
         let runtime = try #require(host.session?.runtime)
         runtime.supervising = true // `CMUXHelperBackground`, or Open at Launch
         rig.launcher.exit(.signaled(11))
-        try await Sessions.until { host.session?.phase == .starting }
+        // cmux's own sidebar shows before any restart: the clock is still, so nothing starts the helper again meanwhile.
+        try await Sessions.until { host.session?.phase == .starting && host.view?.isHidden == true }
         #expect(!host.isDrawn)
-        #expect(host.view?.isHidden == true)
         // A second later cmux starts it again, with no question: the first restart is not worth a card.
         try await Sessions.until { rig.clock.sleeperDeadlines.contains { $0.offset == .seconds(1) } }
         #expect(rig.card.shown.isEmpty)
