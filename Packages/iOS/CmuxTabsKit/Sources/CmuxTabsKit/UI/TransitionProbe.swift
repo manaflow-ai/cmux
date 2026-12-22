@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG
+import Darwin
 import ObjectiveC
 import QuartzCore
 import UIKit
@@ -62,8 +63,23 @@ enum TransitionProbe {
     }
 
     /// Appends one summary line to `Documents/tabs-zoom-frames.jsonl` and stdout.
-    static func write(_ summary: ZoomFrameLog.Summary) {
-        guard let data = try? JSONEncoder().encode(summary), let line = String(data: data, encoding: .utf8) else { return }
+    static func write(_ summary: ZoomFrameLog.Summary, extra: [String: Any] = [:]) {
+        guard let data = try? JSONEncoder().encode(summary),
+              var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        row.merge(extra) { _, new in new }
+        // The wall and media clocks as the row ends, for lining it up with a screen recording of the
+        // run (`ui-video.mp4`, whose start the run logs on the wall clock).
+        row["wallEnd"] = (Date().timeIntervalSince1970 * 1000).rounded() / 1000
+        row["mediaEnd"] = (CACurrentMediaTime() * 1000).rounded() / 1000
+        // The machine's load as the row ends (a simulator app reads its Mac's): a frame missed on a
+        // Mac running hundreds of threads besides is read beside it.
+        var load = [0.0, 0.0, 0.0]
+        if getloadavg(&load, 3) == 3 { row["hostLoad"] = (load[0] * 10).rounded() / 10 }
+        row["hostCores"] = ProcessInfo.processInfo.activeProcessorCount
+        // On the touch log's clock: the transition began about `durationMs` before this.
+        row["writtenAt"] = (CACurrentMediaTime() * 1000).rounded() / 1000
+        guard let merged = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              let line = String(data: merged, encoding: .utf8) else { return }
         print("TABZOOM_FRAMES \(line)")
         guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let url = dir.appendingPathComponent("tabs-zoom-frames.jsonl")
