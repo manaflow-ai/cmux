@@ -172,6 +172,19 @@ final class Client {
             usleep(20000)
             post(.leftMouseUp, point)
             return ["ms": now() - t]
+        case "drag":  // the left button held from (x, y) to (tx, ty) in small steps, as a hand does
+            let to = CGPoint(x: q["tx"] as? Double ?? 0, y: q["ty"] as? Double ?? 0)
+            post(.mouseMoved, point)
+            usleep(200_000)
+            post(.leftMouseDown, point)
+            usleep(100_000)
+            for i in 1...20 {
+                post(.leftMouseDragged, CGPoint(x: point.x + (to.x - point.x) * Double(i) / 20, y: point.y + (to.y - point.y) * Double(i) / 20))
+                usleep(12_000)
+            }
+            usleep(100_000)
+            post(.leftMouseUp, to)
+            return [:]
         case "wheel":
             post(.mouseMoved, point)
             let w = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(q["dy"] as? Int ?? 0), wheel2: 0, wheel3: 0)

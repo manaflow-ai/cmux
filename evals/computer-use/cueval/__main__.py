@@ -29,8 +29,10 @@ def main(argv=None) -> int:
     m.add_argument("--settle", type=float, default=0.3)
 
     ax = sub.add_parser("ax", help="a helper app in a cmux pane against its own window, by accessibility (a leased Mac)")
-    ax.add_argument("--condition", required=True, choices=["direct", "direct-first", "copy", "standalone"])
+    ax.add_argument("--condition", required=True, choices=["direct", "direct-first", "copy", "copy-new", "standalone"],
+                    help="copy-new: this cmux with an older helper (--helper-from), which it can only show as its copy")
     ax.add_argument("--app", required=True, help="the .app whose bundled sample has the reminders helper")
+    ax.add_argument("--helper-from", metavar="APP", help="take the sample helper from another .app")
     ax.add_argument("--axclient", required=True, help="ax/axclient.swift, built")
     ax.add_argument("--cua-driver", required=True)
     ax.add_argument("--rounds", type=int, default=4)
@@ -40,6 +42,7 @@ def main(argv=None) -> int:
     ax.add_argument("--tool", action="append", default=[], metavar="NAME=PATH", help="another client (ax_clients.py), more than once")
     ax.add_argument("--serve", action="store_true", help="the test Mac's side of ax-agent")
     ax.add_argument("--notes", action="store_true", help="what a tool author meets: processes, notifications, menus, a frozen helper")
+    ax.add_argument("--moves", action="store_true", help="how long a held element's frame stays old after the window or pane moves")
     ax.add_argument("--typesafe", metavar="PYTHON", help="with --ocr: also look through typesafe-computer-use, installed in this Python")
     ax.add_argument("--ocr", type=int, metavar="LOOKS", help="the screenshot, OCR and click tier instead, LOOKS per scroll speed")
     ax.add_argument("--out", default="out")
@@ -121,17 +124,20 @@ def main(argv=None) -> int:
         ax_agent.run(a.condition, a.serve, a.driver, a.model, [int(t) for t in a.trials.split(",")], a.out)
         return 0
     if a.cmd == "ax":
-        from . import ax_notes, ax_ocr, ax_tier
+        from . import ax_moves, ax_notes, ax_ocr, ax_tier
         if a.serve:
             ax_tier.serve(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
             return 0
         if a.notes:
             ax_notes.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
             return 0
+        if a.moves:
+            ax_moves.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session, a.only, a.helper_from)
+            return 0
         if a.ocr:
             ax_ocr.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.ocr, a.session, a.typesafe)
             return 0
-        ax_tier.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session, a.only, a.clients, a.tool)
+        ax_tier.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session, a.only, a.clients, a.tool, a.helper_from)
         return 0
     if a.cmd == "tools":
         rs = tooltier.run(a.arm, a.out, settle=a.settle)

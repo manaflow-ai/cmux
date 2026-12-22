@@ -63,7 +63,8 @@ class Invalid(Exception):
 class App:
     """The reminders app in one condition, with a recorder that has the keyboard beside it."""
 
-    def __init__(self, condition: str, app: str, run: str, raw: Raw, cua_bin: str):
+    def __init__(self, condition: str, app: str, run: str, raw: Raw, cua_bin: str, helper_from: str | None = None):
+        self.helper_from = helper_from  # another .app's sample: an older one makes a new cmux show its copy
         self.condition, self.app, self.run, self.raw, self.cua_bin = condition, app, os.path.abspath(run), raw, cua_bin
         self.base = os.path.join(self.run, "eval")
         self.pane = 1
@@ -102,7 +103,7 @@ class App:
         return self.rpc("action.run", {"action": name, "origin": "script", "focus": True})
 
     def start(self) -> None:
-        binary = os.path.join(self.app, SAMPLE)
+        binary = os.path.join(self.helper_from or self.app, SAMPLE)
         if self.in_pane:
             self._start_cmux(binary)
         else:
@@ -198,6 +199,8 @@ class App:
             raise RuntimeError(f"the helper is not running: {self.layer(tab)}")
         if self.condition.startswith("direct") and not wait(lambda: self.layer(tab).get("ax_own_elements"), 10):
             raise RuntimeError("the pane shows the copy, not the helper's own elements")
+        if self.condition.startswith("copy") and self.layer(tab).get("ax_own_elements"):
+            raise RuntimeError("the pane shows the helper's own elements, not the copy")
         self.helper = self.layer(tab)["pid"]
         return tab
 
@@ -888,12 +891,12 @@ def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
 
 
 def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds: int, session: int, only: str | None = None,
-        clients: str | None = None, tools: list[str] = ()) -> None:
+        clients: str | None = None, tools: list[str] = (), helper_from: str | None = None) -> None:
     raw = Raw(axclient)
     if not raw.ask("trusted")["trusted"]:
         raise SystemExit("this Mac gives the accessibility client no permission")
     os.makedirs(out, exist_ok=True)
-    app = App(condition, app_path, os.path.join(out, f"run-{condition}-{session}"), raw, cua)
+    app = App(condition, app_path, os.path.join(out, f"run-{condition}-{session}"), raw, cua, helper_from)
     path = os.path.join(out, "ax-tool.jsonl")
     try:
         app.start()
