@@ -298,7 +298,7 @@ fn host_snapshot_negotiates_terminal_metadata_at_the_stream_boundary() {
     let mut adopted = crate::terminal_metadata::TerminalMetadata::default();
     adopted.restore_directory_host(&snapshot.replay);
     adopted.observe_output(b"\x1b]1337;CurrentDir=/usr\x07");
-    assert!(adopted.remote_directory);
+    assert_eq!(adopted.directory_host, crate::terminal_metadata::DirectoryHost::Foreign);
     assert_eq!(
         read_required_frame(&mut client_stream, "colors").unwrap().kind,
         MessageKind::Colors

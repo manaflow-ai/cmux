@@ -14,7 +14,7 @@ fn home() -> Option<String> {
 }
 
 #[test]
-fn a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
+fn cmux_next_a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let terminal = surface.terminal_public_id().cloned().unwrap();
@@ -41,6 +41,23 @@ fn a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
     assert_eq!(report(b"\x1b]7;file://other.invalid/usr\x07"), Some(local.clone()));
     assert_eq!(report(b"\x1b]1337;RemoteHost=user@other.invalid\x07"), Some(local.clone()));
     assert_eq!(report(b"\x1b]1337;CurrentDir=/usr\x07"), Some(local.clone()));
+    // A second foreign report, even from a different shell integration,
+    // must not make the following bare path local.
+    assert_eq!(report(b"\x1b]7;kitty-shell-cwd://other.invalid/usr\x07"), Some(local.clone()));
+    assert_eq!(report(b"\x1b]1337;CurrentDir=/usr\x07"), Some(local.clone()));
+    // A host announcement alone leaves the foreign /usr in the VT.
+    // Flush each read before the next one: an intermediate publication
+    // would replace the last local directory for good.
+    assert_eq!(report(b"\x1b]1337;RemoteHost=user@localhost\x07"), Some(local.clone()));
+    assert_eq!(surface.inherited_cwd(), None);
+    assert_eq!(report(b"prompt\x1b]1337;CurrentDir=/us"), Some(local.clone()));
+    assert_eq!(surface.presented_directory(), None);
+    assert_eq!(report(b"r\x07"), Some("/usr".into()));
+    assert_eq!(
+        report(format!("\x1b]7;file://localhost{local}\x07").as_bytes()),
+        Some(local.clone())
+    );
+
     // A hostless report of a folder that is not on this machine.
     let missing = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
     let hostless = format!(
@@ -57,7 +74,7 @@ fn a_respawn_starts_in_the_last_local_folder_not_another_hosts() {
 }
 
 #[test]
-fn a_respawn_skips_a_deleted_folder_for_the_last_one_that_exists() {
+fn cmux_next_a_respawn_skips_a_deleted_folder_for_the_last_one_that_exists() {
     let gone = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
     let gone = gone.to_string_lossy().into_owned();
     let kept = std::env::temp_dir().to_string_lossy().into_owned();

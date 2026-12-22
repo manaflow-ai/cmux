@@ -386,12 +386,12 @@ impl PtyTerminalRuntime {
     /// [`PtyTerminalRuntime::record_directory`] of `term`'s pwd, after an
     /// output chunk: the pwd is read into a `String` only when it changed.
     pub(super) fn record_terminal_directory(&self, term: &Terminal) {
-        let remote = {
+        let host = {
             let metadata =
                 self.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            metadata.remote_directory
+            metadata.directory_host
         };
-        if remote {
+        if host != crate::terminal_metadata::DirectoryHost::Local {
             // Even a first report from a foreign shell clears the launch
             // folder. Its raw path never becomes a local cwd candidate.
             if !self.directory_reported.swap(true, Ordering::AcqRel) {

@@ -61,7 +61,7 @@ fn holder_children_identify_as_cmux() {
 }
 
 #[test]
-fn shell_launch_rechecks_the_directory_without_redirecting_a_program() {
+fn cmux_next_shell_launch_rechecks_the_directory_without_redirecting_a_program() {
     let path = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
     std::fs::create_dir(&path).unwrap();
     let requested = path.to_string_lossy().into_owned();
@@ -79,7 +79,7 @@ fn shell_launch_rechecks_the_directory_without_redirecting_a_program() {
 }
 
 #[test]
-fn holder_replay_keeps_a_foreign_directory_out_of_inheritance() {
+fn cmux_next_holder_replay_keeps_a_foreign_directory_out_of_inheritance() {
     let mux = Mux::new_for_test("holder-remote-cwd", SurfaceOptions::default());
     let spawn = |id| {
         let opts = SurfaceOptions { cwd: Some("/tmp".into()), ..SurfaceOptions::default() };
@@ -307,4 +307,63 @@ fn holder_replay_stops_when_shutdown_revokes_the_read() {
     drop(surface);
     drop(mux);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cmux_next_split_holder_prologue_never_publishes_the_remote_path() {
+    use cmux_holder::link::TerminalSink;
+
+    let mux = Mux::new_for_test("holder-directory-split", SurfaceOptions::default());
+    let first =
+        Surface::spawn_for_test(99, SurfaceOptions::default(), Arc::downgrade(&mux)).unwrap();
+    first
+        .apply_stream_output_for_test(
+            b"\x1b]1337;RemoteHost=user@other.invalid\x07\x1b]1337;CurrentDir=/usr\x07",
+        )
+        .unwrap();
+    let prologue = holder_prologue(first.as_pty().unwrap(), 64 * 1024, &mut || {});
+    let sink = crate::holder_runtime::HolderSink::new(0);
+    sink.prologue(0, &prologue);
+    // The sink takes any shell-activity prefix off the wire before parsing.
+    let replay = sink.pending().head;
+    let marker = crate::terminal_metadata::DirectoryHost::Foreign.marker();
+    let at = memchr::memmem::find(&replay, marker).expect("a foreign marker");
+    assert!(memchr::memmem::find(&replay[..at], b"\x1b]7;/usr").is_some());
+
+    // Force a publication after the VT's hostless OSC 7, midway through
+    // the marker. A later clear cannot undo a write to the relaunch row.
+    let adopted = mux.new_workspace(None, Some((80, 24))).unwrap();
+    let terminal = adopted.terminal_public_id().unwrap();
+    let saved = || {
+        let registry = mux.workspace_registry.lock().unwrap();
+        let host = registry.terminal_host_id(terminal).unwrap().unwrap();
+        registry.terminal_relaunch_record(&host).unwrap().unwrap().cwd
+    };
+    adopted.apply_stream_output_for_test(b"\x1b]7;file://localhost/tmp\x07").unwrap();
+    adopted.publish_pending_directory();
+    assert_eq!(saved().as_deref(), Some("/tmp"));
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        Arc::default(),
+        PendingBells::default(),
+        None,
+        None,
+        Some(sink.clone()),
+    );
+    let mut read = |limit: usize| {
+        let n = parser
+            .read(adopted.as_pty().unwrap(), |buf| Ok(sink.read_for_test(&mut buf[..limit])))
+            .unwrap();
+        assert_eq!(n, limit);
+        let events = parser.take_pending();
+        parser.publisher().publish(&adopted, events);
+        adopted.publish_pending_directory();
+        assert_eq!(saved().as_deref(), Some("/tmp"));
+    };
+    let split = at + marker.len() / 2;
+    read(split);
+    assert_ne!(adopted.inherited_cwd().as_deref(), Some("/usr"));
+    read(replay.len() - split);
+    assert_eq!(adopted.inherited_cwd(), None);
+    assert_eq!(adopted.presented_directory(), None);
 }

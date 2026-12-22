@@ -270,7 +270,7 @@ fn a_resource_commit_publishes_only_the_directory_reports_that_wait() {
 }
 
 #[test]
-fn foreign_and_missing_directory_reports_clear_the_local_folder() {
+fn cmux_next_foreign_and_missing_directory_reports_clear_the_local_folder() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let report = |bytes: &[u8]| {
@@ -283,10 +283,11 @@ fn foreign_and_missing_directory_reports_clear_the_local_folder() {
     assert_eq!(surface.presented_directory(), None);
     assert_eq!(report(b"\x1b]7;kitty-shell-cwd://localhost/usr\x07").as_deref(), Some("/usr"));
     assert_eq!(report(b"\x1b]7;kitty-shell-cwd://other.invalid/usr\x07"), None);
+    assert_eq!(report(b"\x1b]1337;CurrentDir=/usr\x07"), None);
     report(b"\x1b]1337;RemoteHost=test@other.inv");
     assert_eq!(report(b"alid\x07\x1b]1337;CurrentDir=/usr\x07"), None);
     assert_eq!(surface.pwd(), None);
-    report(b"\x1b]1337;RemoteHost=test@localhost\x07");
+    assert_eq!(report(b"\x1b]1337;RemoteHost=test@localhost\x07"), None);
     assert_eq!(report(b"\x1b]1337;CurrentDir=/usr\x07").as_deref(), Some("/usr"));
     assert_eq!(report(b"\x1b]7;file://localhost/tmp\x07").as_deref(), Some("/tmp"));
     let missing = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
