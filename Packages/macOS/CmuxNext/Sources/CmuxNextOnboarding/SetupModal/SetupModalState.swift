@@ -69,12 +69,10 @@ public final class SetupModalState {
         self.mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(mobileQRURL)
         self.mobileQRDataURI = qrGenerator.dataURI(for: self.mobileQRURL)
 
-        let images = self.images
         model.importer.excludeBlockedProfiles = true
-        model.importer.browserFilter = { browser, appURL in
-            browser.listsForBookmarks && !browser.isFoundOnDisk
-                && images.installedBrowserURL(browser, appURL: appURL) != nil
-        }
+        // Show every readable browser profile, including folders discovered on
+        // disk and profiles whose app bundle is no longer registered.
+        model.importer.browserFilter = { browser, _ in browser.listsForBookmarks }
         LaunchAtLoginItem.readOffMain { [weak self] enabled in
             if let self, !self.didToggleLaunchAtLogin {
                 self.launchAtLogin = enabled

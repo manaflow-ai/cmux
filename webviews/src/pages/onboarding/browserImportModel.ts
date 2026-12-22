@@ -126,7 +126,7 @@ const NON_BROWSER_IMPORT_NAMES = new Set([
 
 export function isActualWebBrowserRow(row: BrowserImportRow): boolean {
   const id = (row.browser ?? row.id ?? "").toLowerCase();
-  if (id.startsWith("found.") || NON_BROWSER_IMPORT_IDS.has(id)) return false;
+  if (NON_BROWSER_IMPORT_IDS.has(id)) return false;
   const name = row.browserName.trim().toLowerCase();
   if (NON_BROWSER_IMPORT_NAMES.has(name)) return false;
   return true;
