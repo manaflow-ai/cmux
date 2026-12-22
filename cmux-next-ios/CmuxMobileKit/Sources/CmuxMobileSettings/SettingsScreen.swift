@@ -90,6 +90,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 // when the root injected no billing model (billing off in v1,
                 // BillingGate; mock, DEBUG, staging).
                 MobileSettingsPlanSection()
+                // Keep the feedback entry point close to the account and plan controls so it is
+                // available without hunting through the root settings list.
+                feedbackSection(proxy)
                 if let team = store.activeTeam {
                     Section {
                         NavigationLink(value: SettingsRoute.team) {
@@ -201,7 +204,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                     }
                 }
-                feedbackSection(proxy)
                 Section {
                     // Help, Troubleshooting and Support, Diagnostics and Copy Logs: one nested page.
                     NavigationLink(value: SettingsRoute.help) {

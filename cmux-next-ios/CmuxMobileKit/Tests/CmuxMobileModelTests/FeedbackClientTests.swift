@@ -137,7 +137,7 @@ import Testing
 
     @Test func matchesServerLimits() throws {
         let client = FeedbackClient()
-        let full = String(repeating: "🙂", count: 2_000)
+        let full = String(repeating: "🙂", count: 6_000)
         _ = try client.makeRequest(email: "you@example.com", message: full)
         #expect(throws: FeedbackSubmissionError.messageTooLong) {
             try client.makeRequest(email: "you@example.com", message: full + "!")

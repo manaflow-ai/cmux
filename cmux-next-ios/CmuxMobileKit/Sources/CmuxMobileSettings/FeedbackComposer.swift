@@ -55,7 +55,7 @@ final class FeedbackDraft {
         }
         if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "limit" { message = "My screen recording is too large." }
         if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "combined" { message = "Could I pin a workspace?" }
-        if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "long" { message = String(String(repeating: "Please keep the last tab selected. ", count: 125).prefix(4001)) }
+        if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "long" { message = String(String(repeating: "Please keep the last tab selected. ", count: 400).prefix(12_001)) }
     }
     #endif
 
@@ -435,7 +435,7 @@ enum FeedbackStrings {
     static let sent = String(localized: "mobile.feedback.sent", defaultValue: "Feedback sent. Thanks for helping improve cmux.", bundle: .module)
     static let error = String(localized: "mobile.feedback.error", defaultValue: "Couldn’t send feedback. Check your connection and try again.", bundle: .module)
     static let send = String(localized: "mobile.feedback.title", defaultValue: "Send feedback", bundle: .module)
-    static let tooLong = String(localized: "mobile.feedback.tooLong", defaultValue: "Shorten your feedback to 4,000 characters or fewer.", bundle: .module)
+    static let tooLong = String(localized: "mobile.feedback.tooLong", defaultValue: "Shorten your feedback to 12,000 characters or fewer.", bundle: .module)
     static let photos = String(localized: "mobile.feedback.photos", defaultValue: "Photos & videos", bundle: .module)
     static let files = String(localized: "mobile.feedback.files", defaultValue: "Files", bundle: .module)
     static let attachments = String(localized: "mobile.feedback.attachments", defaultValue: "Add attachment", bundle: .module)

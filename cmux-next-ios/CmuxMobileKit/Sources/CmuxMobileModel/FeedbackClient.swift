@@ -196,7 +196,9 @@ public struct FeedbackClient: Sendable {
     public typealias UploadTransport = @Sendable (URLRequest, Data, @escaping @Sendable (Double) -> Void) async throws -> (Data, URLResponse)
     public typealias ProgressHandler = @Sendable (Double) -> Void
 
-    public static let messageLimit = 4_000
+    /// Keep reports useful for longer reproductions while bounding the multipart request.
+    /// The web endpoint validates the same limit.
+    public static let messageLimit = 12_000
     public static let maxAttachmentCount = 10
     public static let maxAttachmentBytes = 4 * 1024 * 1024
     public static let maxTotalAttachmentBytes = 4 * 1024 * 1024

@@ -38,10 +38,9 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         let field = app.textViews["settings.feedback.field"].firstMatch
         let send = app.buttons["settings.feedback.send"].firstMatch
         let metadata = app.buttons["settings.feedback.metadata"].firstMatch
-        for _ in 0..<5 {
-            if field.exists && field.isHittable && metadata.exists && metadata.isHittable { break }
-            app.swipeUp(velocity: 950)
-        }
+        XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(field.frame.minY < app.windows.firstMatch.frame.height * 0.72,
+                      "Feedback row should remain near the top of Settings.\n\(app.debugDescription)")
         XCTAssertTrue(field.isHittable && send.isHittable && metadata.isHittable, app.debugDescription)
         return app
     }
@@ -160,7 +159,7 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         let app = launch(appearance, outcome: "error", selection: "long")
         defer { app.terminate() }
         XCTAssertFalse(app.buttons["settings.feedback.send"].firstMatch.isEnabled)
-        XCTAssertEqual(app.staticTexts["settings.feedback.status"].firstMatch.label, "Shorten your feedback to 4,000 characters or fewer.")
+        XCTAssertEqual(app.staticTexts["settings.feedback.status"].firstMatch.label, "Shorten your feedback to 12,000 characters or fewer.")
         shot(app, "feedback-\(appearance)-limit")
     }
 

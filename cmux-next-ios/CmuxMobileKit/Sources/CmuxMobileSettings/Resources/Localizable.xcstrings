@@ -830,15 +830,15 @@
     "mobile.feedback.tooLong": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Shorten your feedback to 4,000 characters or fewer."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Shorten your feedback to 12,000 characters or fewer."}},
         "de": {"stringUnit": {"state": "translated", "value": "Kürze dein Feedback auf höchstens 4.000 Zeichen."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Limitez vos commentaires à 4 000 caractères."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "اختصر ملاحظاتك إلى ٤٬٠٠٠ حرف أو أقل."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Acorta tus comentarios a un máximo de 4000 caracteres."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "請將意見縮短至 4,000 個字元以內。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请将反馈缩短至 4,000 个字符以内。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "의견을 4,000자 이내로 줄여 주세요."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを4,000文字以内にしてください。"}}
+        "fr": {"stringUnit": {"state": "translated", "value": "Limitez vos commentaires à 12 000 caractères."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اختصر ملاحظاتك إلى ١٢٬٠٠٠ حرف أو أقل."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Acorta tus comentarios a un máximo de 12000 caracteres."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "請將意見縮短至 12,000 個字元以內。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请将反馈缩短至 12,000 个字符以内。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "의견을 12,000자 이내로 줄여 주세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを12,000文字以内にしてください。"}}
       }
     },
     "mobile.feedback.attachments": {

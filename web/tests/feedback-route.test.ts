@@ -86,6 +86,22 @@ describe("feedback route", () => {
     expect(sendEmail).toHaveBeenCalled();
   });
 
+  test("accepts feedback up to 12,000 characters and rejects longer reports", async () => {
+    const accepted = new FormData();
+    accepted.set("email", "user@example.test");
+    accepted.set("message", "x".repeat(12_000));
+    const acceptedResponse = await POST(new Request("https://cmux.test/api/feedback", { method: "POST", body: accepted }));
+    expect(acceptedResponse.status).toBe(200);
+
+    sendEmail.mockClear();
+    const rejected = new FormData();
+    rejected.set("email", "user@example.test");
+    rejected.set("message", "x".repeat(12_001));
+    const rejectedResponse = await POST(new Request("https://cmux.test/api/feedback", { method: "POST", body: rejected }));
+    expect(rejectedResponse.status).toBe(400);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
   test("uses the iOS version and build in the subject and discloses safe metadata", async () => {
     const form = new FormData();
     form.set("email", "user@example.test");

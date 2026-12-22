@@ -8,6 +8,7 @@ import { reportMissingRateLimitRule } from "../../../services/rateLimitObservabi
 import { recordSpanError, setSpanAttributes, withApiRouteSpan } from "../../../services/telemetry";
 
 const feedbackRecipient = "feedback@manaflow.com";
+const maxMessageLength = 12_000;
 const maxAttachmentCount = 10;
 const maxAttachmentBytes = 4 * 1024 * 1024;
 // Keep multipart requests below Vercel Functions' 4.5 MB request-body limit.
@@ -34,7 +35,7 @@ const allowedAttachmentTypes = new Set([
 
 const feedbackSchema = z.object({
   email: z.string().trim().email().max(320),
-  message: z.string().trim().min(1).max(4000),
+  message: z.string().trim().min(1).max(maxMessageLength),
   buildType: z.string().trim().max(20).optional().default(""),
   channel: z.string().trim().max(40).optional().default(""),
   appVersion: z.string().trim().max(120).optional().default(""),
