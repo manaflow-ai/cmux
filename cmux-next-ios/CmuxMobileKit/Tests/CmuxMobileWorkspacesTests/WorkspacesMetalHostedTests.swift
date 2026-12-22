@@ -58,5 +58,44 @@ import UIKit
         view.layoutIfNeeded()
         #expect(controller.hostedMeasures == first + 1)
     }
+
+    /// A Dynamic Type change measures the hosted items again at the new size: a Mac line kept its old height, so the
+    /// rows under it sat where the old size put them (the verifier's pass 1, 2026-12-22).
+    @Test func aTextSizeChangeMeasuresTheHostedItemsAgain() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.traitOverrides.preferredContentSizeCategory = .large
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(Text("MacBook Pro · Last seen 2h ago").font(.subheadline)) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        controller.update(model: model(version: 1), actions: actions, animated: false, membershipKey: 0)
+        view.layoutIfNeeded()
+        turn()
+        let before = try #require(controller.snapshots.hostedHeights["loading.m1"])
+        let measured = controller.hostedMeasures
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        window.layoutIfNeeded()
+        view.layoutIfNeeded()
+        turn()
+        #expect(controller.hostedMeasures > measured, "measured again at the new size")
+        let after = try #require(controller.snapshots.hostedHeights["loading.m1"])
+        #expect(after > before, "taller at AX-XL: \(before) -> \(after)")
+        #expect(controller.hostedTextSize == .accessibilityExtraLarge)
+    }
 }
 #endif

@@ -142,6 +142,8 @@ final class WorkspacesMetalController: NSObject {
     /// The item each hosted view was measured for, and the list's width then.
     private var hostedItems: [String: WorkspacesListItem] = [:]
     private var hostedWidth: CGFloat = 0
+    /// The text size the hosted items were measured at: another size measures them again (`textSizeChanged`).
+    var hostedTextSize: UIContentSizeCategory?
     /// SwiftUI items measured (tests).
     private(set) var hostedMeasures = 0
     private var bottomRoom: CGFloat = 0
@@ -215,6 +217,7 @@ final class WorkspacesMetalController: NSObject {
         press.delegate = self
         list.scrollView.addGestureRecognizer(press)
         installSwipe(on: list)
+        watchTextSize(on: list)
         // The renderer is the scroll view's delegate: the pull and an open swipe read its offset here.
         offsetObservation = list.scrollView.observe(\.contentOffset, options: []) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.offsetChanged() }
@@ -554,7 +557,7 @@ final class WorkspacesMetalController: NSObject {
 
     /// Mac lines, the all-asleep note and the loading placeholders: the owner's SwiftUI views (`actions.content`)
     /// over the rows that keep their room, measured at the list's width.
-    private func updateHosted() {
+    func updateHosted() {
         guard let list, let actions else { return }
         var changed = false
         var keep: Set<String> = []
@@ -563,7 +566,8 @@ final class WorkspacesMetalController: NSObject {
             keep.insert(id)
             // The same item at the same width: its view and height stand (as the UIKit list reconfigures only the
             // cells whose items changed). Measuring a SwiftUI view again is most of a whole update's time.
-            if hosted[id] != nil, hostedItems[id] == item, hostedWidth == width, width > 0 { continue }
+            if hosted[id] != nil, hostedItems[id] == item, hostedWidth == width, width > 0,
+               hostedTextSize == list.traitCollection.preferredContentSizeCategory { continue }
             let view = actions.content(id, item)
             let host: UIHostingController<AnyView>
             if let known = hosted[id] {
@@ -593,7 +597,10 @@ final class WorkspacesMetalController: NSObject {
             hostedItems[id] = nil
             snapshots.hostedHeights[id] = nil
         }
-        if width > 0 { hostedWidth = width }
+        if width > 0 {
+            hostedWidth = width
+            hostedTextSize = list.traitCollection.preferredContentSizeCategory
+        }
         if changed {
             list.apply(snapshots.snapshot(shownSections, items: items, now: SurfaceMinuteClock.workspaces.now), animated: false)
         }
