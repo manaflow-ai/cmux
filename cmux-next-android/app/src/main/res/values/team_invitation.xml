@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">Invite</string>
+    <string name="team_invite_to">Invite to %1$s</string>
+    <string name="team_invite_action">Invite to team</string>
+    <string name="team_invite_message">They’ll get an email invitation to join.</string>
+    <string name="team_invite_email">Email</string>
+    <string name="team_invite_invalid_email">Enter a valid email address.</string>
+    <string name="team_invite_sent">Invitation sent</string>
+    <string name="team_invite_failed">Couldn’t send the invitation.</string>
+    <string name="team_invite_unavailable">Invite links need the cmux service.</string>
+    <string name="team_appearance_action">Change color and icon</string>
+    <string name="team_copy_name">Copy team name</string>
+</resources>
