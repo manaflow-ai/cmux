@@ -674,7 +674,7 @@ public final class DaemonService {
             await closeTicket(ticket, label: label, error: DaemonError.timedOut(what))
             return .unknown
         } catch {
-            logCommandFailure(label, error: error)
+            CommandFailureDiagnostic.record(label, error: error, on: self)
             await closeTicket(ticket, label: label, error: error)
             if case DaemonError.command(_, _, let code, _, _) = error { return .failed(code: code) }
             return .failed(code: nil)
@@ -724,7 +724,7 @@ public final class DaemonService {
             await closeTicket(ticket, label: label, error: nil, replying: connection)
             return nil
         } catch {
-            logCommandFailure(label, error: error)
+            CommandFailureDiagnostic.record(label, error: error, on: self)
             await closeTicket(ticket, label: label, error: error)
             return workFailure(label, error)
         }

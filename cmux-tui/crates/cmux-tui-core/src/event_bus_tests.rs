@@ -14,6 +14,7 @@ fn kinds(events: &[MuxEvent]) -> Vec<&'static str> {
             MuxEvent::TreeSelectionChanged(_) => "selection",
             MuxEvent::TitleChanged { .. } => "title",
             MuxEvent::Empty => "empty",
+            MuxEvent::SurfaceExited(..) => "exited",
             _ => "other",
         })
         .collect()
@@ -45,6 +46,21 @@ fn a_tree_changed_after_another_event_is_kept_in_order() {
     bus.emit(MuxEvent::TreeChanged);
     bus.emit(MuxEvent::TreeChanged);
     assert_eq!(kinds(&drain(&receiver)), ["tree", "selection", "tree", "title", "tree"]);
+}
+
+/// `Empty` drops what a quitting client no longer needs, but keeps what tells a client that
+/// stays connected the tree changed: the exit detach of the last workspace announces its close
+/// as `TreeChanged` (feedback ssh-last-exit: the Mac kept a dead SSH workspace).
+#[test]
+fn empty_keeps_the_pending_tree_changed_and_exit_ahead_of_it() {
+    let bus = MuxEventBroadcaster::default();
+    let receiver = bus.subscribe();
+    bus.emit(MuxEvent::terminal_title(7, Arc::from("t")));
+    bus.emit(MuxEvent::SurfaceExited(7, None));
+    bus.emit(MuxEvent::TreeChanged);
+    bus.emit(MuxEvent::TreeSelectionChanged(None));
+    bus.emit(MuxEvent::Empty);
+    assert_eq!(kinds(&drain(&receiver)), ["exited", "tree", "empty"]);
 }
 
 #[test]
