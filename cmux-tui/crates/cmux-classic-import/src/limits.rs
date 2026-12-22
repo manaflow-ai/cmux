@@ -20,18 +20,13 @@ pub const MAX_PANELS_PER_WORKSPACE: usize = 256;
 const MAX_TOTAL_PANELS: usize = 4_096;
 const MAX_LAYOUT_DEPTH: usize = 64;
 const MAX_LAYOUT_NODES: usize = 8_192;
-const MAX_JSON_NODES: usize = 100_000;
-const MAX_ENCODED_JSON_TOKENS: usize = 200_000;
+/// Room for [`MAX_TOTAL_PANELS`] panels of about 100 values each, twice over.
+const MAX_JSON_NODES: usize = 1_000_000;
+const MAX_ENCODED_JSON_TOKENS: usize = 2_000_000;
 const MAX_JSON_DEPTH: usize = 128;
 const MAX_METADATA_STRING_BYTES: usize = 64 * 1024;
-const MAX_ENCODED_STRING_BYTES: usize = 16 * 1024 * 1024;
-const MAX_TOTAL_ENCODED_STRING_BYTES: usize = 160 * 1024 * 1024;
 pub const MAX_SCROLLBACK_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TOTAL_SCROLLBACK_BYTES: usize = 128 * 1024 * 1024;
-/// Opaque base64 blobs Classic writes that cmux NEXT does not read (e.g. WKWebView.interactionState).
-pub const MAX_OPAQUE_BLOB_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_TOTAL_OPAQUE_BLOB_BYTES: usize = 128 * 1024 * 1024;
-
 /// What one decode has spent so far.
 #[derive(Default)]
 pub struct Budget {
@@ -39,21 +34,21 @@ pub struct Budget {
     layout_nodes: usize,
     json_nodes: usize,
     scrollback_bytes: usize,
-    opaque_blob_bytes: usize,
 }
 
-fn is_opaque_blob_key(key: Option<&str>) -> bool {
-    matches!(
-        key,
-        Some(
-            "interactionState"
-                | "interaction_state"
-                | "sessionState"
-                | "session_state"
-                | "faviconData"
-                | "favicon_data"
-        )
-    )
+impl Budget {
+    /// Whether a string of `length` bytes under `key` comes over, counting it when it does.
+    fn keeps(&mut self, key: Option<&str>, length: usize) -> bool {
+        if key != Some("scrollback") {
+            return length <= MAX_METADATA_STRING_BYTES;
+        }
+        let fits = length <= MAX_SCROLLBACK_BYTES
+            && self.scrollback_bytes + length <= MAX_TOTAL_SCROLLBACK_BYTES;
+        if fits {
+            self.scrollback_bytes += length;
+        }
+        fits
+    }
 }
 
 /// `value`'s array when every element is an object; none otherwise (a
@@ -112,53 +107,35 @@ pub fn validate_workspace(
     Ok(())
 }
 
-/// Bounds every decoded node and string, including metadata the import
-/// does not read.
-pub fn validate_json(root: &Value, budget: &mut Budget) -> Result<(), Error> {
-    let mut pending: Vec<(&Value, Option<&str>)> = vec![(root, None)];
+/// Bounds the decoded nodes, and drops the values too big to bring: one long
+/// `data:` page, a browser's saved state or a terminal's scrollback costs that
+/// value, never the session it is in. Classic's file and its backup keep them.
+pub fn trim_json(root: &mut Value, budget: &mut Budget) -> Result<(), Error> {
+    let mut pending: Vec<(&mut Value, Option<&str>)> = vec![(root, None)];
     while let Some((value, key)) = pending.pop() {
         budget.json_nodes += 1;
         if budget.json_nodes > MAX_JSON_NODES {
             return too_complex();
         }
-        match value {
-            Value::String(text) => {
-                if key == Some("scrollback") {
-                    if text.len() > MAX_SCROLLBACK_BYTES {
-                        return too_complex();
-                    }
-                    budget.scrollback_bytes += text.len();
-                    if budget.scrollback_bytes > MAX_TOTAL_SCROLLBACK_BYTES {
-                        return too_complex();
-                    }
-                } else if is_opaque_blob_key(key) {
-                    if text.len() > MAX_OPAQUE_BLOB_BYTES {
-                        return too_complex();
-                    }
-                    budget.opaque_blob_bytes += text.len();
-                    if budget.opaque_blob_bytes > MAX_TOTAL_OPAQUE_BLOB_BYTES {
-                        return too_complex();
-                    }
-                } else if text.len() > MAX_METADATA_STRING_BYTES {
-                    return too_complex();
-                }
+        if let Value::String(text) = value {
+            if !budget.keeps(key, text.len()) {
+                *value = Value::Null;
             }
+            continue;
+        }
+        match value {
             Value::Object(object) => {
+                object.retain(|name, _| name.len() <= MAX_METADATA_STRING_BYTES);
                 if budget.json_nodes + pending.len() + object.len() > MAX_JSON_NODES {
                     return too_complex();
                 }
-                for (name, value) in object {
-                    if name.len() > MAX_METADATA_STRING_BYTES {
-                        return too_complex();
-                    }
-                    pending.push((value, Some(name)));
-                }
+                pending.extend(object.iter_mut().map(|(name, value)| (value, Some(name.as_str()))));
             }
             Value::Array(array) => {
                 if budget.json_nodes + pending.len() + array.len() > MAX_JSON_NODES {
                     return too_complex();
                 }
-                pending.extend(array.iter().map(|value| (value, key)));
+                pending.extend(array.iter_mut().map(|value| (value, key)));
             }
             _ => {}
         }
@@ -173,7 +150,7 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
         return Err(Error::TooLarge { actual: bytes.len(), maximum });
     }
     let is_separator = |byte: u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b',' | b':');
-    let (mut index, mut depth, mut tokens, mut string_bytes) = (0usize, 0usize, 0usize, 0usize);
+    let (mut index, mut depth, mut tokens) = (0usize, 0usize, 0usize);
     while let Some(&byte) = bytes.get(index) {
         match byte {
             0 => return Err(Error::NotASnapshot),
@@ -183,7 +160,7 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
                     return too_complex();
                 }
                 index += 1;
-                let (mut encoded, mut closed) = (0usize, false);
+                let mut closed = false;
                 while let Some(&byte) = bytes.get(index) {
                     match byte {
                         b'"' => {
@@ -195,26 +172,15 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
                             if index + 1 >= bytes.len() {
                                 return Err(Error::NotASnapshot);
                             }
-                            encoded += 2;
                             index += 2;
                         }
                         0 => return Err(Error::NotASnapshot),
-                        _ => {
-                            encoded += 1;
-                            index += 1;
-                        }
-                    }
-                    if encoded > MAX_ENCODED_STRING_BYTES {
-                        return too_complex();
+                        _ => index += 1,
                     }
                 }
                 if !closed {
                     return Err(Error::NotASnapshot);
                 }
-                if encoded > MAX_TOTAL_ENCODED_STRING_BYTES - string_bytes {
-                    return too_complex();
-                }
-                string_bytes += encoded;
             }
             b'{' | b'[' => {
                 tokens += 1;

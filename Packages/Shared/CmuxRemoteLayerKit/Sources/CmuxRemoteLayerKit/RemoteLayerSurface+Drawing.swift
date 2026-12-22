@@ -113,6 +113,7 @@ extension RemoteLayerSurface {
         fences.forEach { RemoteLayerFenceInbox.release($0.port) }
         // The fence this commit carried, not the one asked for: one let go is answered by the inbox (`fenceReleased`).
         // Before the context, so cmux places a new context on the canvas.
+        sizeCommitted = true
         send(.resized(.init(width: size.width, height: size.height, fence: carried, canvasWidth: canvasPlaced ? canvasSize.width : nil,
                             canvasHeight: canvasPlaced ? canvasSize.height : nil, committed: committed)))
         publishContext()
@@ -202,7 +203,7 @@ extension RemoteLayerSurface {
 
     func publishContext() {
         let id = window.contextID
-        guard id != 0, id != sentContext else { return }
+        guard sizeCommitted, id != 0, id != sentContext else { return }
         sentContext = id
         send(.context(.init(id: id)))
     }

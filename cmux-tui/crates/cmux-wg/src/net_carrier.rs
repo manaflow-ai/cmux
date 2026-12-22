@@ -20,6 +20,7 @@ impl Driver {
         }
         let path_rtt = self.path_rtt();
         self.stack.set_path_rtt(path_rtt);
+        self.pacer.set_lan(self.underlay.on_direct_lan());
     }
 
     /// The carrier under the tunnel was replaced: Auto reads gaps as the new

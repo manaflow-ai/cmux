@@ -1,6 +1,6 @@
-public import AppKit
+import AppKit
 import CmuxNextDesign
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// The pull requests whose pages are on in this app (`cmux customize use pr:N`): the `pr-N` entries of

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import GhosttyNextKit
 
 /// One finding about the user's Ghostty config (R92 diagnostics): a key

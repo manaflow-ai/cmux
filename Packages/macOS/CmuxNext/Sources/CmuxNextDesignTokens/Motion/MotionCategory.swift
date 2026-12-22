@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The area of the app an animation belongs to. Every animation asks its
 /// category's ``MotionGate`` (`Motion.sidebar`, `Motion.tabs`, ...) for its

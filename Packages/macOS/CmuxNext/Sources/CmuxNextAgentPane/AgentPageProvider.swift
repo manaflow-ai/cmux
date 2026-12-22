@@ -1,7 +1,7 @@
 import CmuxNextApps
 public import CmuxNextPages
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 public extension PageDescriptor {
     /// The agent pane, and with it the new tab page (react-pages.md, agent pane move). It reaches

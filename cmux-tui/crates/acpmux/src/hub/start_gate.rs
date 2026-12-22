@@ -430,7 +430,7 @@ impl Hub {
     /// (`lifecycle.rs` `child_for`): its catalog harness or its folder profile.
     async fn profile_now(&self, m: &crate::store::SessionMeta) -> Option<HarnessProfile> {
         let cfg = self.config.read().await;
-        super::resolve::session_profile(&cfg, &m.harness, &m.cwd, m.remote_origin).ok()
+        super::resolve::session_profile_for_meta(&cfg, m).ok()
     }
 
     /// Whether session `m` may run the Codex bridge: as it was created (its

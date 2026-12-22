@@ -1,5 +1,5 @@
 public import CmuxNextControl
-public import Darwin
+import Darwin
 import Foundation
 import Security
 

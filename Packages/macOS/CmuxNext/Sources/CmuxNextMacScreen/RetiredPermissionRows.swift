@@ -1,6 +1,6 @@
 import CmuxNextCompat
 import CmuxNextDaemon
-public import Foundation
+import Foundation
 import AppKit
 import os
 

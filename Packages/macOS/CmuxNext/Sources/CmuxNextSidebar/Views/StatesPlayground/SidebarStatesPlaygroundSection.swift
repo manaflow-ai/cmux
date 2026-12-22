@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A section of the Sidebar States Playground that another package draws (DEV and NIGHTLY, Debug menu > Sidebar
 /// States Playground): a title and its looks, each drawn at every density and text size, in light and dark.

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import Foundation
 
 /// Where the hosted cmux sign-in opens (Debug Settings `auth.signInWindow`).

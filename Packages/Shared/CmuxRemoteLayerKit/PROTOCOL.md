@@ -168,7 +168,7 @@ The v2 additions use these shapes:
 | `t` | Fields | Meaning |
 | --- | --- | --- |
 | `ready` | `version`, `pid`, `name`, `fenceInbox` (optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceInbox` is the bootstrap name where you take resize fences, `com.cmuxterm.remote-layer.fence.<pid>.<token>` (see [Resizing in step](#resizing-in-step)); without it, or with any other name, cmux resizes the pane without waiting for you. |
-| `resized` | `width`, `height`, `fence`, `canvasWidth`, `canvasHeight`, `committed` (all but the size optional) | You drew a `geometry`: your view is `width` x `height` points in a commit already sent at `committed` (`DispatchTime` uptime nanoseconds). `fence` is the fence that commit carried (or that you released because nothing changed); leave it out when you took none. `canvasWidth` x `canvasHeight` is your root layer's size when it is larger than the view (see [The context](#the-context)). Send it for every `geometry`, before a new `context`. |
+| `resized` | `width`, `height`, `fence`, `canvasWidth`, `canvasHeight`, `committed` (all but the size optional) | You drew a `geometry`: your view is `width` x `height` points in a commit already sent at `committed` (`DispatchTime` uptime nanoseconds). `fence` is the fence that commit carried (or that you released because nothing changed); leave it out when you took none. `canvasWidth` x `canvasHeight` is your root layer's size when it is larger than the view (see [The context](#the-context)). Send it for every `geometry` (the one in `hello` too), before a new `context`. cmux first shows your picture when a `resized` of the pane's current size has arrived (see [The context](#the-context)). |
 | `fenceReleased` | `fence` | You let fence `fence` go without drawing it: you could not draw it in time (see [Resizing in step](#resizing-in-step)). One message per fence; it may come before older fences you still hold are answered. |
 | `context` | `id` | The Core Animation context cmux should show (see [The context](#the-context)). `0` shows nothing. Send it again whenever the id changes. |
 | `ack` | `seq` | Input up to and including `seq` has been handled. |
@@ -205,6 +205,10 @@ What this means for a helper:
 - cmux learns your canvas's size from `resized`, after the commit that changed it is on screen: when the canvas
   changes size (the pane moved to a screen of another size), your picture can show for a frame where the old canvas's
   top was.
+- Send your first `context` only after the commit that draws `hello`'s size, and its `resized`. cmux holds a context
+  it has no `resized` of the pane's current size for, the pane still Starting: shown as it came, a picture of the size
+  you started at sat in the pane's corner until your first draw of the pane's size was committed. A helper that sends
+  no `resized` shows 0.5 seconds after its `context`. The SDK does both.
 - If the id changes (the window was recreated, for example), send `context` again. cmux swaps the picture without
   an animation.
 
@@ -330,6 +334,7 @@ The helpers the person added, and reading and driving panes:
 | --- | --- | --- |
 | `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click, else it fails with `declined` or `timed_out`. |
 | `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
+| `remoteLayer.helpers.folder` | none | `{"path"}`: the helpers folder (`~/Library/Application Support/cmux-next/helpers`, a tagged build's `cmux-next/builds/<key>/helpers`), made when missing. Each `NAME.app`, executable or `NAME/` holding one there is listed by `remoteLayer.helpers.openable` (`id` `folder:NAME`, `inFolder: true`) and opened by `remoteLayer.open {helper}` through the same approval card as its path; cmux never writes a helper into it. |
 | `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
 | `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), `sealed` (whether an added one shows without asking at each start), and what to do next. |
@@ -392,8 +397,8 @@ can move without telling the pane), so anything the helper opens on input lands 
 | --- | --- | --- |
 | Empty | No helper was chosen. | "Choose Helper...", an open panel for an app or executable. |
 | Paused | The pane came back after cmux restarted. A stored route never starts a program by itself. | "Start NAME". |
-| Starting | The helper was started or reached and hasn't sent `context` yet. Until it sends `ready`, it is starting, never not responding. | A spinner. |
-| Running | The first `context` arrived. | The helper's picture. A non-fatal `error` shows as a banner over it. |
+| Starting | The helper was started or reached and hasn't sent `context` yet, or not yet a `resized` of the pane's size. Until it sends `ready`, it is starting, never not responding. | A spinner. |
+| Running | The first `context` arrived, and a `resized` of the pane's size (or 0.5 seconds passed without one). | The helper's picture. A non-fatal `error` shows as a banner over it. |
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
 | Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
 | Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |

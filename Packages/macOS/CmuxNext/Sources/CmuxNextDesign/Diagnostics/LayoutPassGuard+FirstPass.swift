@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import os
 import QuartzCore
 

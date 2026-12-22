@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextDesign
 
 /// Who shows one terminal and how its shared grid is sized: what the Connected Devices popover

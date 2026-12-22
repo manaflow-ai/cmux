@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Makes `cmux` in this app's terminals this app's bundled CLI.
 ///

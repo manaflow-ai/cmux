@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A pane's Sandboxed send (hq#3367), kept here rather than only in the page: a page reload (a web
 /// update) loses the page's own state while the Cloud run goes on, so the reloaded page asks

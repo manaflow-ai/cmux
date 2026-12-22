@@ -189,6 +189,7 @@ pub(crate) async fn run(args: MoveArgs, json_out: bool) -> Result<()> {
             Ok::<_, anyhow::Error>(Target {
                 name: here.clone(),
                 ssh: String::new(),
+                vm_boundary: false,
                 probed: Some(local_daemon()?),
             })
         })

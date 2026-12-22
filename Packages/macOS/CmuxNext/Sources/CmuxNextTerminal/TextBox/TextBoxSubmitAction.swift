@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// What Return does with the TextBox's text: send it as typed (text entry), or start an agent
 /// with it as the prompt (a command template whose `{{prompt}}` takes the text, shell-quoted).

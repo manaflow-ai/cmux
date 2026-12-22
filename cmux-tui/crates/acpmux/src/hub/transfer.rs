@@ -239,7 +239,7 @@ impl Hub {
         hold: bool,
     ) -> Result<Arc<Session>, RpcError> {
         let (live, guarded, replace_durable, defer_finalize, staged) = plain;
-        let moved_in = matches!(live, Live::Moved(_));
+        let moved_in = matches!(live, Live::Moved(_) | Live::MovedVm(_));
         let mut steps = transfer_out::transfer_live::MoveSteps::new("import");
         let meta_text = std::fs::read_to_string(bundle.join("session.json"))
             .map_err(|e| RpcError::invalid_params(format!("read session.json: {e}")))?;
@@ -266,12 +266,7 @@ impl Hub {
         // creator that is no agent's, lane's or remote connection gets that (`server/requests.rs`
         // `asks_to_wait_on_its_harness`); a bundle's own flag would hand it to any importer.
         meta.wait_start = false;
-        // Nor is a mode cmux set here, which only this daemon records (`SessionMeta::mode_set_by_cmux`).
-        meta.mode_set_by_cmux = None;
-        // A mode it holds for its next agent stays, but not as cmux's (`hub/held_mode.rs`).
-        if let Some(held) = meta.mode_held.as_mut() {
-            held.set_by_cmux = false;
-        }
+        // Mode mark + policy settled below via `transfer_guard::settle_imported_mode_and_policy`.
         // Nor what an agent of another daemon said at `initialize`, or the launch it started from:
         // an `asksBeforeTools` claim is believed only from an agent this daemon started
         // (`policy_mode.rs` `claim_distrust`). Its next start here records both again.
@@ -361,14 +356,13 @@ impl Hub {
             _ => meta.worktree.take().filter(|w| w.cwd == meta.cwd),
         };
         steps.step("git_state");
-        // An approve-all an older daemon or a vmHost machine gave asks here (`policy_source.rs`).
-        super::policy_source::settle_imported_grant(&mut meta);
+        self.settle_import(&mut meta, guarded.as_ref(), matches!(live, Live::MovedVm(_))).await;
         meta.subsession = None;
         meta.lineage = None;
         meta.created_by = None;
         // Nor a race's authority or its resumption: its children stayed behind (`races.rs`).
         super::races::settle_imported(&mut meta.races);
-        if let Live::Moved(credential) = &live {
+        if let Live::Moved(credential) | Live::MovedVm(credential) = &live {
             if let Some(binding) = credential.as_ref().and_then(|c| c.connection()) {
                 if meta.credential_connection.as_deref().is_some_and(|old| old != binding) {
                     return Err(super::credentials::credential_needed());
@@ -430,7 +424,7 @@ impl Hub {
                 crate::qos::off_worker(|| crate::native::restore_replacing(bundle, &meta))
                     .unwrap_or_default()
             }
-            None if matches!(live, Live::Moved(_)) => {
+            None if matches!(live, Live::Moved(_) | Live::MovedVm(_)) => {
                 crate::qos::off_worker(|| crate::native::restore_linked(bundle, &meta))
                     .unwrap_or_default()
             }
@@ -509,7 +503,7 @@ impl Hub {
             // The copied log may end in transcript records: say it may have.
             meta.transcript_seq = last;
         }
-        if let Live::Moved(credential) = live {
+        if let Live::Moved(credential) | Live::MovedVm(credential) = live {
             // The login the move brought is the chat's before its queue runs (`end_move` below):
             // the turn it continues starts signed in. Held in memory only, as `session/new`'s.
             if let Some(credential) = credential {
@@ -598,13 +592,8 @@ impl Hub {
         let unavailable = super::credentials::credential_needed;
         let (profile, defaults) = {
             let config = self.config.read().await;
-            let profile = super::resolve::session_profile_checked(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
-            .map_err(|_| unavailable())?;
+            let profile = super::resolve::session_profile_for_meta_checked(&config, meta)
+                .map_err(|_| unavailable())?;
             (profile, config.defaults_for(&meta.harness))
         };
         if crate::config::derive_family(&meta.harness, &profile) != "claude" {
@@ -1127,6 +1116,7 @@ impl Hub {
 pub(super) enum Live {
     No,
     Moved(Option<crate::agent_credentials::AgentCredential>),
+    MovedVm(Option<crate::agent_credentials::AgentCredential>),
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
