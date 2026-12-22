@@ -167,5 +167,19 @@ struct CodeCardTests {
         #expect(laid.map { $0.sideways == nil } == [false, true])
         #expect(laid[1].controls.contains { $0.action == "wrap:\(offset)" })
     }
+
+    /// A selection that runs into a card copies as the page's does: a blank line on leaving a `<p>` only, so none after
+    /// a list (verify on 5f1bf72).
+    @Test func aListThenACardCopiesWithNoBlankLine() throws {
+        func copied(_ before: String, from first: String) throws -> String {
+            let document = Self.document(before + "\n\n```python\nbed = 3\n```\n")
+            let start = try #require((0..<document.blockCount).first { document.displayText($0).contains(first) })
+            let last = try #require(Self.code(document).last)
+            return TranscriptSelection(anchor: TranscriptPosition(block: start, index: 0),
+                                       focus: TranscriptPosition(block: last, index: 7)).clipboard(in: document).plain
+        }
+        #expect(try copied("1. dig\n2. water", from: "water").hasSuffix("water\nPython\n\n\nbed = 3"))
+        #expect(try copied("Then water:", from: "Then") == "Then water:\n\nPython\n\n\nbed = 3")
+    }
 }
 #endif
