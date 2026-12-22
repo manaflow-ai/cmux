@@ -85,6 +85,40 @@ import UIKit
         #expect(model.finished.edit == model.chat.turns.first?.id)
     }
 
+    /// A command may change files with no diff to show for it; reading does not.
+    @Test func aCommandCountsAsAnEditAndReadingDoesNot() async throws {
+        let (_, source, agent) = fixture([chat])
+        let model = try #require(LiveBuildModel(source: source, tabID: chat.id))
+        func turn(_ id: String, _ kind: ACPToolCall.Kind) {
+            agent.emit(.userMessage(text: id, promptId: id, turnId: id, attachments: [], at: Date()), .turnStarted(turnId: id, at: Date()),
+                       .update(.toolCall(ACPToolCall(id: "\(id)-tool", title: id, kind: kind, status: .completed, content: [], locations: []))),
+                       .turnResult(turnId: id, status: .completed, errorText: nil, at: Date()))
+        }
+        try await Task.sleep(for: .milliseconds(100)) // test: the store subscribes to the agent
+        turn("read", .read)
+        try await settle { model.finished.turn != nil }
+        #expect(model.finished.turn != nil && model.finished.edit == nil)
+        turn("command", .execute)
+        try await settle { model.finished.edit != nil }
+        #expect(model.finished.edit == model.chat.turns.last?.id)
+    }
+
+    /// Picking another page puts that page on screen, not only its name.
+    @Test func thePickedPageIsTheOneOnScreen() async throws {
+        let (_, source, _) = fixture([chat, browser("a", "http://localhost:5173/"), browser("b", "http://localhost:3000/")])
+        let model = try #require(LiveBuildModel(source: source, tabID: chat.id))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIHostingController(rootView: LiveBuildAppPane(model: model))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for id in ["a", "b", "a"] {
+            model.show(id)
+            let web = try #require(source.browser(try #require(model.shownTab)) as? BrowserTabModel).webView
+            try await settle { web.window === window }
+            #expect(web.window === window, "\(id) is on screen")
+        }
+    }
+
     /// Voice follows Live Build, not a view: one start, one stop, and nothing left in memory.
     @Test func voiceStartsAndEndsOnceAndNothingIsKept() {
         let voice = Voice(), host = LiveBuildHost(voice: voice.voice)

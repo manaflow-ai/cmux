@@ -30,6 +30,7 @@ struct LiveBuildScreen: View {
             if layoutClass == .wide { halves } else { single }
         }
         .onChange(of: model.tabKeys) { model.tabsChanged() }
+        .onChange(of: model.isDown, initial: true) { _, down in model.offlineQuiet.update(down: down) }
         .onChange(of: model.finished) { old, new in
             guard new.turn != nil else { return }
             Task { await model.turnFinished(edited: new.edit != nil && new.edit != old.edit) }

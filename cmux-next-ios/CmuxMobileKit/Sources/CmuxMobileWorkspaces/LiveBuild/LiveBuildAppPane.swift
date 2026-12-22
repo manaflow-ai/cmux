@@ -25,6 +25,8 @@ struct LiveBuildAppPane: View {
                 .frame(minHeight: 44)
                 .padding(.horizontal, 8)
                 page(tab)
+                    // Its own view per tab: a page takes its web view or video layer when it is made.
+                    .id(tab.id)
                     // The Mac went away: the page stays as it was, plainly not live.
                     .saturation(model.isOffline ? 0 : 1)
                     .opacity(model.isOffline ? 0.5 : 1)
@@ -164,7 +166,7 @@ private struct LiveBuildReloadButton: View {
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .disabled(model.isOffline)
             .accessibilityLabel(LiveBuildText.reload)
             .accessibilityIdentifier("liveBuild.app.reload")
@@ -209,6 +211,12 @@ private struct LiveBuildEmptyApp: View {
             }
             .frame(maxWidth: 320)
             .padding(.top, 4)
+            // Pages open already that do not look like the app (a hosted one): the person's to pick.
+            ForEach(LiveBuildAppChoices(model).choices.prefix(3)) { choice in
+                Button { model.show(choice.id) } label: { Label(choice.title, systemImage: choice.symbol).lineLimit(1) }
+                    .cmuxMobileGlassButtonStyle()
+                    .accessibilityIdentifier("liveBuild.open.\(choice.id)")
+            }
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

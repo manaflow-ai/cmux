@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileAgentChat
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxMobileModel
 public import CmuxMobileRealtime
 import Foundation
@@ -63,7 +64,11 @@ final class LiveBuildModel: Identifiable {
     var tabs: [WorkspaceTab] { LiveBuildPreview.candidates(source.workspace?.tabs ?? []) }
     var shownTab: WorkspaceTab? { tabs.first { $0.id == shownID } }
 
-    var isOffline: Bool {
+    /// The Mac has been away for the shared quiet bound (10 s): a short drop says nothing.
+    var isOffline: Bool { offlineQuiet.isShown }
+    @ObservationIgnored let offlineQuiet = QuietStatusGate()
+    /// The Mac or the chat's link is away now; the screen feeds ``offlineQuiet`` from it.
+    var isDown: Bool {
         let macID = source.workspace?.macID
         return source.store.teams.flatMap(\.macs).first { $0.id == macID }?.isOnline == false || chat.isOffline
     }
@@ -103,11 +108,18 @@ final class LiveBuildModel: Identifiable {
 
     // MARK: The agent's work
 
-    /// The newest finished turn, and the newest that changed files: when the second moves on, the
+    /// The newest finished turn, and the newest that may have changed files: when the second moves on, the
     /// app has new code. Not only the last turn: a queued prompt starts in the update that ends one.
     var finished: Finished {
         let done = chat.turns.lazy.reversed().filter { $0.status != .running }
-        return Finished(turn: done.first?.id, edit: done.first(where: \.hasEdits)?.id)
+        return Finished(turn: done.first?.id, edit: done.first(where: Self.mayHaveEdited)?.id)
+    }
+    /// It edited files, or ran a command, which may have (`sed`, a generator, a build).
+    private static func mayHaveEdited(_ turn: AgentTurn) -> Bool {
+        turn.hasEdits || turn.items.contains { item in
+            guard case .tool(let call) = item, call.status == .completed else { return false }
+            return [.execute, .delete, .move].contains(call.kind)
+        }
     }
     struct Finished: Equatable {
         var turn: String?

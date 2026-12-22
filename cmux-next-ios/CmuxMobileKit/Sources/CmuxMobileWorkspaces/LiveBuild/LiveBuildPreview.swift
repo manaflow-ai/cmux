@@ -4,6 +4,7 @@ import Foundation
 
 /// Which of a workspace's tabs Live Build shows as the app being built: a dev server's page or
 /// the Mac's simulator. Pure, so the choice is tested without a screen.
+// lint:allow namespace-type -- pure helpers
 enum LiveBuildPreview {
     /// Every tab the person may pick as the app: web pages and simulators, in the Mac's order.
     static func candidates(_ tabs: [WorkspaceTab]) -> [WorkspaceTab] {
