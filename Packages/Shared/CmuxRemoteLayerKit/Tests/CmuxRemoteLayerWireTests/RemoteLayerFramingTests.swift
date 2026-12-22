@@ -79,7 +79,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 31)
+        #expect(types.count == 32)
     }
 
     @Test("encoded messages are one line ending in a newline")
