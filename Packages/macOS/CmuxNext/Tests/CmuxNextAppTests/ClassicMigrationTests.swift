@@ -297,10 +297,12 @@ struct ClassicMigrationTests {
             let again = try await Self.relaunch(services)
             #expect(again.opened.isEmpty, "\(again)")
             await services.placementsSettled()
-            shownAfter = services.windows.active?.state.workspaceID
+            // Their own window, by id: with no window ordered in, `active` is the one made last, classic's second.
+            let mine = window.flatMap { services.windows.states[$0] }
+            shownAfter = mine?.workspaceID
             ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
             // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
-            if let state = services.windows.active?.state, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
+            if let state = mine, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
                 let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
                 order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
                     .flatMap(\.nodes).flatMap { node -> [String] in
@@ -322,7 +324,7 @@ struct ClassicMigrationTests {
     }
 
     /// Relaunching makes nothing again, and Import Workspaces from Classic
-    /// cmux says every workspace is already here instead of duplicating them.
+    /// cmux says what stayed in classic instead of duplicating the rest.
     @Test func aRelaunchAndTheActionMakeNoDuplicates() async throws {
         let mac = try Mac()
         var first: [String] = []
@@ -338,8 +340,8 @@ struct ClassicMigrationTests {
         // Classic's workspaces, each once (the launch's empty New Tab page may close meanwhile).
         let classic = { (names: [String]) in names.filter(Self.classicNames.contains).sorted() }
         #expect(classic(tree.names) == classic(first) && classic(first) == Self.classicNames.sorted(), "\(first) then \(tree.names)")
-        // The Cloud VM workspace still stays in classic, and the toast still says so.
-        #expect(tree.notice?.hasPrefix(ClassicImportStrings.allHere) == true, "\(tree.notice ?? "no toast")")
+        // The Cloud VM workspace still stays in classic, so the toast says that, not that every workspace is here (#87544).
+        #expect(tree.notice == ClassicImportStrings.cloudVMsStay, "\(tree.notice ?? "no toast")")
     }
 
     /// What the cmux Classic card's runs reported.
@@ -389,8 +391,9 @@ struct ClassicMigrationTests {
     }
 
     /// Downgrade to classic, which makes a workspace in the Backend group and
-    /// renames one that already came over, then upgrade again: only the new
-    /// workspace comes over, into the same group; the rename is not merged.
+    /// renames one that already came over, then upgrade again: the launch imports
+    /// once per install (#86353), so it brings nothing, and Import Workspaces from Classic cmux
+    /// brings only the new workspace, into the same group; the rename is not merged.
     @Test func aReUpgradeMergesOnlyWhatClassicMadeMeanwhile() async throws {
         let mac = try Mac()
         let tree = try await launch(mac) { services in
@@ -413,8 +416,10 @@ struct ClassicMigrationTests {
                 windows[0]["tabManager"] = manager
                 root["windows"] = windows
             }
-            let merge = try await Self.relaunch(services)
-            #expect(merge.decision == .merge && merge.opened.count == 1, "\(merge)")
+            let launch = try await Self.relaunch(services)
+            #expect(launch.decision == .skip("already_migrated") && launch.opened.isEmpty, "\(launch)")
+            let merge = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.manual) { _ in .accepted }
+            #expect(merge.opened.count == 1, "\(merge)")
             // The new workspace's group lands with the daemon's next events, after the run returns.
             let deadline = ContinuousClock.now + .seconds(5)
             while Self.read(services).groups["made while downgraded"] == nil, ContinuousClock.now < deadline {
