@@ -3,8 +3,10 @@ import XCTest
 /// The Metal Workspaces list (`CMUX_METAL_LIST=1`) against today's UICollectionView list, with real touches: each
 /// case runs on the old list, then on the Metal list in a new launch, and both must end alike.
 ///
-/// Drag: a long press past the lift, then a slow move (XCUITest's press-then-drag; a simulated HID swipe opened the
-/// row menu on both lists instead). Cases of #87103: within a group (11), out of a group (4, 10), into a group's
+/// Drag: a long press, then a move (XCUITest's press-then-drag; a simulated HID swipe opened the row menu on both
+/// lists instead). Which hold and speed lift a row without opening the row menu is found on the UIKit list (a 0.8 s
+/// hold and a slow move opened its menu, 2026-12-22): the first that reorders it is kept, and the Metal list gets the
+/// same gesture. Cases of #87103: within a group (11), out of a group (4, 10), into a group's
 /// header (6), within Pinned (13), and a drag to the screen's bottom edge that scrolls the list (1).
 /// Scenes: swipe actions, the row menu's Rename, a fold and unfold, Pin and Unpin, a tap that opens a row.
 ///
@@ -14,6 +16,18 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     private static let ship = "workspace.group.grp_mock_ship"
     private static let docs = "workspace.group.grp_mock_docs"
     private static let lists = ["old", "metal"]
+    /// A hold, then a move at a speed (points per second).
+    struct Gesture: CustomStringConvertible {
+        let hold: TimeInterval
+        let speed: CGFloat
+        var description: String { "hold \(hold) s, \(Int(speed)) pt/s" }
+    }
+
+    /// Tried in order on the UIKit list until one reorders it with no menu; kept for every later drag of the run.
+    private static let gestures = [Gesture(hold: 0.6, speed: 400), Gesture(hold: 0.55, speed: 800),
+                                   Gesture(hold: 1.2, speed: 1000), Gesture(hold: 0.7, speed: 250),
+                                   Gesture(hold: 0.5, speed: 1500)]
+    nonisolated(unsafe) private static var found: Gesture?
 
     override func setUp() {
         continueAfterFailure = false
@@ -54,9 +68,12 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             guard let from else { return }
             mark("autoscroll", list, "lift \(from.identifier)")
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
+            let gesture = Self.found ?? Self.gestures[0]
             from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.8, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 2.5)
+                .press(forDuration: gesture.hold, thenDragTo: edge, withVelocity: XCUIGestureVelocity(gesture.speed),
+                       thenHoldForDuration: 2.5)
             mark("autoscroll", list, "dropped")
+            print("CMUX_UI_GESTURE autoscroll \(list) \(gesture)")
             XCTAssertFalse(menuShows(app), "\(list): the row menu opened instead of a drag")
             pause(2)
             let after = order(app)
@@ -82,14 +99,31 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             pause(1.5)
             let before = order(app)
             shot(app, "\(name)-\(list)-before")
-            mark(name, list, "lift")
-            source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.8, thenDragTo: goal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)),
-                       withVelocity: .slow, thenHoldForDuration: 0.8)
-            mark(name, list, "dropped")
-            XCTAssertFalse(menuShows(app), "\(list): the row menu opened instead of a drag")
-            pause(2.5)
-            let after = order(app)
+            let end = goal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy))
+            let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            // The UIKit list picks the gesture once; every other drag uses it.
+            let tries = list == "old" && Self.found == nil ? Self.gestures : [Self.found ?? Self.gestures[0]]
+            var after = before
+            for gesture in tries {
+                mark(name, list, "lift")
+                start.press(forDuration: gesture.hold, thenDragTo: end, withVelocity: XCUIGestureVelocity(gesture.speed),
+                            thenHoldForDuration: 0.8)
+                mark(name, list, "dropped")
+                let menu = menuShows(app)
+                if menu {
+                    // Dismiss it: a tap on the dimmed screen above the menu.
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+                    pause(1)
+                }
+                pause(2.5)
+                after = order(app)
+                print("CMUX_UI_GESTURE \(name) \(list) \(gesture) menu=\(menu) moved=\(after != before)")
+                if !menu, after != before {
+                    if list == "old" { Self.found = gesture }
+                    break
+                }
+                XCTAssertTrue(tries.count > 1, "\(list): \(gesture) \(menu ? "opened the row menu" : "moved nothing")")
+            }
             shot(app, "\(name)-\(list)-after")
             print("CMUX_UI_ORDER \(name) \(list) before=\(before) after=\(after)")
             XCTAssertNotEqual(before, after, "\(list): the drop moved \(from)")

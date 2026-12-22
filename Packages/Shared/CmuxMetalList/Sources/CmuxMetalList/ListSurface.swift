@@ -17,6 +17,9 @@ public final class ListSurface {
     /// After each drawn frame (accessibility, the host's overlays).
     public var onFrame: ((ListFrame) -> Void)?
     public private(set) var scale: CGFloat
+    /// The renderer's own state changed (colour, glyphs, images, scale, layer) or the last frame was not presented:
+    /// the next frame draws even when it places what the screen shows.
+    private var mustDraw = true
 
     /// Nil when the device has no Metal. `pipelines`: the host's shader cache, shared by its lists (one compile
     /// per device); by default the list compiles its own.
@@ -32,7 +35,7 @@ public final class ListSurface {
     /// The clear colour; nil (the default) is transparent, for a list over a material.
     public var backgroundColor: ListColor? {
         get { renderer.background }
-        set { renderer.background = newValue; engine.setNeedsDisplay() }
+        set { renderer.background = newValue; mustDraw = true; engine.setNeedsDisplay() }
     }
 
     /// The Mac's font smoothing (AppKit's text weight); off on iOS. A change rasterizes glyphs again.
@@ -42,6 +45,7 @@ public final class ListSurface {
             guard newValue != renderer.atlas.fontSmoothing else { return }
             renderer.atlas.fontSmoothing = newValue
             renderer.atlas.reset()
+            mustDraw = true
             engine.setNeedsDisplay()
         }
     }
@@ -49,7 +53,7 @@ public final class ListSurface {
     /// Row bounds and synchronous layouts drawn over the list (`CMUX_METAL_LIST_DEBUG=1`).
     public var debugOverlay: Bool {
         get { renderer.debugOverlay }
-        set { renderer.debugOverlay = newValue; engine.setNeedsDisplay() }
+        set { renderer.debugOverlay = newValue; mustDraw = true; engine.setNeedsDisplay() }
     }
 
     /// SF Symbol rasterizer (the hosts set the platform's).
@@ -63,6 +67,7 @@ public final class ListSurface {
     /// `imageProvider` when a row draws it.
     public func setImage(_ image: CGImage?, forKey key: String) {
         renderer.atlas.setImage(image, forKey: key)
+        mustDraw = true
         engine.setNeedsDisplay()
     }
 
@@ -86,11 +91,15 @@ public final class ListSurface {
         return (cache.totalCost, cache.count, cache.evictions)
     }
 
-    func configure(_ layer: CAMetalLayer) { renderer.configure(layer) }
+    func configure(_ layer: CAMetalLayer) {
+        renderer.configure(layer)
+        mustDraw = true
+    }
 
     public func setScale(_ newScale: CGFloat) {
         guard newScale != scale else { return }
         scale = newScale
+        mustDraw = true
         engine.setViewport(width: engine.width, height: engine.viewportHeight, scale: newScale)
     }
 
@@ -102,9 +111,36 @@ public final class ListSurface {
     public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
+        let shown = engine.lastFrame
         let frame = engine.frame(at: now)
-        renderer.draw(frame, layer: layer, scale: scale, started: started, laidOut: CACurrentMediaTime(), active: inMotion)
+        if !mustDraw, Self.drawsAlike(shown, frame) {
+            // Only what nobody sees changed (the content's height below the screen, an inset): the screen keeps the
+            // frame it shows. The iPhone list's open drew such a frame (1.1 ms, its p95 frame, 2026-12-22).
+            renderer.stats.recordSkipped()
+            onFrame?(frame)
+            return true
+        }
+        mustDraw = !renderer.draw(frame, layer: layer, scale: scale, started: started, laidOut: CACurrentMediaTime(),
+                                  active: inMotion)
         onFrame?(frame)
+        return true
+    }
+
+    /// Whether `next` draws exactly what `shown` drew: the same rows with the same drawings at the same places, the
+    /// same highlights, nothing in motion or timed (a spinner).
+    static func drawsAlike(_ shown: ListFrame, _ next: ListFrame) -> Bool {
+        guard !next.rows.isEmpty, shown.viewportSize == next.viewportSize, shown.offset == next.offset,
+              !shown.hasSpinner, !next.hasSpinner, shown.reducedMotion == next.reducedMotion,
+              shown.rows.count == next.rows.count, shown.highlights.count == next.highlights.count else { return false }
+        for (a, b) in zip(shown.highlights, next.highlights) {
+            guard a.kind == b.kind, a.rowID == b.rowID, a.highlight == b.highlight, a.opacity == b.opacity else { return false }
+        }
+        for (a, b) in zip(shown.rows, next.rows) {
+            guard a.id == b.id, a.index == b.index, a.display === b.display, a.origin == b.origin, a.opacity == b.opacity,
+                  a.scale == b.scale, a.isLifted == b.isLifted, a.hidden == b.hidden, a.overrides.isEmpty,
+                  b.overrides.isEmpty, a.fadingOut.isEmpty, b.fadingOut.isEmpty, a.under.isEmpty, b.under.isEmpty
+            else { return false }
+        }
         return true
     }
 

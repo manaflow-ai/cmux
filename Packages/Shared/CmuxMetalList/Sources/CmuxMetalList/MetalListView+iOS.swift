@@ -461,13 +461,42 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         set {}
     }
 
+    /// What VoiceOver walks: the drawn rows, and the views a host put over the list, in its scroll view or on the list
+    /// (SwiftUI items standing in a row's room, a row's swipe actions, an inline rename field), in list order. A row with no label is only room under such a
+    /// view and is left out. Without the views, VoiceOver and UI tests could not reach a hosted item or a swipe action.
     override public var accessibilityElements: [Any]? {
         get {
+            let rows = accessibilityRows()
+            let overlays = (scrollView.subviews + subviews.filter { $0 !== metalView && $0 !== scrollView })
+                .filter(Self.isAccessibilityOverlay)
+            guard !overlays.isEmpty else { return rows }
+            var placed: [(y: CGFloat, order: Int, element: Any)] = rows.enumerated().map { index, row in
+                (row.accessibilityFrameInContainerSpace.minY, index, row)
+            }
+            for (index, view) in overlays.enumerated() {
+                placed.append((view.convert(view.bounds, to: self).minY, rows.count + index, view))
+            }
+            // At one height a row comes before the view over it (a row, then its swipe actions).
+            return placed.sorted { ($0.y, $0.order) < ($1.y, $1.order) }.map(\.element)
+        }
+        set {}
+    }
+
+    /// A view a host added that VoiceOver should reach: shown, not hidden from VoiceOver (the spinners' overlay), and
+    /// not one of UIKit's scroll indicators (`_UIScrollViewScrollIndicator`; a SwiftUI host's view is `_UIHostingView`).
+    static func isAccessibilityOverlay(_ view: UIView) -> Bool {
+        !view.isHidden && view.alpha > 0.01 && !view.accessibilityElementsHidden
+            && !NSStringFromClass(type(of: view)).contains("ScrollIndicator")
+    }
+
+    private func accessibilityRows() -> [UIAccessibilityElement] {
+        do {
             if let accessibilityCache { return accessibilityCache }
             let presenter = engine.presenter
             let elements = engine.drawnRows.compactMap { visible -> UIAccessibilityElement? in
                 guard let row = visible.row else { return nil }
                 let info = presenter.accessibility(for: row)
+                guard !info.label.isEmpty || !(info.identifier ?? "").isEmpty else { return nil }
                 let element = ListRowAccessibilityElement(accessibilityContainer: self)
                 element.rowID = row.id
                 element.host = self
@@ -492,7 +521,6 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             accessibilityCache = elements
             return elements
         }
-        set {}
     }
 
     override public var accessibilityCustomRotors: [UIAccessibilityCustomRotor]? {
@@ -531,7 +559,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             syncScrollView()
             accessibilityCache = nil
             setNeedsRedraw()
-            guard let element = (accessibilityElements as? [ListRowAccessibilityElement])?.first(where: { $0.rowID == id })
+            guard let element = accessibilityRows().compactMap({ $0 as? ListRowAccessibilityElement }).first(where: { $0.rowID == id })
             else { return nil }
             return UIAccessibilityCustomRotorItemResult(targetElement: element, targetRange: nil)
         }

@@ -25,6 +25,8 @@ public final class ListFrameStats: @unchecked Sendable {
     public private(set) var lastCpuMs = 0.0
     /// Where the last frame's `lastCpuMs` went (a host's profiler): wall time, waits included.
     public private(set) var lastSteps = ListFrameSteps()
+    /// Frames laid out but not drawn: they placed exactly what the screen showed (`ListSurface.drawsAlike`).
+    public private(set) var framesSkipped = 0
 
     public init() {}
 
@@ -60,6 +62,15 @@ public final class ListFrameStats: @unchecked Sendable {
         quads.append(quadCount)
         syncLayouts += frame.syncLayouts
         if frame.blankRows > 0 { blankFrames += 1 }
+    }
+
+    /// A frame laid out and not drawn: the last frame's numbers are zero.
+    public func recordSkipped() {
+        lock.lock()
+        lastCpuMs = 0
+        lastSteps = ListFrameSteps()
+        framesSkipped += 1
+        lock.unlock()
     }
 
     public func recordGPU(_ ms: Double) {
