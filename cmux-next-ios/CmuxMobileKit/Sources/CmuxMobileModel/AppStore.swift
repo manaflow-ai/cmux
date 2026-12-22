@@ -538,6 +538,19 @@ public final class AppStore {
         seenAt[resolvedWorkspaceID(workspaceID)] = date
     }
 
+    /// Forgets this device's open of a workspace (Mark as Unread): its row shows the Mac's
+    /// unread flag again.
+    public func clearSeen(_ workspaceID: String) {
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        guard seenAt[workspaceID] != nil else { return }
+        seenAt[workspaceID] = nil
+    }
+
+    /// Whether the workspace's row shows it unread on this device (`Workspace.showsUnread`).
+    public func showsUnread(_ workspace: Workspace) -> Bool {
+        workspace.showsUnread(seenAt: seenAt[resolvedWorkspaceID(workspace.id)])
+    }
+
     /// Records the tab on screen in a workspace (every activation).
     public func noteOpened(tabID: String, in workspaceID: String) {
         let workspaceID = resolvedWorkspaceID(workspaceID)

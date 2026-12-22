@@ -102,7 +102,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Holds the key row; Hide Toolbar folds it to 0 and hides it. The row
     /// keeps its 28 pt layout pinned to the top.
     private let keyBarClip = UIView()
-    private let scrollToBottomButton = UIButton(configuration: .glass())
+    private lazy var scrollToBottomButton: UIButton = {
+        if #available(iOS 26, *) {
+            return UIButton(configuration: .glass())
+        }
+        let button = UIButton(type: .system)
+        button.backgroundColor = .secondarySystemBackground
+        button.layer.cornerRadius = 18
+        button.layer.cornerCurve = .continuous
+        return button
+    }()
     private var scrollButtonVisibility = JumpToBottomVisibility()
     private var keyBarHost: UIHostingController<TerminalKeyBar>!
     private var composerHost: UIHostingController<TerminalComposer>!
@@ -671,8 +680,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scrollView.indicatorStyle = .white
         scrollView.backgroundColor = .clear
         // Under TabsKit's bar (`.embedded`) on iOS 27, `topShelf` makes the top one `.automatic`.
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
+        if #available(iOS 26, *) {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+        }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
         scrollView.addSubview(surface)
@@ -759,7 +770,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // not legible between and below the toolbar pills or at the
         // composer's corners (R1-2). Above the card the soft edge fades.
         // What the page shows of its terminal until the Mac's rows are drawn (its last frame,
-        // or the skeleton): over the rows it stands in for and under the dock, so the key row
+        // or its loading mark): over the rows it stands in for and under the dock, so the key row
         // and the composer are whole from the first frame whatever the link does. Over the
         // page (a SwiftUI overlay of the page), a kept frame hid them until the attach.
         let cover = UIHostingController(rootView: TerminalPageCover(model: model, layout: coverLayout))
@@ -801,7 +812,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // edge container takes the edge's own glass style, which there drew a draft taller than about
         // 70 pt lighter with a bright rim (ComposerTallRimUITests). On iOS 27 the dock is the
         // container (BottomEdgeShelf.isNeeded).
-        if let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
+        if #available(iOS 26, *), let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
             edgeShelf.translatesAutoresizingMaskIntoConstraints = false
             bottomStack.insertSubview(edgeShelf, at: 0)
             NSLayoutConstraint.activate([
@@ -3433,7 +3444,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The soft scroll edge blurs what is under the composer. At the
         // bottom the last row rests on the card and nothing is under it: no
         // edge effect over the last row (user report 2026-10-14).
-        if scrollView.bottomEdgeEffect.isHidden == under { scrollView.bottomEdgeEffect.isHidden = !under }
+        if #available(iOS 26, *), scrollView.bottomEdgeEffect.isHidden == under {
+            scrollView.bottomEdgeEffect.isHidden = !under
+        }
     }
 
     // MARK: Layout
@@ -4222,7 +4235,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.isScrollEnabled = false
             // A full-screen app owns its screen: under the top bar only the terminal's background,
             // no edge effect over it (Aziz, 2026-12-03).
-            scrollView.topEdgeEffect.isHidden = true
+            if #available(iOS 26, *) { scrollView.topEdgeEffect.isHidden = true }
             placesFromReport = false
             tuiClip.isHidden = false
             tuiHost.addSubview(surface)
@@ -4241,7 +4254,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             endGridHold(layout: false)
             apply(replayHold.cancel(), pageWide: true)
             scrollView.isScrollEnabled = true
-            scrollView.topEdgeEffect.isHidden = false
+            if #available(iOS 26, *) { scrollView.topEdgeEffect.isHidden = false }
             tuiClip.isHidden = true
             scrollView.addSubview(surface)
             viewportTop = -1
@@ -4677,7 +4690,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if verdict == .ignore { return }
             // A link opens unless the app asked for the mouse: then the tap is its click.
             if !surface.capturesMouse, let url = tuiLink(at: tap.location(in: tuiHost)) {
-                model.openLink(url)
+                // The selection's Open Link path, so a tap and the menu open a link one way.
+                tuiSelection.openLink?(url, .tap)
                 return
             }
             if verdict == .click { surface.click(at: tap.location(in: surface)) }
@@ -4691,35 +4705,55 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
            let url = shellLink(at: tap.location(in: scrollView)) {
             model.session.noteInteraction()
-            model.openLink(url)
+            // The selection's Open Link path, so a tap and the menu open a link one way.
+            selection.openLink?(url, .tap)
             return
         }
         terminalTapped()
     }
 
-    /// The web link under `point` (scroll view content) on the shell's rows: the tapped
-    /// cell's row and the rows a program may have broken the link across.
+    /// The link a tap at `point` (scroll view content) on the shell's rows opens: the OSC 8
+    /// link the program set on the tapped cell (a page, or a file the Mac opens), else the web
+    /// link in the text of the cell's row and the rows a program may have broken it across.
     private func shellLink(at point: CGPoint) -> URL? {
-        guard let document, let cell = selection.cellAt(point),
+        guard let cell = selection.cellAt(point),
               selection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if let row = rowReader.space.viewport(TerminalAbsoluteRow(cell.row))?.index,
+           let url = surface.tapLink(atViewport: TerminalCellPoint(row: row, column: cell.column)) {
+            return url
+        }
+        return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind (a page, a file) that covers `cell` on the shell's rows: the cell's
+    /// row and the rows a program may have broken the link across.
+    private func shellTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
+        guard let document else { return nil }
         let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
         let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let reader = rowReader
         let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+            .link(row: cell.row, column: cell.column)
     }
 
-    /// The web link under `point` (TUI host) on a full-screen app's screen.
+    /// The link a tap at `point` (TUI host) on a full-screen app's screen opens: the OSC 8
+    /// link on the tapped cell, else the web link in the text there.
     private func tuiLink(at point: CGPoint) -> URL? {
         guard let cell = tuiSelection.cellAt(point), tuiSelection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if let url = surface.tapLink(atViewport: cell) { return url }  // viewport rows here
+        return tuiTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind that covers `cell` (a viewport row) on a full-screen app's screen.
+    private func tuiTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
         let first = max(0, cell.row - TerminalLinkFinder.reach)
         let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let rows = (first...last).map { tuiSelection.rowText($0) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+            .link(row: cell.row, column: cell.column)
     }
 
     /// The one link `selection` touches (``TerminalSelectionLink``): a link in the text of
@@ -5084,6 +5118,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                         rowText: { reader.text(TerminalAbsoluteRow($0)) },
                         viewportRow: { reader.space.viewport(TerminalAbsoluteRow($0))?.index })
         }
+        selection.linkAt = { [weak self] cell in self?.shellTextLink(at: cell) }
         selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
         selection.install(in: scrollView)
@@ -5123,6 +5158,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return selectionLink(in: current, rows: 0..<max(0, surface.grid.rows), rowText: { self.tuiSelection.rowText($0) },
                         viewportRow: { $0 })
         }
+        tuiSelection.linkAt = { [weak self] cell in self?.tuiTextLink(at: cell) }
         tuiSelection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         tuiSelection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
         tuiSelection.install(in: tuiHost)

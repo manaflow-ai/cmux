@@ -49,7 +49,7 @@ never shown to anyone. The class itself is `TeamHub`.
 | Database role | `cnx-ios-dev` / `cnx-ios-prod`, then `cmux-next-ios-dev` / `cmux-next-ios` | `cmux-mobile-api` in each database |
 | Local wrangler name | `cnx-ios-api-local` | `cmux-mobile-api-local` (never deployed) |
 | npm package | `cnx-ios-api` | `cmux-mobile-api` |
-| APNs topics | `dev.cmux.cnx`, `dev.cmux.cnx.cnx`, `dev.cmux.cnx.prod` | `dev.cmux.mobile`, `dev.cmux.mobile.demo`, `dev.cmux.mobile.prod`; TestFlight and the App Store submission are cmux INTERNAL, `dev.cmux.app.internal`; the AppStore configuration builds `com.cmux.app`, not the submission record; the public TestFlight beta is cmux β, `com.cmux.app.beta` (dev and prod accept all three) |
+| APNs topics | `dev.cmux.cnx`, `dev.cmux.cnx.cnx`, `dev.cmux.cnx.prod` | The App Store app uses `com.cmux.app` and cmux INTERNAL uses `dev.cmux.app.internal`. See `APNS_TOPICS` in `wrangler.jsonc` for each environment's registration list. |
 | Rate limit namespaces | 4101-4105 (dev), 4201-4205 (prod) | unchanged (numeric ids, no names) |
 
 Rate limit namespaces are numbers, the TURN key and the APNs key are shared team
@@ -74,7 +74,7 @@ Pipe values from 1Password; never paste or echo them.
 | --- | --- | --- |
 | `TURN_KEY_ID` | 1Password `Cloudflare TURN Server API Key` (vault Shared), the "Turn Token ID" in its notes | for TURN (else `/v1/ice` is STUN only) |
 | `TURN_KEY_API_TOKEN` | same item, field `credential` | for TURN |
-| `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID` | the team's APNs auth key (`.p8`, PKCS#8 PEM), its key id and team `7WLXT3NR37`. Not set yet: no APNs key was found in 1Password (searched 2026-10-13). Until set, `notify` answers `configured:false`. One key signs pushes to every bundle in `APNS_TOPICS` (each push's topic is the bundle its phone registered), so it must be a team-scoped key: a key limited to one bundle gets `TopicDisallowed` for the others, which `notify` reports in `failures` | for push |
+| `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID` | The team's APNs signing key (`.p8`, PKCS#8 PEM), its key ID and team `7WLXT3NR37`. The key must allow each intended production topic. A topic-specific key can cover multiple apps. Without these settings, `notify` returns `configured:false`. | for push |
 | `APNS_SANDBOX_KEY_P8`, `APNS_SANDBOX_KEY_ID` | a second APNs auth key of team `7WLXT3NR37` that is enabled for Sandbox, and its key id. Use these only when the main key was made for Production alone (APNs then answers every sandbox send `403 BadEnvironmentKeyInToken`, as on dev, cmuxterm-hq goals/ios-push-e2e.md experiment 2). They sign only the sandbox sends (Simulators, Xcode installs), and production sends keep the main key. Set both or neither | for sandbox push when the main key is Production-only |
 | `STACK_SECRET_SERVER_KEY` | Stack server key of the env's primary project | optional; without it membership and invites use the caller's own token (always the case for the other projects) |
 | `SLACK_BOT_TOKEN` | 1Password `cmux NEXT iOS Alerts Slack bot token` (vault Shared), field `credential`: the Bot User OAuth Token of the Slack app **cmux NEXT iOS Alerts** (app `A0CHSEK85BN`, Manaflow workspace): the app made only for connectivity alerts (`chat:write` only; a member of #cmux-next-ios-alerts). Never another app's token | for connectivity alerts (else they are kept, not sent) |
@@ -96,6 +96,25 @@ op read "op://Shared/lqvg75d4awzbveq7ny5gyfeyd4/credential" | tr -d '\n' \
 
 `--env prod` takes the same two TURN secrets (set 2026-10-13). Check `op whoami` first: a failed `op` call pipes an empty value and wrangler
 stores it.
+
+### When APNs returns `TopicDisallowed`
+
+`APNS_TOPICS` controls which bundle IDs the Worker accepts at registration. Apple checks
+the signing key separately on each send. A healthy Worker can deliver to INTERNAL while
+Apple rejects the App Store app.
+
+1. Check the failed send's environment in `notify.failures`. For the App Store app and
+   INTERNAL, match the production key ID under [Apple Developer → Keys](https://developer.apple.com/account/resources/authkeys/list).
+   The key name can still say INTERNAL when it covers both apps.
+2. For a topic-specific key, open **Edit → Apple Push Notifications service → Edit → Topics**.
+   Use **+** to add the missing bundle ID. Keep existing topics selected, save the configuration
+   and the key, then reopen it and verify both `com.cmux.app` and `dev.cmux.app.internal`.
+   Editing the topic list keeps the existing signing key and Worker secrets in place.
+3. Send a test to an account with real registrations for both apps. Check `sent`, `failed`,
+   `skipped` and `dropped` in the Mac host's `push reported` log, then confirm receipt on
+   the phone. APNs can return `BadDeviceToken` for a fake token before checking the topic.
+
+### Database
 
 The database URL is only in the Hyperdrive config. To create one:
 

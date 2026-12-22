@@ -7434,6 +7434,43 @@ Result:
 object{workspace:Id,key:string,color:string|null,icon:string|null,title:string|null,pinned:bool,marked_unread:bool,keep_awake:bool,workspace_revision:uint64,changed:bool,replayed:bool,registry_id:string,generation:string}
 ```
 
+### set-workspace-label
+
+| Field | Value |
+| --- | --- |
+| name | `set-workspace-label` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `workspace-label-v1` |
+
+Publishes the name a workspace's sidebar row shows: what the frontend drawing
+the row resolved (its title, else the name the person gave it, else, while it
+keeps the daemon's default `workspace-N`, the title of its front tab's chat,
+page or terminal). `list-workspaces` rows and `workspace-changed` entities
+carry it as `label`, so another client (the iPhone app) names the workspace
+as the sidebar does. A string sets it (trimmed, its first non-blank line, at
+most 512 characters); `null`, an absent field or blank text clears it.
+
+The label lives in memory only: it takes no mutation envelope, commits no
+workspace-registry revision and is gone after a daemon restart, when the
+frontend publishes it again. A change emits `workspace-presentation-changed`
+with the workspace's entity (`tree-changed` to a subscriber without
+`tree-selection-deltas-v1`); the same label again emits nothing. Labels of
+closed workspaces are dropped.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `workspace` | `Id` | one of id/key | Workspace to label |
+| `key` | string | one of id/key | Workspace key |
+| `label` | string or null | optional | The row's name; null or blank clears it |
+
+Result:
+
+```text
+object{key:string,label:string|null,changed:bool}
+```
+
 ### list-workspace-groups
 
 | Field | Value |

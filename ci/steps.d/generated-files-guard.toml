@@ -10,4 +10,6 @@ about = "generated_files_guard.py check against the base: a change adds no commi
 # Any added file can be a generated one, so every change routes it (about 45 s).
 inputs = ["**"]
 pr_scope = false
+# reuse = false: generated_files_guard.py --base HEAD^1 compares against the base commit, which step_key does not hash.
+reuse = false
 run = 'python3 scripts/ci/generated_files_guard.py check --repo . --base "$(git rev-parse HEAD^1)" --head HEAD'

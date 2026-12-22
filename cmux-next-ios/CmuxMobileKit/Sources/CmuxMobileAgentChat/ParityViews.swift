@@ -3,6 +3,7 @@ import enum CmuxMobileModel.UserFacingError
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileDiff
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -730,7 +731,7 @@ struct HandoffReviewScreen: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .cmuxMobileSafeAreaBar(edge: .bottom, spacing: 0) {
             Button {
                 start(draft)
             } label: {
@@ -788,21 +789,46 @@ struct HandoffReviewScreen: View {
 // MARK: Artifacts
 
 /// The session's artifacts browser (title menu "Files and artifacts", toolbar button).
+///
+/// Its rows (each with a Copy Path hold menu) come from a snapshot of what it lists
+/// (``SessionArtifactsShown``): the chat's turns they are collected from change with every
+/// streamed token, and a browser drawn from them built every row's menu again, the open one too.
 struct SessionArtifactsSheet: View {
     let store: AgentChatStore
     let surface: AgentChatSurface
 
     var body: some View {
+        let store = store
+        let state = surface.artifacts
+        let empty = "Files, folders, images and links \(store.summary.agentName) reads, edits, runs or mentions show up here."
+        MenuSnapshotHost(read: { SessionArtifactsShown(store: store) }) { shown, _ in
+            ArtifactsBrowser(
+                title: "Files and Artifacts",
+                artifacts: shown.collected.artifacts,
+                source: shown.collected.source(fallback: store.source.artifactSource),
+                state: state,
+                emptyMessage: empty
+            )
+        }
+    }
+}
+
+/// What the Files and Artifacts sheet lists. Two readings are the same when they list the same
+/// items and serve the same ones from the session (an attachment's or image's bytes do not change
+/// once recorded), so a token that adds no artifact leaves the sheet as it is.
+struct SessionArtifactsShown: Equatable {
+    let collected: SessionArtifacts
+
+    @MainActor init(store: AgentChatStore) {
         // MEM-CAP: the browser lists at most `TerminalArtifact.heldLimit`; the composer's `@` picker searches the whole chat.
-        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
-                                                 limit: TerminalArtifact.heldLimit)
-        ArtifactsBrowser(
-            title: "Files and Artifacts",
-            artifacts: collected.artifacts,
-            source: collected.source(fallback: store.source.artifactSource),
-            state: surface.artifacts,
-            emptyMessage: "Files, folders, images and links \(store.summary.agentName) reads, edits, runs or mentions show up here."
-        )
+        collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
+                                             limit: TerminalArtifact.heldLimit)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.collected.artifacts == rhs.collected.artifacts
+            && lhs.collected.inline.keys.sorted() == rhs.collected.inline.keys.sorted()
+            && lhs.collected.onDisk.keys.sorted() == rhs.collected.onDisk.keys.sorted()
     }
 }
 #endif

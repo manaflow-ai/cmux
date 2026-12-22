@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextComputerUse
 import CmuxNextWakeups
 import Darwin
+import Security
 public import Foundation
 import os
 
@@ -49,9 +50,11 @@ public nonisolated final class MacScreenHelper: Sendable {
     /// checks permissions in the app, as before the helper). A disk lookup: call it off the main
     /// actor; ``MacScreenShareHost`` keeps the one it found.
     public static func bundled(_ bundle: Bundle = .main) -> MacScreenHelper? {
+        #if DEBUG
         if let path = ProcessInfo.processInfo.environment["CMUX_NEXT_SCREEN_HELPER_APP"], !path.isEmpty {
             return MacScreenHelper(app: URL(fileURLWithPath: path))
         }
+        #endif
         let library = bundle.bundleURL.appending(path: "Contents/Library", directoryHint: .isDirectory)
         guard let names = try? FileManager.checked.contentsOfDirectory(atPath: library.path) else { return nil }
         let sorted = names.sorted()
@@ -203,43 +206,128 @@ public nonisolated final class MacScreenHelper: Sendable {
     }
 
     @concurrent private func run(_ arguments: [String]) async -> Result<Permissions, NoAnswerError> {
+        switch await response(arguments) {
+        case let .failure(error): return .failure(error)
+        case let .success(data):
+            guard let line = data.split(separator: UInt8(ascii: "\n")).first,
+                  let permissions = try? JSONDecoder().decode(Permissions.self, from: Data(line)) else {
+                return .failure(.init(.exited(status: 0)))
+            }
+            return .success(permissions)
+        }
+    }
+
+    /// The Rust helper uses HOME. A fresh side instance can have a different HOME
+    /// from Foundation's account directory. A grant cannot resolve that mismatch.
+    package static func matchesSafariDirectory(_ directory: URL, home: String? = ProcessInfo.processInfo.environment["HOME"]) -> Bool {
+        let root = home.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.homeDirectoryForCurrentUser
+        return root.appending(path: "Library/Safari").standardizedFileURL.path == directory.standardizedFileURL.path
+    }
+
+    /// The staged copy's signature must also match the identity we expect
+    /// independently of the source bundle's designated requirement.
+    private static func trustedForSafari(_ bundle: URL) -> Bool {
+        guard let id = Bundle.main.bundleIdentifier, !id.isEmpty,
+              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 46 }) else { return false }
+        let channel = id.hasPrefix("com.cmuxterm.app.debug.") ? "com.cmuxterm.app.debug" : id
+        let identifier = channel + ".screen-sharing"
+        guard SignedHelperLaunch.bundleIdentifier(of: bundle) == identifier else { return false }
+        var text = "anchor apple generic and certificate leaf[subject.OU] = \"7WLXT3NR37\" and identifier \"\(identifier)\""
+        #if DEBUG
+        // A side instance has a unique bundle ID and a helper pinned to its app's code hash.
+        if id.hasPrefix("com.cmuxterm.app.side-"), ProcessInfo.processInfo.environment["CMUX_NEXT_SCREEN_HELPER_APP"] != nil {
+            text = "identifier \"\(identifier)\""
+        }
+        #endif
+        var requirement: SecRequirement?
+        var code: SecStaticCode?
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement,
+              SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
+        // concurrency-allow: executed only by the @concurrent helper launch.
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+
+    /// Only offer the bundle that actually ran a compatible, authenticated probe.
+    /// An older helper, a failed signature check or a failed launch yields no drag target.
+    @concurrent package func safariImportAccess(for directory: URL) async -> (app: URL, bookmarks: Bool, history: Bool)? {
+        struct Access: Decodable { let bookmarks: String; let history: String }
+        guard Self.matchesSafariDirectory(directory),
+              let data = try? await response(["__safari-import", "probe"]).get(),
+              let access = try? JSONDecoder().decode(Access.self, from: data),
+              [access.bookmarks, access.history].contains(where: { $0 == "readable" || $0 == "denied" }),
+              let executable = staged.withLock({ $0 }) else { return nil }
+        let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return (bundle, access.bookmarks == "readable", access.history == "readable")
+    }
+
+    @concurrent package func safariImportData(_ store: String) async -> Data? {
+        guard ["bookmarks", "history", "history-wal"].contains(store),
+              Self.matchesSafariDirectory(FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Safari")) else { return nil }
+        return try? await response(["__safari-import", store]).get()
+    }
+
+    @concurrent private func response(_ arguments: [String]) async -> Result<Data, NoAnswerError> {
         guard let executable = await executable() else { return .failure(.init(.didNotStart(NotStaged(helper: name).localizedDescription))) }
         // Its stdin and stderr are /dev/null: nothing to send, and nothing of its diagnostics to keep.
         let null = FileHandle(forUpdatingAtPath: "/dev/null")
         guard let null else { return .failure(.init(.didNotStart("/dev/null could not be opened"))) }
         defer { try? null.close() }
-        let stdout = Pipe()
+        let reader: FileHandle
+        let writer: FileHandle
+        if arguments.first == "__safari-import" {
+            let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            guard Self.trustedForSafari(bundle) else { return .failure(.init(.didNotStart("Unverified import helper"))) }
+            // The helper verifies the audit token on this socket before writing any data.
+            var sockets: [Int32] = [-1, -1]
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else {
+                return .failure(.init(.didNotStart("Could not open import socket")))
+            }
+            reader = FileHandle(fileDescriptor: sockets[0], closeOnDealloc: true)
+            writer = FileHandle(fileDescriptor: sockets[1], closeOnDealloc: true)
+            var enabled: Int32 = 1
+            for fd in sockets {
+                guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0,
+                      setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                    return .failure(.init(.didNotStart("Could not isolate import socket")))
+                }
+            }
+        } else {
+            let stdout = Pipe()
+            reader = stdout.fileHandleForReading
+            writer = stdout.fileHandleForWriting
+        }
         let pid: pid_t
         do {
             pid = try SignedHelperLaunch.spawn(executable: executable, arguments: arguments, stdin: null.fileDescriptor,
-                                               stdout: stdout.fileHandleForWriting.fileDescriptor, stderr: null.fileDescriptor)
+                                               stdout: writer.fileDescriptor, stderr: null.fileDescriptor)
         } catch {
             logger.error("the Screen Sharing helper did not start: \(String(describing: error), privacy: .public)")
             return .failure(.init(.didNotStart(String(describing: error))))
         }
-        try? stdout.fileHandleForWriting.close()
-        let reader = stdout.fileHandleForReading
+        try? writer.close()
         // The kill and the reap take turns on `gate`, so the kill never reaches a reused pid.
         let gate = ReapGate(pid: pid)
         let deadline = DemandTimer(owner: "mac-screen-helper.answer-deadline", clock: clock)
         deadline.schedule(after: .seconds(10)) {
             gate.kill()
         }
-        // @concurrent, never the main actor: one short JSON line, then EOF.
-        let data = (try? reader.blockingReadToEnd()) ?? nil
+        // @concurrent, never the main actor. A failed or incomplete transfer is discarded.
+        // FileHandle returns nil for a clean EOF with no bytes (an absent Safari WAL).
+        // A read error or a nonzero exit must still fail the entire transfer.
+        let data = try? (reader.blockingReadToEnd() ?? Data())
         deadline.cancel()
         gate.close()
         try? reader.close()
         var status: Int32 = 0
         // concurrency-allow: @concurrent; the helper closed its stdout, so it is exiting now.
         while waitpid(pid, &status, 0) < 0, errno == EINTR {}
-        guard let line = data?.split(separator: UInt8(ascii: "\n")).first,
-              let permissions = try? JSONDecoder().decode(Permissions.self, from: Data(line)) else {
+        guard !gate.killed, status == 0, let data else {
             let cause: NoAnswer = gate.killed ? .timedOut : .exited(status: status)
             logger.error("the Screen Sharing helper gave no answer to \(arguments.first ?? "", privacy: .public): \(cause.reason, privacy: .public)")
             return .failure(.init(cause))
         }
-        return .success(permissions)
+        return .success(data)
     }
 
     /// ``NoAnswer`` as a `Result` failure.

@@ -28,6 +28,7 @@ Conditions the evaluator cannot decide count as possibly true.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
@@ -37,6 +38,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -62,8 +70,16 @@ EVENT, BASE = "pull_request", "feat-cmux-next"
 GUARDS_SCRIPT_ROUTE = ("cmux-next-guards.yml", "ci-guard-group", "ci-guards.yml")
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_workflows() -> dict:
+    return {path.name: _safe_load_yaml(path.read_text(encoding="utf-8"))
+            for path in sorted(WORKFLOWS.glob("*.y*ml"))}
+
+
 def load_workflows(directory: Path = WORKFLOWS) -> dict:
-    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+    if directory == WORKFLOWS:
+        return _repo_workflows()
+    return {path.name: _safe_load_yaml(path.read_text(encoding="utf-8"))
             for path in sorted(directory.glob("*.y*ml"))}
 
 

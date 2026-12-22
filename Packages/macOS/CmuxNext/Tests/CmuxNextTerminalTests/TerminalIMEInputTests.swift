@@ -44,13 +44,115 @@ struct TerminalIMEInputTests {
 
     @Test(arguments: traces)
     func markedTextCommitsOnceThenOneReturnProducesOneCarriageReturn(_ trace: Trace) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: trace.text + "\r") { view, enter in
+            try driveInput(view, trace: trace, enter: enter)
+        }
+    }
+
+    /// Korean 2-Set can finish the last consonant and ask the client to delete it in the
+    /// same keyDown. A commit alone or a cancelled preedit must never erase earlier input.
+    @Test func backspaceAfterMarkedText() async throws {
+        try await checkInput(keyCode: kVK_Delete, characters: "\u{7f}", expected: "Aㄱ\u{7f}ㄴ") { view, key in
+            let none = NSRange(location: NSNotFound, length: 0)
+            func mark(_ text: String) {
+                view.setMarkedText(text, selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+            }
+            view.insertText("A", replacementRange: none)
+            mark("ㄱ")
+            view.handleKeyDown(key) { _ in
+                view.insertText("ㄱ", replacementRange: none)
+                view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            }
+            #expect(!view.hasMarkedText())
+
+            // A second key must not inherit the first one's delete request.
+            mark("ㄴ")
+            view.handleKeyDown(key) { _ in view.insertText("ㄴ", replacementRange: none) }
+            mark("ㄷ")
+            view.handleKeyDown(key) { _ in
+                view.insertText("", replacementRange: none)
+                view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            }
+            mark("가")
+            view.handleKeyDown(key) { _ in mark("ㄱ") }
+            #expect(view.markedText.string == "ㄱ")
+            mark("に")
+            view.handleKeyDown(key) { _ in view.unmarkText() }
+            #expect(!view.hasMarkedText())
+        }
+    }
+
+    /// The key encoding a program asks for. Claude Code turns on the kitty keyboard protocol.
+    nonisolated enum KeyMode: String, CaseIterable, Sendable {
+        case legacy, kitty, kittyReportAll
+
+        /// What the program writes to the terminal to choose the mode.
+        var request: String {
+            switch self {
+            case .legacy: ""
+            case .kitty: "\u{1b}[>1u"
+            case .kittyReportAll: "\u{1b}[>9u"
+            }
+        }
+
+        /// Ghostty's encoding of a plain Return press.
+        var enter: String { self == .kittyReportAll ? "\u{1b}[13u" : "\r" }
+    }
+
+    /// Korean 2-Set commits the open syllable on Return, then hands Return back as
+    /// insertNewline:. The terminal used to drop that command, so Return only committed.
+    @Test(arguments: KeyMode.allCases)
+    func returnAfterComposingHangulCommitsAndSendsReturn(_ mode: KeyMode) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: "한" + mode.enter + "!", mode: mode) { view, enter in
+            let none = NSRange(location: NSNotFound, length: 0)
+            for preedit in ["ㅎ", "하", "한"] {
+                view.setMarkedText(preedit, selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+            }
+            view.handleKeyDown(enter) { _ in
+                view.insertText("한", replacementRange: none)
+                view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            }
+            #expect(!view.hasMarkedText())
+            // The next key must not inherit the handed-back Return.
+            view.handleKeyDown(enter) { _ in view.insertText("!", replacementRange: none) }
+        }
+    }
+
+    @Test(arguments: KeyMode.allCases)
+    func returnWithoutCompositionSendsOneReturn(_ mode: KeyMode) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: mode.enter, mode: mode) { view, enter in
+            view.handleKeyDown(enter) { _ in view.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+        }
+    }
+
+    /// Japanese (like Chinese, in Apple's input methods, iTerm2 and Ghostty) confirms the
+    /// conversion on Return without handing Return back: a second Return sends it.
+    @Test(arguments: KeyMode.allCases)
+    func japanesePreeditReturnOnlyCommits(_ mode: KeyMode) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: "日本語" + mode.enter, mode: mode) { view, enter in
+            let none = NSRange(location: NSNotFound, length: 0)
+            for preedit in ["に", "にほんご", "日本語"] {
+                view.setMarkedText(preedit, selectedRange: NSRange(location: (preedit as NSString).length, length: 0),
+                                   replacementRange: none)
+            }
+            view.handleKeyDown(enter) { _ in view.insertText("日本語", replacementRange: none) }
+            #expect(!view.hasMarkedText())
+            view.handleKeyDown(enter) { _ in view.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+        }
+    }
+
+    private func checkInput(keyCode: Int, characters: String, expected: String, mode: KeyMode = .legacy,
+                            drive: (TerminalSurfaceView, NSEvent) throws -> Void) async throws {
         _ = NSApplication.shared
         _ = GhosttyRuntime.shared
         let (outgoing, continuation) = AsyncStream<TerminalOutgoing>.makeStream()
         defer { continuation.finish() }
         let view = TerminalSurfaceView(io: GHOSTTY_SURFACE_IO_MANUAL,
                                        input: TerminalInputSink(continuation: continuation), session: nil)
-        try #require(view.surface != nil, "libghostty created no surface")
+        let surface = try #require(view.surface, "libghostty created no surface")
+        if !mode.request.isEmpty {
+            mode.request.withCString { ghostty_surface_process_output(surface, $0, UInt(mode.request.utf8.count)) }
+        }
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -60,30 +162,35 @@ struct TerminalIMEInputTests {
         }
         try #require(window.makeFirstResponder(view))
 
-        let enter = try #require(NSEvent.keyEvent(
+        let key = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-            isARepeat: false, keyCode: UInt16(kVK_Return)))
+            windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: UInt16(keyCode)))
         // KeyDownDispatchTests uses this guarded seam: postEvent/nextEvent terminated the
         // fleet's macOS 26 test process. insertText intentionally requires a current event.
         try #require(class_getInstanceVariable(NSApplication.self, "_currentEvent") != nil,
                      "NSApplication has no _currentEvent ivar on this macOS")
         let fence = "|ime-probe-end|"
-        try driveInput(view, trace: trace, enter: enter, fence: fence)
+        try withCurrentEvent(key) {
+            try drive(view, key)
+            // A final text callback is an ordered fence in the same Ghostty input stream.
+            view.insertText(fence as NSString, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
         let bytes = try #require(await Self.bytesThroughFence(outgoing, fence: Data(fence.utf8)),
-                                 "\(trace.name) did not produce its output fence within ten seconds")
-        #expect(bytes == Data((trace.text + "\r" + fence).utf8),
-                "\(trace.name) emitted preedit, lost or repeated committed text, or sent the wrong number of Returns")
+                                 "No output fence within ten seconds")
+        #expect(bytes == Data((expected + fence).utf8), "Received \(bytes as NSData)")
     }
 
-    /// Keep the current-event seam synchronous, restoring it before another main-actor test
-    /// can run while this test awaits the Ghostty IO thread.
-    private func driveInput(_ view: TerminalSurfaceView, trace: Trace, enter: NSEvent, fence: String) throws {
+    /// Restore the event before awaiting the Ghostty IO thread.
+    private func withCurrentEvent(_ event: NSEvent, perform: () throws -> Void) throws {
         let previousEvent = NSApp.currentEvent
-        NSApp.setValue(enter, forKey: "currentEvent")
+        NSApp.setValue(event, forKey: "currentEvent")
         defer { NSApp.setValue(previousEvent, forKey: "currentEvent") }
-        try #require(NSApp.currentEvent === enter)
+        try #require(NSApp.currentEvent === event)
+        try perform()
+    }
 
+    private func driveInput(_ view: TerminalSurfaceView, trace: Trace, enter: NSEvent) throws {
         for commit in trace.commits {
             for preedit in commit.preedit {
                 view.setMarkedText(preedit, selectedRange: NSRange(location: (preedit as NSString).length, length: 0),
@@ -99,10 +206,6 @@ struct TerminalIMEInputTests {
             with: .keyUp, location: .zero, modifierFlags: [], timestamp: enter.timestamp + 0.01,
             windowNumber: enter.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
             isARepeat: false, keyCode: UInt16(kVK_Return))))
-
-        // A final text callback is an ordered fence in the same Ghostty input stream. It lets
-        // us detect extra preedit, repeated syllables or Returns without a quiet-period sleep.
-        view.insertText(fence as NSString, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
     private static func bytesThroughFence(_ stream: AsyncStream<TerminalOutgoing>, fence: Data) async -> Data? {

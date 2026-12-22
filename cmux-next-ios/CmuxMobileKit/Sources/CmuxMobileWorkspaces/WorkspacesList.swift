@@ -276,12 +276,14 @@ public struct WorkspacesList: View {
             // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
             // reads only `creator.folders`).
             .modifier(MacFolderPrompts(folders: creator.folders,
-                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder },
+                                       choose: { path, macID in creator.taskDraft.chooseFolder(path, on: macID) }) { path, macID, agent in
                 create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
             .navigationTitle(MobileNavigationText.workspaces)
             .background { WorkspacesToolbarHost(host: self) }
-            // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
+            // New Workspace and new task: the compose button and the inline composer beside it above
+            // the tab bar (one line, the button's height), and the room the rows leave under them.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
             .overlay { WorkspaceComposeHost(host: self) }
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
@@ -612,7 +614,7 @@ public struct WorkspacesList: View {
         switch launchState {
         case .firstLoad:
             Color.clear
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
                        message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
@@ -620,7 +622,7 @@ public struct WorkspacesList: View {
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .noMacs, .content:
             if macs.isEmpty {
                 ConnectMacEmptyState(
@@ -631,7 +633,7 @@ public struct WorkspacesList: View {
                     noMacsForAccount: store.accountMacCount == 0,
                     openAccount: openAccount
                 )
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
             } else {
                 WorkspacesListRows(host: self)
             }
@@ -654,7 +656,7 @@ public struct WorkspacesList: View {
     func rows() -> some View {
         let inbox = inbox
         return list(inbox)
-            .navigationSubtitle(subtitle(inbox))
+            .cmuxMobileNavigationSubtitle(subtitle(inbox))
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
@@ -1002,11 +1004,13 @@ public struct WorkspacesList: View {
         }
     }
 
-    /// Close and Rename, trailing only: a rightward swipe from the leading edge
-    /// belongs to the team sidebar.
+    /// Close, Mark as Read / Unread and Rename, trailing only: a rightward swipe from the leading
+    /// edge belongs to the team sidebar, so the read mark Mail and Messages put on the leading
+    /// edge sits beside Close here.
     private func swipeActions(_ item: WorkspacesListItem) -> UISwipeActionsConfiguration? {
         guard case let .row(model) = item, model.canManage else { return nil }
         let ws = model.workspace
+        var actions: [UIContextualAction] = []
         let close = UIContextualAction(style: .destructive, title: "Close") { _, _, done in
             confirmClose(ws)
             done(true)
@@ -1018,7 +1022,22 @@ public struct WorkspacesList: View {
         }
         rename.image = UIImage(systemName: "pencil")
         rename.backgroundColor = .systemGray
-        let configuration = UISwipeActionsConfiguration(actions: [close, rename])
+        actions.append(close)
+        if model.canArrange {
+            // What the row shows as the finger swipes (`AppStore.showsUnread`), not the row's model
+            // from its last configure.
+            let unread = store.showsUnread(store.workspace(id: ws.id) ?? ws)
+            let mark = UIContextualAction(style: .normal, title: WorkspaceActionCopy.unreadSwipeTitle(unread: unread)) { _, _, done in
+                theme.haptics.selection()
+                creator.setUnread(ws, !unread)
+                done(true)
+            }
+            mark.image = CmuxSymbol.image(WorkspaceActionCopy.unreadSymbol(unread: unread))
+            mark.backgroundColor = .systemBlue
+            actions.append(mark)
+        }
+        actions.append(rename)
+        let configuration = UISwipeActionsConfiguration(actions: actions)
         configuration.performsFirstActionWithFullSwipe = false
         return configuration
     }
@@ -1505,26 +1524,46 @@ public struct WorkspacesList: View {
         return WorkspacesToolbar(model: model, host: self).equatable()
     }
 
-    /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
-    /// the target Mac, and the other ways to start in its panel. Its own view (`WorkspaceComposeHost`)
-    /// because the recent folders read the workspaces.
-    func composeButton() -> some View {
+    /// What the compose panel lists (`WorkspaceComposeButton`), read from the store: the target Mac's
+    /// recent folders follow its activity, so each Mac update re-reads them. `WorkspaceComposeHost`
+    /// reads it through a `MenuSnapshot`, so an open panel keeps what it showed when it opened.
+    func composeModel() -> WorkspaceComposeModel {
         let target = target
-        return WorkspaceComposeButton(
-            creator: creator, target: target, showsMacPicker: scope == .all, sameNames: sameNames,
+        return WorkspaceComposeModel(
+            target: target, showsMacPicker: scope == .all, sameNames: sameNames,
             recents: target.map { creator.recentDirectories(on: $0.id) } ?? [],
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, macs: creator.availableMacs,
             canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
-            newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+        )
+    }
+
+    /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
+    /// the target Mac, and the other ways to start in its panel, drawn from `model` (a snapshot of
+    /// `composeModel()`, `WorkspaceComposeHost`). `presented` tells the snapshot the panel opened or closed.
+    func composeButton(_ model: WorkspaceComposeModel, presented: @escaping (Bool) -> Void) -> some View {
+        let target = model.target
+        return WorkspaceComposeButton(
+            creator: creator, target: target, showsMacPicker: model.showsMacPicker, sameNames: model.sameNames,
+            recents: model.recents, tap: model.tap, options: model.options, macs: model.macs,
+            canNewGroup: model.canNewGroup,
+            newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
+            agentDestinations: model.agentDestinations,
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
-            unavailable: { newWorkspaceUnavailable() }
+            browsesFolders: model.browsesFolders,
+            unavailable: { newWorkspaceUnavailable() },
+            presented: presented
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
         .equatable()
+    }
+
+    /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
+    func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded)
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).

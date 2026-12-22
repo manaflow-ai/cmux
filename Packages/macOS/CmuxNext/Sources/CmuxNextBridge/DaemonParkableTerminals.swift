@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
 import os
@@ -12,7 +13,7 @@ import os
 /// daemon.park(daemon.terminals(in: hibernated).filter(isIdle).map(\.surface))
 /// ```
 @MainActor
-public final class DaemonParkableTerminals {
+public final class DaemonParkableTerminals: ParkableTerminalsSource {
     private let store: DaemonStore
     private let connection: @MainActor () -> DaemonConnection?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.hibernation")

@@ -892,26 +892,8 @@ jobs:
             slot_root="${CMUX_DERIVED_DATA_SLOT%/}"
             slot_dd="$slot_root/release-universal"
             mkdir -p "$slot_dd" "$slot_root/CompilationCache"
-            if [[ ! -d "$slot_dd/Build" && -f scripts/ci/apfs_clone.py ]]; then
-              seed_build=""
-              if [[ -d "$slot_root/Build" ]]; then
-                seed_build="$slot_root/Build"
-              else
-                for cand in "$slot_root"/release-*/Build; do
-                  [[ -d "$cand" && "$cand" != "$slot_dd/Build" ]] && { seed_build="$cand"; break; }
-                done
-              fi
-              if [[ -n "$seed_build" ]]; then
-                staging="$slot_dd/Build.seed.$$"
-                rm -rf "$staging"
-                if python3 scripts/ci/apfs_clone.py "$seed_build" "$staging" 2>/dev/null; then
-                  rm -rf "$staging/Intermediates.noindex/XCBuildData"
-                  find "$staging/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
-                  mv "$staging" "$slot_dd/Build" || rm -rf "$staging"
-                else
-                  rm -rf "$staging"
-                fi
-              fi
+            if [[ ! -d "$slot_dd/Build" && -f scripts/cmux-next/seed-release-derived-data.sh ]]; then
+              bash scripts/cmux-next/seed-release-derived-data.sh "$slot_root" "$slot_dd" || true
             fi
             find "$slot_dd/Build/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
             rm -rf "$derived_data"
@@ -928,6 +910,26 @@ jobs:
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
 
+          cas_limit_bytes=3221225472
+          cas_dir=/Users/Shared
+          for setting in ${cache_settings[@]+"${cache_settings[@]}"}; do
+            case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+          done
+          while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+          cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+          if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+            cas_limit_bytes=10737418240
+          fi
+
+          size_opt_args=()
+          if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+            # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+            source scripts/cmux-next/lib/swift-size-opt.sh
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && size_opt_args+=("$setting")
+            done < <(swift_size_opt_xcodebuild_args)
+          fi
+
           run_build() {
             local caching="$1"
             shift
@@ -936,11 +938,15 @@ jobs:
               -derivedDataPath "$derived_data" \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
+              -packageCachePath "$PWD/.spm-cache/.package-cache" \
               -showBuildTimingSummary \
               ARCHS="$NIGHTLY_COMPILE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               "$@" build
           }
 
@@ -2021,26 +2027,8 @@ jobs:
             slot_root="${CMUX_DERIVED_DATA_SLOT%/}"
             slot_dd="$slot_root/release-${RELEASE_VARIANT}"
             mkdir -p "$slot_dd" "$slot_root/CompilationCache"
-            if [[ ! -d "$slot_dd/Build" && -f scripts/ci/apfs_clone.py ]]; then
-              seed_build=""
-              if [[ -d "$slot_root/Build" ]]; then
-                seed_build="$slot_root/Build"
-              else
-                for cand in "$slot_root"/release-*/Build; do
-                  [[ -d "$cand" && "$cand" != "$slot_dd/Build" ]] && { seed_build="$cand"; break; }
-                done
-              fi
-              if [[ -n "$seed_build" ]]; then
-                staging="$slot_dd/Build.seed.$$"
-                rm -rf "$staging"
-                if python3 scripts/ci/apfs_clone.py "$seed_build" "$staging" 2>/dev/null; then
-                  rm -rf "$staging/Intermediates.noindex/XCBuildData"
-                  find "$staging/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
-                  mv "$staging" "$slot_dd/Build" || rm -rf "$staging"
-                else
-                  rm -rf "$staging"
-                fi
-              fi
+            if [[ ! -d "$slot_dd/Build" && -f scripts/cmux-next/seed-release-derived-data.sh ]]; then
+              bash scripts/cmux-next/seed-release-derived-data.sh "$slot_root" "$slot_dd" || true
             fi
             # Never carry an earlier build's .app bundle forward into this release.
             find "$slot_dd/Build/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
@@ -2058,6 +2046,26 @@ jobs:
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
 
+          cas_limit_bytes=3221225472
+          cas_dir=/Users/Shared
+          for setting in ${cache_settings[@]+"${cache_settings[@]}"}; do
+            case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+          done
+          while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+          cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+          if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+            cas_limit_bytes=10737418240
+          fi
+
+          size_opt_args=()
+          if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+            # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+            source scripts/cmux-next/lib/swift-size-opt.sh
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && size_opt_args+=("$setting")
+            done < <(swift_size_opt_xcodebuild_args)
+          fi
+
           run_build() {
             local caching="$1"
             shift
@@ -2066,11 +2074,15 @@ jobs:
               -derivedDataPath "$derived_data" \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
+              -packageCachePath "$PWD/.spm-cache/.package-cache" \
               -showBuildTimingSummary \
               ARCHS="$NIGHTLY_COMPILE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               "$@" build
           }
 

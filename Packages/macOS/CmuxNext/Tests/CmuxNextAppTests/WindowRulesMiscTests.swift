@@ -7,6 +7,24 @@ import Testing
 @Suite struct WindowRulesMiscTests {
     private let rules = WindowRules()
 
+    @Test func firstLaunchWaitsForHomeBeforeTheAppAsksToEnsureIt() {
+        let facts = WindowRules.FreshFacts(
+            emptyTree: true, noSavedWindowOpen: false, classicHome: false,
+            homeEnsured: false, homeListed: false, homeNotEnsuredYet: true
+        )
+        // The Swift fallback opens New Tab here. Only the FFI can tell us to wait.
+        #expect(rules.freshLanding(facts, ensureInFlight: false) == .waitForHome)
+    }
+
+    @Test func firstLaunchOpensHomeOnceTheRuleReportsItReady() {
+        let facts = WindowRules.FreshFacts(
+            emptyTree: true, noSavedWindowOpen: false, classicHome: false,
+            homeEnsured: true, homeListed: false, homeNotEnsuredYet: false
+        )
+        // The Swift fallback keeps waiting while the request is in flight.
+        #expect(rules.freshLanding(facts, ensureInFlight: true) == .home)
+    }
+
     @Test func markOldestReadsItAndOpensTheNext() throws {
         let plan = try #require(rules.unreadPlan(.markOldestAndJumpNext, createdAt: [9, nil, 4]), "the FFI did not answer")
         #expect(plan.acknowledge == [1] && plan.open == 2 && plan.refusal == nil)

@@ -143,6 +143,12 @@ impl BrowserProviderRegistry {
         true
     }
 
+    /// Whether a provider ever registered in this daemon's life, attached now or not: a
+    /// provider that is away may be restarting, and its tabs then look unstarted.
+    pub(crate) fn ever_registered(&self) -> bool {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).revision != 0
+    }
+
     pub(crate) fn snapshot(&self) -> Option<BrowserProviderSnapshot> {
         Self::snapshot_locked(&self.state.lock().unwrap())
     }

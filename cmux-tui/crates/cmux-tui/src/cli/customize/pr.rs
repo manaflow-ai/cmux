@@ -808,36 +808,34 @@ pub(super) fn use_code(
             request_publish(&published, app.commit.as_deref()).unwrap_or_default()
         ));
     }
-    let mut rebuilding = None;
-    if let Some(commit) = &app.commit
-        && layer.has_web()
-        && &layer.base != commit
-    {
-        let asked = ask_publish(&published, Some(commit));
-        let line = asked.as_ref().map(|asked| asked.line.clone()).unwrap_or_default();
-        let what = if asked.as_ref().is_some_and(|asked| asked.asked) {
-            "rebuilding it there, this one stays on until it is ready"
+    let behind_commit =
+        app.commit.as_ref().filter(|commit| layer.has_web() && &layer.base != *commit).cloned();
+    if let Some(commit) = &behind_commit {
+        if matches!(published, Published::Fork { .. }) {
+            let line = request_publish(&published, Some(commit)).unwrap_or_default();
+            lines.push(format!(
+                "built on {}, not this app's {}: other web changes since may be missing; {line}",
+                short(&layer.base),
+                short(commit)
+            ));
         } else {
-            "other web changes since may be missing"
-        };
-        lines.push(format!(
-            "built on {}, not this app's {}: {what}; {line}",
-            short(&layer.base),
-            short(commit)
-        ));
-        rebuilding = asked.filter(|asked| asked.asked).map(|asked| (asked, commit.clone()));
+            lines.push(format!(
+                "built on {}, not this app's {}: rebuilding in the background, this one stays on until it is ready",
+                short(&layer.base),
+                short(commit)
+            ));
+        }
     }
     install(customize, &http, &layer)?;
-    let (name, head) = (layer.name(), layer.head.clone());
+    let name = layer.name();
     let answer = put_on(customize, layer, lines, origin, now_ms)?;
-    if let Some((asked, commit)) = rebuilding {
+    if behind_commit.is_some() && !matches!(published, Published::Fork { .. }) {
         let mut rebuilds = Rebuilds::load(customize);
         // `use` turned it on: a failed rebuild before it no longer counts.
-        rebuilds.by_name.remove(&name);
-        keep_rebuild(&mut rebuilds, &name, &published, &asked, &head, &commit, now_ms);
-        if rebuilds.save().is_ok() {
-            rebuild::start_waiter();
+        if rebuilds.by_name.remove(&name).is_some() {
+            let _ = rebuilds.save();
         }
+        rebuild::start_refresh();
     }
     Ok(answer)
 }

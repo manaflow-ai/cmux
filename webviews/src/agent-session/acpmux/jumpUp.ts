@@ -286,12 +286,61 @@ export const IDLE_KEEP_MS = 400;
 /// A plain object held for the transcript's life: renders read it without refs, handlers change it. Keeping
 /// is debounced by IDLE_KEEP_MS; switching chats or `keepNow` writes pending changes at once, even ones no
 /// render read yet.
+type KeptIdleSnapshot = {
+  hasRead: boolean;
+  readRowId: string | undefined;
+  readOffset: number;
+  hasMark: boolean;
+  markRowId: string | undefined;
+  markOffset: number;
+  markAt: number;
+  markWhy: "idle" | undefined;
+};
+
+function sameJsonNumber(a: number, b: number): boolean {
+  return a === b || (!Number.isFinite(a) && !Number.isFinite(b));
+}
+
+function snapshotKeptIdle(state: IdleMark): KeptIdleSnapshot {
+  const read = state.read ? state.read.place : undefined;
+  const mark = state.mark;
+  return {
+    hasRead: read !== undefined,
+    readRowId: read?.rowId,
+    readOffset: read?.offset ?? 0,
+    hasMark: mark !== undefined,
+    markRowId: mark?.place.rowId,
+    markOffset: mark?.place.offset ?? 0,
+    markAt: mark?.at ?? 0,
+    markWhy: mark?.why,
+  };
+}
+
+function sameKeptIdle(kept: KeptIdleSnapshot | undefined, state: IdleMark): boolean {
+  if (!kept) return false;
+  const read = state.read ? state.read.place : undefined;
+  if (kept.hasRead !== (read !== undefined)) return false;
+  if (read && (kept.readRowId !== read.rowId || !sameJsonNumber(kept.readOffset, read.offset))) return false;
+  const mark = state.mark;
+  if (kept.hasMark !== (mark !== undefined)) return false;
+  if (
+    mark &&
+    (kept.markRowId !== mark.place.rowId ||
+      !sameJsonNumber(kept.markOffset, mark.place.offset) ||
+      !sameJsonNumber(kept.markAt, mark.at) ||
+      kept.markWhy !== mark.why)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export class IdleTracker {
   private sessionId: string | undefined;
   private opened = false;
   private enabled = false;
   private current: IdleMark = {};
-  private kept: string | undefined;
+  private kept: KeptIdleSnapshot | undefined;
   /// One timer per quiet stretch, however many scroll frames move the place (ui/trailingTimer.ts).
   private timer = trailingTimer(() => this.keepNow());
   /// The place row's index last found (`settle`'s lookup hint).
@@ -307,7 +356,7 @@ export class IdleTracker {
     this.sessionId = sessionId;
     this.enabled = enabled;
     this.current = enabled ? loadIdle(this.store(), sessionId) : {};
-    this.kept = JSON.stringify(keptIdle(this.current));
+    this.kept = snapshotKeptIdle(this.current);
     this.hint.current = -1;
   }
 
@@ -339,7 +388,7 @@ export class IdleTracker {
   /// Keeps the stretch after IDLE_KEEP_MS if what is kept changed.
   keepSoon(): void {
     if (!this.enabled || !this.sessionId) return;
-    if (JSON.stringify(keptIdle(this.current)) === this.kept) return;
+    if (sameKeptIdle(this.kept, this.current)) return;
     this.timer.push(IDLE_KEEP_MS);
   }
 
@@ -347,9 +396,8 @@ export class IdleTracker {
   keepNow(): void {
     this.timer.cancel();
     if (!this.enabled || !this.sessionId) return;
-    const key = JSON.stringify(keptIdle(this.current));
-    if (key === this.kept) return;
-    this.kept = key;
+    if (sameKeptIdle(this.kept, this.current)) return;
+    this.kept = snapshotKeptIdle(this.current);
     keepIdle(this.store(), this.sessionId, this.current);
   }
 }

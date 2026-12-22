@@ -3,15 +3,89 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
+/// The subset of Liquid Glass styles used by cmux. Keeping this type separate
+/// from SwiftUI's iOS 26-only `Glass` lets the package compile for iOS 18.
+public struct CmuxMobileGlassStyle: Sendable {
+    fileprivate enum Kind: Sendable { case regular, identity }
+    fileprivate let kind: Kind
+    fileprivate let isInteractive: Bool
+    fileprivate let tintColor: Color?
+
+    public static let regular = Self(kind: .regular, isInteractive: false, tintColor: nil)
+    public static let identity = Self(kind: .identity, isInteractive: false, tintColor: nil)
+
+    public func interactive(_ enabled: Bool = true) -> Self {
+        Self(kind: kind, isInteractive: enabled, tintColor: tintColor)
+    }
+
+    public func tint(_ color: Color) -> Self {
+        Self(kind: kind, isInteractive: isInteractive, tintColor: color)
+    }
+}
+
+// Keep the availability branch in this concrete type. Exposing the builder's
+// opaque result across modules breaks linking against the iOS 18 target.
+package struct CmuxMobileToolbarItem<Content: View>: ToolbarContent {
+    private let placement: ToolbarItemPlacement
+    private let hidden: Bool
+    private let content: Content
+
+    package init(placement: ToolbarItemPlacement, hidden: Bool, @ViewBuilder content: () -> Content) {
+        self.placement = placement
+        self.hidden = hidden
+        self.content = content()
+    }
+
+    package var body: some ToolbarContent {
+        let item = ToolbarItem(placement: placement) { content }
+        if #available(iOS 26, *) {
+            item.sharedBackgroundVisibility(hidden ? .hidden : .automatic)
+        } else {
+            item
+        }
+    }
+}
+
 extension View {
+
+    /// Navigation subtitles are a Liquid Glass-era enhancement. Older systems
+    /// keep the same navigation content without the subtitle decoration.
+    @ViewBuilder
+    public func cmuxMobileNavigationSubtitle(_ subtitle: String?) -> some View {
+        if #available(iOS 26, *), let subtitle {
+            self.navigationSubtitle(subtitle)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    public func cmuxMobileGlassContainer<Content: View>(spacing: CGFloat = 0, @ViewBuilder content: @escaping () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            let renderedContent = AnyView(content())
+            GlassEffectContainer(spacing: spacing) { renderedContent }
+        } else {
+            content()
+        }
+    }
+
+    @ViewBuilder
+    public func cmuxMobileSafeAreaBar<Content: View>(edge: VerticalEdge, spacing: CGFloat = 0, @ViewBuilder content: @escaping () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            self.safeAreaBar(edge: edge, spacing: spacing) { content() }
+        } else {
+            self.overlay(alignment: edge == .top ? .top : .bottom, content: content)
+        }
+    }
+
     /// Glass circle for floating controls outside toolbars (SPEC 2.4).
     public func cmuxMobileGlassCircle(interactive: Bool = true) -> some View {
-        glassEffect(interactive ? .regular.interactive() : .regular, in: .circle)
+        cmuxMobileGlassEffect(interactive ? .regular.interactive() : .regular, in: .circle)
     }
 
     /// Glass capsule for banners, toasts and secondary CTAs.
     public func cmuxMobileGlassCapsule(interactive: Bool = false) -> some View {
-        glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
+        cmuxMobileGlassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
     }
 
     /// The composer card: glass, radius 24, with a 1 pt `separator` stroke under
@@ -36,12 +110,73 @@ private struct ComposerGlass: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.composerRadius, style: .continuous)
         content
-            .glassEffect(.regular, in: shape)
+            .cmuxMobileGlassEffect(.regular, in: shape)
             .overlay {
                 if contrast == .increased {
                     shape.strokeBorder(theme.colors.separator, lineWidth: 1)
                 }
             }
+    }
+}
+
+public enum CmuxMobileScrollEdgeStyle: Sendable { case hard, soft }
+
+extension View {
+    /// Scroll edge effects are a visual enhancement on iOS 26. Earlier
+    /// systems retain the same content and bar layout without the effect.
+    @ViewBuilder
+    public func cmuxMobileScrollEdgeEffect(_ style: CmuxMobileScrollEdgeStyle, for edges: Edge.Set) -> some View {
+        if #available(iOS 26, *) {
+            self.scrollEdgeEffectStyle(style == .hard ? .hard : .soft, for: edges)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    public func cmuxMobileScrollEdgeEffectHidden(_ hidden: Bool, for edges: Edge.Set) -> some View {
+        if #available(iOS 26, *) {
+            self.scrollEdgeEffectHidden(hidden, for: edges)
+        } else {
+            self
+        }
+    }
+
+    /// Applies Liquid Glass on iOS 26 and a material card with a subtle rim on
+    /// earlier supported systems. The call site keeps one visual definition,
+    /// while the fallback avoids referencing unavailable SwiftUI symbols.
+    /// Uses the native Liquid Glass button styles on iOS 26 and the app's
+    /// pressed material style on iOS 18 and 19.
+    @ViewBuilder
+    public func cmuxMobileGlassButtonStyle(prominent: Bool = false) -> some View {
+        if #available(iOS 26, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent)
+            } else {
+                self.buttonStyle(.glass)
+            }
+        } else {
+            self.buttonStyle(.cmuxPressGlass)
+        }
+    }
+
+    @ViewBuilder
+    public func cmuxMobileGlassEffect<S: Shape>(_ style: CmuxMobileGlassStyle, in shape: S) -> some View {
+        if #available(iOS 26, *) {
+            if style.kind == .identity {
+                self
+            } else if let tint = style.tintColor {
+                self.glassEffect(style.isInteractive ? .regular.tint(tint).interactive() : .regular.tint(tint), in: shape)
+            } else {
+                self.glassEffect(style.isInteractive ? .regular.interactive() : .regular, in: shape)
+            }
+        } else if style.kind == .identity {
+            self
+        } else {
+            self
+                .background(.thinMaterial, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 0.5))
+        }
     }
 }
 

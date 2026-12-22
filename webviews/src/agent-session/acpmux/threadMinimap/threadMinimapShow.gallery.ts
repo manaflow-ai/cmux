@@ -119,14 +119,14 @@ export default agentPaneEntry({
       display: show("errors"),
     },
     "control-menu": {
-      note: "The head control opened: the same choices as the right-click menu, the one on checked; empty ones disabled.",
+      note: "The head control opened: the same compact choices as the right-click menu, only offered filters shown and the active one checked.",
       snapshot: snapshot("Rail: control menu"),
       experiments: { "thread-minimap-replies": "lens" },
       display: show("subagents"),
       play: openControl,
     },
     "right-click": {
-      note: "Right-click: every choice, then Move to Right Edge; choosing one changes every rail at once.",
+      note: "Right-click: offered choices only, then Move to Right Edge; choosing one changes every rail at once.",
       snapshot: snapshot("Rail: right-click"),
       play: rightClick,
     },

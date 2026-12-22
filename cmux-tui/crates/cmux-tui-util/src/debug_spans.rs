@@ -309,6 +309,7 @@ fn write_line(line: &serde_json::Value) {
 
 /// Mark the start of every commit on a registry connection: the gap after
 /// `sqlite.commit` is the commit's write and sync.
+#[cfg(feature = "rusqlite")]
 pub fn traced(connection: rusqlite::Connection) -> rusqlite::Connection {
     if enabled() {
         let _ = connection.commit_hook(Some(|| {

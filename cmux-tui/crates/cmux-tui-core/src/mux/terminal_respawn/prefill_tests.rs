@@ -402,3 +402,65 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
         }
     }
 }
+
+/// The classic import case end to end, with a real zsh and cmux's shell
+/// integration: the shell prints a line, its startup files then run silently
+/// for 2 s, then it draws its prompt. The resume is typed on that prompt and
+/// runs.
+#[cfg(unix)]
+#[test]
+fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| Path::new(p).is_file())
+    else {
+        return;
+    };
+    let home = std::env::temp_dir().join(format!(
+        "cmux-tui-slow-zsh-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".zshenv"), "setopt NO_GLOBAL_RCS\n").unwrap();
+    std::fs::write(home.join(".zshrc"), "print 'Last login: test'\nsleep 2\nPS1='prompt> '\n")
+        .unwrap();
+    let launch = crate::shell_integration::integrate_default_shell(
+        vec![zsh.to_string()],
+        vec![
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+            ("ZDOTDIR".into(), home.to_string_lossy().into_owned()),
+            ("HISTFILE".into(), home.join("history").to_string_lossy().into_owned()),
+        ],
+    );
+    let mux = Mux::new_for_test("prefill-slow-zsh", SurfaceOptions::default());
+    let surface = Surface::spawn(
+        1,
+        SurfaceOptions {
+            command: Some(launch.command),
+            extra_env: launch.env,
+            cols: 80,
+            rows: 20,
+            ..SurfaceOptions::default()
+        },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "echo resumed-$((40+2))".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let text = loop {
+        let text = surface.try_with_terminal(|term| term.viewport_text()).unwrap().unwrap();
+        if text.contains("resumed-42") || Instant::now() >= deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Ok(()), "{text:?}");
+    assert!(text.contains("resumed-42"), "the resume did not run: {text:?}");
+}

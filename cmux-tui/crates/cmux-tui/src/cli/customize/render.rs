@@ -46,9 +46,9 @@ pub(in crate::cli) enum Answer {
     /// `checklist`: the customizations checklist and how far along it is.
     Checklist(cmux_customize::checklist::Checklist),
     TriedOn(TriedOn),
-    /// How try-ons ended, and the verb that asked (`keep`, `revert`,
-    /// `settle`).
-    Settled(Vec<Settled>, &'static str),
+    /// How try-ons ended (profile try-ons and timed code library entries),
+    /// and the verb that asked (`keep`, `revert`, `settle`).
+    Settled(Vec<Settled>, Vec<String>, &'static str),
     Schema(Schema, Option<Section>, super::SchemaFormat),
     /// A `library` verb, rendered by `library.rs`.
     Library {
@@ -111,7 +111,13 @@ impl Answer {
             Answer::Profiles(profiles) => json!({ "profiles": profiles }),
             Answer::Recipes { written, opened } => recipes_json(written, opened.as_ref()),
             Answer::TriedOn(tried) => value(tried),
-            Answer::Settled(settled, _) => json!({ "settled": settled }),
+            Answer::Settled(settled, code, _) => {
+                if code.is_empty() {
+                    json!({ "settled": settled })
+                } else {
+                    json!({ "settled": settled, "code": code })
+                }
+            }
             Answer::Schema(schema, section, super::SchemaFormat::Schema) => {
                 schema.to_json(*section)
             }
@@ -252,7 +258,7 @@ impl Answer {
                 change_lines(&mut out, &tried.applied.changes);
                 try_on_next(&mut out, &tried.try_on);
             }
-            Answer::Settled(settled, verb) if settled.is_empty() => {
+            Answer::Settled(settled, code, verb) if settled.is_empty() && code.is_empty() => {
                 let what = match *verb {
                     "settle" => "no try-on is due",
                     _ => "nothing is being tried on",
@@ -260,7 +266,7 @@ impl Answer {
                 out.push_str(what);
                 out.push('\n');
             }
-            Answer::Settled(settled, _) => {
+            Answer::Settled(settled, code, verb) => {
                 for one in settled {
                     match one {
                         Settled::Kept { try_on } => out.push_str(&format!(
@@ -278,6 +284,14 @@ impl Answer {
                             ));
                             kept_line(&mut out, restored);
                         }
+                    }
+                }
+                for name in code {
+                    match *verb {
+                        "keep" => out.push_str(&format!("kept: {name} stays on\n")),
+                        _ => out.push_str(&format!(
+                            "reverted: {name} is off; open pages reload back now\n"
+                        )),
                     }
                 }
             }

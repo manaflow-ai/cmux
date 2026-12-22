@@ -167,8 +167,8 @@ extension PaneContentView: RevealPendingHosting, RevealPreparable {
 }
 
 func paneTargetHostBounds(for view: NSView, in pane: PaneContentView) -> NSRect {
-    guard view is TerminalHostView, pane.bounds.width >= 1, pane.bounds.height >= 1 else { return pane.contentHost.contentBounds(for: view) }
-    return NSRect(origin: .zero, size: PaneTargetGeometry.contentHostRect(in: pane.bounds, chrome: .terminal(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale).size)
+    let isNewTab = (view as? AgentPaneView)?.model.newTab != nil
+    return PaneTargetGeometry.installHostBounds(paneBounds: pane.bounds, hostBounds: pane.contentHost.contentBounds(for: view), viewSize: view.frame.size, usesTerminalChrome: view is TerminalHostView || (isNewTab && !pane.rowField.liesUnderRow && OmnibarPlacement.current == .separate), preservesPreSized: view is TerminalHostView || isNewTab, projected: { pane.projectedContentSize?() }, chrome: .terminal(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale)
 }
 private func paneFillsPaneForReveal(_ pane: PaneContentView) -> Bool {
     if pane.isBandActive { return true }

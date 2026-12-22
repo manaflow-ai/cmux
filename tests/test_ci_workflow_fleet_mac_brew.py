@@ -24,6 +24,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SIM_SCRIPT = ROOT / "scripts" / "ci" / "cmux-next-ios-sim.sh"
@@ -74,7 +80,7 @@ def sim_pin() -> tuple[str, str]:
 
 
 def load(path: Path) -> dict:
-    return yaml.safe_load(path.read_text()) or {}
+    return _safe_load_yaml(path.read_text()) or {}
 
 
 class FleetMacBrewTest(unittest.TestCase):

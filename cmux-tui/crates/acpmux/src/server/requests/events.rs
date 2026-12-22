@@ -20,12 +20,16 @@ pub(super) async fn dispatch(
     crate::qos::off_worker(|| handle(hub, method, params, caller))
 }
 
-pub(super) fn handle(
+pub(in crate::server) fn handle(
     hub: &Arc<Hub>,
     m: &str,
     params: &Value,
     caller: Option<&str>,
 ) -> Result<Value, RpcError> {
+    if let Some(incoming_epoch) = params.get("ownershipEpoch").and_then(Value::as_u64) {
+        hub.validate_ownership_epoch(incoming_epoch)
+            .map_err(crate::hub::migration_fence::StaleEpochError::into_rpc_error)?;
+    }
     let s = hub.resolve(session_key(params)?)?;
     if m == method::MUX_ATTACHMENT {
         let id =
@@ -86,7 +90,10 @@ pub(super) fn handle(
         // record's size and seq, and is read whole on the person's tap (`hub/tool_output_cut.rs`).
         .cutting_tool_output(tool_output_max(params))
         // The phone's pages: a streamed reply's chunks go joined (`hub/chunk_join.rs`).
-        .joining_chunks(joins_chunks(params));
+        .joining_chunks(joins_chunks(params))
+        // The phone's history: the page without what no reader draws (`hub/lean.rs`).
+        .leaning(leans(params));
+    let lean = filter.is_lean();
     // After a hard stop the log runs ahead of the saved session until the chat's log loads: a
     // client reading the records it missed (its own cursor, a lag's resync) asks past the saved
     // `lastSeq`, and was refused as `cursor_future`, so its hole stayed.
@@ -116,13 +123,86 @@ pub(super) fn handle(
         };
         after = seen;
     }
+    if let Some(after_hash) = str_param(params, "afterHash") {
+        if since_seen || before.is_some() || turns.is_some() || prompt_index || turn_opener {
+            return Err(RpcError::invalid_params(
+                "afterHash cannot be combined with sinceSeen, beforeSeq, turns, promptIndex, or turnOpener",
+            ));
+        }
+        let cursor = crate::hub::migration_fence::DeltaSyncCursor {
+            after_seq: after,
+            after_hash: after_hash.to_owned(),
+        };
+        let delta = hub
+            .delta_events(&s.id, &cursor)
+            .map_err(|e| RpcError::internal(format!("delta events failed: {e}")))?;
+        let log_stamp = hub.page_log_stamp(&s.id);
+        let epoch = hub.ownership_epoch();
+        let (ev_out, has_more, last_seq, through, status, extra_k, extra_v, head_hash) = match delta
+        {
+            crate::hub::migration_fence::DeltaResult::InSync { head_seq, head_hash } => {
+                (Vec::new(), false, head_seq, head_seq, "in_sync", None, Value::Null, head_hash)
+            }
+            crate::hub::migration_fence::DeltaResult::Delta {
+                from_seq,
+                mut events,
+                head_seq,
+                head_hash,
+            } => {
+                let has_more = events.len() > limit;
+                if has_more {
+                    events.truncate(limit);
+                }
+                let through = if has_more { newest_seq(&events) } else { head_seq };
+                (
+                    values(&s.id, events),
+                    has_more,
+                    head_seq,
+                    through,
+                    "delta",
+                    Some("fromSeq"),
+                    json!(from_seq),
+                    head_hash,
+                )
+            }
+            crate::hub::migration_fence::DeltaResult::ResetRequired {
+                reason,
+                head_seq,
+                head_hash,
+            } => (
+                Vec::new(),
+                false,
+                head_seq,
+                0,
+                "reset_required",
+                Some("resetReason"),
+                json!(reason.as_str()),
+                head_hash,
+            ),
+        };
+        let mut reply = json!({
+            "events": ev_out, "hasMore": has_more, "lastSeq": last_seq, "pageThrough": through,
+            "createdAt": created, "logStamp": log_stamp, "deltaStatus": status,
+            "headHash": head_hash, "ownershipEpoch": epoch,
+        });
+        if let (Some(k), Some(obj)) = (extra_k, reply.as_object_mut()) {
+            obj.insert(k.to_owned(), extra_v);
+        }
+        return Ok(reply);
+    }
     if after > last {
         return Err(RpcError::invalid_params(format!(
             "cursor_future: afterSeq {after} is beyond the last event {last}"
         )));
     }
+    // A backwards read whose exclusive upper bound is already sealed (`<= last`, not a
+    // `promptIndex` which scans forward for replies/withdrawn steers) depends only on records
+    // strictly before that bound, so tail appends cannot change its contents while `log_stamp`
+    // stays unchanged.
+    let sealed_historical = !prompt_index && before.or(cursor).is_some_and(|bound| bound <= last);
     // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
-    // asks for a chat's newest page again and again while nothing is appended.
+    // asks for a chat's newest page again and again while nothing is appended, and sealed
+    // historical pages stay cached even while new events append at the tail.
     let kept = (!since_seen && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
         .then(|| hub.page_log_stamp(&s.id))
         .flatten()
@@ -173,11 +253,11 @@ pub(super) fn handle(
         hub.lane_report_events_read(caller, &s.id, &page.events);
         let keep = kept.filter(|(_, stamp)| {
             page_replies::keepable(&page.events)
-                && s.read_meta(|m| m.last_seq) == last
+                && (sealed_historical || s.read_meta(|m| m.last_seq) == last)
                 && hub.page_log_stamp(&s.id) == Some(*stamp)
         });
         let mut reply = json!({
-            "events": values(&s.id, page.events),
+            "events": page_values(&s.id, page.events, lean),
             "hasMore": page.has_more,
             "lastSeq": last,
             "pageThrough": through,
@@ -188,8 +268,15 @@ pub(super) fn handle(
         if turn_opener && let Some(object) = reply.as_object_mut() {
             object.insert("turnOpener".to_owned(), json!(opener));
         }
+        if lean && let Some(object) = reply.as_object_mut() {
+            object.insert("lean".to_owned(), json!(true));
+        }
         if let Some((key, stamp)) = keep {
-            hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+            if sealed_historical {
+                hub.page_replies.put_sealed(&s.id, key, last, stamp, reply.clone());
+            } else {
+                hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+            }
         }
         return Ok(reply);
     }
@@ -225,14 +312,14 @@ pub(super) fn handle(
     // ordinary history/index reads keep their current cost (and cannot recurse here).
     let opener = if turn_opener { turn_opener::turn_opener(hub, &s.id, &page) } else { None };
     hub.lane_report_events_read(caller, &s.id, &page.events);
-    // Kept only when the log neither grew nor changed while the page was read.
+    // Kept when the log neither changed nor (for non-sealed tail reads) grew while reading.
     let keep = kept.filter(|(_, stamp)| {
         page_replies::keepable(&page.events)
-            && s.read_meta(|m| m.last_seq) == last
+            && (sealed_historical || s.read_meta(|m| m.last_seq) == last)
             && hub.page_log_stamp(&s.id) == Some(*stamp)
     });
     let mut reply = json!({
-        "events": values(&s.id, page.events),
+        "events": page_values(&s.id, page.events, lean),
         "hasMore": page.has_more,
         "lastSeq": last,
         "pageThrough": through,
@@ -246,11 +333,19 @@ pub(super) fn handle(
     if let Some(seen) = seen_seq {
         reply["seenSeq"] = json!(seen);
     }
+    // Says the records are lean: a daemon before `lean` sends them whole and says nothing.
+    if lean && let Some(object) = reply.as_object_mut() {
+        object.insert("lean".to_owned(), json!(true));
+    }
     if turn_opener && let Some(object) = reply.as_object_mut() {
         object.insert("turnOpener".to_owned(), json!(opener));
     }
     if let Some((key, stamp)) = keep {
-        hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+        if sealed_historical {
+            hub.page_replies.put_sealed(&s.id, key, last, stamp, reply.clone());
+        } else {
+            hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+        }
     }
     Ok(reply)
 }
@@ -272,6 +367,11 @@ pub(super) fn window_cursor(v: &Value) -> Result<u64, RpcError> {
 /// `joinChunks`: a newest-first page joins each run of a streamed reply's chunks into one record.
 pub(super) fn joins_chunks(params: &Value) -> bool {
     params.get("joinChunks").and_then(Value::as_bool) == Some(true)
+}
+
+/// `lean`: a page without what no reader draws (`hub/lean.rs`).
+pub(super) fn leans(params: &Value) -> bool {
+    params.get("lean").and_then(Value::as_bool) == Some(true)
 }
 
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).
@@ -306,6 +406,36 @@ pub(super) fn values(session_id: &str, records: Vec<crate::store::EventRecord>) 
     records.into_iter().map(|r| into_event_value(session_id, r)).collect()
 }
 
+/// A page's records: as [`values`], or lean without the `sessionId` each repeats (the page's,
+/// named in its ask).
+fn page_values(
+    session_id: &str,
+    records: Vec<crate::store::EventRecord>,
+    lean: bool,
+) -> Vec<Value> {
+    if !lean {
+        return values(session_id, records);
+    }
+    records
+        .into_iter()
+        .map(|r| {
+            let mut value = into_event_value(session_id, r);
+            if let Some(object) = value.as_object_mut() {
+                object.remove("sessionId");
+            }
+            value
+        })
+        .collect()
+}
+
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "events_lean_tests.rs"]
+mod lean_tests;
+
+#[cfg(test)]
+#[path = "events_read_bench.rs"]
+mod read_bench;
