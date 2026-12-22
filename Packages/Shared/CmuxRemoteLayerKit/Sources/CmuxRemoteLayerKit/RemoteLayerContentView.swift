@@ -60,7 +60,13 @@ final class RemoteLayerContentView: NSView {
     /// any app's. The view is hidden then, so nothing draws, and AppKit leaves a hidden view's elements out: it shows
     /// again for the reader, until the pane is next seen and hidden.
     private func showToReader() {
-        if host != nil, isHidden { isHidden = false }
+        if host != nil { showToClient() }
+    }
+
+    /// Shows a hidden view to an assistive app that reads it or acts on it, through cmux's copy of the tree too: an
+    /// action looks its element up in AppKit's tree, and one on a hidden view's element was dropped.
+    func showToClient() {
+        if isHidden { isHidden = false }
     }
 
     private func beginSearch() -> NSWindow? {

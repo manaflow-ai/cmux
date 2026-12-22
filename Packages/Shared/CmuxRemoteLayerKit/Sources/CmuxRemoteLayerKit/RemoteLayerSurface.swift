@@ -285,6 +285,7 @@ public final class RemoteLayerSurface {
             handleDrag(drag)
             acknowledge(drag.seq)
         case .accessibilityAction(let action):
+            stage.showToClient()
             accessibility.perform(action)
             acknowledge(action.seq)
         case .accessibilityHost(let host):
