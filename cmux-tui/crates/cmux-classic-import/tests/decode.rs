@@ -836,3 +836,22 @@ fn a_normally_ended_claude_session_resumes_on_its_own_as_in_classic() {
         .collect();
     assert_eq!(resumes, [true, true, false, false, false, false, false]);
 }
+
+/// Only a name the person typed is theirs; one classic chose keeps following
+/// the workspace's tabs.
+#[test]
+fn a_typed_workspace_name_is_told_from_one_classic_chose() {
+    let named = |extra: serde_json::Value| {
+        let mut value = json!({
+            "stableId": "w", "currentDirectory": "/tmp",
+            "panels": [terminal(PANEL_A, json!({}))],
+            "layout": {"type": "pane", "pane": {"panelIds": [PANEL_A]}},
+        });
+        value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        decode_one(value).windows[0].workspaces[0].named
+    };
+    assert!(named(json!({"customTitle": "Backend", "customTitleSource": "user"})));
+    assert!(named(json!({"customTitle": "Backend"})), "saves from before the mark");
+    assert!(!named(json!({"customTitle": "Backend", "customTitleSource": "auto"})));
+    assert!(!named(json!({"processTitle": "vim"})));
+}

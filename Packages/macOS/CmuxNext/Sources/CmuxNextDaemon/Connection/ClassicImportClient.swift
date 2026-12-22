@@ -286,6 +286,8 @@ public struct ClassicSessionGroup: Decodable, Sendable, Equatable {
 /// One classic workspace.
 public struct ClassicSessionWorkspace: Decodable, Sendable, Equatable {
     public var name: String
+    /// Whether the person gave it that name; nil from an older daemon.
+    public var named: Bool?
     public var workingDirectory: String
     public var layout: ClassicSessionLayout
     /// The SSH host its terminals ran on; nil for a local workspace.
@@ -300,7 +302,7 @@ public struct ClassicSessionWorkspace: Decodable, Sendable, Equatable {
     public var groupID: String?
 
     enum CodingKeys: String, CodingKey {
-        case name, workingDirectory = "working_directory", layout, remote, cloudVM = "cloud_vm",
+        case name, named, workingDirectory = "working_directory", layout, remote, cloudVM = "cloud_vm",
              leftOutPanels = "left_out_panels", key, color, pinned, groupID = "group_id"
     }
 }

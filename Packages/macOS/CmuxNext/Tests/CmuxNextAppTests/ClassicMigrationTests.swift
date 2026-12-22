@@ -425,6 +425,9 @@ struct ClassicMigrationTests {
             while Self.read(services).groups["made while downgraded"] == nil, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            // The person typed that name: it is pinned, so no tab title takes its place.
+            let named = services.daemon.store.workspaces.first { $0.name == "made while downgraded" }
+            #expect(named?.nameSource == .user)
         }
         #expect(tree.names.filter { $0 == "made while downgraded" }.count == 1, "\(tree.names)")
         #expect(tree.names.filter { $0 == "split api" }.count == 1 && !tree.names.contains("renamed in classic"), "\(tree.names)")

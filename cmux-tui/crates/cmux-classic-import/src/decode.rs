@@ -360,6 +360,7 @@ fn decode_dock(
     Some(Workspace {
         key: names::dock_key(window_id, window_index, value),
         name: "Dock".to_string(),
+        named: false,
         working_directory,
         layout: decoded_layout,
         remote: None,
@@ -412,6 +413,7 @@ fn workspace(
     Workspace {
         key: names::key(value, &name, home),
         name,
+        named: names::named_by_person(value),
         working_directory: names::directory(value, home),
         layout,
         remote: remote(value),
