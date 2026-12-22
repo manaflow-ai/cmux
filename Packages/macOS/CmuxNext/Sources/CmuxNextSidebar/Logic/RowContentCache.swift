@@ -21,10 +21,29 @@ nonisolated final class RowContentCache: Hashable, Sendable {
         var relative: Bool
     }
 
+    /// What the cache holds: two generations. `newest` holds what passes asked for since it began, `older` what they
+    /// asked for before; a hit in `older` moves to `newest`, and when `newest` is full it becomes `older` and the
+    /// generation before is dropped. So a list of up to `generationLimit` rows keeps every row's content across passes,
+    /// and at most twice that are held. One generation of 4,096 cleared when full made a longer list miss nearly every
+    /// row on every pass: at 5,000 rows each pin, fold or added row made all 5,000 contents again, 80 to 170 ms of the
+    /// main thread on an M-series Mac (the sidebar list bench, `CMUX_LIST_BENCH`).
+    private struct Generations {
+        var newest: [Key: WorkspaceRowContent] = [:]
+        var older: [Key: WorkspaceRowContent] = [:]
+
+        mutating func insert(_ content: WorkspaceRowContent, for key: Key) {
+            if newest.count >= RowContentCache.generationLimit {
+                older = newest
+                newest = [:]
+            }
+            newest[key] = content
+        }
+    }
+
     // OSAllocatedUnfairLock: layout runs off the main actor too; a short dictionary read or write, never held across work.
-    private let contents = OSAllocatedUnfairLock(initialState: [Key: WorkspaceRowContent]())
-    /// Twice a large list: a list's rows and one pass's changed rows fit; the cache starts over past it.
-    static let limit = 4_096
+    private let contents = OSAllocatedUnfairLock(initialState: Generations())
+    /// One generation: a list of this many rows (and one pass's changed rows) is kept whole.
+    static let generationLimit = 8_192
     private let made = OSAllocatedUnfairLock(initialState: 0)
 
     static func == (_: RowContentCache, _: RowContentCache) -> Bool { true }
@@ -32,16 +51,21 @@ nonisolated final class RowContentCache: Hashable, Sendable {
 
     /// How many contents were made, not answered from the cache (tests read it).
     var makes: Int { made.withLock { $0 } }
+    /// How many contents are held, both generations (tests read it).
+    var held: Int { contents.withLock { $0.newest.count + $0.older.count } }
 
     /// The content for `key`, made by `make` the first time.
     func content(_ key: Key, make: () -> WorkspaceRowContent) -> WorkspaceRowContent {
-        if let hit = contents.withLock({ $0[key] }) { return hit }
+        let hit: WorkspaceRowContent? = contents.withLock { state in
+            if let found = state.newest[key] { return found }
+            guard let found = state.older.removeValue(forKey: key) else { return nil }
+            state.insert(found, for: key)
+            return found
+        }
+        if let hit { return hit }
         let content = make()
         made.withLock { $0 += 1 }
-        contents.withLock {
-            if $0.count >= Self.limit { $0.removeAll(keepingCapacity: true) }
-            $0[key] = content
-        }
+        contents.withLock { $0.insert(content, for: key) }
         return content
     }
 }
