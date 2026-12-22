@@ -18,8 +18,11 @@ import UIKit
 /// recording of a phone): UIKit's own scroll to the top crosses the whole session in 0.4 s
 /// (3,100 rows: 7,000 pt in its first frame), and no frame of rows can be asked for and drawn at that pace.
 /// The page was its background for 6 frames, then 12 frames of rows that were not where they
-/// belong. Mirrored: it starts `maxDistance` below the first row once those rows are drawn, and
-/// goes no higher than the frame on screen reaches.
+/// belong. It waits for the frame of the first rows' page, from any distance, then starts at
+/// the lowest offset that frame covers (`farthest`) and goes no higher than the frame on
+/// screen reaches. One frame for the whole glide: a request made mid-glide was drawn before
+/// it was placed in one glide of three. A frame that does not come in `waitFrames` ends the
+/// glide where the page is, and the screen goes to the first row without one.
 @MainActor
 final class EdgeGlide {
     /// Where a glide ends: the live bottom, or the first row held.
@@ -36,6 +39,7 @@ final class EdgeGlide {
     private let reach: () -> CGFloat
     private let covered: (CGFloat) -> Bool
     private let prepare: (CGFloat) -> Void
+    private let farthest: () -> CGFloat
     private let maxDistance: CGFloat
     private var from: CGFloat = 0
     private var startTime: CFTimeInterval = 0
@@ -45,9 +49,10 @@ final class EdgeGlide {
     var onEnd: (() -> Void)?
 
     /// `end`: the offset the glide lands on, read every frame. `reach`: the offset nearest `end`
-    /// whose page the frame on screen covers.
+    /// whose page the frame on screen covers. `farthest`: the offset farthest from `end` whose
+    /// page it covers, where a glide to the first row starts.
     init(scrollView: UIScrollView, edge: Edge = .bottom, end: @escaping () -> CGFloat, reach: @escaping () -> CGFloat, maxDistance: CGFloat,
-         covered: @escaping (CGFloat) -> Bool, prepare: @escaping (CGFloat) -> Void) {
+         covered: @escaping (CGFloat) -> Bool, prepare: @escaping (CGFloat) -> Void, farthest: @escaping () -> CGFloat = { .greatestFiniteMagnitude }) {
         self.scrollView = scrollView
         self.edge = edge
         self.end = end
@@ -55,18 +60,28 @@ final class EdgeGlide {
         self.maxDistance = maxDistance
         self.covered = covered
         self.prepare = prepare
+        self.farthest = farthest
     }
 
     func start() {
         guard let scrollView else { return finish() }
         let current = scrollView.contentOffset.y
         let end = end()
-        if abs(end - current) > maxDistance {
-            let entry = edge == .bottom ? end - maxDistance : end + maxDistance
-            waitingFor = entry
-            prepare(entry)
-        } else {
-            from = current
+        switch edge {
+        case .bottom:
+            if end - current > maxDistance {
+                waitingFor = end - maxDistance
+                prepare(end - maxDistance)
+            } else {
+                from = current
+            }
+        case .top:
+            if covered(end) {
+                enter(end, scrollView: scrollView, at: 0)
+            } else {
+                waitingFor = end
+                prepare(end)
+            }
         }
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = .terminal
@@ -116,9 +131,14 @@ final class EdgeGlide {
         enter(entry, scrollView: scrollView, at: link?.targetTimestamp ?? CACurrentMediaTime())
     }
 
-    private func enter(_ entry: CGFloat, scrollView: UIScrollView, at time: CFTimeInterval) {
+    /// The awaited frame is on screen: the page moves to where the glide starts. To the
+    /// bottom that is the offset awaited; to the first row, where the page is, or the lowest
+    /// offset the first rows' frame covers when the page is below it.
+    private func enter(_ awaited: CGFloat, scrollView: UIScrollView, at time: CFTimeInterval) {
         waitingFor = nil
-        scrollView.contentOffset.y = entry
+        let current = scrollView.contentOffset.y
+        let entry = edge == .bottom ? awaited : max(awaited, min(current, farthest(), awaited + maxDistance))
+        if entry != current { scrollView.contentOffset.y = entry }
         from = entry
         startTime = time
     }
@@ -131,6 +151,9 @@ final class EdgeGlide {
                 waited += 1
                 return
             }
+            // To the first row with no frame of it: the page stays on the rows it shows, and
+            // the glide's end takes it there as the menu's Scroll to Top does.
+            if edge == .top, !covered(entry) { return finish() }
             enter(entry, scrollView: scrollView, at: link.targetTimestamp)
             return
         }

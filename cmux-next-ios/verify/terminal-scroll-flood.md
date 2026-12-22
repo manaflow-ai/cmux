@@ -345,19 +345,25 @@ bar: every check that reached the first row did it with flicks.
 
 The fix: the screen answers `scrollViewShouldScrollToTop` and takes the page to the first row
 the phone holds itself, the way Jump to bottom takes it to the last. `BottomGlide` became
-`EdgeGlide`, with an edge. From farther than the rows a frame holds beyond the page, it asks
-for the first rows' frame, moves the page under it when it is drawn, and glides the rest
-(0.32 s, ease-out), no higher than the frame on screen reaches. At its end the page reads at
-the first row and rows older than the phone holds are asked for, as at the end of a fling
-into it. Reduce Motion takes the menu's Scroll to Top (no glide). A full-screen app's page
-keeps UIKit's answer.
+`EdgeGlide`, with an edge. It asks for the frame of the first rows' page, waits for it to be
+drawn (the page stays on the rows it shows meanwhile), moves the page to the lowest offset
+that frame covers, and glides the rest (0.32 s, ease-out), no higher than the frame on
+screen reaches. At its end the page reads at the first row and rows older than the phone
+holds are asked for, as at the end of a fling into it. Reduce Motion takes the menu's Scroll
+to Top (no glide). A full-screen app's page keeps UIKit's answer.
 
-The first version asked for another frame in the middle of the glide: the page came within
-half a margin of the entry frame's edge, as a scroll does, in the glide's fastest part. One
-glide in three then drew that frame before it was placed (one frame of 2,540 with its rows
-448 pt off, `fadb0d7`). The entry's frame already holds every row down to the first, so
-`updateViewport` now leaves it for the whole glide, and the rest at the first row asks for
-its own frame with the page still.
+One frame serves the whole glide. The first version entered on a frame centred on the
+glide's start and asked for the next one in the middle of the glide: the page came within
+half a margin of that frame's edge, as a scroll does, in the glide's fastest part. One glide
+in three then drew the new frame before it was placed (one frame of 2,540 with its rows
+448 pt off, `fadb0d7`). `updateViewport` now asks for nothing while a glide to the first row
+runs on a frame that covers the first rows' page.
+
+A frame that does not come in 8 display frames (a replay, a busy renderer) ends the glide
+where the page is; the landing then reads at the first row by name, and the page goes there
+when its frame is drawn, as after the menu's Scroll to Top. A reset that lands inside the
+glide's 0.4 s leaves the page reading where the glide was (`markReadingPosition`); the next
+tap takes it up.
 
 `TerminalStatusBarTapUITests`: a 3,000-row session following an agent's redraws, the status
 bar tapped and Jump to bottom tapped, three times; no frame blank, none of other rows, and

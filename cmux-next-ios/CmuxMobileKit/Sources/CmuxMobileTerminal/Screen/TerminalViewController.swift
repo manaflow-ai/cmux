@@ -3839,11 +3839,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // entry's rows the same way (a report in between asked again for the
         // reader's rows, and the entry was never drawn).
         let entry = glide?.pendingEntry
-        // A glide to the first row runs on the frame it entered with while that frame holds
-        // every row down to the first. Half a margin from its edge the page asked for the next
-        // frame as a scroll does, in the fastest part of the glide, and one frame in three
-        // glides was drawn before it was placed (rows 448 pt from where they belong). The rest
-        // at the first row asks for its frame instead (landedAtFirstRow), with the page still.
+        // A glide to the first row runs on the first rows' frame from its first step to its
+        // last. Half a margin from a frame's edge the page asks for the next one as a scroll
+        // does; in the fastest part of the glide, one frame in three glides was drawn before
+        // it was placed (rows 448 pt from where they belong).
         if !force, let glide, glide.edge == .top, entry == nil, targetCovered(-scrollView.contentInset.top) { return }
         let visibleMinY = TerminalScrollGate.requestOffset(awaiting: followAwaitsPresent || entry != nil, current: requested,
                                                            target: entry ?? (followAwaitsPresent ? pendingTarget : nil))
@@ -4694,10 +4693,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The page is owned by the glide: no settle, no placement (applyScroll).
         scroll.began()
         let viewport = max(scrollView.bounds.height, 1)
-        // To the first row, no farther than the rows a frame holds beyond the page: the frame of
-        // the first rows then covers the glide from its first step to its last.
-        let distance = edge == .bottom ? viewport * EdgeGlide.maxViewports
-            : min(viewport * EdgeGlide.maxViewports, max(cell.height, CGFloat(frameSpareRows) * cell.height))
+        let distance = viewport * EdgeGlide.maxViewports
         let animator = EdgeGlide(
             scrollView: scrollView, edge: edge,
             end: { [weak self] in
@@ -4710,7 +4706,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             },
             maxDistance: distance,
             covered: { [weak self] y in self?.targetCovered(y) ?? true },
-            prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) })
+            prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) },
+            // To the first row, from no lower than the first rows' frame shows down to the composer.
+            farthest: { [weak self] in self?.frameReach ?? .greatestFiniteMagnitude })
         animator.onEnd = { [weak self] in
             guard let self, glide === animator else { return }
             glide = nil
@@ -4757,7 +4755,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     private func jumpToFirstRow() {
         guard scrollView.contentOffset.y > -scrollView.contentInset.top + 0.5 else { return }
-        guard !UIAccessibility.isReduceMotionEnabled else { return scrollToTop() }
         dropPendingRestore()
         fling?.stop()
         fling = nil
@@ -4765,14 +4762,23 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         settingOffset = true
         scrollView.haltScrollMomentum()
         settingOffset = false
+        // Reduce Motion: no glide. The deceleration or glide the tap ended reads where it
+        // stopped first: a page mid-gesture takes no reveal, and UIKit was told not to scroll.
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
+            return scrollToTop()
+        }
         startGlide(to: .top)
     }
 
     /// The glide to the first row ended: the page reads there, and rows older than the phone
     /// holds are asked for as at the end of a fling into it.
     private func landedAtFirstRow() {
-        // (The glide's own `interacting` ends as a gesture's does: reading from where the page rests.)
+        // The glide's own `interacting` ends as a gesture's does, and the page then reads at the
+        // first row by name. A glide that ended short of it (its frame never came), or one a
+        // reset set following meanwhile, gets there as the menu's Scroll to Top does.
         scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
+        if let document { scroll.reveal(row: document.originRow, delta: -scrollView.contentInset.top) }
         placesFromReport = false
         if measureAfterGesture {
             measureAfterGesture = false
