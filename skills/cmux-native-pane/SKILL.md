@@ -452,7 +452,7 @@ Views:
   `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
 - **Links open in cmux.** Use SwiftUI's `Link` or `openURL` (under
-  `rootView:`) or `helper.open(url)` in AppKit code, never
+  `rootView:`, or `RemoteLayerSurface(rootView:)` per pane) or `helper.open(url)` in AppKit code, never
   `NSWorkspace.shared.open`: a web link then opens as one clicked in a cmux
   terminal does (the person's link settings, a browser tab beside the pane).
   Other schemes and an older cmux fall back to the system.

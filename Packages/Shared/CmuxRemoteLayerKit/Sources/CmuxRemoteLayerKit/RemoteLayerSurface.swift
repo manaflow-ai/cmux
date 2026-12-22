@@ -152,6 +152,9 @@ public final class RemoteLayerSurface {
 
     func send(_ message: RemoteLayerMessage) { emit?(message) }
 
+    /// The helper serving this surface, which sends its links to cmux (``open(_:background:)``); set when it opens.
+    weak var linkHelper: RemoteLayerHelper?
+
     /// Whether this surface reaches cmux now (a pane is connected and showing it).
     var isConnected: Bool { emit != nil }
 

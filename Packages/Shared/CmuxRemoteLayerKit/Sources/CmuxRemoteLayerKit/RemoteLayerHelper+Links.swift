@@ -26,7 +26,12 @@ extension RemoteLayerHelper {
     /// Use it instead of `NSWorkspace.shared.open` in AppKit code. A link sent to cmux is never also opened here: while
     /// the build is in Preview cmux drops it, and it opens nowhere.
     public func open(_ url: URL, background: Bool = false) {
-        if !sendLink(url, background: background) { openOutside(url) }
+        open(url, background: background, from: nil)
+    }
+
+    /// ``open(_:background:)`` from `surface`'s pane (nil: the helper's pane, else its focused one).
+    func open(_ url: URL, background: Bool, from surface: RemoteLayerSurface?) {
+        if !sendLink(url, background: background, from: surface) { openOutside(url) }
     }
 
     /// The hosted view's `openURL`: every link goes through ``open(_:background:)`` on the main actor, which sends a web
@@ -39,9 +44,9 @@ extension RemoteLayerHelper {
     }
 
     /// Sends `link.open` when cmux opens this link; false when the app must open it itself.
-    func sendLink(_ url: URL, background: Bool) -> Bool {
+    func sendLink(_ url: URL, background: Bool, from source: RemoteLayerSurface? = nil) -> Bool {
         let link = RemoteLayerMessage.OpenLink(url: url.absoluteString, background: background ? true : nil)
-        guard cmuxOpensLinks, link.webURL != nil, let surface = linkSurface, surface.isConnected else { return false }
+        guard cmuxOpensLinks, link.webURL != nil, let surface = source ?? linkSurface, surface.isConnected else { return false }
         surface.send(.openLink(link))
         return true
     }
@@ -51,6 +56,33 @@ extension RemoteLayerHelper {
         let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
         return flags.contains(.command) && !flags.contains(.shift)
     }
+}
+
+extension RemoteLayerSurface {
+    /// A SwiftUI pane of a helper that serves several panes (``RemoteLayerHelper/init(name:makeSurface:)``): hosts
+    /// `rootView` sized by the pane, with `openURL` set so every `Link` and `openURL` call in it opens as a link clicked
+    /// in this pane (``open(_:background:)``).
+    public convenience init<Content: View>(rootView: Content) {
+        let box = SurfaceBox()
+        let view = NSHostingView(rootView: rootView.environment(\.openURL, OpenURLAction { url in
+            Task { @MainActor in box.surface?.open(url, background: RemoteLayerHelper.clickOpensInBackground) }
+            return .handled
+        }))
+        view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
+        self.init(view: view)
+        box.surface = self
+    }
+
+    /// Opens `url` as a link clicked in this pane (``RemoteLayerHelper/open(_:background:)``): a web link in cmux, any
+    /// other with the system, as is any link before the pane is connected.
+    public func open(_ url: URL, background: Bool = false) {
+        if let linkHelper { linkHelper.open(url, background: background, from: self) } else { _ = NSWorkspace.shared.open(url) }
+    }
+}
+
+/// Lets a surface's hosted view reach the surface made after it.
+@MainActor private final class SurfaceBox {
+    weak var surface: RemoteLayerSurface?
 }
 
 /// Lets the hosted view's `openURL` reach the helper made after it.

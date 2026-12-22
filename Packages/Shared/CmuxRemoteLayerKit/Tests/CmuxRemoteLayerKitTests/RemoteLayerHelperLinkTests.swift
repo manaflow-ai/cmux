@@ -63,6 +63,18 @@ struct RemoteLayerHelperLinkTests {
         #expect(record.outside == [mail])
     }
 
+    /// A helper serving several panes: a SwiftUI surface's links leave from that surface's own pane.
+    @Test func aSurfacesLinkLeavesFromItsOwnPane() async throws {
+        let (helper, _) = Self.helper()
+        let surface = RemoteLayerSurface(rootView: Text("pane"))
+        surface.linkHelper = helper
+        var sent: [RemoteLayerMessage] = []
+        surface.bind { if $0.type == "link.open" { sent.append($0) } }
+        surface.open(try #require(URL(string: "https://cmux.com/b")), background: true)
+        #expect(sent == [.openLink(.init(url: "https://cmux.com/b", background: true))])
+        #expect(String(describing: type(of: surface.view)).hasPrefix("NSHostingView"))
+    }
+
     @Test func aSwiftUIHelperHostsItsViewSizedByThePane() {
         let helper = RemoteLayerHelper(name: "swiftui-link-test", rootView: Text("Hi"))
         #expect(String(describing: type(of: helper.view)).hasPrefix("NSHostingView"))

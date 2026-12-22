@@ -199,8 +199,9 @@ and skips it, so open links yourself there.
 {"t":"link.open","url":"https://github.com/manaflow-ai/cmux/pulls"}
 ```
 
-With the Swift SDK, use SwiftUI's `Link` and `openURL` in a view given to `RemoteLayerHelper(name:rootView:)`, or
-`helper.open(url)` from AppKit code, never `NSWorkspace.shared.open` for a web link: both send `link.open` when cmux
+With the Swift SDK, use SwiftUI's `Link` and `openURL` in a view given to `RemoteLayerHelper(name:rootView:)` (or, for a
+helper serving several panes, `RemoteLayerSurface(rootView:)`), or `helper.open(url)` / `surface.open(url)` from AppKit
+code, never `NSWorkspace.shared.open` for a web link: both send `link.open` when cmux
 opens links, and fall back to the system otherwise (see [Using the Swift SDK](#using-the-swift-sdk)).
 
 ## The context

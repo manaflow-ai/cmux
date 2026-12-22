@@ -74,7 +74,7 @@ public final class RemoteLayerHelper {
 
     public convenience init(name: String, view: NSView) {
         self.init(name: name, view: view, makeSurface: nil)
-        _ = legacy
+        legacy.linkHelper = self
     }
 
     public convenience init(name: String, makeSurface: @escaping Factory) {
@@ -282,6 +282,7 @@ public final class RemoteLayerHelper {
             guard let makeSurface, surfaces[open.id] == nil else { return }
             let surface = makeSurface(open, cmux)
             surfaces[open.id] = surface
+            surface.linkHelper = self
             if let title, surface.title == nil { surface.setTitle(title) }
             if badge > 0, surface.badge == 0 { surface.setBadge(badge) }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
