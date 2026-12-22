@@ -20,23 +20,83 @@ final class AgentPaneMediaGrants {
         "mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac", "wav": "audio/wav", "flac": "audio/flac",
     ]
     static let pathPrefix = "/__media/"
+    /// Generous LRU cap for local/web file grants and link mappings: comfortably preserves >1024 active
+    /// grants in a session (`#33448`) while preventing unbounded growth across multi-day runs.
+    nonisolated static let defaultCapacity = 2048
+    /// LRU cap for remote media handles (each retains up to 256 KiB of prefetched header bytes).
+    nonisolated static let defaultRemoteCapacity = 512
+
+    private struct BoundedMap<Key: Hashable, Value> {
+        let capacity: Int
+        private var values: [Key: Value] = [:]
+        private var order: [Key] = []
+
+        init(capacity: Int) { self.capacity = max(1, capacity) }
+        var count: Int { values.count }
+
+        mutating func value(for key: Key) -> Value? {
+            guard let value = values[key] else { return nil }
+            touch(key)
+            return value
+        }
+
+        @discardableResult
+        mutating func set(_ value: Value, for key: Key) -> (key: Key, value: Value)? {
+            if values.updateValue(value, forKey: key) != nil {
+                touch(key)
+                return nil
+            }
+            order.append(key)
+            guard order.count > capacity else { return nil }
+            let oldest = order.removeFirst()
+            return values.removeValue(forKey: oldest).map { (oldest, $0) }
+        }
+
+        mutating func removeAll(where shouldRemove: (Key, Value) -> Bool) {
+            let dropped = Set(values.compactMap { shouldRemove($0.key, $0.value) ? $0.key : nil })
+            guard !dropped.isEmpty else { return }
+            order.removeAll { dropped.contains($0) }
+            for key in dropped { values.removeValue(forKey: key) }
+        }
+
+        private mutating func touch(_ key: Key) {
+            if let index = order.firstIndex(of: key) { order.remove(at: index) }
+            order.append(key)
+        }
+    }
 
     private let cache: AgentPaneMediaCache
 
-    init(cache: AgentPaneMediaCache = AgentPaneMediaCache(root: FileManager.default.temporaryDirectory.appending(path: "cmux-agent-media", directoryHint: .isDirectory))) {
+    init(
+        cache: AgentPaneMediaCache = AgentPaneMediaCache(root: FileManager.default.temporaryDirectory.appending(path: "cmux-agent-media", directoryHint: .isDirectory)),
+        capacity: Int = defaultCapacity,
+        remoteCapacity: Int = defaultRemoteCapacity
+    ) {
         self.cache = cache
+        files = BoundedMap(capacity: capacity)
+        remotes = BoundedMap(capacity: remoteCapacity)
+        links = BoundedMap(capacity: capacity)
     }
 
-    private var files: [String: URL] = [:]
+    private var files: BoundedMap<String, URL>
     private var tokens: [URL: String] = [:]
     /// The videos of chats on other machines each token plays, read there in ranges.
-    private var remotes: [String: AgentPaneRemoteMedia] = [:]
+    private var remotes: BoundedMap<String, AgentPaneRemoteMedia>
     /// The URL each web link already plays by.
-    private var links: [URL: String] = [:]
+    private var links: BoundedMap<URL, String>
+
+    var fileCount: Int { files.count }
+    var tokenCount: Int { tokens.count }
+    var remoteCount: Int { remotes.count }
+    var linkCount: Int { links.count }
 
     /// The URL a web link already plays by, if it was fetched.
     func fetched(_ link: URL) -> String? {
-        links[link]
+        guard let src = links.value(for: link) else { return nil }
+        if let grantedURL = URL(string: src), let token = name(of: grantedURL) {
+            _ = files.value(for: token)
+        }
+        return src
     }
 
     /// Web fetches running now, by link and by whether each is held to click-free hops: the same
@@ -59,20 +119,20 @@ final class AgentPaneMediaGrants {
     /// Grants the copy of web `link` at `file`.
     func grant(_ file: URL, for link: URL) -> String {
         let src = grant(file)
-        links[link] = src
+        links.set(src, for: link)
         return src
     }
 
     /// The URL the page plays `remote` (a video of a chat on another machine) by.
     func grant(_ remote: AgentPaneRemoteMedia) -> String {
         let name = Self.token() + "." + remote.ext
-        remotes[name] = remote
+        remotes.set(remote, for: name)
         return url(name)
     }
 
     /// The video of a chat on another machine a media URL names, on either page origin.
     func remote(for url: URL) -> AgentPaneRemoteMedia? {
-        name(of: url).flatMap { remotes[$0] }
+        name(of: url).flatMap { remotes.value(for: $0) }
     }
 
     private static func token() -> String {
@@ -88,10 +148,15 @@ final class AgentPaneMediaGrants {
         let name: String
         if let known = tokens[file] {
             name = known
+            _ = files.value(for: known)
         } else {
             name = Self.token() + "." + file.pathExtension.lowercased()
-            files[name] = file
             tokens[file] = name
+            if let evicted = files.set(file, for: name) {
+                tokens.removeValue(forKey: evicted.value)
+                let evictedSrc = url(evicted.key)
+                links.removeAll { _, src in src == evictedSrc }
+            }
         }
         return url(name)
     }
@@ -112,7 +177,7 @@ final class AgentPaneMediaGrants {
     /// The granted file a media URL names, on either page origin (the pane's own or the page
     /// host's), nil for any other URL.
     func file(for url: URL) -> URL? {
-        name(of: url).flatMap { files[$0] }
+        name(of: url).flatMap { files.value(for: $0) }
     }
 
     /// The URL the page plays the private snapshot `copy` by, or nil, with `copy` removed, when it

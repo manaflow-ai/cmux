@@ -170,4 +170,72 @@ nonisolated struct AgentPaneMediaCacheTests {
         for file in files { #expect(try Data(contentsOf: file) == Self.clip) }
         for owner in owners { await owner.finish() }
     }
+
+    @Test @MainActor func mediaGrantsBoundFilesTokensRemotesAndLinksWithLRU() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = AgentPaneMediaCache(root: root)
+        let grants = AgentPaneMediaGrants(cache: cache, capacity: 3, remoteCapacity: 2)
+
+        func makeFile(_ name: String) throws -> URL {
+            let file = root.appending(path: name)
+            try Self.clip.write(to: file)
+            return file
+        }
+        let f1 = try makeFile("1.mp4"), f2 = try makeFile("2.mp4"), f3 = try makeFile("3.mp4")
+        let f4 = try makeFile("4.mp4"), f5 = try makeFile("5.mp4"), f6 = try makeFile("6.mp4")
+
+        let l1 = try #require(URL(string: "https://example.com/1.mp4"))
+        let u1 = try #require(URL(string: grants.grant(f1, for: l1)))
+        let u2 = try #require(URL(string: grants.grant(f2)))
+        let u3 = try #require(URL(string: grants.grant(f3)))
+        #expect(grants.fileCount == 3 && grants.tokenCount == 3)
+
+        // Touch f1 so f2 is least recently used and gets evicted when f4 arrives.
+        #expect(grants.file(for: u1) == f1)
+        let u4 = try #require(URL(string: grants.grant(f4)))
+        #expect(grants.fileCount == 3 && grants.tokenCount == 3)
+        #expect(grants.file(for: u2) == nil, "LRU file grant was evicted")
+        #expect(grants.file(for: u1) == f1 && grants.file(for: u3) == f3 && grants.file(for: u4) == f4)
+
+        // Evicting f1 also drops its link mapping so fetched(_:) never returns a dead URL.
+        _ = grants.grant(f5)
+        _ = grants.grant(f6)
+        #expect(grants.file(for: u1) == nil)
+        #expect(grants.fetched(l1) == nil)
+
+        // Links are independently capped at capacity with LRU eviction.
+        let la = try #require(URL(string: "https://example.com/a.mp4"))
+        let lb = try #require(URL(string: "https://example.com/b.mp4"))
+        let lc = try #require(URL(string: "https://example.com/c.mp4"))
+        let ld = try #require(URL(string: "https://example.com/d.mp4"))
+        _ = grants.grant(f4, for: la)
+        _ = grants.grant(f5, for: lb)
+        _ = grants.grant(f6, for: lc)
+        #expect(grants.fetched(la) != nil)
+        _ = grants.grant(f6, for: ld)
+        #expect(grants.linkCount == 3)
+        #expect(grants.fetched(lb) == nil, "LRU link entry was evicted")
+        #expect(grants.fetched(la) != nil && grants.fetched(lc) != nil && grants.fetched(ld) != nil)
+
+        // Remote media grants are bounded by remoteCapacity with LRU eviction.
+        let chunkJSON = try JSONSerialization.data(withJSONObject: [
+            "offset": 0, "size": Self.clip.count, "identity": "id-1",
+            "data": Self.clip.base64EncodedString(), "mimeType": "video/mp4",
+        ])
+        let stubRead: AgentPaneRemoteMedia.Read = { _, _, _, _ in chunkJSON }
+        let r1 = try #require(await AgentPaneRemoteMedia.open("/tmp/r1.mp4", read: stubRead))
+        let r2 = try #require(await AgentPaneRemoteMedia.open("/tmp/r2.mp4", read: stubRead))
+        let r3 = try #require(await AgentPaneRemoteMedia.open("/tmp/r3.mp4", read: stubRead))
+        let ru1 = try #require(URL(string: grants.grant(r1)))
+        let ru2 = try #require(URL(string: grants.grant(r2)))
+        #expect(grants.remoteCount == 2)
+        #expect(grants.remote(for: ru1) === r1)
+        let ru3 = try #require(URL(string: grants.grant(r3)))
+        #expect(grants.remoteCount == 2)
+        #expect(grants.remote(for: ru2) == nil, "LRU remote media grant was evicted")
+        #expect(grants.remote(for: ru1) === r1 && grants.remote(for: ru3) === r3)
+
+        await cache.finish()
+    }
 }
