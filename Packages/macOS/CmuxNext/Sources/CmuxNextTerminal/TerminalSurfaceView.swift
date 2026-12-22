@@ -536,11 +536,7 @@ public final class TerminalSurfaceView: NSView {
             return true
         }
         gridGoes(report)
-        if forceReport || !coalescedLive {
-            gridReports.now(report)
-        } else {
-            gridReports.coalesced(report, waitsForRefresh: justShown, replacesUnshown: replacingAhead)
-        }
+        gridReports.send(report, force: forceReport, live: coalescedLive, justShown: justShown, revealed: revealEarlyGrid, replacingAhead: replacingAhead)
         return true
     }
 
