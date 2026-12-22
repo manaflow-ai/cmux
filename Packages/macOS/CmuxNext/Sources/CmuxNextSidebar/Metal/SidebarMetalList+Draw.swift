@@ -9,7 +9,7 @@ import QuartzCore
 // slot draw from a `GroupLineView` the same way: blocks and guides under the row, rails over it.
 extension SidebarMetalList {
     func draw(_ metal: SidebarMetalRow, into builder: inout ListDisplayBuilder) {
-        guard let list, !hides(metal.key, in: list), let row = list.displayed.row(for: metal.key) else { return }
+        guard let list, !leavesSlot(metal.key, in: list), let row = list.displayed.row(for: metal.key) else { return }
         counters.rowsDrawn += 1
         let started = CACurrentMediaTime()
         defer {
@@ -30,7 +30,8 @@ extension SidebarMetalList {
     private func drawSlot(_ metal: SidebarMetalRow, row: SidebarRow, in list: SidebarListView,
                           into builder: inout ListDisplayBuilder) {
         let slot = CGRect(x: 0, y: 0, width: builder.context.width, height: metal.slot)
-        let look = look(of: metal, row: row, in: list, context: builder.context)
+        // A spinning row draws no look: its template says each time whether it still spins (`spinning`).
+        let look = spinning.contains(row.key) ? nil : look(of: metal, row: row, in: list, context: builder.context)
         builder.clip(slot) { b in
             if let look, let recording = looks.recording(for: look) {
                 b.replay(recording)
@@ -38,12 +39,13 @@ extension SidebarMetalList {
                 drawnInputs[row.key] = inputs(of: row.key, in: list)
                 return
             }
+            var spins = false
             let recording = b.record { b in
                 for slice in metal.lines where !slice.line.drawsOverRows { drawLine(slice, into: &b) }
-                drawRow(row, in: list, into: &b)
+                spins = drawRow(row, in: list, into: &b)
                 for slice in metal.lines where slice.line.drawsOverRows { drawLine(slice, into: &b) }
             }
-            if let look {
+            if let look, !spins {
                 looks.keep(recording, for: look)
                 counters.looksRecorded += 1
             }
@@ -60,6 +62,8 @@ extension SidebarMetalList {
         guard view.surface.wantsFrame else { return }
         matchOverscan()
         counters.rowsDrawnAhead += view.engine.layOutVisible()
+        // A row that started or stopped spinning: its view shows or hides in this turn, with the rows drawn.
+        if spinningChanged { flush() }
     }
 
     /// The Metal rows lay out as far past the clip as the list realizes its row views (`SidebarStyle.overscan`, three
@@ -72,7 +76,8 @@ extension SidebarMetalList {
         if view.engine.overscan != fraction { view.engine.overscan = fraction }
     }
 
-    private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) {
+    /// Draws `row` from its template; true when the template turns a spinner, which the row's own view draws instead.
+    private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) -> Bool {
         let view = template(for: row.key, in: list)
         let frame = list.frame(for: row)
         if view.frame.size != frame.size { view.frame = CGRect(origin: .zero, size: frame.size) }
@@ -89,10 +94,17 @@ extension SidebarMetalList {
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.
         view.setTitleHidden(list.inlineRename.session?.key == row.key)
         Self.settle(view)
+        let spins = Self.spins(view)
+        noteSpinning(row.key, spins)
+        if spins {
+            counters.spinnerRows += 1
+            return true
+        }
         var compiler = SidebarMetalLayerCompiler(origin: CGPoint(x: frame.minX, y: frame.minY - row.y),
                                                  scale: b.context.scale, images: images)
         compiler.compile(view, into: &b)
         tally(compiler)
+        return false
     }
 
     /// A group line slice drawn as it was before (a row beside it changed, not the line) replays what it drew then: the

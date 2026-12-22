@@ -1,0 +1,20 @@
+// The Metal list's debug counters, read by the bench (`SidebarMetalListBenchSubject`) and the tests.
+extension SidebarMetalList {
+    struct Counters {
+        var flushes = 0, rowsDrawn = 0, linesDrawn = 0, rects = 0, texts = 0, pictures = 0, spinners = 0, dropped = 0
+        /// Rows drawn from their own template, from one taken from another row, and from a new one (`SidebarMetalTemplates`).
+        var templatesKept = 0, templatesRetaken = 0, templatesMade = 0
+        /// Times a scroll moved the held rows (`SidebarMetalWindow`).
+        var windowMoves = 0
+        /// Rows whose content the list patched in `displayed` with no new snapshot (`patchingContent`).
+        var contentPatches = 0
+        /// Rows drawn from a kept recording, and rows recorded as they drew (`SidebarMetalLooks`).
+        var looksReplayed = 0, looksRecorded = 0, linesReplayed = 0
+        /// Main thread time in `flush` and in drawing rows (`draw`), milliseconds: the sum and the longest one.
+        var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
+        /// Rows drawn before the turn's commit (`drawAhead`), not in the display link's tick.
+        var rowsDrawnAhead = 0
+        /// Rows whose spinner their own view turns, and times a row started or stopped spinning (`spinning`).
+        var spinnerRows = 0, spinnerChanges = 0
+    }
+}

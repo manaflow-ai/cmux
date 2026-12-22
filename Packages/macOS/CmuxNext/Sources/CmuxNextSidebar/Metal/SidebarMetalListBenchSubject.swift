@@ -79,6 +79,8 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.windowMoves"] = Double(own.windowMoves)
         counters["metal.contentPatches"] = Double(own.contentPatches)
         counters["metal.rowsDrawnAhead"] = Double(own.rowsDrawnAhead)
+        counters["metal.spinnerRows"] = Double(own.spinnerRows)
+        counters["metal.spinnerChanges"] = Double(own.spinnerChanges)
         counters["metal.looksReplayed"] = Double(own.looksReplayed)
         counters["metal.looksRecorded"] = Double(own.looksRecorded)
         counters["metal.linesReplayed"] = Double(own.linesReplayed)

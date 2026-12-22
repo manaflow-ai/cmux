@@ -32,22 +32,10 @@ final class SidebarMetalList {
     let lineTemplate = GroupLineView()
     /// Debug counters (the bench's counters).
     var counters = Counters()
-
-    struct Counters {
-        var flushes = 0, rowsDrawn = 0, linesDrawn = 0, rects = 0, texts = 0, pictures = 0, spinners = 0, dropped = 0
-        /// Rows drawn from their own template, from one taken from another row, and from a new one (`SidebarMetalTemplates`).
-        var templatesKept = 0, templatesRetaken = 0, templatesMade = 0
-        /// Times a scroll moved the held rows (`SidebarMetalWindow`).
-        var windowMoves = 0
-        /// Rows whose content the list patched in `displayed` with no new snapshot (`patchingContent`).
-        var contentPatches = 0
-        /// Rows drawn from a kept recording, and rows recorded as they drew (`SidebarMetalLooks`).
-        var looksReplayed = 0, looksRecorded = 0, linesReplayed = 0
-        /// Main thread time in `flush` and in drawing rows (`draw`), milliseconds: the sum and the longest one.
-        var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
-        /// Rows drawn before the turn's commit (`drawAhead`), not in the display link's tick.
-        var rowsDrawnAhead = 0
-    }
+    /// Rows whose template turns a spinner: their own views draw them, so no frame loop runs for a spinner
+    /// (`SidebarMetalList+Spinners`).
+    var spinning: Set<SidebarRowKey> = []
+    var spinningChanged = false
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
     /// that set it goes on to set what goes with it (the suppressed rows, the selection), and the Metal list takes it
@@ -255,9 +243,9 @@ final class SidebarMetalList {
 
     // MARK: Flush
 
-    var needsFlush: Bool { layoutDirty || contentDirty || reread || statesDirty || !changedRows.isEmpty }
+    var needsFlush: Bool { layoutDirty || contentDirty || reread || statesDirty || spinningChanged || !changedRows.isEmpty }
 
-    private func schedule() {
+    func schedule() {
         guard !flushScheduled else { return }
         flushScheduled = true
         CFRunLoopWakeUp(CFRunLoopGetMain())
@@ -286,6 +274,7 @@ final class SidebarMetalList {
             let animated = (pendingAnimated ?? true) && hasRows
             pendingAnimated = nil
             applySnapshot(list, animated: animated)
+            spinning = spinning.filter { list.displayed.row(for: $0) != nil }
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
         var all = contentDirty
@@ -305,6 +294,7 @@ final class SidebarMetalList {
         contentDirty = false
         reread = false
         statesDirty = false
+        spinningChanged = false
         changedRows.removeAll()
         if all {
             looks.removeAll()
@@ -349,6 +339,7 @@ final class SidebarMetalList {
     func keptKeys(_ list: SidebarListView) -> [SidebarRowKey] {
         [list.hoveredKey, list.selectedRowKey, list.inlineRename.session?.key,
          list.groupEditor.shownGroup.map(SidebarRowKey.group), list.stuckHeader?.key].compactMap { $0 } + blockKeys
+            + spinningInReach(list)
     }
 
     func keeps(_ key: SidebarRowKey) -> Bool { list.map { keptKeys($0).contains(key) } ?? false }
@@ -376,7 +367,7 @@ final class SidebarMetalList {
         for sub in list.subviews {
             let hide: Bool
             if let row = sub as? SidebarRowView {
-                hide = row.key != stuck && !Self.drawsItself(row.key)
+                hide = row.key != stuck && !Self.drawsItself(row.key) && !spinning.contains(row.key)
             } else if sub is GroupLineView {
                 hide = true
             } else {
@@ -386,8 +377,9 @@ final class SidebarMetalList {
         }
     }
 
-    /// Whether the Metal list leaves `key`'s slot empty: a block, a row the drag carries, a row the stuck header draws.
-    func hides(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
+    /// Whether the Metal list leaves `key`'s whole slot empty: a block, a row the drag carries, the stuck header. A
+    /// spinning row leaves only its row to its view; its group line slices draw (`SidebarMetalList+Spinners`).
+    func leavesSlot(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
         Self.drawsItself(key) || list.suppressed.contains(key) || list.ridesUnderCard(key) || list.stuckHeader?.key == key
     }
 
