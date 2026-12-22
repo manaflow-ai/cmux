@@ -199,7 +199,7 @@ What this means for a helper:
   (`resized.canvasWidth`, `canvasHeight`) with your view at its top left. An older cmux puts the root layer's
   bottom-left corner at the pane's, so it would show a canvas's bottom instead of your view. The SDK's canvas is the size of the pane's screen and keeps that size
   while the pane resizes, so a resize never resizes the window (a round trip to the window server each frame), and the
-  part of the pane your view has not reached yet shows the canvas's background. Either way, while a picture of an
+  part of the pane your view has not reached yet shows the pane's background (below). Either way, while a picture of an
   older size is on screen (you have not drawn the new one yet), its top-left corner stays put, so your content does
   not move; cmux knows your picture's size from `resized`.
 - cmux learns your canvas's size from `resized`, after the commit that changed it is on screen: when the canvas
@@ -211,6 +211,28 @@ What this means for a helper:
   no `resized` shows 0.5 seconds after its `context`. The SDK does both.
 - If the id changes (the window was recreated, for example), send `context` again. cmux swaps the picture without
   an animation.
+
+## The pane's background
+
+The hosted layer is composited over what cmux draws under the pane, as its other panes are: the theme's background in
+an opaque window, and the window's glass or background picture in a see-through one. The SDK's canvas is clear, so
+backdrop materials in your view (SwiftUI's Liquid Glass, `NSGlassEffectView`, an `NSVisualEffectView` with
+`.withinWindow` blending) refract and blur your own content and what is beneath the pane, with no code of your own:
+glass in the hosted context samples the layers beneath cmux's `CALayerHost`. Before, the canvas was painted with the
+theme's background, so glass over a see-through window sampled one flat color.
+
+- Leave your root view's background clear where glass should show through; an opaque fill under it makes the glass a
+  flat card. Setting ``RemoteLayerSurface/backgroundColor`` (or the helper's) paints the canvas.
+- Glass draws its inactive look (darker, flatter surfaces; a `.glassProminent` button without its accent tint) in every
+  pane, focused or not: the material follows the activity of the window the view is really in, and the helper's window
+  is never key, so the person's keys stay with cmux. Checked on macOS 27.2: SwiftUI's `controlActiveState`, overriding
+  `isKeyWindow` and `NSApplication.isActive`, and AppKit's private active-appearance overrides do not change it. The same
+  view in an inactive window of its own looks the same. Controls lose their accent color with it: `.glassEffect(.regular
+  .tint(.blue))`, `.glassProminent` and `.borderedProminent` with `.tint(.blue)` draw blue in an active window and grey
+  in a pane (the sample's `--glass` row shows them), so a control's accent color alone must not carry meaning.
+- `picture` may be transparent where your view draws nothing. `cmux helper shot` draws the pane's background (the
+  theme's, opaque) under it; cmux's window screenshots put it over the window's own drawing. Glass in a picture is
+  AppKit's drawing of it (`cacheDisplay`), not the window server's: judge glass on screen.
 
 ## Showing each frame
 
@@ -271,7 +293,7 @@ fence never makes cmux's frame late:
 - A size equal to the one on screen needs no commit: release its fences at once.
 - Answer with the fence your commit carried, not the one the `geometry` named, if that one never came or was let go.
 - A helper too slow for a frame shows each size a frame or more after cmux, at the pane's top left, with the
-  canvas's background beyond it: nothing holds cmux, and nothing on screen moves.
+  pane's background beyond it: nothing holds cmux, and nothing on screen moves.
 - cmux's own backstop, for a helper that keeps a fence anyway (a stopped process, or a helper that ignores the
   deadline): a fence without an answer 50 ms after the deadline that covers it starts (at most 100 ms after it was
   sent) is released (`-[CAContext invalidateFences]`), which shows every frame cmux holds (other panes' in that window
