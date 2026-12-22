@@ -2,7 +2,7 @@
 // install has a helper to open, then each added one. Open forwards the helper's id and keeps the row;
 // Remove asks first what to do with the data the helper saved, then takes it out of the list; the
 // sample has no Remove.
-import type { ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -127,4 +127,33 @@ test("no helper: one line; cmux not up: one line", async () => {
   });
   expect(card().querySelector("[data-helper-apps-unavailable]")).not.toBeNull();
   expect(rowIDs()).toEqual([]);
+});
+
+const badge = (id: string) => card().querySelector<HTMLElement>(`[data-helper-app="${id}"] [data-helper-app-badge]`);
+
+test("a helper's badge shows beside its name, its count as the tab pill reads it; 0 shows none", async () => {
+  await open((provider) => {
+    provider.helperApps = {
+      available: true,
+      helpers: (provider.helperApps.helpers ?? []).map((row) => ({ ...row, badge: row.bundled ? 3 : 0 })),
+    };
+  });
+  expect(badge("cmux.sample")!.textContent).toBe("3");
+  expect(badge("cmux.sample")!.getAttribute("aria-label")).toBe("Badge: 3");
+  expect(badge("7WLXT3NR37.dev.example.clock")).toBeNull();
+  const { badgeLabel } = await import("./components/helperBadgeLabel");
+  expect(badgeLabel(99)).toBe("99");
+  expect(badgeLabel(120)).toBe("99+");
+});
+
+test("a badge the app pushes shows without a reload, and clearing it takes it off", async () => {
+  await open();
+  expect(badge("cmux.sample")).toBeNull();
+  const samplePath = page!.provider.helperApps.helpers![0]!.path;
+  await act(async () => page!.provider.setHelperBadges({ [samplePath]: 5 }));
+  await settle();
+  expect(badge("cmux.sample")!.textContent).toBe("5");
+  await act(async () => page!.provider.setHelperBadges({}));
+  await settle();
+  expect(badge("cmux.sample")).toBeNull();
 });

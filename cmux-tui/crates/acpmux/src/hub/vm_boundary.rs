@@ -149,6 +149,26 @@ pub fn remote_profile_requires_asking_mode(
     remote_origin && !(vm_boundary && config_takes_vm_boundary(cfg))
 }
 
+/// Whether a remote-origin session may keep cmux's agent tools (`agent_tools.rs`)
+/// because it runs unsandboxed at a dedicated Linux VM boundary (`vm_boundary.rs`):
+/// Linux only (never macOS), `vm_boundary` asserted on an authenticated owner peer
+/// boundary with `vmHost != false`, MDM leaves approve-all allowed,
+/// `sessions.allowFullAccess` allows full access, and the session explicitly carries
+/// `PermissionPolicy::ApproveAll` (matching `Hub::bridge_settle_modes`: `None`, `ask`,
+/// `deny-all`, etc. all fail closed).
+pub fn vm_boundary_allows_agent_tools(
+    vm_boundary_unsandboxed: bool,
+    linux: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+    permission_policy: Option<&str>,
+) -> bool {
+    let approves_all = permission_policy
+        .and_then(|p| p.parse::<crate::config::PermissionPolicy>().ok())
+        == Some(crate::config::PermissionPolicy::ApproveAll);
+    linux && vm_boundary_unsandboxed && approve_all_allowed && allows_full_access && approves_all
+}
+
 impl Hub {
     /// Whether this machine takes a caller's VM boundary now: Linux only (a
     /// Mac's Seatbelt sandbox always runs, and another platform runs no remote
@@ -231,6 +251,45 @@ impl Hub {
     /// platform sandbox now (module docs).
     pub(crate) async fn vm_boundary_unsandboxed(&self, meta: &crate::store::SessionMeta) -> bool {
         meta.remote_origin && meta.vm_boundary && self.takes_vm_boundary().await
+    }
+
+    /// Whether `meta` must have cmux's agent tools stripped as a sandboxed remote chain
+    /// (`agent_tools::acp_servers_for`, `agent_tools::remote_origin_answer`, `agent_tools::left_out`):
+    /// `false` for local sessions and for Linux `vmBoundary` owner VM sessions where full access
+    /// is allowed and `permission_policy` is explicitly `approve-all`; `true` for every other
+    /// remote-origin session (macOS, Web, Device, `cloud_mobile`, non-`vmBoundary`, `vmHost: false`,
+    /// MDM off, `sessions.allowFullAccess` off, unset policy, or `ask`/`deny-all` policy).
+    pub(crate) async fn remote_agent_tools_stripped(
+        &self,
+        meta: &crate::store::SessionMeta,
+    ) -> bool {
+        if !meta.remote_origin {
+            return false;
+        }
+        let unsandboxed = self.vm_boundary_unsandboxed(meta).await;
+        let allowed = vm_boundary_allows_agent_tools(
+            unsandboxed,
+            cfg!(target_os = "linux"),
+            self.approve_all_allowed(),
+            self.off_latch().allows_full_access(),
+            meta.permission_policy.as_deref(),
+        );
+        super::spawn::sandboxed_remote_chain(meta.remote_origin, allowed)
+    }
+
+    /// [`Self::remote_agent_tools_stripped`] for harness kind `kind`: remote Claude Code still
+    /// receives `--strict-mcp-config` from `remote_sandbox.rs`, so only non-`ClaudeStdio` (ACP)
+    /// harnesses keep agent tools at a Linux `vmBoundary` owner VM.
+    pub(crate) async fn remote_agent_tools_stripped_for(
+        &self,
+        meta: &crate::store::SessionMeta,
+        kind: crate::config::HarnessKind,
+    ) -> bool {
+        if kind == crate::config::HarnessKind::ClaudeStdio {
+            meta.remote_origin
+        } else {
+            self.remote_agent_tools_stripped(meta).await
+        }
     }
 }
 

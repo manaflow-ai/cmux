@@ -29,7 +29,8 @@ public final class RemoteLayerSurface {
     /// with cmux's only when the view draws it in time.
     public var onLiveResize: ((Bool) -> Void)?
     /// What the pane shows beyond the view while the view has not caught up with a larger pane (the first frames of a
-    /// live resize, when the view draws slower than cmux). Nil: the pane's background (``Theme/background``).
+    /// live resize, when the view draws slower than cmux), and what glass in the view samples where nothing of the view is
+    /// under it. Nil: clear, so what cmux draws under the pane shows (PROTOCOL.md, "The pane's background").
     public var backgroundColor: NSColor? {
         didSet { paintCanvas() }
     }
@@ -123,6 +124,7 @@ public final class RemoteLayerSurface {
         pause(false)
         storage.connect(emit)
         if let title { send(.title(.init(text: title))) }
+        if badge > 0 { send(.badge(.init(count: badge))) }
     }
 
     func close() {
@@ -179,6 +181,28 @@ public final class RemoteLayerSurface {
     public func setTitle(_ text: String) {
         title = text
         send(.title(.init(text: text)))
+    }
+
+    /// The count on this pane's tab (0: none), as set last: a pane that connects again gets it.
+    public private(set) var badge = 0
+
+    /// Shows `count` on this pane's tab and adds it to the helper's row in Settings > Helper Apps; 0 or less clears
+    /// it. Callable any time.
+    public func setBadge(_ count: Int) {
+        badge = max(count, 0)
+        send(.badge(.init(count: badge)))
+    }
+
+    /// Clears this pane's badge: ``setBadge(_:)`` with 0.
+    public func clearBadge() { setBadge(0) }
+
+    /// Posts a notification through cmux on this pane's tab (``RemoteLayerHelper/notify(title:body:)``).
+    /// - Returns: false when the pane is not connected: nothing was sent or kept.
+    @discardableResult
+    public func notify(title: String, body: String = "") -> Bool {
+        guard emit != nil else { return false }
+        send(.notify(.init(title: title, body: body)))
+        return true
     }
 
     /// The view changed on its own, not from cmux's input or a layout pass (a timer fired, work finished, a menu

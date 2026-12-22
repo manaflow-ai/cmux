@@ -32,6 +32,46 @@ fn the_sole_latest_participant_is_the_one_that_acted_last_and_none_on_a_tie() {
 }
 
 #[test]
+fn android_is_a_distinct_handheld_and_closed_clients_get_unknown() {
+    assert_eq!(TerminalDeviceKind::parse("android"), TerminalDeviceKind::Android);
+    assert_eq!(TerminalDeviceKind::Android.as_str(), "android");
+    assert!(TerminalDeviceKind::Android.is_handheld());
+    assert!(!TerminalDeviceKind::Android.is_desktop());
+    assert_eq!(TerminalDeviceKind::Android.for_closed_clients(), TerminalDeviceKind::Unknown);
+    let encoded = serde_json::to_string(&TerminalDeviceKind::Android).unwrap();
+    assert_eq!(encoded, "\"android\"");
+    assert_eq!(
+        serde_json::from_str::<TerminalDeviceKind>(&encoded).unwrap(),
+        TerminalDeviceKind::Android
+    );
+}
+
+#[test]
+fn android_defers_to_same_user_desktop_in_priority_mode() {
+    let mut engine = TerminalSizingEngine::new(
+        TerminalGridSize::new(80, 24),
+        TerminalSizingPolicy::new(TerminalSizingMode::Priority, vec!["u1/mac".into()], None),
+    );
+    engine.attach(TerminalSizingParticipant {
+        id: "android".into(),
+        user_id: Some("u1".into()),
+        device_kind: TerminalDeviceKind::Android,
+        viewport: Some(TerminalGridSize::new(40, 20)),
+        ..TerminalSizingParticipant::default()
+    });
+    engine.attach(TerminalSizingParticipant {
+        id: "mac".into(),
+        user_id: Some("u1".into()),
+        device_kind: TerminalDeviceKind::Mac,
+        viewport: Some(TerminalGridSize::new(120, 40)),
+        ..TerminalSizingParticipant::default()
+    });
+    assert!(!engine.counts("android"));
+    assert!(engine.counts("mac"));
+    assert_eq!(engine.state().owners, ["mac"]);
+}
+
+#[test]
 fn sizing_policy_replays_shared_fixture_corpus() {
     let corpus: Value = serde_json::from_str(FIXTURES).unwrap();
     let cases = corpus["cases"].as_array().unwrap();

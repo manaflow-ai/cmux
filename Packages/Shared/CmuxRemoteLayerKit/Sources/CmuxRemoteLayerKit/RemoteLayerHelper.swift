@@ -137,6 +137,38 @@ public final class RemoteLayerHelper {
         for surface in surfaces.values { surface.setTitle(text) }
     }
 
+    /// The count the helper set last with ``setBadge(_:)`` (0: none). A single-view (v1) helper shows it on its tab; a
+    /// factory (v2) helper shows it on every open pane's tab and on each pane opened later. For one pane's own count,
+    /// use ``RemoteLayerSurface/setBadge(_:)``. cmux adds the counts of a helper's tabs for its Settings row.
+    public private(set) var badge = 0
+
+    /// Shows `count` on the helper's tab (v2: every pane's tab) and on its row in Settings > Helper Apps; 0 or less
+    /// clears it. Callable any time, before ``run()`` too.
+    public func setBadge(_ count: Int) {
+        badge = max(count, 0)
+        if makeSurface == nil { legacy.setBadge(badge) }
+        for surface in surfaces.values { surface.setBadge(badge) }
+    }
+
+    /// Clears the badge: ``setBadge(_:)`` with 0.
+    public func clearBadge() {
+        setBadge(0)
+    }
+
+    /// Posts a notification through cmux, as `cmux notify` does: it marks the helper's tab unread (v2: its first open
+    /// pane's tab; ``RemoteLayerSurface/notify(title:body:)`` picks one), shows in cmux's notifications and, as the
+    /// person's notification settings say, as a banner. cmux posts it only for a build the person uses (not one in
+    /// Preview).
+    ///
+    /// - Returns: false when no pane is connected: nothing was sent, and nothing is kept for a later pane (a
+    ///   notification is about now).
+    @discardableResult
+    public func notify(title: String, body: String = "") -> Bool {
+        if makeSurface == nil { return legacy.notify(title: title, body: body) }
+        guard let channel, !surfaces.isEmpty else { return false }
+        return channel.send(.notify(.init(title: title, body: body)))
+    }
+
     public func contentDidChange() {
         if makeSurface == nil { legacy.contentDidChange() }
         for surface in surfaces.values { surface.contentDidChange() }
@@ -254,6 +286,7 @@ public final class RemoteLayerHelper {
             surface.opened(open, shared: storage)
             surfaces[open.id] = surface
             if let title, surface.title == nil { surface.setTitle(title) }
+            if badge > 0, surface.badge == 0 { surface.setBadge(badge) }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
             surface.handle(.hello(.init(geometry: open.geometry, appearance: open.appearance,
                                         focused: open.focus.focused, active: isActive, canvas: true)))

@@ -9,20 +9,64 @@ export const MAX_IMPORT_GROUPS = 1000;
 const MAX_URL_BYTES = 8192;
 const MAX_TITLE_BYTES = 1024;
 
-const utf8 = new TextEncoder();
+const LINE_SPLIT_RE = /\r\n|\r|\n/;
+const COMBINING_MARKS_RE = /\p{M}/gu;
+
+/** Whether `text` encodes to at most `max` UTF-8 bytes (matching TextEncoder including lone surrogates). */
+function utf8Fits(text: string, max: number): boolean {
+  if (text.length * 3 <= max) return true;
+  if (text.length > max) return false;
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes > max) return false;
+  }
+  return true;
+}
 
 /** `title` cut on a code point boundary to `max` UTF-8 bytes (the daemon refuses longer ones). */
 function capped(title: string, max = MAX_TITLE_BYTES): string {
   // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes (surrogate pairs are 2 units -> 4 bytes).
-  if (title.length * 3 <= max || utf8.encode(title).length <= max) return title;
+  if (title.length * 3 <= max) return title;
   let bytes = 0;
-  let out = "";
-  for (const char of title) {
-    bytes += utf8.encode(char).length;
-    if (bytes > max) break;
-    out += char;
+  const len = title.length;
+  let i = 0;
+  while (i < len) {
+    const code = title.charCodeAt(i);
+    let step = 1;
+    let charBytes = 3;
+    if (code <= 0x7f) {
+      charBytes = 1;
+    } else if (code <= 0x7ff) {
+      charBytes = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = title.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        charBytes = 4;
+        step = 2;
+      }
+    }
+    if (bytes + charBytes > max) return title.slice(0, i);
+    bytes += charBytes;
+    i += step;
   }
-  return out;
+  return title;
 }
 
 function tab(line: string): StashImportTab | undefined {
@@ -30,7 +74,7 @@ function tab(line: string): StashImportTab | undefined {
   const text = line.endsWith(" |") ? `${line} ` : line;
   const split = text.indexOf(" | ");
   const url = (split < 0 ? text : text.slice(0, split)).trim();
-  if (!url || (url.length * 3 > MAX_URL_BYTES && utf8.encode(url).length > MAX_URL_BYTES)) return undefined;
+  if (!url || !utf8Fits(url, MAX_URL_BYTES)) return undefined;
   const title = split < 0 ? "" : capped(text.slice(split + 3).trim());
   return title ? { url, title } : { url };
 }
@@ -46,7 +90,7 @@ export function parseOneTab(text: string): StashImportGroup[] {
       groups.push({ tabs: current.slice(start, start + MAX_IMPORT_TABS) });
     current = [];
   };
-  for (const raw of text.split(/\r\n|\r|\n/)) {
+  for (const raw of text.split(LINE_SPLIT_RE)) {
     const line = raw.trim();
     if (!line) {
       close();
@@ -75,7 +119,7 @@ function isAscii(text: string): boolean {
 export function fold(text: string): string {
   // ASCII has no NFKD decompositions or combining marks (\p{M}); skip normalization + regex pass.
   if (isAscii(text)) return text.toLocaleLowerCase();
-  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase();
+  return text.normalize("NFKD").replace(COMBINING_MARKS_RE, "").toLocaleLowerCase();
 }
 
 export function isWorkspace(member: StashMember): boolean {
@@ -94,9 +138,44 @@ export function memberTitle(member: StashMember, untitledWorkspace: string): str
   return member.title || member.url || "";
 }
 
+/** Fast path for canonical lowercase `http(s)://domain/...` URLs without ports, userinfo, or IPv4/punycode edge cases. */
+function plainHttpHost(url: string): string | undefined {
+  let start = 0;
+  if (url.startsWith("https://")) start = 8;
+  else if (url.startsWith("http://")) start = 7;
+  else return undefined;
+  const len = url.length;
+  let end = start;
+  let lastLabelStart = start;
+  let prevDot = true;
+  while (end < len) {
+    const c = url.charCodeAt(end);
+    if (c === 47 || c === 63 || c === 35) break; // / ? #
+    if (c === 46) {
+      if (prevDot) return undefined; // leading dot or ".."
+      prevDot = true;
+      lastLabelStart = end + 1;
+    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) {
+      prevDot = false;
+    } else {
+      return undefined;
+    }
+    end += 1;
+  }
+  // Reject empty host, trailing dot, or numeric final label (which WHATWG URL parses as IPv4).
+  if (end === start || prevDot) return undefined;
+  const lastFirst = url.charCodeAt(lastLabelStart);
+  if (lastFirst < 97 || lastFirst > 122) return undefined;
+  const host = url.slice(start, end);
+  if (host.includes("xn--")) return undefined;
+  return host;
+}
+
 /** A page's host, shown after its title; nil for a workspace or an address without one. */
 export function memberHost(member: StashMember): string | undefined {
   if (isWorkspace(member) || !member.url) return undefined;
+  const fast = plainHttpHost(member.url);
+  if (fast !== undefined) return fast;
   try {
     return new URL(member.url).host || undefined;
   } catch {

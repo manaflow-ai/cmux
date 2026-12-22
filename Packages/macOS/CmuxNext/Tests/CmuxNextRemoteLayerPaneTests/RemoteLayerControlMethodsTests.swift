@@ -265,7 +265,7 @@ struct RemoteLayerControlMethodsTests {
         try await RemoteLayerPaneSessionTests.until { session.phase == .blocked(.notSealed(signer)) }
         #expect(session.report["phase"] as? String == "blocked: not_sealed")
         launcher.accept()
-        panes.blocked(.notSealed(signer), session: session)
+        panes.blocked(.notSealed(signer), key: "tab", session: session)
         try await RemoteLayerPaneSessionTests.until { launcher.onces.count == 2 }
         #expect(launcher.onces == [nil, signer])
         #expect(card.shown.map(\.once) == [true])

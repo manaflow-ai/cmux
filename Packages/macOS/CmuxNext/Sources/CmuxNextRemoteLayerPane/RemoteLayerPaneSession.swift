@@ -49,13 +49,21 @@ public final class RemoteLayerPaneSession {
     public private(set) var contextID: UInt32 = 0
     public internal(set) var lastError: String?
     /// Why cmux ended the helper (a broken protocol, Force Quit): its end is then a crash whatever its exit status.
-    private var endedByCmux: String?
+    var endedByCmux: String?
     public private(set) var starts = 0
     public private(set) var exits: [String] = []
     /// The pane's view; one for every helper the session starts.
     public let view: RemoteLayerPaneView
     /// The tab's title changed (the helper named itself or set a title).
     public var onTitle: ((String) -> Void)?
+    /// The count the running helper shows on its tab and its Settings row (``RemoteLayerMessage/Badge``), 0 for none.
+    /// It is the running helper's: it goes when the helper ends.
+    public internal(set) var badge = 0
+    /// ``badge`` changed.
+    public var onBadge: ((Int) -> Void)?
+    /// The helper posted a notification (`title`, `body`): the app posts it as `cmux notify` does, on the tab. Never
+    /// called for a build in Preview (``preview``).
+    public var onNotify: ((_ title: String, _ body: String) -> Void)?
     /// A helper started or was reached, and its code is an app (``RemoteLayerHelperHandle/app``): its icon is the tab's.
     public var onApp: ((String) -> Void)?
     /// The person pressed Add or Show Once on the pane of a refused start (``Phase/blocked``): the app asks them on the
@@ -173,7 +181,7 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        setPreview(handle.preview)
+        setPreview(handle.preview, notSealed: handle.previewNotSealed)
         access.set(handle.standing, facts: handle.facts)
         if let app = handle.app { onApp?(app) }
         let peek = resizing.started()
@@ -206,24 +214,6 @@ public final class RemoteLayerPaneSession {
         set(source == nil ? .empty : .paused)
     }
 
-    /// Kills the helper (Force Quit on a hung helper, or the crash check). Its pid, or 0 when cmux does not own one.
-    @discardableResult
-    public func forceQuit() -> pid_t {
-        let killed = pid
-        if endedByCmux == nil { endedByCmux = RemoteLayerStrings.forcedToQuit }
-        if let runtime { runtime.forceQuit() }
-        else if killed > 0 { Darwin.kill(killed, SIGKILL) }
-        else { channel?.close() }
-        return killed
-    }
-
-    func readyWaitEnded() {
-        guard !readySeen, channel != nil else { return }
-        lastError = RemoteLayerStrings.didNotConnect
-        endedByCmux = lastError
-        forceQuit()
-    }
-
     private func stop(reason: String?) {
         launching?.cancel()
         launching = nil
@@ -254,6 +244,7 @@ public final class RemoteLayerPaneSession {
         (sentSeq, ackedSeq, contextID) = (0, 0, 0)
         view.show(contextID: 0)
         setPreview(nil)
+        setBadge(0)
         access.ended()
         generation += 1
     }
@@ -317,6 +308,8 @@ public final class RemoteLayerPaneSession {
             RemoteLayerLatencyTrace(pane: contextID).mark("cmux.frame")
             if !surfaceHidden { view.helperCommitted() }
         case .accessRequest(let request): access.onRequest?(request)
+        case .badge(let badge): setBadge(badge.count)
+        case .notify(let note): notified(note)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
@@ -337,6 +330,7 @@ public final class RemoteLayerPaneSession {
 
     func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {
         cancelHangCheck()
+        setBadge(0)  // the badge is the running helper's: it goes with its connection
         pictures.failAll()
         resizing.end()
         if let runtime {
@@ -377,6 +371,7 @@ public final class RemoteLayerPaneSession {
     private func helperEnded(_ exit: RemoteLayerHelperExit) {
         channel?.close()
         channel = nil
+        setBadge(0)
         pictures.failAll()
         resizing.end()
         pid = 0

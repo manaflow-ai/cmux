@@ -48,6 +48,7 @@ protocol InternalPageProvider: AnyObject {
     /// Tab `key`'s own icon, in place of the page's (an any-content pane's helper app). Default: none.
     func tabImage(for key: String) -> TabImage?
     func tab(_ key: String, is id: String, in store: DaemonStore) // `key` is the daemon's tab `id` in `store` (a stand-in's until it is made); said again when it changes
+    func badgeCount(for key: String) -> Int? // a helper app's badge; default none
 }
 
 extension InternalPageProvider {
@@ -62,4 +63,5 @@ extension InternalPageProvider {
     func makeTopBar(for key: String) -> NSView? { nil }
     func tabImage(for key: String) -> TabImage? { nil }
     func tab(_ key: String, is id: String, in store: DaemonStore) {}
+    func badgeCount(for key: String) -> Int? { nil }
 }

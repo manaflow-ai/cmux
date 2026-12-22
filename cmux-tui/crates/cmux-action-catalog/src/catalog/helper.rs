@@ -64,7 +64,7 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.open",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.open", "Open Helper App…"),
-        description: Some("Opens a helper app in a new tab of a pane (pane, else the focused one): an executable or .app built with the cmux pane SDK (path, with its arguments in args, comma-separated), or a helper already listening on a Unix socket (socket). Give exactly one of path and socket. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the new tab's key (tab). Leaves the focus alone unless focus is true."),
+        description: Some("Opens a helper app in a new tab of a pane (pane, else the focused one): an executable or .app built with the cmux pane SDK (path, with its arguments in args, comma-separated), or a helper already listening on a Unix socket (socket). Give exactly one of path and socket. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the new tab's key (tab), with parked: true when the pane is in a workspace no window shows: the tab opens there unselected, and focus moves nothing. Leaves the focus alone unless focus is true."),
         keywords: &["helper", "app", "pane", "open", "sdk", "any content", "window", "remote layer"],
         category: "pane",
         symbol: "square.on.square.dashed",

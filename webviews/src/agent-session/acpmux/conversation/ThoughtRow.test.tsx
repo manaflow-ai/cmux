@@ -655,3 +655,51 @@ test("thoughtHead splits inline bold lead-ins into a clean title and body withou
     gap: false,
   });
 });
+
+test("multiple folded thoughts share one ResizeObserver per window and multi-line thoughts skip flushSync", () => {
+  let created = 0;
+  const callbacks: Array<(entries: ResizeObserverEntry[]) => void> = [];
+  const observed = new Set<Element>();
+  (dom!.window as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    constructor(callback: (entries: ResizeObserverEntry[]) => void) {
+      created += 1;
+      callbacks.push(callback);
+    }
+    observe(node: Element) {
+      observed.add(node);
+    }
+    unobserve(node: Element) {
+      observed.delete(node);
+    }
+    disconnect() {
+      observed.clear();
+    }
+  };
+  const previousCut = thoughtLayout.cut;
+  thoughtLayout.cut = () => true;
+  try {
+    threshold = "every";
+    height = 20;
+    const itemA = { ...thought("**Heading A**\nRest of thought A."), startedAt: 1_000, endedAt: 1_400 };
+    const itemB = { ...thought("**Heading B**\nRest of thought B."), startedAt: 2_000, endedAt: 2_400 };
+    act(() => {
+      root ??= createRoot(container);
+      root.render(
+        <>
+          <ThoughtRow id="shared-a:0" item={itemA} streaming={false} />
+          <ThoughtRow id="shared-b:0" item={itemB} streaming={false} />
+        </>,
+      );
+    });
+    expect(created).toBe(1);
+    expect(observed.size).toBeGreaterThanOrEqual(2);
+    // Delivering the batch must not throw or allocate any additional observer instances.
+    act(() => {
+      callbacks[0]?.([]);
+    });
+    expect(created).toBe(1);
+    expect(container.querySelectorAll("button[aria-expanded]").length).toBe(2);
+  } finally {
+    thoughtLayout.cut = previousCut;
+  }
+});

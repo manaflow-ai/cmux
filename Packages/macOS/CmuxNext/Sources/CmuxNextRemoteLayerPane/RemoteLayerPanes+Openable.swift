@@ -13,21 +13,22 @@ extension RemoteLayerPanes {
     /// `remoteLayer.helpers.openable`'s rows: `{id, name, path, bundled}`, the sample first when its file is in
     /// `appBundle`, then each added helper as `remoteLayer.helpers.list` gives it. Off the main thread: it may read
     /// the Keychain.
+    /// `badges`: the count on each helper's tabs, added, by its path (``RemoteLayerBadges``); each row says its `badge` (0: none).
     @concurrent public nonisolated static func openable(_ approvals: RemoteLayerHelperApprovals, appBundle: URL,
-                                                        helpersFolder: URL? = nil) async -> [[String: Any]] {
+                                                        helpersFolder: URL? = nil, badges: [String: Int] = [:]) async -> [[String: Any]] {
         var rows: [[String: Any]] = []
         let sample = sample(in: appBundle).path
         if FileManager.checked.isExecutableFile(atPath: sample) {
-            rows.append(["id": sampleID, "name": RemoteLayerStrings.sampleName, "path": sample, "bundled": true])
+            rows.append(["id": sampleID, "name": RemoteLayerStrings.sampleName, "path": sample, "bundled": true, "badge": badges[sample] ?? 0])
         }
         let added = await approvals.all()
         for entry in added {
-            rows.append(RemoteLayerHelperApprovals.json(entry).merging(["bundled": false]) { $1 })
+            rows.append(RemoteLayerHelperApprovals.json(entry).merging(["bundled": false, "badge": badges[entry.path] ?? 0]) { $1 })
         }
         // The helpers folder's entries the person has not added yet (an added one is listed above, by its approval).
         let addedPaths = Set(added.map(\.path))
         for found in helpersFolder.map(inFolder) ?? [] where !addedPaths.contains(found.path) {
-            rows.append(["id": found.id, "name": found.name, "path": found.path, "bundled": false, "inFolder": true])
+            rows.append(["id": found.id, "name": found.name, "path": found.path, "bundled": false, "inFolder": true, "badge": badges[found.path] ?? 0])
         }
         return rows
     }
