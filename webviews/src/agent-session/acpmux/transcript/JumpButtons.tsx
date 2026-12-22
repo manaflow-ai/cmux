@@ -31,6 +31,7 @@ export function JumpToLatest({
   onJump,
   lift,
   needsYou,
+  unreadCount,
 }: {
   shown: boolean;
   working: boolean;
@@ -40,6 +41,8 @@ export function JumpToLatest({
   lift: number;
   /// `focused`: the button had keyboard focus, which it loses when it hides at the latest message.
   onJump: (focused: boolean) => void;
+  /** New messages below the reader's position, when the transcript has counted them. */
+  unreadCount?: number;
 }) {
   const t = useT();
   const [look] = useState(() => experimentArm(jumpPairLook));
@@ -52,6 +55,10 @@ export function JumpToLatest({
   const dots = working && (thinking.jumpButton === "dots" || glyph !== null);
   if (needsYou && needsYou.count > 0) return <NeedsYouPill {...needsYou} shown={shown} lift={lift} onJump={onJump} />;
   const label = t(working ? "transcript.jumpLatestWorking" : "transcript.jumpLatest");
+  const countLabel =
+    unreadCount !== undefined && unreadCount > 0
+      ? t("since.messages", { n: unreadCount > 999 ? "999+" : unreadCount })
+      : undefined;
   const lens = look === "lens";
   return (
     <>
@@ -67,7 +74,7 @@ export function JumpToLatest({
         // whose `box-shadow: none` took the glass's rim and shadow away while it was focused.
         data-focus-ring="none"
         style={lift > 0 ? ({ "--acpmux-dock-space": `${lift}px` } as React.CSSProperties) : undefined}
-        aria-label={label}
+        aria-label={countLabel ? `${label}, ${countLabel}` : label}
         // tooltip-allow: the arrow says nothing by itself; working state is carried by the shared spinner in the transcript.
         title={label}
         // Hidden, it is inert: out of the tab order and the accessibility tree while it fades out.
@@ -89,6 +96,11 @@ export function JumpToLatest({
           dots && <JumpDots />
         )}
         {look === "labeled" && <span className="acpmux-jump-latest__label">{t("transcript.jumpLatest")}</span>}
+        {countLabel && (
+          <span className="acpmux-jump-latest__count" aria-hidden="true">
+            {unreadCount! > 999 ? "999+" : unreadCount}
+          </span>
+        )}
       </button>
     </>
   );

@@ -41,7 +41,7 @@ export function useListSince(view: {
   sinceKey: string | undefined;
   working: boolean;
   following: boolean;
-}): { sinceRow: AcpmuxRow | undefined; sinceIndex: number } {
+}): { sinceRow: AcpmuxRow | undefined; sinceIndex: number; unreadCount: number | undefined } {
   const { rows, sessionId, sinceKey, working, following } = view;
   const [hint] = useState(() => ({ current: -1 }));
   /// The turns the unread line holds back (sinceNews.ts `SinceTurnHold`).
@@ -74,7 +74,7 @@ export function useListSince(view: {
     if (following && !before.following && before.sessionId === sessionId && sinceKey !== undefined)
       sinceDone(sinceKey, true);
   }, [sessionId, following, sinceKey]);
-  return { sinceRow, sinceIndex };
+  return { sinceRow, sinceIndex, unreadCount: messages };
 }
 
 /// The stretch read against the layout (`IdleTracker.settle`). `read` counts the changes made to the

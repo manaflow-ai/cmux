@@ -1196,6 +1196,15 @@ export class MockHomeProvider implements PageClient {
     }
   }
 
+  /** Chief posts a new message in `conversation` (gallery `chat-navigation`: the unread count). */
+  arrive(conversation: string, body: string): void {
+    const list = this.data.messages.get(conversation) ?? [];
+    const message = text(conversation, list.length + 1, chief, Date.now(), body);
+    list.push(message);
+    this.data.messages.set(conversation, list);
+    this.emit({ messages: [message] });
+  }
+
   /** A participant starts or stops typing (gallery `teammates`). */
   typing(conversation: string, participant: string, on: boolean): void {
     this.emit({ typing: [{ conversation, participant, on }] });
