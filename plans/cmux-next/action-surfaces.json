@@ -59107,6 +59107,19 @@
     "sidebarBackground" : {
       "entries" : [
         {
+          "enabled_when" : "can_perform",
+          "id" : "newWorkspaceGroup",
+          "kind" : "action",
+          "order" : 0,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
+        },
+        {
           "children" : [
             {
               "enabled_when" : "can_perform",
@@ -59167,7 +59180,7 @@
           ],
           "folder" : "group",
           "kind" : "folder",
-          "order" : 0,
+          "order" : 1,
           "title" : "Group",
           "title_key" : "menu.folder.group",
           "title_table" : "Localizable"
@@ -59216,21 +59229,21 @@
           ],
           "folder" : "sort",
           "kind" : "folder",
-          "order" : 1,
+          "order" : 2,
           "title" : "Sort",
           "title_key" : "menu.folder.sort",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 2
+          "order" : 3
         },
         {
           "enabled_when" : "can_perform",
           "id" : "sidebar.home.remove",
           "kind" : "action",
           "label" : "Remove Chief from Sidebar",
-          "order" : 3,
+          "order" : 4,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -59244,7 +59257,7 @@
           "id" : "sidebar.home.add",
           "kind" : "action",
           "label" : "Add Chief to Sidebar",
-          "order" : 4,
+          "order" : 5,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -59255,14 +59268,14 @@
         },
         {
           "kind" : "separator",
-          "order" : 5
+          "order" : 6
         },
         {
           "enabled_when" : "can_perform",
           "id" : "workspace.restoreArchived",
           "kind" : "action",
           "label" : "Restore Archived Workspaces",
-          "order" : 6,
+          "order" : 7,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,

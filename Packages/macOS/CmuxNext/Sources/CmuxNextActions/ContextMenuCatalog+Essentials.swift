@@ -57,7 +57,7 @@ nonisolated enum ContextMenuEssentials {
 
     static let menus: [ActionMenuContext: Rows] = [
         // One Chief action sits between the workspace folders and Restore Archived Workspaces.
-        .sidebarBackground: Rows(top: [.folder(.group, []), .folder(.sort, [])],
+        .sidebarBackground: Rows(top: [.action("newWorkspaceGroup"), .folder(.group, []), .folder(.sort, [])],
                                  close: [],
                                  tail: ["workspace.restoreArchived"],
                                  beforeMore: [.action("sidebar.home.remove"), .action("sidebar.home.add")],
