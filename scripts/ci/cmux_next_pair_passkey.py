@@ -194,21 +194,30 @@ def reader_state(udid):
     except subprocess.TimeoutExpired:
         return 0, f"axe {version} ({shutil.which('axe')}): no answer in 60 s"
     idents = re.findall(r'"AXUniqueId"\s*:\s*"([^"]+)"', ran.stdout)
-    count = len(re.findall(r'"AXFrame"\s*:', ran.stdout))
+    count = len(re.findall(r'"frame"\s*:', ran.stdout))
     return count, (f"axe {version} ({shutil.which('axe')}): exit {ran.returncode}, {count} elements, identifiers {idents[:40]}, "
                    f"stderr {ran.stderr.strip()[-300:]!r}")
 
 
-def pinned_reader():
-    """Puts the repository's pinned AXe first on PATH: a host's own can be too old for the simulator's iOS."""
+# The run's simulator is in a device set of its own (`simctl --set`). AXe finds one there since 2.3.0
+# (AXE_DEVICE_SET_PATH, cameroncooke/AXe#107); the version install-axe-ci.sh pins says there is no such simulator.
+AXE_URL = "https://github.com/cameroncooke/AXe/releases/download/v2.3.0/AXe-macOS-homebrew-v2.3.0.tar.gz"
+AXE_SHA256 = "557bdd7b2b97e1f84ec316e45ab5614f00f37b43f20283a23a50173d039d6c8e"
+
+
+def use_reader(device_set):
+    """Puts AXe 2.3.0 first on PATH, reading `device_set`. Why it could not, or ""."""
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install-axe-ci.sh")
     env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_PATH", "RUNNER_TEMP")}
-    env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=tempfile.mkdtemp(prefix="passkey-axe."))
+    # A PATH without the host's own axe: the script takes that one when it sees it.
+    env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=tempfile.mkdtemp(prefix="passkey-axe."),
+               AXE_URL=AXE_URL, AXE_SHA256=AXE_SHA256)
     ran = subprocess.run(["bash", script], env=env, capture_output=True, text=True, timeout=300)
-    where = ran.stdout.strip().splitlines()[-1:] or [""]
-    if ran.returncode or not os.path.isfile(os.path.join(where[0], "axe")):
-        return f"the pinned axe did not install: {ran.stderr.strip()[-300:]}"
-    os.environ["PATH"] = where[0] + os.pathsep + os.environ["PATH"]
+    where = (ran.stdout.strip().splitlines() or [""])[-1]
+    if ran.returncode or not os.path.isfile(os.path.join(where, "axe")):
+        return f"axe 2.3.0 did not install: {ran.stderr.strip()[-300:]}"
+    os.environ["PATH"] = where + os.pathsep + os.environ["PATH"]
+    os.environ["AXE_DEVICE_SET_PATH"] = os.path.abspath(device_set)
     return ""
 
 
@@ -218,6 +227,10 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
 
     def sheet():
         return any(n.get("AXUniqueId") == "passkey.approve" for n in ui_nodes(udid))
+
+    def gone():
+        nodes = ui_nodes(udid)  # [] is a screen that was not read, never a sheet that went
+        return len(nodes) > 1 and not any(str(n.get("AXUniqueId")).startswith("passkey.") for n in nodes)
 
     def wait(probe, seconds, every=0.5):
         end = time.monotonic() + seconds
@@ -291,19 +304,16 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
         if not launch():
             note("- passkey: FAIL, the phone has no live data")
             return False
+        why = use_reader(simctl[simctl.index("--set") + 1])
         count, said = reader_state(udid)
-        print(f"passkey: {said}", flush=True)
+        print(f"passkey: {why or 'reader ready'}; {said}", flush=True)
         if count < 2:  # only the app itself, or nothing: every step would fail for the reader's reason
-            print(f"passkey: {pinned_reader() or 'using the pinned axe'}", flush=True)
-            count, said = reader_state(udid)
-            print(f"passkey: {said}", flush=True)
-        if count < 2:
             note(f"- passkey: NOT JUDGED, the phone's screen could not be read: {said}")
             return False
         step("create", approved("create"))
         step("sign-in", approved("sign-in"))
         step("declined", refused("declined", lambda: "" if ui_tap(udid, "passkey.decline") else "no decline button"))
-        step("navigated", lambda: "" if wait(lambda: not sheet(), 20) else "the sheet stayed after the page left")
+        step("navigated", lambda: "" if wait(gone, 20) else "the sheet stayed after the page left")
         step("phone-gone", refused("phone-gone", lambda: (subprocess.run(simctl + ["terminate", udid, bundle_id],
                                                                          capture_output=True), "")[1], 60))
     finally:
