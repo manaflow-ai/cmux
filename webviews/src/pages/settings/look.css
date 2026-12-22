@@ -1612,11 +1612,11 @@
   box-shadow: var(--look-shadow-24);
 }
 
-:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt {
+:root[data-settings-look="refined"] .settings :is([data-work-style-picker], [data-app-icon-picker]) .thumb-opt {
   position: relative;
 }
 
-:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt:has(:disabled) {
+:root[data-settings-look="refined"] .settings :is([data-work-style-picker], [data-app-icon-picker]) .thumb-opt:has(:disabled) {
   cursor: default;
   opacity: var(--ds-disabled-opacity);
 }
@@ -1650,6 +1650,73 @@
 
 :root[data-settings-look="refined"] .settings .thumb-opt:focus-visible .thumb-box,
 :root[data-settings-look="refined"] .settings .thumb-opt input[type="radio"]:focus-visible + .thumb-box {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: 2px;
+}
+
+/* The icon choices live below their label in the same four-column grid as the iPhone picker.
+   The first eight tiles are the iPhone themes, then the four Mac channel icons. */
+.settings .row[data-row-key="app.appIcon"] .row-control {
+  flex-basis: 100%;
+  container-type: inline-size;
+}
+
+.settings [data-app-icon-picker] {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: var(--ds-space-2);
+  row-gap: var(--ds-space-3);
+}
+
+@container (width < 500px) {
+  .settings [data-app-icon-picker] {
+    column-gap: var(--ds-space-1);
+  }
+}
+
+:root[data-settings-look="refined"] .settings [data-app-icon-picker] .thumb-opt {
+  gap: var(--ds-space-1);
+  text-align: center;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* The Mac PNGs include a transparent inset. Leave a small gap around the artwork. */
+.settings .app-icon-preview {
+  display: grid;
+  width: min(64px, 100%);
+  aspect-ratio: 1;
+  position: relative;
+}
+
+.settings .app-icon-preview img {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+}
+
+.settings .app-icon-preview img + img {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.settings .app-icon-preview::after {
+  content: "";
+  position: absolute;
+  inset: var(--grid-half-step);
+  border: 2px solid transparent;
+  border-radius: 26%;
+}
+
+.settings [data-app-icon-picker] .thumb-opt:hover:not([data-on], :has(:disabled)) .app-icon-preview::after {
+  border-color: var(--look-control-line);
+}
+
+.settings [data-app-icon-picker] .thumb-opt input:checked + .app-icon-preview::after {
+  border-color: var(--accent);
+}
+
+.settings [data-app-icon-picker] input:focus-visible + .app-icon-preview::after {
   outline: 2px solid var(--polish-focus);
   outline-offset: 2px;
 }

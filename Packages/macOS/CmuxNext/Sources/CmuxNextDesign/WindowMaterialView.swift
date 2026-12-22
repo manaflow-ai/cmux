@@ -45,8 +45,6 @@ public final class WindowMaterialView: NSView {
     /// The window's key tracker; it says whether the window looks inactive and calls
     /// ``updateInactiveTint()`` when that flips.
     private var keyFamily: WindowKeyFamily?
-    /// Posted when `appearance.inactiveWindowDim` changes (``DesignSettings/inactiveWindowDim``).
-    public static let inactiveDimDidChange = Notification.Name("WindowMaterialView.inactiveDimDidChange")
     /// The agents' glow over the backdrop (`appearance.agentGlow`); it follows the agents only in a
     /// window's own backdrop (one made with an ``activeLook``), never a pane's.
     let agentGlowView = BackdropAgentGlowView()
