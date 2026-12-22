@@ -20,10 +20,12 @@ final class TabPageAccessibilityUITests: XCTestCase {
     private var terminalKeys: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'terminal.key.'")) }
     private var cards: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")) }
 
+    @MainActor
     private func onScreen(_ e: XCUIElement) -> Bool { e.exists && screen.contains(e.frame) }
 
     /// The tree as one snapshot, flattened in order: one query of the app, so a page that changes
     /// while it is read (a streaming chat) cannot fail the read.
+    @MainActor
     private func flat() -> [XCUIElementSnapshot] {
         guard let root = try? app.snapshot() else { return [] }
         var out: [XCUIElementSnapshot] = []
@@ -33,6 +35,7 @@ final class TabPageAccessibilityUITests: XCTestCase {
     }
 
     /// Texts in the page's band (under the bar, over the accessory row), on screen.
+    @MainActor
     private func pageTexts() -> Int {
         let band = CGRect(x: 0, y: screen.height * 0.2, width: screen.width, height: screen.height * 0.55)
         return flat().filter { $0.elementType == .staticText && band.intersects($0.frame) && screen.contains($0.frame) }.count
