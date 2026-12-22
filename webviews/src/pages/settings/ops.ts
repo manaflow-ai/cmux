@@ -1395,7 +1395,7 @@ export type ProviderAccount = {
   default?: boolean;
   /** An API-key account: no login folder, sign-in or sign-out. */
   key?: boolean;
-  /** Plan 5-hour and weekly limits read when Settings opens (acpmux `_acpmux/account/usage`, the chat's `usageLimits` shape); null/absent if none read. Claude Code reports limits only during a turn, so Claude's are the newest its chats saved; a Codex keychain login is not asked.
+  /** Plan 5-hour and weekly limits read when Settings opens (acpmux `_acpmux/account/usage`, the chat's `usageLimits` shape); null/absent if none read. Claude's are Anthropic's usage read for that login (never a chat's saved windows); windows whose reset passed are left out; `readAt` is when they were read (unix ms); a Codex keychain login is not asked.
    * `lastCacheMiss`: newest prompt cache miss of a Claude account's chats and likely cause (acpmux `hub/account_usage.rs`). */
   usage?: (AcpmuxUsageLimits & { lastCacheMiss?: AccountCacheMiss }) | null;
 };

@@ -155,3 +155,31 @@ fn an_added_antigravity_account_reads_usage_in_its_own_home() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two successive Claude logins reuse both the account id and the login folder. A null
+/// answer for the new one must reach the row even while the first answer is still fresh.
+#[tokio::test]
+async fn a_replacement_claude_login_cannot_reuse_fresh_windows_in_the_same_folder() {
+    let key = home("claude-swap");
+    let identity = |token: &str| {
+        claude_usage::parse(&json!({"accessToken": token}).to_string())
+            .map(|login| login.cache_identity())
+    };
+    let first = identity("synthetic-first");
+    let next = identity("synthetic-next");
+    assert!(first.is_some() && next.is_some() && first != next);
+    let limits = json!({"windows":[
+        {"id":"session","usedPercent":34,"windowMins":300,"resetsAt":2000000000},
+        {"id":"weekly","usedPercent":12,"windowMins":10080,"resetsAt":2000010000}
+    ]});
+    let prior =
+        Read { claude_login: first, at: Instant::now(), at_ms: now_ms(), limits: limits.clone() };
+    LAST.lock().unwrap().insert(key.clone(), prior);
+    let ask = |login| cached("studio", key.clone(), login, async { Ok(Value::Null) }, None);
+    let same = ask(identity("synthetic-first")).await.unwrap();
+    assert_eq!(same.get("usageLimits"), Some(&limits));
+    let switched = ask(next).await.unwrap();
+    assert_eq!(switched.get("usageLimits"), Some(&Value::Null));
+    LAST.lock().unwrap().remove(&key);
+    let _ = std::fs::remove_dir_all(&key);
+}
