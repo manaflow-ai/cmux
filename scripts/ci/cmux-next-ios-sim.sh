@@ -2883,6 +2883,11 @@ if [[ "$mode" == clips ]]; then
   note ""
   note "## What's New clip: $clip_id"
   note ""
+  if [[ "$clip_id" == asc-v2-fable-* ]]; then
+    # Capture only (App Store previews): Apple's clean status bar, as shots appstore= sets it.
+    simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+      --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
+  fi
   for role in "${clip_roles[@]}"; do
     side_app="$app"
     [[ "$role" == after ]] || side_app="$base_app"

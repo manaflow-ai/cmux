@@ -1,0 +1,30 @@
+{
+  "app": "iphone",
+  "caption": "Capture only: a demo tour of the app for App Store previews.",
+  "appearance": "dark",
+  "launch_args": [
+    "-cmux-mobile-demo",
+    "tour-a"
+  ],
+  "steps": [
+    {
+      "title": "Chief, a reply and the workspace list",
+      "wait": 20
+    },
+    {
+      "title": "An agent, the tab grid and a terminal",
+      "wait": 18
+    },
+    {
+      "title": "The end of the tour",
+      "wait": 2,
+      "clip": true
+    }
+  ],
+  "crop": [
+    0,
+    0,
+    1,
+    0.74
+  ]
+}
