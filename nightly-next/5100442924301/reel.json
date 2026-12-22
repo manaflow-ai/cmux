@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "5100442924301",
+  "notes": "notes/5100442924301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87766,
+      "title": "Worktree care: automatic passes act only on worktrees cmux made, and keep every clone",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87766/hv-8b041682f66b-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
