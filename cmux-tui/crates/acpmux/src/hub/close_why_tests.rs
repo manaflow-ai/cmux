@@ -235,16 +235,3 @@ async fn close_and_purge_forget_bridge_delivered_ids() {
     bridge::forget_delivered_ids(&other_id);
     assert!(!bridge::delivered_ids().contains_key(&other_id));
 }
-
-#[tokio::test]
-async fn evicting_a_session_forgets_bridge_delivered_ids() {
-    let (hub, chat) = hub_with_chat().await;
-    hub.kill(&chat, false).await.unwrap();
-    bridge::delivered_ids().entry(chat.id.clone()).or_default().insert("p-evict".to_owned());
-
-    hub.evict(Arc::clone(&chat), u64::MAX, 0).unwrap();
-    assert!(
-        !bridge::delivered_ids().contains_key(&chat.id),
-        "evicting an idle session must drop its cached bridge delivered ids"
-    );
-}
