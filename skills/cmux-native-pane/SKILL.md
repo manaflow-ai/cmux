@@ -463,7 +463,8 @@ Views:
   In a list, put the row's own id in it (`"delete-\(item.id)"`). Check with
   `helper tree`, which prints both. Use real controls (`Button`, `Toggle`,
   `TextField`): they say what they are and take a press or a value from
-  outside. A password field's text can be set, never read. An app built with
+  outside. A password field's text can be set, never read. Setting a field's value does not focus it, as in any app: a
+  tool that then presses Return must focus the field first, or the key goes to whatever has the keyboard, such as the terminal next to the pane. An app built with
   an older SDK shows a plainer copy: build it again with `build.sh`.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
   `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show

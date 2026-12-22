@@ -238,7 +238,11 @@ extension RemoteLayerSurface {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.accessibilityPending = false
-            guard !self.drawingPaused else { return }
+            // Not while AppKit may be answering an assistive app. A button the app presses waits 0.1 s in a tracking loop
+            // first, AppKit keeps one result for the answer, and reading any element's label can overwrite it: a press
+            // that worked was reported as failed (`kAXErrorAttributeUnsupported`), and the app pressed again
+            // (2026-12-22). The end of the loop, and of ``takeHostKeyboard()``'s wait, comes back here.
+            guard !self.drawingPaused, !self.input.tracking, !self.takingKeyboard else { return }
             if let tree = self.accessibility.treeIfChanged() {
                 self.accessibilitySent = .now()
                 self.send(.accessibilityTree(.init(nodes: tree, stableIDs: true)))

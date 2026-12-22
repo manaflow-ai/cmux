@@ -57,7 +57,7 @@ extension RemoteLayerAXElement {
         switch verb {
         case .press where object is NSButton: (object as? NSButton)?.performClick(nil)
         case .focus: window.makeFirstResponder(view)
-        case .setValue: setText(value ?? "", in: window)
+        case .setValue: setText(value ?? "")
         case .scrollToVisible: performNamed(Self.scrollToVisible)
         case .press, .increment, .decrement, .showMenu:
             guard let action = Self.methods.first(where: { $0.verb == verb }) else { return }
@@ -71,21 +71,29 @@ extension RemoteLayerAXElement {
         _ = object.perform(method, with: name)
     }
 
-    /// Replaces the element's text as typing over all of it would, so the app hears of it: a value set on AppKit's
-    /// element changes what the field shows but tells neither its delegate nor SwiftUI's binding. The field takes the
-    /// helper's own focus, as it does when a person types in it; cmux's keyboard stays where it is.
-    private func setText(_ text: String, in window: NSWindow) {
-        if !typeOver(with: text, in: window) { _ = object.perform(#selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), with: text) }
+    /// Replaces the element's text and tells the app, as typing over all of it would: a value set on AppKit's element
+    /// changes what the field shows but tells neither its delegate nor SwiftUI's binding. No focus moves, the helper's
+    /// or cmux's, as none does in an app of its own.
+    private func setText(_ text: String) {
+        if !replaceText(with: text) { _ = object.perform(#selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), with: text) }
     }
 
-    /// Types `text` over all of an AppKit text field's or view's text (SwiftUI's text fields are AppKit's). False, and
-    /// nothing done, for any other element.
-    func typeOver(with text: String, in window: NSWindow) -> Bool {
+    /// Replaces all of an AppKit text field's or view's text with `text` (SwiftUI's text fields are AppKit's) and tells
+    /// the app. False, and nothing done, for any other element.
+    func replaceText(with text: String) -> Bool {
         guard takesText else { return false }
         let editor: NSTextView
         if let field = view as? NSTextField {
-            if field.currentEditor() == nil { window.makeFirstResponder(field) }
-            guard let typing = field.currentEditor() as? NSTextView else { return false }
+            guard let typing = field.currentEditor() as? NSTextView else {
+                field.stringValue = text
+                // What a field posts for each change typed in it; its delegate and SwiftUI hear it from there. An app may
+                // take the editor from it, and the window's own may be in use in another field.
+                let editor = NSTextView(frame: field.bounds)
+                editor.isFieldEditor = true
+                editor.string = field.stringValue
+                NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field, userInfo: ["NSFieldEditor": editor])
+                return true
+            }
             editor = typing
         } else if let view = view as? NSTextView {
             editor = view

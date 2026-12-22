@@ -91,7 +91,10 @@ extension RemoteLayerSurface {
     func takeHostKeyboard() {
         guard stage.host != nil, !window.hostFocused, !takingKeyboard else { return }
         takingKeyboard = true
-        defer { takingKeyboard = false }
+        defer {
+            takingKeyboard = false
+            contentChanged()  // a tree that came due in the wait was left for now
+        }
         send(.accessibilityFocus)
         let deadline = Date(timeIntervalSinceNow: 0.3)
         while !window.hostFocused, Date.now < deadline, RunLoop.main.run(mode: .default, before: deadline) {}

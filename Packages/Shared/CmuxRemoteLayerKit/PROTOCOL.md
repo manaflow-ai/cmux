@@ -428,8 +428,12 @@ The SDK does this. Without it: on `axHost`, make elements of both tokens with Ap
   answer the client only once `focus` says the pane has the keyboard (the SDK waits 0.3 s at most).
   Your application's `accessibilityFocusedUIElement` must name the focused element while the pane has the keyboard,
   with cmux in the background too: AppKit takes a field's `AXFocused` from it, and your window is never key.
-- **Text.** The SDK types a set `AXValue` over a text field's or view's text, so delegates and SwiftUI bindings hear of
-  it. AppKit alone only changes what the field shows.
+- **Text.** The SDK replaces a text field's or view's text with a set `AXValue` and tells the app, so delegates and
+  SwiftUI bindings hear of it. AppKit alone only changes what the field shows. A set value moves no focus, as in any
+  app: a Return sent next goes where the keyboard is, a terminal perhaps. A client that submits sets `AXFocused` first.
+- **While you answer.** AppKit waits about 0.1 s in a tracking loop before it answers a press, and keeps one result for
+  the answer: reading elements in that time can turn it into an error. Build your `axTree` outside tracking loops, as
+  the SDK does, or a client is told that a press that worked had failed, and may press again.
 - **While cmux's window is covered, minimized or on another desktop.** The elements stay readable, as any app's do; only
   another tab in front of the pane takes them out. Such a pane does not draw, and the SDK's view is hidden then, which
   empties AppKit's tree: the SDK shows it again when a client first reads it. cmux sends a `geometry` before such a read
@@ -449,11 +453,11 @@ Each node of `axTree` is an element in the pane with its role, label, value, ide
   presses a text field that lists `press` instead of clicking it, and the field never gets the focus. Verbs past the
   original four go in `moreActions`; a cmux older than them refuses a tree that names one in `actions`.
 - **Text.** A node with `setValue` lets a client set `AXValue`. The SDK lists it for editable text fields and text
-  views, and replaces the text as typing over it would, so delegates and SwiftUI bindings hear of it. A password field
+  views, and tells the app as typing would, so delegates and SwiftUI bindings hear of it. A password field
   (`AXSecureTextField`) takes a value and never gives one: the SDK sends none, and cmux drops any it gets.
 - **Focus.** Setting `AXFocused` on a node with `focus` gives cmux's keyboard to the pane, then sends the action. The
   app's focused element is then the node with `focused`, so a client can check where its typing will go. A press or a
-  set value does not move cmux's keyboard.
+  set value does not move cmux's keyboard, and a set value does not move the helper's own focus either.
 - **Ids.** A client holds an element while the tree changes. Give each control one id for the connection, never give it
   to another, and send `stableIDs: true` (the SDK does). When an id leaves the tree cmux ends its element, and the
   client's next request fails with `kAXErrorInvalidUIElement`. Before acting, check the control is still there: the
