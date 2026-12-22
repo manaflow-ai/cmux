@@ -732,11 +732,13 @@ export function ComposerPickers({
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
   }, [forks, sessionId]);
+  const harnessKind = snapshot.catalog.find((entry) => entry.id === harness)?.kind;
+  const droppedHere = (id: string | undefined) => sessionDroppedModel(id, summary?.configOptions, harnessKind);
   // A harness that can't run here is never held. A same-harness pick is held only when the live
   // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
   // the next message forks onto a fresh process that runs it.
   const hold = (picked: { harness: string; model?: string; effort?: string; fast?: boolean; name?: string }) => {
-    const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
+    const canHoldSameHarness = picked.harness === harness && droppedHere(picked.model);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
     rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
@@ -772,7 +774,7 @@ export function ComposerPickers({
     // If the live session dropped this model from its advertised model configOption (e.g. `agy acp`
     // dropping `gemini-4-neon` mid-session), an in-place `set_config_option` would fail with
     // `Unknown model ID`; hold a same-harness fork so the next message starts a fresh process on it.
-    if (forks && harness && sessionDroppedModel(pickedModel, summary?.configOptions)) {
+    if (forks && harness && droppedHere(pickedModel)) {
       hold({ harness, model: pickedModel, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
     }
@@ -854,7 +856,7 @@ export function ComposerPickers({
       switchHarness(picked.harness, picked.model, Object.keys(held).length > 0 ? held : undefined);
       return;
     }
-    if (picked.harness === harness && forks && sessionDroppedModel(picked.model, summary?.configOptions)) {
+    if (picked.harness === harness && forks && droppedHere(picked.model)) {
       const targetEffort = resolvedEffortFor(picked.model, picked.effort);
       hold({ ...picked, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
