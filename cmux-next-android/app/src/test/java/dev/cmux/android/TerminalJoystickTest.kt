@@ -5,6 +5,19 @@ import org.junit.Test
 
 /** Pure checks for the joystick dead zone. No Android or WebView needed. */
 class TerminalJoystickTest {
+    @Test fun knobLookDefaultsToBloomAndUnknownValuesFailSafe() {
+        assertEquals(TerminalJoystickLook.BLOOM, TerminalJoystickLook.fromStored(null))
+        assertEquals(TerminalJoystickLook.BLOOM, TerminalJoystickLook.fromStored("future-look"))
+        assertEquals(TerminalJoystickLook.DOT, TerminalJoystickLook.fromStored("dot"))
+        assertEquals(TerminalJoystickLook.STICK, TerminalJoystickLook.fromStored("stick"))
+    }
+
+    @Test fun knobLookEmphasisFadesAcrossAQuarterTurn() {
+        assertEquals(1f, terminalJoystickEmphasis(0f, "right"), 0.001f)
+        assertEquals(0f, terminalJoystickEmphasis(Math.PI.toFloat() / 2f, "right"), 0.001f)
+        assertEquals(1f, terminalJoystickEmphasis(Math.PI.toFloat() * 1.5f, "up"), 0.001f)
+    }
+
     @Test fun api35SwipeCrossesTheEightDpDeadZone() {
         val density = 2.625f
         val capPx = 28f * density

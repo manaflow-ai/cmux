@@ -54,6 +54,7 @@ class SettingsDeveloperTest {
             "cmux-dev://switch?name=billing.enabled&value=on",
             "cmux-dev://switch?name=features.feed&value=on",
             "cmux-dev://switch?name=tabs.history&value=missing",
+            "cmux-dev://switch?name=terminal.knob&value=unknown",
             "cmux-dev://switch?name=tabs.history&value=hold&reset=1",
             "cmux-dev://switch?name=tabs.history&value=hold&value=hold",
             "cmux-dev://switch?name=tabs.history&value=hold&other=1",
@@ -74,11 +75,16 @@ class SettingsDeveloperTest {
         val edit = developerLink("cmux-dev://switch?name=tabs.history&value=today")!!.single()
         assertEquals("devswitch.tabs.history", edit.entry.key)
         assertEquals("today", edit.value)
+        val knob = developerLink("cmux-dev://switch?name=terminal.knob&value=dial")!!.single()
+        assertEquals("devswitch.terminal.knob", knob.entry.key)
+        assertEquals("dial", knob.value)
+        assertEquals("bloom", knob.entry.default)
         val reset = developerLink("cmux-dev://switch/?reset=1&name=tabs.history")!!.single()
         assertEquals(edit.entry, reset.entry)
         assertNull(reset.value)
         val all = developerLink("cmux-dev://switch?reset=1")!!
         assertTrue(reset in all)
+        assertTrue(knob.copy(value = null) in all)
         assertTrue(all.all { it.value == null })
         assertFalse(all.any { it.entry.name.startsWith("features.") || it.entry.name.startsWith("perf.") })
     }

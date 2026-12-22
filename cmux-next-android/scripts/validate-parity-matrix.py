@@ -21,7 +21,7 @@ CAPTURES = {"android": ROOT / "artifacts/android-parity", "ios": ROOT / "artifac
 STATUS = ("Green", "In progress", "Open")
 # A dropped row must fail even when every remaining row is green.
 SECTIONS = {
-    "Launch, identity, onboarding and shell": {"LA": 11},
+    "Launch, identity, onboarding and shell": {"LA": 12},
     "Workspaces, tabs and navigation": {"WS": 14},
     "Terminal": {"TE": 11},
     "Agent chat and transcript": {"AC": 10},

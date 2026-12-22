@@ -45,7 +45,7 @@ class ParityMatrixValidatorTests(unittest.TestCase):
     def test_repository_has_a_contract_for_every_flow_and_gesture(self):
         rows, flows, errors = MODULE.inventory(MODULE.MATRIX)
         self.assertEqual([], errors)
-        self.assertEqual(101, len(rows))
+        self.assertEqual(102, len(rows))
         self.assertEqual(10, sum(key.startswith("GE-") for key in rows))
         report, errors = MODULE.validate(MODULE.MATRIX)
         self.assertEqual([], errors)
@@ -140,7 +140,7 @@ class ParityMatrixValidatorTests(unittest.TestCase):
         self.review.write_text("{}")
         everything = re.sub(r"\| (?:Open|In progress) \|$", "| Green |", self.matrix, flags=re.M)
         report, errors = self.validate(everything)
-        self.assertEqual(101, report["status"]["Green"])
+        self.assertEqual(102, report["status"]["Green"])
         self.assertFalse(report["green"])
         self.assertTrue(any("no passing Android test" in error for error in errors))
         for variant in ("compact", "wide", "landscape", "large-text", "reduced-motion"):

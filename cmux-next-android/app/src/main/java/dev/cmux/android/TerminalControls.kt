@@ -227,6 +227,9 @@ internal fun TerminalKeys(
     var message by remember { mutableStateOf<String?>(null) }
     val toolbar = remember(prefs, revision) { settingsKeys(prefs.getString("keyBar", null)) }
     val custom = remember(prefs, revision) { TerminalCustomKey.read(prefs) }
+    val joystickLook = remember(prefs, revision) {
+        TerminalJoystickLook.fromStored(if (BuildConfig.DEBUG) prefs.getString("devswitch.terminal.knob", null) else null)
+    }
     val clickSound = prefs.getBoolean("keyClicks", true)
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scroll = rememberScrollState()
@@ -359,7 +362,7 @@ internal fun TerminalKeys(
             )
             if ("joystick" in toolbar) {
                 Spacer(Modifier.width(6.dp))
-                TerminalJoystick(enabled, ::arrow)
+                TerminalJoystick(enabled, joystickLook, ::arrow)
             }
             if ("select" in toolbar) {
                 Spacer(Modifier.width(6.dp))
@@ -503,7 +506,7 @@ internal class TerminalJoystickDrag(private val density: Float) {
         private set
     private var origin = Offset.Zero
     private var sent = false
-    var pointer = -1
+    var pointer by mutableIntStateOf(-1)
         private set
 
     fun begin(id: Int, x: Float, y: Float) {
@@ -543,7 +546,7 @@ internal class TerminalJoystickDrag(private val density: Float) {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
+private fun TerminalJoystick(enabled: Boolean, look: TerminalJoystickLook, send: (String) -> Unit) {
     val density = LocalDensity.current.density
     val drag = remember(enabled, density) { TerminalJoystickDrag(density) }
     val held = drag.held
@@ -607,12 +610,7 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(12.dp).graphicsLayer {
-            val offset = drag.offset
-            val factor = (14.dp.toPx() / offset.getDistance().coerceAtLeast(1f)).coerceAtMost(1f)
-            translationX = offset.x * factor
-            translationY = offset.y * factor
-        }.background(palette.foreground, CircleShape))
+        TerminalJoystickVisual(look, drag, palette)
     }
 }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -25,6 +26,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +45,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import uniffi.cmux_mobile_link_ffi.retryDelayMs
 import java.text.DateFormat
+import java.text.Normalizer
+import java.util.Locale
 import java.util.Date
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -82,6 +86,23 @@ internal fun workspaceFolderLabel(path: String, home: String): String = when {
     path == home -> "~"
     path.startsWith("$home/") -> "~" + path.removePrefix(home)
     else -> path
+}
+
+private val folderAccentMarks = Regex("\\p{M}+")
+private fun String.foldedFolderName() =
+    Normalizer.normalize(this, Normalizer.Form.NFD).replace(folderAccentMarks, "").lowercase(Locale.ROOT)
+
+/** Search only the visible names. Keep the original entries, including their locks and exact paths. */
+internal class WorkspaceFolderSearch(entries: List<WorkspaceFolderEntry>, showHidden: Boolean) {
+    private val visible = if (showHidden) entries else entries.filterNot { it.hidden }
+    private val names by lazy { visible.map { it.name.foldedFolderName() } }
+    val emptyFolder get() = visible.isEmpty()
+
+    fun matching(query: String): List<WorkspaceFolderEntry> {
+        val term = query.trim().foldedFolderName()
+        if (term.isEmpty()) return visible
+        return visible.filterIndexed { index, _ -> term in names[index] }
+    }
 }
 
 @Composable
@@ -199,6 +220,7 @@ private fun WorkspaceBrowseSheet(
 ) {
     var stack by rememberSaveable { mutableStateOf(listOf("~")) }
     val path = stack.last()
+    var query by rememberSaveable(path) { mutableStateOf("") }
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var typing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -286,11 +308,29 @@ private fun WorkspaceBrowseSheet(
                         }
                     }
                 }
+                key(path) {
+                    val focus = LocalFocusManager.current
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("folders.search"),
+                        placeholder = { Text("Search $title", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton({ query = "" }, Modifier.testTag("folders.search.clear")) {
+                                    Icon(Icons.Default.Close, "Clear search")
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    )
+                }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     val error = failure
                     when {
                         loaded != null -> key(path) {
-                            WorkspaceFolderRows(loaded, mac.name, showHidden, ::go)
+                            WorkspaceFolderRows(loaded, mac.name, showHidden, query, ::go)
                         }
                         error == null || transient && !prolonged ->
                             Spacer(Modifier.fillMaxSize().testTag("folders.loading"))
@@ -324,8 +364,12 @@ private fun WorkspaceFolderMessage(title: String, message: String, tag: String) 
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp).testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(if (tag == "folders.empty") Icons.Default.Folder else Icons.Default.ErrorOutline,
-            null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        val icon = when (tag) {
+            "folders.empty" -> Icons.Default.Folder
+            "folders.noMatches" -> Icons.Default.Search
+            else -> Icons.Default.ErrorOutline
+        }
+        Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, textAlign = TextAlign.Center)
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
@@ -336,22 +380,31 @@ private fun WorkspaceFolderRows(
     listing: WorkspaceFolderListing,
     mac: String,
     showHidden: Boolean,
+    query: String,
     go: (String) -> Unit,
 ) {
-    val entries = remember(listing, showHidden) {
-        if (showHidden) listing.entries else listing.entries.filterNot { it.hidden }
+    val search = remember(listing, showHidden) {
+        WorkspaceFolderSearch(listing.entries, showHidden)
     }
-    if (entries.isEmpty()) {
+    if (search.emptyFolder) {
         WorkspaceFolderMessage(
             "Empty Folder", if (showHidden) "This folder has no items." else "This folder has no visible items.",
             "folders.empty",
         )
         return
     }
+    val entries = remember(search, query) { search.matching(query) }
+    if (entries.isEmpty()) {
+        WorkspaceFolderMessage(
+            "No Results for “${query.trim()}”", "Check the spelling or try a new search.", "folders.noMatches",
+        )
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     val context = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize().testTag("folders.list"), contentPadding = PaddingValues(vertical = 12.dp)) {
+    val scroll = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().testTag("folders.list"), state = scroll, contentPadding = PaddingValues(vertical = 12.dp)) {
         item {
             Text(workspaceFolderLabel(listing.path, listing.home),
                 Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("folders.path"),
