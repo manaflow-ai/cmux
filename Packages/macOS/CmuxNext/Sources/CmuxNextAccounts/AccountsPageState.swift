@@ -1,5 +1,5 @@
 public import CmuxNextCodeRouter
-public import Foundation
+import Foundation
 
 /// The Accounts screen as data for the React Settings page (R82 commit 3): the same rows, buttons,
 /// outcomes and paste form the SwiftUI view draws, with every text already

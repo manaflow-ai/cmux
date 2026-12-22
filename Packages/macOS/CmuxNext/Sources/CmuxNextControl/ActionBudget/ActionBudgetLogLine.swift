@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import Foundation
+import Foundation
 
 /// The Debug log line for one over-budget action run: the action, its entrypoint, its times, and
 /// the main-thread work that caused it, taken from the main-thread watchdog's stall sample that

@@ -60,7 +60,8 @@ build_app() { echo "$(git -C "$src" rev-parse HEAD)" >"$root/built"; eval "${T_D
 ensure_device() { :; }; ensure_axe_set() { :; }
 udid=U; bundle_id=B; app=A; owner=o
 """
-_FUNCTIONS_PRELUDE = PRELUDE + "".join(function_source(f) for f in ("state_set", "index_lock_clear", "src_at", "checkout"))
+_FUNCTIONS_PRELUDE = PRELUDE + "".join(function_source(f) for f in ("state_set", "index_lock_clear", "commit_here", "src_at",
+                                                                 "checkout"))
 _PAIR_UP_HEAD = pair_up_head()
 
 
@@ -260,6 +261,86 @@ class CheckoutStopsTests(unittest.TestCase):
         self.assertIn("no commit", done.stderr)
         self.assertFalse(data["state_exists"])
         self.assertEqual(data["head"], self.old)
+
+
+class PartialCloneNeverLazyFetchesACommit(unittest.TestCase):
+    """A missing commit in a partial clone must be fetched explicitly, with normal negotiation.
+
+    A plain rev-parse may lazy-fetch its entire history; commit_here must probe local objects only."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = Path(tempfile.mkdtemp(prefix="ios-live-partial-")).resolve()
+        cls.up = cls.tmp / "up"
+        cls.up.mkdir()
+        git(cls.up, "init", "-q", "-b", "main")
+        git(cls.up, "config", "uploadpack.allowFilter", "true")
+        git(cls.up, "config", "uploadpack.allowAnySHA1InWant", "true")
+        (cls.up / "f").write_text("a\n")
+        git(cls.up, "add", "f")
+        git(cls.up, "commit", "-q", "-m", "a")
+        cls.old = git(cls.up, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def blobless_clone(self, name: str) -> Path:
+        dest = self.tmp / name
+        git(self.tmp, "clone", "-q", "--filter=blob:none", "--no-checkout", self.up.as_uri(), str(dest))
+        self.assertEqual(git(dest, "config", "remote.origin.promisor"), "true")
+        return dest
+
+    def new_side_commit(self, name: str) -> str:
+        """A commit the clone lacks, on a branch it never fetched (a fresh push of someone's head)."""
+        git(self.up, "checkout", "-q", "-b", name, self.old)
+        (self.up / "f").write_text(name + "\n")
+        git(self.up, "commit", "-q", "-am", name)
+        sha = git(self.up, "rev-parse", "HEAD")
+        git(self.up, "checkout", "-q", "main")
+        return sha
+
+    @staticmethod
+    def has_object(repo: Path, sha: str) -> bool:
+        return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", sha], env=dict(ENV, GIT_NO_LAZY_FETCH="1"),
+                              capture_output=True, timeout=60).returncode == 0
+
+    def bash(self, src: Path, body: str) -> subprocess.CompletedProcess:
+        script = _FUNCTIONS_PRELUDE + body
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                              env=dict(ENV, T_ROOT=str(src.parent), T_UP=self.up.as_uri()))
+
+    def test_a_plain_rev_parse_would_lazily_fetch_the_missing_commit(self) -> None:
+        # The hazard itself, so the test below means something on this git.
+        src = self.blobless_clone("plain")
+        sha = self.new_side_commit("plain")
+        subprocess.run(["git", "-C", str(src), "rev-parse", "-q", "--verify", sha + "^{commit}"], env=ENV,
+                       capture_output=True, timeout=60)
+        self.assertTrue(self.has_object(src, sha), "this git did not lazily fetch the commit (nothing to guard)")
+
+    def test_commit_here_fails_on_a_missing_commit_and_fetches_nothing(self) -> None:
+        src = self.blobless_clone("probe")
+        sha = self.new_side_commit("probe")
+        done = self.bash(src, f'src="$root/probe"; commit_here "$src" {sha} && echo found || echo missing\n')
+        self.assertEqual(done.stdout.strip(), "missing", done.stderr)
+        self.assertFalse(self.has_object(src, sha), "commit_here fetched the commit it was asked about")
+        done = self.bash(src, f'src="$root/probe"; commit_here "$src" {self.old}\n')
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, self.old), done.stderr)
+
+    def test_checkout_of_a_missing_commit_fetches_it_by_name(self) -> None:
+        # The tree is named "src" as host.sh's is: checkout clones into it when it is not there.
+        (self.tmp / "co").mkdir()
+        src = self.tmp / "co" / "src"
+        git(self.tmp, "clone", "-q", "--filter=blob:none", "--no-checkout", self.up.as_uri(), str(src))
+        sha = self.new_side_commit("co")
+        done = self.bash(src, f'checkout "{sha}"\n')
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, sha), done.stderr)
+        self.assertEqual((src / "f").read_text(), "co\n")
+
+    def test_every_commit_probe_in_host_sh_goes_through_commit_here(self) -> None:
+        body = TEXT.replace(function_source("commit_here"), "")
+        self.assertEqual(re.findall(r'git [^\n]*rev-parse[^\n]*\$(?:ref|want)\^\{commit\}', body), [])
+        self.assertEqual(re.findall(r'git [^\n]*cat-file -e', body), [])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ import {
   browserHeaderIcons,
   formatImmersiveCounts,
   IMPORT_KIND_LABELS,
-  isActualWebBrowserRow,
   useDarkTemplateIcons,
   type BrowserImportRow,
   type BrowserImportState,
@@ -138,7 +137,7 @@ export function ImportStepPane({
   detecting: boolean;
 }) {
   const imp = state.importer as unknown as BrowserImportState;
-  const rows = (imp.rows ?? []).filter(isActualWebBrowserRow);
+  const rows = imp.rows ?? [];
   // The host starts detection when setup opens and keeps the last results during permission rechecks.
   const loading = detecting && rows.length === 0;
   const [reserveRows] = useState(loading);

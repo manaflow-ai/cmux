@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+import CmuxNextCompat
 public import CmuxNextMobile
 public import Foundation
 

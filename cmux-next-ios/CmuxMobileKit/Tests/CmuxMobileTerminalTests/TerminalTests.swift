@@ -155,6 +155,29 @@ import Testing
         #expect(JoystickEngine.direction(for: CGSize(width: 2, height: 15)) == .down)
     }
 
+    /// A drag SwiftUI cancels never reaches `onEnded`; `cancel()` must still lift the thumb and
+    /// stop the held arrow, or a second knob stays where the drag left it (Aziz, 2026-12-18).
+    @Test func cancelledDragReleasesTheJoystick() {
+        let engine = JoystickEngine()
+        var sent: [JoystickDirection] = []
+        engine.send = { sent.append($0) }
+        engine.touching = true
+        engine.update(CGSize(width: 20, height: 0))
+        #expect(engine.showsFloatingThumb)
+        #expect(engine.direction == .right)
+        #expect(sent == [.right])
+
+        engine.cancel()
+        #expect(!engine.touching)
+        #expect(engine.direction == nil)
+        #expect(engine.gear == 0)
+        #expect(engine.thumb == .zero)
+
+        // A cancel after the drag already ended changes nothing.
+        engine.cancel()
+        #expect(sent == [.right])
+    }
+
     @Test func frameMatchingPrefersTheExpectedShift() {
         let previous: [UInt64] = [0, 1, 2, 3, 4, 5, 6, 7, 0, 0]
         let moved: [UInt64] = [3, 4, 5, 6, 7, 0, 0, 0, 0, 0]

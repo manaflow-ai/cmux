@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import MachO
 
 /// Decides what a report may say about the image of a frame (hang-reports-DESIGN.md section 3).

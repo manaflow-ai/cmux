@@ -1,7 +1,7 @@
 import CmuxNextCompat
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Darwin
-public import Foundation
+import Foundation
 
 /// The bundled `cmux cloud hands` engine (cmux-tui `cli/cloud_hands.rs`, rules in
 /// `cmux_cloud_wire::hands`): it follows the owner's user socket, reads the waiting requests,

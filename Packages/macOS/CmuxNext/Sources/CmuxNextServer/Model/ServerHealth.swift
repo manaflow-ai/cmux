@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A health check id (server.md section 9.3). Open-ended: a newer server
 /// may report checks this app does not know; they render by their title.

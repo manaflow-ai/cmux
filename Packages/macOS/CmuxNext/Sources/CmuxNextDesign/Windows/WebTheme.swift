@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// The one web theme (plans/cmux-next/windows.md, "One background token"):

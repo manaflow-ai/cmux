@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import Security
 
 /// Lists the login Keychain's browser storage items by name, so detection

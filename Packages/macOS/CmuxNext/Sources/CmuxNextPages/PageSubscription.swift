@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A live subscription; ``cancel()`` ends it (idempotent).
 @MainActor

@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 
 extension AgentPaneView {
     /// An image of the page as shown (the next launch draws it until this
