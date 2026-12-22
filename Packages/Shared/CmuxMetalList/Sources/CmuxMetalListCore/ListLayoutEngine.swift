@@ -350,7 +350,23 @@ public final class ListLayoutEngine {
         // again below; others when they next show, keeping the anchor), the rest estimate.
         var heights: [Double] = []
         heights.reserveCapacity(items.count)
+        // Rows found where they were (the next old row, or one a few further: rows before it went) with the same
+        // content keep the height they had, with no look-up: a layout always set its row's height there, and a new
+        // width or appearance set them all. A few rows came or went in 5000: 5000 look-ups saved.
+        var cursor = 0
         for item in items {
+            if cursor < oldItems.count {
+                var at = cursor
+                let limit = min(oldItems.count, cursor + 4)
+                while at < limit, oldItems[at].row.id != item.row.id { at += 1 }
+                if at < limit {
+                    cursor = at + 1
+                    if at < oldGeometry.heights.count, oldItems[at].row.contentHash == item.row.contentHash {
+                        heights.append(oldGeometry.heights.height(at))
+                        continue
+                    }
+                }
+            }
             if let display = cache[item.row.id], display.key.width == width, display.key.scale == scale,
                display.key.appearance == appearance {
                 heights.append(Double(display.height))
