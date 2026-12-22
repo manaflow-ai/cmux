@@ -11,7 +11,7 @@ static HOME_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 mod harness_profiles;
 pub use harness_profiles::{
     DeclaredModel, HarnessKind, HarnessProfile, PermissionPolicy, SessionDefaults, TurnCut,
-    base_agent, derive_family, name_agent, store_family, turn_cut,
+    base_agent, canonical_antigravity_agent, derive_family, name_agent, store_family, turn_cut,
 };
 
 // The opt-in `acpmux.v2` surfaces (`config/v2_surfaces.rs`).

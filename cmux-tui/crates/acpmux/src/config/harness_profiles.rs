@@ -194,15 +194,34 @@ fn program_agent(profile: &HarnessProfile) -> Option<&'static str> {
             return Some(family);
         }
     }
+    if words.iter().any(|w| {
+        matches!(w.as_str(), "agy" | "agy.exe")
+            || w.starts_with("agy_acp_server")
+            || w.starts_with("agy-acp")
+    }) {
+        return Some("antigravity");
+    }
     None
 }
 
+/// Whether `family` is a numbered Antigravity account profile family (`antigravity-1`, `antigravity-6`).
+pub fn numbered_antigravity_family(family: &str) -> bool {
+    family
+        .strip_prefix("antigravity-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Normalizes a numbered Antigravity account family (`antigravity-6`) to `"antigravity"`.
+pub fn canonical_antigravity_agent(name: &str) -> &str {
+    if numbered_antigravity_family(name) { "antigravity" } else { name }
+}
+
 /// The agent program a profile runs, whatever `family` it declares for itself (`claude-router`
-/// declares `claude-router` and runs Claude Code): its kind, else its argv basenames, else its
-/// family. Where a moved chat lands on another machine (`hub/transfer_in.rs`): that machine's
-/// profile for the same agent, under the owner's login there.
+/// declares `claude-router` and runs Claude Code; `antigravity-6` runs Antigravity): its kind,
+/// else its argv basenames, else its store family. Where a moved chat lands on another machine
+/// (`hub/transfer_in.rs`): that machine's profile for the same agent, under the owner's login there.
 pub fn base_agent(name: &str, profile: &HarnessProfile) -> String {
-    program_agent(profile).map(str::to_owned).unwrap_or_else(|| derive_family(name, profile))
+    program_agent(profile).map(str::to_owned).unwrap_or_else(|| store_family(name, profile))
 }
 
 /// The agent a harness name says by its first word (`claude-router` -> `claude`), for a machine
@@ -222,11 +241,7 @@ pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     // Numbered Antigravity accounts declare a separate family for routing.
     // They use the same store layout. Never infer this from a launch argument.
     if profile.kind == HarnessKind::Acp
-        && profile
-            .family
-            .as_deref()
-            .and_then(|id| id.strip_prefix("antigravity-"))
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && profile.family.as_deref().is_some_and(numbered_antigravity_family)
     {
         return "antigravity".into();
     }
