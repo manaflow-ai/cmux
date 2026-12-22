@@ -367,6 +367,7 @@ async fn the_cli_sets_options_that_are_no_approval_mode_without_the_person() {
     let id = new_session(&mut cli, &d).await;
     for (config, value) in [
         ("fast-mode", "default"),
+        ("service_tier", "fast"),
         ("fast-mode", "on"),
         ("prompt-suggestions", "on"),
         ("collaboration_mode", "default"),

@@ -127,7 +127,7 @@ fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
         let start =
             out.server.iter().find(|m| m["method"] == "thread/start").unwrap()["id"].clone();
         tr.from_server(&json!({"id":start,"result":{"thread":{"id":"t"},"model":"live-model"}}));
-        let pick = json!({"id":"pick","method":"session/set_config_option","params":{"sessionId":"t","configId":"fast-mode","value":"priority"}});
+        let pick = json!({"id":"pick","method":"session/set_config_option","params":{"sessionId":"t","configId":"service_tier","value":"fast"}});
         assert!(tr.from_client(&pick).is_empty());
         let out = if close {
             tr.server_closed("catalog connection closed")

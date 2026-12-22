@@ -503,3 +503,25 @@ async fn a_catalog_default_the_harness_does_not_offer_is_not_used() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn codex_service_tier_applies_after_model_and_explicit_pick_wins() {
+    let (dir, calls) = home_with_harness_config(
+        "service-tier",
+        Some("service_tier = 'fast'\n"),
+        None,
+    );
+    let daemon = hub(&dir);
+    let mut app = client(&daemon);
+    app.new_chat("codex").await;
+    assert_eq!(take_calls(&calls).last(), Some(&("service_tier".into(), "fast".into())));
+    app.call(
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+               "_meta":{"acpmux":{"harness":"codex","serviceTier":"default"}}}),
+    )
+    .await;
+    assert_eq!(take_calls(&calls).last(), Some(&("service_tier".into(), "default".into())));
+    app.new_chat("claude").await;
+    assert!(take_calls(&calls).iter().all(|(key, _)| key != "service_tier"));
+}
