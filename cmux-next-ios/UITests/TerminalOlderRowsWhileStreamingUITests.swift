@@ -511,13 +511,15 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
 
     /// What a person does at the oldest rows held reaches the terminal behind the output held for
     /// them, so that output goes at once: a typed key brings the page to the prompt with the key's
-    /// echo on screen within two seconds, and Clear (the page menu's, or the Mac's Cmd-K) empties
-    /// the page. Held on, a clear waited in the queue and the page showed the old rows as if
-    /// nothing had been tapped; a few rows a frame, a key's echo came up to 30 s later.
+    /// echo on screen within two seconds, the composer's Send does too, and Clear (the page menu's,
+    /// or the Mac's Cmd-K) empties the page. Held on, a clear waited in the queue and the page
+    /// showed the old rows as if nothing had been tapped, and so did the answer to a draft sent (the
+    /// Mac pastes it: nothing brought the prompt into view); a few rows a frame, a key's echo came
+    /// up to 30 s later.
     @MainActor
-    func testAKeyAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams() throws {
+    func testAKeyASendAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams() throws {
         let app = XCUIApplication()
-        app.launchArguments += Self.fullCopyArguments(seconds: 170) + ["-CmuxMobileFloodBenchButtons", "1"]
+        app.launchArguments += Self.fullCopyArguments(seconds: 190) + ["-CmuxMobileFloodBenchButtons", "1"]
         app.launch()
         defer { app.terminate() }
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
@@ -537,32 +539,43 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         hold(2)
         keep("2-after-a-key")
         let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
-        if bar.exists { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
-        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after the status bar's tap")
-        hold(15)
-        keep("3-at-rest-again")
+        func backToTheOldestRow(_ step: String) {
+            if bar.exists { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+            XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after the status bar's tap")
+            hold(10)
+            keep(step)
+        }
+        backToTheOldestRow("3-at-rest-before-a-send")
+        app.buttons["flood-bench.send"].tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "the page did not follow the prompt after the composer's Send")
+        hold(2)
+        keep("4-after-a-send")
+        backToTheOldestRow("5-at-rest-before-a-clear")
         app.buttons["flood-bench.clear"].tap()
         // Nothing is above the prompt: no Jump to bottom.
         XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "the page still shows the old rows after Clear")
-        keep("4-after-a-clear")
+        keep("6-after-a-clear")
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 240), "no bench result")
         let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
         let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
         let counters = (scroll["counters"] as? [String: Int] ?? [:]).filter { $0.key.hasPrefix("reader-") }
-        let flood = object["flood"] as? [String: Any] ?? [:]
-        let line = "READER_HOLD_ACTS holds=\(counters) echoes=\(flood["echoCount"] ?? "-") echoMaxms=\(flood["echoMaxms"] ?? "-") \((scroll["timeline"] as? [String] ?? []).filter { $0.contains("held for") })"
+        // (A slow host's gestures can outlast the flood.)
+        let spans = ["flood", "after"].compactMap { object[$0] as? [String: Any] }.filter { $0["echoCount"] as? Int ?? 0 > 0 }
+        let echoMax = spans.compactMap { ($0["echoMaxms"] as? NSNumber)?.doubleValue }.max()
+        let line = "READER_HOLD_ACTS holds=\(counters) echoMaxms=\(echoMax ?? -1) \((scroll["timeline"] as? [String] ?? []).filter { $0.contains("held for") })"
         print(line)
         let said = XCTAttachment(string: line)
         said.name = "reader-hold-acts"
         said.lifetime = .keepAlways
         add(said)
         func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
-        XCTAssertGreaterThan(sum("reader-hold."), 1, "output was not held at the oldest rows both times: \(counters)")
+        // Output was held at the moment of each: the page did not only happen to follow.
+        XCTAssertGreaterThanOrEqual(sum("reader-hold-typed."), 2, "no output was held as the key was typed and the draft sent: \(counters)")
+        XCTAssertGreaterThanOrEqual(sum("reader-hold-cleared."), 1, "no output was held as the terminal was cleared: \(counters)")
         XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "held output did not go on: \(counters)")
         XCTAssertEqual(sum("reader-drain-late."), 0, "held output was not on screen in time: \(counters)")
-        XCTAssertGreaterThan(flood["echoCount"] as? Int ?? 0, 0, "the key's echo was never on screen")
-        XCTAssertLessThan(flood["echoMaxms"] as? Double ?? .infinity, 2000, "the key's echo waited for the output held for the reader, ms")
+        XCTAssertLessThan(try XCTUnwrap(echoMax, "the key's echo was never on screen"), 2000, "the key's echo waited for the output held for the reader, ms")
     }
 
     /// A long session whose agent streams 120 rows a second, for a reader who goes to where the phone's copy is full.

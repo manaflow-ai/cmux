@@ -94,10 +94,12 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchThumb 1` (with `-CmuxMobileFloodBenchScroll touch`): the scroll
 ///   indicator's thumb, as `x y width height` in screen points, in the label `flood-bench.thumb`,
 ///   for a UI test that drags it.
-/// - `-CmuxMobileFloodBenchButtons 1` (agent): two buttons above the page, for a UI test:
-///   `flood-bench.key` types one letter as the software keyboard does, `flood-bench.clear` is the
-///   page menu's Clear. The fake Mac answers it as the daemon does: the screen's rows scrolled
-///   away and the scrollback erased, in the attached view's output.
+/// - `-CmuxMobileFloodBenchButtons 1` (agent, with a history): three buttons above the page, for a
+///   UI test: `flood-bench.key` types one letter as the software keyboard does, `flood-bench.send`
+///   is the composer's Send of a draft (the fake Mac says it pastes drafts itself, as the daemon
+///   does: `send-expect-agent-v1`), `flood-bench.clear` is the page menu's Clear. The fake Mac
+///   answers that as the daemon does: the screen's rows scrolled away and the scrollback erased,
+///   in the attached view's output.
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -151,9 +153,10 @@ public struct TerminalFloodBenchRoot: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchButtons") {
+            if FloodDaemon.answersButtons {
                 HStack(spacing: 8) {
-                    Button("Key") { bench.typeKey() }.accessibilityIdentifier("flood-bench.key")
+                    Button("Key") { bench.tapKey() }.accessibilityIdentifier("flood-bench.key")
+                    Button("Send") { bench.sendDraft() }.accessibilityIdentifier("flood-bench.send")
                     Button("Clear") { bench.model.clearScreenAndScrollback() }.accessibilityIdentifier("flood-bench.clear")
                 }
                 .frame(height: 44)
@@ -262,6 +265,17 @@ final class TerminalFloodBench {
 
     private func log(_ text: String) {
         NSLog("[flood-bench] %@", text)
+    }
+
+    /// The Key button: a key the timer did not count.
+    func tapKey() {
+        probe.keystroke(at: CACurrentMediaTime())
+        typeKey()
+    }
+
+    func sendDraft() {
+        model.composerText = "Now run the tests"
+        model.send()
     }
 
     /// One key of a person typing a prompt: letters, a space now and then.
@@ -1042,7 +1056,7 @@ final class FloodDaemon: @unchecked Sendable {
             let id = object["id"] as? String ?? ""
             let identified = Self.jsonLine(["id": id, "ok": true, "data": ["capabilities": [
                 "attach-initial-size", "attach-replay-history-rows-v1", "attach-replay-history-window-v1",
-            ]]])
+            ] + (Self.answersButtons ? ["send-expect-agent-v1"] : [])]])
             answer { channel.push([identified]) }
         case "attach-surface":
             let asked = object["replay_history_rows"] as? Int
@@ -1094,6 +1108,16 @@ final class FloodDaemon: @unchecked Sendable {
                     main.push([Self.jsonLine(resized)])
                 }
             }
+        case "send" where object["text"] is String:
+            // The composer's draft, pasted and submitted by the Mac: the agent takes it out of its box.
+            answer { [self] in
+                channel.push([reply])
+                agentLock.withLock {
+                    note(["cmd": "send-text"])
+                    agentScreen.type(Data([0x0D]))
+                    main.push([output(Data(agentScreen.redraw(rows: agentLiveRows).utf8))])
+                }
+            }
         case "clear-history":
             answer { [self] in
                 channel.push([reply])
@@ -1112,6 +1136,8 @@ final class FloodDaemon: @unchecked Sendable {
         }
         return true
     }
+
+    static var answersButtons: Bool { UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchButtons") }
 
     /// The phone declared `attach-replay-history-window-v1`, and the rows its last attach asked for.
     private var declaresWindow = false

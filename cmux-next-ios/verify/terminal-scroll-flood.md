@@ -296,15 +296,18 @@ second). The session is never paused for it. Over the limit the output goes on, 
 with it. Jump to bottom glides over the rows as they are, and what waited is then spread over
 the frames of 2.5 s (48 rows a frame, or its share of the time left when that is more: 48 alone
 took up to 30 s, and an agent that writes more never caught up). A status bar tap asks for the
-first rows as its glide starts, so the output waits from there. A typed key and a Clear (the
-phone's or the Mac's: `ESC[3J` in the output) end the wait at once: what they print comes after
-the output held. Find does not see held output until it goes on.
+first rows as its glide starts, so the output waits from there. A typed key, the composer's Send,
+a Clear (the phone's or the Mac's: `ESC[3J` in the output), a `reset` and a full-screen app's
+start end the wait at once: what they print comes after the output held. (A draft the Mac pastes
+itself does not go through the surface, and nothing brought the prompt into view after it.) Find
+does not see held output until it goes on.
 
 `testTheOldestRowsHeldStayUnderAReaderAtRestWhileAnAgentStreams`: 24 s at rest at the oldest row
 (three pages of output), a pull, Jump to bottom, then a status bar tap and 10 s more. Without
 the hold the rows under the page at rest were replaced 9 times.
-`testAKeyAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams`: a key typed there is on
-screen with the page at the prompt within 2 s, and a Clear leaves nothing above the prompt.
+`testAKeyASendAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams`: a key typed there is
+on screen with the page at the prompt within 2 s, a draft sent from the composer brings the page
+there too, and a Clear leaves nothing above the prompt.
 
 ### A hard fling into the first row left the page empty
 

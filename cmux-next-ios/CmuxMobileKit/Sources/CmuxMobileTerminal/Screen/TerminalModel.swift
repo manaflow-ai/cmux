@@ -845,6 +845,9 @@ public final class TerminalModel {
         composerSending = false
         if !viaDaemon {
             controller?.surface.sendText(text, pressReturn: true, fullScreenApp: isTUI)
+        } else if !composerSendRefused {
+            // (It did not go through the surface, whose input brings the prompt into view.)
+            controller?.revealCursorForInput()
         }
         finishComposerSend()
     }

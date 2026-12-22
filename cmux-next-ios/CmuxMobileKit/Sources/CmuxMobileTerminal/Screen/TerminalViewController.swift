@@ -1074,8 +1074,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             guard let self else { return false }
             return model.connectionState.isAttached && !inputRefused
         }
-        // Every input path (keyboard, key bar, composer, paste) goes through
-        // the surface's `perform`: typing brings the prompt into view, like Terminal.
+        // Every input path (keyboard, key bar, paste) goes through the surface's `perform`: typing
+        // brings the prompt into view, like Terminal. (A composer draft the Mac pastes itself does
+        // not: `TerminalModel.send` asks for it.)
         surface.onUserInput = { [weak self] in
             guard let self else { return }
             // Keys, pastes and the composer can use up or reset a sticky
@@ -2376,7 +2377,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func readerDrainShare() -> Int? {
         guard readerDraining else { return nil }
         let now = CACurrentMediaTime()
-        let ends = readerDrainEnds ?? now + Self.readerDrainTime
+        // (A clear, or a full-screen app's start, waits behind the rest of it: that goes at once.)
+        let ends = output.clearsScrollback || output.switchesScreen ? min(now, readerDrainEnds ?? now)
+            : readerDrainEnds ?? now + Self.readerDrainTime
         readerDrainEnds = ends
         guard ends > now else { return nil }
         // (60 frames a second at most: a batch parsed late misses the next frame of a 120 Hz screen.)
@@ -2412,8 +2415,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard readerHolding else { return }
         readerHolding = false
         readerDraining = !readerHoldSpent && output.pendingBytes > Self.readerDrainBudget
-        if output.clearsScrollback { readerDrainEnds = CACurrentMediaTime() }
         probeCount("reader-hold-ended")
+        if output.clearsScrollback { probeCount("reader-hold-cleared") }
         guard readerHoldNotes > 0 else { return }
         readerHoldNotes -= 1
         probeNote("output held for the reader goes on (\(output.pendingBytes) bytes waited); \(probeTopRow)")
@@ -3977,7 +3980,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Input is about to go to the program: on the primary screen, follow
     /// the output again and jump to the prompt if the user scrolled away.
     /// (Output alone never moves someone who scrolled up; typing does.)
-    private func revealCursorForInput() {
+    func revealCursorForInput() {
         followCursorColumn()
         guard cell.height > 0, !model.isTUI else { return }
         fling?.stop()
@@ -3985,6 +3988,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         stopGlide()
         dropPendingRestore()
         // (What the key prints comes after output held for the reader: that goes at once.)
+        if readerHolding { probeCount("reader-hold-typed") }
         if readerHolding || readerDraining { readerDrainEnds = CACurrentMediaTime() }
         scroll.input()
         applyScroll()

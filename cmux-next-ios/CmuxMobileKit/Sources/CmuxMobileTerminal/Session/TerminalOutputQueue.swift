@@ -49,7 +49,7 @@ public struct TerminalOutputQueue: Sendable {
     private var headOffset = 0
     public private(set) var pendingBytes = 0
     /// An erase of the scrollback (`ESC[3J`: a Clear made here or on the Mac, or the program's
-    /// own) came since the queue was last empty.
+    /// own; `ESC c`: `reset`) came since the queue was last empty.
     public private(set) var clearsScrollback = false
     /// The last bytes appended, for an erase split over two chunks.
     private var lastBytes = Data()
@@ -91,10 +91,10 @@ public struct TerminalOutputQueue: Sendable {
     }
 
     private static func erasesScrollback(_ data: Data) -> Bool {
-        let erase: [UInt8] = [0x1B, 0x5B, 0x33, 0x4A]
+        let erase: [UInt8] = [0x1B, 0x5B, 0x33, 0x4A], reset: [UInt8] = [0x1B, 0x63]
         return data.withUnsafeBytes { bytes in
-            guard let start = bytes.baseAddress, bytes.count >= erase.count else { return false }
-            return memmem(start, bytes.count, erase, erase.count) != nil
+            guard let start = bytes.baseAddress else { return false }
+            return memmem(start, bytes.count, erase, erase.count) != nil || memmem(start, bytes.count, reset, reset.count) != nil
         }
     }
 
