@@ -87,11 +87,15 @@ final class AgentPaneMetalPageRows {
         // Known to hold nothing: the records path draws the chat in this turn.
         guard AgentPaneTailCache.shared.metalRows.mayHold(session) || drawsAlready(session) else { return false }
         otherwise = records
-        Task { await feed.open(session) } // task-owner: one hand-over of the chat's rows; its answer is an update
+        opening?.cancel()
+        // task-owner: one read of the chat's kept rows, dropped when another chat opens; its answer is an update
+        opening = Task { await feed.open(session) }
         return true
     }
 
     private var otherwise: (@MainActor () -> Void)?
+    /// The kept rows of the chat opened last, on their way to the view.
+    private(set) var opening: Task<Void, Never>?
 
     /// The page posted rows of chat `session` before the pane opened it.
     private func drawsAlready(_ session: String) -> Bool {
@@ -100,7 +104,8 @@ final class AgentPaneMetalPageRows {
 
     // MARK: Drawing
 
-    private func take(_ update: AgentPaneMetalPageFeed.Update) {
+    /// Draws one of the feed's changes, when it is of the chat the pane shows.
+    func take(_ update: AgentPaneMetalPageFeed.Update) {
         guard asked == true, let side, side.on else { return }
         guard AgentPaneMetalPageBatch.shows(update.session, session: side.seeded) else { early = update.session; return }
         early = nil

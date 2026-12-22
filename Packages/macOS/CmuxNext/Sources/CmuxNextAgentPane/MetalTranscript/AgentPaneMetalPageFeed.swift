@@ -63,9 +63,9 @@ actor AgentPaneMetalPageFeed {
     /// opening (`kept`, else in memory or on disk), else a change of nil.
     func open(_ session: String) async {
         if list.draws, AgentPaneMetalPageBatch.shows(list.session, session: session) { return giveWhole() }
-        guard let kept = await snapshots.rows(for: session) else {
-            return apply(Update(session: session, number: 0))
-        }
+        let kept = await snapshots.rows(for: session)
+        guard !Task.isCancelled else { return }
+        guard let kept else { return apply(Update(session: session, number: 0)) }
         // The page's rows may have come while the file was read.
         if list.draws, AgentPaneMetalPageBatch.shows(list.session, session: session) { return giveWhole() }
         show(kept, of: session)

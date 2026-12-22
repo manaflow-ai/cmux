@@ -35,9 +35,9 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         /// Least recently kept first.
         var memory: [(session: String, rows: [Row], kept: Date)] = []
         var disk: AgentPaneTailDisk?
-        /// What the launch read, by chat, each taken once, and the names of every file there was; nil until it read.
+        /// What the launch read, by chat, each taken once, and the names of the files there are, as far as it has read.
         var ready: [String: Ready] = [:]
-        var files: Set<String>?
+        var files: Set<String> = []
     }
 
     // concurrency-allow: the kept rows by chat; no I/O under it.
@@ -67,6 +67,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             state.memory.removeAll { $0.session == session }
             state.memory.append((session, Array(rows.suffix(Self.rows)), now))
             if state.memory.count > Self.chats { state.memory.removeFirst() }
+            if let disk = state.disk { state.files.insert(disk.url(for: session).lastPathComponent) }
             return state.disk
         }
         disk?.write(for: session) { [self] in
@@ -101,12 +102,13 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
 
     // MARK: Reading
 
-    /// Whether anything can be kept for chat `session`, as far as is known with no read.
+    /// Whether anything is kept for chat `session`, as far as is known with no read: a chat opened before the launch's read
+    /// ended is drawn by the records path at once, not covered while a file is looked for.
     func mayHold(_ session: String) -> Bool {
         state.withLock { state in
             if state.memory.contains(where: { $0.session == session }) { return true }
             guard let disk = state.disk else { return false }
-            return state.files?.contains(disk.url(for: session).lastPathComponent) ?? true
+            return state.files.contains(disk.url(for: session).lastPathComponent)
         }
     }
 
@@ -138,7 +140,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
                 let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images, icons: AgentPaneMetalPageFeed.icons(kept.rows))
                 state.withLock { $0.ready[kept.session] = ready }
             }
-            state.withLock { $0.files = Set(files.map(\.lastPathComponent)) }
+            state.withLock { $0.files.formUnion(files.map(\.lastPathComponent)) }
         }
     }
 
