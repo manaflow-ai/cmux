@@ -67,8 +67,7 @@ fn the_machine_list_and_new_cloud_machine_go_to_the_control_planes_machine_route
     let api = format!("{origin}{MOUNT}");
     account(&api, json!({ "method": "GET", "path": "v1/machines" })).unwrap();
     let create = json!({ "size": "sm", "name": "machine-3" });
-    account(&api, json!({ "method": "POST", "path": "v1/machines", "body": create.clone() }))
-        .unwrap();
+    account(&api, json!({ "method": "POST", "path": "v1/machines", "body": create })).unwrap();
     {
         let seen = seen.lock().unwrap();
         let targets: Vec<_> = seen.iter().map(Seen::target).collect();
