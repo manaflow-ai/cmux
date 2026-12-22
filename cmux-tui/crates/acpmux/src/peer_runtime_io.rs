@@ -206,14 +206,12 @@ impl Peer {
             set(&me.session_auth, crate::hub::session_auth::FEATURE);
             set(&me.person_stop, crate::hub::cancel::PERSON_STOP_FEATURE);
             set(&me.pipelines, HANDSHAKE_PIPELINE_FEATURE);
-            // The rest are read from the list (`lists`): attachments, uploads, upload status,
-            // and holding a prompt for the owner.
+            // Remaining capabilities from the feature list (`lists`).
             let listed = init.pointer("/_meta/acpmux/features").and_then(Value::as_array);
             let listed = listed.into_iter().flatten().filter_map(Value::as_str);
             *me.features.lock_or_recover() = listed.map(str::to_owned).collect();
             me.wake_probes();
-            // Whether this daemon takes this link as its peer principal (`peer_dual.rs`):
-            // its own answer on this connection, read again on each link.
+            // Whether this daemon takes this link as its peer principal (`peer_dual.rs`).
             if let Some(via) = me.serving() {
                 let principal = init.pointer("/_meta/acpmux/dualPrincipal");
                 me.note_token_path(via, principal == Some(&Value::Bool(true)));
@@ -289,8 +287,7 @@ impl Peer {
             // Admit new requests only after all replay pages have reached subscribers.
             // Otherwise a fresh attach can return those pages before replay emits them again.
             // `run` moves the epoch on before it clears `connected` and takes the link down, so
-            // a link that dropped meanwhile is seen here: it is not made ready again, and never
-            // left reading connected.
+            // Ignore links dropped meanwhile so they are never marked ready/connected.
             let mut down_ms = None;
             let live = me.with_link(|l| {
                 let live = me.link_epoch() == link;

@@ -1,5 +1,4 @@
-//! Core peer lifecycle and request handling.
-//!
+//! Core peer lifecycle and request handling. !
 //! Kept separate from the type declarations so the parent module stays below the
 //! NEXT god-file size budget.
 

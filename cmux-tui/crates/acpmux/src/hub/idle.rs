@@ -349,8 +349,7 @@ impl Hub {
         })
     }
 
-    /// The daemon is stopping (`_acpmux/shutdown`, SIGTERM, then
-    /// `shutdown_all`): the idle reaper never stops a harness again.
+    /// The daemon is stopping (`_acpmux/shutdown`, SIGTERM, `shutdown_all`).
     pub fn stop_idle_reaper(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.peer_notices_stop.send_replace(true);

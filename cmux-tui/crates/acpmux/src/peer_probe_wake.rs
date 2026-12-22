@@ -93,3 +93,10 @@ pub(super) async fn doubt_or_check(
         }
     }
 }
+
+pub(super) async fn next_copy(shadow: &mut Option<super::dual::ShadowRun>) -> Option<String> {
+    match shadow.as_mut() {
+        Some(run) => run.rx.recv().await,
+        None => std::future::pending().await,
+    }
+}

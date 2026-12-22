@@ -263,14 +263,7 @@ pub(crate) async fn dial_link(_socket: &Path, _host: &str) -> Result<BoxDuplex, 
     Err("the cmux link runs on Unix only".to_owned())
 }
 
-use super::probe_wake::doubt_or_check;
-
-async fn next_copy(shadow: &mut Option<super::dual::ShadowRun>) -> Option<String> {
-    match shadow.as_mut() {
-        Some(run) => run.rx.recv().await,
-        None => std::future::pending().await,
-    }
-}
+use super::probe_wake::{doubt_or_check, next_copy};
 
 /// Send `texts` on a probe's WebSocket, each within [`PROBE_EVERY`]; false when one did not go.
 async fn send_texts<S>(ws: &mut tokio_tungstenite::WebSocketStream<S>, texts: Vec<String>) -> bool
@@ -286,8 +279,7 @@ where
     true
 }
 
-/// A ping's payload: when it went out, in microseconds since a process-wide origin, so its
-/// pong measures the path's round trip.
+/// Ping payload (microseconds since origin) so its pong measures RTT.
 pub(super) fn ping_stamp() -> Vec<u8> {
     micros_since_origin().to_le_bytes().to_vec()
 }
