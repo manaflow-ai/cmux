@@ -53,6 +53,133 @@ import { sentUIPickSegments } from "./sentUIPickModel";
 const longPrompts = new Map<string, { text: string; join: unknown; widths: Map<number, boolean> }>();
 const LONG_PROMPTS_KEPT = 2000;
 
+type PromptWatchEntry = {
+  node: HTMLDivElement;
+  read: (width: number) => (() => void) | undefined;
+};
+
+type SharedPromptObserver = {
+  ctor: typeof ResizeObserver;
+  observer: ResizeObserver;
+  byTarget: Map<Element, Set<PromptWatchEntry>>;
+  observingWatch: PromptWatchEntry | null;
+};
+
+const sharedPromptObservers = new WeakMap<object, SharedPromptObserver>();
+
+function getSharedPromptObserver(key: object, Observer: typeof ResizeObserver): SharedPromptObserver {
+  let shared = sharedPromptObservers.get(key);
+  if (shared && shared.ctor === Observer) return shared;
+  const byTarget = new Map<Element, Set<PromptWatchEntry>>();
+  const state: SharedPromptObserver = {
+    ctor: Observer,
+    observer: null as unknown as ResizeObserver,
+    byTarget,
+    observingWatch: null,
+  };
+  state.observer = new Observer((entries?: ResizeObserverEntry[]) => {
+    const work: Array<{ watch: PromptWatchEntry; width: number }> = [];
+    if (!entries || entries.length === 0) {
+      if (state.observingWatch) {
+        if (state.observingWatch.node.isConnected) work.push({ watch: state.observingWatch, width: 0 });
+      } else {
+        for (const set of byTarget.values()) {
+          for (const watch of set) {
+            if (watch.node.isConnected) work.push({ watch, width: 0 });
+          }
+        }
+      }
+    } else {
+      const latestByTarget = new Map<Element, ResizeObserverEntry>();
+      let untargetedWidth: number | undefined;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        if (entry.target) latestByTarget.set(entry.target, entry);
+        else untargetedWidth = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0);
+      }
+      for (const [target, entry] of latestByTarget) {
+        const set = byTarget.get(target);
+        if (!set) continue;
+        const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0);
+        for (const watch of set) {
+          if (watch.node.isConnected) work.push({ watch, width });
+        }
+      }
+      if (untargetedWidth !== undefined) {
+        if (state.observingWatch) {
+          if (state.observingWatch.node.isConnected) work.push({ watch: state.observingWatch, width: untargetedWidth });
+        } else {
+          for (const set of byTarget.values()) {
+            for (const watch of set) {
+              if (watch.node.isConnected) work.push({ watch, width: untargetedWidth });
+            }
+          }
+        }
+      }
+    }
+    if (work.length === 0) return;
+    // Phase 1: pure batched layout reads (zero interleaved DOM writes or React commits).
+    const commits: Array<() => void> = [];
+    for (let i = 0; i < work.length; i += 1) {
+      const item = work[i]!;
+      const commit = item.watch.read(item.width);
+      if (commit) commits.push(commit);
+    }
+    // Phase 2: at most one synchronous React commit if any prompt disagreed with its initial guess.
+    // A synchronous mock delivery during `observe()` is already inside `useLayoutEffect`, where
+    // React flushes state updates before paint without `flushSync` (calling `flushSync` there warns).
+    if (commits.length > 0) {
+      if (state.observingWatch) {
+        for (let i = 0; i < commits.length; i += 1) commits[i]!();
+      } else {
+        flushSync(() => {
+          for (let i = 0; i < commits.length; i += 1) commits[i]!();
+        });
+      }
+    }
+  });
+  sharedPromptObservers.set(key, state);
+  return state;
+}
+
+function watchPromptBubble(
+  key: object,
+  Observer: typeof ResizeObserver,
+  target: Element,
+  watch: PromptWatchEntry,
+): () => void {
+  const shared = getSharedPromptObserver(key, Observer);
+  let set = shared.byTarget.get(target);
+  const alreadyObserved = set !== undefined && set.size > 0;
+  if (!set) {
+    set = new Set();
+    shared.byTarget.set(target, set);
+  }
+  set.add(watch);
+  if (alreadyObserved && typeof shared.observer.unobserve === "function") {
+    shared.observer.unobserve(target);
+  }
+  shared.observingWatch = watch;
+  try {
+    shared.observer.observe(target);
+  } finally {
+    shared.observingWatch = null;
+  }
+  return () => {
+    const current = shared.byTarget.get(target);
+    if (!current) return;
+    current.delete(watch);
+    if (current.size === 0) {
+      shared.byTarget.delete(target);
+      if (typeof shared.observer.unobserve === "function") {
+        shared.observer.unobserve(target);
+      } else if (shared.byTarget.size === 0) {
+        shared.observer.disconnect();
+      }
+    }
+  };
+}
+
 export function PromptText({
   rowId,
   messageAt,
@@ -119,22 +246,17 @@ export function PromptText({
       return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
     };
     let renderedLong = long;
-    const measure = (width: number, sync: boolean) => {
+    const read = (width: number): (() => void) | undefined => {
       const first = !measuredHere.current;
       measuredHere.current = true;
-      const apply = (next: boolean) => {
-        if (next === renderedLong) return;
+      const plan = (next: boolean): (() => void) | undefined => {
+        if (next === renderedLong) return undefined;
         renderedLong = next;
-        const commit = () =>
+        return () =>
           setMeasured((last) => ((last?.parts === parts ? last.long : guess) === next ? last : { parts, long: next }));
-        if (sync) flushSync(commit);
-        else commit();
       };
       const known = first ? kept(width) : undefined;
-      if (known !== undefined) {
-        apply(known);
-        return;
-      }
+      if (known !== undefined) return plan(known);
       if (!first) longPrompts.delete(rowId);
       // The node's own window: a test DOM may install none as a global.
       const style = node.ownerDocument.defaultView?.getComputedStyle?.(node);
@@ -146,14 +268,14 @@ export function PromptText({
       // it, a folded pick's report: Show less flipped the fold until React's update limit.
       const height = laidOutHeight(node);
       // No layout (a test DOM) keeps the guess.
-      if (!height || !Number.isFinite(lineHeight)) return;
+      if (!height || !Number.isFinite(lineHeight)) return undefined;
       const next = height > COLLAPSED_PROMPT_LINES * lineHeight + 1;
       // Folded, a huge typed part or a long paste draws only its head, and a head can read short
       // (a run of zero-width characters, a label) where the whole is long. So a measure of a head
       // only confirms the fold, never lifts it: lifting it would draw the whole, measure long, fold
       // to the head again, and loop until React's update limit. Only the whole text, drawn open or
       // unfolded, can measure short. One rule for typed and pasted parts.
-      if (!next && (head || node.querySelector("[data-prompt-head]"))) return;
+      if (!next && (head || node.querySelector("[data-prompt-head]"))) return undefined;
       if (first && width > 0) {
         let entry = longPrompts.get(rowId);
         if (!entry || entry.text !== text || entry.join !== join) entry = { text, join, widths: new Map() };
@@ -164,25 +286,21 @@ export function PromptText({
       }
       // Confirming the guess changes no UI: skip `flushSync` completely so scrolling over user
       // prompts never forces synchronous React work. A disagreement still updates before paint.
-      apply(next);
+      return plan(next);
     };
-    // Measured from the observer's delivery, after the frame's layout and before its paint, never
-    // in this commit: a layout read here forced a layout of the transcript in the middle of the
-    // commit that mounts rows, once per prompt a scroll brings in (Leo, 2026-11-11: "scrolling up
-    // is slow and it layout shift and everythng lag"). A test DOM with no observer measures here.
-    if (typeof ResizeObserver !== "function") {
-      measure(0, false);
+    // Measured from the shared per-window observer's delivery, after the frame's layout and before
+    // its paint, never in this commit: a layout read here forced a layout of the transcript in the
+    // middle of the commit that mounts rows, once per prompt a scroll brings in (Leo, 2026-11-11:
+    // "scrolling up is slow and it layout shift and everythng lag"). A test DOM with no observer
+    // measures here.
+    const view = node.ownerDocument.defaultView;
+    const Observer = view?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : undefined);
+    if (typeof Observer !== "function") {
+      read(0)?.();
       return;
     }
-    // The fold it decides commits inside the delivery (flushSync) only when it disagrees with the
-    // rendered guess, so the frame being drawn paints it with zero layout shift (Leo, 2026-11-15).
-    const observer = new ResizeObserver((entries?: ResizeObserverEntry[]) => {
-      const entry = entries?.[entries.length - 1];
-      measure(Math.round(entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width ?? 0), true);
-    });
     // The bubble: a text drawn whole has no box to observe.
-    observer.observe(node.parentElement ?? node);
-    return () => observer.disconnect();
+    return watchPromptBubble(view ?? node.ownerDocument, Observer, node.parentElement ?? node, { node, read });
   }, [parts, guess, long, open, children, head, rowId, text, join]);
   const shownParts = useMemo(
     () =>
