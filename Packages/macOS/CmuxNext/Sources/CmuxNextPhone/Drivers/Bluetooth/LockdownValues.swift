@@ -84,18 +84,13 @@ struct DeviceNotifications {
     /// Waits up to `timeout` for the phone `udid`, then runs `body` with it while the subscription (which owns the
     /// device reference) still holds; unsubscribes on every path, then frees the context.
     func withDevice<T>(udid: String, timeout: TimeInterval, _ body: (UnsafeMutableRawPointer) -> T?) -> T? {
-        final class Box: @unchecked Sendable { // crash-allow: written by the notification callback on this thread's run loop only
-            var want = ""
-            var found: UnsafeMutableRawPointer?
-            var identifier: LockdownValues.CopyIdentifier?
-        }
-        let box = Box()
+        let box = DeviceNotificationBox()
         box.want = udid
         box.identifier = identifier
         let callback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void = { info, context in
             // struct am_device_notification_callback_info { am_device *dev; unsigned int msg; ... }
             guard let info, let context else { return }
-            let box = Unmanaged<Box>.fromOpaque(context).takeUnretainedValue()
+            let box = Unmanaged<DeviceNotificationBox>.fromOpaque(context).takeUnretainedValue()
             let device = info.load(as: UnsafeMutableRawPointer?.self)
             let message = info.load(fromByteOffset: MemoryLayout<UnsafeMutableRawPointer>.size, as: UInt32.self)
             guard message == 1, let device, let copy = box.identifier,
@@ -105,7 +100,7 @@ struct DeviceNotifications {
         var notification: UnsafeMutableRawPointer?
         let context = Unmanaged.passRetained(box).toOpaque()
         // Runs last: the box outlives the subscription.
-        defer { Unmanaged<Box>.fromOpaque(context).release() }
+        defer { Unmanaged<DeviceNotificationBox>.fromOpaque(context).release() }
         guard subscribe(callback, 0, 0, context, &notification) == 0 else { return nil }
         defer { _ = unsubscribe(notification) }
         let deadline = Date().addingTimeInterval(timeout)
@@ -118,4 +113,11 @@ struct DeviceNotifications {
         guard let device = box.found else { return nil }
         return body(device)
     }
+}
+
+/// What a ``DeviceNotifications`` callback reads and writes: the phone it waits for and the device it found.
+private final class DeviceNotificationBox: @unchecked Sendable { // crash-allow: written by the notification callback on this thread's run loop only
+    var want = ""
+    var found: UnsafeMutableRawPointer?
+    var identifier: LockdownValues.CopyIdentifier?
 }
