@@ -125,11 +125,10 @@ enum ListShaders {
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
     }
 
-    // Apple's continuous corner (ListContinuousCorner): the unit field sampled in the corner's square, scaled by the
-    // radius; the straight edges past it are the box's. A radius whose corner would not fit (1.528 r past half the
-    // shorter side) bends toward the circular corner, all the way at r = half the side (a capsule): see
-    // ListContinuousCorner, and ListCornerTests for how close that is to what Core Animation draws there.
-    float continuous_distance(float2 local, float2 size, float radius, uint corners, texture2d<float> field) {
+    // Apple's continuous corner (ListContinuousCorner): the unit fields sampled in the corner's square, scaled by the
+    // radius; the straight edges past it are the box's. A corner that does not fit (1.528 r past half the shorter side)
+    // takes the measured shapes for its fit ratio, between the two nearest slices (a capsule is slice 0).
+    float continuous_distance(float2 local, float2 size, float radius, uint corners, texture2d_array<float> field) {
         float2 center = size * 0.5;
         float2 p = local - center;
         bool right = p.x > 0;
@@ -143,17 +142,20 @@ enum ListShaders {
         float2 e = center - abs(p);
         float extent = \(ListContinuousCorner.extent) * r;
         if (e.x >= extent || e.y >= extent) { return circular; }
-        float smoothing = saturate((halfSide / r - 1.0) / (\(ListContinuousCorner.extent) - 1.0));
-        if (smoothing <= 0.0) { return circular; }
         constexpr sampler fieldSampler(coord::normalized, filter::linear, address::clamp_to_edge);
         const float side = \(Double(ListContinuousCorner.side));
-        float2 uv = (max(e, 0.0) / r / \(ListContinuousCorner.span)) * ((side - 1.0) / side) + 0.5 / side;
-        float unit = field.sample(fieldSampler, uv, level(0)).r * \(2 * ListContinuousCorner.range) - \(ListContinuousCorner.range);
-        float continuous = unit * r + length(min(e, 0.0));
-        return mix(circular, continuous, smoothing);
+        const float last = \(Double(ListContinuousCorner.slices - 1));
+        float fit = clamp((halfSide / r - 1.0) / (\(ListContinuousCorner.extent) - 1.0), 0.0, 1.0) * last;
+        uint lower = uint(floor(fit));
+        uint upper = min(lower + 1u, uint(last));
+        float2 uv = (min(max(e, 0.0) / r, \(ListContinuousCorner.span)) / \(ListContinuousCorner.span)) * ((side - 1.0) / side) + 0.5 / side;
+        float low = field.sample(fieldSampler, uv, lower, level(0)).r;
+        float high = field.sample(fieldSampler, uv, upper, level(0)).r;
+        float unit = mix(low, high, fit - float(lower)) * \(2 * ListContinuousCorner.range) - \(ListContinuousCorner.range);
+        return unit * r + length(min(e, 0.0));
     }
 
-    float shape_distance(float2 local, float2 size, float radius, uint corners, texture2d<float> field) {
+    float shape_distance(float2 local, float2 size, float radius, uint corners, texture2d_array<float> field) {
         return (corners & 16u) != 0 ? continuous_distance(local, size, radius, corners, field)
                                     : rounded_distance(local, size, radius, corners);
     }
@@ -161,7 +163,7 @@ enum ListShaders {
     fragment float4 list_fragment(Fragment in [[stage_in]],
                                   texture2d<float> mono [[texture(0)]],
                                   texture2d<float> colorAtlas [[texture(1)]],
-                                  texture2d<float> cornerField [[texture(2)]]) {
+                                  texture2d_array<float> cornerField [[texture(2)]]) {
         constexpr sampler pixelLinear(coord::pixel, filter::linear, address::clamp_to_edge);
         float2 p = in.position.xy;
         float clipAlpha = saturate(p.x - in.clip.x + 0.5) * saturate(in.clip.z - p.x + 0.5)

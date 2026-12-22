@@ -86,6 +86,21 @@ import Testing
                 let result = try compare(10 + CGFloat(j) / scale, raster: true)
                 if result.over32 > 0 { whole.append("\(j)px:\(result.max)") }
             }
+            if !whole.isEmpty {
+                // Where the whole-pixel case differs, for the fleet log: the map, the best whole-image shift, the images.
+                origin.x = 10
+                origin.raster = true
+                surface.engine.invalidateAllRows()
+                time += 1
+                let metal = try #require(surface.renderImage(surface.engine.frame(at: time)))
+                let reference = try #require(Self.composite(bitmap, x: 10, scale: scale))
+                let name = "raster-origin@\(Int(scale))x"
+                printDifferenceMap(name, pixels(metal), pixels(reference), width: metal.width, height: metal.height,
+                                   scale: Int(scale))
+                print("METALRASTER \(name) best shift \(bestShift(pixels(metal), pixels(reference), width: metal.width, height: metal.height))")
+                writePNG(metal, "\(name)-metal.png")
+                writePNG(reference, "\(name)-reference.png")
+            }
             var off = 0, legacyOff = 0, worstMean = 0.0, worstMax = 0, legacyWorstMean = 0.0
             var offsets: [String] = []
             for k in 0..<128 {

@@ -83,8 +83,8 @@ func whiteContext(_ size: CGSize, scale: CGFloat) -> CGContext? {
 
     /// Continuous corners draw the pixels Core Animation draws for `cornerCurve = .continuous`, at radii whose corner
     /// fits (1.528 r within half the shorter side) and at radii past that up to a capsule (r = half the height: an
-    /// unread badge). Past the fit Core Animation's shape is not published: the shader bends the corner toward the
-    /// circular one, all the way at a capsule, and this test measures how close that is.
+    /// unread badge), from the shapes measured off Core Animation's own drawing at each fit ratio. The published
+    /// cubics, and a capsule bent toward the circular one, drew 41 to 195 levels off at these cases (core lane, e4dbff20).
     @MainActor @Test func continuousCornersMatchCoreAnimation() throws {
         let cases: [(CGSize, CGFloat)] = [
             (CGSize(width: 120, height: 40), 6), (CGSize(width: 120, height: 40), 8), (CGSize(width: 120, height: 40), 12),
@@ -140,6 +140,30 @@ func whiteContext(_ size: CGSize, scale: CGFloat) -> CGContext? {
         #expect(MemoryLayout<ListQuad>.stride == 128)
     }
 
+    /// Core Animation's corner is measured at every fit ratio, and the corner that fits lies within a hundredth of a
+    /// radius of the published cubics (the same curve; the cubics alone still drew it 1.4% of the radius off).
+    @Test func theCornerIsMeasuredFromCoreAnimationAtEveryFitRatio() throws {
+        let cubic = ListContinuousCorner.outline()
+        for slice in 0..<ListContinuousCorner.slices {
+            let k = ListContinuousCorner.ratio(ofSlice: slice)
+            let measured = try #require(ListContinuousCorner.measuredOutline(k: k), "Core Animation drew no corner at k \(k)")
+            // How far the measured edge is from the cubic one, along the diagonal and halfway up each side.
+            func a(at b: Double, _ outline: [SIMD2<Double>]) -> Double? {
+                for index in 1..<outline.count where outline[index - 1].y <= b && outline[index].y >= b && outline[index].y > outline[index - 1].y {
+                    let from = outline[index - 1], to = outline[index]
+                    return from.x + (to.x - from.x) * (b - from.y) / (to.y - from.y)
+                }
+                return nil
+            }
+            let probes = [0.2, 0.4, 0.6, 0.8].compactMap { b in a(at: b, measured).flatMap { m in a(at: b, cubic).map { (b, m, m - $0) } } }
+            print("METALCORNER-MEASURED k=\(String(format: "%.3f", k)) points=\(measured.count) "
+                  + probes.map { String(format: "b=%.1f a=%.4f (cubic %+.4f)", $0.0, $0.1, $0.2) }.joined(separator: " "))
+            if slice == ListContinuousCorner.slices - 1 {
+                #expect(probes.count == 4 && probes.allSatisfy { abs($0.2) < 0.03 }, "the fitting corner is not the published curve's shape")
+            }
+        }
+    }
+
     /// The field is negative inside the shape and positive outside, zero on the curve's ends on each edge.
     @Test func theContinuousFieldIsSignedAlongTheCurve() {
         let outline = ListContinuousCorner.outline()
@@ -148,6 +172,7 @@ func whiteContext(_ size: CGSize, scale: CGFloat) -> CGContext? {
         #expect(ListContinuousCorner.inside(SIMD2(0.2, 1.6), outline: outline))
         let side = ListContinuousCorner.side
         let field = ListContinuousCorner.field
+        #expect(field.count == side * side * ListContinuousCorner.slices)
         let corner = Double(field[0]) / 65_535 * 2 * ListContinuousCorner.range - ListContinuousCorner.range
         let deep = Double(field[side * side - 1]) / 65_535 * 2 * ListContinuousCorner.range - ListContinuousCorner.range
         print("METALCORNER-FIELD corner=\(corner) deep=\(deep)")
