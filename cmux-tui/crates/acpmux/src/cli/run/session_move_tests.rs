@@ -395,8 +395,8 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
             let (stream, _) = target_listener.accept().await.unwrap();
             let (rd, mut wr) = stream.into_split();
             let mut lines = BufReader::new(rd).lines();
-            // The client's own initialize, then the move's (whose reply it keeps).
-            let asked = [method::INITIALIZE, method::INITIALIZE, "_acpmux/transfer_preflight"];
+            // One initialize (named `acpmux-move`, whose reply it keeps), then preflight.
+            let asked = [method::INITIALIZE, "_acpmux/transfer_preflight"];
             for expected in asked {
                 let line = lines.next_line().await.unwrap().unwrap();
                 let Message::Request { id, method: called, params } =
