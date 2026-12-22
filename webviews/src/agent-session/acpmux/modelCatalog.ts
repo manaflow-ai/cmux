@@ -82,7 +82,7 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
     withReason({
       ...harness,
       models: harness.models.some((model) => !isDefaultChoice(model))
-        ? harness.models
+        ? withProbedFields(harness.models, byHarness.get(harness.id))
         : byHarness.get(harness.id)?.length
           ? byHarness.get(harness.id)!
           : harness.models,
@@ -90,6 +90,20 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
     }),
   );
   return merged;
+}
+
+/// A declared model keeps what its profile says and takes what it leaves out (its efforts, say)
+/// from the probed model of the same id.
+function withProbedFields(
+  declared: Catalog[number]["models"],
+  probed: Catalog[number]["models"] | undefined,
+): Catalog[number]["models"] {
+  if (!probed?.length) return declared;
+  const byId = new Map(probed.map((model) => [model.id, model]));
+  return declared.map((model) => {
+    const live = byId.get(model.id);
+    return live ? { ...live, ...model } : model;
+  });
 }
 
 /// The models offered for the session: its harness's catalog entry, else the choices of the
