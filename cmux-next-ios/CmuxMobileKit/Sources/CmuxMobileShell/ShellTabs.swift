@@ -66,6 +66,9 @@ struct ShellTabs: View {
                     .cmuxMobileTint())
             })
         .ignoresSafeArea()
+        // Live Build: voice beside the app the agent builds. Presented from the root: on the
+        // Workspaces page, whose container a fold swaps, its screen stayed up after Close.
+        .modifier(LiveBuildCover(host: shell.liveBuild))
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         // From launch, before a restore or a notification opens a workspace.
         .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }

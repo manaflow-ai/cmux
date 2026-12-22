@@ -158,7 +158,7 @@ import UIKit
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func settle(until done: () -> Bool) async throws {
-            // Up to 30 s: a loaded host takes several to finish a cover's dismissal; done returns at once.
+            // Up to 30 s; done returns at once.
             for _ in 0..<3000 where !done() {
                 window.layoutIfNeeded()
                 try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and the enforcer's next turn run
@@ -211,7 +211,7 @@ import UIKit
             return nil
         }
         func settle(until done: () -> Bool) async throws {
-            // Up to 30 s: a loaded host takes several to finish a cover's dismissal; done returns at once.
+            // Up to 30 s; done returns at once.
             for _ in 0..<3000 where !done() {
                 window.layoutIfNeeded()
                 try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and the cover's presentation run
@@ -237,6 +237,16 @@ import UIKit
         try await settle { !shell.liveBuild.coversPages }
         #expect(!shell.liveBuild.coversPages, "the workspace has its pages back")
         #expect(voice.stopped == 1)
+        // Opened again, folded, and closed on the cover display.
+        shell.liveBuild.open(WorkspaceTabsSource(store: shell.store, workspaceID: workspace.id), tabID: chat.id)
+        try await settle { presented() != nil }
+        #expect(presented() != nil, "it opens again")
+        layout(false)
+        try await settle { !shell.workspacesSplit }
+        shell.liveBuild.close()
+        try await settle { presented() == nil && !shell.liveBuild.coversPages }
+        #expect(presented() == nil && !shell.liveBuild.coversPages, "folded, Close closes it")
+        #expect(voice.started == 2 && voice.stopped == 2)
     }
 }
 #endif

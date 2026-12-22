@@ -100,8 +100,6 @@ struct WorkspacesScreen: View {
         let _ = ListApplyProbe.shared.count("ws.screen.body")
         #endif
         container
-            // Live Build: voice beside the app the agent builds; a fold swaps the container under it.
-            .modifier(LiveBuildCover(host: shell.liveBuild))
             // The close notice's time counts from when it can be read (a close in the background waits).
             .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
                 guard scenePhase != .background, let notice = closeNotice, let lifetime = notice.lifetime else { return }

@@ -18,8 +18,7 @@ struct LiveBuildAppPane: View {
         VStack(spacing: 8) {
             if let tab = model.shownTab {
                 HStack(spacing: 8) {
-                    LiveBuildAppPicker(choices: model.tabs.map { LiveBuildAppPicker.Choice($0) }, shown: tab.id, model: model)
-                        .equatable()
+                    LiveBuildAppPicker(model: model)
                     Spacer(minLength: 0)
                     if tab.kind == .browser { LiveBuildReloadButton(model: model, tab: tab) }
                 }
@@ -82,36 +81,52 @@ struct LiveBuildAppPane: View {
     }
 }
 
-/// The app's name, and the menu of the workspace's other pages and simulators. Its own view on
-/// plain values: the screen re-runs with every change of the chat, which must not rebuild an open menu.
-private struct LiveBuildAppPicker: View, Equatable {
+/// The app's name, and the menu of the workspace's other pages and simulators. It holds only the
+/// kept model and takes its list through a snapshot: the screen re-runs with every change of the
+/// workspace, which must not rebuild an open menu.
+private struct LiveBuildAppPicker: View {
+    let model: LiveBuildModel
+
+    var body: some View {
+        MenuSnapshotHost(read: { LiveBuildAppChoices(model) }) { listed, _ in
+            LiveBuildAppMenu(listed: listed, model: model)
+        }
+    }
+}
+
+/// What the picker lists.
+private struct LiveBuildAppChoices: Equatable {
     struct Choice: Equatable, Identifiable {
         var id: String
         var title: String
         var symbol: String
-
-        @MainActor init(_ tab: WorkspaceTab) {
-            id = tab.id
-            title = tab.url.map { WorkspaceTabsSource.addressLabel($0) } ?? tab.title
-            symbol = tab.kind == .simulator ? "iphone" : "globe"
-        }
     }
 
-    let choices: [Choice]
-    let shown: String
+    var choices: [Choice]
+    var shown: String?
+
+    @MainActor init(_ model: LiveBuildModel) {
+        choices = model.tabs.map { tab in
+            Choice(id: tab.id, title: tab.url.map { WorkspaceTabsSource.addressLabel($0) } ?? tab.title,
+                   symbol: tab.kind == .simulator ? "iphone" : "globe")
+        }
+        shown = model.shownID
+    }
+}
+
+private struct LiveBuildAppMenu: View {
+    let listed: LiveBuildAppChoices
     let model: LiveBuildModel
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.choices == b.choices && a.shown == b.shown }
-
     var body: some View {
-        let current = choices.first { $0.id == shown }
+        let choices = listed.choices, current = choices.first { $0.id == listed.shown }
         Menu {
             #if DEBUG
             let _ = MenuBuildProbe.built("liveBuild.picker")
             #endif
             ForEach(choices) { choice in
                 Button { model.show(choice.id) } label: {
-                    Label(choice.title, systemImage: choice.id == shown ? "checkmark" : choice.symbol)
+                    Label(choice.title, systemImage: choice.id == listed.shown ? "checkmark" : choice.symbol)
                 }
             }
         } label: {
