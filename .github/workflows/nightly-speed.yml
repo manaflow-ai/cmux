@@ -44,13 +44,13 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/ci-infra-lay
             scripts/ci/nightly_speed.py
             tests/test_nightly_speed.py
             tests/git_fixture_env.py
             tests/fleet_test_host.py
             tests/fixtures/nightly-speed
             .gitmodules
-            .github/actions/ci-infra-lay
             scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 

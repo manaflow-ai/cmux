@@ -510,6 +510,7 @@ jobs:
             scripts/ci
             .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

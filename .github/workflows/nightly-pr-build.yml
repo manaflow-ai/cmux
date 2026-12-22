@@ -360,7 +360,6 @@ jobs:
             /schemas/theme/
             /schemas/transcript-look/
             /scripts/
-            /skills/cmux-native-pane/SKILL.md
             /.gitmodules
             .gitignore
           submodules: false

@@ -1001,19 +1001,18 @@ jobs:
           SPARSE: *compile-route-sparse
         run: *pool-checkout
 
-      - name: Expose ci-infra-lay at the workspace root
-        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
-        timeout-minutes: 1
-        run: |
-          rm -rf .github/actions/ci-infra-lay
-          mkdir -p .github/actions
-          cp -R .ci-sparse/fast-gates-compile-route/.github/actions/ci-infra-lay .github/actions/ci-infra-lay
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 2
+        uses: ./.ci-sparse/fast-gates-compile-route/.github/actions/ci-infra-lay
+        with:
+          path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
+      - name: "Pool mirror: lay ci-stable scripts/ci (RFD 0284)"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
+          path: scripts/ci
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1065,14 +1064,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      # A terminal controller verdict already judges this exact head/base pair. Read it before materializing the
-      # merge: cmux#87551's second same-head router run (50761572898) spent 86 s on checkout before a pass.
-      # Fetch only the standalone trusted reader from the same published ref as ci-infra-lay (RFD 0284), with
-      # no checkout or token. A short unsuccessful read keeps the existing checkout, reader and fallback below.
+      # Wait for an active or completed controller verdict before materializing the merge checkout: --no-record 0
+      # falls through in ~1 s on a 404 and --queued-max 30 hands back a never-started check after one hold, while a
+      # running controller check finishes here and skips the 66-72 s checkout completely (run 51079519160 spent 72 s
+      # checking out only to read a controller pass immediately after). Fetch only the standalone trusted reader from
+      # ci-infra/stable (RFD 0284), with no checkout or token; a fetch/reader error still falls back below.
       - name: Probe controller static checks verdict before checkout
         id: controller-precheckout
         if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
-        timeout-minutes: 1
+        timeout-minutes: 8
         env:
           BASH_ENV: ""
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1088,9 +1088,14 @@ jobs:
             echo "::notice title=Static checks::trusted reader unavailable; using the normal checkout"
             exit 0
           fi
-          # With --wait 2 the reader makes one short-hold query. Its HTTP timeout can exceed --wait; cap wall time.
-          word="$(timeout 20s python3 -I "$tmp/fleet_compile_result.py" --sha "$HEAD_SHA" --base "$BASE_SHA" \
-            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 2 --no-record 0 --queued-max 1)" || word=none
+          # Wait on a running controller check before checking out (--no-record 0 returns none on first 404; --queued-max 30
+          # hands back a never-started check after one hold). Cap total wall time below timeout-minutes.
+          rc=0
+          word="$(timeout 420s python3 -I "$tmp/fleet_compile_result.py" --sha "$HEAD_SHA" --base "$BASE_SHA" \
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 0 --queued-max 30)" || rc=$?
+          if [[ "$rc" -ne 0 ]]; then
+            word=none
+          fi
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
@@ -1099,6 +1104,9 @@ jobs:
               echo "::error title=Static checks (controller)::static checks failed at $HEAD_SHA on controller placement (see the controller log above)"
               exit 1 ;;
             *)
+              if [[ "$rc" -eq 0 ]]; then
+                echo "checked=true" >> "$GITHUB_OUTPUT"
+              fi
               echo "::notice title=Static checks::no terminal controller verdict ($word); using the normal checkout" ;;
           esac
 
@@ -1133,7 +1141,7 @@ jobs:
       # A known running check and a definitive red verdict keep their existing handling.
       - name: Read controller static checks verdict
         id: controller
-        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && steps.controller-precheckout.outputs.checked != 'true' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
         timeout-minutes: 8
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
