@@ -100,9 +100,11 @@ extension ShellModel {
         NavigationTransitions.shared.afterTransitions { [weak self] in
             guard let self else { return }
             self.navigator.running = false
-            guard !self.navigator.queue.isEmpty else { return self.navigator.ended() }
-            self.apply(self.navigator.queue.removeFirst())
-            self.runNavigation()
+            if !self.navigator.queue.isEmpty {
+                self.apply(self.navigator.queue.removeFirst())
+                self.runNavigation()
+            }
+            if !self.navigator.running { self.navigator.ended() }
         }
     }
 

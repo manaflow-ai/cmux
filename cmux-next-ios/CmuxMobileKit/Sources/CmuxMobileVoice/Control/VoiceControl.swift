@@ -96,6 +96,8 @@ public final class VoiceControl {
 
     public func stop() {
         running?.cancel()
+        // Started again, voice does not wait for what it was doing before.
+        running = nil
         settling?.cancel()
         silence?.cancel()
         silenceMicrophone()
