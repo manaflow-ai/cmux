@@ -1,4 +1,5 @@
 import AppKit
+import CmuxMetalListCore
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Metal
