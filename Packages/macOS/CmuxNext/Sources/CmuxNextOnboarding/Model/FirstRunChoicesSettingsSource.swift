@@ -1,6 +1,6 @@
 public import CmuxNextSettings
 import CmuxNextDesign
-public import Foundation
+import Foundation
 import ImageIO
 import os
 import UniformTypeIdentifiers

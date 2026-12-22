@@ -1,5 +1,5 @@
 import CmuxNextCodeRouter
-public import CmuxNextDesign
+import CmuxNextDesign
 public import SwiftUI
 import CmuxNextCompat
 

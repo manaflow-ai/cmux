@@ -121,6 +121,31 @@ def _wraps(t: str) -> bool:
 
 
 class CiInfraLayCheckoutSparse(unittest.TestCase):
+    def test_batch_node_pin_checkout_does_not_lay_unused_overlay(self) -> None:
+        workflow = ROOT / ".github/workflows/cmux-next-batch.yml"
+        steps = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["jobs"]["regen-linux"]["steps"]
+        checkout = next(s for s in steps if s.get("name") == "Check out the Node pins")
+        sparse = (checkout.get("with") or {}).get("sparse-checkout", "")
+        self.assertNotIn(LAY, sparse)
+        nested = ".build/node-pin/"
+        lays = [s for s in steps
+                if s.get("uses") == "./" + LAY
+                and str((s.get("with") or {}).get("path", "")).startswith(nested)]
+        self.assertEqual(lays, [])
+
+    def test_artifact_publishers_lay_scripts_once(self) -> None:
+        workflow = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["jobs"]
+        # Each publisher needs one overlay after checkout. A second identical lay
+        # repeats remote resolution and copying without another checkout in between.
+        for name in ("publish", "publish-tree"):
+            with self.subTest(job=name):
+                lays = [s for s in jobs[name]["steps"]
+                        if s.get("uses") == "./" + LAY
+                        and (s.get("with") or {}).get("path") == "scripts/ci"
+                        and (s.get("with") or {}).get("what", "scripts") == "scripts"]
+                self.assertEqual(len(lays), 1)
+
     def test_a_lay_after_gated_checkouts_carries_their_gate(self) -> None:
         workflows = {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
                      for p in sorted((ROOT / ".github/workflows").glob("*.yml"))}

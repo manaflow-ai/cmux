@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextHomeEngine
+import CmuxNextHomeEngine
 import Foundation
 
 // `cmux cloud chief-computer --chief <id> --op <op> [--args <json>]`: a Chief of this Mac drives its own computer

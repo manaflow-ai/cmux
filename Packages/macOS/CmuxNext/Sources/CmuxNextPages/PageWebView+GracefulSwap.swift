@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import Foundation
 
 // GRACEFUL-SWAP (Leo, 2026-11-22, after a layer swap reloaded his chat: "we need to have far more graceful

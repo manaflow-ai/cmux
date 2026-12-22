@@ -1,6 +1,9 @@
 import CmuxMobileAgentChat
 import CryptoKit
 import Foundation
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 
 /// What the phone's approval key signs for one Allow or answer
 /// (verify/phone-approvals.md; acpmux `hub/approvers.rs` checks the same
@@ -55,6 +58,15 @@ public struct ApprovalPayload: Sendable, Equatable {
     /// Lowercase hex SHA-256 of the canonical answers JSON; empty for none.
     public static func answersDigest(_ answers: JSONValue?) -> String {
         guard let answers, answers != .null else { return "" }
+        #if canImport(CmuxMobileLinkFFI)
+        // Hash the JSON the host will receive, including JSONEncoder's number representation.
+        if let wire = try? JSONEncoder().encode(answers),
+           let digest = approvalDigest(json: String(decoding: wire, as: UTF8.self)) {
+            return digest
+        }
+        #endif
+        // Hosts without the binding and values outside wire JSON retain the Swift digest.
+        // Never sign an encoding failure as if there were no answers.
         var text = ""
         canonicalJSON(answers, into: &text)
         return hex(Data(SHA256.hash(data: Data(text.utf8))))
@@ -152,12 +164,16 @@ public struct ApprovalPayload: Sendable, Equatable {
     }
 
     static func joined(_ domain: String, _ parts: [String]) -> Data {
+        #if canImport(CmuxMobileLinkFFI)
+        return approvalBytes(domain: domain, parts: parts)
+        #else
         var data = Data(domain.utf8)
         for part in parts {
             data.append(0)
             data.append(Data(part.utf8))
         }
         return data
+        #endif
     }
 
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }

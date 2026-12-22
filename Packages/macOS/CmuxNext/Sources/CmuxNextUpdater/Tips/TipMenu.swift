@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextSettings
 
 /// A setting the updater writes through the App (`UpdaterService.writeSetting`):

@@ -39,7 +39,7 @@ import Testing
             .init(kind: .image, name: "IMG_0001.HEIC", file: first, uti: "public.heic", byteCount: 10),
             .init(kind: .image, name: "IMG_0001.HEIC", file: second, uti: "public.heic", byteCount: 10),
             .init(kind: .video, name: "IMG_0002.MOV", file: third, uti: "com.apple.quicktime-movie", byteCount: 5000),
-        ])
+        ], createdAt: Date(timeIntervalSince1970: 1_800_000_000)) // whole milliseconds: the inbox's JSON keeps no finer time
         try inbox.commit(job)
         let claimed = try #require(inbox.claim(id, into: store))
         #expect(claimed == job)

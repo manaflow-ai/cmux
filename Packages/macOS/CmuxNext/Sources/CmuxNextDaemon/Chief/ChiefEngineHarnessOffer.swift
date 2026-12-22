@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One engine `chief.engine.get` offers the Chief picker (`offered.harnesses`,
 /// optchat-chief brain/harness_offer.rs): an acpmux harness a Chief turn can

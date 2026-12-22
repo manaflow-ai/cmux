@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// A window that keeps a ``WindowZoom`` and ends its running animation when the resize finishes.
 @MainActor

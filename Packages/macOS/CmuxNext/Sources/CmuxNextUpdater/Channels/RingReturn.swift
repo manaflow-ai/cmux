@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What picking a slower ring (Dev to Nightly) does to the build this Mac runs. Sparkle never
 /// offers a lower build, so when the running build is not on the ring and the ring has nothing

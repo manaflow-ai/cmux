@@ -1,4 +1,4 @@
-public import CmuxNextBrowserImport
+import CmuxNextBrowserImport
 import Foundation
 
 /// The cards' words (table `ImportSuggestions`).

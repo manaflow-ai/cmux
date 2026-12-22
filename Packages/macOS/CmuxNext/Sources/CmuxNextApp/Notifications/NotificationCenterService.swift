@@ -674,11 +674,9 @@ final class NotificationCenterService {
         }
     }
 
-    /// The name a banner gives `tab`: a Home conversation tab its conversation's
-    /// (a Chief's own name, as its tab strip shows it), any other tab its record's.
+    /// The name a banner gives `tab` (``BannerTabName``).
     func shownName(of tab: TabModel) -> String {
-        guard tab.kind == .conversation, let home = services?.home else { return tab.displayTitle }
-        return home.tabTitle(for: tab)
+        BannerTabName.of(tab, titles: services.map { TabTitleResolver(services: $0) })
     }
 
     private func scheduleTimeout(_ seconds: Double, tabID: String) {

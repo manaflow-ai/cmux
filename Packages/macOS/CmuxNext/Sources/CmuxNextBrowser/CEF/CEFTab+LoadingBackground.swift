@@ -146,20 +146,20 @@ extension CEFTab {
         documentDidPaint()
     }
 
-    /// The tab's view moved or its theme scope changed: a page still on
-    /// the theme color takes the new scope's color, and a page that follows
-    /// the app hears the new appearance.
-    func pageThemeDidChange() {
+    /// The tab's view moved or its theme scope changed: a page still on the theme color takes the new scope's color, and
+    /// a page that follows the app hears the new appearance. An appearance change that sends no new scheme (a pinned one)
+    /// still makes Chromium drop the page background: it goes again after a read (``colorSchemeWasSent(dark:)``).
+    func pageThemeDidChange(appearanceChanged: Bool = false) {
+        let scheme = sentColorScheme
         if colorScheme == .system { reapplyColorScheme() }
+        if appearanceChanged, let scheme, sentColorScheme == scheme { colorSchemeWasSent(dark: scheme == "dark") }
         guard !pastFirstRealPage || pageThemeSurface != nil || !documentSettled else { return }
         applyPageBackground()
     }
 
-    /// Every attached tab owns its background (theme color of its own scope
-    /// until the first real page, then the theme color again until the
-    /// committed document paints, then the document's own background once
-    /// read, else white), so a theme change of another room or workspace never
-    /// repaints it.
+    /// Every attached tab owns its background (theme color of its own scope until the first real page, then the theme
+    /// color again until the committed document paints, then the document's own background once read, else white), so a
+    /// theme change of another room or workspace never repaints it.
     func applyPageBackground(to targetBrowser: Int32? = nil) {
         applyHostBackdrop()
         guard let browser = targetBrowser ?? browserID, let shim = runtime.shim else { return }

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextAgentPane
 public import CmuxNextDaemon
 public import CmuxNextTerminal
