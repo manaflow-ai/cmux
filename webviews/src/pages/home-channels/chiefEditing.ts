@@ -84,11 +84,15 @@ export function gestureFields(before: HomeChief | undefined, save: ChiefSave): R
   return fields;
 }
 
+const ENGINE_KEYS = ["harness", "model", "effort"] as const;
+const HUMAN_ACTORS = new Set(["", "owner", "user", "person", "terminal", "page"]);
+
 /** Switching harnesses clears omitted options. Keep explicit selections even if both providers offer them. */
 export function engineChange(before: HomeChief | undefined, engine: HomeChiefEngine): Partial<HomeChiefEngine> {
   const change: Partial<HomeChiefEngine> = {};
   const switched = (before?.engine?.harness ?? "") !== engine.harness;
-  for (const key of ["harness", "model", "effort"] as const) {
+  for (let i = 0; i < ENGINE_KEYS.length; i += 1) {
+    const key = ENGINE_KEYS[i]!;
     if ((before?.engine?.[key] ?? "") !== engine[key] || (switched && engine[key])) change[key] = engine[key];
   }
   return change;
@@ -109,44 +113,95 @@ export const REVISION_FIELDS = [
 ] as const;
 export type RevisionField = (typeof REVISION_FIELDS)[number];
 
+function sameEngine(a: HomeChief["engine"], b: HomeChief["engine"]): boolean {
+  if (a === b) return true;
+  const ah = a?.harness ?? "";
+  const am = a?.model ?? "";
+  const ae = a?.effort ?? "";
+  const bh = b?.harness ?? "";
+  const bm = b?.model ?? "";
+  const be = b?.effort ?? "";
+  if (ah === bh && am === bm && ae === be) return true;
+  if (!ah.includes("/") && !bh.includes("/") && !ae.includes("/") && !be.includes("/")) return false;
+  return `${ah}/${am}/${ae}` === `${bh}/${bm}/${be}`;
+}
+
+function sameSortedList(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  const alen = a.length;
+  const blen = b.length;
+  if (alen === blen) {
+    let same = true;
+    for (let i = 0; i < alen; i += 1) {
+      if (a[i] !== b[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return true;
+    if (alen <= 1) return false;
+    const sa = [...a].sort();
+    const sb = [...b].sort();
+    let hasComma = false;
+    let sortedSame = true;
+    for (let i = 0; i < alen; i += 1) {
+      const av = sa[i]!;
+      const bv = sb[i]!;
+      if (av !== bv) sortedSame = false;
+      if (!hasComma && (av.includes(",") || bv.includes(","))) hasComma = true;
+    }
+    if (sortedSame) return true;
+    return hasComma ? sa.join() === sb.join() : false;
+  }
+  for (let i = 0; i < alen; i += 1) {
+    if (a[i]!.includes(",")) return [...a].sort().join() === [...b].sort().join();
+  }
+  for (let i = 0; i < blen; i += 1) {
+    if (b[i]!.includes(",")) return [...a].sort().join() === [...b].sort().join();
+  }
+  return false;
+}
+
 export function revisionChanges(revision: HomeChief, previous: HomeChief | undefined): RevisionField[] {
   if (!previous) return [];
-  const value = (record: HomeChief, field: RevisionField): string => {
-    switch (field) {
-      case "engine":
-        return [record.engine?.harness ?? "", record.engine?.model ?? "", record.engine?.effort ?? ""].join("/");
-      case "tools":
-      case "harnesses":
-      case "selfEdit":
-        return [...record[field]].sort().join();
-      case "locked":
-        return String(record.locked === true);
-      default:
-        return record[field] ?? "";
-    }
-  };
-  return REVISION_FIELDS.filter((field) => value(revision, field) !== value(previous, field));
+  const changed: RevisionField[] = [];
+  if ((revision.name ?? "") !== (previous.name ?? "")) changed.push("name");
+  if ((revision.role ?? "") !== (previous.role ?? "")) changed.push("role");
+  if ((revision.avatar ?? "") !== (previous.avatar ?? "")) changed.push("avatar");
+  if ((revision.personality ?? "") !== (previous.personality ?? "")) changed.push("personality");
+  if ((revision.instructions ?? "") !== (previous.instructions ?? "")) changed.push("instructions");
+  if (!sameSortedList(revision.tools, previous.tools)) changed.push("tools");
+  if (!sameSortedList(revision.harnesses, previous.harnesses)) changed.push("harnesses");
+  if (!sameEngine(revision.engine, previous.engine)) changed.push("engine");
+  if (!sameSortedList(revision.selfEdit, previous.selfEdit)) changed.push("selfEdit");
+  if ((revision.locked === true) !== (previous.locked === true)) changed.push("locked");
+  return changed;
 }
 
 /** A `chief.profile.history` answer as revisions, newest first. */
 export function parseHistory(answer: unknown): HomeChiefRevision[] {
   const list = (answer as { revisions?: unknown } | undefined)?.revisions;
   if (!Array.isArray(list)) return [];
-  return list
-    .filter((raw): raw is Record<string, unknown> => typeof raw === "object" && raw !== null)
-    .map((raw) => ({
+  const out: HomeChiefRevision[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (typeof item !== "object" || item === null) continue;
+    const raw = item as Record<string, unknown>;
+    out.push({
       rev: Number(raw.rev) || 0,
       at: typeof raw.at === "string" ? raw.at : "",
       actor: actorId(raw.actor),
       operation: typeof raw.operation === "string" ? raw.operation : "",
       record: chiefRecord((raw.record ?? {}) as Record<string, unknown>),
-    }))
-    .sort((a, b) => b.rev - a.rev);
+    });
+  }
+  if (out.length > 1) out.sort((a, b) => b.rev - a.rev);
+  return out;
 }
 
 /** A revision's actor: a Chief's id when a Chief made it, else empty (the person). */
 function actorId(actor: unknown): string {
-  if (typeof actor === "string") return /^(owner|user|person|terminal|page)?$/.test(actor) ? "" : actor;
+  if (typeof actor === "string") return HUMAN_ACTORS.has(actor) ? "" : actor;
   if (actor && typeof actor === "object") {
     const fields = actor as Record<string, unknown>;
     const id = fields.chief ?? fields.agent ?? (fields.kind === "chief" ? fields.id : undefined);
@@ -158,21 +213,37 @@ function actorId(actor: unknown): string {
 /** Internal / transport-variant harnesses that should never be offered as Chief backends. */
 const HIDDEN_CHIEF_BACKENDS = new Set(["chief", "cloud-v2", "cmux", "codex-acp", "codex-app-server", "opencode-v2"]);
 
+function buildEffortRank(): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  for (let i = 0; i < EFFORT_ORDER.length; i += 1) map.set(EFFORT_ORDER[i]!, i);
+  return map;
+}
+
+const EFFORT_RANK = buildEffortRank();
+
 function sortEfforts(efforts: readonly string[]): string[] {
+  const len = efforts.length;
+  if (len === 0) return [];
+  if (len === 1) return efforts[0] ? [efforts[0]!] : [];
   const seen = new Set<string>();
-  const unique = efforts.filter((effort) => {
-    if (!effort || seen.has(effort)) return false;
+  const unique: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const effort = efforts[i]!;
+    if (!effort || seen.has(effort)) continue;
     seen.add(effort);
-    return true;
-  });
-  return unique.sort((a, b) => {
-    const ai = (EFFORT_ORDER as readonly string[]).indexOf(a);
-    const bi = (EFFORT_ORDER as readonly string[]).indexOf(b);
-    if (ai !== -1 && bi !== -1) return ai - bi;
-    if (ai !== -1) return -1;
-    if (bi !== -1) return 1;
-    return a.localeCompare(b);
-  });
+    unique.push(effort);
+  }
+  if (unique.length > 1) {
+    unique.sort((a, b) => {
+      const ai = EFFORT_RANK.get(a);
+      const bi = EFFORT_RANK.get(b);
+      if (ai !== undefined && bi !== undefined) return ai - bi;
+      if (ai !== undefined) return -1;
+      if (bi !== undefined) return 1;
+      return a.localeCompare(b);
+    });
+  }
+  return unique;
 }
 
 let bundledCatalogPromise: Promise<ModelCatalog> | undefined;
@@ -190,9 +261,49 @@ const loadBundledCatalog = lazyChunk((): Promise<ModelCatalog> => {
   return bundledCatalogPromise;
 });
 
-function catalogForHarness(catalog: ModelCatalog, id: string) {
-  const lower = id.toLowerCase();
-  return catalog.harnesses.find((entry) => entry.id === lower || entry.families.includes(lower));
+type CatalogHarnessEntry = ModelCatalog["harnesses"][number];
+type CatalogModelEntry = CatalogHarnessEntry["models"][number];
+type IndexedHarnessCatalog = {
+  harness: CatalogHarnessEntry;
+  activeModels: CatalogModelEntry[];
+  byId: Map<string, CatalogModelEntry>;
+};
+
+const catalogIndexCache = new WeakMap<ModelCatalog, Map<string, IndexedHarnessCatalog>>();
+
+function getCatalogIndex(catalog: ModelCatalog): Map<string, IndexedHarnessCatalog> {
+  let index = catalogIndexCache.get(catalog);
+  if (index) return index;
+  index = new Map<string, IndexedHarnessCatalog>();
+  const harnesses = catalog.harnesses;
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const harness = harnesses[i]!;
+    const activeModels: CatalogModelEntry[] = [];
+    const byId = new Map<string, CatalogModelEntry>();
+    for (let j = 0; j < harness.models.length; j += 1) {
+      const m = harness.models[j]!;
+      if (m.status === "deprecated" || m.status === "disabled") continue;
+      activeModels.push(m);
+      byId.set(m.id, m);
+    }
+    const indexed: IndexedHarnessCatalog = { harness, activeModels, byId };
+    if (!index.has(harness.id)) index.set(harness.id, indexed);
+    for (let f = 0; f < harness.families.length; f += 1) {
+      const family = harness.families[f]!;
+      if (!index.has(family)) index.set(family, indexed);
+    }
+  }
+  catalogIndexCache.set(catalog, index);
+  return index;
+}
+
+function parseRawModels(rawList: readonly unknown[]): HomeChiefBackend["models"] {
+  const out: HomeChiefBackend["models"] = [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const m = model(rawList[i]);
+    if (m.id && !isDefaultChoice(m)) out.push(m);
+  }
+  return out;
 }
 
 /** `cmux.chief.backend.list` (`{harnesses: _acpmux/harnesses, models: _acpmux/models}`) as the
@@ -204,42 +315,62 @@ export function parseBackends(
 ): HomeChiefBackend[] {
   const { map, listed } = listedHarnesses(answer);
   const fields = (answer ?? {}) as { harnesses?: unknown; models?: unknown };
-  const models = new Map<string, HomeChiefBackend["models"]>();
+  const probedRaw = new Map<string, readonly unknown[]>();
   const probed = (fields.models as { harnesses?: unknown } | undefined)?.harnesses;
-  for (const entry of Array.isArray(probed) ? (probed as Record<string, unknown>[]) : []) {
-    if (typeof entry.harness !== "string" || !Array.isArray(entry.models)) continue;
-    models.set(entry.harness, (entry.models as unknown[]).map(model));
+  if (Array.isArray(probed)) {
+    for (let i = 0; i < probed.length; i += 1) {
+      const entry = probed[i] as Record<string, unknown>;
+      if (typeof entry.harness !== "string" || !Array.isArray(entry.models)) continue;
+      probedRaw.set(entry.harness, entry.models as readonly unknown[]);
+    }
   }
-  const icons = Object.entries(map)
-    .map(([id, entry]) => ({ id, iconSpec: parseHarnessIconSpec(entry?.iconSpec) }))
-    .filter((entry) => entry.iconSpec !== undefined);
+  const icons: Array<{ id: string; iconSpec: NonNullable<ReturnType<typeof parseHarnessIconSpec>> }> = [];
+  const pickableIds: string[] = [];
+  for (const id of Object.keys(map)) {
+    const entry = map[id] ?? {};
+    const iconSpec = parseHarnessIconSpec(entry.iconSpec);
+    if (iconSpec !== undefined) icons.push({ id, iconSpec });
+    // The model picker's rule (`isPickerHarness`), then what a Chief cannot run on: an internal
+    // or transport-variant id, a Chief harness under another id (the brain's `harness_gate`
+    // refuses it), and an unpickable profile. No Settings > Models filter: every harness the
+    // person has shows, as in the model picker (#79893).
+    if (!isPickerHarness(entry, id)) continue;
+    if (HIDDEN_CHIEF_BACKENDS.has(id.toLowerCase())) continue;
+    if (entry.family === "chief") continue;
+    if (entry.pickable === false) continue;
+    pickableIds.push(id);
+  }
   if (icons.length > 0) rememberHarnessIcons(icons);
-  const ids = Object.keys(map).sort((a, b) =>
-    a === listed.defaultHarness ? -1 : b === listed.defaultHarness ? 1 : a < b ? -1 : a > b ? 1 : 0,
-  );
-  return ids
-    .filter((id) => {
-      const entry = map[id] ?? {};
-      // The model picker's rule (`isPickerHarness`), then what a Chief cannot run on: an internal
-      // or transport-variant id, a Chief harness under another id (the brain's `harness_gate`
-      // refuses it), and an unpickable profile. No Settings > Models filter: every harness the
-      // person has shows, as in the model picker (#79893).
-      if (!isPickerHarness(entry, id)) return false;
-      if (HIDDEN_CHIEF_BACKENDS.has(id.toLowerCase())) return false;
-      if (entry.family === "chief") return false;
-      if (entry.pickable === false) return false;
-      return true;
-    })
-    .map((id) => {
-      const entry = map[id] ?? {};
-      const catalog = catalogForHarness(bundledCatalog, id);
-      const catalogModels = (catalog?.models ?? []).filter(
-        (entryModel) => entryModel.status !== "deprecated" && entryModel.status !== "disabled",
-      );
-      const catalogById = new Map(catalogModels.map((entryModel) => [entryModel.id, entryModel]));
-      const name = chiefBackendDisplayName(id, typeof entry.displayName === "string" ? entry.displayName : undefined);
-      const enrichModel = (m: HomeChiefBackend["models"][number]): HomeChiefBackend["models"][number] => {
-        const ref = catalogById.get(m.id) ?? catalogById.get(m.id.split("/").pop() ?? "");
+  if (pickableIds.length > 1) {
+    const defaultHarness = listed.defaultHarness;
+    pickableIds.sort((a, b) => (a === defaultHarness ? -1 : b === defaultHarness ? 1 : a < b ? -1 : a > b ? 1 : 0));
+  }
+  const catalogIndex = getCatalogIndex(bundledCatalog);
+  const result: HomeChiefBackend[] = [];
+  for (let i = 0; i < pickableIds.length; i += 1) {
+    const id = pickableIds[i]!;
+    const entry = map[id] ?? {};
+    const indexed = catalogIndex.get(id.toLowerCase());
+    const catalog = indexed?.harness;
+    const catalogModels = indexed?.activeModels ?? [];
+    const catalogById = indexed?.byId;
+    const name = chiefBackendDisplayName(id, typeof entry.displayName === "string" ? entry.displayName : undefined);
+    // A profile's declared models: acpmux sends each as its id (a string) or as `{id, name}`.
+    // Drop acpmux's placeholder "Default (Claude Code's choice)" row so only real models list.
+    const own = Array.isArray(entry.models) ? parseRawModels(entry.models as readonly unknown[]) : [];
+    const rawModels = own.length > 0 ? own : probedRaw.has(id) ? parseRawModels(probedRaw.get(id)!) : [];
+    const resolvedModels: HomeChiefBackend["models"] = [];
+    if (rawModels.length > 0) {
+      for (let j = 0; j < rawModels.length; j += 1) {
+        const m = rawModels[j]!;
+        let ref: CatalogModelEntry | undefined;
+        if (catalogById) {
+          ref = catalogById.get(m.id);
+          if (!ref) {
+            const slash = m.id.lastIndexOf("/");
+            ref = slash >= 0 ? catalogById.get(m.id.slice(slash + 1)) : undefined;
+          }
+        }
         const efforts = sortEfforts(m.efforts.length > 0 ? m.efforts : (ref?.efforts ?? []));
         const defaultEffort =
           m.defaultEffort ??
@@ -249,42 +380,44 @@ export function parseBackends(
           (m.name && m.name !== m.id
             ? chiefShortModelName(m.name, name)
             : chiefShortModelName(ref?.name ?? m.id, name));
-        return {
+        resolvedModels.push({
           id: m.id,
           name: label,
           efforts,
           ...(defaultEffort ? { defaultEffort } : {}),
-        };
-      };
-      // A profile's declared models: acpmux sends each as its id (a string) or as `{id, name}`.
-      // Drop acpmux's placeholder "Default (Claude Code's choice)" row so only real models list.
-      const own = Array.isArray(entry.models)
-        ? (entry.models as unknown[]).map(model).filter((m) => m.id && !isDefaultChoice(m))
-        : [];
-      const probedModels = (models.get(id) ?? []).filter((m) => m.id && !isDefaultChoice(m));
-      const rawModels = own.length > 0 ? own : probedModels;
-      const resolvedModels =
-        rawModels.length > 0
-          ? rawModels.map(enrichModel)
-          : catalogModels.map((entryModel) => ({
-              id: entryModel.id,
-              name: entryModel.shortName || chiefShortModelName(entryModel.name, name),
-              efforts: sortEfforts(entryModel.efforts ?? []),
-              ...(entryModel.defaultEffort ? { defaultEffort: entryModel.defaultEffort } : {}),
-            }));
-      const unavailable = typeof entry.unavailable === "string" && entry.unavailable ? entry.unavailable : undefined;
-      const defaultModel =
-        (catalog?.defaultModel && resolvedModels.some((m) => m.id === catalog.defaultModel)
-          ? catalog.defaultModel
-          : undefined) ?? resolvedModels[0]?.id;
-      return {
-        id,
-        name,
-        models: resolvedModels,
-        ...(defaultModel ? { defaultModel } : {}),
-        ...(unavailable ? { unavailable } : {}),
-      };
+        });
+      }
+    } else {
+      for (let j = 0; j < catalogModels.length; j += 1) {
+        const entryModel = catalogModels[j]!;
+        resolvedModels.push({
+          id: entryModel.id,
+          name: entryModel.shortName || chiefShortModelName(entryModel.name, name),
+          efforts: sortEfforts(entryModel.efforts ?? []),
+          ...(entryModel.defaultEffort ? { defaultEffort: entryModel.defaultEffort } : {}),
+        });
+      }
+    }
+    const unavailable = typeof entry.unavailable === "string" && entry.unavailable ? entry.unavailable : undefined;
+    let defaultModel: string | undefined;
+    if (catalog?.defaultModel) {
+      for (let j = 0; j < resolvedModels.length; j += 1) {
+        if (resolvedModels[j]!.id === catalog.defaultModel) {
+          defaultModel = catalog.defaultModel;
+          break;
+        }
+      }
+    }
+    defaultModel ??= resolvedModels[0]?.id;
+    result.push({
+      id,
+      name,
+      models: resolvedModels,
+      ...(defaultModel ? { defaultModel } : {}),
+      ...(unavailable ? { unavailable } : {}),
     });
+  }
+  return result;
 }
 
 /** Every harness id `cmux.chief.backend.list` names, terminal ones included (`parseBackends`
