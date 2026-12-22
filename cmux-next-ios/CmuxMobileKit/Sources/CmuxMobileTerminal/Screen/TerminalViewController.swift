@@ -2539,6 +2539,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         presentedTop -= rows
         viewportTop = max(0, viewportTop - rows)
         viewportTracker.shiftRows(by: -rows)
+        endHold.pruned(rows)
         recentTops = recentTops.map { max(0, $0 - rows) }
         pruneWitnesses = pruneWitnesses.filter { $0.row >= rows }.map { (row: $0.row - rows, pair: $0.pair) }
         totalsLately = totalsLately.map { (time: $0.time, total: $0.total - rows) }

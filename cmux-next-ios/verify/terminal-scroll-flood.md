@@ -309,6 +309,13 @@ the hold the rows under the page at rest were replaced 9 times.
 brings the page to the prompt with all that was held on screen within 1.5 s, a draft sent from
 the composer brings the page there too, and a Clear leaves nothing above the prompt.
 
+The same runs saw a following page go back up, 2 to 13 rows for one frame, in the seconds after
+Jump to bottom (`followBackFrames`, 3 frames in two runs). The document's end is held while an
+inline program erases and draws its live area again (`TerminalEndHold`), and that was let go
+whenever the row count fell: also when the full copy dropped its oldest page, so a frame drawn
+halfway through a redraw then ended rows higher. A dropped page is not a cleared screen
+(`TerminalEndHold.pruned`).
+
 ### A hard fling into the first row left the page empty
 
 Aziz, 2026-12-17, a recording of an idle Codex session on a phone (the session at the Mac's
