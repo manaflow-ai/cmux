@@ -7,10 +7,11 @@ import Testing
 import UIKit
 @testable import CmuxMobileWorkspaces
 
-/// What VoiceOver reads and offers on the Workspaces list is the same in both lists: each row's label in the same
-/// order, the same custom actions (Pin, Move Workspace Up/Down, Rename, Duplicate, Close) in the same order, and
-/// Move Workspace Down on a row reaches the owner as that action on that row. The elements are the ones VoiceOver
-/// walks: the UICollectionView list's SwiftUI cells, and the Metal list's `accessibilityElements`.
+/// What VoiceOver reads and offers on the Metal list: one element a row in the list's order, each row's custom
+/// actions in `WorkspaceListRow`'s order (Pin, Move Workspace Up/Down, Rename, Duplicate, Close), and Move Workspace
+/// Down on a row reaching the owner as that action on that row. The UICollectionView list's rows are SwiftUI cells,
+/// whose accessibility tree a test host never builds (no assistive client asks: 0 elements at 0351d178), so the
+/// labels and order of both lists are compared where one does ask, in `WorkspacesMetalParityUITests.testVoiceOverRows`.
 @MainActor
 @Suite(.serialized) struct WorkspacesVoiceOverParityTests {
     struct Element {
@@ -69,7 +70,7 @@ import UIKit
 
     private func turn() { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
 
-    @Test func bothListsReadAndOfferTheSameAndMoveDownReachesTheOwner() throws {
+    @Test func eachRowReadsInOrderOffersTheRowsActionsAndMoveDownReachesTheOwner() throws {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
@@ -80,12 +81,6 @@ import UIKit
             swipe: { _, _ in nil },
             refresh: nil
         )
-
-        let old = WorkspacesListController(control: WorkspacesListControl())
-        let oldWindow = window(old.makeView())
-        defer { oldWindow.isHidden = true }
-        old.update(model: Self.model(), actions: actions, animated: false, membershipKey: 0)
-        turn()
 
         let metal = WorkspacesMetalController(control: WorkspacesListControl())
         let metalWindow = window(metal.makeView())
@@ -98,17 +93,20 @@ import UIKit
                      animated: false, membershipKey: 0)
         turn()
 
-        let oldRows = Self.rows(oldWindow)
         let metalRows = Self.rows(try #require(metal.list))
-        #expect(oldRows.count == 5, "UIKit list elements: \(Self.elements(oldWindow).map { $0.accessibilityLabel ?? "-" })")
-        #expect(metalRows.map(\.label) == oldRows.map(\.label))
-        #expect(metalRows.map(\.actions) == oldRows.map(\.actions),
-                "UIKit: \(oldRows.map(\.actions))\nMetal: \(metalRows.map(\.actions))")
+        #expect(metalRows.map(\.label).map { $0.components(separatedBy: ",").first ?? "" }
+                == (0..<5).map { "agent \($0)" }, "\(metalRows.map(\.label))")
+        let model = Self.model()
+        let expected = model.sections[0].items.compactMap { id -> [String]? in
+            guard case let .row(row)? = model.items[id] else { return nil }
+            return WorkspacesMetalActionName.rowActions(row)
+        }
+        #expect(metalRows.map(\.actions) == expected, "\(metalRows.map(\.actions))")
+        #expect(metalRows.first?.actions.contains(WorkspacesMetalActionName.moveUp) == false)
+        #expect(metalRows.last?.actions.contains(WorkspacesMetalActionName.moveDown) == false)
         // The second row's Move Workspace Down, as VoiceOver performs it: the action's handler.
         let name = WorkspacesMetalActionName.moveDown
-        let oldMove = try #require(oldRows.dropFirst().first?.object.accessibilityCustomActions?.first { $0.name == name })
         let metalMove = try #require(metalRows.dropFirst().first?.object.accessibilityCustomActions?.first { $0.name == name })
-        #expect(oldMove.actionHandler?(oldMove) == true)
         #expect(metalMove.actionHandler?(metalMove) == true)
         #expect(asked.map(\.0) == [WorkspacesListModel.rowID("w1")])
         #expect(asked.map(\.1) == [name])

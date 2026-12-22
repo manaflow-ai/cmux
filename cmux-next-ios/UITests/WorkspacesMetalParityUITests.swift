@@ -74,7 +74,8 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             let app = launch(list, env: ["CMUX_LIST_BENCH": "open", "CMUX_LIST_BENCH_FIXTURES": "n50",
                                          "CMUX_LIST_BENCH_STILL": "top", "CMUX_LIST_BENCH_RENDERER": list])
             defer { app.terminate() }
-            let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.lb-'"))
+            // Any type: the UIKit list's cell is a pop-up button to XCUITest.
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.lb-'"))
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 60), "\(list): the fixture's rows\n\(app.debugDescription)")
             pause(2)
             let before = order(app)
@@ -226,7 +227,8 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             pause(1.5)
             let field = app.searchFields.firstMatch
             let bar = app.navigationBars.firstMatch
-            let visible = field.exists && field.frame.height > 20 && field.frame.minY >= bar.frame.maxY - 1
+            // The open drawer's field is in the tree (the bar's frame grows to hold it); a tucked one is not.
+            let visible = field.exists && field.frame.height > 20
             shown[list] = visible
             shot(app, "launch-drawer-\(list)")
             let ledger = app.descendants(matching: .any)["search.ledger"]
@@ -235,6 +237,32 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             note("CMUX_UI_DRAWER \(list) shown=\(visible) field=\(field.exists ? "\(field.frame)" : "none") bar=\(bar.frame) \(head)")
         }
         XCTAssertEqual(shown["metal"], shown["old"], "the search drawer at launch: \(shown)")
+    }
+
+    // MARK: VoiceOver
+
+    /// What VoiceOver walks on each list, read through the accessibility tree XCUITest reads (the one VoiceOver
+    /// reads): each workspace row's identifier and label, top to bottom, the same on both lists.
+    @MainActor func testVoiceOverRows() {
+        var read: [String: [String]] = [:]
+        for list in Self.lists {
+            let app = launch(list)
+            defer { app.terminate() }
+            XCTAssertTrue(row(app, "ws-web").waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
+            pause(1.0)
+            let rows = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row."))
+                .allElementsBoundByIndex
+            var seen: Set<String> = []
+            let lines = rows.map { ($0.identifier, $0.label, $0.frame.minY) }
+                .sorted { $0.2 < $1.2 }
+                .filter { seen.insert($0.0).inserted }
+                .map { "\($0.0) | \($0.1)" }
+            read[list] = lines
+            note("CMUX_UI_VOICEOVER \(list)\n" + lines.joined(separator: "\n"))
+        }
+        XCTAssertFalse(read["old"]?.isEmpty ?? true, "the UIKit list's rows were read")
+        XCTAssertEqual(read["metal"], read["old"], "the rows VoiceOver reads")
     }
 
     // MARK: Helpers
