@@ -95,11 +95,12 @@ extension ListRenderer {
         return bezier((lo + hi) / 2, 0, 1)
     }
 
-    /// Where CoreGraphics puts a glyph's pen before it picks the glyph's pixel and subpixel bin: the nearest 1/1024
-    /// pixel. A pen 1/512 pixel short of a bin's edge stays in the bin below and one 1/4096 short goes to the next
-    /// (`ListGlyphBinsTests.coreGraphicsBinsAPenNearAnEdge`); a 1/64 grid moved pens within 1/128 pixel of an edge a bin
-    /// early, half a pixel at 2x and a whole pixel at 3x (`ListRasterOriginTests`, core lane on 8a455c04).
-    static let penGrid = 1024.0
+    /// Where CoreGraphics puts a glyph's pen before it picks the glyph's pixel and subpixel bin: the nearest 1/512
+    /// pixel, halves away from zero. A pen 1/512 pixel short of a bin's edge stays in the bin below; one 1/1024 or
+    /// 1/4096 short goes to the next (`ListGlyphBinsTests.coreGraphicsBinsAPenNearAnEdge`, and the 3x golden sweep in
+    /// `ListRenderTests`, which a 1/1024 grid broke). A 1/64 grid moved pens within 1/128 pixel of an edge a bin early,
+    /// half a pixel at 2x and a whole pixel at 3x (`ListRasterOriginTests`, core lane on 8a455c04).
+    static let penGrid = 512.0
 
     @inline(__always)
     static func rgba(_ color: ListColor, opacity: Float) -> SIMD4<Float> {
