@@ -98,6 +98,7 @@ const READS = new Set([
   "_acpmux/schema",
   "_acpmux/protocol",
   "_acpmux/peers",
+  "_acpmux/start_folders",
   "_acpmux/peer_status",
   "_acpmux/host_health",
   "_acpmux/pair_list",

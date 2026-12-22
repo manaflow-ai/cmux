@@ -1,3 +1,4 @@
+import { PeerFolderReader } from "./peerStartFolders";
 import { loginTerminal } from "./loginTerminal";
 import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
@@ -13613,7 +13614,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                   <TranscriptRowsContext.Provider value={rowsRef}>
                     <ModelSwitchCatalog.Provider value={catalog}>
                       <RenderActionContext.Provider value={renderActionContext}>
-                        <NoticeSlot>{pane}</NoticeSlot>
+                        <PeerFolderReader.Provider value={catalogSource?.client.peerStartFolders}>
+                          <NoticeSlot>{pane}</NoticeSlot>
+                        </PeerFolderReader.Provider>
                       </RenderActionContext.Provider>
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}

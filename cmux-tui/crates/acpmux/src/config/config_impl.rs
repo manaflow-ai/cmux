@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "file_section.rs"]
 mod file_section;
+#[path = "web_roots.rs"]
+mod web_roots;
 
 impl Config {
     /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it
@@ -37,6 +39,10 @@ impl Config {
 
     /// [`Self::set`]'s change alone, unchecked.
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<()> {
+        if matches!(key.trim(), "webRoots" | "web_roots") {
+            self.web_roots = web_roots::parse(value)?;
+            return Ok(());
+        }
         if self.set_permission_mode(key, value)? {
             return Ok(());
         }

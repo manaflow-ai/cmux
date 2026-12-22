@@ -215,6 +215,15 @@ async function mount({
   return calls;
 }
 
+// A changed SSH destination asks for session.auth after the frame that draws the pick.
+// Wait for that frame's tasks before inspecting the requested host and folder.
+const afterMachinePick = async () => {
+  const { afterNextPaint } = await import("../src/agent-session/acpmux/afterNextPaint");
+  await act(async () => {
+    await new Promise<void>((resolve) => afterNextPaint(resolve));
+  });
+};
+
 const doc = () => dom.window.document;
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 const $ = <T extends Element = HTMLElement>(selector: string) => doc().querySelector<T>(selector);
@@ -327,6 +336,7 @@ test("a saved SSH environment names the strip and asks on its machine, in its fo
   const calls = await mount();
   await openMachines();
   await click(row("Devbox API"));
+  await afterMachinePick();
   expect(calls.filter((call) => call.method === "session.auth").at(-1)?.params).toEqual({
     target: { harness: "claude", host: "devbox", cwd: "/srv/api" },
   });
@@ -402,6 +412,7 @@ test("picking another machine acpmux lists starts the chat there", async () => {
   const calls = await mount();
   await openMachines();
   await click(row("devbox"));
+  await afterMachinePick();
   expect(calls.filter((call) => call.method === "session.auth").at(-1)?.params).toEqual({
     target: { harness: "claude", host: "devbox" },
   });
@@ -413,6 +424,8 @@ test("picking another machine acpmux lists starts the chat there", async () => {
   await ask("tail the logs");
   const asked = calls.find((call) => call.method === "chat.new")!.params!;
   expect(asked).toMatchObject({ harness: "claude", peer: "devbox" });
+  expect(asked.cwd).toBeUndefined();
+  expect(calls.some((call) => call.method === "git.worktree.create")).toBe(false);
   // Another machine's folder is not this Mac's: no local folder check.
   expect(calls.some((call) => call.method === "workspace.useFolder")).toBe(false);
   expect(calls.find((call) => call.method === "chat.send")?.params).toEqual({

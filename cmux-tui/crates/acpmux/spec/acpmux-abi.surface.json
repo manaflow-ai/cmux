@@ -26131,6 +26131,12 @@
         "ty": "json"
       }
     },
+    "request:_acpmux/start_folders": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/start_mode": {
       "/_meta": {
         "ty": "object"
@@ -42161,6 +42167,12 @@
       }
     },
     "response:_acpmux/side": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/start_folders": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

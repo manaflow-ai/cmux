@@ -22,7 +22,6 @@ const browseError: ComponentProps<typeof SavedEnvironmentPanel> = {
     throw new Error("The folder chooser is unavailable.");
   },
   machines: [],
-  machineFolders: () => [],
   onSave: async () => undefined,
   onRemove: () => undefined,
   onClose: () => undefined,
@@ -33,8 +32,6 @@ const baseProps: ComponentProps<typeof SavedEnvironmentPanel> = {
   folders,
   onBrowse: async () => undefined,
   machines: ["gpu-box", "build-server", longHost],
-  machineFolders: (machine) =>
-    machine === "gpu-box" ? [{ id: "/home/dev/model", label: "model" }] : [{ id: "/srv/ci", label: "ci" }],
   onConnectSSH: () => undefined,
   onSave: async () => undefined,
   onRemove: () => undefined,
