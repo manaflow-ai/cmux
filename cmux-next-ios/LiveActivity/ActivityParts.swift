@@ -105,14 +105,23 @@ struct AskButtons: View {
                     AskButtonLabel(title: ActivityStrings.answer, symbol: "arrow.up.right", prominent: true)
                 }
             } else {
-                HStack(spacing: 8) {
-                    ForEach(0..<min(ask.options.count, ActivityAsk.maxButtons), id: \.self) { index in // visible-only: at most 3 options (ActivityAsk.maxButtons)
-                        Button(intent: AnswerAskIntent(eventID: ask.eventID, option: index)) {
-                            AskButtonLabel(title: ask.options[index], symbol: nil, prominent: false)
-                        }
-                        .buttonStyle(ActivityButtonStyle())
-                    }
+                // Each option whole when the row has room (a long one takes more of it), else equal
+                // widths with the middle elided ("feat-c…-next"), as branch and file names read best.
+                ViewThatFits(in: .horizontal) {
+                    options(whole: true)
+                    options(whole: false)
                 }
+            }
+        }
+    }
+
+    private func options(whole: Bool) -> some View {
+        HStack(spacing: 8) {
+            ForEach(0..<min(ask.options.count, ActivityAsk.maxButtons), id: \.self) { index in // visible-only: at most 3 options (ActivityAsk.maxButtons)
+                Button(intent: AnswerAskIntent(eventID: ask.eventID, option: index)) {
+                    AskButtonLabel(title: ask.options[index], symbol: nil, prominent: false, whole: whole)
+                }
+                .buttonStyle(ActivityButtonStyle())
             }
         }
     }
@@ -153,13 +162,19 @@ struct AskButtonLabel: View {
     let title: String
     let symbol: String?
     let prominent: Bool
+    /// The title at its full width (the row checks it fits), not shrunk or elided.
+    var whole = false
 
     @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
         HStack(spacing: 5) {
             if let symbol { Image(systemName: symbol).font(.footnote.weight(.bold)) }
-            Text(title).lineLimit(1).minimumScaleFactor(0.85)
+            if whole {
+                Text(title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            } else {
+                Text(title).lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
+            }
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(prominent ? Color.black : Color.white)
