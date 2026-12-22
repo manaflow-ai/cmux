@@ -77,4 +77,14 @@ pass "fewer sites than the baseline (a note to lower the row)" "$ROW" "$CORE=fn 
 grep -q "Lower its row" "$tmp/err" || { echo "FAIL: the ratchet must say to lower the row" >&2; exit 1; }
 check "x\tnot-a-number\towner\n" "$CORE=fn f() {}" && { echo "FAIL: a bad baseline row must be refused" >&2; exit 1; }
 
+
+fail "relative process::Command::new" "" "$CORE=    let _ = process::Command::new(\"git\");"
+fail "libc::execvp" "" "$CORE=    unsafe { libc::execvp(p, a) };"
+fail "nix::unistd::fork" "" "$CORE=    let _ = unsafe { nix::unistd::fork() };"
+fail "Command::new at start of file" "" "$CORE=Command::new(\"git\");"
+pass "word-prefixed Command::new" "" "$CORE=fn f() { let _ = MyCommand::new(\"git\"); }"
+pass "path-qualified non-std Command::new" "" "$CORE=fn f() { let _ = my_helper::Command::new(\"git\"); }"
+pass "cmux_process direct import" "" "$CORE=use cmux_process::Command;
+fn f() { Command::new(\"git\").output(); }"
+
 echo "check-no-raw-spawn tests: ok"

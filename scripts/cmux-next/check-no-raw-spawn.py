@@ -60,6 +60,10 @@ ALWAYS = re.compile(
     r"|\blibc::(?:fork|vfork|posix_spawnp?|execvp?e?|execl[pe]?|forkpty)\s*\("
     r"|\bnix::unistd::fork\b"
 )
+_ALWAYS_PROCESS_CMD = re.compile(r"\b(?:std|tokio)::process::Command\b|\bprocess::Command::new\b")
+_ALWAYS_PRE_EXEC = re.compile(r"\.pre_exec\s*\(")
+_ALWAYS_LIBC = re.compile(r"\blibc::(?:fork|vfork|posix_spawnp?|execvp?e?|execl[pe]?|forkpty)\s*\(")
+_ALWAYS_NIX = re.compile(r"\bnix::unistd::fork\b")
 # `use std::process::{..., Command, ...}`, on one line or several.
 PROCESS_GROUP = re.compile(r"\buse\s+(?:std|tokio)::process::\{[^}]*\}")
 COMMAND_WORD = re.compile(r"\bCommand\b")
@@ -70,16 +74,36 @@ COMMENT = re.compile(r"^\s*(//|/\*|\*(\s|/|$))")
 # unread past its bytes (most of the 1,600 files), which keeps the guard
 # under a second.
 TRIGGERS = (b"Command", b"pre_exec", b"fork", b"posix_spawn", b"libc::exec")
+_COMMAND_NEW_NEEDLE = "Command::new"
+_COMMAND_NEW_LEN = len(_COMMAND_NEW_NEEDLE)
 
 
 def matching_lines(text: str) -> list[tuple[int, str]]:
     """Each line with a raw spawn, once, comments left out. The patterns run
     on the whole text (a regex per file, not per line)."""
-    hit_offsets = [match.start() for match in ALWAYS.finditer(text)]
-    for group in PROCESS_GROUP.finditer(text):
-        hit_offsets.extend(group.start() + word.start() for word in COMMAND_WORD.finditer(group.group()))
-    if not HELPER_COMMAND_IMPORT.search(text):
-        hit_offsets.extend(match.start() for match in COMMAND_NEW.finditer(text))
+    hit_offsets: list[int] = []
+    if "process::Command" in text:
+        hit_offsets.extend(match.start() for match in _ALWAYS_PROCESS_CMD.finditer(text))
+    if ".pre_exec" in text:
+        hit_offsets.extend(match.start() for match in _ALWAYS_PRE_EXEC.finditer(text))
+    if "libc::" in text:
+        hit_offsets.extend(match.start() for match in _ALWAYS_LIBC.finditer(text))
+    if "nix::unistd::fork" in text:
+        hit_offsets.extend(match.start() for match in _ALWAYS_NIX.finditer(text))
+    if "::process::{" in text and "Command" in text:
+        for group in PROCESS_GROUP.finditer(text):
+            g_start = group.start()
+            hit_offsets.extend(g_start + word.start() for word in COMMAND_WORD.finditer(group.group()))
+    if _COMMAND_NEW_NEEDLE in text:
+        has_helper = ("cmux_process::" in text) and bool(HELPER_COMMAND_IMPORT.search(text))
+        if not has_helper:
+            find = text.find
+            match_cmd_new = COMMAND_NEW.match
+            pos = find(_COMMAND_NEW_NEEDLE)
+            while pos != -1:
+                if match_cmd_new(text, pos) is not None:
+                    hit_offsets.append(pos)
+                pos = find(_COMMAND_NEW_NEEDLE, pos + _COMMAND_NEW_LEN)
     if not hit_offsets:
         return []
     lines = text.split("\n")
@@ -113,17 +137,17 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 path = os.path.join(dirpath, name)
                 if test_modules.contains(path):  # tests.rs, *_tests.rs, or a `#[cfg(test)] mod name;`
                     continue
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
                 try:
                     with open(path, "rb") as f:
                         raw = f.read()
-                except OSError:
+                except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
                     continue
                 if not any(word in raw for word in TRIGGERS):
                     continue
                 text = raw.decode("utf-8", errors="replace")
                 found = matching_lines(text)
                 if found:
+                    rel = os.path.relpath(path, root).replace(os.sep, "/")
                     hits[rel] = found
     return hits
 
