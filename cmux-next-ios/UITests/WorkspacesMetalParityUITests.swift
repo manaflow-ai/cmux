@@ -24,10 +24,26 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     }
 
     /// Tried in order on the UIKit list until one reorders it with no menu; kept for every later drag of the run.
-    private static let gestures = [Gesture(hold: 0.6, speed: 400), Gesture(hold: 0.55, speed: 800),
-                                   Gesture(hold: 1.2, speed: 1000), Gesture(hold: 0.7, speed: 250),
-                                   Gesture(hold: 0.5, speed: 1500)]
-    nonisolated(unsafe) private static var found: Gesture?
+    private static let gestures = [Gesture(hold: 0.6, speed: 400), Gesture(hold: 0.35, speed: 400),
+                                   Gesture(hold: 0.55, speed: 800), Gesture(hold: 1.2, speed: 1000),
+                                   Gesture(hold: 0.7, speed: 250)]
+    /// Per list, the first gesture that reordered it (each list searches once per run).
+    nonisolated(unsafe) private static var found: [String: Gesture] = [:]
+    /// This test's marks, gesture results and orders, attached to the result (the console is not exported).
+    nonisolated(unsafe) private var log: [String] = []
+
+    override func tearDown() {
+        let text = XCTAttachment(string: log.joined(separator: "\n"))
+        text.name = "marks-\(name)"
+        text.lifetime = .keepAlways
+        add(text)
+        super.tearDown()
+    }
+
+    private func note(_ line: String) {
+        print(line)
+        log.append(line)
+    }
 
     override func setUp() {
         continueAfterFailure = false
@@ -68,18 +84,18 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             guard let from else { return }
             mark("autoscroll", list, "lift \(from.identifier)")
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
-            let gesture = Self.found ?? Self.gestures[0]
+            let gesture = Self.found[list] ?? Self.found["old"] ?? Self.gestures[0]
             from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: gesture.hold, thenDragTo: edge, withVelocity: XCUIGestureVelocity(gesture.speed),
                        thenHoldForDuration: 2.5)
             mark("autoscroll", list, "dropped")
-            print("CMUX_UI_GESTURE autoscroll \(list) \(gesture)")
+            note("CMUX_UI_GESTURE autoscroll \(list) \(gesture)")
             XCTAssertFalse(menuShows(app), "\(list): the row menu opened instead of a drag")
             pause(2)
             let after = order(app)
             XCTAssertNotEqual(before, after, "\(list): the list scrolled and the row moved")
             shot(app, "autoscroll-\(list)")
-            print("CMUX_UI_ORDER autoscroll \(list) before=\(before) after=\(after)")
+            note("CMUX_UI_ORDER autoscroll \(list) before=\(before) after=\(after)")
         }
     }
 
@@ -101,9 +117,12 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             shot(app, "\(name)-\(list)-before")
             let end = goal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy))
             let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            // The UIKit list picks the gesture once; every other drag uses it.
-            let tries = list == "old" && Self.found == nil ? Self.gestures : [Self.found ?? Self.gestures[0]]
+            // Each list searches once, the UIKit list's gesture first; later drags use what each found.
+            let first = Self.found["old"].map { [$0] } ?? []
+            let tries = Self.found[list].map { [$0] }
+                ?? first + Self.gestures.filter { candidate in !first.contains { $0.description == candidate.description } }
             var after = before
+            var lifted: Gesture?
             for gesture in tries {
                 mark(name, list, "lift")
                 start.press(forDuration: gesture.hold, thenDragTo: end, withVelocity: XCUIGestureVelocity(gesture.speed),
@@ -117,19 +136,22 @@ final class WorkspacesMetalParityUITests: XCTestCase {
                 }
                 pause(2.5)
                 after = order(app)
-                print("CMUX_UI_GESTURE \(name) \(list) \(gesture) menu=\(menu) moved=\(after != before)")
+                note("CMUX_UI_GESTURE \(name) \(list) \(gesture) menu=\(menu) moved=\(after != before)")
                 if !menu, after != before {
-                    if list == "old" { Self.found = gesture }
+                    Self.found[list] = gesture
+                    lifted = gesture
                     break
                 }
-                XCTAssertTrue(tries.count > 1, "\(list): \(gesture) \(menu ? "opened the row menu" : "moved nothing")")
             }
+            XCTAssertNotNil(lifted, "\(list): no gesture tried lifted a row: \(tries)")
             shot(app, "\(name)-\(list)-after")
-            print("CMUX_UI_ORDER \(name) \(list) before=\(before) after=\(after)")
+            note("CMUX_UI_ORDER \(name) \(list) before=\(before) after=\(after)")
             XCTAssertNotEqual(before, after, "\(list): the drop moved \(from)")
             ends[list] = after
         }
         XCTAssertEqual(ends["metal"], ends["old"], "\(name): the Metal list ends as the UIKit list does")
+        XCTAssertEqual(Self.found["metal"]?.description, Self.found["old"]?.description,
+                       "the gesture that lifts a row on the UIKit list lifts it on the Metal list")
     }
 
     // MARK: Scenes
@@ -190,6 +212,31 @@ final class WorkspacesMetalParityUITests: XCTestCase {
         }
     }
 
+    // MARK: Launch drawer
+
+    /// Each list opens with the search drawer as the other does: the mock list is about a screen tall, and the
+    /// UICollectionView list starts with Search tucked under the bar. The search ledger's notes (what the tuck did,
+    /// the list's content height then) go to the marks.
+    @MainActor func testLaunchDrawer() {
+        var shown: [String: Bool] = [:]
+        for list in Self.lists {
+            let app = launch(list, env: ["CMUX_MOBILE_SEARCH_LEDGER": "1"])
+            defer { app.terminate() }
+            XCTAssertTrue(row(app, "ws-web").waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
+            pause(1.5)
+            let field = app.searchFields.firstMatch
+            let bar = app.navigationBars.firstMatch
+            let visible = field.exists && field.frame.height > 20 && field.frame.minY >= bar.frame.maxY - 1
+            shown[list] = visible
+            shot(app, "launch-drawer-\(list)")
+            let ledger = app.descendants(matching: .any)["search.ledger"]
+            let value = ledger.exists ? (ledger.value as? String ?? "") : "none"
+            let head = value.components(separatedBy: " trace=").first ?? value
+            note("CMUX_UI_DRAWER \(list) shown=\(visible) field=\(field.exists ? "\(field.frame)" : "none") bar=\(bar.frame) \(head)")
+        }
+        XCTAssertEqual(shown["metal"], shown["old"], "the search drawer at launch: \(shown)")
+    }
+
     // MARK: Helpers
 
     @MainActor
@@ -208,7 +255,8 @@ final class WorkspacesMetalParityUITests: XCTestCase {
 
     @MainActor
     private func row(_ app: XCUIApplication, _ id: String) -> XCUIElement {
-        app.buttons.matching(identifier: "workspace.row.\(id)").firstMatch
+        // Any type: the UIKit list's cell is a button with a menu (a pop-up button to newer XCUITest).
+        app.descendants(matching: .any).matching(identifier: "workspace.row.\(id)").firstMatch
     }
 
     @MainActor
@@ -247,7 +295,7 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     }
 
     private func mark(_ name: String, _ list: String, _ step: String) {
-        print("CMUX_UI_MARK \(name) \(list) \(step) \(String(format: "%.3f", Date().timeIntervalSince1970))")
+        note("CMUX_UI_MARK \(name) \(list) \(step) \(String(format: "%.3f", Date().timeIntervalSince1970))")
     }
 
     @MainActor
