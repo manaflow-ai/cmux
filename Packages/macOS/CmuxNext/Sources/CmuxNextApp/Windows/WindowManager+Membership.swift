@@ -82,7 +82,7 @@ extension WindowManager {
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
-            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
+            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: state.workspaceID.flatMap { !spacesShown && pinSelections[$0]?.window == window.id || services.workspace(id: $0)?.isAnyHome == true ? $0 : nil }) // also a shown Home: no row of a space (one for all, spaces-overhaul-DESIGN.md rule 5), its store Home pinned to none (home-focus)
             // A window waiting for the workspace it just created in a new
             // or empty room keeps that room (asked only when the room shows nothing).
             if visible.isEmpty, !claims.pending.values.contains(window.id),
