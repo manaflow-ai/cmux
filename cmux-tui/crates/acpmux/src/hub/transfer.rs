@@ -409,43 +409,11 @@ impl Hub {
         }
         // The draft's attachments, with the draft's text in `session.json`.
         self.import_draft_attachments(bundle, &meta.id);
-        let restored = match guarded {
-            // A history-later move's receive bundle is read by nothing after its finish: its
-            // transcript becomes the home folder's file by a link, not a copy under the freeze.
-            // A move's receive bundle (`live`) is read by nothing after its finish either, which
-            // removes it: its transcripts are linked too, not copied under the freeze (a Claude
-            // chat's is 1.6 GB of a 7 GB chat; cmux#54461).
-            None if staged.is_some_and(|s| s.history_later) => {
-                crate::qos::off_worker(|| crate::native::restore_linked(bundle, &meta))
-                    .unwrap_or_default()
-            }
-            // Auto mode's Cloud copy is the chat itself: its files replace the ones here.
-            None if the_chat => {
-                crate::qos::off_worker(|| crate::native::restore_replacing(bundle, &meta))
-                    .unwrap_or_default()
-            }
-            None if matches!(live, Live::Moved(_) | Live::MovedVm(_)) => {
-                crate::qos::off_worker(|| crate::native::restore_linked(bundle, &meta))
-                    .unwrap_or_default()
-            }
-            None => {
-                crate::qos::off_worker(|| crate::native::restore(bundle, &meta)).unwrap_or_default()
-            }
-            // A guarded chat keeps its agent session only with its file: a failed restore fails
-            // the import, like its events.
-            Some(g) => {
-                let restored = crate::native::guarded_plan(bundle, &meta)
-                    .map_err(anyhow::Error::msg)
-                    .and_then(|plan| crate::native::restore_guarded(&plan, g.replace_native));
-                match restored {
-                    Ok(n) => n,
-                    Err(e) => {
-                        self.drop_failed_import(&meta);
-                        return Err(RpcError::new(-32000, format!("transfer.native: {e:#}")));
-                    }
-                }
-            }
-        };
+        let link = staged.is_some_and(|s| s.history_later) || moved_in;
+        let restored = self
+            .restore_imported_native(bundle, &meta, guarded, link, the_chat, replace_durable)
+            .await
+            .inspect_err(|_| self.drop_failed_import(&meta))?;
         steps.step("native");
         // Its images: a chat that shows none is no move (`prompt_images.rs`). An image the
         // source had pruned is not in the bundle, and the chat shows it as missing.
@@ -465,7 +433,7 @@ impl Hub {
         // as a move and lost the rest (`native::restore*` answered a count, and was unwrapped).
         let unacked =
             {
-                let mut unacked = crate::qos::off_worker(|| crate::native::unacked(bundle, &meta));
+                let mut unacked = self.unacked_imported_native(bundle, &meta).await;
                 unacked.extend(super::prompt_images::unacked_images(bundle).into_iter().map(
                     |id| format!("{}/{id}: image not kept", super::prompt_images::BUNDLE_DIR),
                 ));
