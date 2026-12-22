@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "build": "5099425556301",
+  "notes": "notes/5099425556301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87801,
+      "title": "feat(acpmux): seamless vmBoundary peer starts, full-access move preservation, and 1:1 antigravity mapping",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85236,
+      "title": "feat: add signed Linux package install resources",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87276,
+      "title": "Narrow Swift import access in CmuxNext",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87276/hv-a6d6331d6725-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87569,
+      "title": "perf(swift): evict 31 isolated Sidebar/Layout/Tabs tests from CmuxNextAppTests",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87576,
+      "title": "ci(web): skip idle base-verdict waits, dedupe preflight web builds, and hand off base-flaky exemptions",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87579,
+      "title": "ci(ios): stop macOS/webviews PRs from waking test-ios, ios-verify-auto, and ios-e2e",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87814,
+      "title": "Clean up after the client-config test split: formatting and a stale baseline row",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
