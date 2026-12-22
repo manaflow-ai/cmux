@@ -101,20 +101,22 @@ final class RemoteLayerAccessibility {
     /// (VoiceOver sets it on the app it reads). Without it an `NSHostingView` has no accessibility children in its own
     /// process: the tree cmux mirrors, and `cmux helper tree` prints, was one empty group for every SwiftUI helper.
     static func enableClientAccessibility(_ app: NSApplication) {
-        // crash-allow: NSApplication implements accessibilitySetValue:forAttribute: (AppKit's NSAccessibility methods);
-        // asked through the runtime because the Swift name is deprecated. Skipped if it ever goes.
-        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        // Asked through the runtime because the Swift name is deprecated. Skipped if it ever goes.
+        let setter = #selector(RemoteLayerAttributeMethods.setAttribute(_:named:))
         guard app.responds(to: setter) else { return }
         _ = app.perform(setter, with: NSNumber(value: true), with: "AXEnhancedUserInterface")
     }
 }
 
-/// AppKit's older accessibility methods on `NSObject`, declared so ``RemoteLayerAXElement`` takes their selectors with
-/// `#selector`. Nothing conforms: it asks `responds(to:)` first.
+/// AppKit's older accessibility methods on `NSObject`, declared so their selectors come from `#selector`. Nothing
+/// conforms: a caller asks `responds(to:)` first.
 @objc protocol RemoteLayerAttributeMethods {
     @objc(accessibilityAttributeNames) func attributeNames() -> [String]
     @objc(accessibilityAttributeValue:) func attributeValue(_ name: String) -> Any?
+    @objc(accessibilitySetValue:forAttribute:) func setAttribute(_ value: Any?, named name: String)
     @objc(accessibilityIsIgnored) func isIgnored() -> Bool
+    @objc(accessibilityActionNames) func actionNames() -> [String]
+    @objc(accessibilityPerformAction:) func performAction(_ name: String)
 }
 
 /// An accessibility element read by its methods. AppKit's views and cells declare `NSAccessibilityProtocol`;

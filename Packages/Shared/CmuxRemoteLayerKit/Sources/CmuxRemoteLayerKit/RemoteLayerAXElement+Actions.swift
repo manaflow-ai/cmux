@@ -26,8 +26,7 @@ extension RemoteLayerAXElement {
 
     var verbs: [Verb] {
         // AppKit's own list for the element, which it gives an assistive app; asked by name, its Swift name is deprecated.
-        // crash-allow: read only when the object implements it (``read(_:)``)
-        let names = read(NSSelectorFromString("accessibilityActionNames")) as? [String] ?? []
+        let names = read(#selector(RemoteLayerAttributeMethods.actionNames)) as? [String] ?? []
         var verbs = Self.methods.filter { names.contains($0.name) || implements($0.method) }.map(\.verb)
         if names.contains(Self.scrollToVisible) { verbs.append(.scrollToVisible) }
         if view?.acceptsFirstResponder == true { verbs.append(.focus) }
@@ -67,8 +66,7 @@ extension RemoteLayerAXElement {
     }
 
     private func performNamed(_ name: String) {
-        // crash-allow: asked only of an object that implements it (checked on the next line)
-        let method = NSSelectorFromString("accessibilityPerformAction:")
+        let method = #selector(RemoteLayerAttributeMethods.performAction(_:))
         guard object.responds(to: method) else { return }
         _ = object.perform(method, with: name)
     }

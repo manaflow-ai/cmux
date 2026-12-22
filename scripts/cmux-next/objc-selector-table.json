@@ -248,10 +248,12 @@
    "27.2.1": true
   },
   "NSButton call:mouseEntered/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSButton call:mouseExited/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSButton call:mouseUp/1": {
    "26.5.2": true,
@@ -1201,7 +1203,8 @@
   },
   "NSTextField call:accessibilityValue/0": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSTextField call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -1586,6 +1589,9 @@
    "26.5.1": true,
    "26.6": true,
    "27.2.1": true
+  },
+  "NSView call:accessibilityHitTest/1": {
+   "27.0.1": true
   },
   "NSView call:accessibilityValue/0": {
    "26.5.2": true,
@@ -2077,7 +2083,8 @@
   },
   "NSWindow call:center/0": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSWindow call:close/0": {
    "26.5.2": true,
@@ -2143,15 +2150,18 @@
   },
   "NSWindow call:miniaturize/1": {
    "27.2.1": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSWindow call:performClose/1": {
    "27.2.1": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSWindow call:performDrag/1": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSWindow call:performKeyEquivalent/1": {
    "26.5.2": true,
@@ -2164,11 +2174,13 @@
   },
   "NSWindow call:performMiniaturize/1": {
    "27.2.1": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSWindow call:performZoom/1": {
    "27.2.1": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSWindow call:removeChildWindow/1": {
    "27.0.1": true,
@@ -2208,7 +2220,8 @@
   },
   "NSWindow call:setContentSize/1": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSWindow call:setFrame/2:display": {
    "26.5.2": true,
@@ -2221,15 +2234,18 @@
   },
   "NSWindow call:setFrame/3:display,animate": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSWindow call:setFrameOrigin/1": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSWindow call:setFrameTopLeftPoint/1": {
    "26.3": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0.1": true
   },
   "NSWindow call:standardWindowButton/1": {
    "26.5.2": true,
@@ -2242,7 +2258,8 @@
   },
   "NSWindow call:toggleFullScreen/1": {
    "27.2.1": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSWindow call:zoom/1": {
    "27.0": true,
