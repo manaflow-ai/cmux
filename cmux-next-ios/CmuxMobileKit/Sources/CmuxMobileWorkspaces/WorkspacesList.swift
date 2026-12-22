@@ -790,11 +790,12 @@ public struct WorkspacesList: View {
                 }
             }
             var items: Set<String> = []
+            let canArchive = creator.archiveTest()
             for id in patch.rows.union(patch.runEnds) {
                 let key = WorkspacesListModel.rowID(id)
                 guard case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
                 model.items[key] = .row(rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none,
-                                                 pending: input.pending, tracks: input.tracks))
+                                                 pending: input.pending, tracks: input.tracks, canArchive: canArchive))
                 items.insert(key)
             }
             model.patchedFrom = model.version
@@ -871,6 +872,8 @@ public struct WorkspacesList: View {
         let rights = input.rights
         let pending = input.pending
         let tracks = input.tracks
+        // The arrangement backend found once for every row (`archiveTest`), not twice a row.
+        let canArchive = creator.archiveTest()
         var model = WorkspacesListModel()
         if let reuse { model.items.reserveCapacity(reuse.count + 64) }
         func put(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
@@ -901,12 +904,14 @@ public struct WorkspacesList: View {
                 let ws = list[index]
                 let entry: (String, WorkspacesListItem)
                 if let reuse {
-                    entry = reuse.row(ws, inbox: inbox, selected: selectedWorkspaceID, canArchive: { creator.canArchive($0) }) {
-                        rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks)
+                    entry = reuse.row(ws, inbox: inbox, selected: selectedWorkspaceID, canArchive: canArchive) {
+                        rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks,
+                                 canArchive: canArchive)
                     }
                 } else {
                     entry = (WorkspacesListModel.rowID(ws.id),
-                             .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks)))
+                             .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks,
+                                           canArchive: canArchive)))
                 }
                 pages.mark(entry.0, at: first + index)
                 entries.append(entry)
@@ -1139,9 +1144,9 @@ public struct WorkspacesList: View {
     /// worked out once per pass: the same answers as `canManage`, `canArrange`
     /// and `canDuplicate` for this workspace.
     private func rowModel(_ ws: Workspace, _ inbox: WorkspaceInbox, _ names: [String: String], rights: WorkspaceCreator.MacRights,
-                          pending: Set<String>, tracks: Bool) -> WorkspaceRowModel {
+                          pending: Set<String>, tracks: Bool, canArchive: (Workspace) -> Bool) -> WorkspaceRowModel {
         WorkspaceRowModel.make(ws, inbox: inbox, names: names, rights: rights, pending: pending, tracks: tracks,
-                               compact: compactList, selected: selectedWorkspaceID, canArchive: { creator.canArchive($0) })
+                               compact: compactList, selected: selectedWorkspaceID, canArchive: canArchive)
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or

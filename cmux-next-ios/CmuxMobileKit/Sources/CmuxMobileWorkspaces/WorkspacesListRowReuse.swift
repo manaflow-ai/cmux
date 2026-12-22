@@ -47,10 +47,32 @@ final class WorkspacesListRowReuse {
     /// A reused build's `patchedMoves`: not an item; the sections may differ from the last model's.
     static let structural = "rows.came.or.went"
 
-    private struct Kept {
-        var id: String
-        var key: String
-        var item: WorkspacesListItem
+    /// A class: a kept row is handed on by reference (a row model is a workspace of a dozen strings, and each copy
+    /// retained them all).
+    private final class Kept {
+        let id: String
+        let key: String
+        let item: WorkspacesListItem
+        let model: WorkspaceRowModel
+
+        init(id: String, key: String, model: WorkspaceRowModel) {
+            self.id = id
+            self.key = key
+            self.model = model
+            item = .row(model)
+        }
+
+        /// Whether this row is the one a new build would make for `ws` now.
+        func holds(_ ws: Workspace, inbox: WorkspaceInbox, selected: String?, ends: Set<String>, pinnedChanged: Bool,
+                   canArchive: (Workspace) -> Bool) -> Bool {
+            guard model.workspace == ws, model.isSelected == (ws.id == selected),
+                  model.status == inbox.status(ws) else { return false }
+            if ws.isPinned, pinnedChanged, model.canArrange { return false }
+            if !ends.isEmpty, model.canArrange, ends.contains(ws.id) { return false }
+            // The Mac's sidebar document is not part of any input: read again for the rows that ask it.
+            if model.canArrange, model.canArchive != canArchive(ws) { return false }
+            return true
+        }
     }
 
     private var kept: [Kept] = []
@@ -108,20 +130,21 @@ final class WorkspacesListRowReuse {
     /// The row of `ws`: the kept one when it still holds, else `make()`'s.
     func row(_ ws: Workspace, inbox: WorkspaceInbox, selected: String?, canArchive: (Workspace) -> Bool,
              make: () -> WorkspaceRowModel) -> (String, WorkspacesListItem) {
-        if usable, let at = find(ws.id), case let .row(model) = kept[at].item,
-           Self.holds(model, ws, inbox: inbox, selected: selected, ends: ends, pinnedChanged: pinnedChanged,
-                      canArchive: canArchive) {
-            reused += 1
+        if usable, let at = find(ws.id) {
             let entry = kept[at]
-            next.append(entry)
-            return (entry.key, entry.item)
+            if entry.holds(ws, inbox: inbox, selected: selected, ends: ends, pinnedChanged: pinnedChanged,
+                           canArchive: canArchive) {
+                reused += 1
+                next.append(entry)
+                return (entry.key, entry.item)
+            }
         }
         made += 1
         let key = WorkspacesListModel.rowID(ws.id)
         if usable { madeKeys.insert(key) }
-        let item = WorkspacesListItem.row(make())
-        next.append(Kept(id: ws.id, key: key, item: item))
-        return (key, item)
+        let entry = Kept(id: ws.id, key: key, model: make())
+        next.append(entry)
+        return (key, entry.item)
     }
 
     /// Ends the build of the model `version`: its rows are the ones kept for the next.
@@ -167,18 +190,6 @@ final class WorkspacesListRowReuse {
         keptBasis = nil
         keptRuns = [:]
         keptPinned = []
-    }
-
-    /// Whether `model`, made from the kept build, is the row a new one would make for `ws` now.
-    private static func holds(_ model: WorkspaceRowModel, _ ws: Workspace, inbox: WorkspaceInbox, selected: String?,
-                              ends: Set<String>, pinnedChanged: Bool, canArchive: (Workspace) -> Bool) -> Bool {
-        guard model.workspace == ws, model.isSelected == (ws.id == selected),
-              model.status == inbox.status(ws) else { return false }
-        if ws.isPinned, pinnedChanged, model.canArrange { return false }
-        if !ends.isEmpty, model.canArrange, ends.contains(ws.id) { return false }
-        // The Mac's sidebar document is not part of any input: read again for the rows that ask it.
-        if model.canArrange, model.canArchive != canArchive(ws) { return false }
-        return true
     }
 
     /// The kept row of `id`: the next one in order, one a few further (rows before it went), or by its place.

@@ -21,7 +21,9 @@ enum WorkspacesListItem: Equatable {
     case folder(WorkspaceFolderHeaderModel)
     /// One Mac's folded line (offline, not linked, or failed).
     case fold(WorkspaceFoldLineModel)
-    case row(WorkspaceRowModel)
+    /// Boxed: an item is copied into the model's sections, its items and the lists' caches, and a row model held in
+    /// place is a workspace of a dozen strings, each retained on every copy.
+    indirect case row(WorkspaceRowModel)
     /// Placeholder rows under the Mac lines while a Mac links.
     case loading
 
