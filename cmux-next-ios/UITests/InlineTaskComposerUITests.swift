@@ -19,7 +19,8 @@ final class InlineTaskComposerUITests: XCTestCase {
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
-            let app = launch()
+            // The Mac takes 4 s to make the workspace, so "Starting on <Mac>" is held on screen.
+            let app = launch(["-cmux-mobile-mock-create-delay", "4"])
             XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30), "the inline composer\n\(app.debugDescription)")
             settle()
             shoot(app, "\(mode)-1-rest")
@@ -60,7 +61,7 @@ final class InlineTaskComposerUITests: XCTestCase {
             settle()
             send.tap()
             XCTAssertTrue(waitGone(send), "the composer collapsed on send")
-            XCTAssertTrue(app.descendants(matching: .any)["workspaces.inlineComposer.starting"].waitForExistence(timeout: 5),
+            XCTAssertTrue(app.descendants(matching: .any)["workspaces.inlineComposer.starting"].waitForExistence(timeout: 3),
                           "the capsule says it is starting\n\(app.debugDescription)")
             shoot(app, "\(mode)-6a-creating")
             let list = app.navigationBars["Workspaces"]

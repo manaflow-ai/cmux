@@ -211,6 +211,8 @@ struct InlineTaskComposer: View {
                         .font(theme.type.body)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(starting)
                         .accessibilityIdentifier("workspaces.inlineComposer.starting")
                 } else {
                     field
