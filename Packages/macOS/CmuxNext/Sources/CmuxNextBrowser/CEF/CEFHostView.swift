@@ -468,7 +468,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        tab?.pageThemeDidChange()
+        tab?.pageThemeDidChange(appearanceChanged: true)
     }
 
     override func viewWillMove(toSuperview newSuperview: NSView?) {

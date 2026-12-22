@@ -171,6 +171,30 @@ import Testing
         #expect(tab.sentBackgroundARGB == PageBackground.engineDefaultARGB)
     }
 
+    /// The same drop on a tab pinned to Light: the app's appearance change sends its page no new scheme, yet Chromium
+    /// drops the page background with it (a tagged build went from white to the pane's dark ground), so it goes again.
+    @Test func anAppearanceChangeSendsThePinnedPageBackgroundAgain() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.window.appearance = NSAppearance(named: .aqua)
+        let tab = try await rig.settledTab(answer: "\"light\"")
+        await rig.until(seconds: 1) { ShimLog.evaluates > 1 }
+        if ShimLog.evaluates > 1 { rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#) }
+        tab.applyColorScheme(.light)
+        try #require(tab.sentColorScheme == "light", "SETUP: the page is on the light scheme")
+        let reads = ShimLog.evaluates, sent = ShimLog.backgrounds.count
+
+        rig.window.appearance = NSAppearance(named: .darkAqua)
+        await rig.until { ShimLog.evaluates > reads }
+        #expect(ShimLog.evaluates > reads, "the appearance change reads the pinned page's background")
+        #expect(tab.sentColorScheme == "light", "the pinned page keeps its scheme")
+        rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#)
+        await rig.until { ShimLog.backgrounds.count > sent }
+        #expect(ShimLog.backgrounds.count > sent, "the pinned page's background goes again")
+        #expect(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "Chromium's white")
+        #expect(ShimLog.transparent.last == 0, "and the page stays opaque")
+    }
+
     // MARK: Rig (as CEFFirstPaintBaseTests')
 
     @MainActor final class Rig {
