@@ -83,8 +83,9 @@ func whiteContext(_ size: CGSize, scale: CGFloat) -> CGContext? {
 
     /// Continuous corners draw the pixels Core Animation draws for `cornerCurve = .continuous`, at radii whose corner
     /// fits (1.528 r within half the shorter side) and at radii past that up to a capsule (r = half the height: an
-    /// unread badge), from the shapes measured off Core Animation's own drawing at each fit ratio. The published
-    /// cubics, and a capsule bent toward the circular one, drew 41 to 195 levels off at these cases (core lane, e4dbff20).
+    /// unread badge), from the shapes measured off Core Animation's own drawing at each fit ratio. Until b7491f07's
+    /// successor the shader tested the continuous flag as bit 4 while quads carry it as bit 16, so every continuous
+    /// corner drew circular: 41 to 195 levels off at these cases (core lanes on e4dbff20 and b7491f07).
     @MainActor @Test func continuousCornersMatchCoreAnimation() throws {
         let cases: [(CGSize, CGFloat)] = [
             (CGSize(width: 120, height: 40), 6), (CGSize(width: 120, height: 40), 8), (CGSize(width: 120, height: 40), 12),
@@ -141,7 +142,7 @@ func whiteContext(_ size: CGSize, scale: CGFloat) -> CGContext? {
     }
 
     /// Core Animation's corner is measured at every fit ratio, and the corner that fits lies within a hundredth of a
-    /// radius of the published cubics (the same curve; the cubics alone still drew it 1.4% of the radius off).
+    /// radius of the published cubics (b7491f07's lane: within 1e-4 radii up to b = 0.6).
     @Test func theCornerIsMeasuredFromCoreAnimationAtEveryFitRatio() throws {
         let cubic = ListContinuousCorner.outline()
         for slice in 0..<ListContinuousCorner.slices {

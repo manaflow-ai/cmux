@@ -156,7 +156,7 @@ enum ListShaders {
     }
 
     float shape_distance(float2 local, float2 size, float radius, uint corners, texture2d_array<float> field) {
-        return (corners & 16u) != 0 ? continuous_distance(local, size, radius, corners, field)
+        return (corners & \(ListQuad.continuousCorners)u) != 0 ? continuous_distance(local, size, radius, corners, field)
                                     : rounded_distance(local, size, radius, corners);
     }
 

@@ -8,9 +8,10 @@ import simd
 /// CPU (`field`) and uploaded once per renderer, and only by a renderer that draws a continuous corner: the list's
 /// other shapes bind a 1-texel array in its place.
 ///
-/// The shape is measured from Core Animation's own drawing (`measuredOutline`), not from the published three-cubic
-/// approximation (`cubics`, kept as the fallback when the measurement can't be made): that one drew the edge up to 1.4%
-/// of the radius away from Core Animation's (the core lane on 2ccd449f: 41 levels at a 12 px radius, 127 at 36 px).
+/// The shape is measured from Core Animation's own drawing (`measuredOutline`); the published three-cubic curve
+/// (`cubics`) is the fallback when the measurement can't be made. The two agree where the corner fits (within 1e-4
+/// radii, `ListCornerTests`); a corner that does not fit is the same curve cut off at the middle of the short side,
+/// not a circular one, which the measurement gives directly.
 ///
 /// A corner fits when it starts `extent` radii along its edges within half the shorter side. One that does not (an
 /// unread badge's capsule, a short pill) is a different shape, and Core Animation's is not a circular one: each field
