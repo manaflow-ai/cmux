@@ -120,7 +120,7 @@ extension ListRenderer {
     /// Pens from the glyph's absolute position on screen. The quarter pixel the pen falls in; the atlas draws each
     /// quarter as CoreGraphics' default text drawing draws any position inside it (ListGlyphAtlas.rasterize). Worked out
     /// in Double, in CoreGraphics' order (line origin plus glyph position, then the screen's scale), and on its grid of
-    /// 1/64 pixel: a pen 1/1024 pixel short of a pixel is drawn from that pixel, not the one before
+    /// 1/1024 pixel: a pen 1/4096 pixel short of a pixel is drawn from that pixel, not the one before
     /// (ListRenderTests.textLandsOnThePlatformsPixelsAtEveryOffset sweeps every 1/128 pixel).
     private func placeRun(_ item: ListDrawItem, range: Range<Int>, display: ListRowDisplay, originX: Double, dx: Double,
                           scale: Double, lightInk: Bool) -> ListGlyphRun {
@@ -139,7 +139,7 @@ extension ListRenderer {
     }
 
     /// Pens as Core Text puts them drawing the line into a text layer's own bitmap whose top-left is `rasterOrigin`:
-    /// the line's pen rounded to a pixel of the bitmap, each glyph's position from there on the 1/64 pixel grid, its
+    /// the line's pen rounded to a pixel of the bitmap, each glyph's position from there on the 1/1024 pixel grid, its
     /// quarter-pixel phase from that, and the baseline rounded to a pixel of the bitmap.
     private func placeRun(_ item: ListDrawItem, range: Range<Int>, display: ListRowDisplay, rasterOrigin: CGPoint,
                           scale: Double, lightInk: Bool) -> ListGlyphRun {
@@ -160,7 +160,7 @@ extension ListRenderer {
         return run
     }
 
-    /// A pen at `x` pixels: the pixel it is drawn from and its quarter pixel, on CoreGraphics' 1/64 pixel grid.
+    /// A pen at `x` pixels: the pixel it is drawn from and its quarter pixel, on CoreGraphics' 1/1024 pixel grid.
     static func pen(_ x: Double) -> (whole: Double, subpixel: Int) {
         let snapped = (x * penGrid).rounded() / penGrid
         let whole = snapped.rounded(.down)
