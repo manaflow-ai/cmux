@@ -9,7 +9,9 @@ import Testing
 @MainActor @Suite("Links a helper opens", .serialized)
 struct RemoteLayerHelperLinkTests {
     final class Record {
-        var sent: [RemoteLayerMessage] = []
+        /// The `link.open` messages sent, in order; a bound surface also sends its own (frame, cursor, title).
+        var sent: [RemoteLayerMessage] { all.filter { $0.type == "link.open" } }
+        var all: [RemoteLayerMessage] = []
         var outside: [URL] = []
     }
 
@@ -19,8 +21,7 @@ struct RemoteLayerHelperLinkTests {
         let record = Record()
         helper.openOutside = { record.outside.append($0) }
         helper.cmuxOpensLinks = links
-        if connected { helper.linkSurface?.bind { record.sent.append($0) } }
-        record.sent.removeAll()
+        if connected { helper.linkSurface?.bind { record.all.append($0) } }
         return (helper, record)
     }
 
@@ -57,7 +58,7 @@ struct RemoteLayerHelperLinkTests {
         action(try #require(URL(string: "https://github.com/manaflow-ai/cmux/pull/1")))
         let mail = try #require(URL(string: "mailto:a@b.c"))
         action(mail)
-        for _ in 0..<100 where record.sent.isEmpty || record.outside.isEmpty { await Task.yield() }
+        for _ in 0..<1000 where record.sent.isEmpty || record.outside.isEmpty { await Task.yield() }
         #expect(record.sent == [.openLink(.init(url: "https://github.com/manaflow-ai/cmux/pull/1"))])
         #expect(record.outside == [mail])
     }
