@@ -1599,7 +1599,8 @@
               "agents.commitAttribution",
               "agents.claudeCodeInboxRelay",
               "agents.desktopSessions.enabled",
-              "app.warnBeforeClosingAgentSession"
+              "app.warnBeforeClosingAgentSession",
+              "app.closeAgentChat"
             ],
             "title" : {
               "key" : "settings.pageGroup.agentDefaults",
@@ -10002,6 +10003,169 @@
       "title" : {
         "key" : "settings.app.warnBeforeClosingAgentSession",
         "text" : "Warn Before Closing a Working Agent"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "keep",
+        "end",
+        "ask"
+      ],
+      "agent_refusal" : "destructive",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.closeAgentChatKeep",
+            "text" : "Keep Session Running"
+          },
+          "value" : "keep"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.closeAgentChatEnd",
+            "text" : "End Session"
+          },
+          "value" : "end"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.closeAgentChatAsk",
+            "text" : "Ask Each Time"
+          },
+          "value" : "ask"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "keep",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.tabs",
+        "text" : "Tabs"
+      },
+      "help" : {
+        "key" : "settings.app.closeAgentChat.help",
+        "text" : "What closing a chat tab does to its agent. An ended chat stays in Chats and resumes on its next message."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "app.closeAgentChat",
+      "keywords" : [
+        "close",
+        "confirm",
+        "warn",
+        "agent",
+        "chat",
+        "claude",
+        "codex",
+        "session",
+        "end",
+        "stop",
+        "background",
+        "cmd-w"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "app",
+        "closeAgentChat"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:app.closeAgentChat"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.app.closeAgentChat",
+        "text" : "When Closing an Agent Chat"
       },
       "validation" : "portable"
     },

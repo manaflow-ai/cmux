@@ -60,6 +60,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `tabs.swapCmdTAndCmdN` | boolean | `false` |  | Swap Cmd-T and Cmd-N. Cmd-T opens a workspace and Cmd-N opens a tab. |
 | `app.warnBeforeClosingTab` | boolean | `true` |  | Warn Before Closing a Running Program |
 | `app.warnBeforeClosingAgentSession` | boolean | `true` |  | Warn Before Closing a Working Agent |
+| `app.closeAgentChat` | string | `"keep"` | `keep`, `end`, `ask` | When Closing an Agent Chat. What closing a chat tab does to its agent. An ended chat stays in Chats and resumes on its next message. |
 | `app.quitBehavior` | string | `"keep"` | `keep`, `end-keep-layout`, `end-everything` | When Quitting. Terminals run in cmux-tui and keep running after cmux quits unless you end them. |
 | `app.confirmQuit` | boolean | `true` |  | Ask Before Quitting Ends Agents or Terminals. Ask before Cmd-Q ends agents or terminals. |
 | `app.warnBeforeQuitShortcut` | boolean | `true` |  | Warn Before Quitting with ⌘Q. ⌘Q asks before quitting; press it again to quit. The Quit menu item and the Dock quit at once. |
