@@ -171,10 +171,19 @@ struct VoiceControlTests {
         await until { control.phase == .listening }
     }
 
-    @Test func aLongSilenceTurnsItOff() async {
-        let control = await started(sleep: { duration in
+    /// The quiet is counted while it listens. A person reading the microphone question, or a slow download of
+    /// the model, is not quiet: voice went off by itself behind a question left up for five minutes.
+    @Test func aLongSilenceTurnsItOffAndGettingReadyIsNoSilence() async {
+        let control = VoiceControl(sleep: { duration in
             if duration < VoiceControl.quiet { try await Task.sleep(for: .seconds(600)) }
         })
+        control.install(app, listener: { [listener] in listener })
+        control.start()
+        listener.hears(.preparing(0.5))
+        await until { control.phase == .preparing(0.5) }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(control.phase == .preparing(0.5))
+        listener.hears(.ready)
         await until { control.phase == .off }
         #expect(listener.stops >= 1)
     }

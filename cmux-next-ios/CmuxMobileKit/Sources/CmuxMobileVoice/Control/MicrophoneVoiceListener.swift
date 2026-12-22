@@ -30,6 +30,8 @@ final class MicrophoneVoiceListener: VoiceListening {
     private let model: any VoiceSpeechModel
     private let permission: MicrophonePermission
     private var engine: AVAudioEngine?
+    /// This listener's hold on the audio session, while it has one.
+    private var claim: Int?
     private var working: Task<Void, Never>?
     private var watching: Task<Void, Never>?
 
@@ -74,8 +76,12 @@ final class MicrophoneVoiceListener: VoiceListening {
         guard !Task.isCancelled else { return }
         let sound: AsyncStream<[Float]>
         do {
-            sound = try openMicrophone()
+            sound = try await openMicrophone()
+        } catch is CancellationError {
+            closeMicrophone()
+            return
         } catch {
+            closeMicrophone()
             log.error("microphone: \(String(describing: error), privacy: .public)")
             sink.yield(.failed(.microphoneFailed))
             return
@@ -101,10 +107,10 @@ final class MicrophoneVoiceListener: VoiceListening {
     }
 
     /// The microphone's sound as the model takes it.
-    private func openMicrophone() throws -> AsyncStream<[Float]> {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
-        try session.setActive(true)
+    private func openMicrophone() async throws -> AsyncStream<[Float]> {
+        let claim = try await VoiceAudioLine.shared.claim()
+        self.claim = claim
+        try Task.checkCancellation()
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -127,11 +133,12 @@ final class MicrophoneVoiceListener: VoiceListening {
     }
 
     private func closeMicrophone() {
-        guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        self.engine = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+        guard let claim else { return }
+        self.claim = nil
+        Task { await VoiceAudioLine.shared.release(claim) }
     }
 
     /// A phone call or Siri takes the microphone and gives it back; headphones coming or going restart it.
@@ -155,6 +162,26 @@ final class MicrophoneVoiceListener: VoiceListening {
                 }
             }
         }
+    }
+}
+
+/// The app's audio session for listening, off the main thread (taking it can wait on the audio server). A
+/// release that comes after a newer claim leaves the session to it.
+private actor VoiceAudioLine {
+    static let shared = VoiceAudioLine()
+    private var claims = 0
+
+    func claim() throws -> Int {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
+        try session.setActive(true)
+        claims += 1
+        return claims
+    }
+
+    func release(_ claim: Int) {
+        guard claim == claims else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 

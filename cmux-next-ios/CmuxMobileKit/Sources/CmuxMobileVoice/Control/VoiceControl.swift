@@ -153,10 +153,10 @@ public final class VoiceControl {
                 self.hear(event)
             }
         }
-        waitForSpeech()
     }
 
     private func silenceMicrophone() {
+        silence?.cancel()
         listening?.cancel()
         listening = nil
         listener?.stop()
@@ -171,6 +171,8 @@ public final class VoiceControl {
             case .preparing, .paused: phase = .listening
             default: break
             }
+            // Counted from here: the permission question and the model's download take the time they take.
+            waitForSpeech()
         case .partial(let words):
             let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { return }
