@@ -3,6 +3,7 @@ import Foundation
 /// What the Pair Another Machine card shows: the invite's phase (the mint, then the socket's frames, then the
 /// countdown) and, once a machine arrived, Add Server's step for its code.
 nonisolated enum PairInviteStep: Equatable, Sendable {
+    case introduction
     case minting
     /// The invite shows; no machine has used it yet.
     case showing(PairInvite)
@@ -47,6 +48,7 @@ private nonisolated enum PairInvitePhase: Equatable {
 extension PairInviteModel {
     /// The card's step at `now`.
     func step(now: Date = Date()) -> PairInviteStep {
+        if mint == .idle { return .introduction }
         if mint == .failed {
             if case let .refused(text)? = failure { return .failed(text) }
             return .signedOut
