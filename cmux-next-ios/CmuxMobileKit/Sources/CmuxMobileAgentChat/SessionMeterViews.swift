@@ -10,18 +10,26 @@ import SwiftUI
 struct ContextUsageRing: View {
     let usage: ContextUsage
     @State private var showsDetails = false
+    /// The pie grows with the text, a little, as the composer's other controls do (``ComposerGlyphs``).
+    @ScaledMetric(relativeTo: .caption) private var pieSize: CGFloat = 16
 
     var body: some View {
         Button { showsDetails = true } label: {
+            // The pie alone while there is room: the number is one tap away (the popover) and in
+            // VoiceOver's value. It joins the pie once the window is nearly full, the moment it
+            // matters, in the warning colour (the composer's calm row, 2026-12-16).
             HStack(spacing: 4) {
                 ContextUsagePie(fraction: usage.fraction, tint: tint)
-                    .frame(width: 16, height: 16)
-                Text("\(usage.percent)%")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(usage.isNearlyFull ? Color.cmuxMobileWarning : .secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.numericText(value: Double(usage.percent)))
+                    .frame(width: min(pieSize, 22), height: min(pieSize, 22))
+                if usage.isNearlyFull {
+                    Text("\(usage.percent)%")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Color.cmuxMobileWarning)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .contentTransition(.numericText(value: Double(usage.percent)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .trailing)))
+                }
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 44, minHeight: 44)

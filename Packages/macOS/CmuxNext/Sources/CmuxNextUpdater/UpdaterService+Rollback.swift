@@ -1,4 +1,4 @@
-public import CmuxUpdater
+import CmuxUpdater
 public import Foundation
 import CmuxNextWakeups
 

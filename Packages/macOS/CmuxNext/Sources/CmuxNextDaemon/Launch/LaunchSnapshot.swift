@@ -70,8 +70,7 @@ public struct LaunchSnapshot: Sendable {
                 && projection.subjectKey == windowsSubject
         }
         let windows = record.flatMap { record -> WindowStateDocument? in
-            guard record.schemaVersion == WindowStateDocument.schemaVersion, record.projection != .null else { return nil }
-            return try? WindowStateDocument(jsonValue: record.projection)
+            try? WindowStateDocument.decodePersisted(storedSchemaVersion: record.schemaVersion, projection: record.projection)
         }
         var tree = file.tree
         tree.personal = file.personal

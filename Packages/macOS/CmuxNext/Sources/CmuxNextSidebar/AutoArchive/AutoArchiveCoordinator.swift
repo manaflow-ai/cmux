@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CmuxNextWakeups
+import CmuxNextWakeups
 public import Foundation
 
 /// What auto-archive reads from and asks of the App (the one place that knows windows, daemons and

@@ -31,13 +31,13 @@ rustls = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["time", "sync"], optional = true }
-uuid = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["sync", "time"], optional = true }
+uuid = { version = "1", default-features = false, features = ["v4"], optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "test-util", "time"] }
 
 [lints]
 workspace = true

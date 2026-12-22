@@ -1,5 +1,5 @@
 import CryptoKit
-public import Foundation
+import Foundation
 
 /// A paired server's cmux session that the app shows next to local, SSH and
 /// Cloud machines (reach `server`; plans/cmux-next/server-reach.md). The

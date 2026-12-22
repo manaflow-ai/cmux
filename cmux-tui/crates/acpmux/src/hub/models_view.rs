@@ -203,9 +203,13 @@ fn offered(
         return out;
     };
     // A harness that runs any model id gets every catalog model, not only the ones it names.
+    // Claude Code is one (`--model`, `/model` take any release id): its live list names only the
+    // current releases, which lead `topModels`; the older catalog releases follow as legacy (Aziz,
+    // 2026-12-19: "is it possible to also show older models", as Claude Code's own picker says).
     let picks = (*kind == HarnessKind::Acp || live)
         && !reported.is_empty()
-        && curated.runs_any_model != Some(true);
+        && curated.runs_any_model != Some(true)
+        && !claude;
     // A newer release of a family it already runs shows even when this CLI predates it.
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {

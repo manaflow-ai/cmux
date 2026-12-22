@@ -60,6 +60,6 @@ extension CmuxConfigSnapshot {
         paneBackgrounds = plain.choice(PaneBackgroundsSetting.configPath, PaneBackgroundsSetting.fallback)
         commandDigits = plain.choice(CommandDigitsSetting.configPath, CommandDigitsSetting.fallback)
         tasksLayout = plain.choice(TasksLayoutSetting.layoutPath, TasksLayoutSetting.layoutDefault)
-        diagnostics += plain.diagnostics
+        diagnostics += plain.diagnostics + [HelpersAllowedSourcesSetting.diagnostic(root)].compactMap { $0 }
     }
 }

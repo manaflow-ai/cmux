@@ -1,6 +1,6 @@
 public import CmuxNextCompat
 public import CmuxNextDaemon
-public import Foundation
+import Foundation
 import os
 
 /// This Mac's daemon as the freeing tier sees it (plans/cmux-next/sidebar-recents-and-freeing-DESIGN.md): the facts

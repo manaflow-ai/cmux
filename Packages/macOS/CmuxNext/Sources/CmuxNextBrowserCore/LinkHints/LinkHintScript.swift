@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The page side of link hints, run in the tab's isolated world (never the
 /// page's world or an agent's): it lists clickable elements in the viewport
