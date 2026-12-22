@@ -1,6 +1,7 @@
 import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+import CmuxNextCompat
 import CmuxNextIcons
 import CmuxNextWakeups
 import Foundation
@@ -28,6 +29,8 @@ final class AgentPaneMetalPageRows {
     private var pressed: String?
     /// The chat of the page's newest rows that were not the pane's own yet.
     private var early: String?
+    /// The transcript row and record each drawn row stands for, by its id.
+    private(set) var made: [String: AgentPaneMetalPageRow.Made] = [:]
     /// How many of the page's changes the view drew (a test's and the debug state's count).
     private(set) var changes = 0
 
@@ -40,7 +43,7 @@ final class AgentPaneMetalPageRows {
 
     /// Asks `pane`'s page for its rows, or stops asking, when `on` or the pick changed since the last layout.
     func ask(_ pane: AgentPaneView, on: Bool) {
-        AgentPaneMetalPageRows.watchPick()
+        watchPick()
         let wants = on && AgentPaneMetalRowSource.current == .page && pane.page != nil
         guard wants != asked else { return }
         let first = asked == nil
@@ -53,11 +56,15 @@ final class AgentPaneMetalPageRows {
                 MainDelivery().run { self?.take(update) }
             }
         }
-        pane.pageEvents?.onMetalRows = wants ? { [weak self, weak pane] params in
-            guard let feed = self?.feed, let post = params["batch"]?.stringValue else { return .null }
-            let keeps = pane?.pageEvents?.keepsChatSnapshots() == true && AgentPaneTailCache.shared.acceptsTails
-            return .object(["resync": .bool(await feed.take(post, keeps: keeps))])
-        } : nil
+        pane.pageEvents?.onMetalRows = nil
+        if wants, let feed {
+            pane.pageEvents?.onMetalRows = { [weak pane] params in
+                guard let post = params["batch"]?.stringValue else { return .null }
+                let keeps = pane?.pageEvents?.keepsChatSnapshots() == true && AgentPaneTailCache.shared.acceptsTails
+                let lost = await feed.take(post, keeps: keeps)
+                return .object(["resync": .bool(lost)])
+            }
+        }
         pane.page?.setDocumentAttribute(Self.attribute, wants ? "page" : "off")
         pane.evaluateScript("window.dispatchEvent(new Event('\(Self.event)'));")
     }
@@ -73,7 +80,8 @@ final class AgentPaneMetalPageRows {
         guard asked == true, let feed else { return false }
         if let ready = AgentPaneTailCache.shared.metalRows.take(session) {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
-            draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images), icons: ready.icons), how: "launch")
+            draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images), icons: ready.icons,
+                        rows: AgentPaneMetalPageFeed.made(ready.rows)), how: "launch")
             return true
         }
         // Known to hold nothing: the records path draws the chat in this turn.
@@ -111,6 +119,7 @@ final class AgentPaneMetalPageRows {
         changes += 1
         switch change {
         case .reset(let items, _):
+            made = update.rows
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && !side.awaitingReset && side.place == nil
                 ? AgentPaneMetalPlace.Reader(side.view.surface.viewport) : nil
@@ -120,6 +129,7 @@ final class AgentPaneMetalPageRows {
             reader?.restore(among: items, in: side.view.surface.viewport)
         case .ops(let ops, let kept):
             guard drawn == update.number else { return }
+            made.merge(update.rows) { $1 }
             side.apply(.ops(ops, kept: kept ?? taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
     }
@@ -167,19 +177,20 @@ final class AgentPaneMetalPageRows {
 
     // MARK: The pick
 
-    /// Watches the pick, from the first layout with a Metal side: a change loads every live pane's page again, so either
-    /// path starts from the chat's whole history.
-    private static var watcher: OwnedTask?
+    /// Follows the pick from the first layout with a Metal side: a change loads the pane's page again, so either path
+    /// starts from the chat's whole history.
+    private var watcher: OwnedTask?
 
-    private static func watchPick() {
+    private func watchPick() {
         guard watcher == nil else { return }
         let first = AgentPaneMetalRowSource.current
-        // task-owner: the app's one watcher of the Metal transcript rows pick, for the app's lifetime (DEBUG)
-        watcher = Task { @MainActor in
+        // task-owner: this side's watcher of the Metal transcript rows pick, for the side's lifetime (DEBUG)
+        watcher = Task { @MainActor [weak self] in
             var last = first
             for await pick in ObservationStream({ AgentPaneMetalRowSource.current }) where pick != last {
                 last = pick
-                for pane in AgentPaneMetalSide.panes { AgentPaneMetalSide.side(of: pane, create: false)?.startAgain(pane) }
+                guard let side = self?.side, let pane = side.pane else { continue }
+                side.startAgain(pane)
             }
         }.owned()
     }

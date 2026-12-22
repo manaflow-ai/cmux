@@ -88,7 +88,7 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
         : t("transcript.agentTextNoteUnknown")),
     row.status,
   ];
-  const under = notes.flatMap((label, at) => (label ? [{ id: `${row.id}:note:${at}`, v: 0, k: "note", label } as MetalRow] : []));
+  const under = notes.flatMap((label, at) => (label ? [{ id: `${row.id}:note:${at}`, v: 0, k: "note", label, trailing: true } as MetalRow] : []));
   return { parts: [bubble, ...status, ...under], press: new Map() };
 }
 

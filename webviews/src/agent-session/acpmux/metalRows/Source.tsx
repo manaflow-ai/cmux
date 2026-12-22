@@ -34,9 +34,19 @@ export type SourceProps = {
   onLoadFold?: (fold: number) => Promise<void>;
   onOpenDiff?: OpenDiff;
   githubRepository?: string;
+  /// The chat's client, which knows the record each row was made by.
+  client?: { readonly current: { rowSeq(id: string): number | undefined } | undefined };
 };
 
-const post = (batch: MetalBatch) => postNative<MetalReply | undefined>(METAL_ROWS_OP, { batch: JSON.stringify(batch) });
+/// Half a character (a cut emoji in a tool's output) is `\\ud83d` in JSON, which the app's reader refuses.
+const LONE = /(?<!\\)((?:\\\\)*)\\ud[89a-f][0-9a-f]{2}/gi;
+
+const post = (batch: MetalBatch) => {
+  const text = JSON.stringify(batch);
+  return postNative<MetalReply | undefined>(METAL_ROWS_OP, {
+    batch: text.includes("\\ud") ? text.replace(LONE, "$1\ufffd") : text,
+  });
+};
 
 /// Runs work after the page's own: a message to itself, which no background timer rule holds back.
 function laterPort(): (work: () => void) => void {
@@ -104,7 +114,7 @@ export default function Source(props: SourceProps) {
 }
 
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
-function useMetalEnv({ sessionId }: SourceProps): Omit<MetalEnv, "turnOpen" | "toggleTurn"> {
+function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOpen" | "toggleTurn"> {
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);
@@ -139,7 +149,7 @@ function useMetalEnv({ sessionId }: SourceProps): Omit<MetalEnv, "turnOpen" | "t
     [forks, messages, sendsAgain, interrupted, workingLabels, capacityWait],
   );
   return useMemo(
-    () => ({ t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, now: Date.now }),
-    [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork],
+    () => ({ t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, recordOf: (id: string) => client?.current?.rowSeq(id), now: Date.now }),
+    [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, client],
   );
 }

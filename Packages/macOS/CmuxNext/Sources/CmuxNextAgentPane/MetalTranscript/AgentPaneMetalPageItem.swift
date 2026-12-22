@@ -16,7 +16,7 @@ import Foundation
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, file, card, footer, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, card, footer, error
 
         init(_ row: AgentPaneMetalPageRow?) {
             guard let row else { self = .none; return }
@@ -26,6 +26,7 @@ nonisolated struct AgentPaneMetalPageItem {
                 let end = row.text?.reversed().prefix { $0 == "`" || $0 == "~" || $0.isWhitespace }.filter { !$0.isWhitespace } ?? []
                 self = .text(fenced: end.count >= 3)
             case .head: self = .head(open: row.open == true)
+            case .note where row.trailing == true: self = .trailing
             case .line, .live, .received, .body, .note: self = .line
             case .diff: self = row.joins == true ? .card : .file
             case .edit: self = .card
@@ -93,6 +94,7 @@ nonisolated struct AgentPaneMetalPageItem {
         page.toggles = row.toggle != nil
         page.alone = row.alone == true
         page.thought = row.icon == "tool.thought"
+        page.trailing = row.trailing == true
         let output = row.open == true ? row.text ?? "" : ""
         page.wrapped = wrapped
         page.table = row.cmd != nil && !MacAgentPanePresenter.outputWraps(Array(output.utf8))
@@ -116,13 +118,25 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     private var file: TranscriptItem {
-        // The page's patch opens with git's own line, which no card draws.
-        let lines = (row.text ?? "").split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("diff --git ") }
-        let patch = lines.last?.isEmpty == true ? lines.dropLast() : lines[...]
+        let patch = Self.patch(row.text ?? "")
         let flags = [(row.open != true, "f"), (wrapped, "w"), (row.joins == true, "c"), (row.more == true, "j"), (row.toggle == nil, "s")]
         let hunk = patch.first { $0.hasPrefix("@@") }.map(String.init) ?? ""
-        let title = edit(MacAgentPaneMarks.file, row.label ?? "", flags: flags.filter(\.0).map(\.1).joined(), hunk: hunk)
+        let title = edit(MacAgentPaneMarks.file, [row.label, row.word].compactMap(\.self).joined(separator: " \u{B7} "), flags: flags.filter(\.0).map(\.1).joined(), hunk: hunk)
         return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title, status: .completed, string: patch.joined(separator: "\n"))
+    }
+
+    /// A file's patch as its card draws it: one pair of file lines over every edit's hunks, without git's own line, which
+    /// starts each edit's.
+    private static func patch(_ text: String) -> [Substring] {
+        var out: [Substring] = [], headers = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("diff --git ") { headers = 2; continue }
+            defer { headers = max(0, headers - 1) }
+            if headers > 0, out.count >= 2 { continue }
+            out.append(line)
+        }
+        if out.last?.isEmpty == true { out.removeLast() }
+        return out
     }
 
     private var undo: AgentPaneMetalPageRow.Button? { row.buttons?.first { $0.icon == "action.undo" } }
@@ -156,7 +170,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case .head(open: false), .prompt: "fold"
         case .card: "card"
         case .error, .footer, .none: ""
-        case .head, .line, .file: "pad"
+        case .head, .line, .trailing, .file: "pad"
         }
     }
 
@@ -169,8 +183,10 @@ nonisolated struct AgentPaneMetalPageItem {
         case (.head, .footer): 29
         case (.head, .line), (.head, .file), (.head, .card), (.head, .error): 21
         case (.head, .text): 5
-        // The status under a bubble (waiting to be read, how it was sent) belongs to it.
-        case (.note, .prompt): -26
+        // The status under a bubble (waiting to be read, how it was sent) belongs to it: 9 under it, the live line 13 under.
+        case (.note, .prompt) where row.trailing == true: -15
+        case (.live, .trailing): -3
+        case (_, .trailing): 13
         // Under a turn's closed line the first row of its work clears the line's rule.
         case (.line, .head(open: false)), (.live, .head(open: false)), (.received, .head(open: false)), (.note, .head(open: false)): 17
         case (.line, .footer), (.received, .footer), (.note, .footer), (.live, .footer): 16

@@ -148,7 +148,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
     }
 }
 
-private extension AgentPaneMetalPageRow {
+private nonisolated extension AgentPaneMetalPageRow {
     /// The row with the time its clock read at `now`, no longer counting.
     func stopped(at now: Double) -> Self {
         guard let clock else { return self }

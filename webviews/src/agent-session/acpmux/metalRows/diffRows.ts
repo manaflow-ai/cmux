@@ -7,6 +7,9 @@ const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.s
 function added(a: MetalRow, b: MetalRow): string | undefined {
   if (a.id !== b.id || a.text === undefined || b.text === undefined || b.text.length <= a.text.length) return undefined;
   if (!b.text.startsWith(a.text)) return undefined;
+  // Never half a character: the app's text is UTF-8.
+  const first = b.text.charCodeAt(a.text.length);
+  if (first >= 0xdc00 && first <= 0xdfff) return undefined;
   const { text: _a, v: _v, ...before } = a;
   const { text: _b, v: _w, ...after } = b;
   return same(before, after) ? b.text.slice(a.text.length) : undefined;

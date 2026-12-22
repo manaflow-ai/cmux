@@ -27,6 +27,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var id: String
     var v: Int
     var k: Kind
+    /// The transcript row it is a line of, when that is not its id, and the record that row was made by: what the reader's
+    /// place is kept by (``AgentPaneScrollAnchor``).
+    var row: String?
+    var seq: Int?
     var text: String?
     var label: String?
     var icon: String?
@@ -42,10 +46,19 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var date: String?
     var alone: Bool?
     var shown: Bool?
+    var trailing: Bool?
     var joins: Bool?
     var more: Bool?
     var tone: Int?
     var at: Double?
+
+    /// The transcript row a drawn row stands for, and the record that made it.
+    struct Made: Equatable, Sendable {
+        var row: String
+        var seq: Int?
+    }
+
+    var made: Made { Made(row: row ?? id, seq: seq) }
 
     /// The picture's base64, from its data URL.
     var imageData: String? {

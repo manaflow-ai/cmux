@@ -1,6 +1,7 @@
 // l10n-allow-file: test fixtures.
 import { afterEach, expect, test } from "bun:test";
 import { drawnWords, metalRowsHarness, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
+import { answersAlone } from "../../../../test/support/metalRowsPosts";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
@@ -128,6 +129,89 @@ const spoken = (lines: string[]) =>
     if (line.startsWith("live")) return "live";
     return /^(text|prompt|body)/.test(line) ? line.replace(/[^\p{L}\p{N}:]+/gu, " ").trim().slice(0, 160) : line;
   });
+
+/** The rows of a chat by kind, a reply's or bubble's by its words: the order on screen. */
+const order = (rows: readonly MetalRow[]) =>
+  drawnWords(rows).map((line) => (/^(prompt|text|note)/.test(line) ? line : line.split(":")[0]!));
+
+test("a message sent while a reply streams waits under the whole reply, and both replies stand whole once it is read", async () => {
+  const b = new SimBuilder("mid-text", "a message sent while the reply's text streams");
+  b.prompt("Write the garden guide.");
+  b.say("The guide has two parts. The first covers the ", { chunks: 1, messageId: "m-1", segment: "s-1" });
+  b.steer("Also add the pond", { readMs: false });
+  b.say("beds and the paths between them.", { chunks: 2, messageId: "m-1", segment: "s-1" });
+  const waiting = b.build();
+  let pane = await chat(waiting);
+  const during = await pane.at(lastStep(waiting));
+  expect(order(during)).toEqual([
+    "prompt: Write the garden guide.",
+    "head",
+    "text: The guide has two parts. The first covers the beds and the paths between them.",
+    "prompt: Also add the pond",
+    "note: Send now",
+    "live",
+  ]);
+  expect(during.find((row) => row.label === "Send now")!.trailing).toBe(true);
+  // Until the page knows better the app's list and the transcript's own components agree.
+  expect(spoken(drawnWords(during))).toEqual(spoken(await pane.drawn()));
+  await pane.close();
+
+  const promptId = waiting.events.find((event) => event.kind === "user_message" && event.msg?.steer)!.msg!.promptId;
+  b.record("mux", "steer_read", { promptId, turnId: b.current().turnId }, 200, "steer_read");
+  b.say("The pond: keep it shaded.", { chunks: 2, messageId: "m-2", segment: "s-2" }).turnEnd();
+  const done = b.build();
+  pane = await chat(done);
+  const ended = await pane.at(lastStep(done));
+  const texts = ended.filter((row) => row.k === "text").map((row) => row.text);
+  expect(texts).toEqual([
+    "The guide has two parts. The first covers the beds and the paths between them.",
+    "The pond: keep it shaded.",
+  ]);
+  expect(ended.filter((row) => row.k === "prompt")).toHaveLength(2);
+  expect(ended.filter((row) => row.k === "head")).toHaveLength(0);
+  expect(ended.at(-2)!.k).toBe("footer");
+  expect(spoken(drawnWords(ended))).toEqual(spoken(await pane.drawn()));
+});
+
+test("a turn stopped while its text streams keeps its words and adds no header", async () => {
+  const b = new SimBuilder("stopped", "a stop while the reply streams").prompt("Write the garden guide.");
+  b.say("The guide has two parts. The first covers the", { chunks: 3, messageId: "m-1" }).stop();
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  const rows = await pane.at(lastStep(scenario));
+  expect(order(rows)).toEqual([
+    "prompt: Write the garden guide.",
+    "text: The guide has two parts. The first covers the",
+    "footer",
+  ]);
+  expect(spoken(drawnWords(rows))).toEqual(spoken(await pane.drawn()));
+});
+
+test("a reply the agent sends on its own has a footer of its own", async () => {
+  const b = new SimBuilder("alone", "a background command ends after the turn and the agent says so on its own");
+  b.prompt("Count the seeds in the shed.").background("count seeds", { ms: 4_000 }).say("Counting them in the background.").turnEnd();
+  answersAlone(b.backgroundEnds(), "There are forty seeds.");
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  const rows = await pane.at(lastStep(scenario));
+  const last = rows.findIndex((row) => row.text === "There are forty seeds.");
+  expect(last).toBeGreaterThan(0);
+  expect(rows.slice(last + 1).map((row) => row.k)).toEqual(["footer", "end"]);
+  expect(rows[last + 1]!.buttons!.length).toBeGreaterThan(0);
+  expect(rows.slice(0, last).filter((row) => row.k === "footer")).toHaveLength(1);
+  expect(spoken(drawnWords(rows))).toEqual(spoken(await pane.drawn()));
+});
+
+test("a row names the transcript row and the record its place is kept by", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario);
+  const rows = await pane.press((await pane.at(lastStep(scenario))).find((row) => row.k === "head")!.id);
+  const ids = new Set(pane.rows().map((row) => row.id));
+  for (const row of rows.slice(0, -1)) expect(ids.has(row.row ?? row.id)).toBe(true);
+  const calls = rows.filter((row) => row.k === "line");
+  expect(calls.length).toBeGreaterThanOrEqual(3);
+  for (const call of calls) expect(call.seq).toBeNumber();
+});
 
 /** One call as the harness reports it, whole: what it is, then how it ended. */
 const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Record<string, unknown>) => {

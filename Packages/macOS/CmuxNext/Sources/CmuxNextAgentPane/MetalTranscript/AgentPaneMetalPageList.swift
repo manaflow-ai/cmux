@@ -14,7 +14,8 @@ nonisolated struct AgentPaneMetalPageList {
     enum Taken {
         /// More of the change follows: nothing to draw yet.
         case waits
-        case ops([Op])
+        /// The view's changes, and the rows that came with them.
+        case ops([Op], rows: [Row])
         /// The post does not follow the last one: the page sends its whole list again.
         case lost
     }
@@ -55,7 +56,7 @@ nonisolated struct AgentPaneMetalPageList {
         for op in all {
             guard apply(op, into: &ops) else { return .lost }
         }
-        return rows.count == batch.count ? .ops(ops) : .lost
+        return rows.count == batch.count ? .ops(ops, rows: all.flatMap { $0.rows ?? [] }) : .lost
     }
 
     private init(session: String, number: Int, wrapped: Set<String>) {

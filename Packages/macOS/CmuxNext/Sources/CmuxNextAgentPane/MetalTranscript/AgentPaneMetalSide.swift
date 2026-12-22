@@ -58,7 +58,7 @@ final class AgentPaneMetalSide {
     private var loggedPlace = false
     private var blank = AgentPaneMetalBlankClock()
     /// The pane, for whether its page drew (``AgentPaneModel/hasPainted``): before it, nothing on either half.
-    private weak var pane: AgentPaneView?
+    private(set) weak var pane: AgentPaneView?
     /// What happened since the last seed, ms after it (`place_steps`): the tail, the reset, the place, the frame.
     private(set) var seedTime = Date()
     private(set) var steps: [String] = []

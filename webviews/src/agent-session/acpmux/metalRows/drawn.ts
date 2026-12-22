@@ -37,6 +37,8 @@ export type MetalEnv = {
   turnOpen: (rowId: string) => boolean;
   toggleTurn: (rowId: string) => void;
   fork: ((throughSeq: number) => void) | undefined;
+  /** The record transcript row `id` was made by (direct.ts `rowSeq`). */
+  recordOf: (id: string) => number | undefined;
   now: () => number;
 };
 

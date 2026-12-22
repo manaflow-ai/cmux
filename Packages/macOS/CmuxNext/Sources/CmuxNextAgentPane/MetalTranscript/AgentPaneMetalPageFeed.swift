@@ -1,6 +1,7 @@
 import CmuxMetalTranscriptCore
 import CmuxNextCompat
 import Foundation
+import os
 #if DEBUG || CMUX_BENCH_HOOKS
 
 /// Reads the rows the agent page posts (``AgentPaneMetalPageBatch``) off the main thread, in order, and hands the view's
@@ -16,10 +17,13 @@ actor AgentPaneMetalPageFeed {
         var change: AgentPaneMetalFeed.Change?
         /// The pack icons in it, for the view's atlas.
         var icons: Set<String> = []
+        /// What each of its rows stands for in the page's transcript.
+        var rows: [String: AgentPaneMetalPageRow.Made] = [:]
         /// When it was made, off the main thread.
         var made = Date()
     }
 
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
     private let snapshots: AgentPaneMetalRowSnapshots
     private let apply: @Sendable (Update) -> Void
     private var list = AgentPaneMetalPageList()
@@ -35,16 +39,17 @@ actor AgentPaneMetalPageFeed {
     /// `keeps`: the chat's rows may be kept for its next opening (never an incognito chat's).
     func take(_ post: String, keeps: Bool) -> Bool {
         guard let batch = try? JSONDecoder().decode(AgentPaneMetalPageBatch.self, from: Data(post.utf8)) else {
-            assertionFailure("the page's rows do not read")
+            // Answered as taken: the same rows sent again would read no better.
+            Self.logger.error("a post of the page's rows does not read (\(post.utf8.count, privacy: .public) bytes)")
             return false
         }
         if batch.g != list.number || batch.s != list.session { given = false }
         switch list.take(batch) {
         case .lost: return true
         case .waits: return false
-        case .ops(let ops):
+        case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty { send(.ops(ops), icons: Self.icons(batch.ops.lazy.flatMap { $0.rows ?? [] })) }
+                if !ops.isEmpty { send(.ops(ops), rows: rows) }
             } else if list.draws {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
@@ -79,11 +84,15 @@ actor AgentPaneMetalPageFeed {
     private func giveWhole() {
         given = true
         let whole = list.whole
-        send(.reset(whole.items, images: whole.images), icons: Self.icons(list.rows))
+        send(.reset(whole.items, images: whole.images), rows: list.rows)
     }
 
-    private func send(_ change: AgentPaneMetalFeed.Change, icons: Set<String>) {
-        apply(Update(session: list.session, number: list.number, change: change, icons: icons))
+    private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
+        apply(Update(session: list.session, number: list.number, change: change, icons: Self.icons(rows), rows: Self.made(rows)))
+    }
+
+    static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPageRow.Made] {
+        Dictionary(rows.map { ($0.id, $0.made) }) { $1 }
     }
 
     static func icons(_ rows: some Sequence<AgentPaneMetalPageRow>) -> Set<String> {
@@ -101,11 +110,11 @@ actor AgentPaneMetalPageFeed {
     /// Wrap lines on row `id`: the app's own, which the page's row beside it does not follow.
     func wrap(_ id: String) {
         let ops = list.wrap(id)
-        if given, !ops.isEmpty { send(.ops(ops, kept: id), icons: []) }
+        if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
     }
 }
 
-private extension AgentPaneMetalRecords.Op {
+private nonisolated extension AgentPaneMetalRecords.Op {
     var isText: Bool { if case .text = self { true } else { false } }
 }
 #endif

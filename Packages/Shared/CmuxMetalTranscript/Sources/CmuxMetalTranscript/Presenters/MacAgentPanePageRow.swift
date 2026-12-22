@@ -43,10 +43,13 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     /// Its opened text is a thought: prose, not a call's output.
     public var thought = false
 
+    /// Words under a bubble, at its right edge: how it was sent, or its Send now.
+    public var trailing = false
+
     public init(kind: Kind) { self.kind = kind }
 
     private static let flags: [(Character, WritableKeyPath<MacAgentPanePageRow, Bool>)] = [
-        ("t", \.toggles), ("a", \.alone), ("w", \.wrapped), ("b", \.table), ("h", \.thought),
+        ("t", \.toggles), ("a", \.alone), ("w", \.wrapped), ("b", \.table), ("h", \.thought), ("e", \.trailing),
     ]
 
     /// The item's title, without the open mark.

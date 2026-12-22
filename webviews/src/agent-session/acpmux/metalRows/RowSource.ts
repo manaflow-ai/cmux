@@ -205,12 +205,15 @@ export class RowSource {
   /** Fills `piece.rows`, a row that reads the same as `before`'s keeping its object. */
   private place(piece: Piece, before: Piece | undefined): void {
     const kept = new Map(before?.rows.map((row) => [row.id, row]));
+    const { id: from } = piece.row;
+    const seq = this.env?.recordOf(from) ?? piece.row.seq;
     piece.waits = piece.drawn.parts.some((part) => isCapture(part) && !this.read.has(part.capture));
     piece.rows = piece.drawn.parts
       .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture) : [part]))
-      .map((row) => {
+      .map((drawn) => {
+        const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
         const old = kept.get(row.id);
-        return old && old !== row && sameRow(old, row) ? old : row;
+        return old && sameRow(old, row) ? old : row;
       });
   }
 
@@ -305,7 +308,7 @@ export class RowSource {
     const rest = this.flat.slice(flatTail, this.flat.length - 1);
     this.flat = [...this.flat.slice(0, offset), ...placed, ...rest, end];
     this.laid = [...last.slice(0, from), ...laid, ...last.slice(lastEnd)];
-    this.dress(offset, offset + placed.length + 1);
+    this.dress();
   }
 
   private laid: Laid[] = [];
@@ -317,15 +320,9 @@ export class RowSource {
     return id === row.id ? row : { ...row, id };
   }
 
-  /** What a row's look takes from the rows around it: a footer's room, and the one footer shown at rest. */
-  private dress(from: number, to: number): void {
+  /** The one footer shown at rest is the list's last. */
+  private dress(): void {
     const { flat } = this;
-    for (let at = Math.max(1, from); at < Math.min(to, flat.length); at += 1) {
-      const row = flat[at]!;
-      if (row.k !== "footer" && row.k !== "edit" && row.k !== "error") continue;
-      const under = flat[at - 1]!.k;
-      if (row.under !== under) flat[at] = { ...row, under };
-    }
     let last = flat.length - 1;
     while (last >= 0 && flat[last]!.k !== "footer") last -= 1;
     const shown = flat[last]?.id;

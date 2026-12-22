@@ -122,6 +122,7 @@ export async function metalRowsHarness(scenario: SimScenario) {
           sessionId={scenario.sessionId}
           registry={defaultRegistry}
           onToggleActivity={toggle}
+          client={{ current: client }}
         />
       </SubagentClockContext.Provider>,
     );

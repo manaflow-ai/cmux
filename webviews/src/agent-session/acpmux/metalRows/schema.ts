@@ -25,7 +25,7 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `diff`: one file's change under an opened line; `text` is its patch.
  * - `head`: a turn's "Worked for" or ticking "Working for" line.
  * - `live`: the running turn's status line.
- * - `edit`: an edited-files card; `text` is its files' patch.
+ * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
  * - `error`: a failed turn's card; `text` is its raw error.
  * - `received`: another agent's message line; `body` is its opened words.
  * - `footer`: a turn's buttons.
@@ -41,6 +41,10 @@ export type MetalRow = {
   /** Grows each time the row is sent again. */
   v: number;
   k: MetalRowKind;
+  /** The transcript row it is a line of, when that is not its `id`: what the reader's place is kept by. */
+  row?: string;
+  /** The record that row was made by, for the page of history a reopened chat reads first. */
+  seq?: number;
   text?: string;
   label?: string;
   icon?: string;
@@ -58,8 +62,11 @@ export type MetalRow = {
   image?: string;
   buttons?: MetalButton[];
   date?: string;
-  /** What the row stands under, for its room: a footer or a card. */
-  under?: MetalRowKind;
+  /** A `note` under a prompt's bubble, at its right edge: how it was sent, or its Send now. */
+  trailing?: true;
+  /** A `diff` in the card of the row above it, and one another file follows in the same card. */
+  joins?: true;
+  more?: true;
   /** A `head` with no reply under it, or a footer that shows at rest. */
   alone?: true;
   shown?: true;

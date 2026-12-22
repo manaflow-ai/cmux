@@ -10,6 +10,7 @@ extension MacAgentPanePresenter {
         switch page.kind {
         case .line: toolRow(item, page: page, top: top, col: col, context: context)
         case .head: foldRow(item, page: page, top: top, col: col, context: context)
+        case .note where page.trailing: trailingRow(page, top: top, col: col, context: context)
         case .live, .note: wordsRow(item, page, top: top, col: col, context: context)
         case .date: dateRow(page.label, top: top, col: col, context: context)
         }
@@ -34,6 +35,20 @@ extension MacAgentPanePresenter {
                                           pressed: MacColor.controlPressed.index))
         }
         return finish(text, height: text.bottom + 6, icons: icons, controls: controls, changesAt: page.nextTick(after: context.now))
+    }
+
+    /// Words under a bubble (conversation.css `.cv-user__pending`, `.cv-user__send-now`): 12/16 muted, ending at the bubble's
+    /// right edge; its press, when it has one, is the page's.
+    private func trailingRow(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let small = Self.system(12, bold: false)
+        let width = Self.lineWidth(page.label, small).rounded(.up), left = max(col.left, col.right - width - 4)
+        var builder = DisplayBuilder()
+        builder.append(page.label, font: small, color: MacColor.muted.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: col.right - left,
+                                           lineHeight: .fixed(16), wrap: false)
+        let press = PlacedControl(rect: CGRect(x: left - 4, y: top - 2, width: width + 8, height: 20), action: "toggle", label: page.label,
+                                  radius: 4, hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index)
+        return finish(text, height: text.bottom, controls: page.toggles ? [press] : [])
     }
 
     /// A timestamp line with no bubble under it (DateLine.tsx): 14/20 muted, centred. Glyphs only, as over a bubble.

@@ -22,7 +22,7 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
     if (!(at instanceof Element) || at.matches(without)) return;
     // A live line's time and counts stand off its words by a gap, not by a character.
     if (at.matches(".cv-worked__count")) out += " · ";
-    else if (at.matches(".cv-worked__own, .cv-worked__time")) out += " ";
+    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed")) out += " ";
     at.childNodes.forEach(visit);
   };
   node.childNodes.forEach(visit);
@@ -84,7 +84,7 @@ class Reader {
   }
 
   private action(node: Element | null | undefined): string | undefined {
-    const at = node && this.targets.get(node as HTMLElement);
+    const at = node ? this.targets.get(node as HTMLElement) : undefined;
     return at === undefined ? undefined : `b${at}`;
   }
 
@@ -174,23 +174,46 @@ class Reader {
     });
   }
 
+  /** An edited-files card's head; open, a row for each of its files and what follows them. */
   private edited(node: Element): void {
     const pressed = node.querySelector(".acpmux-edited-toggle");
     const open = pressed !== null && isOpen(pressed);
-    const files = turnFiles([this.from.row]);
     const outside = words(node.querySelector(".acpmux-edited-outside"));
     const status = words(node.querySelector(".acpmux-edited-undone"));
+    const sections = open ? [...node.querySelectorAll(".acpmux-edited-section")] : [];
     this.add({
       k: "edit",
       label: words(node.querySelector(".acpmux-edited-name, .acpmux-worklog-headline > span")),
       counts: counts(node.querySelector(".acpmux-edited-head") ?? node),
       ...((outside || status) && { word: [outside, status].filter(Boolean).join(" · ") }),
-      toggle: this.action(pressed),
+      ...(pressed && { toggle: this.action(pressed) }),
       ...(open && { open }),
+      ...(sections.length > 0 && { more: true as const }),
       buttons: this.buttons(node, ".acpmux-edited-stack, .acpmux-edited-toggle"),
-      ...(open && { text: files.flatMap((file) => file.edits.map((edit) => editPatch(file, edit))).join("") }),
     });
-    if (!open) return;
+    const files = sections.length ? turnFiles([this.from.row]) : [];
+    sections.forEach((section, at) => {
+      const file = files.find(({ path }) => path === section.getAttribute("data-path"));
+      const toggle = section.querySelector(".cv-edit-diff__toggle");
+      const changes = section.querySelector(".acpmux-edited-open");
+      const note = section.querySelector(".acpmux-edited-status");
+      this.add({
+        id: `${this.from.id}:file:${section.getAttribute("data-path") ?? at}`,
+        k: "diff",
+        icon: "diff.file",
+        label: words(section.querySelector(".cv-edit-diff__name")),
+        counts: counts(section.querySelector(".cv-edit-diff__header") ?? section),
+        ...(note && { word: words(note.querySelector("span")) }),
+        ...(toggle && { toggle: this.action(toggle) }),
+        ...((!toggle || isOpen(toggle)) && { open: true as const }),
+        ...(file && { text: file.edits.map((edit) => editPatch(file, edit)).join("") }),
+        ...(changes && {
+          buttons: [{ id: this.action(changes)!, label: changes.getAttribute("aria-label") ?? "", icon: "link.external" }],
+        }),
+        joins: true,
+        ...(at < sections.length - 1 && { more: true as const }),
+      });
+    });
     for (const plain of node.querySelectorAll(".acpmux-edited-plain")) this.note(plain);
   }
 
@@ -250,7 +273,7 @@ class Reader {
         buttons: this.buttons(failure),
       });
     const waiting = node.querySelector(".cv-user__send-now, .cv-user__pending-words");
-    if (waiting) this.add({ k: "note", label: words(waiting), toggle: this.action(waiting) });
+    if (waiting) this.add({ k: "note", label: words(waiting), toggle: this.action(waiting), trailing: true });
   }
 }
 

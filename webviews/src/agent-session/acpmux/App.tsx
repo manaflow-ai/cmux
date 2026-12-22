@@ -12144,6 +12144,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 githubRepository={githubRepository}
                                                                 onOpenDiff={quick ? undefined : openDiff}
                                                                 onToggleActivity={toggleActivity}
+                                                                client={directClient}
                                                               />
                                                               <AnnotationLayer sessionId={shownSessionId} />
                                                             </KeepThoughtsContext.Provider>
