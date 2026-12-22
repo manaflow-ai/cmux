@@ -328,6 +328,34 @@ lift in one frame). The scroll indicator is in the scroll view too: its track is
 the lift, so the thumb stays between the bar and the composer (left alone, it rode up over the
 bar for the bounce's 0.2 s). The bounce past the last row is as it was.
 
+### A tap on the status bar left the page empty, then showed other rows
+
+Aziz, 2026-12-21, a recording of a phone (iPhone 17 Pro Max, a Codex session of about 3,100
+rows): from the last rows, a tap on the status bar. The page was its background from top to
+bottom for 6 frames (100 ms), then about 12 frames of rows that were not where they belong,
+and only then the first rows gliding in. Read from the recording: the scroll indicator
+crosses its whole track in 0.4 s, 90 pt of a 614 pt track in the first frame, which is about
+7,000 pt of the session.
+
+It is UIKit's own scroll to the top. The terminal never took the tap, so the scroll view
+animated its offset across the whole document. No frame of rows can be asked for, drawn and
+placed at that pace, and the move is neither a finger nor a deceleration, so the frame on
+screen did not go with the page (`surfaceTop`) either. No simulator run had tapped the status
+bar: every check that reached the first row did it with flicks.
+
+The fix: the screen answers `scrollViewShouldScrollToTop` and takes the page to the first row
+the phone holds itself, the way Jump to bottom takes it to the last. `BottomGlide` became
+`EdgeGlide`, with an edge. From farther than the rows a frame holds beyond the page, it asks
+for the first rows' frame, moves the page under it when it is drawn, and glides the rest
+(0.32 s, ease-out), no higher than the frame on screen reaches. At its end the page reads at
+the first row and rows older than the phone holds are asked for, as at the end of a fling
+into it. Reduce Motion takes the menu's Scroll to Top (no glide). A full-screen app's page
+keeps UIKit's answer.
+
+`TerminalStatusBarTapUITests`: a 3,000-row session following an agent's redraws, the status
+bar tapped and Jump to bottom tapped, three times; no frame blank, none of other rows, and
+the page at rest at the first row after each tap.
+
 ### The flight recorder for a real session
 
 `-CmuxMobileTerminalLiveProbe rows` (DEBUG) turns `TerminalScrollProbe` on for the terminal on
