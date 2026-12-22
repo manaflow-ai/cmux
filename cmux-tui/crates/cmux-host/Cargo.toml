@@ -63,7 +63,7 @@ cmux-link = { workspace = true, optional = true }
 cmux-unix-socket.workspace = true
 url.workspace = true
 x25519-dalek = { workspace = true, optional = true }
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # Cloud HTTP client, config, deadline, fsx, and host layout from cmux-server without
 # `reqwest/blocking`, `tokio-tungstenite`, `tar`, `flate2`, or `cmux-signed-envelope`.
 cmux-server = { path = "../cmux-server", default-features = false, features = ["host-support"] }
