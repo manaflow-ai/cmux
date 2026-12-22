@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Reads a password CSV the user exported from a browser or password manager
 /// (Chrome, Edge, Safari, Firefox, 1Password, Bitwarden): a header row naming

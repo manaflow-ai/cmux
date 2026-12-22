@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave14.py"
+lane = "manual"
+reason = "Step-Results Wave 14 verification test for false-hit reuse closures, api-compat-surface input closure, and pure-tree reads_diff/ignore annotations in ci/steps.toml; run via cmux-ci test and local validation."

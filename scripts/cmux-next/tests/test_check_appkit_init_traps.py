@@ -367,5 +367,119 @@ final class GoodShadow: NSShadow {
             self.assertEqual(len(hits), 2, hits)
 
 
+
+
+class FastPathEquivalenceTests(unittest.TestCase):
+    def test_strip_comments_and_strings_fast_path_matches_reference(self) -> None:
+        def ref_strip(text: str) -> str:
+            out: list[str] = []
+            last = 0
+            i, n = 0, len(text)
+            while i < n:
+                match = checker._STRIP_TOK.search(text, i)
+                if match is None:
+                    break
+                pos = match.start()
+                tok = match.group(0)
+                if pos > last:
+                    out.append(text[last:pos])
+                if tok == '//':
+                    j = text.find('\n', pos + 2)
+                    j = n if j < 0 else j
+                    out.append(' ' * (j - pos))
+                    last = i = j
+                elif tok == '/*':
+                    depth, j = 1, pos + 2
+                    while depth:
+                        bm = checker._BLOCK_COMMENT_TOK.search(text, j)
+                        if bm is None:
+                            j = n
+                            break
+                        depth += 1 if bm.group(0) == '/*' else -1
+                        j = bm.end()
+                    out.append(checker._blank_span(text[pos:j]))
+                    last = i = j
+                else:
+                    hashes, quotes = match.group(1), match.group(2)
+                    close = quotes + hashes
+                    j = match.end()
+                    if hashes:
+                        end = text.find(close, j)
+                        j = n if end < 0 else end + len(close)
+                    else:
+                        closer = checker._MULTI_CLOSE if quotes == '"""' else checker._PLAIN_CLOSE
+                        while j < n:
+                            cm = closer.search(text, j)
+                            if cm is None:
+                                j = n
+                                break
+                            if cm.group(0) == '\\':
+                                j = cm.end() + 1
+                            else:
+                                j = cm.end()
+                                break
+                    out.append(checker._blank_span(text[pos:j]))
+                    last = i = j
+            if last == 0:
+                return text
+            if last < n:
+                out.append(text[last:])
+            return ''.join(out)
+
+        samples = [
+            '',
+            'class A: NSView { init() {} }',
+            '// comment with "quote"\nclass B: NSView {}',
+            'let s = "http://not-a-comment"\nlet t = "escaped \\"quote\\" \\\\ end"',
+            'let unclosed = "line1\nline2',
+            'let trailing_bs = "abc\\',
+            'let esc_nl = "a\\\nb" + "c"',
+            '/* nested /* comment */ still */ class C: NSView {}',
+            'let raw = #"hello "world" // ok"#\nclass D: NSView {}',
+            'let multi = """\nline1\n\\"escaped\\"\n"""\nclass E: NSView {}',
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.assertEqual(checker.strip_comments_and_strings(sample), ref_strip(sample))
+
+    def test_git_grep_fast_path_handles_nested_transitive_deleted_symlink_and_color_config(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', '-C', str(root), 'init', '-q'], check=True)
+            mod = root / 'Packages/macOS/CmuxNext/Sources/M'
+            mod.mkdir(parents=True)
+            (mod / 'Base.swift').write_text('open class BaseView: NSView {}\n')
+            (mod / 'Outer.swift').write_text(
+                'enum Outer {\n'
+                '  final class NestedBad: BaseView {\n'
+                '    init() { super.init() }\n'
+                '  }\n'
+                '}\n'
+            )
+            (mod / 'Deleted.swift').write_text(
+                'final class DeletedBad: NSTextView { init() { super.init(frame: .zero) } }\n'
+            )
+            ext = root / 'ext_sym.swift'
+            ext.write_text('final class SymBad: NSView { init() { super.init() } }\n')
+            (mod / 'Sym.swift').symlink_to(ext)
+            subprocess.run(['git', '-C', str(root), 'add', 'Packages'], check=True)
+            (mod / 'Deleted.swift').unlink()
+
+            prev_cfg = os.environ.get('GIT_CONFIG_PARAMETERS')
+            os.environ['GIT_CONFIG_PARAMETERS'] = "'color.ui=always' 'color.grep=always'"
+            try:
+                hits = checker.check_root(root)
+            finally:
+                if prev_cfg is None:
+                    os.environ.pop('GIT_CONFIG_PARAMETERS', None)
+                else:
+                    os.environ['GIT_CONFIG_PARAMETERS'] = prev_cfg
+            self.assertEqual(len(hits), 2, hits)
+            self.assertTrue(any('NestedBad: BaseView -> NSView' in h for h in hits), hits)
+            self.assertTrue(any('SymBad: NSView' in h for h in hits), hits)
+
+
 if __name__ == "__main__":
     unittest.main()

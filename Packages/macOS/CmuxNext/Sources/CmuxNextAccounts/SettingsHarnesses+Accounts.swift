@@ -1,7 +1,7 @@
 public import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// One provider account routing may use, from acpmux's `_acpmux/accounts`: the CLI's own login
 /// (`builtin`, home nil) or an account the person added in a shadow home of its own.

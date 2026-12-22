@@ -16,11 +16,13 @@ export class ReplyScan {
   /// The folders of the text before `foldersEnd`, in reading order.
   private folders: string[] = [];
   private foldersEnd = 0;
+  private cachedFolderKey = "";
   /// The footnote ids of the sealed text before `notesEnd`; `notesTried`, the closed end a piece
   /// that was not sealed was last read to (so a frame with no new closed text does not read it again).
   private notes: string[] = [];
   private notesEnd = 0;
   private notesTried = 0;
+  private cachedNoteIds = "";
   /// The characters the last read scanned (tests, perf).
   lastReadLength = 0;
 
@@ -32,46 +34,92 @@ export class ReplyScan {
       this.generation = closed.generation;
       this.folders = [];
       this.foldersEnd = 0;
+      this.cachedFolderKey = "";
       this.notes = [];
       this.notesEnd = 0;
       this.notesTried = 0;
+      this.cachedNoteIds = "";
     }
     const end = Math.min(closed.end, source.length);
     this.lastReadLength = 0;
     if (end > this.foldersEnd) {
       if (this.folders.length < MAX_REPLY_FOLDERS) {
         this.lastReadLength += end - this.foldersEnd;
-        this.folders = merge(this.folders, replyFolders(source.slice(this.foldersEnd, end)), MAX_REPLY_FOLDERS);
+        const slash = source.indexOf("/", this.foldersEnd);
+        if (slash >= 0 && slash < end) {
+          const nextFolders = merge(this.folders, replyFolders(source.slice(this.foldersEnd, end)), MAX_REPLY_FOLDERS);
+          if (nextFolders !== this.folders) {
+            this.folders = nextFolders;
+            this.cachedFolderKey = nextFolders.join("\n");
+          }
+        }
       }
       this.foldersEnd = end;
     }
     if (end > this.notesTried) {
       this.notesTried = end;
       this.lastReadLength += end - this.notesEnd;
-      const piece = footnotePiece(source.slice(this.notesEnd, end));
-      if (piece.sealed) {
-        this.notes = merge(this.notes, piece.ids);
+      const bt = source.indexOf("`", this.notesEnd);
+      if (bt < 0 || bt >= end) {
+        const caret = source.indexOf("^", this.notesEnd);
+        const bracket = caret >= 0 && caret < end ? source.indexOf("[", this.notesEnd) : -1;
+        if (bracket >= 0 && bracket < end) {
+          const nextNotes = merge(this.notes, footnoteOrder(source.slice(this.notesEnd, end)));
+          if (nextNotes !== this.notes) {
+            this.notes = nextNotes;
+            this.cachedNoteIds = nextNotes.join(" ");
+          }
+        }
         this.notesEnd = end;
+      } else {
+        const piece = footnotePiece(source.slice(this.notesEnd, end));
+        if (piece.sealed) {
+          const nextNotes = merge(this.notes, piece.ids);
+          if (nextNotes !== this.notes) {
+            this.notes = nextNotes;
+            this.cachedNoteIds = nextNotes.join(" ");
+          }
+          this.notesEnd = end;
+        }
       }
     }
-    const folders =
-      this.folders.length < MAX_REPLY_FOLDERS
-        ? merge(this.folders, replyFolders(source.slice(this.foldersEnd)), MAX_REPLY_FOLDERS)
-        : this.folders;
-    if (this.folders.length < MAX_REPLY_FOLDERS) this.lastReadLength += source.length - this.foldersEnd;
+    let folderKey = this.cachedFolderKey;
+    if (this.folders.length < MAX_REPLY_FOLDERS) {
+      this.lastReadLength += source.length - this.foldersEnd;
+      if (source.indexOf("/", this.foldersEnd) >= 0) {
+        const tailFolders = replyFolders(source.slice(this.foldersEnd));
+        if (tailFolders.length > 0) {
+          const mergedFolders = merge(this.folders, tailFolders, MAX_REPLY_FOLDERS);
+          if (mergedFolders !== this.folders) folderKey = mergedFolders.join("\n");
+        }
+      }
+    }
     this.lastReadLength += source.length - this.notesEnd;
-    const notes = merge(this.notes, footnoteOrder(source.slice(this.notesEnd)));
-    return { noteIds: notes.join(" "), folderKey: folders.join("\n") };
+    let noteIds = this.cachedNoteIds;
+    // `footnoteOrder` returns [] whenever the slice lacks either `^` or `[`.
+    if (source.indexOf("^", this.notesEnd) >= 0 && source.indexOf("[", this.notesEnd) >= 0) {
+      const tailNotes = footnoteOrder(source.slice(this.notesEnd));
+      if (tailNotes.length > 0) {
+        const mergedNotes = merge(this.notes, tailNotes);
+        if (mergedNotes !== this.notes) noteIds = mergedNotes.join(" ");
+      }
+    }
+    return { noteIds, folderKey };
   }
 }
 
 /// `head` followed by the entries of `more` it lacks, at most `cap` in all.
 function merge(head: string[], more: readonly string[], cap = Infinity): string[] {
-  if (!more.length) return head;
-  const out = [...head];
-  for (const entry of more) {
-    if (out.length >= cap) break;
-    if (!out.includes(entry)) out.push(entry);
+  if (!more.length || head.length >= cap) return head;
+  let out: string[] | undefined;
+  for (let i = 0; i < more.length; i += 1) {
+    const entry = more[i]!;
+    const target = out ?? head;
+    if (target.length >= cap) break;
+    if (!target.includes(entry)) {
+      if (!out) out = head.slice();
+      out.push(entry);
+    }
   }
-  return out;
+  return out ?? head;
 }

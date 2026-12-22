@@ -1,4 +1,4 @@
-public import CmuxNextControl
+import CmuxNextControl
 public import CmuxNextSettings
 import Foundation
 

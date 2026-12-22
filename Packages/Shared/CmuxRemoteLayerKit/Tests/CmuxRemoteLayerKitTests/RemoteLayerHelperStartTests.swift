@@ -5,18 +5,17 @@ import Testing
 @testable import CmuxRemoteLayerKit
 
 /// ``RemoteLayerHelper/start(listen:)``: ``RemoteLayerHelper/run()`` without the event loop, for an app that runs its
-/// own (another cmux as a helper). A helper makes a window, which needs the window server: without one these skip.
-@MainActor @Suite(.serialized)
+/// own (another cmux as a helper). A helper makes a window, which needs the window server: without a display these
+/// report skipped, not passed.
+@MainActor @Suite(.serialized, .enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } })
 struct RemoteLayerHelperStartTests {
     @Test func withNothingToReachItStartsNothing() {
-        guard !NSScreen.screens.isEmpty else { return }
         let helper = RemoteLayerHelper(name: "start-test", view: NSView())
         // No CMUX_REMOTE_LAYER_FD, CMUX_REMOTE_LAYER_LISTEN or --listen in a test run, and no path given.
         #expect(!helper.start())
     }
 
     @Test func itListensAtThePathItIsGiven_onlyForThisUser() {
-        guard !NSScreen.screens.isEmpty else { return }
         let path = "/tmp/rlp-start-\(getpid()).sock"
         defer { unlink(path) }
         let helper = RemoteLayerHelper(name: "start-test", view: NSView())
@@ -30,7 +29,6 @@ struct RemoteLayerHelperStartTests {
     /// Listening with an admission (an embedded cmux's own code), a connection the admission refuses is closed and never
     /// connects the helper; one it admits does, and gets `ready`. Without one it took any process of this user.
     @Test func itClosesAConnectionItsAdmissionRefuses() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
         let path = "/tmp/rlp-admit-\(getpid()).sock"
         defer { unlink(path) }
         let admit = OSAllocatedUnfairLock(initialState: false)
@@ -55,7 +53,6 @@ struct RemoteLayerHelperStartTests {
     /// 2026-12-15 app campaign: an app set its tab's title before `run()`, when no pane was connected, and the title
     /// was dropped; the tab kept the helper's name. The title now goes to each pane that connects, right after `ready`.
     @Test func aTitleSetBeforeAPaneConnectsReachesIt() async {
-        guard !NSScreen.screens.isEmpty else { return }
         let path = "/tmp/rlp-title-\(getpid()).sock"
         defer { unlink(path) }
         let helper = RemoteLayerHelper(name: "title-test", view: NSView())
@@ -65,6 +62,55 @@ struct RemoteLayerHelperStartTests {
         let types = lines.compactMap { $0["t"] as? String }
         #expect(types.first == "ready")
         #expect(lines.contains { $0["t"] as? String == "title" && $0["text"] as? String == "Draft Bug Report" })
+    }
+
+    /// A badge set before any pane connects reaches the first one, right after `ready`, like a title.
+    @Test func aBadgeSetBeforeAPaneConnectsReachesIt() async {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-badge-\(getpid()).sock"
+        defer { unlink(path) }
+        let helper = RemoteLayerHelper(name: "badge-test", view: NSView())
+        helper.setBadge(3)
+        #expect(helper.badge == 3)
+        #expect(helper.start(listen: path))
+        let lines = await Self.firstLines(from: path, until: "badge")
+        #expect(lines.first?["t"] as? String == "ready")
+        #expect(lines.contains { $0["t"] as? String == "badge" && $0["count"] as? Int == 3 })
+    }
+
+    /// A cleared badge (or a negative count) is 0, and 0 is not sent to a pane that connects later: it shows none.
+    @Test func aClearedBadgeIsZeroAndNotResent() async {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-badge0-\(getpid()).sock"
+        defer { unlink(path) }
+        let helper = RemoteLayerHelper(name: "badge-test", view: NSView())
+        helper.setBadge(-4)
+        #expect(helper.badge == 0)
+        helper.setBadge(2)
+        helper.clearBadge()
+        #expect(helper.badge == 0)
+        helper.setTitle("t")
+        #expect(helper.start(listen: path))
+        let lines = await Self.firstLines(from: path, until: "title")
+        #expect(!lines.contains { $0["t"] as? String == "badge" })
+    }
+
+    /// A notification goes to the connected pane; with none connected nothing is sent or kept.
+    @Test func aNotificationReachesTheConnectedPaneOnly() async {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-notify-\(getpid()).sock"
+        defer { unlink(path) }
+        let helper = RemoteLayerHelper(name: "notify-test", view: NSView())
+        #expect(!helper.notify(title: "too early"))
+        var sent: Bool?
+        helper.onConnection = { connected in if connected { sent = helper.notify(title: "Build finished", body: "3 warnings") } }
+        #expect(helper.start(listen: path))
+        let lines = await Self.firstLines(from: path, until: "notify")
+        #expect(sent == true)
+        let notes = lines.filter { $0["t"] as? String == "notify" }
+        #expect(notes.count == 1)
+        #expect(notes.first?["title"] as? String == "Build finished")
+        #expect(notes.first?["body"] as? String == "3 warnings")
     }
 
     /// Connects to a helper listening at `path` and reads its lines (as JSON objects) until one of type `stop` arrives

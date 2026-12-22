@@ -24,7 +24,15 @@
       "webviews/src/agent-session/acpmux/Composer*.tsx",
       "webviews/src/agent-session/acpmux/composer/**",
       "webviews/src/agent-session/acpmux/composerModel.ts",
-      "webviews/src/agent-session/acpmux/QueuedImages.tsx"
+      "webviews/src/agent-session/acpmux/QueuedImages.tsx",
+      "webviews/src/agent-session/acpmux/annotations/**",
+      "webviews/src/agent-session/acpmux/Composer*",
+      "webviews/src/agent-session/acpmux/composer*",
+      "webviews/src/agent-session/acpmux/QueuedImages*",
+      "webviews/src/agent-session/acpmux/autosize/**",
+      "webviews/src/agent-session/acpmux/agentText.ts",
+      "webviews/src/agent-session/acpmux/unsentDraftThrottle.ts",
+      "webviews/src/agent-session/acpmux/unsentPrompts.ts"
     ],
     "symbols": [
       "AnnotationOverlay",

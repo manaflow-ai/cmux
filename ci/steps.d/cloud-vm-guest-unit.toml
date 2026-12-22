@@ -1,0 +1,48 @@
+# Cloud VM guest SDK and filesystem unit regressions (from .github/workflows/cloud-vm-guest-install.yml).
+# The PostgreSQL-backed guest provisioning tests stay in cloud-vm-guest-install.yml.
+[step.cloud-vm-guest-unit]
+job = "linux"
+# reads_diff = false: pure-tree Bun unit tests under web/tests/vm-guest-*.test.ts; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 300
+title = "Cloud VM guest SDK and filesystem regressions"
+about = "run web/tests/vm-guest-*.test.ts (cloud-vm-guest-install.yml guest-install)"
+needs = []
+inputs = [
+  "ci/steps.d/cloud-vm-guest-unit.toml",
+  "web/services/vms/drivers/**",
+  "web/services/vms/guestCli*.ts",
+  "web/services/vms/guestPrompt.ts",
+  "web/services/vms/workflows.ts",
+  "web/services/vms/repository.ts",
+  "web/services/vms/routeHelpers.ts",
+  "web/services/vms/vmErrorMessages.ts",
+  "web/messages/**",
+  "web/tests/vm-guest-*.test.ts",
+  "web/tests/fixtures/freestyleGuest.ts",
+  "web/package.json",
+  "web/bun.lock",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/cloud-vm-guest-install.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+(
+  cd web
+  flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+  bun test tests/vm-guest-install.test.ts tests/vm-guest-install-runtime.test.ts tests/vm-guest-install-deadline.test.ts tests/vm-guest-create-response.test.ts
+)
+'''

@@ -1,5 +1,5 @@
 public import Foundation
-package import CmuxNextCompat
+import CmuxNextCompat
 
 /// A source of omnibar rows (`browser.omnibar.sources` in cmux.json). The
 /// order of the enabled sources breaks score ties.

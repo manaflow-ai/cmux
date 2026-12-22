@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// What a system banner says, built from what the app knows for sure (where) and what the poster
 /// said (state and message): title = `workspace › tab [· machine]`, subtitle = the state headline

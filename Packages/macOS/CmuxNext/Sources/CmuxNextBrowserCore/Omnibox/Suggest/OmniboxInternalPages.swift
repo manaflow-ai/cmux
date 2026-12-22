@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Omnibar rows for Chromium internal page names (spec decision
 /// CHROME-INTERNAL-PAGES, "Omnibar completes chrome:// names"): typed

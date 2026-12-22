@@ -91,6 +91,8 @@ nonisolated final class RemoteLayerHelperEnding: Sendable {
         self.pid = pid
     }
 
+    var hasEnded: Bool { ended.withLock { $0 } }
+
     func markEnded() {
         ended.withLock { $0 = true }
     }

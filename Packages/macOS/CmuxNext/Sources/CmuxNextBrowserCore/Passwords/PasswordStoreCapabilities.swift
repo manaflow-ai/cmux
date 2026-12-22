@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// What the running build's store can do. A false section shows "Available after the next
 /// update" on the page and refuses its ops with `cmux.passwords.unavailable`.

@@ -150,6 +150,10 @@ struct SettingsTileLabel: View {
     let value: String?
     let badge: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// In the wide layout's list column the row is its title alone, as the system Settings app's
+    /// sidebar rows are: the column is narrow (about 180 pt in portrait on iPhone Duo's inner display),
+    /// and the value is on the page beside it. A count badge stays.
+    @Environment(\.settingsRowValuesHidden) private var valuesHidden
 
     init(_ title: LocalizedStringResource, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
         self.init(verbatim: String(localized: title), symbol: symbol, tint: tint, value: value, badge: badge)
@@ -168,7 +172,8 @@ struct SettingsTileLabel: View {
     }
 
     var body: some View {
-        CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
+        let value = valuesHidden ? nil : value
+        return CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
             SettingsTile(glyph: glyph, tint: tint)
         } content: {
             if typeSize.isAccessibilitySize {
@@ -180,7 +185,8 @@ struct SettingsTileLabel: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label).lineLimit(1)
+                    // Two lines in the list column, as the system Settings app's sidebar wraps "Home Screen & App Library".
+                    Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label).lineLimit(valuesHidden ? 2 : 1)
                     Spacer(minLength: 8)
                     if let badge {
                         SettingsCountBadge(text: badge)
@@ -193,6 +199,11 @@ struct SettingsTileLabel: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
+}
+
+extension EnvironmentValues {
+    /// Settings root rows draw no trailing value (``SettingsTileLabel``): the wide layout's list column.
+    @Entry var settingsRowValuesHidden = false
 }
 
 /// A small count in a capsule, as Remote Hosts' count in other terminal apps: the Devices row's Macs.

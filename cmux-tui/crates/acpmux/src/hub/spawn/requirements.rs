@@ -169,7 +169,7 @@ pub(super) async fn prepare_chief_route(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 #[test]
 fn the_local_chief_relay_keeps_only_its_daemons_bound_home() -> anyhow::Result<()> {
     const FLAG: &str = "ACPMUX_TEST_RELAY_HOME";

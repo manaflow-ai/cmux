@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// One device chat as the New Tab page's cards show it: the acpmux chat index's metadata only

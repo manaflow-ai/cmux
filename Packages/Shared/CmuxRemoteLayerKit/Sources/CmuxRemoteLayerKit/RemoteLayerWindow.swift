@@ -60,6 +60,21 @@ final class RemoteLayerWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// ``hideKeepingFocus(_:)`` is hiding a view.
+    private var keepsFocus = false
+
+    /// Hides `view` and leaves the focus where it is. AppKit takes it from a view inside one being hidden and never
+    /// gives it back: the field ended its edit, and a person who switched tabs and came back typed into nothing.
+    func hideKeepingFocus(_ view: NSView) {
+        keepsFocus = true
+        defer { keepsFocus = false }
+        view.isHidden = true
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        keepsFocus ? false : super.makeFirstResponder(responder)
+    }
+
     init(size: NSSize) {
         super.init(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless],
                    backing: .buffered, defer: false)

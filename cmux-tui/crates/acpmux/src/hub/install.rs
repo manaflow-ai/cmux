@@ -287,8 +287,10 @@ impl Hub {
         let parent_print = views::parent_print_of(&meta);
         // A fork not started at a restart starts as the first daemon would.
         let (fork_from, rehydrate, rehydrate_note) = fork_start::restored(&meta);
+        let id_shared = SharedSessionId::from(meta.id.as_str());
         let session = Arc::new(Session {
             id: meta.id.clone(),
+            id_shared,
             seq: AtomicU64::new(meta.last_seq),
             book_hint: Arc::new(AtomicU64::new(meta.last_seq)),
             found_at_start: meta.last_seq,
@@ -519,6 +521,8 @@ impl Hub {
     /// intentionally retained so an explicit history/restore lookup can still load a closed chat.
     pub(crate) fn update_live_session_index(&self, session: &Session) {
         let status = session.status();
+        let wake_owner_return = status != SessionStatus::Closed
+            && session.read_meta(|m| m.placed_by.is_some() && m.moved_to.is_none());
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
         let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
         if status == SessionStatus::Closed {
@@ -531,6 +535,11 @@ impl Hub {
             agents.insert(session.id.clone());
         } else {
             agents.remove(&session.id);
+        }
+        drop(agents);
+        drop(live);
+        if wake_owner_return {
+            self.owner_return_wake.notify_one();
         }
     }
 

@@ -5,7 +5,7 @@ import Foundation
 nonisolated extension RemoteLayerHelperLauncher {
     /// What `read` may use of cmux itself (``RemoteLayerHelperStanding``). `launched`: cmux starts or started it.
     func standing(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>?, launched: Bool) -> RemoteLayerHelperStanding {
-        guard let approvals, case .success(let code)? = read else { return RemoteLayerHelperStanding() }
+        guard !diagnosing, let approvals, case .success(let code)? = read else { return RemoteLayerHelperStanding() }
         if ownCode.owns(code, launched: launched) { return launched ? .own(code) : RemoteLayerHelperStanding() }
         return .of(code, verdict: approvals.verdict(for: code))
     }

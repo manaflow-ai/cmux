@@ -154,3 +154,48 @@ fn detached_bundle_roundtrip_preserves_detached_commit_and_dirty_files() {
     assert_eq!(git(&dst, &["rev-parse", "HEAD"]), head);
     assert_eq!(std::fs::read_to_string(dst.join("f.txt")).unwrap(), "detached-dirty\n");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn named_target_pick_skips_place_rpc() {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    let dir = cmux_unix_socket::short_test_dir("move-named-pick");
+    let sock = dir.path().join("daemon.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let place_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = place_calls.clone();
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = listener.accept().await {
+            let (rd, mut wr) = stream.into_split();
+            let mut lines = BufReader::new(rd).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(crate::rpc::Message::Request { id, method, .. }) =
+                    crate::rpc::Message::parse(&line)
+                else {
+                    continue;
+                };
+                if method == method::INITIALIZE {
+                    let ok = crate::rpc::Message::ok(id, json!({"protocolVersion": 1}));
+                    let _ = wr.write_all(format!("{}\n", ok.to_value()).as_bytes()).await;
+                } else if method == "_acpmux/place" {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let err = crate::rpc::Message::err(
+                        id,
+                        crate::rpc::RpcError::internal(
+                            "_acpmux/place must not be called for a named host",
+                        ),
+                    );
+                    let _ = wr.write_all(format!("{}\n", err.to_value()).as_bytes()).await;
+                }
+            }
+        }
+    });
+    let client = Client::connect(&sock).await.unwrap();
+    let peers =
+        json!({"peers": [{"name": "peer-fast", "url": "ssh://peer-fast", "vmBoundary": true}]});
+    let mut targets = Targets::new("peer-fast", &peers).unwrap();
+    let picked = targets.pick(&client, Path::new("/tmp/repo"), 0, "claude", 0).await.unwrap();
+    assert_eq!(picked.name, "peer-fast");
+    assert!(picked.vm_boundary);
+    assert_eq!(place_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}

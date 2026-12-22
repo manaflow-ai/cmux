@@ -154,7 +154,7 @@ class SubmoduleAtGitlinkTests(unittest.TestCase):
         self.assertEqual(git(self.sup / "sub", "rev-parse", "HEAD"), self.old)
 
     def run_fn(self) -> subprocess.CompletedProcess:
-        script = function_source("submodule_at_gitlink") + "\nsubmodule_at_gitlink sub\n"
+        script = function_source("commit_here") + function_source("submodule_at_gitlink") + "\nsubmodule_at_gitlink sub\n"
         return subprocess.run(["bash", "-c", script], cwd=self.sup, env=ENV, capture_output=True, text=True, timeout=60)
 
     @_fork_case
@@ -164,6 +164,15 @@ class SubmoduleAtGitlinkTests(unittest.TestCase):
         self.assertIn("fetching it by name", done.stderr)
         self.assertEqual(git(self.sup / "sub", "rev-parse", "HEAD"), self.new)
         self.assertEqual(git(self.sup, "status", "--short"), "")
+
+    @_fork_case
+    def test_local_gitlink_can_be_checked_out_without_remote(self) -> None:
+        sub = self.sup / "sub"
+        git(sub, "fetch", "-q", "origin", self.new)
+        git(sub, "remote", "set-url", "origin", (self.tmp / "unavailable").as_uri())
+        done = self.run_fn()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(git(sub, "rev-parse", "HEAD"), self.new)
 
     @_fork_case
     def test_at_gitlink_already_is_quiet(self) -> None:

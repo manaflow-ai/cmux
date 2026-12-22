@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A tab that can load a page whose TLS certificate the system does not
 /// trust, after the user chose Proceed on cmux's warning page (both engines;

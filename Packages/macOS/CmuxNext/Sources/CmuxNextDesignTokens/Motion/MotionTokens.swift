@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// How fast chrome animates (`ui.animationSpeed` in cmux.json).
 public nonisolated enum MotionSpeed: String, Sendable, CaseIterable, Codable {

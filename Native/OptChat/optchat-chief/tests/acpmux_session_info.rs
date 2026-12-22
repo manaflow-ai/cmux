@@ -3,7 +3,7 @@
 //! paced: try again in 35374 ms") refused every Chief turn, subagent prompt
 //! and memory compactor session that asked it.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;

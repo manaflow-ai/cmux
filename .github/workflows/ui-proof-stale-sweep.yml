@@ -36,7 +36,8 @@ jobs:
       name: ci-routing-agent
       deployment: false
     name: sweep stale cmux/ui-proof pending
-    if: ${{ github.repository == 'manaflow-ai/cmux' }}
+    # Native-timer cutover switch: set repo variable UI_PROOF_STALE_SWEEP_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.UI_PROOF_STALE_SWEEP_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     # The step holds the CI pool tokens (secrets), so the job leads with the one-job secret JIT label.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5

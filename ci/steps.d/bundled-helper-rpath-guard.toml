@@ -1,0 +1,34 @@
+# Bundled SwiftPM helper LC_RPATH guard and verify-bundle-load-commands.sh unit tests.
+# Closes the PR-gate gap behind #87227 (cmux-remote-layer-sample bundled with a host MetalToolchain LC_RPATH):
+# runs on Linux in ~1 s whenever any helper bundling script, DEV Release compile script, or Mach-O load-command
+# verifier changes.
+[step.bundled-helper-rpath-guard]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 120
+title = "Bundled Mach-O helpers: strip toolchain LC_RPATHs and verify Release load commands"
+about = "run tests/test_bundled_helper_rpath_guard.py and tests/test_verify_bundle_load_commands.sh"
+needs = []
+inputs = [
+  "ci/steps.d/bundled-helper-rpath-guard.toml",
+  "scripts/verify-bundle-load-commands.sh",
+  "scripts/cmux-next/bundle-*.sh",
+  "scripts/cmux-next/build-*.sh",
+  "scripts/cmux-next/compile-dev-release.sh",
+  "scripts/cmux-next/check-cmux-scheme-compile.sh",
+  "scripts/cmux-next/strip-toolchain-rpaths.sh",
+  "tests/test_bundled_helper_rpath_guard.py",
+  "tests/test_verify_bundle_load_commands.sh",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 -I tests/test_bundled_helper_rpath_guard.py
+bash tests/test_verify_bundle_load_commands.sh
+'''

@@ -26,7 +26,8 @@
       "webviews/src/agent-session/acpmux/composerChrome*",
       "webviews/src/agent-session/acpmux/composerSettings*",
       "webviews/src/agent-session/acpmux/ComposerPlusMenu*",
-      "webviews/src/agent-session/acpmux/ComposerCustomizer*"
+      "webviews/src/agent-session/acpmux/ComposerCustomizer*",
+      "webviews/src/agent-session/acpmux/customizeBar/**"
     ],
     "symbols": [
       "SendMenu",

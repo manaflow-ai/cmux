@@ -23,7 +23,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
-serde = { workspace = true }
+serde = { version = "1", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

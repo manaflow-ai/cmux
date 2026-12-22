@@ -3,7 +3,7 @@ public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextDaemonService
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// The secrets the person names (`--names A,B`, `--repo OWNER/NAME`) and their values from this Mac's
 /// Keychain (`cmux cloud secret set`), read for one delivery and never kept, written or logged here.

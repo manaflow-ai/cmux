@@ -135,8 +135,8 @@ public final class SystemNowPlaying: NowPlayingSource {
             // A seek while a press waits shows where it went, still as pressed.
             if pending != nil { pending?.position = seconds; pending?.date = Date() }
             adapter.send(.seek(seconds))
-        // Another app's video floats in that app.
-        case .pictureInPicture: break
+        // Another app's video floats in that app and has no cmux tab to reveal.
+        case .pictureInPicture, .reveal: break
         }
     }
 

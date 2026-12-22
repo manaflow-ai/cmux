@@ -21,7 +21,8 @@ public struct RemoteLayerControlMethods {
 
     /// `caller`: the process on a call's connection. `target`: the refusal of an open whose tab has no place (a `pane`
     /// no workspace has), nil when it has one. `open`: opens an admitted helper's tab where the App puts tabs.
-    public static func make(_ panes: RemoteLayerPanes, appBundle: URL, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
+    /// `helpersFolder`: the folder whose helpers are listed and opened by name (``RemoteLayerPanes/helpersFolder(build:applicationSupport:)``).
+    public static func make(_ panes: RemoteLayerPanes, appBundle: URL, helpersFolder: URL? = nil, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
                             target: @escaping @MainActor @Sendable ([String: Any]) -> [String: Any]? = { _ in nil },
                             open: @escaping @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any]) -> [ControlMethod] {
         var methods: [ControlMethod] = [
@@ -33,7 +34,7 @@ public struct RemoteLayerControlMethods {
                     // one. Its admission below is the same as its path's.
                     let arguments = (params["args"] as? [Any])?.compactMap { $0 as? String } ?? []
                     guard let named = await RemoteLayerPanes.source(helper: helper, approvals: panes.approvals, appBundle: appBundle,
-                                                                    arguments: arguments)
+                                                                    arguments: arguments, helpersFolder: helpersFolder)
                     else { return try answer(["error": "no helper \(helper)", "code": "not_found"]) }
                     source = named
                 } else {
@@ -52,10 +53,12 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.helpers.add") { call in
                 guard let path = call.params["path"]?.stringValue else { return try answer(["error": "pass path", "code": "invalid_params"]) }
                 let check = await panes.check(path: path)
+                if let refusal = check.sourceRefusal { return try answer(refusal.merging(["added": false]) { $1 }) }
                 guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
                 if check.isAdded { return try answer(["added": true, "already": true]) }
-                let said = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
-                if said != .added { return try answer(refusal(said, path: signer.path).merging(["added": false]) { $1 }) }
+                let asker = requester(await caller(call))
+                let said = await panes.ask(signer, changed: check.changed, requester: asker)
+                if said != .added { return try answer(refusal(said, path: signer.path, asker: asker).merging(["added": false]) { $1 }) }
                 return try answer(["added": true, "answer": said.rawValue])
             }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.list") { _ in
@@ -63,13 +66,22 @@ public struct RemoteLayerControlMethods {
             },
             // The helpers `remoteLayer.open {helper}` opens by name: the sample this build carries, then the added ones.
             .async("remoteLayer.helpers.openable") { _ in
-                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle)])
+                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle, helpersFolder: helpersFolder, badges: await badges(panes))])
+            },
+            // The helpers folder's path, made when missing (empty: cmux never puts a helper in it). Shows nothing:
+            // Settings' Show Helpers Folder reveals it on the person's click.
+            .async("remoteLayer.helpers.folder") { _ in
+                guard let helpersFolder else { return try answer(["error": "this build has no helpers folder", "code": "not_found"]) }
+                do {
+                    try await RemoteLayerPanes.makeHelpersFolder(helpersFolder)
+                } catch { return try answer(["error": "\(error)"]) }
+                return try answer(["path": helpersFolder.path])
             },
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
                 guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
-                let stopped = await panes.restartTabs(showing: removed.path)
+                let stopped = await panes.restartTabs(showing: removed.path, helperID: removed.id)
                 await panes.revokeAtDaemon(removed)
                 await panes.rereadAccess()
                 return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
@@ -96,7 +108,13 @@ public struct RemoteLayerControlMethods {
                 if let path = call.params["path"]?.stringValue { return try answer(await panes.check(path: path).json) }
                 if let socket = call.params["socket"]?.stringValue { return try answer(await panes.check(socket: socket).json) }
                 return try answer(["error": "pass path or socket", "code": "invalid_params"])
-            },
+            }.withDeadline(.fixed(checkWait)),
+            .async("remoteLayer.helpers.doctor") { call in
+                guard let query = call.params["helper"]?.stringValue, !query.isEmpty else {
+                    return try answer(["error": "pass path or helper name", "code": "invalid_params"])
+                }
+                return try answer(await RemoteLayerHelperDoctor(panes: panes, appBundle: appBundle).run(query).json)
+            }.withDeadline(.fixed(.seconds(40))),
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
             // A pane's tree holds another app's words and, as each text field's value, what the person typed in it:
             // read by whom the picture is, no one else.
@@ -120,6 +138,12 @@ public struct RemoteLayerControlMethods {
         return methods
     }
 
+    /// How long `remoteLayer.helpers.check` may take: a strict check of a signed app hashes every file of its bundle,
+    /// and a socket's check waits for the helper's own answer, both well past the control plane's 2 seconds (a check
+    /// of a built helper app answered "did not finish within 1904 ms", 2026-12-19). Under the 45 seconds `cmux helper
+    /// check` waits, so the caller hears cmux's answer, never its own timeout.
+    public static let checkWait: Duration = .seconds(40)
+
     /// How long `remoteLayer.shot` may take: the helper's 2 seconds to answer, then cmux's encoding of the picture.
     static let shotWait: Duration = .seconds(10)
 
@@ -142,6 +166,9 @@ public struct RemoteLayerControlMethods {
             + "cmux: run `cmux helper tree` from a cmux terminal",
          "code": "outside_cmux"]
     }
+
+    /// The helpers' badges per path, read on the main actor, where the panes are.
+    @MainActor static func badges(_ panes: RemoteLayerPanes) -> [String: Int] { panes.badges.byPath }
 
     /// `remoteLayer.tree`'s reply, made on the main actor, where the panes are.
     @MainActor static func tree(_ panes: RemoteLayerPanes, _ call: ControlCall) throws -> JSONValue {
@@ -183,23 +210,34 @@ public struct RemoteLayerControlMethods {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
+        // Open a pane for the refusal. The launcher enforces the policy again before any code can run.
+        if check.sourceRefusal != nil { return Admission() }
+        let who = requester(asker)
         if let signer = check.signer, check.asksEachStart {
-            let answer = await panes.askOnce(signer, requester: requester(asker), access: check.grantedAccess)
-            return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true))
+            let answer = await panes.askOnce(signer, requester: who, access: check.grantedAccess)
+            return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true, asker: who))
         }
         if check.isAdded || check.changed { return Admission() }
         guard let signer = check.signer else { return Admission(refusal: ["error": check.problem ?? "not signed", "code": "not_signed"]) }
-        let answer = await panes.ask(signer, changed: check.changed, requester: requester(asker))
-        return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path))
+        let answer = await panes.ask(signer, changed: check.changed, requester: who)
+        return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, asker: who))
     }
 
     /// The reply for a question the person did not answer with Add: what happened, and its code (`declined`, a repeat
-    /// of a decline too, or `timed_out`). `once`: the question was whether to show an added helper this one time.
-    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String, once: Bool = false) -> [String: Any] {
+    /// of a decline too, `timed_out`, or `withdrawn`). `once`: the question was whether to show an added helper this one
+    /// time. `asker`: who asked; a repeat of a decline says why cmux did not ask again and how the person is asked again.
+    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String, once: Bool = false,
+                                    asker: RemoteLayerApprovalRequester? = nil) -> [String: Any] {
         let message = switch answer {
         case .added, .declined: once ? "the person declined to show \(path) this time" : "the person declined to add \(path)"
-        case .declinedRecently: "the person declined \(path) less than 2 minutes ago; cmux did not ask again"
+        case .declinedRecently: asker == .cmuxTerminal
+            ? "you declined \(path) at cmux's card less than 2 minutes ago, so cmux did not ask again; run this again after that"
+            : "the person declined \(path) less than 2 minutes ago, so cmux did not ask again (a program that repeats a declined "
+                + "question gets no card). cmux asks again after those 2 minutes, or at once when the person runs this command "
+                + "themself at a cmux terminal's prompt"
         case .timedOut: once ? "the person did not answer; \(path) is not shown" : "the person did not answer; \(path) is not added"
+        case .withdrawn: once ? "the request ended before the person answered; \(path) is not shown"
+            : "the request ended before the person answered; \(path) is not added"
         }
         return ["error": message, "code": answer.code]
     }
@@ -215,6 +253,10 @@ public struct RemoteLayerControlMethods {
     public static func noPane(_ key: String?) -> [String: Any] {
         key.map { ["error": "no pane \($0)", "code": "not_found"] } ?? ["error": "no pane"]
     }
+
+    /// The reply of an open whose tab went into a pane of a workspace no window shows: the tab is there, unselected, and
+    /// `parked` says a `focus` the caller asked for moved nothing (the person's window stays on its workspace).
+    public static func parked(_ tab: String) -> [String: Any] { ["tab": tab, "parked": true] }
 
     /// Throws the App's refusal of the call's target (``make(_:appBundle:caller:target:open:)``), read on the main actor.
     static func placed(_ target: @MainActor @Sendable ([String: Any]) -> [String: Any]?, _ call: ControlCall) throws {
