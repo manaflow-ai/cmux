@@ -14,6 +14,7 @@ import { useStore } from "../context";
 import type { HelperAppsAction, HelperAppWire } from "../ops";
 import { HELPER_APPS_KEY, helperAppsQuery } from "../sectionQueries";
 import { t } from "../strings";
+import { badgeLabel } from "./helperBadgeLabel";
 
 export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
   const store = useStore();
@@ -112,9 +113,4 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
       )}
     </section>
   );
-}
-
-/** A badge's count as the tab's pill reads it: above 99 is "99+". */
-export function badgeLabel(count: number): string {
-  return count > 99 ? "99+" : String(count);
 }

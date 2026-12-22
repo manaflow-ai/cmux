@@ -98,7 +98,7 @@ test("a helper's badge shows beside its name, its count as the tab pill reads it
   expect(badge("cmux.sample")!.textContent).toBe("3");
   expect(badge("cmux.sample")!.getAttribute("aria-label")).toBe("Badge: 3");
   expect(badge("7WLXT3NR37.dev.example.clock")).toBeNull();
-  const { badgeLabel } = await import("./components/HelperAppsCard");
+  const { badgeLabel } = await import("./components/helperBadgeLabel");
   expect(badgeLabel(99)).toBe("99");
   expect(badgeLabel(120)).toBe("99+");
 });
