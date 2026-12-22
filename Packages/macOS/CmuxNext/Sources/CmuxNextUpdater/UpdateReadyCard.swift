@@ -11,6 +11,8 @@ nonisolated public struct UpdateReadyCard: Equatable, Sendable {
     public var title: String
     /// "nightly 3845050 · Oct 13" (``UpdateChangelog/cardDetail``), nil when unknown.
     public var detail: String?
+    /// Visible before Restart to Update, without opening the hover popover.
+    public var workflowNotice: String?
     /// "See all changes", the What's New page for the staged update
     /// (`UpdaterService.openStagedChangelog()`): the popup's link, and the card's
     /// accessibility action (the popup opens on hover only).
@@ -35,13 +37,15 @@ nonisolated public struct UpdateReadyCard: Equatable, Sendable {
     /// the card reads Installing… like ``isInstalling`` but the button stays enabled, so a repeat click installs now.
     public var isWaiting: Bool
 
-    public init(version: String?, isInstalling: Bool, waiting: Bool = false, automaticUpdates: Bool, notes: UpdateReadyNotes,
+    public init(version: String?, majorUpgrade: Bool = false, isInstalling: Bool, waiting: Bool = false, automaticUpdates: Bool, notes: UpdateReadyNotes,
                 changelog: UpdateChangelog? = nil, failure: UpdateInstallFailure? = nil,
                 heldBy: UpdateRelaunchMoment.Interruption? = nil) {
         // While the click installs, the card says so in its title too, not only on its disabled button.
         let shownInstalling = isInstalling || waiting
         isWaiting = waiting && !isInstalling
+        workflowNotice = majorUpgrade && !shownInstalling ? UpdaterStrings.majorUpgradeDetail : nil
         title = shownInstalling ? UpdaterStrings.installingUpdate : UpdaterStrings.readyToInstall
+        if workflowNotice != nil { title = UpdaterStrings.majorUpgrade }
         detail = (changelog ?? version.map { UpdateChangelog(version: $0, date: nil, lines: []) })?.cardDetail
         seeAllTitle = UpdaterStrings.seeAllChanges
         buttonTitle = shownInstalling ? UpdaterStrings.installing : UpdaterStrings.restartToUpdate

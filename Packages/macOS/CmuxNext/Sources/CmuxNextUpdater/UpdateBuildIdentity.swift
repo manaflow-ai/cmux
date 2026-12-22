@@ -42,6 +42,12 @@ nonisolated public struct UpdateBuildIdentity: Sendable, Equatable {
         )
     }
 
+    /// Only compare the two display versions. A build number or a missing version is not a release.
+    func isMajorUpgrade(to offered: String?) -> Bool {
+        guard let offered, let target = WhatsNewVersion(offered), let running = WhatsNewVersion(shortVersion) else { return false }
+        return target.major > running.major
+    }
+
     /// The running app.
     public static func main() -> UpdateBuildIdentity {
         UpdateBuildIdentity(infoDictionary: Bundle.main.infoDictionary ?? [:])
