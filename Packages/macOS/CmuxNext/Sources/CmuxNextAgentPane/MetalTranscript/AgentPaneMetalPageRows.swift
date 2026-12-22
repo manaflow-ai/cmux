@@ -213,6 +213,11 @@ final class AgentPaneMetalPageRows {
         case "press", "block":
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
             pane.evaluateScript(Self.press(verb == "press" ? String(action.dropFirst("press:".count)) : action, on: item))
+        case "picture-load":
+            guard let side else { return }
+            AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
+            AgentPaneMetalPictures(pane: pane, view: side.view).load(String(action.dropFirst(verb.count + 1)), clicked: true)
+        case "picture": pane.evaluateScript(Self.press(action, on: item))
         case "copy-message":
             guard let feed else { return own() }
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)

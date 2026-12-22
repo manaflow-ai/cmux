@@ -47,6 +47,7 @@ public final class TranscriptSurface {
         renderer.palette = presenter.palette(dark: false)
         viewport = TranscriptViewport(document: document)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
+        viewport.onPictures = { [weak self] in self?.askPictures($0) }
     }
 
     public func setNeedsDraw() { needsDraw = true }
@@ -131,6 +132,25 @@ public final class TranscriptSurface {
     func visibleChanged() {
         lastVisible = []
         onFrame?()
+    }
+
+    /// Loads picture `src` of a reply, which nears the screen, and gives it to ``setPicture(_:size:for:)``.
+    public var onPicture: ((String) -> Void)?
+    private var askedPictures: Set<String> = []
+
+    private func askPictures(_ near: [String]) {
+        renderer.trimPictures(keeping: Set(near))
+        guard let onPicture else { return }
+        for src in near where !renderer.hasPicture(src) && askedPictures.insert(src).inserted { onPicture(src) }
+    }
+
+    /// Picture `src`, `size` large by itself, drawn as `image`; nil: it did not load, and is not asked for again.
+    public func setPicture(_ image: CGImage?, size: CGSize, for src: String) {
+        guard let image else { return }
+        renderer.setPicture(image, for: src)
+        askedPictures.remove(src)
+        document.setPicture(src, size: size)
+        needsDraw = true
     }
 
     public func setImage(_ image: CGImage?, forItemID id: String) {

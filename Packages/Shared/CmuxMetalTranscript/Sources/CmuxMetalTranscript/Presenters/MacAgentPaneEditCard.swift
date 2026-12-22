@@ -89,12 +89,12 @@ extension MacAgentPanePresenter {
     /// `string` on one line from (`left`, `top`), cut to `width` with a trailing ellipsis when it is longer (CSS
     /// `text-overflow: ellipsis`: the most characters that fit with the `…`).
     func ellipsized(_ string: String, font: CTFont, color: ColorIndex, left: CGFloat, top: CGFloat, width: CGFloat,
-                    context: BlockLayoutContext) -> TextLayout {
+                    line: CGFloat = 20, context: BlockLayoutContext) -> TextLayout {
         func laid(_ text: String) -> TextLayout {
             var builder = DisplayBuilder()
             builder.append(text, font: font, color: color)
             return TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: 100_000,
-                                           lineHeight: .page(20), wrap: false)
+                                           lineHeight: .page(line), wrap: false)
         }
         let whole = laid(string)
         guard whole.maxLineWidth > width else { return whole }

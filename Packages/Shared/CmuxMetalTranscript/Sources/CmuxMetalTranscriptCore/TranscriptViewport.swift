@@ -357,6 +357,9 @@ public final class TranscriptViewport {
     private func snapped(_ y: Double) -> Double { scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y }
 
     private var lastPrefetch: [Int]?
+    /// The pictures on screen and as far around it as blocks are laid out ahead, the nearest first: their host loads them. Told
+    /// again whenever other blocks are.
+    public var onPictures: (([String]) -> Void)?
     /// How many lines past each end of what a long box shows are laid out ahead: one swipe's worth.
     private static let boxReach = 40
 
@@ -379,6 +382,7 @@ public final class TranscriptViewport {
         }
         guard order != lastPrefetch else { return }
         lastPrefetch = order
+        if let onPictures, case let near = document.pictures(in: shown.map(\.index) + order), !near.isEmpty { onPictures(near) }
         document.prefetch(order, anchor: { [weak self] in self?.anchorBlock ?? 0 }) { [weak self] landed, anchor in
             guard let self else { return }
             for (index, delta) in landed { self.applyHeightChange(block: index, delta: delta, anchor: anchor) }

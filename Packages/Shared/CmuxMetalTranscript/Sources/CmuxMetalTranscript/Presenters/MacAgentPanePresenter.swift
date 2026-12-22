@@ -203,7 +203,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
         if let leaf = item.leaf(of: block) {
             let col = column(context.width)
-            return first + estimate(leaf, block, item: item, width: (col.right - col.left) * (item.role == .user ? 0.7 : 1))
+            return first + estimate(leaf, block, item: item, width: (col.right - col.left) * (item.role == .user ? 0.7 : 1), context: context)
         }
         switch block.kind {
         case .toolHeader: return first + 32

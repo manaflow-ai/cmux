@@ -48,6 +48,8 @@ final class TranscriptRenderer {
     private let emptyTexture: MTLTexture
     private let textureLoader: MTKTextureLoader
     private var imageTextures: [String: MTLTexture] = [:]
+    /// A reply's pictures, by their source.
+    private var pictures: [String: MTLTexture] = [:]
 
     /// The normalized part of `texture` that fills `frame` keeping its aspect, centered (CSS `object-fit: cover`).
     static func coverCrop(texture: MTLTexture, frame: CGRect) -> SIMD4<Float> {
@@ -116,6 +118,18 @@ final class TranscriptRenderer {
     func setImage(_ image: CGImage?, for id: String) {
         guard let image else { imageTextures[id] = nil; return }
         imageTextures[id] = try? textureLoader.newTexture(cgImage: image, options: [.SRGB: false])
+    }
+
+    func setPicture(_ image: CGImage, for src: String) {
+        pictures[src] = try? textureLoader.newTexture(cgImage: image, options: [.SRGB: false])
+    }
+
+    func hasPicture(_ src: String) -> Bool { pictures[src] != nil }
+
+    /// Frees the pictures that are not `near` the reader once all take more than 128 MB; their host loads them again.
+    func trimPictures(keeping near: Set<String>) {
+        guard pictures.values.reduce(0, { $0 + $1.allocatedSize }) > 128 << 20 else { return }
+        pictures = pictures.filter { near.contains($0.key) }
     }
 
     struct Overlay {
@@ -417,28 +431,28 @@ final class TranscriptRenderer {
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
                     color: color(ink), radius: 0, corners: 0, kind: 4 | cut))
             }
-            if let frame = block.block.imageFrame {
-                let id = document.items[Int(document.blocks[block.index].item)].id
-                if let texture = imageTextures[id] {
-                    let laid = block.block
-                    // On whole pixels, as a browser places an image: a fractional edge would lose a column
-                    // (verifier on 215a408: the 34 pt chip drew 33 px wide).
-                    let left = (Float(frame.minX) * scale).rounded(), right = (Float(frame.maxX) * scale).rounded()
-                    let upper = ((top + Float(frame.minY)) * scale).rounded()
-                    let lower = ((top + Float(frame.maxY)) * scale).rounded()
-                    imageQuads.append((QuadInstance(
-                        origin: SIMD2(left, upper),
-                        size: SIMD2(right - left, lower - upper),
-                        uv: laid.imageFills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
-                        color: SIMD4(1, 1, 1, 1), radius: Float(laid.imageRadius) * scale, corners: 15, kind: 3 | faded), texture))
-                    // Its outline goes over it, on the same pixels (a browser paints an outline above the image).
-                    if laid.imageOutline != TranscriptPalette.clear {
-                        imageQuads.append((QuadInstance(
-                            origin: SIMD2(left, upper), size: SIMD2(right - left, lower - upper), uv: .zero,
-                            color: color(TranscriptPalette.clear), radius: Float(laid.imageRadius) * scale, corners: 15,
-                            kind: 2 | faded, stroke: scale, strokeColor: color(laid.imageOutline)), emptyTexture))
-                    }
-                }
+            /// On whole pixels, as a browser places an image: a fractional edge would lose a column (verifier on 215a408: the 34 pt
+            /// chip drew 33 px wide). Its outline goes over it, on the same pixels (a browser paints an outline above the image).
+            func place(_ texture: MTLTexture, in frame: CGRect, fills: Bool, radius: CGFloat, outline: ColorIndex) {
+                let left = (Float(frame.minX) * scale).rounded(), right = (Float(frame.maxX) * scale).rounded()
+                let upper = ((top + Float(frame.minY)) * scale).rounded(), lower = ((top + Float(frame.maxY)) * scale).rounded()
+                imageQuads.append((QuadInstance(
+                    origin: SIMD2(left, upper), size: SIMD2(right - left, lower - upper),
+                    uv: fills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
+                    color: SIMD4(1, 1, 1, 1), radius: Float(radius) * scale, corners: 15, kind: 3 | faded), texture))
+                guard outline != TranscriptPalette.clear else { return }
+                imageQuads.append((QuadInstance(
+                    origin: SIMD2(left, upper), size: SIMD2(right - left, lower - upper), uv: .zero,
+                    color: color(TranscriptPalette.clear), radius: Float(radius) * scale, corners: 15,
+                    kind: 2 | faded, stroke: scale, strokeColor: color(outline)), emptyTexture))
+            }
+            let laid = block.block
+            if let frame = laid.imageFrame, let texture = imageTextures[document.items[Int(document.blocks[block.index].item)].id] {
+                place(texture, in: frame, fills: laid.imageFills, radius: laid.imageRadius, outline: laid.imageOutline)
+            }
+            for picture in laid.pictures where picture.sized {
+                guard let texture = pictures[picture.src] else { continue }
+                place(texture, in: picture.frame, fills: false, radius: picture.radius, outline: picture.outline)
             }
         }
         // Selection.

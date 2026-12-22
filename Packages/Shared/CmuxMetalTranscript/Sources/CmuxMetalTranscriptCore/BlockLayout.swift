@@ -103,6 +103,8 @@ public struct BlockLayoutContext {
     public var boxed = false
     /// How tall the page is (CSS `100vh`), which some boxes are a part of; 0: not known.
     public var pageHeight: CGFloat = 0
+    /// How large the pictures loaded so far are, by their source (``TranscriptDocument/setPicture(_:size:)``).
+    public var pictures: [String: CGSize] = [:]
     /// The time the block is laid out at (ms since 1970, the document's ``TranscriptDocument/clock``): words that
     /// read the time (a message's age) read this one.
     public var now: Double = 0

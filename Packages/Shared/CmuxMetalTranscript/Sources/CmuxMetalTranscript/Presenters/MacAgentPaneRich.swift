@@ -12,6 +12,8 @@ extension MacAgentPanePresenter {
         let table = MacFaces(12.25, line: MacAgentPaneTable.line, code: 11.375, figures: true)
         let notes = MacFaces(12.5, line: 19, code: 13, ink: .muted)
         let headings = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75)].map { MacFaces($0.0, line: $0.1, code: 13, heavy: true) }
+        /// A picture's caption and the words in its frame (`--text-detail`).
+        let captions = MacFaces(12, line: 16, code: 11)
         /// A quote's words in a prompt.
         let quiet = MacFaces(14, line: 22.75, code: 13, ink: .muted)
     }
@@ -32,6 +34,7 @@ extension MacAgentPanePresenter {
             laid = item.text.withUnsafeBufferPointer { bytes in
                 richTable(table, bytes, from: Int(block.start), key: block.extra, top: y, left: left, width: width, context: context)
             }
+        case .pictures(let pictures): laid = richPictures(pictures, y: y, left: left, width: width, context: context)
         case .paragraph, .heading, .note:
             laid = item.text.withUnsafeBufferPointer { richWords(leaf, $0, from: Int(block.start), y: y, left: left, width: width, asked: item.role == .user, context: context) }
         }
@@ -73,8 +76,8 @@ extension MacAgentPanePresenter {
                 guard widest < most else { return most }
                 switch leaf.kind {
                 case .rule: break
-                // A table and a code card take the room there is.
-                case .table: return most
+                // A table, a code card and pictures take the room there is.
+                case .table, .pictures: return most
                 case .code:
                     for line in bytes[leaf.start..<min(leaf.end, bytes.count)].split(separator: 10) {
                         widest = max(widest, leaf.left + codeWidth(UnsafeBufferPointer(rebasing: line), tab: 2) + 34)
@@ -97,7 +100,7 @@ extension MacAgentPanePresenter {
         case .heading(let level): self.faces.headings[max(1, min(4, level)) - 1]
         case .note: faces.notes
         case .table: faces.table
-        case .paragraph, .rule, .code: faces.prose
+        case .paragraph, .rule, .code, .pictures: faces.prose
         }
     }
 
@@ -173,7 +176,7 @@ extension MacAgentPanePresenter {
     }
 
     /// A leaf's height before it is laid out.
-    func estimate(_ leaf: RichLeaf, _ block: Block, item: TranscriptItem, width: CGFloat) -> Double {
+    func estimate(_ leaf: RichLeaf, _ block: Block, item: TranscriptItem, width: CGFloat, context: BlockLayoutContext) -> Double {
         let faces = richFaces(leaf.kind), room = Double(leaf.above + leaf.tail)
         switch leaf.kind {
         case .code(let code):
@@ -181,6 +184,7 @@ extension MacAgentPanePresenter {
             return line + (block.flags.contains(.firstInGroup) ? Double(leaf.above) + (code.label == nil ? 13 : 45.5) : 0)
                 + (block.flags.contains(.lastInGroup) ? Double(leaf.tail) + 13 : 0)
         case .rule: return room + 1
+        case .pictures(let pictures): return room + Double(picturesHeight(pictures, width: max(20, width - leaf.left), context: context).height)
         case .table(let table): return room + Double(table.rows.count) * 41 - (table.header ? 4.25 : 0)
         case .paragraph, .heading, .note:
             guard leaf.end > leaf.start else { return room }

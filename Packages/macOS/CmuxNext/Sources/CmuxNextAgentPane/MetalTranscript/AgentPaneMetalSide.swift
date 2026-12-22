@@ -132,6 +132,9 @@ final class AgentPaneMetalSide {
             if side.rows.owns { return side.rows.run(action, item: item, pane: pane) }
             AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
         }
+        side.view.surface.onPicture = { [weak pane, weak side] src in
+            if let pane, let side { AgentPaneMetalPictures(pane: pane, view: side.view).load(src) }
+        }
         objc_setAssociatedObject(pane, &key, side, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return side
     }

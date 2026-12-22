@@ -199,11 +199,8 @@ private struct PageLeaves {
                 leaf.runs = [RichRun(length: tex.utf8.count, style: .math, link: RichLink(look: .words, copy: "$$\(tex)$$"))]
             }
         case .pictures(let items, _):
-            emit(.paragraph, left: left) { leaf, text in
-                for (index, item) in items.enumerated() {
-                    leaf.runs += PageLeaves.runs(PageWords((index > 0 ? [PageSpan("  ")] : []) + [PageLeaves.name(item)]), into: &text)
-                }
-            }
+            let pictures = items.map(RichPicture.init)
+            emit(.pictures(pictures), left: left) { $1 += Array(pictures.compactMap(\.caption).joined(separator: "\n").utf8) }
         case .notes(let notes): self.notes(notes, left: left)
         }
         margin(margins.under)
@@ -283,7 +280,7 @@ private struct PageLeaves {
 
     // MARK: Words
 
-    /// A picture by its name, until it is drawn itself.
+    /// A picture in the middle of a line, by its name.
     private static func name(_ picture: PagePicture) -> PageSpan {
         let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") ? "Image" : (picture.src as NSString).lastPathComponent)
         var span = PageSpan(name, href: picture.src.hasPrefix("http") ? picture.src : nil, chip: "image", press: picture.press)
@@ -367,5 +364,23 @@ private enum PageChip {
         case _ where name.hasPrefix("agent:"): MacAgentPaneMarks.icon("task.ai")
         default: MacAgentPaneMarks.icon(name)
         }
+    }
+}
+
+private extension RichPicture {
+    init(_ picture: PagePicture) {
+        // The page's own size for a video is its player's: a clip stays a frame with its name.
+        self.init(src: picture.src, alt: picture.alt, state: picture.kind != nil ? .waiting : switch picture.as {
+        case "wait": .waiting
+        case "card": .card
+        case "load": .load
+        default: .shown
+        })
+        caption = picture.cap.flatMap { $0.isEmpty ? nil : $0 }
+        if let w = picture.w, let h = picture.h, w > 0, h > 0 { size = CGSize(width: w, height: h) }
+        name = picture.name
+        note = picture.after
+        word = picture.word
+        press = picture.press.map { "press:" + $0 } ?? (picture.as == "load" ? "picture-load:\(picture.src)" : nil)
     }
 }

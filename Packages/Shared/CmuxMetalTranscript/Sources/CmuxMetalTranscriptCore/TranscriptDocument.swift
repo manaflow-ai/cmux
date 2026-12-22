@@ -17,7 +17,7 @@ public final class TranscriptDocument {
     var exact: [Bool] = []
     var cache: [Int: LaidBlock] = [:]
     var epoch: UInt64 = 0
-    public private(set) var context: BlockLayoutContext
+    public internal(set) var context: BlockLayoutContext
     public let presenter: TranscriptPresenter
     private let queue = DispatchQueue(label: "dev.cmux.metal-transcript.layout", qos: .userInitiated)
     private var prefetchToken: UInt64 = 0
@@ -391,7 +391,9 @@ public final class TranscriptDocument {
                     // revision tells a layout of the old item apart.
                     guard index < self.blocks.count, self.cache[index] == nil,
                           Self.same(self.blocks[index], originals[offset]),
-                          (self.revisions[self.blocks[index].item] ?? 0) == revisionsAtStart[offset] else { continue }
+                          (self.revisions[self.blocks[index].item] ?? 0) == revisionsAtStart[offset],
+                          // A picture's size came while it was laid out without it.
+                          !laid.pictures.contains(where: { !$0.sized && self.context.pictures[$0.src] != nil }) else { continue }
                     self.cache[index] = laid
                     self.noteFit(laid)
                     self.exact[index] = true

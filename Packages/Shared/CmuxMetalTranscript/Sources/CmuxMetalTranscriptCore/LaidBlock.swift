@@ -32,13 +32,15 @@ public final class LaidBlock {
     /// The box its lines, links and (unless it is one line of a card) rectangles scroll sideways in. Its controls and
     /// icons stay put.
     public let sideways: SidewaysBox?
+    /// A reply's pictures.
+    public let pictures: [PlacedPicture]
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
-                sideways: SidewaysBox? = nil) {
-        self.sideways = sideways
+                sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = []) {
+        self.sideways = sideways; self.pictures = pictures
         self.controls = controls; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
@@ -132,6 +134,6 @@ public final class LaidBlock {
                      controls moreControls: [PlacedControl] = []) -> LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
-                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways)
+                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, pictures: pictures)
     }
 }

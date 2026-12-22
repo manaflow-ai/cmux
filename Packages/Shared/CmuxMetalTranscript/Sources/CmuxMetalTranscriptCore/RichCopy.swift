@@ -92,6 +92,12 @@ struct RichCopy {
                 let (rows, first) = cells(table, leaf, start, end)
                 node = .table(rows.map { $0.map { Self.nest($0[...], []) } }, header: table.header && first)
                 lines += rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: "\t") }
+            case .pictures:
+                // Their captions alone: a picture has no words.
+                let words = String(String.UnicodeScalarView(String(decoding: item.text[leaf.start..<leaf.end], as: UTF8.self).unicodeScalars.prefix(end ?? .max).dropFirst(start)))
+                guard !words.isEmpty else { continue }
+                lines.append(words)
+                node = .words(Self.nest([Piece(text: words, style: [], link: nil)][...], []), own: leaf.own)
             case .paragraph, .heading, .note:
                 var pieces = self.pieces(leaf.runs, at: leaf.start, start, end)
                 lines.append(pieces.map(\.text).joined())
