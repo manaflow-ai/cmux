@@ -102,3 +102,17 @@ when it is right in every trial where standalone is, for every way of moving. Th
 **The same day, before any result on either:** 84bd2d95 was replaced by cb6de7c3 (the same fix, written another way) and never ran here; `direct`
 is cb6de7c3. The moves test also moves the window while the helper's tab is hidden, and reads during a title bar drag. During the drag the held
 frame is compared with the window's own, read just before and just after it.
+
+**Amended 2026-12-22, seventh time. After the moves test on cb6de7c3 and one scored session each of the copy and standalone; before any
+result on 5c06146c and before any scored direct session.** `direct` is now 5c06146c: cb6de7c3 with its base merged in. Its moves test runs the
+merged cmux with the eval helper built at cb6de7c3 (the helper kit differs between the two by link handling only); the scored sessions use a build
+of 5c06146c that has the eval helper itself.
+
+- The drags of the first moves runs did not move the window on standalone, copy and fdf551db, so those rows are void and every condition runs again. Each
+  row now records the window's and the pane's size and place, so a case counts only where they changed.
+- "Other display" is dropped: the lab Mac has one display, and the case only pushed the window past its edge. It is reported as not tested.
+- New: top edge drag, a move after 20 s with nothing read, and reads during a sidebar toggle and a divider drag. In those two the element is compared
+  with cmux's own tab above it, which moves with the pane.
+- Seen on cb6de7c3 before this was written: up to 80 pt behind during a title bar drag, and 110 to 149 ms until right after a sidebar toggle, a time that
+  includes the sidebar's own animation. How far behind it is on the way is reported and decides nothing. What decides is that the element is right
+  within 100 ms (or the longest of standalone and copy, if more) after the window or cmux's tab has stopped.

@@ -185,14 +185,18 @@ final class Client {
             usleep(100_000)
             post(.leftMouseUp, to)
             return [:]
-        case "follow":  // the drag above on another thread, and the held element's frame against the window's all the way
+        case "follow":  // the drag above (or a press of `press`) on another thread, and the held element's frame against `window`'s all the way
             guard let e, let w = (q["window"] as? Int).flatMap({ held[$0] }) else { return ["error": "no element"] }
             var rows: [[Double]] = []
             let box = q.filter { $0.key != "op" }.merging(["op": "drag"]) { a, _ in a }
+            let press = (q["press"] as? Int).flatMap { held[$0] }
             let done = DispatchSemaphore(value: 0)
-            Thread.detachNewThread { _ = Client().answer(box); done.signal() }
+            Thread.detachNewThread {
+                if let press { usleep(100_000); AXUIElementPerformAction(press, "AXPress" as CFString) } else { _ = Client().answer(box) }
+                done.signal()
+            }
             let t = now()
-            var more = 40  // 0.4 s after the button is up
+            var more = 60  // at least 0.6 s after the button is up or the press returned
             while more > 0 {
                 if done.wait(timeout: .now()) == .success { done.signal(); more -= 1 }
                 if let a = frame(w), let f = frame(e), let b = frame(w) { rows.append([now() - t, a.minX, a.minY, f.minX, f.minY, b.minX, b.minY]) }
