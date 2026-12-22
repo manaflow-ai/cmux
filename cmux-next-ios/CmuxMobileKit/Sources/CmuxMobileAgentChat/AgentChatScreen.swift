@@ -1105,9 +1105,13 @@ public struct AgentChatBottomStack: View {
             // loop that flickered and could hang after a tab zoom).
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
                 surface.bottomStackTop = frame.minY
-                if surface.stackHeight != frame.height { surface.stackHeight = frame.height }
+                // The height is a difference of window coordinates: a stack that only moves reads 93 and
+                // 92.99999999999994 in turn. Taken as new heights, each step of a drag updated the chat and
+                // sprang the composer (`reportedHeight`), so a rounding error is the same height.
+                let height = frame.height, same = 0.01
+                if surface.stackHeight.map({ abs($0 - height) > same }) ?? true { surface.stackHeight = height }
                 if surface.stackMaxY != frame.maxY { surface.stackMaxY = frame.maxY }
-                if reportedHeight != frame.height {
+                if abs(reportedHeight - height) > same || (reportedHeight == 0) != (height == 0) {
                     // Interpolated on the composer's spring (`.cmuxMobileSmooth`):
                     // the reporter below hands the transcript every frame.
                     let spring = Animation.cmuxMobileSmooth.unlessReduceMotion
