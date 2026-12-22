@@ -2430,6 +2430,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextControl",
+        "CmuxNextDesign",
         "CmuxNextRemoteLayerPane",
         "CmuxNextSettings",
         "CmuxNextWakeupsTestSupport"
