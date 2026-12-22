@@ -280,6 +280,31 @@ class AndroidBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ABI"):
             check.verify_apk(self.write_apk(wrong="lib/x86_64/libcmux_mobile_ffi.so"))
 
+    def test_tour_requires_android_captures_in_both_themes(self):
+        android = ROOT / "cmux-next-android/app/src/main/res/drawable-nodpi"
+        ios = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Resources/Assets.xcassets"
+        ios_images = {p.read_bytes() for p in ios.glob("OnboardingTour*.imageset/*.jpg")}
+        ios_images.add((ios / "OnboardingPushes.imageset/pushes.png").read_bytes())
+        shots = {p.name: p.read_bytes() for p in android.glob("onboarding_*.jpg")}
+        self.assertEqual(10, len(set(shots.values())))
+        self.assertTrue(ios_images.isdisjoint(shots.values()))
+        apk = self.directory / "tour.apk"
+
+        def package(images):
+            with ZipFile(apk, "w") as archive:
+                for name, data in images.items():
+                    archive.writestr("res/drawable-nodpi-v4/" + name, data)
+
+        package(shots)
+        check.verify_tour_images(apk)
+        package({**shots, "onboarding_agent_dark.jpg": next(iter(ios_images))})
+        with self.assertRaisesRegex(ValueError, "differs from the Android capture"):
+            check.verify_tour_images(apk)
+        del shots["onboarding_pushes_dark.jpg"]
+        package(shots)
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            check.verify_tour_images(apk)
+
     def test_instrumentation_apk_needs_executable_code(self):
         with self.assertRaisesRegex(ValueError, "classes.dex"):
             check.verify_apk(self.write_apk(omit="classes.dex"), instrumentation=True)

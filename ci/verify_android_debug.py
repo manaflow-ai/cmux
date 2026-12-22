@@ -70,6 +70,23 @@ def verify_apk(apk: Path, *, instrumentation: bool = False) -> None:
                     raise ValueError(f"{apk} has a wrong or invalid ABI for {path}")
 
 
+def verify_tour_images(apk: Path) -> None:
+    """Verify both appearances in the built APK, including resource overlays."""
+    drawables = Path(__file__).resolve().parents[1] / "cmux-next-android/app/src/main/res/drawable-nodpi"
+    expected = {f"onboarding_{scene}_{theme}.jpg"
+                for scene in ("terminal", "agent", "chief", "browser", "pushes")
+                for theme in ("dark", "light")}
+    with ZipFile(apk) as archive:
+        shots = [f for f in archive.infolist()
+                 if re.fullmatch(r"res/drawable[^/]*/onboarding_[^/]+", f.filename)]
+        if len(shots) != len(expected) or {Path(f.filename).name for f in shots} != expected:
+            raise ValueError("Missing or unexpected Android onboarding screenshots")
+        for shot in shots:
+            source = drawables / Path(shot.filename).name
+            if archive.read(shot) != source.read_bytes():
+                raise ValueError(f"{shot.filename} differs from the Android capture")
+
+
 def verify_variant(apk: Path, *, release: bool) -> None:
     """Check every DEX, so moving a receiver into a secondary file cannot hide it."""
     found = set()
@@ -135,11 +152,13 @@ def main() -> None:
     app = apks / "debug/app-debug.apk"
     tests = apks / "androidTest/debug/app-debug-androidTest.apk"
     verify_apk(app)
+    verify_tour_images(app)
     verify_apk(tests, instrumentation=True)
     artifacts = [app, tests]
     if args.require_release:
         release = apks / "release/app-release-unsigned.apk"
         verify_apk(release)
+        verify_tour_images(release)
         verify_isolation(build, app, release)
         artifacts.append(release)
         print("Debug and unsigned release APKs passed the manifest, build space and DEX isolation checks.")
