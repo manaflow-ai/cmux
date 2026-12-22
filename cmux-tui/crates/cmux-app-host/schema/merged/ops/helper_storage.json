@@ -9,7 +9,7 @@
     "helper_storage.open": {
       "source": "local",
       "class": "read",
-      "digest": "696148dc737f29d4"
+      "digest": "5608c7bc2f877afe"
     },
     "helper_storage.write": {
       "source": "local",

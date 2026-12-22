@@ -56,7 +56,9 @@ a folder for anything larger (SQLite, files).
 - A change to shared storage reaches the helper's other processes (a preview beside the approved build, a
   helper reached by socket) as `storage.changed`. Within one process the SDK shares one object.
 - A daemon that restarts (an update) is asked again for about 15 seconds, so a change made meanwhile is kept.
-- `willQuit` and `quit` flush. cmux keeps reading a stopping helper's storage writes for the 2 seconds it
+- Shared storage that opens late (the daemon was away when the helper started) reaches the helper when it does:
+  what cmux holds wins, and values it has none for are saved.
+- `willQuit` flushes, and `quit` too when only the helper ends. cmux keeps reading a stopping helper's storage writes for the 2 seconds it
   has to exit, then closes the socket.
 
 ### Why not `UserDefaults` or `args`
@@ -89,11 +91,15 @@ from anything the helper says.
 
 - Instance data lives while its tab is open or can be reopened. It goes when the closed record goes
   (Delete Permanently, Clear Recently Closed, retention), after the same `closed.delete`.
+- A tab of an incognito workspace gets no storage (`reason: "incognito"`): nothing of it stays on disk. What the
+  helper shares between its tabs is still kept.
+- A deleted folder is moved to `helper-data/.trash` at once and emptied on a thread, so a large one or a helper
+  still writing in it holds nothing up.
 - Safety net: on the first use after a daemon start, an instance whose tab is neither open, closed nor
   stashed is marked; it is deleted only when it is still unreachable 30 days later. A bug, a crash or an
   older daemon therefore cannot delete state at once.
 - Shared data and all instances go when the person removes the helper in Settings and chooses to delete its
-  data there. `cmux helper remove` and a plain Remove keep it, and adding the helper again finds it. No
+  data there. The data goes first; when that fails the helper stays listed, to be asked again. `cmux helper remove` and a plain Remove keep it, and adding the helper again finds it. No
   command deletes a person's data.
 - Updates, crashes and downgrades delete nothing. An older cmux ignores the file.
 
@@ -136,7 +142,7 @@ storage is a dictionary of JSON with `Codable` access, `observe`, `onError`, `di
 ## 9. Left for later
 
 - A re-signed helper that is removed and then added again under the new signature starts empty: its key lived in
-  the removed entry. Its data stays on disk.
+  the removed entry. The same when an older cmux saves the list meanwhile. Its data stays on disk.
 - Moving an ad hoc helper to a new path keeps its data only if it is moved back; an explicit "this is the
   same app" step in the Add card would solve it.
 - A list of removed helpers that still have data, with Delete.

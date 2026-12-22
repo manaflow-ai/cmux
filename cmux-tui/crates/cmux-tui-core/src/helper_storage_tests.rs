@@ -1,7 +1,7 @@
 //! What a helper app saves: kept across a daemon restart, apart per tab and
 //! per helper, all or nothing, inside its limits, and gone only on purpose.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeSet;
 
 use serde_json::json;
 
@@ -174,4 +174,51 @@ fn the_sweep_ends_only_what_was_unreachable_for_the_whole_grace() {
     assert_eq!(values(&storage, ONE, None), json!({"s": 1}), "shared values have no tab");
     // Once a run: the same daemon does not look again.
     storage.sweep(i64::MAX, |_| panic!("swept twice")).unwrap();
+}
+
+/// A power cut can lose a new tab's row after the helper wrote its folder, and
+/// the file of values can be lost whole: the folder is still the tab's.
+#[test]
+fn a_folder_with_no_row_is_kept_as_long_as_any_other() {
+    let root = Root::new();
+    let storage = root.daemon();
+    let folder = storage.open(ONE, Some(TAB_A), 0).unwrap().directory.unwrap();
+    std::fs::write(folder.join("notes.db"), "data").unwrap();
+    drop(storage);
+    for name in [DATABASE.to_string(), format!("{DATABASE}-wal"), format!("{DATABASE}-shm")] {
+        let _ = std::fs::remove_file(root.0.join(name));
+    }
+    let start = |now: i64, live: bool| {
+        let storage = root.daemon();
+        storage.sweep(now, |_| Ok(live)).unwrap();
+        storage
+    };
+    let storage = start(10, true);
+    assert_eq!(storage.open(ONE, Some(TAB_A), 10).unwrap().directory.unwrap(), folder);
+    assert_eq!(std::fs::read_to_string(folder.join("notes.db")).unwrap(), "data");
+    drop(storage);
+    start(20, false);
+    start(19 + ORPHAN_GRACE_MS, false);
+    assert!(folder.exists());
+    start(20 + ORPHAN_GRACE_MS, false);
+    assert!(!folder.exists());
+}
+
+/// A deleted folder is out of the way at once, and its bytes go soon after,
+/// also those a daemon that ended had left.
+#[test]
+fn deleted_folders_are_emptied() {
+    let root = Root::new();
+    let storage = root.daemon();
+    let folder = storage.open(ONE, None, 0).unwrap().directory.unwrap();
+    std::fs::write(folder.join("big"), "data").unwrap();
+    let trash = root.0.join(FOLDERS).join(TRASH);
+    std::fs::create_dir_all(trash.join("left/over")).unwrap();
+    storage.delete(ONE).unwrap();
+    assert!(!folder.exists());
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !folder_names(&trash, |_| true).is_empty() {
+        assert!(std::time::Instant::now() < limit, "the trash is not emptied");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

@@ -254,18 +254,21 @@ extension RemoteLayerPanes {
     /// `remoteLayer.helpers.remove`: the helper `query` names is no longer one the person added. What it saved stays,
     /// for the day they add it again, unless `deletingData`.
     func removeHelper(_ query: String, deletingData: Bool) async -> [String: Any] {
-        guard let removed = await approvals.remove(query) else { return ["error": "no added helper \(query)", "code": "not_found"] }
+        let missing: [String: Any] = ["error": "no added helper \(query)", "code": "not_found"]
+        // The data first: when it cannot go, the helper stays in the list, where the person can ask again. A process
+        // of it that still runs cannot save any more.
+        if deletingData {
+            guard let entry = RemoteLayerHelperApprovals.find(query, in: await approvals.all()) else { return missing }
+            if let refusal = await storage.delete(RemoteLayerHelperStanding.daemonKey(entry.storageKey)) {
+                return ["error": "\(entry.name) was not removed, for what it saved could not be deleted: \(refusal.message)", "code": refusal.code]
+            }
+        }
+        guard let removed = await approvals.remove(query) else { return missing }
         // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
         let stopped = restartTabs(showing: removed.path, helperID: removed.id)
         await revokeAtDaemon(removed)
         await rereadAccess()
-        var reply: [String: Any] = ["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped, "data": "kept"]
-        guard deletingData else { return reply }
-        if let refusal = await storage.delete(RemoteLayerHelperStanding.daemonKey(removed.storageKey)) {
-            return ["error": "\(removed.name) was removed, but not what it saved: \(refusal.message)", "code": refusal.code]
-        }
-        reply["data"] = "deleted"
-        return reply
+        return ["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped, "data": deletingData ? "deleted" : "kept"]
     }
 
     /// Starts each tab showing the helper at `path` again, checking it against the list anew (a removed helper's
@@ -300,8 +303,8 @@ extension RemoteLayerPanes {
                     sibling.setPreview(nil)
                 }
                 // In Preview it saw nothing it had saved: it starts again with it. None of the person's input reached
-                // the build so far, so nothing of theirs is lost.
-                if runtime.ready?.storage == true { restart(runtime, once: build) } else { await runtime.refreshAccess() }
+                // the build so far, so nothing of theirs is lost. (One not ready yet has its storage set up for Preview too.)
+                if runtime.ready == nil || runtime.ready?.storage == true { restart(runtime, once: build) } else { await runtime.refreshAccess() }
             } else { session.usePreviewedBuild() }
         }
     }

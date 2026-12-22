@@ -32,6 +32,7 @@ final class RemoteLayerRunStorage {
     /// stays: what the helper saves as it hears of the close is kept.
     private var scopes: [String: RemoteLayerStorageScope] = [:]
     private var readers: [String: UUID] = [:]
+    /// Asks for the shared scope; done once it answered or a pane should wait no longer.
     private var shared: Task<Void, Never>?
     private var ended = false
 
@@ -43,56 +44,75 @@ final class RemoteLayerRunStorage {
         self.clock = clock
     }
 
-    /// The helper said it takes storage: it gets what its tabs share, once, before any pane.
+    /// What a pane opens with.
+    private struct Opening: Sendable {
+        var instance: String?
+        var contents: Contents
+    }
+
+    /// The helper said it takes storage: it gets what its tabs share, before any pane. When the daemon answers late
+    /// (it restarts), the helper hears of it then; when it never did, the next pane asks again.
     func openShared() {
         guard shared == nil else { return }
         // task-owner: this run; it ends with the daemon's answer or the timeout.
         shared = Task {
-            let contents = await open(Self.sharedKey, tab: nil)
-            _ = send(.storage(.init(scope: .shared, contents: contents)))
+            var told = false, late: Contents?
+            let contents = await withDeadline { finish in
+                open(Self.sharedKey, tab: nil) { [weak self] contents in
+                    guard !finish(contents), contents.persistent else { return true }
+                    if told { _ = self?.send(.storage(.init(scope: .shared, contents: contents))) } else { late = contents }
+                    return true
+                }
+            } orElse: { .init(persistent: false, reason: "unavailable") }
+            told = true
+            for contents in [contents, late].compactMap(\.self) { _ = send(.storage(.init(scope: .shared, contents: contents))) }
         }
     }
 
-    /// `opened` gets the tab's lasting id and what it saved, in the turn from which the pane hears of changes.
+    /// `opened` gets the tab's lasting id and what it saved, in the turn from which the pane hears of changes: at
+    /// most ``openTimeout`` from now, whatever is still missing.
     func open(_ surface: String, identity: RemoteLayerTabIdentity?, opened: @escaping (String?, Contents) -> Void) {
         openShared()
-        // task-owner: this run; it ends with the daemon's answers or their timeouts.
+        // task-owner: this run; it ends with the daemon's answers or the timeout.
         Task {
-            await shared?.value
-            guard let tab = await settled(identity) else {
-                opened(nil, .init(persistent: false, reason: identity?.place == .creating ? "unavailable" : "no_instance"))
-                return
-            }
-            let contents = await open(surface, tab: tab)
-            opened(tab, contents)
+            let opening = await withDeadline { finish in
+                // task-owner: ends with the tab's id: the tab store always says one, or that there is none (a close too).
+                Task {
+                    await shared?.value
+                    guard let tab = await identity?.settled() else {
+                        _ = finish(Opening(contents: .init(persistent: false, reason: "no_instance")))
+                        return
+                    }
+                    open(surface, tab: tab) { finish(Opening(instance: tab, contents: $0)) }
+                }
+            } orElse: { Opening(instance: identity?.instance, contents: .init(persistent: false, reason: "unavailable")) }
+            opened(opening.instance, opening.contents)
         }
     }
 
-    /// The tab's id, or nil when the daemon does not make the tab in time.
-    private func settled(_ identity: RemoteLayerTabIdentity?) async -> String? {
-        guard let identity else { return nil }
-        guard identity.place == .creating else { return identity.instance }
-        return await withDeadline { finish in
-            // task-owner: ends with the tab's id: the tab store always says one, or that there is none (a close too).
-            Task { _ = finish(await identity.settled()) }
-        } orElse: { nil }
-    }
-
-    private func open(_ key: String, tab: String?) async -> Contents {
-        guard let helper else { return .init(persistent: false, reason: reason) }
+    /// Opens a scope. `take` is told what it holds and says whether anyone waits for it still: a pane that opened
+    /// without its values never writes over what is there.
+    private func open(_ key: String, tab: String?, take: @escaping (Contents) -> Bool) {
+        guard let helper else {
+            _ = take(.init(persistent: false, reason: reason))
+            return
+        }
         let scope = RemoteLayerStorageScope(helper: helper, tab: tab), reader = UUID()
-        return await withDeadline { finish in
-            service.open(scope, reader: reader, changed: { [weak self] in self?.changed($0, key: key) }, opened: { [weak self] result in
-                guard let self, case .success(let contents) = result else {
-                    _ = finish(.init(persistent: false, reason: "unavailable"))
-                    return
+        service.open(scope, reader: reader, changed: { [weak self] in self?.changed($0, key: key) }, opened: { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let contents):
+                // Known before the helper is told: its first write can follow at once.
+                (scopes[key], readers[key]) = (scope, reader)
+                guard take(contents), !ended else {
+                    (scopes[key], readers[key]) = (nil, nil)
+                    return service.leave(scope, reader: reader)
                 }
-                // Too late: the pane opened without it, so it never writes over what is there.
-                guard finish(contents), !ended else { return service.leave(scope, reader: reader) }
-                scopes[key] = scope
-                readers[key] = reader
-            })
-        } orElse: { .init(persistent: false, reason: "unavailable") }
+            case .failure(let refusal):
+                if key == Self.sharedKey { shared = nil }
+                _ = take(.init(persistent: false, reason: refusal.code == "incognito" ? refusal.code : "unavailable"))
+            }
+        })
     }
 
     /// `start`'s answer, or `late` after ``openTimeout``. `finish` is false for an answer that came too late.

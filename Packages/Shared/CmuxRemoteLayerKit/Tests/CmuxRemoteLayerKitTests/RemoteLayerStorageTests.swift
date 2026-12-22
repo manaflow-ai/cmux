@@ -121,6 +121,34 @@ struct RemoteLayerStorageTests {
         try? FileManager.default.removeItem(at: storage.directory)
     }
 
+    /// cmux's daemon came back after the helper started: what cmux holds wins, and what it has no value for is saved.
+    @Test func storageThatOpensLateKeepsWhatCmuxHolds() async {
+        let storage = RemoteLayerStorage(scope: .shared)
+        var sent: [Message] = []
+        storage.connect { sent.append($0) }
+        storage.load(.init(persistent: false, reason: "unavailable"))
+        storage["font"] = 12
+        storage["recent"] = "a"
+        await Self.turn()
+        #expect(sent.isEmpty)
+        storage.load(.init(values: ["font": 15]))
+        #expect(storage.isPersistent && storage["font"] == 15 && storage["recent"] == "a")
+        #expect(sent == [.storageSet(.init(id: 1, scope: .shared, changes: ["recent": "a"]))])
+    }
+
+    /// What a listening helper sent as one cmux ended it is not sent again over what the next one holds.
+    @Test func lastWritesAreNotRepeatedToTheNextCmux() {
+        let (storage, sets) = Self.connected(["a": 1], scope: .shared)
+        storage["a"] = 2
+        storage.finish()
+        #expect(sets().map(\.changes) == [["a": 2]])
+        storage.disconnect()
+        var sent: [Message] = []
+        storage.connect { sent.append($0) }
+        storage.load(.init(values: ["a": 3]), owner: "tab_a")
+        #expect(storage["a"] == 3 && sent.isEmpty)
+    }
+
     /// A single-view helper's pane outlives its connection, and the next one may be another tab.
     @Test func aPaneThatBecomesAnotherTabTakesNothingAlong() {
         let (storage, _) = Self.connected(["a": 1])

@@ -73,7 +73,7 @@ public struct RemoteLayerControlMethods {
                 let deletes = call.params["data"]?.stringValue == "delete"
                 guard !deletes || deletesData(call) else { return try answer(onlyPersonDeletesData) }
                 return try answer(await panes.removeHelper(query, deletingData: deletes))
-            },
+            }.withDeadline(.fixed(.seconds(30))), // the daemon is asked again while it restarts
             // Reads, or sets, what an added helper may use of cmux itself. Lowering asks nothing; raising asks the
             // person on the card and waits for their click, whoever calls (a helper with access too).
             .async("remoteLayer.helpers.access") { call in

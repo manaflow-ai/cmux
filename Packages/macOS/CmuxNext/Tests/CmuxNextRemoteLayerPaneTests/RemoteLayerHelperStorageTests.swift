@@ -292,6 +292,53 @@ struct RemoteLayerHelperStorageTests {
         #expect(kept.writes == 1)
     }
 
+    /// The daemon answers after the panes stopped waiting: what tabs share reaches the helper then, and saves.
+    @Test func sharedStorageThatOpensLateReachesTheHelper() async throws {
+        let clock = ManualClock(), kept = Kept(), gate = Gate()
+        var backend = kept.backend
+        let open = backend.open
+        backend.open = { scope async throws(RemoteLayerStorageBackend.Refusal) in
+            await gate.wait()
+            return try await open(scope)
+        }
+        let run = RemoteLayerRunStorage(handle: .init(fd: -1, pid: 0, standing: Self.standing("helper")),
+                                        service: RemoteLayerHelperStorage(backend: backend), clock: clock)
+        var told: [RemoteLayerRunStorage.Contents] = []
+        run.send = { if case .storage(let storage) = $0 { told.append(storage.contents) }; return true }
+        run.openShared()
+        try await Stand.until { !clock.sleeperDeadlines.isEmpty }
+        clock.advance(by: RemoteLayerRunStorage.openTimeout)
+        try await Stand.until { told.count == 1 }
+        #expect(told.first?.persistent == false)
+        gate.open()
+        try await Stand.until { told.count == 2 }
+        #expect(told.last?.persistent == true)
+        #expect(run.take(Self.set(1, ["theme": "dark"], scope: .shared)))
+        try await Stand.until { kept["helper", nil] == ["theme": "dark"] }
+    }
+
+    /// Holds requests until it opens.
+    nonisolated final class Gate: Sendable {
+        private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+        func wait() async {
+            await withCheckedContinuation { waiter in
+                let now = state.withLock { state in
+                    if !state.open { state.waiting.append(waiter) }
+                    return state.open
+                }
+                if now { waiter.resume() }
+            }
+        }
+        func open() {
+            let waiting = state.withLock { state in
+                state.open = true
+                defer { state.waiting = [] }
+                return state.waiting
+            }
+            for waiter in waiting { waiter.resume() }
+        }
+    }
+
     /// A tab whose id never comes opens after ``RemoteLayerRunStorage/openTimeout``, with storage that keeps nothing.
     @Test func aPaneNeverWaitsForever() async throws {
         let clock = ManualClock(), identity = RemoteLayerTabIdentity()
@@ -330,6 +377,12 @@ extension RemoteLayerHelperStorageTests {
         #expect(theirs.storageKey != first.storageKey, "another team's app under the same identifier")
         let local = await approvals.add(Self.signer("22", path: "/opt/Watch.app"), name: "Watch")
         #expect(local.storageKey != theirs.storageKey, "an unsigned claim of a signed helper's identifier")
+        // Back at the path the first, unsigned one was added from: its old key is the signed helper's now.
+        let again = RemoteLayerHelperApprovals(storage: .memory())
+        _ = await again.add(Self.signer("aa"), name: "Watch")
+        let release = await again.add(Self.signer("bb", team: "TEAM1"), name: "Watch")
+        #expect(release.storageKey == first.storageKey)
+        #expect(await again.add(Self.signer("cc"), name: "Watch").storageKey != release.storageKey)
         let other = RemoteLayerHelperApprovals(storage: .memory())
         _ = await other.add(Self.signer("aa"), name: "Watch")
         #expect(await other.add(Self.signer("bb", identifier: "dev.other"), name: "Other").storageKey != first.storageKey, "another app at its path")
@@ -364,6 +417,11 @@ extension RemoteLayerHelperStorageTests {
         #expect(kept[watch.storageKey, "tab_one"] == ["a": 1])
 
         #expect(await panes.approvals.add(Self.signer("bb"), name: "Watch").storageKey == watch.storageKey)
+        // No daemon to delete it: the helper stays in the list, where the person can ask again.
+        kept.goAway(for: 1)
+        panes.storage.setRetries([])
+        #expect(try await Self.remove(panes, ["helper": "Watch", "data": "delete", "origin": "user"])["code"] == "unavailable")
+        #expect(await panes.approvals.all().count == 1)
         #expect(try await Self.remove(panes, ["helper": "Watch", "data": "delete", "origin": "user"])["data"] == "deleted")
         #expect(kept[watch.storageKey, "tab_one"] == nil && kept[watch.storageKey, nil] == nil)
         #expect(kept["other", "tab_one"] == ["a": 1] && kept["other", nil] == ["a": 1])

@@ -173,14 +173,17 @@ with `scope: "instance"`, `instance` and `link` instead.
   bare. (A version 1 helper sends and gets both bare.)
 - `contents` (and `surface.open`'s `storage`) is `{values, directory, persistent, reason}`: every value by key, a folder
   of the scope's own for larger data (already made, only this user can read it), whether cmux keeps anything, and if not
-  why: `preview` (a new build the person has not chosen to use), `no_instance` (a tab with no lasting id, such as one in
-  another machine's workspace) or `unavailable`.
+  why: `preview` (a new build the person has not chosen to use), `incognito` (a tab of an incognito workspace, which
+  leaves nothing behind), `no_instance` (a tab with no lasting id, such as one in another machine's workspace) or
+  `unavailable` (cmux's terminal daemon did not answer; when it answers later, the shared scope comes in a second
+  `storage` message).
 - `changes` gives the new value of each key, any JSON; null deletes it. All of one `storage.set` is kept or none is.
   `storage.result` answers it. `code` is `value_too_large`, `storage_full`, `key_invalid`, `not_persistent`, `not_open`,
   `unavailable` or `storage_failed`.
 - `storage.changed` says another process of the helper changed those keys (a tab's earlier process as it quit, a copy
   you run on a socket).
-- After `quit`, cmux still takes `storage.set` until you close the socket, for the 2 seconds you have to exit.
+- Save on `willQuit`. When cmux ends only your helper, it also takes `storage.set` after `quit`, until you close the
+  socket, for the 2 seconds you have to exit; when cmux itself quits, it does not wait for those.
 
 ```json
 {"t":"ready","version":2,"pid":4242,"name":"Notes","storage":true}
@@ -1005,7 +1008,7 @@ SDK does, and what that asks of your app:
   pane past its spinner: build a light view, call `run()`, and load data afterwards, showing it when it arrives.
 - **Memory.** The SDK's canvas is the size of the pane's screen, not the pane, and keeps that size: its backing store
   is a fixed cost, so do not add your own full-screen layers or images behind the view. All panes of a
-  helper share its one process (a version 1 helper has one per pane), so one cache serves them; size it to the panes,
+  helper share its one process (a version 1 helper shows one pane), so one cache serves them; size it to the panes,
   not to the screen. `snapshot` (cmux's screenshots) draws the view again with `cacheDisplay` unless `onPicture` gives a
   picture: return one you already have, not a fresh render.
 - **Calls to cmux are not free.** `cmux.call` opens a new connection to cmux's control socket per call, and

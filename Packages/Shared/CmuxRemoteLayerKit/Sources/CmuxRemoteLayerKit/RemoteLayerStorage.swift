@@ -42,6 +42,9 @@ public final class RemoteLayerStorage: ObservableObject {
     /// Changes not sent yet, and those sent and not answered, oldest first. Null deletes.
     private var unsent: [String: CmuxJSON] = [:]
     private var sent: [(id: UInt64, changes: [String: CmuxJSON])] = []
+    /// Changes made while nothing keeps them. When cmux opens the scope after all, those of keys it holds no value for
+    /// are saved; a value it holds wins, for the view changed its own without knowing it.
+    private var unkept: [String: CmuxJSON] = [:]
     private var lastID: UInt64 = 0
     private var flushQueued = false
     private var emit: ((RemoteLayerMessage) -> Void)?
@@ -100,7 +103,11 @@ public final class RemoteLayerStorage: ObservableObject {
         guard isLoaded, !unsent.isEmpty else { return }
         guard isPersistent, let emit else {
             // Nothing keeps it: the value stays in memory.
-            if !isPersistent { settle(unsent); unsent = [:] }
+            if !isPersistent {
+                settle(unsent)
+                unkept.merge(unsent) { _, new in new }
+                unsent = [:]
+            }
             return
         }
         lastID += 1
@@ -108,6 +115,14 @@ public final class RemoteLayerStorage: ObservableObject {
         let set = RemoteLayerMessage.StorageSet(id: lastID, scope: scope, changes: unsent)
         unsent = [:]
         emit(.storageSet(set))
+    }
+
+    /// Sends what is left as cmux ends the helper. It is not sent again to the next cmux a listening helper meets: it
+    /// is kept by then, and something newer may be too.
+    func finish() {
+        flush()
+        for entry in sent { settle(entry.changes) }
+        sent = []
     }
 
     private func put(_ value: CmuxJSON, for key: String) {
@@ -165,7 +180,7 @@ public final class RemoteLayerStorage: ObservableObject {
     /// What the scope holds. Nil: a cmux that keeps nothing for helpers. `owner`: the tab whose it is.
     func load(_ contents: RemoteLayerMessage.StorageContents?, owner: String? = nil) {
         let contents = contents ?? .init(persistent: false, reason: "unavailable")
-        if let mine = self.owner, mine != owner { (unsent, kept) = ([:], [:]) }  // another tab's
+        if let mine = self.owner, mine != owner { (unsent, kept, unkept) = ([:], [:], [:]) }  // another tab's
         self.owner = owner
         objectWillChange.send()
         isLoaded = true
@@ -173,7 +188,11 @@ public final class RemoteLayerStorage: ObservableObject {
         temporaryReason = contents.persistent ? nil : contents.reason ?? "unavailable"
         folder = contents.persistent ? contents.directory.map { URL(filePath: $0, directoryHint: .isDirectory) } : nil
         let before = values
-        kept = contents.persistent ? contents.values : kept
+        if contents.persistent {
+            kept = contents.values
+            for (key, value) in unkept where kept[key] == nil && unsent[key] == nil && !value.isNull { unsent[key] = value }
+            unkept = [:]
+        }
         (values, sizes, used) = ([:], [:], 0)
         for (key, value) in kept.merging(unsent, uniquingKeysWith: { _, new in new }) { hold(value, for: key) }
         flush()

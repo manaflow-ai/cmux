@@ -32628,7 +32628,8 @@
       "constraints": [
         "The verified cmux app's own local connection only (as credential.mint): a helper app, an agent, a page, a link or any request that carries a credential gets origin.forbidden, so no helper names another helper. Not an MCP tool and not a CLI verb.",
         "Makes the scope and its folder (mode 0700) when they are new; repeating it changes nothing. No revision: the storage is not the registry's.",
-        "A tab's storage lives while the tab is open or a closed or stashed record can reopen it. closed.delete ends it with that record. A tab that becomes unreachable another way keeps its storage for 30 days."
+        "A tab's storage lives while the tab is open or a closed or stashed record can reopen it. closed.delete ends it with that record. A tab that becomes unreachable another way keeps its storage for 30 days.",
+        "A tab of an ephemeral (incognito) workspace has none: operation.failed details.extra.reason is incognito, else storage_failed."
       ]
     },
     "helper_storage.write": {

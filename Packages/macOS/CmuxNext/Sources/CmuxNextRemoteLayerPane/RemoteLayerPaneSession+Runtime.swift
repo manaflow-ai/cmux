@@ -100,6 +100,8 @@ extension RemoteLayerPaneSession {
         hangWaitsFor = nil
         // Not ready yet: a helper still starting, or a program that never connects (``readyTimeout``), not a hang.
         guard readySeen else { return }
+        // Its pane waits for what it saved (or its tab): cmux has not sent the input yet.
+        if let surfaceID, runtime?.waitsForStorage(surfaceID) == true { return armHangCheck() }
         if ackedSeq < waitingFor, channel != nil {
             set(.notResponding)
         } else if ackedSeq < sentSeq {

@@ -191,7 +191,8 @@ public final class RemoteLayerHelperRuntime {
     func send(_ id: String, _ message: RemoteLayerMessage) -> Bool {
         guard let channel else { return false }
         guard let ready, !waitsForStorage(id) || !message.isForOpenSurface else {
-            guard pending.count < 256 else { return false }
+            // More for a pane that waits for its values: the pointer moves over it for up to 5 seconds.
+            guard pending.count < (self.ready == nil ? 256 : 4096) else { return false }
             pending.append((id, message))
             return true
         }

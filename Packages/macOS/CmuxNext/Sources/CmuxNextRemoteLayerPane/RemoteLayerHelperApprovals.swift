@@ -138,7 +138,12 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
             // The entry it stands in for, of the same app: signed by its developer now, or added by another path.
             // SECURITY: never one another team signed: an app put in its place under its identifier starts empty.
             let same = list.filter { $0.isSameHelper(signer) && ($0.teamID == nil || $0.teamID == signer.teamID) }
-            if let key = (same.first { $0.id == entry.id } ?? same.first)?.storageKey, key != entry.storageKey { entry.storage = key }
+            if let key = (same.first { $0.id == entry.id } ?? same.first)?.storageKey {
+                if key != entry.storageKey { entry.storage = key }
+            } else if list.contains(where: { $0.storageKey == entry.storageKey }) {
+                // That key went with a helper its developer signs now (added from this very path before): never two on one.
+                entry.storage = entry.storageKey + "\n" + UUID().uuidString
+            }
             list.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }
             list.append(entry)
         }

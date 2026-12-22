@@ -470,6 +470,20 @@ pub(crate) fn group_member_holding_tab(
     Ok(None)
 }
 
+/// Whether `tab` is live in an ephemeral (incognito) workspace. Its content
+/// never moves to a normal one (`ephemeral_moves`), so the answer lasts.
+pub(crate) fn tab_is_incognito(connection: &Connection, tab: &str) -> anyhow::Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resource_tabs AS t
+                       JOIN resource_panes AS p ON p.public_id = t.pane_id
+                       JOIN resource_screens AS s ON s.public_id = p.screen_id
+                       JOIN workspace_state AS w ON w.workspace_id = s.workspace_id
+                       WHERE t.public_id = ?1 AND t.deleted_revision IS NULL AND w.ephemeral != 0)",
+        [tab],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether `tab` is live, or a closed group or a stash still names it. Reads
 /// the records' text, so it errs on the side of yes.
 pub(crate) fn tab_can_come_back(connection: &Connection, tab: &str) -> anyhow::Result<bool> {

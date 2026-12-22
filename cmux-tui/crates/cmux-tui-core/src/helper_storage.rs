@@ -19,11 +19,16 @@
 //! ([`HelperStorage::retire`]). Any other way a tab becomes unreachable is
 //! only marked ([`HelperStorage::sweep`]) and ends after [`ORPHAN_GRACE_MS`],
 //! so a bug or an older daemon never deletes state at once. A helper's data
-//! goes whole when the person asks ([`HelperStorage::delete`]).
+//! goes whole when the person asks ([`HelperStorage::delete`]). A tab of an
+//! incognito workspace gets no scope: nothing of it is kept.
+//!
+//! A deleted folder is moved to `helper-data/.trash` at once and emptied on a
+//! thread of its own: it can be large, a helper that is quitting can still
+//! write in it, and the app's connection waits for the answer.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Map, Value};
@@ -46,6 +51,9 @@ const FOLDERS: &str = "helper-data";
 /// The instance column of values every tab of a helper shares.
 const SHARED: &str = "";
 const SHARED_FOLDER: &str = "shared";
+/// Deleted folders until their bytes are gone. No helper key: it is never a
+/// scope's.
+const TRASH: &str = ".trash";
 
 /// Why storage refused: a stable word and a sentence for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +63,7 @@ pub(crate) struct Refusal {
 }
 
 impl Refusal {
-    fn new(reason: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(reason: &'static str, message: impl Into<String>) -> Self {
         Self { reason, message: message.into() }
     }
 
@@ -128,7 +136,10 @@ impl HelperStorage {
     fn exists(&self) -> bool {
         let open =
             self.connection.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
-        open || self.root.as_ref().is_some_and(|root| root.join(DATABASE).is_file())
+        open || self
+            .root
+            .as_ref()
+            .is_some_and(|root| root.join(DATABASE).is_file() || root.join(FOLDERS).is_dir())
     }
 
     /// The values and folder of `helper`'s tab `tab`, or of what its tabs
@@ -216,6 +227,10 @@ impl HelperStorage {
         if !self.exists() {
             return Ok(());
         }
+        // Folders first: a failure after them is reported and asked again.
+        if let Some(root) = &self.root {
+            self.discard(&root.join(FOLDERS).join(helper))?;
+        }
         self.with(|connection| {
             let transaction = connection.transaction().map_err(Refusal::failed)?;
             for table in ["entries", "scopes"] {
@@ -226,11 +241,7 @@ impl HelperStorage {
             transaction.commit().map_err(Refusal::failed)?;
             scrub(connection);
             Ok(())
-        })?;
-        match &self.root {
-            Some(root) => remove_folder(&root.join(FOLDERS).join(helper)).map_err(Refusal::failed),
-            None => Ok(()),
-        }
+        })
     }
 
     /// The closed records of `tabs` are gone: ends the instances of those that
@@ -254,7 +265,7 @@ impl HelperStorage {
 
     /// Once a run: marks each instance whose tab is not `reachable`, clears
     /// the mark of one that is again, and ends those marked for longer than
-    /// [`ORPHAN_GRACE_MS`]. Folders no instance owns go too.
+    /// [`ORPHAN_GRACE_MS`].
     pub(crate) fn sweep(
         &self,
         now_ms: i64,
@@ -267,6 +278,8 @@ impl HelperStorage {
             }
             *swept = true;
         }
+        self.empty_trash();
+        self.adopt_folders(now_ms)?;
         for (helper, tab, orphaned_ms) in self.instances()? {
             let reachable = reachable(&tab).map_err(Refusal::failed)?;
             match orphaned_ms {
@@ -278,7 +291,7 @@ impl HelperStorage {
                 _ => self.mark(&helper, &tab, (!reachable).then_some(now_ms))?,
             }
         }
-        self.remove_stray_folders()
+        Ok(())
     }
 
     /// Every instance: its helper, its tab, and since when nothing can bring
@@ -308,6 +321,9 @@ impl HelperStorage {
     }
 
     fn end(&self, helper: &str, tab: &str) -> Result<(), Refusal> {
+        if let Some(folder) = self.folder(helper, tab) {
+            self.discard(&folder)?;
+        }
         self.with(|connection| {
             let transaction = connection.transaction().map_err(Refusal::failed)?;
             for table in ["entries", "scopes"] {
@@ -321,11 +337,7 @@ impl HelperStorage {
             transaction.commit().map_err(Refusal::failed)?;
             scrub(connection);
             Ok(())
-        })?;
-        match self.folder(helper, tab) {
-            Some(folder) => remove_folder(&folder).map_err(Refusal::failed),
-            None => Ok(()),
-        }
+        })
     }
 
     fn folder(&self, helper: &str, instance: &str) -> Option<PathBuf> {
@@ -333,21 +345,67 @@ impl HelperStorage {
         self.root.as_ref().map(|root| root.join(FOLDERS).join(helper).join(name))
     }
 
-    /// A folder whose values are gone (the daemon ended between the two).
-    /// Only names this module makes are touched.
-    fn remove_stray_folders(&self) -> Result<(), Refusal> {
+    /// A tab's folder with no row (a power cut lost the newest rows, or the
+    /// file of values is gone) is a scope again, so it is kept as long as any
+    /// other. Only names this module makes are read.
+    fn adopt_folders(&self, now_ms: i64) -> Result<(), Refusal> {
         let Some(root) = &self.root else { return Ok(()) };
-        let owned: BTreeSet<(String, String)> =
-            self.instances()?.into_iter().map(|(helper, tab, _)| (helper, tab)).collect();
         for helper in folder_names(&root.join(FOLDERS), is_helper_key) {
             for tab in folder_names(&root.join(FOLDERS).join(&helper), is_tab_id) {
-                if !owned.contains(&(helper.clone(), tab.clone())) {
-                    remove_folder(&root.join(FOLDERS).join(&helper).join(&tab))
-                        .map_err(Refusal::failed)?;
-                }
+                self.with(|connection| {
+                    connection
+                        .execute(
+                            "INSERT OR IGNORE INTO scopes(helper, instance, created_ms)
+                             VALUES(?1, ?2, ?3)",
+                            params![helper, tab, now_ms],
+                        )
+                        .map(drop)
+                        .map_err(Refusal::failed)
+                })?;
             }
         }
         Ok(())
+    }
+
+    /// Takes `folder` away now; its bytes go on [`Self::empty_trash`]'s
+    /// thread.
+    fn discard(&self, folder: &Path) -> Result<(), Refusal> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let Some(root) = &self.root else { return Ok(()) };
+        if !folder.exists() {
+            return Ok(());
+        }
+        let trash = root.join(FOLDERS).join(TRASH);
+        make_private_folder(&trash).map_err(Refusal::failed)?;
+        // Free also after a restart whose thread has not emptied it yet.
+        let place = loop {
+            let name = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            let place = trash.join(name);
+            if !place.exists() {
+                break place;
+            }
+        };
+        std::fs::rename(folder, place).map_err(Refusal::failed)?;
+        self.empty_trash();
+        Ok(())
+    }
+
+    /// Deletes what is in the trash, off this thread. What it cannot delete
+    /// (a helper wrote there meanwhile) waits for the next time.
+    fn empty_trash(&self) {
+        let Some(root) = &self.root else { return };
+        let trash = root.join(FOLDERS).join(TRASH);
+        if !trash.exists() {
+            return;
+        }
+        // thread-owner: ends once the folders it found are deleted; the
+        // daemon may end first, and the next one goes on.
+        let spawned = std::thread::Builder::new()
+            .name("helper-storage-trash".into())
+            .spawn(move || remove_folders_in(&trash));
+        if let Err(error) = spawned {
+            eprintln!("cmux: deleted helper data waits for the next start: {error}");
+        }
     }
 }
 
@@ -473,10 +531,9 @@ fn make_private_folder(folder: &Path) -> std::io::Result<()> {
     builder.create(folder)
 }
 
-fn remove_folder(folder: &Path) -> std::io::Result<()> {
-    match std::fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+fn remove_folders_in(trash: &Path) {
+    for name in folder_names(trash, |_| true) {
+        let _ = std::fs::remove_dir_all(trash.join(name));
     }
 }
 

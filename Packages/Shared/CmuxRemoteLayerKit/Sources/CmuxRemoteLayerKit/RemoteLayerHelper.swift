@@ -285,7 +285,10 @@ public final class RemoteLayerHelper {
             if lifecycle.event != .willQuit { onLifecycle?(lifecycle) }
         case .quit:
             willQuit()
-            saveAll()  // also what was written since willQuit
+            // Also what was written since willQuit.
+            storage.finish()
+            if makeSurface == nil { legacy.storage.finish() }
+            for surface in surfaces.values { surface.storage.finish() }
             channel?.closeWhenSent()
         default:
             if storage.handle(message) { return }
@@ -299,8 +302,8 @@ public final class RemoteLayerHelper {
 
     private func close(_ request: RemoteLayerMessage.SurfaceClose) {
         guard let surface = surfaces.removeValue(forKey: request.id) else { return }
+        onSurfaceClosed?(request)  // it can still save
         surface.close()
-        onSurfaceClosed?(request)
     }
 
     private func willQuit() {

@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use super::{ParsedResourceRequest, ensure_session_route, optional_string, required_string};
 use crate::helper_storage::Refusal;
 use crate::resource::{ResourceError, ResourceOperation};
-use crate::state::closed_history_query::tab_can_come_back;
+use crate::state::closed_history_query::{tab_can_come_back, tab_is_incognito};
 use crate::{Mux, workspace_registry};
 
 pub(super) fn dispatch(
@@ -28,6 +28,14 @@ pub(super) fn dispatch(
             // Once a run, on the first helper that opens its storage.
             if let Err(refusal) = mux.helper_storage.sweep(now, |tab| mux.tab_can_come_back(tab)) {
                 eprintln!("cmux: helper storage sweep failed: {}", refusal.message);
+            }
+            if let Some(tab) = &tab
+                && mux.tab_is_incognito(tab)
+            {
+                return Err(refused(Refusal::new(
+                    "incognito",
+                    "nothing is kept for a tab of an incognito workspace",
+                )));
             }
             let contents = mux.helper_storage.open(helper, tab.as_deref(), now).map_err(refused)?;
             Ok(json!({"values": contents.values, "directory": contents.directory}))
@@ -89,6 +97,12 @@ impl Mux {
     /// Whether `tab` is open, or its closed or stashed record can reopen it.
     pub(crate) fn tab_can_come_back(&self, tab: &str) -> anyhow::Result<bool> {
         self.read_registry_state(|connection| tab_can_come_back(connection, tab))
+    }
+
+    /// Whether `tab` is open in an incognito workspace. An unreadable registry
+    /// says yes: nothing is then kept that should not be.
+    fn tab_is_incognito(&self, tab: &str) -> bool {
+        self.read_registry_state(|connection| tab_is_incognito(connection, tab)).unwrap_or(true)
     }
 
     /// `closed.delete` removed the records of `tabs`: what helper apps saved

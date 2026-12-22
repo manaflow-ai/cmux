@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::tests::{mutate, read, tab_id, terminal_tabs};
+use super::tests::{mutate, read, send, tab_id, terminal_tabs};
 use crate::mux::*;
 use crate::state::prelude::*;
 use crate::surface::SurfaceOptions;
@@ -43,5 +43,33 @@ fn a_tabs_storage_outlives_its_close_and_ends_with_its_closed_record() {
     // Its record is gone now, but the tab is open.
     mutate(&mux, "closed.delete", json!({"all": true}), "clear");
     assert_eq!(values(&mux, &kept), json!({"count": 2}));
+    mux.shutdown();
+}
+
+/// An incognito tab leaves nothing behind: its helper's storage lives in the
+/// helper only.
+#[test]
+fn an_incognito_tab_gets_no_storage() {
+    let mux = Mux::new_for_test("helper-storage-incognito", SurfaceOptions::default());
+    let created = mutate(
+        &mux,
+        "workspace.create",
+        json!({"name": "private", "initial_content": "terminal", "ephemeral": true}),
+        "create",
+    );
+    let workspace = created["workspace_id"].as_str().unwrap().to_string();
+    let surface = mux
+        .with_state(|state| {
+            state.surfaces.keys().copied().find(|surface| {
+                state.pane_of(*surface).and_then(|pane| state.screen_of(pane)).is_some_and(
+                    |(index, _)| state.workspaces[index].public_id.to_string() == workspace,
+                )
+            })
+        })
+        .unwrap();
+    let tab = tab_id(&mux, surface);
+    let error =
+        send(&mux, "helper_storage.open", json!({"helper": HELPER, "tab": tab}), None).unwrap_err();
+    assert!(format!("{error:?}").contains("incognito"), "{error:?}");
     mux.shutdown();
 }

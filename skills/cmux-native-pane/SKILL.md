@@ -484,7 +484,7 @@ Views:
 - **One process, many tabs.** Each `helper open` adds a tab to the running
   process; the closure makes its view. A crash takes all its tabs, and each
   comes back with its own state. (`RemoteLayerHelper(name:view:)`, with one
-  view, is the old form: one process per tab.)
+  view, is the old form: it shows one tab only.)
 
 ## Performance and functionality
 

@@ -37,7 +37,7 @@ final class RemoteLayerHelperStorage {
     private var waiting: [RemoteLayerStorageScope: Int] = [:]
     private var readers: [RemoteLayerStorageScope: [UUID: (Changes) -> Void]] = [:]
     /// Waits before asking a daemon that could not be reached again: a daemon that restarts is back in a second or two.
-    private let retries: [Duration]
+    private var retries: [Duration]
     private let clock: any Clock<Duration>
 
     init(backend: RemoteLayerStorageBackend? = nil, retries: [Duration] = [.milliseconds(250), .seconds(1), .seconds(2), .seconds(4), .seconds(8)],
@@ -73,6 +73,9 @@ final class RemoteLayerHelperStorage {
             }
         }
     }
+
+    /// Other waits before asking again (tests).
+    func setRetries(_ retries: [Duration]) { self.retries = retries }
 
     /// Everything `helper` saved goes, after the writes it already asked for; why not, when it could not.
     func delete(_ helper: String) async -> Refusal? {
