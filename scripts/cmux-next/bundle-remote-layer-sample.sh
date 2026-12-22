@@ -53,7 +53,7 @@ input_key="$(
       "$xcrun_bin" swift --version 2>&1 || true
     (
       cd "$package"
-      find . -type f -not -path './.build/*' -not -path './.swiftpm/*' -not -path './Tests/*' -not -name '*.md' | LC_ALL=C sort |
+      find . -type f -not -path './.build/*' -not -path './.swiftpm/*' -not -path './Tests/*' | LC_ALL=C sort |
       while IFS= read -r rel; do
         printf '%s %s\n' "$rel" "$(sha256_stdin < "$rel")"
       done
@@ -66,7 +66,7 @@ if [[ -x "$dest/cmux-remote-layer-sample" && -f "$stamp" && -f "$key_file" \
   exit 0
 fi
 
-rm -f "$key_file" "$stamp"
+rm -f "$key_file"
 # Xcode's build settings would steer SwiftPM (SDKROOT, the arch lists, CC): build in a clean environment.
 log="$scratch.log"
 mkdir -p "$scratch"
