@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5095956413301",
+  "notes": "notes/5095956413301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87442,
+      "title": "Show readable browser profiles during onboarding",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87442/hv-e50b76a0a62a-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
