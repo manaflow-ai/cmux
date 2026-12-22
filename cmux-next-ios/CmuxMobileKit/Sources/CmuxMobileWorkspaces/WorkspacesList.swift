@@ -800,6 +800,7 @@ public struct WorkspacesList: View {
             }
             model.patchedFrom = model.version
             model.version = version
+            model.derivedFrom = model.serial
             model.serial = WorkspacesListModel.nextSerial()
             model.patchedItems = items
             model.patchedMoves = moved

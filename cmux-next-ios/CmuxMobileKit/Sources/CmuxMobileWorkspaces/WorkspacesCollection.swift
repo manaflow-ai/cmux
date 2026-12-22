@@ -105,7 +105,25 @@ struct WorkspacesListModel: Equatable {
     var rowsHeld = 0
     var rowsAfter = 0
 
-    static func == (a: Self, b: Self) -> Bool { a.sections == b.sections && a.items == b.items }
+    /// Of a model the owner patched (`serial` > 0): the serial of the model it was a copy of. It differs from that
+    /// one in `patchedItems` and its sections alone.
+    var derivedFrom = 0
+
+    /// The same sections and items. SwiftUI compares the model each time it runs the views that hold it (five
+    /// times a pinned row at 5000 rows), and a whole comparison walks every item: about 1 ms a time over the Metal
+    /// list's whole model (2026-12-22). A numbered model is itself; a patched one is compared with the model it was
+    /// patched from on its patched items.
+    static func == (a: Self, b: Self) -> Bool {
+        if a.serial != 0, a.serial == b.serial { return true }
+        if b.derivedFrom != 0, b.derivedFrom == a.serial { return same(a, patchedInto: b) }
+        if a.derivedFrom != 0, a.derivedFrom == b.serial { return same(b, patchedInto: a) }
+        return a.sections == b.sections && a.items == b.items
+    }
+
+    private static func same(_ base: Self, patchedInto patched: Self) -> Bool {
+        guard base.items.count == patched.items.count, base.sections == patched.sections else { return false }
+        return patched.patchedItems.allSatisfy { base.items[$0] == patched.items[$0] }
+    }
 
     static func rowID(_ workspaceID: String) -> String { "ws.\(workspaceID)" }
 }
