@@ -296,6 +296,8 @@ public final class AgentPaneMetalDebug {
         out["place_how"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.how ?? "") })
         // Since each pane's last seed, ms: its tail (memory, disk, none), the reset, the page drawing, the place, the frame.
         out["place_steps"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.steps.joined(separator: ", ")) })
+        // Where each live half's rows come from (``AgentPaneMetalRowSource``), and what its last changes cost the main thread.
+        out["rows_from"] = .array(AgentPaneMetalPageRows.states.map { .string($0) })
         // Each live half's row at its top now, the view's offset, the chat's height, and whether it is at the bottom.
         out["top_item"] = .array(AgentPaneMetalSide.views.map { view in
             let viewport = view.surface.viewport, document = view.surface.document

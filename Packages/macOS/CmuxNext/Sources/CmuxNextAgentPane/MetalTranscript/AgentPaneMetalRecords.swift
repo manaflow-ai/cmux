@@ -36,6 +36,10 @@ nonisolated struct AgentPaneMetalRecords {
         case appendText([UInt8])
         case replace(Int, TranscriptItem)
         case image(id: String, base64: String)
+        /// The page's rows (``AgentPaneMetalPageList``): items put in the place of others anywhere, and text put on the end
+        /// of any reply.
+        case splice(Range<Int>, [TranscriptItem])
+        case text(Int, [UInt8])
         /// The items changed in ways the other ops do not say: the feed rebuilds them from every record.
         case rebuild
     }
@@ -228,9 +232,9 @@ nonisolated struct AgentPaneMetalRecords {
             let added = lines.filter { $0.hasPrefix("+") }.count, removed = lines.filter { $0.hasPrefix("-") }.count
             var card = edit
             card.id = "edit-\(edit.id)"
-            // A line block sees only its own line: the file's path and first hunk header ride in the title too.
-            let hunk = lines.first { $0.hasPrefix("@@") }.map(String.init) ?? ""
-            card.title = editTitle(["Edited \((path as NSString).lastPathComponent)", "+\(added)", "-\(removed)", "", hunk, path],
+            // A line block sees only its own line: the file's path rides in the title too. The records do not say where in
+            // its file an edit is, so its lines have no numbers.
+            card.title = editTitle(["Edited \((path as NSString).lastPathComponent)", "+\(added)", "-\(removed)", "", "", path],
                                    id: card.id)
             items.append(mark(card))
         }

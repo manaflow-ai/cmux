@@ -1,0 +1,1626 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "ended",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Put up the bird boxes.",
+      "promptId": "prompt-1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201700,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "Reading "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237201780,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "the "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237201860,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "plans "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237201940,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "first."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237202140,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "read-1",
+        "status": "in_progress",
+        "title": "Read plans.md",
+        "kind": "read",
+        "rawInput": {
+         "file_path": "/garden/plans.md"
+        },
+        "locations": [
+         {
+          "path": "/garden/plans.md"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237203040,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "read-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "# Boxes\n\nFour of them."
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 10,
+     "at": 1795237203240,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "find-1",
+        "status": "in_progress",
+        "title": "grep \"oak\"",
+        "kind": "search",
+        "rawInput": {
+         "pattern": "oak"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 11,
+     "at": 1795237204140,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "find-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "plans.md:3: oak"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 12,
+     "at": 1795237204340,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "run-1",
+        "status": "in_progress",
+        "title": "ls -la boxes",
+        "kind": "execute",
+        "rawInput": {
+         "command": "ls -la boxes"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 13,
+     "at": 1795237205240,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "run-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "box-1\nbox-2"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 14,
+     "at": 1795237205640,
+     "dir": "in",
+     "kind": "agent_thought_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+         "type": "text",
+         "text": "The south wall is too warm. I'll "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 15,
+     "at": 1795237205760,
+     "dir": "in",
+     "kind": "agent_thought_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+         "type": "text",
+         "text": "use the oak.\n\nThe oak has "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 16,
+     "at": 1795237205880,
+     "dir": "in",
+     "kind": "agent_thought_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+         "type": "text",
+         "text": "two forks at the right height."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 17,
+     "at": 1795237206080,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "run-2",
+        "status": "in_progress",
+        "title": "measure",
+        "kind": "execute",
+        "rawInput": {
+         "command": "measure oak | tail -3",
+         "description": "Measure the oak"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 18,
+     "at": 1795237206980,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "run-2",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "4.2 m"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 19,
+     "at": 1795237207180,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "run-3",
+        "status": "in_progress",
+        "title": "nail box-1",
+        "kind": "execute",
+        "rawInput": {
+         "command": "nail box-1 --to oak"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 20,
+     "at": 1795237208080,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "run-3",
+        "status": "failed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Exit code 2\nnail: box-1: no such nail"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 21,
+     "at": 1795237208480,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "One nail "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 22,
+     "at": 1795237208560,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "short. Changing "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 23,
+     "at": 1795237208640,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "the list."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 24,
+     "at": 1795237208840,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-1",
+        "status": "in_progress",
+        "title": "Edit list.md",
+        "kind": "edit",
+        "rawInput": {
+         "file_path": "/garden/list.md"
+        },
+        "locations": [
+         {
+          "path": "/garden/list.md"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 25,
+     "at": 1795237209740,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "diff",
+          "path": "/garden/list.md",
+          "oldText": "nails: 3\nboxes: 4\n",
+          "newText": "nails: 12\nboxes: 4\nladder: 1\n"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 26,
+     "at": 1795237209940,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-2",
+        "status": "in_progress",
+        "title": "Write map.md",
+        "kind": "edit",
+        "rawInput": {
+         "file_path": "/garden/map.md"
+        },
+        "locations": [
+         {
+          "path": "/garden/map.md"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 27,
+     "at": 1795237210840,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-2",
+        "status": "completed",
+        "content": [
+         {
+          "type": "diff",
+          "path": "/garden/map.md",
+          "oldText": null,
+          "newText": "oak: box-1, box-2\n"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 28,
+     "at": 1795237211040,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "web-1",
+        "status": "in_progress",
+        "title": "Fetch https://example.com/birds",
+        "kind": "fetch",
+        "rawInput": {
+         "url": "https://example.com/birds"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 29,
+     "at": 1795237211940,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "web-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Robins nest in April."
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 30,
+     "at": 1795237212140,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "mcp-1",
+        "status": "in_progress",
+        "title": "mcp__weather__forecast",
+        "kind": "other",
+        "rawInput": {
+         "place": "garden"
+        },
+        "_meta": {
+         "claude": {
+          "tool": "mcp__weather__forecast"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 31,
+     "at": 1795237213040,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "mcp-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Dry until Friday"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 32,
+     "at": 1795237213440,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "The boxes are "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 33,
+     "at": 1795237213520,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "up: two in "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 34,
+     "at": 1795237213600,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "the oak, two "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 35,
+     "at": 1795237213680,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "by the pond."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 36,
+     "at": 1795237214180,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-1",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 37,
+     "at": 1795237214200,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-1",
+      "promptId": "prompt-1",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 38,
+     "at": 1795237214210,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 6,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "text": "Put up the bird boxes.",
+         "seq": 1
+        },
+        {
+         "id": "worked-user-1",
+         "v": 0,
+         "k": "head",
+         "label": "Worked for 13s",
+         "toggle": "toggle"
+        },
+        {
+         "id": "assistant-32",
+         "v": 0,
+         "k": "text",
+         "text": "The boxes are up: two in the oak, two by the pond.",
+         "seq": 32
+        },
+        {
+         "k": "edit",
+         "label": "Edited 2 files",
+         "counts": [
+          "+3",
+          "-1"
+         ],
+         "toggle": "b1",
+         "buttons": [
+          {
+           "id": "b0",
+           "label": "Undo",
+           "icon": "action.undo"
+          }
+         ],
+         "id": "activity-24",
+         "v": 0,
+         "seq": 24
+        },
+        {
+         "id": "summary-turn-1",
+         "v": 0,
+         "k": "footer",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "timeline",
+           "icon": "time.waiting",
+           "label": "Show timeline"
+          }
+         ],
+         "seq": 36,
+         "shown": true
+        },
+        {
+         "id": "end",
+         "v": 0,
+         "k": "end"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 1",
+   "press": {
+    "id": "worked-user-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 10,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 1,
+         "k": "head",
+         "label": "Worked for 13s",
+         "toggle": "toggle",
+         "open": true
+        },
+        {
+         "id": "assistant-4",
+         "v": 0,
+         "k": "text",
+         "text": "Reading the plans first.",
+         "seq": 4
+        },
+        {
+         "id": "run:read-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.multiple",
+         "label": "Read a file, ran 3 commands, and performed 1 other action",
+         "word": "(1 failed)",
+         "toggle": "toggle",
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "assistant-21",
+         "v": 0,
+         "k": "text",
+         "text": "One nail short. Changing the list.",
+         "seq": 21
+        },
+        {
+         "id": "run:edit-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.multiple",
+         "label": "Edited 2 files, searched the web, and performed 1 other action",
+         "counts": [
+          "+3",
+          "-1"
+         ],
+         "toggle": "toggle",
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 2",
+   "press": {
+    "id": "run:read-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 2,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "run:read-1",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.multiple",
+         "label": "Read a file, ran 3 commands, and performed 1 other action",
+         "word": "(1 failed)",
+         "toggle": "toggle",
+         "open": true,
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "row:read-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.read",
+         "label": "Read plans.md",
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "row:find-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.search",
+         "label": "Search for oak",
+         "toggle": "toggle",
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "row:run-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Listed boxes",
+         "toggle": "toggle",
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "activity-8:thought:0",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.thought",
+         "label": "The south wall is too warm. I'll use the oak.",
+         "toggle": "toggle",
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "row:run-2",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Measure the oak",
+         "toggle": "toggle",
+         "row": "activity-8",
+         "seq": 8
+        },
+        {
+         "id": "row:run-3",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran nail box-1 --to oak",
+         "word": "Failed",
+         "toggle": "toggle",
+         "row": "activity-8",
+         "seq": 8
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 3",
+   "press": {
+    "id": "row:find-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 3,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "row:find-1",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.search",
+         "label": "Search for oak",
+         "toggle": "toggle",
+         "open": true,
+         "text": "pattern: oak\nplans.md:3: oak",
+         "row": "activity-8",
+         "seq": 8
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 4",
+   "press": {
+    "id": "row:run-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 4,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 6,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "row:run-1",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Listed boxes",
+         "toggle": "toggle",
+         "open": true,
+         "cmd": "ls -la boxes",
+         "text": "box-1\nbox-2",
+         "row": "activity-8",
+         "seq": 8
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 5",
+   "press": {
+    "id": "activity-8:thought:0",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 5,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 7,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "activity-8:thought:0",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.thought",
+         "label": "The south wall is too warm. I'll use the oak.",
+         "toggle": "toggle",
+         "open": true,
+         "text": "The oak has two forks at the right height.",
+         "row": "activity-8",
+         "seq": 8
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 6",
+   "press": {
+    "id": "row:run-2",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 6,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 8,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "row:run-2",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Measure the oak",
+         "toggle": "toggle",
+         "open": true,
+         "cmd": "measure oak | tail -3",
+         "text": "4.2 m",
+         "row": "activity-8",
+         "seq": 8
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 7",
+   "press": {
+    "id": "row:run-3",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 7,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 9,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "row:run-3",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran nail box-1 --to oak",
+         "word": "Failed",
+         "toggle": "toggle",
+         "open": true,
+         "cmd": "nail box-1 --to oak",
+         "text": "nail: box-1: no such nail",
+         "row": "activity-8",
+         "seq": 8
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 8",
+   "press": {
+    "id": "run:edit-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 8,
+     "count": 19,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 11,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "run:edit-1",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.multiple",
+         "label": "Edited 2 files, searched the web, and performed 1 other action",
+         "counts": [
+          "+3",
+          "-1"
+         ],
+         "toggle": "toggle",
+         "open": true,
+         "row": "activity-24:fold"
+        },
+        {
+         "id": "group:edits:edit-1",
+         "v": 0,
+         "k": "line",
+         "icon": "action.edit",
+         "label": "Edited list.md",
+         "counts": [
+          "+2",
+          "-1"
+         ],
+         "toggle": "toggle",
+         "row": "activity-24:fold"
+        },
+        {
+         "id": "group:edits:edit-2",
+         "v": 0,
+         "k": "line",
+         "icon": "action.edit",
+         "label": "Wrote map.md",
+         "counts": [
+          "+1"
+         ],
+         "toggle": "toggle",
+         "row": "activity-24:fold"
+        },
+        {
+         "id": "row:web-1",
+         "v": 0,
+         "k": "line",
+         "icon": "link.web",
+         "label": "Fetch https://example.com/birds",
+         "toggle": "toggle",
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 9,
+     "count": 20,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 15,
+       "remove": 0,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Used weather: forecast",
+         "toggle": "b0",
+         "id": "activity-24:fold|mcp-1",
+         "v": 0,
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 9",
+   "press": {
+    "id": "group:edits:edit-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 10,
+     "count": 21,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 12,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "group:edits:edit-1",
+         "v": 1,
+         "k": "line",
+         "icon": "action.edit",
+         "label": "Edited list.md",
+         "counts": [
+          "+2",
+          "-1"
+         ],
+         "toggle": "toggle",
+         "open": true,
+         "row": "activity-24:fold"
+        },
+        {
+         "id": "group:edits:edit-1:/garden/list.md",
+         "v": 0,
+         "k": "diff",
+         "icon": "diff.file",
+         "label": "list.md",
+         "counts": [
+          "+2",
+          "-1"
+         ],
+         "open": true,
+         "text": "diff --git a/list.md b/list.md\n--- a/list.md\n+++ b/list.md\n@@ -1,2 +1,3 @@\n-nails: 3\n+nails: 12\n boxes: 4\n+ladder: 1\n",
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 10",
+   "press": {
+    "id": "group:edits:edit-2",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 11,
+     "count": 22,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 14,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "group:edits:edit-2",
+         "v": 1,
+         "k": "line",
+         "icon": "action.edit",
+         "label": "Wrote map.md",
+         "counts": [
+          "+1"
+         ],
+         "toggle": "toggle",
+         "open": true,
+         "row": "activity-24:fold"
+        },
+        {
+         "id": "group:edits:edit-2:/garden/map.md",
+         "v": 0,
+         "k": "diff",
+         "icon": "diff.file",
+         "label": "map.md",
+         "counts": [
+          "+1",
+          "-0"
+         ],
+         "open": true,
+         "text": "diff --git a/map.md b/map.md\n--- /dev/null\n+++ b/map.md\n@@ -0,0 +1,1 @@\n+oak: box-1, box-2\n",
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 11",
+   "press": {
+    "id": "row:web-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 12,
+     "count": 22,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 16,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "row:web-1",
+         "v": 1,
+         "k": "line",
+         "icon": "link.web",
+         "label": "Fetch https://example.com/birds",
+         "toggle": "toggle",
+         "open": true,
+         "text": "url: https://example.com/birds\nRobins nest in April.",
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 12",
+   "press": {
+    "id": "activity-24:fold|mcp-1",
+    "action": "b0"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 13,
+     "count": 29,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 17,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Used weather: forecast",
+         "toggle": "b0",
+         "open": true,
+         "id": "activity-24:fold|mcp-1",
+         "v": 1,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "note",
+         "label": "mcp__weather__forecast",
+         "id": "activity-24:fold|mcp-1:1",
+         "v": 0,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "note",
+         "label": "Input",
+         "id": "activity-24:fold|mcp-1:2",
+         "v": 0,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "note",
+         "label": "place",
+         "id": "activity-24:fold|mcp-1:3",
+         "v": 0,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "note",
+         "label": "garden",
+         "id": "activity-24:fold|mcp-1:4",
+         "v": 0,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "note",
+         "label": "Output",
+         "id": "activity-24:fold|mcp-1:5",
+         "v": 0,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "text",
+         "text": "```\nDry until Friday\n```",
+         "id": "activity-24:fold|mcp-1:6",
+         "v": 0,
+         "row": "activity-24:fold"
+        },
+        {
+         "k": "note",
+         "label": "Raw",
+         "toggle": "b3",
+         "id": "activity-24:fold|mcp-1:7",
+         "v": 0,
+         "row": "activity-24:fold"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

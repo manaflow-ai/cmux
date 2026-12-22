@@ -1,0 +1,108 @@
+// What a projection of one transcript row is: the rows it draws, and what a press in the app does.
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { Translate } from "../i18n";
+import type { TranscriptView } from "../conversation/transcriptView";
+import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
+import type { MetalRow } from "./schema";
+
+export type Tool = NonNullable<AcpmuxActivity["tool"]>;
+
+/** What a turn's header and footer read that changes as turns run, apart from the rest: only they are redrawn. */
+export type MetalTurnEnv = {
+  /** The turn a footer may fork through (`TurnActions.fork`, `forkSeq`, `forkAny`). */
+  forks: "any" | number | undefined;
+  messages: boolean;
+  /** Whether the chat can send a turn's prompt again (`TurnActions.canSendPromptAgain`). */
+  sendsAgain: boolean;
+  /** The chat waits on the person or its link is down: the running line says so (WorkingFor.tsx). */
+  interrupted: boolean;
+  /** The turn acpmux holds for capacity (capacityWait.ts). */
+  capacityTurn: ((turnId: string | undefined) => boolean) | undefined;
+  /** What follows a running line's time (workingForModel.ts `workingParts`). */
+  workingLabels: string;
+};
+
+/** The page state every row's words and open lines are read from, the same the components read. */
+export type MetalEnv = {
+  t: Translate;
+  language: string;
+  sessionId: string | undefined;
+  view: TranscriptView;
+  keepThoughts: boolean;
+  cwd: string | undefined;
+  clockOffset: number;
+  readOnly: boolean;
+  countsWork: boolean;
+  turn: MetalTurnEnv;
+  turnOpen: (rowId: string) => boolean;
+  toggleTurn: (rowId: string) => void;
+  fork: ((throughSeq: number) => void) | undefined;
+  /** The record transcript row `id` was made by (direct.ts `rowSeq`). */
+  recordOf: (id: string) => number | undefined;
+  now: () => number;
+};
+
+const BASE = [
+  "t",
+  "language",
+  "sessionId",
+  "view",
+  "keepThoughts",
+  "cwd",
+  "clockOffset",
+  "readOnly",
+  "countsWork",
+] as const;
+
+/** Whether rows drawn with `a` read the same with `b`, but for the headers and footers `turn` is for. */
+export const sameBase = (a: MetalEnv | undefined, b: MetalEnv): boolean =>
+  a !== undefined && BASE.every((key) => a[key] === b[key]);
+
+/** Runs what pressing button `action` of row `id` runs in the page. */
+export type Press = (action: string) => void;
+
+/** Presses the button named `label` in the row React has on screen. */
+export function pressShown(rowId: string, label: string): void {
+  const row = document.querySelector(`.acpmux-row[data-row-id="${CSS.escape(rowId)}"]`);
+  const named = [...(row?.querySelectorAll<HTMLElement>("button") ?? [])].filter(
+    (button) => button.getAttribute("aria-label") === label,
+  );
+  named.at(-1)?.click();
+}
+
+/**
+ * A place for rows read from the row's own component (CapturedRow.tsx): `row` is what it draws.
+ * `whole`: it is the transcript's row itself, so a press can go to the one React has on screen.
+ */
+export type Capture = { capture: string; row: AcpmuxRow; whole: boolean };
+
+/** The rows in order, and each one's presses by row id. */
+export type Drawn = { parts: (MetalRow | Capture)[]; press: Map<string, Press> };
+
+export const nothing = (): Drawn => ({ parts: [], press: new Map() });
+
+export const isCapture = (part: MetalRow | Capture): part is Capture => "capture" in part;
+
+/** The action id every line's own disclosure has. */
+export const TOGGLE = "toggle";
+
+/** A line's disclosure as the components draw it (`useTranscriptDisclosure`), and its toggle. */
+export function lineDisclosure(
+  env: MetalEnv,
+  rowId: string,
+  key: string,
+  defaultOpen: boolean,
+  links: DisclosureLinks,
+  around: readonly string[],
+): { open: boolean; press: Press } {
+  const session = env.view === "normal" ? env.sessionId : `${env.sessionId ?? ""}#${env.view}`;
+  const opens = defaultOpen || env.view === "verbose";
+  const open = disclosureOpen(session, key, opens, links);
+  return {
+    open,
+    press: () => {
+      const next = !disclosureOpen(session, key, opens, links);
+      chooseDisclosure({ sessionId: session, key, next, rowId, links, around });
+    },
+  };
+}

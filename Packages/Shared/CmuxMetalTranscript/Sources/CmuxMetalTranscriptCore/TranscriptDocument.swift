@@ -9,20 +9,20 @@ import Foundation
 /// not laid out yet; the background queue lays out what is near the viewport ahead of time. A background result
 /// lands only if its block is unchanged and the width is the same.
 public final class TranscriptDocument {
-    public private(set) var items: [TranscriptItem] = []
-    public private(set) var blocks: [Block] = []
+    public internal(set) var items: [TranscriptItem] = []
+    public internal(set) var blocks: [Block] = []
     /// The index of each item's first block.
-    private var itemStarts: [Int] = []
-    public private(set) var heights = PageHeights()
-    private var exact: [Bool] = []
-    private var cache: [Int: LaidBlock] = [:]
-    private var epoch: UInt64 = 0
+    var itemStarts: [Int] = []
+    public internal(set) var heights = PageHeights()
+    var exact: [Bool] = []
+    var cache: [Int: LaidBlock] = [:]
+    var epoch: UInt64 = 0
     public private(set) var context: BlockLayoutContext
     public let presenter: TranscriptPresenter
     private let queue = DispatchQueue(label: "dev.cmux.metal-transcript.layout", qos: .userInitiated)
     private var prefetchToken: UInt64 = 0
     /// Bumped each time an item is replaced in place (a prefetch of its old text must not land).
-    private var revisions: [Int32: UInt32] = [:]
+    var revisions: [Int32: UInt32] = [:]
     /// The lines that scroll sideways together, and how wide each such box's content is.
     var lineRuns = LineRuns()
     /// The time layout reads (ms since 1970; a test sets its own).
@@ -120,7 +120,7 @@ public final class TranscriptDocument {
         foldBoxes()
     }
 
-    private func rescanTail(of itemIndex: Int) {
+    func rescanTail(of itemIndex: Int) {
         let start = itemStarts[itemIndex]
         let lastBlock = blocks.count - 1
         guard lastBlock >= start else {
@@ -196,14 +196,14 @@ public final class TranscriptDocument {
         blocks[blocks.count - 1].flags.insert(.lastInItem)
     }
 
-    private func markItemEdges(_ list: inout [Block], item: Int) {
+    func markItemEdges(_ list: inout [Block], item: Int) {
         // An empty item still takes a block, so it has a place.
         if list.isEmpty { list.append(Block(item: Int32(item), kind: .paragraph, start: 0, end: 0)) }
         list[0].flags.insert(.firstInItem)
         list[list.count - 1].flags.insert(.lastInItem)
     }
 
-    private func markStale(_ index: Int) {
+    func markStale(_ index: Int) {
         cache[index] = nil
         exact[index] = false
     }
@@ -245,24 +245,28 @@ public final class TranscriptDocument {
             guard from < blocks.count else { break }
             // A run of calls is folded whole, from its first call.
             first = Int(blocks[from].item)
-            if let run = presenter.runBox(items[first], context: context)?.key {
-                while first > 0, presenter.runBox(items[first - 1], context: context)?.key == run { first -= 1 }
+            if let run = presenter.runs(items[first]).first {
+                while first > 0, presenter.runs(items[first - 1]).first == run { first -= 1 }
             }
             guard itemStarts[first] < from else { break }
             from = itemStarts[first]
         }
-        var lines: [ScrollBox] = [], runs: [ScrollBox] = []
+        // The boxes by how deep they are: the runs, the outermost first, then the lines in them.
+        var lines: [ScrollBox] = [], runs: [[ScrollBox]] = []
         for index in first..<items.count {
             let item = items[index], range = itemRange(ofItem: index)
             if let box = lineBox(item, range) { lines.append(box) }
-            guard let (key, rule) = presenter.runBox(item, context: context) else { continue }
-            if let last = runs.last, last.key == key, last.blocks.upperBound == range.lowerBound {
-                runs[runs.count - 1].blocks = last.blocks.lowerBound..<range.upperBound
-            } else {
-                runs.append(ScrollBox(key: key, blocks: range, rule: rule))
+            for (depth, key) in presenter.runs(item).enumerated() {
+                if runs.count == depth { runs.append([]) }
+                if let last = runs[depth].last, last.key == key, last.blocks.upperBound == range.lowerBound {
+                    runs[depth][runs[depth].count - 1].blocks = last.blocks.lowerBound..<range.upperBound
+                } else {
+                    let rule = presenter.runBox(after: index > 0 ? items[index - 1] : nil, context: context)
+                    runs[depth].append(ScrollBox(key: key, blocks: range, rule: rule))
+                }
             }
         }
-        heights.fold([lines, runs])
+        heights.fold([lines] + runs.reversed())
     }
 
     /// The box `item`'s output or diff lines (among its blocks, `range`) show in.

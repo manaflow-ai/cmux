@@ -103,7 +103,7 @@ extension TranscriptSelection {
             if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block) { continue }
             let text = document.displayText(block) as NSString
             // A block that draws no text (an action row, an image, a rule) adds no blank lines (text(in:)).
-            if text.length == 0, kind != .codeLine, kind != .diffLine { continue }
+            if text.length == 0, !document.blocks[block].isLine { continue }
             let from = block == lower.block ? min(lower.index, text.length) : 0
             let to = block == last ? min(upper.index, text.length) : text.length
             let item = document.blocks[block].item
@@ -227,7 +227,11 @@ private struct CopyWriter {
                 html += "<pre><code\(language)>\(Self.escape(lines.joined(separator: "\n")))</code></pre>"
             }
         } else {
-            let text = (begin...end).map { document.displayText($0) }.joined(separator: "\n")
+            // A patch's own lines draw no text and are not in it.
+            let text = (begin...end).compactMap { index -> String? in
+                let text = document.displayText(index)
+                return text.isEmpty && blocks[index].kind == .diffLine && !blocks[index].isLine ? nil : text
+            }.joined(separator: "\n")
             markdown += text
             if wantsHTML { html += "<pre>\(Self.escape(text))</pre>" }
         }

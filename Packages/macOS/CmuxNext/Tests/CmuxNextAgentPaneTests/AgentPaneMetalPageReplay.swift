@@ -1,0 +1,185 @@
+import AppKit
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+@testable import CmuxNextAgentPane
+import CmuxNextDesign
+import CmuxNextPages
+import CmuxNextWakeups
+import Foundation
+import Testing
+
+#if DEBUG || CMUX_BENCH_HOOKS
+/// A chat as its pane gets it while the Metal transcript is on: each step's records as the transport hands them over, then
+/// what the page posts for them (``AgentPaneMetalPageRows``), read back as the rows the Metal half draws.
+///
+/// The fixtures (`Tests/Fixtures/MetalTranscript/page-rows`) are invented chats run through the page's own code, which writes
+/// them: `METAL_ROWS_RECORD=1 bun test test/metal-rows-posts.test.ts` in `webviews`. The page's tests fail when it would
+/// post anything else, so both sides test one contract.
+@MainActor
+final class AgentPaneMetalPageReplay {
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    }
+
+    struct Step {
+        var label: String
+        /// The press in the app that the posts answer.
+        var press: [String: String]?
+        var records: [[String: Any]]
+        var posts: [String]
+    }
+
+    /// One drawn row: its words top to bottom (its buttons' actions when it has no words), and where it is.
+    struct Row {
+        var item: TranscriptItem
+        var text: String
+        var top: Double
+        var height: Double
+        var controls: [PlacedControl]
+
+        var words: String { text.isEmpty ? "[\(controls.map(\.action).joined(separator: " "))]" : text }
+        /// The middle of its first button.
+        var button: Double { top + Double(controls.first?.rect.midY ?? 0) }
+    }
+
+    static let context = PageCallContext(page: PageDescriptor.agent.id)
+
+    let session: String
+    let steps: [Step]
+    let pane: AgentPaneView
+    let side: AgentPaneMetalSide
+    /// The scripts the app ran in the page.
+    private let scripts: AsyncStream<String>
+    private let solo: TunableStore?
+
+    /// A chat of fixture `name` (none: the test posts its rows) in a new pane of `size`, its Metal half on. `session`: an
+    /// earlier replay's chat, opened again, `wake` what its pane held then. `solo`: Metal only, by the pick in this store.
+    init(_ name: String?, session: String? = nil, size: NSSize = NSSize(width: 800, height: 600), incognito: Bool = false,
+         wake: AgentPaneWakeState? = nil, solo: TunableStore? = nil) throws {
+        let id = session ?? "page-rows-\(UUID().uuidString)"
+        self.session = id
+        self.solo = solo
+        steps = try name.map { try Self.steps($0, session: id) } ?? []
+        let file = try #require(AgentPageTestRoot.page)
+        let model = AgentPaneModel(host: NoHost(), sessionId: id)
+        model.sendIsIncognito = { incognito }
+        model.pendingWake = wake
+        pane = try #require(AgentPaneView(model: model, source: .bundled(file), pageHost: true, testRoot: true, chromium: nil))
+        let (stream, sent) = AsyncStream.makeStream(of: String.self)
+        scripts = stream
+        pane.evaluateScript = { sent.yield($0) }
+        side = try #require(AgentPaneMetalSide.side(of: pane, create: true))
+        side.on = true
+        layOut(size)
+    }
+
+    /// The fixture's steps, its chat's id replaced by `session`: the app's kept rows are by chat, and tests share them.
+    static func steps(_ name: String, session: String) throws -> [Step] {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: tests.appending(path: "Fixtures/MetalTranscript/page-rows/\(name).json"), encoding: .utf8)
+        let recorded = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let mine = text.replacingOccurrences(of: try #require(recorded["session"] as? String), with: session)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(mine.utf8)) as? [String: Any])
+        return try (try #require(object["steps"] as? [[String: Any]])).map { step in
+            Step(label: step["label"] as? String ?? "", press: step["press"] as? [String: String],
+                 records: step["records"] as? [[String: Any]] ?? [],
+                 posts: try (step["posts"] as? [[String: Any]] ?? []).map(AgentPaneMetalStreamReplay.frame))
+        }
+    }
+
+    func layOut(_ size: NSSize) {
+        let frame = NSRect(origin: .zero, size: size)
+        guard let solo else { _ = AgentPaneMetalSide.split(pane, frame); return }
+        AgentPaneMetalSoloTests.with(solo, prototype: true) { _ = AgentPaneMetalSide.split(pane, frame) }
+    }
+
+    var document: TranscriptDocument { side.view.surface.document }
+
+    /// The time the rows' clocks read (ms since 1970).
+    var now: Double {
+        get { document.clock() }
+        set { document.clock = { newValue } }
+    }
+
+    func step(_ label: String) throws -> Step { try #require(steps.first { $0.label == label }) }
+
+    /// Gives the pane what it gets up to step `label`: the records, then the page's posts, each answered.
+    func play(_ label: String) async throws {
+        let step = try step(label)
+        AgentPaneMetalSide.feed(pane, try step.records.map {
+            try AgentPaneMetalStreamReplay.frame(["jsonrpc": "2.0", "method": "_acpmux/event", "params": $0])
+        })
+        await side.feed?.settled()
+        for post in step.posts { await takes(post) }
+    }
+
+    /// Sends the app one post that follows the last one, and waits for what it draws.
+    func takes(_ batch: String) async {
+        let lost = await post(batch)
+        #expect(lost == false, "the app lost the page's list")
+        await drawn()
+    }
+
+    /// Sends the app one post, as the page does; its answer: whether the page should send the whole list again.
+    @discardableResult
+    func post(_ batch: String) async -> Bool? {
+        let answer = try? await pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["batch": .string(batch)]),
+                                                      context: Self.context)
+        return answer?["resync"]?.boolValue
+    }
+
+    /// Waits for the changes already on their way to the main thread.
+    func drawn() async {
+        await withCheckedContinuation { done in MainDelivery().later { done.resume() } }
+    }
+
+    /// Presses control `action` of the row that says `words`, in Metal, and returns the press the page is given.
+    func press(_ words: String, _ action: String) async throws -> [String: String] {
+        let row = try #require(rows.first { $0.text.hasPrefix(words) }, "no row says \(words): \(lines)")
+        try #require(row.controls.contains { $0.action == action }, "\(words) has no \(action)")
+        side.view.onControl?(row.item.id, action)
+        for await script in scripts {
+            guard script.contains("CustomEvent('cmux-metal-rows'"), let start = script.range(of: "detail: "),
+                  let end = script.range(of: " }));", options: .backwards) else { continue }
+            let detail = try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8))
+            return try #require(detail as? [String: String])
+        }
+        return [:]
+    }
+
+    /// The rows that draw something, top to bottom.
+    var rows: [Row] {
+        let document = document
+        document.expire(0..<document.blockCount)
+        var out: [Row] = []
+        for index in 0..<document.blockCount {
+            let laid = document.laidBlock(index).block
+            guard !laid.text.isEmpty || !laid.controls.isEmpty else { continue }
+            let item = document.items[Int(document.blocks[index].item)]
+            let controls = laid.controls.filter { !$0.label.isEmpty }
+            if let last = out.indices.last, out[last].item.id == item.id {
+                out[last].text += (out[last].text.isEmpty ? "" : "\n") + laid.text
+                out[last].controls += controls
+                out[last].height += Double(laid.height)
+            } else {
+                out.append(Row(item: item, text: laid.text, top: 0, height: Double(laid.height), controls: controls))
+            }
+        }
+        // Tops once every height is laid out.
+        for at in out.indices {
+            let item = document.items.firstIndex { $0.id == out[at].item.id } ?? 0
+            out[at].top = document.top(of: document.firstBlock(ofItem: item))
+        }
+        return out
+    }
+
+    /// What the rows say.
+    var lines: [String] { rows.map(\.words) }
+
+    /// The top of the row that says `words`, in the view.
+    func place(of words: String) throws -> Double {
+        let row = try #require(rows.first { $0.text.hasPrefix(words) }, "no row says \(words): \(lines)")
+        return row.top - side.view.surface.viewport.offset
+    }
+}
+#endif

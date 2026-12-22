@@ -913,6 +913,7 @@ import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { MetalRowSource } from "./metalRows/MetalRowSource";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
@@ -12129,6 +12130,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   sessionId={shownSessionId}
                                                                 />
                                                               )}
+                                                              <MetalRowSource
+                                                                rows={rowsWithQueue}
+                                                                expanded={folds}
+                                                                sessionId={
+                                                                  childRows
+                                                                    ? `${shownSessionId}:subagent:${subagentView}`
+                                                                    : shownSessionId
+                                                                }
+                                                                registry={
+                                                                  readOnlySubagent ? noDismissRegistry : chatRegistry
+                                                                }
+                                                                githubRepository={githubRepository}
+                                                                onOpenDiff={quick ? undefined : openDiff}
+                                                                onToggleActivity={toggleActivity}
+                                                                client={directClient}
+                                                              />
                                                               <AnnotationLayer sessionId={shownSessionId} />
                                                             </KeepThoughtsContext.Provider>
                                                           </FailedSendsContext.Provider>

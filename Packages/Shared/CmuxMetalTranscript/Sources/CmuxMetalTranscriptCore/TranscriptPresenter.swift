@@ -43,8 +43,10 @@ public protocol TranscriptPresenter: AnyObject {
     /// The box an item's output or diff lines show in, once they are taller than it (nil: they show whole). `context` has
     /// the width of the widest line when the item keeps a lane.
     func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule?
-    /// The box a run of items shows in, and the run's name: the items next to each other that give one name share one box.
-    func runBox(_ item: TranscriptItem, context: BlockLayoutContext) -> (key: String, rule: ScrollBoxRule)?
+    /// The runs of items an item is in, the outermost first: those next to each other with one name share a box.
+    func runs(_ item: TranscriptItem) -> [String]
+    /// The box of the run whose first item stands under `opening`.
+    func runBox(after opening: TranscriptItem?, context: BlockLayoutContext) -> ScrollBoxRule
 }
 
 public extension TranscriptPresenter {
@@ -57,7 +59,8 @@ public extension TranscriptPresenter {
     func lineWidth(_ block: Block, bytes: UnsafeBufferPointer<UInt8>) -> CGFloat { 0 }
     func keepsLane(_ item: TranscriptItem) -> Bool { false }
     func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? { nil }
-    func runBox(_ item: TranscriptItem, context: BlockLayoutContext) -> (key: String, rule: ScrollBoxRule)? { nil }
+    func runs(_ item: TranscriptItem) -> [String] { [] }
+    func runBox(after opening: TranscriptItem?, context: BlockLayoutContext) -> ScrollBoxRule { ScrollBoxRule(height: .infinity) }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the

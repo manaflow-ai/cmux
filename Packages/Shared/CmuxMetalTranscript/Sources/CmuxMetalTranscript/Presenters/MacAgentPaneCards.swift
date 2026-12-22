@@ -24,6 +24,7 @@ extension MacAgentPanePresenter {
     /// What VoiceOver says before an item's text, from the drawn titles, never the mapping's marks or card fields: a
     /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
     public func accessibilityKind(_ item: TranscriptItem) -> String? {
+        if let page = MacAgentPanePageRow(item), page.kind != .line { return "" }
         if MacAgentPaneMarks.isFold(item) { return "" }
         if MacAgentPaneMarks.isCard(item) {
             let fields = MacAgentPaneMarks.fields(item)
@@ -160,14 +161,14 @@ extension MacAgentPanePresenter {
         var x = col.left - 2
         for button in buttons where rooms[button] == nil {
             let parts = button.split(separator: "=").map(String.init)
-            guard parts.count == 2 else { continue }
-            let narrow = parts[0] == "retry-model"
+            guard parts.count >= 2 else { continue }
+            let narrow = parts[0] == "retry-model" || parts[1].hasPrefix("disclosure.")
             let frame = CGRect(x: narrow ? x - 6 : x, y: top - 5, width: narrow ? 14 : 20, height: 20)
             if visible {
                 let glyph: CGFloat = narrow ? 10 : 14
                 icons.append(PlacedIcon(rect: CGRect(x: frame.midX - glyph / 2, y: frame.midY - glyph / 2, width: glyph, height: glyph),
                                         name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index))
-                controls.append(PlacedControl(rect: frame, action: parts[0], label: Self.footerLabel(parts[0]), radius: 6,
+                controls.append(PlacedControl(rect: frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0]), radius: 6,
                                               hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
             }
             x = frame.maxX + (narrow ? 9 : 5)

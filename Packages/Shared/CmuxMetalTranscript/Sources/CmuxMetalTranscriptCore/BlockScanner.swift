@@ -35,12 +35,12 @@ public struct Block: Sendable {
     public var item: Int32
     public var kind: BlockKind
     public var flags: BlockFlags
-    /// Heading level, list depth, or the code fence's language (`CodeLanguage`).
+    /// Heading level, list depth, the code fence's language (`CodeLanguage`), or what a diff line is (``PatchLine``).
     public var meta: UInt16
     public var start: Int32
     public var end: Int32
     /// Code lines: the byte offset of the fence's opening line (the scan resumes there). `toolMore`: the lines
-    /// folded away.
+    /// folded away. A diff line: its number (``PatchLine/number``).
     public var extra: Int32
 
     public init(item: Int32, kind: BlockKind, flags: BlockFlags = [], meta: UInt16 = 0, start: Int32, end: Int32,
@@ -111,7 +111,18 @@ enum BlockScanner {
 
     private static func scanLines(item: TranscriptItem, itemIndex: Int32, foldLines: Int, into blocks: inout [Block]) {
         blocks.append(Block(item: itemIndex, kind: .toolHeader, start: 0, end: 0))
-        let lineKind: BlockKind = item.kind == .diff ? .diffLine : .toolLine
+        if item.kind == .diff {
+            var first = true
+            item.text.withUnsafeBufferPointer { buffer in
+                PatchLine.read(buffer) { range, line in
+                    blocks.append(Block(item: itemIndex, kind: .diffLine, flags: first ? .firstInGroup : [], meta: line.meta,
+                                        start: Int32(range.lowerBound), end: Int32(range.upperBound), extra: Int32(line.number)))
+                    first = false
+                    return true
+                }
+            }
+            return
+        }
         var emitted = 0
         var folded = 0
         item.text.withUnsafeBufferPointer { buffer in
@@ -121,7 +132,7 @@ enum BlockScanner {
                 let end = lineEnd(buffer, from: offset)
                 if emitted < foldLines {
                     // The first line is marked: a layout snapshot rebases every line's `start` to 0.
-                    blocks.append(Block(item: itemIndex, kind: lineKind, flags: emitted == 0 ? .firstInGroup : [],
+                    blocks.append(Block(item: itemIndex, kind: .toolLine, flags: emitted == 0 ? .firstInGroup : [],
                                         start: Int32(offset), end: Int32(end)))
                     emitted += 1
                 } else {

@@ -124,7 +124,7 @@ public final class TranscriptSurface {
 
     /// The last frame's blocks no longer match the document (indices moved or went away): accessibility and the
     /// host's per-frame state are rebuilt from the next frame, not from stale indices.
-    private func visibleChanged() {
+    func visibleChanged() {
         lastVisible = []
         onFrame?()
     }
@@ -253,11 +253,11 @@ public final class TranscriptSurface {
 
     // MARK: Press-and-drag selection
 
-    private var drag: TranscriptSelectionDrag?
+    var drag: TranscriptSelectionDrag?
     /// Where the last press that was not a shift-press landed: a plain click leaves no selection but this caret,
     /// which a shift-click extends from, as on a web page (verifier on 558bb23: a shift-click after a click
     /// selected nothing).
-    private var caret: TranscriptSelection?
+    var caret: TranscriptSelection?
     private var followedBeforeDrag = false
     private var autoscrolledDuringDrag = false
 

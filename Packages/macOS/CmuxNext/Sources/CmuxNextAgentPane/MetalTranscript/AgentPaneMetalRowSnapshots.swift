@@ -1,0 +1,163 @@
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+import CmuxNextCompat
+import Foundation
+#if DEBUG || CMUX_BENCH_HOOKS
+
+/// The last rows each chat's page drew (``AgentPaneMetalPageRow``), kept so its next opening draws them in its first frame,
+/// before the page runs: in memory for a chat switch, on disk for a launch, beside the chats' kept tails
+/// (``AgentPaneTailCache``) and cleared with them.
+nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
+    typealias Row = AgentPaneMetalPageRow
+
+    /// The most rows kept of one chat, its newest, and the most bytes they take on disk.
+    static let rows = 400
+    static let bytes = AgentPaneTailCache.bytes
+    static let chats = 24
+    static let directoryName = "agent-chat-metal-rows"
+    private static let version = 1
+
+    private struct File: Codable {
+        var v: Int
+        var session: String
+        var rows: [Row]
+    }
+
+    /// A chat's rows as a launch read them, already made into items.
+    struct Ready: Sendable {
+        var rows: [Row]
+        var items: [TranscriptItem]
+        var images: [(String, String)]
+        var icons: Set<String>
+    }
+
+    private struct State {
+        /// Least recently kept first.
+        var memory: [(session: String, rows: [Row], kept: Date)] = []
+        var disk: AgentPaneTailDisk?
+        /// What the launch read, by chat, each taken once, and the names of the files there are, as far as it has read.
+        var ready: [String: Ready] = [:]
+        var files: Set<String> = []
+    }
+
+    // concurrency-allow: the kept rows by chat; no I/O under it.
+    private let state = Mutex(State())
+
+    init() {}
+
+    /// Where the rows are kept on disk; nil keeps them in memory only.
+    var disk: AgentPaneTailDisk? {
+        get { state.withLock { $0.disk } }
+        set { state.withLock { $0.disk = newValue } }
+    }
+
+    /// The app's folder for them, once it made its state files.
+    @MainActor func useAppDisk() {
+        guard disk == nil, let anchors = AgentPaneScrollAnchors.shared, let file = anchors.file else { return }
+        disk = anchors.files.tails(in: file.deletingLastPathComponent().appending(path: Self.directoryName, directoryHint: .isDirectory))
+    }
+
+    // MARK: Keeping
+
+    /// Keeps the newest of `rows` for chat `session`. `streaming`: only text was added, kept at most once a second.
+    func keep(_ rows: [Row], for session: String, streaming: Bool) {
+        let now = Date()
+        let disk = state.withLock { state -> AgentPaneTailDisk? in
+            if streaming, let last = state.memory.last, last.session == session, now.timeIntervalSince(last.kept) < 1 { return nil }
+            state.memory.removeAll { $0.session == session }
+            state.memory.append((session, Array(rows.suffix(Self.rows)), now))
+            if state.memory.count > Self.chats { state.memory.removeFirst() }
+            if let disk = state.disk { state.files.insert(disk.url(for: session).lastPathComponent) }
+            return state.disk
+        }
+        disk?.write(for: session) { [self] in
+            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session) }
+        }
+    }
+
+    /// `rows` as a file, as many of the newest as fit, with their clocks stopped: a time counted from an old start would
+    /// read as hours.
+    static func encoded(_ rows: [Row], session: String, now: Double = Date().timeIntervalSince1970 * 1000) -> Data? {
+        let encoder = JSONEncoder()
+        var kept: [Row] = [], size = 0
+        for row in rows.reversed() {
+            let row = row.stopped(at: now)
+            guard let bytes = try? encoder.encode(row).count, size + bytes < Self.bytes - 1024 else { break }
+            size += bytes + 1
+            kept.append(row)
+        }
+        return kept.isEmpty ? nil : try? encoder.encode(File(v: version, session: session, rows: kept.reversed()))
+    }
+
+    /// Forgets every chat's (sign-out).
+    func clear() {
+        let disk = state.withLock { state -> AgentPaneTailDisk? in
+            state.memory = []
+            state.ready = [:]
+            state.files = []
+            return state.disk
+        }
+        disk?.clear()
+    }
+
+    // MARK: Reading
+
+    /// Whether anything is kept for chat `session`, as far as is known with no read: a chat opened before the launch's read
+    /// ended is drawn by the records path at once, not covered while a file is looked for.
+    func mayHold(_ session: String) -> Bool {
+        state.withLock { state in
+            if state.memory.contains(where: { $0.session == session }) { return true }
+            guard let disk = state.disk else { return false }
+            return state.files.contains(disk.url(for: session).lastPathComponent)
+        }
+    }
+
+    /// Chat `session`'s rows, from memory or its file.
+    func rows(for session: String) async -> [Row]? {
+        let (held, disk) = state.withLock { state in (state.memory.last { $0.session == session }?.rows, state.disk) }
+        if let held { return held }
+        guard let file = disk?.url(for: session) else { return nil }
+        // task-owner: one read of one file, awaited by the chat opening that asked for it.
+        return await Task.detached(priority: .userInitiated) { Self.read(file) }.value.flatMap { $0.session == session ? $0.rows : nil }
+    }
+
+    private static func read(_ file: URL) -> File? {
+        guard let data = try? Data(blockingContentsOf: file), data.count <= bytes,
+              let kept = try? JSONDecoder().decode(File.self, from: data), kept.v == version, !kept.rows.isEmpty else { return nil }
+        return kept
+    }
+
+    /// The launch's read of the chats written last, before any window exists (``AgentPaneMetalLaunchTails``): the task ends
+    /// once their items are made.
+    @discardableResult
+    func start(_ directory: URL) -> Task<Void, Never> {
+        // task-owner: one bounded launch read of a few small files; what it prepares is taken by the panes' openings.
+        Task.detached(priority: .userInitiated) { [self] in
+            let files = (try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            for file in AgentPaneMetalLaunchTails.newest(in: directory) {
+                guard let kept = Self.read(file) else { continue }
+                let whole = AgentPaneMetalPageList(session: kept.session, rows: kept.rows).whole
+                let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images, icons: AgentPaneMetalPageFeed.icons(kept.rows))
+                state.withLock { $0.ready[kept.session] = ready }
+            }
+            state.withLock { $0.files.formUnion(files.map(\.lastPathComponent)) }
+        }
+    }
+
+    /// What the launch prepared for chat `session`, once.
+    func take(_ session: String) -> Ready? {
+        state.withLock { $0.ready.removeValue(forKey: session) }
+    }
+}
+
+private nonisolated extension AgentPaneMetalPageRow {
+    /// The row with the time its clock read at `now`, no longer counting.
+    func stopped(at now: Double) -> Self {
+        guard let clock else { return self }
+        var row = self
+        row.clock = nil
+        if label == nil { row.label = clock.before + MacAgentPanePageRow.duration(now - clock.base) + clock.after }
+        return row
+    }
+}
+#endif

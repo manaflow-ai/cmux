@@ -44,8 +44,7 @@ public struct TranscriptSelection: Sendable {
             let item = document.blocks[block].item
             // A block that draws no text (an action row, an image, a rule) adds no blank lines; a blank line of
             // code or a diff is text.
-            let kind = document.blocks[block].kind
-            if text.length == 0, kind != .codeLine, kind != .diffLine { continue }
+            if text.length == 0, !document.blocks[block].isLine { continue }
             if let previousItem { out += previousItem == item ? "\n" : "\n\n" }
             previousItem = item
             if to > from { out += text.substring(with: NSRange(location: from, length: to - from)) }

@@ -54,6 +54,8 @@ public final class AgentPaneTailCache {
     #if DEBUG || CMUX_BENCH_HOOKS
     /// The Metal transcript prototype's launch read of these tails (``AgentPaneMetalLaunchTails``).
     nonisolated let metalLaunch = AgentPaneMetalLaunchTails()
+    /// The rows each chat's page last drew for it, cleared with the tails (``AgentPaneMetalRowSnapshots``).
+    nonisolated let metalRows = AgentPaneMetalRowSnapshots()
     #endif
     /// Chats whose tail is kept in memory so sidebar clicks and tab switches hand tails over synchronously.
     public nonisolated static let chats = 48
@@ -232,6 +234,9 @@ public final class AgentPaneTailCache {
         disk?.clear()
         // The chats' drawn copies go with their tails (AgentPaneChatSnapshots).
         snapshots.clear()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        metalRows.clear()
+        #endif
     }
 
     /// A new signed-in lifecycle may hand tails to the host again.

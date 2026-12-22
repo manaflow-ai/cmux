@@ -65,7 +65,7 @@ final class AgentPaneMetalPlaceKeeper {
         let viewport = side.view.surface.viewport
         if side.placeHow == "bottom", viewport.readerMoves == opened { return nil }
         if viewport.followsBottom { return .some(nil) }
-        return AgentPaneMetalPlace.anchor(in: viewport, estimated: estimated).map { .some($0) }
+        return AgentPaneMetalPlace.anchor(in: viewport, rows: side.rows.drawnRows, estimated: estimated).map { .some($0) }
     }
 
     /// Whether the reader reads `side`'s Metal transcript and not the page's.

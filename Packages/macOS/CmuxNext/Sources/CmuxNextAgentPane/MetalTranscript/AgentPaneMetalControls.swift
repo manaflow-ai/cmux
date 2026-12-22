@@ -97,9 +97,10 @@ struct AgentPaneMetalControls {
         return body.joined(separator: "\n")
     }
 
-    /// An edit card's Copy diff: its file's patch as React's `editPatch` writes it (the card's text holds the `---`,
-    /// `+++` and hunk lines).
+    /// An edit card's Copy diff: its file's patch as React's `editPatch` writes it. The page's rows hold it whole; a card of
+    /// the records path holds the `---`, `+++` and hunk lines.
     static func patch(_ diff: [UInt8]) -> String {
+        if diff.starts(with: Array("diff --git ".utf8)) { return String(decoding: diff, as: UTF8.self) + "\n" }
         let path = MacAgentPanePresenter.diffPath(diff)
         return "diff --git a/\(path) b/\(path)\n" + String(decoding: diff, as: UTF8.self) + "\n"
     }

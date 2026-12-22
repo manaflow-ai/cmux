@@ -1,0 +1,506 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "ended",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Count the seeds in the shed.",
+      "promptId": "prompt-1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201600,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-1",
+        "title": "count seeds",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+         "command": "count seeds",
+         "description": "count seeds"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237201800,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Command running in background with ID: bg-1"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237201900,
+     "dir": "in",
+     "kind": "background_task_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "background_task_update",
+        "taskId": "bg-call-1",
+        "toolCallId": "call-1",
+        "command": "count seeds",
+        "description": "count seeds",
+        "origin": "bash",
+        "state": "running"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237202300,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "Counting them "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237202380,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "in the "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237202460,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "background."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 10,
+     "at": 1795237202960,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-1",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 11,
+     "at": 1795237202980,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-1",
+      "promptId": "prompt-1",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 12,
+     "at": 1795237202990,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 5,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "text": "Count the seeds in the shed.",
+         "seq": 1
+        },
+        {
+         "id": "worked-user-1",
+         "v": 0,
+         "k": "head",
+         "label": "Worked for 1s",
+         "toggle": "toggle"
+        },
+        {
+         "id": "assistant-7",
+         "v": 0,
+         "k": "text",
+         "text": "Counting them in the background.",
+         "seq": 7
+        },
+        {
+         "id": "summary-turn-1",
+         "v": 0,
+         "k": "footer",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "seq": 10,
+         "shown": true
+        },
+        {
+         "id": "end",
+         "v": 0,
+         "k": "end"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "answered",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 13,
+     "at": 1795237205900,
+     "dir": "in",
+     "kind": "background_task_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "background_task_update",
+        "taskId": "bg-call-1",
+        "toolCallId": "call-1",
+        "command": "count seeds",
+        "description": "count seeds",
+        "origin": "bash",
+        "state": "completed"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 14,
+     "at": 1795237206100,
+     "dir": "mux",
+     "kind": "background_turn",
+     "msg": {
+      "id": "bgturn-1",
+      "state": "started",
+      "trigger": "task_notification"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 15,
+     "at": 1795237206110,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 16,
+     "at": 1795237206510,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "There "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 17,
+     "at": 1795237206590,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "are "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 18,
+     "at": 1795237206670,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "forty "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 19,
+     "at": 1795237206750,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "seeds."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 20,
+     "at": 1795237206950,
+     "dir": "mux",
+     "kind": "background_turn",
+     "msg": {
+      "id": "bgturn-1",
+      "state": "ended",
+      "trigger": "task_notification"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 21,
+     "at": 1795237206960,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 7,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 1,
+         "k": "head",
+         "label": "Worked for 4s",
+         "toggle": "toggle"
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "summary-turn-1",
+         "v": 1,
+         "k": "footer",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "timeline",
+           "icon": "time.waiting",
+           "label": "Show timeline"
+          }
+         ],
+         "seq": 10
+        },
+        {
+         "id": "assistant-16",
+         "v": 0,
+         "k": "text",
+         "text": "There are forty seeds.",
+         "seq": 16
+        },
+        {
+         "id": "backgroundEnd-bgturn-1",
+         "v": 0,
+         "k": "footer",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "seq": 11,
+         "shown": true
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

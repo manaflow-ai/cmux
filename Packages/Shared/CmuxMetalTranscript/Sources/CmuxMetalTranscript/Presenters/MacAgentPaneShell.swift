@@ -3,24 +3,41 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// An opened shell call's Shell card (ShellBlock.tsx, conversation.css `.cv-shell`), measured off the React pane at
-/// 1x (verify 215a408f tool-open-3): the card 8 under its row, padded 12, its 1 px ring and fill a code card's; the
-/// "Shell" label 13/20 muted with Copy at its end; the command 12/18 mono 39 under the card's top, its `$` muted, its
-/// program blue and flags purple (ShellCommand); a 1 px rule 9 under the command; the output 8 under the rule, 12/18
-/// muted, 12 above the card's bottom. The row's header block draws the card down to the output; each output line is
-/// one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits left of Copy, as on a code
-/// card, drawn only while the pointer is over the card (`.cv-shell:hover .cv-shell__wrap`): the output wraps unless
-/// it is a table (blockWrap.ts `outputWraps`), and the button flips that. Unwrapped, lines longer than the card scroll
-/// sideways in it, fading out over the last 32 px (`.cv-shell__body[data-more-right]`'s mask).
+/// An opened shell call's Shell card (ShellBlock.tsx, conversation.css `.cv-shell`), measured off the React pane at 1x
+/// (verify 215a408f tool-open-3): the card 8 under its row, padded 12, its 1 px ring and fill a code card's; the
+/// "Shell" label 13/20 muted, the folder and the time beside it, with Copy at its end; the command 12/18 mono 39 under
+/// the card's top, its `$` muted, its program blue and flags purple (ShellCommand); a 1 px rule 9 under the command;
+/// the output 8 under the rule, 12/18 muted, 12 above the card's bottom. The row's header block draws the card down to
+/// the output; each output line is one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits
+/// left of Copy, as on a code card, drawn only while the pointer is over the card (`.cv-shell:hover .cv-shell__wrap`):
+/// the output wraps unless it is a table (blockWrap.ts `outputWraps`), and the button flips that. Unwrapped, lines
+/// longer than the card scroll sideways in it, fading out over the last 32 px (`.cv-shell__body[data-more-right]`'s
+/// mask).
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
-    func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, col: Column, context: BlockLayoutContext)
+    /// `page`: the card's words the page drew (its folder, time and exit code).
+    func shellCard(command: String, page: MacAgentPanePageRow?, rowBottom: CGFloat, hasOutput: Bool, col: Column,
+                   context: BlockLayoutContext)
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
         let cardTop = rowBottom + 8, left = col.left + 12, width = col.right - col.left - 24
         var header = DisplayBuilder()
         header.append("Shell", font: row, color: MacColor.muted.index)
         let title = TextLayoutEngine.layout(header, fonts: context.fonts, left: left, top: cardTop + 12, width: width,
                                             lineHeight: .fixed(20), wrap: false)
+        // 8 apart on the label's line, centred: the folder the command ran in, cut where it would run into Wrap lines, and
+        // how long it took (`.cv-shell__folder`, `.cv-shell__time`).
+        var beside: [PlacedGlyph] = [], x = left + title.maxLineWidth + 8
+        let took = page?.took ?? "", digits = Self.tabular(12, bold: false)
+        let room = col.right - (hasOutput ? 72 : 12) - x - (took.isEmpty ? 0 : 8 + Self.lineWidth(took, digits))
+        let folder = Self.oneLine(page?.folder ?? "", font: code, width: max(0, room))
+        for (words, font) in [(folder, code), (took, digits)] where !words.isEmpty {
+            var part = DisplayBuilder()
+            part.append(words, font: font, color: MacColor.muted.index)
+            let placed = TextLayoutEngine.layout(part, fonts: context.fonts, left: x, top: cardTop + 13, width: col.right - x,
+                                                 lineHeight: .fixed(18), wrap: false)
+            beside += placed.glyphs
+            x += placed.maxLineWidth + 8
+        }
         var line = DisplayBuilder()
         line.append("$ ", font: code, color: MacColor.muted.index)
         for (word, role) in Self.shellWords(command) {
@@ -41,13 +58,23 @@ extension MacAgentPanePresenter {
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
         let ruleY = commandLine.bottom + 9
-        let bottom = hasOutput ? ruleY + 8 : commandLine.bottom + 12
+        // "Exit code 1" in the failure red, 8 under the rule, the output 8 under it (`.cv-shell__exit`).
+        var exit = TextLayout?.none
+        if let words = page?.exit, !words.isEmpty {
+            var said = DisplayBuilder()
+            said.append(words, font: row, color: MacColor.failure.index)
+            exit = TextLayoutEngine.layout(said, fonts: context.fonts, left: left, top: ruleY + 8, width: width,
+                                           lineHeight: .fixed(20), wrap: false)
+        }
+        let foot = exit?.bottom ?? (hasOutput ? ruleY : commandLine.bottom)
+        let bottom = foot + (hasOutput ? 8 : 12)
         var rects = shellSlice(CGRect(x: col.left, y: cardTop, width: col.right - col.left, height: bottom - cardTop),
                                top: true, bottom: !hasOutput)
-        if hasOutput {
+        if hasOutput || exit != nil {
             rects.append(PlacedRect(rect: CGRect(x: left, y: ruleY, width: width, height: 1), color: MacColor.shellLine.index))
         }
-        return (hasOutput ? bottom : bottom + 8, title.glyphs + commandLine.glyphs, rects, icons, controls)
+        return (hasOutput ? bottom : bottom + 8, title.glyphs + beside + commandLine.glyphs + (exit?.glyphs ?? []), rects, icons,
+                controls)
     }
 
     /// Whether an opened call's output wraps: a table's does not, until the reader flips it.
@@ -93,9 +120,12 @@ extension MacAgentPanePresenter {
         rule.fadeBottom = 28
         // Under the last line: its lane or padding, what the card keeps below that, and the row's own room.
         if item.kind == .diff {
-            if detail == .normal && MacAgentPaneMarks.title(item).hasPrefix("Edited ") || !Self.isLongDiff(item.text) { return nil }
-            rule.under = Double(SidewaysBox.Thumb.code.lane)
-            rule.foot = 16
+            let file = MacAgentPaneMarks.isFile(item), frame = Self.diffFrame(item, col: col)
+            if file ? frame.shared || Self.editFlags(item).contains("f") : detail == .normal && MacAgentPaneMarks.isEdit(item) { return nil }
+            guard Self.isLongDiff(item.text) else { return nil }
+            rule.left = Double(file ? frame.left : col.left)
+            rule.under = Double(file ? Self.diffLane(Self.editFlags(item)) : SidewaysBox.Thumb.code.lane)
+            rule.foot = file ? rule.under + Double(frame.below) : 16
         } else if let shell = MacAgentPaneMarks.shell(item) {
             let live = item.status == .running
             rule.under = Self.wrapsOutput(shell) ? 0 : Double(Self.shellLane(live: live, runWidth: context.runWidth, col: col))
@@ -110,17 +140,32 @@ extension MacAgentPanePresenter {
         return rule
     }
 
+    /// The box an opened run of calls scrolls in once it is over 224 px tall (conversation.css `.cv-run-scroll`): faded 24 px
+    /// at each edge with more past it, and at its newest line while one of its calls runs.
+    public func runs(_ item: TranscriptItem) -> [String] { MacAgentPaneMarks.runs(item) }
+
+    public func runBox(after opening: TranscriptItem?, context: BlockLayoutContext) -> ScrollBoxRule {
+        let col = column(context.width)
+        var rule = ScrollBoxRule(height: 224)
+        rule.left = Double(col.left)
+        rule.right = Double(col.right)
+        rule.fadeTop = 24
+        rule.fadeBottom = 24
+        rule.fadesAll = true
+        rule.follows = opening.flatMap(MacAgentPanePageRow.init)?.follows == true
+        return rule
+    }
+
     /// Whether an edit has more than eight lines, its headers and the hunks' own lines aside.
     static func isLongDiff(_ patch: [UInt8]) -> Bool {
+        var lines = 0
         patch.withUnsafeBufferPointer { bytes in
-            var lines = 0, start = 0
-            while start < bytes.count, lines <= 8 {
-                let end = bytes[start...].firstIndex(of: UInt8(ascii: "\n")) ?? bytes.count
-                if end > start, bytes[start] != UInt8(ascii: "@"), !isPatchHeader(bytes, start..<end) { lines += 1 }
-                start = end + 1
+            PatchLine.read(bytes) { _, line in
+                if line.kind == .code { lines += 1 }
+                return lines <= 8
             }
-            return lines > 8
         }
+        return lines > 8
     }
 
     /// Whether a Shell card's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but

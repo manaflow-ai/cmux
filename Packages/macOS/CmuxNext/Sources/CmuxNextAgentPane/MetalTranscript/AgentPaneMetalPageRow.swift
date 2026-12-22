@@ -1,0 +1,106 @@
+import Foundation
+#if DEBUG || CMUX_BENCH_HOOKS
+
+/// One row of the transcript as the agent page draws it, sent to the app by the page (webviews
+/// `acpmux/metalRows/schema.ts`, which says what each field is): the words are the page's own, already localized and
+/// shortened, its folds are applied, and the order is the transcript's.
+nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case prompt, text, line, diff, head, live, edit, error, received, body, footer, note, end
+    }
+
+    struct Clock: Codable, Equatable, Sendable {
+        var before: String
+        var after: String
+        var base: Double
+        var from: Double?
+    }
+
+    struct Button: Codable, Equatable, Sendable {
+        var id: String
+        var label: String
+        var icon: String?
+        var primary: Bool?
+        var disabled: Bool?
+    }
+
+    var id: String
+    var v: Int
+    var k: Kind
+    /// The transcript row it is a line of, when that is not its id, and the record that row was made by: what the reader's
+    /// place is kept by (``AgentPaneScrollAnchor``).
+    var row: String?
+    var seq: Int?
+    /// The opened runs of calls whose scroll boxes it is in, by their lines' ids, the outermost first.
+    var run: [String]?
+    /// The line over a run, while one of the run's calls still runs.
+    var follows: Bool?
+    var text: String?
+    var label: String?
+    var icon: String?
+    var state: String?
+    var word: String?
+    var counts: [String]?
+    var clock: Clock?
+    var toggle: String?
+    var open: Bool?
+    var cmd: String?
+    var folder: String?
+    var took: String?
+    var exit: String?
+    var image: String?
+    var buttons: [Button]?
+    var date: String?
+    var alone: Bool?
+    var shown: Bool?
+    var trailing: Bool?
+    var joins: Bool?
+    var more: Bool?
+    /// A `diff`: its edits with no line numbers (their place in the file is not known), the words for one that changes no
+    /// line, and whether it is one of a group's, set in beside the group's hairline.
+    var bare: [Int]?
+    var none: String?
+    var inset: Bool?
+    var tone: Int?
+    var at: Double?
+
+    /// The transcript row it draws; nil for the room under the last one.
+    var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
+
+    /// The picture's base64, from its data URL.
+    var imageData: String? {
+        guard let image, let comma = image.firstIndex(of: ",") else { return nil }
+        return String(image[image.index(after: comma)...])
+    }
+}
+
+/// One post of the page's (`MetalBatch`): what changed in its list, in order. `part`: more of the same change follows, and
+/// the list is shown only once the last part is in.
+nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
+    struct Op: Decodable, Sendable {
+        enum Kind: String, Decodable, Sendable { case splice, text }
+        var op: Kind
+        var at: Int
+        var remove: Int?
+        var rows: [AgentPaneMetalPageRow]?
+        var id: String?
+        var add: String?
+    }
+
+    /// The chat: its session, or `<session>:subagent:<id>` while the page shows one of its subagents.
+    var s: String
+    /// The list; a new number starts an empty one.
+    var g: Int
+    /// This post's place in it, from 0.
+    var n: Int
+    var part: Bool?
+    var count: Int
+    var ops: [Op]
+
+    /// Whether these are rows of the chat `session`'s pane.
+    static func shows(_ list: String, session: String?) -> Bool {
+        guard let session else { return false }
+        return list == session || list.hasPrefix(session + ":subagent:")
+    }
+}
+#endif

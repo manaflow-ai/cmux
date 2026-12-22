@@ -116,8 +116,8 @@ extension MacAgentPanePresenter {
             return codeWidth(bytes, tab: 8)
         case .diffLine:
             // The patch's own lines (its file's, a hunk's) stay put; a `+`, `-` or space is not drawn.
-            guard let mark = bytes.first, mark != UInt8(ascii: "@"), !Self.isPatchHeader(bytes, 0..<bytes.count) else { return 0 }
-            return 2 * Self.diffPad + codeWidth(UnsafeBufferPointer(rebasing: bytes[1...]), tab: 2)
+            guard !bytes.isEmpty, block.patch?.kind == .code else { return 0 }
+            return 2 * codeAdvance + codeWidth(UnsafeBufferPointer(rebasing: bytes[1...]), tab: 2)
         default:
             return 0
         }
@@ -138,7 +138,7 @@ extension MacAgentPanePresenter {
     }
 
     /// One character of the code face.
-    private var codeAdvance: CGFloat { Self.hanging(code) / 2 }
+    var codeAdvance: CGFloat { Self.hanging(code) / 2 }
 
     /// The tags the page highlights (webviews `pierre-shiki`), spelled as it takes them: any other draws in one colour.
     private static let highlighted: Set<String> = [

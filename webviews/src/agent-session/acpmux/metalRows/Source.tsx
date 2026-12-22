@@ -1,0 +1,178 @@
+import { useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useExperimentSwitch } from "../../../experiments/switches";
+import { CapacityWaitContext, waitsFor } from "../capacityWait";
+import { PresentationContext } from "../conversation/presentationContextModel";
+import { subscribeDisclosure } from "../conversation/disclosureStore";
+import { useTranscriptReadOnly } from "../conversation/readOnly";
+import { LiveReconnectingContext } from "../conversation/reconnectingLine";
+import { KeepThoughtsContext } from "../conversation/transcriptDisclosureModel";
+import { useTranscriptView } from "../conversation/transcriptView";
+import { TurnActionsContext } from "../conversation/turnActions";
+import { FOLD_COUNTS_SWITCH } from "../conversation/turns";
+import { WaitingOnContext } from "../conversation/waitingOn";
+import { workingParts, WorkingCountsContext } from "../conversation/workingForModel";
+import { usePaneLanguage, useT } from "../i18n";
+import type { AcpmuxRow } from "../model";
+import { postNative } from "../native";
+import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
+import { SubagentClockContext } from "../subagents/subagentGroupModel";
+import { SessionCwdContext } from "../turnChanges/sessionRows";
+import { onMetalPress } from "./asked";
+import { CapturedRow, type Reads } from "./CapturedRow";
+import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
+import { RowSource } from "./RowSource";
+import { pressCaptured } from "./press";
+import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
+
+export type SourceProps = {
+  /// What VirtualTranscript draws, in its order.
+  rows: readonly AcpmuxRow[];
+  expanded: Pick<ReadonlySet<string>, "has">;
+  sessionId: string | undefined;
+  registry: NativeRegistry;
+  onToggleActivity: (id: string) => void;
+  onLoadFold?: (fold: number) => Promise<void>;
+  onOpenDiff?: OpenDiff;
+  githubRepository?: string;
+  /// The chat's client, which knows the record each row was made by.
+  client?: { readonly current: { rowSeq(id: string): number | undefined } | undefined };
+};
+
+/// Half a character (a cut emoji in a tool's output) is `\\ud83d` in JSON, which the app's reader refuses.
+const LONE = /(?<!\\)((?:\\\\)*)\\ud[89a-f][0-9a-f]{2}/gi;
+
+const post = (batch: MetalBatch) => {
+  const text = JSON.stringify(batch);
+  return postNative<MetalReply | undefined>(METAL_ROWS_OP, {
+    batch: text.includes("\\ud") ? text.replace(LONE, "$1\ufffd") : text,
+  });
+};
+
+/// Runs work after the page's own: a message to itself, which no background timer rule holds back.
+function laterPort(): (work: () => void) => void {
+  const { port1, port2 } = new MessageChannel();
+  const waiting: (() => void)[] = [];
+  port1.onmessage = () => waiting.shift()?.();
+  return (work) => {
+    waiting.push(work);
+    port2.postMessage(0);
+  };
+}
+
+/// Keeps the app's copy of the transcript's drawn rows (RowSource.ts) and draws the rows that are read
+/// from their components, off the document.
+export default function Source(props: SourceProps) {
+  const { rows, expanded, sessionId, registry, onToggleActivity, onLoadFold, onOpenDiff, githubRepository } = props;
+  const [wanted, setWanted] = useState<readonly Capture[]>([]);
+  const [source] = useState(
+    () =>
+      new RowSource(
+        sessionId ?? "",
+        { post, later: laterPort(), clock: () => performance.now(), capture: setWanted },
+        Date.now(),
+      ),
+  );
+  const env = useMetalEnv(props);
+  useLayoutEffect(() => {
+    source.update(rows, { ...env, turnOpen: (id) => expanded.has(id), toggleTurn: (id) => onToggleActivity(id) });
+  }, [source, rows, env, expanded, onToggleActivity]);
+  useEffect(() => {
+    source.resume();
+    const quiet = subscribeDisclosure(() => source.disclosed());
+    return () => {
+      quiet();
+      source.stop();
+    };
+  }, [source]);
+
+  const [hosts] = useState(() => new Map<string, HTMLElement>());
+  const reads = useMemo<Reads>(
+    () => ({
+      last: (key) => source.lastOf(key),
+      read: (capture, drawn) => source.captured(capture, drawn),
+      host: (key, host) => (host ? hosts.set(key, host) : hosts.delete(key)),
+    }),
+    [source, hosts],
+  );
+  useEffect(
+    () =>
+      onMetalPress(({ id, action }) => {
+        const capture = source.press(id, action);
+        if (capture) pressCaptured(capture, action, hosts.get(capture.capture));
+      }),
+    [source, hosts],
+  );
+  return wanted.map((capture) => (
+    <CapturedRow
+      key={capture.capture}
+      capture={capture}
+      registry={registry}
+      reads={reads}
+      sessionId={sessionId}
+      onToggleActivity={onToggleActivity}
+      onLoadFold={onLoadFold}
+      expanded={expanded.has(capture.row.id)}
+      onOpenDiff={onOpenDiff}
+      githubRepository={githubRepository}
+    />
+  ));
+}
+
+/// The record a row was made by, asked of the chat's client as it is then (outside the memo below: the React
+/// Compiler skips a hook whose memo reads a ref).
+const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.current?.rowSeq(id);
+
+/// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
+function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOpen" | "toggleTurn"> {
+  const t = useT();
+  const language = usePaneLanguage();
+  const view = useTranscriptView(sessionId);
+  const keepThoughts = useContext(KeepThoughtsContext);
+  const cwd = useContext(SessionCwdContext);
+  const clockOffset = useContext(SubagentClockContext);
+  const readOnly = useTranscriptReadOnly();
+  const countsWork = useExperimentSwitch(FOLD_COUNTS_SWITCH);
+  const { fork, forkSeq, forkAny, canSendPromptAgain } = useContext(TurnActionsContext);
+  const messages = useContext(PresentationContext) === "messages";
+  const waiting = useContext(WaitingOnContext);
+  const reconnecting = useContext(LiveReconnectingContext);
+  const counts = useContext(WorkingCountsContext);
+  const capacityWait = useContext(CapacityWaitContext);
+  const forks = !fork ? undefined : forkAny ? ("any" as const) : (forkSeq ?? -1);
+  const interrupted = waiting !== undefined || reconnecting !== undefined;
+  const sendsAgain = canSendPromptAgain === true;
+  const workingLabels = counts
+    ? workingParts(counts)
+        .map((part) => ` · ${part.label}`)
+        .join("")
+    : "";
+  const turn = useMemo<MetalTurnEnv>(
+    () => ({
+      forks,
+      messages,
+      sendsAgain,
+      interrupted,
+      workingLabels,
+      capacityTurn: capacityWait && ((turnId) => waitsFor(capacityWait, turnId)),
+    }),
+    [forks, messages, sendsAgain, interrupted, workingLabels, capacityWait],
+  );
+  return useMemo(
+    () => ({
+      t,
+      language,
+      sessionId,
+      view,
+      keepThoughts,
+      cwd,
+      clockOffset,
+      readOnly,
+      countsWork,
+      turn,
+      fork,
+      recordOf: recordsOf(client),
+      now: Date.now,
+    }),
+    [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, client],
+  );
+}

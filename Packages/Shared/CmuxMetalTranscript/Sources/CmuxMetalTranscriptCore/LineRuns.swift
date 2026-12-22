@@ -43,6 +43,14 @@ struct LineRuns {
         }
     }
 
+    /// Items `range` became `count` others: theirs go, and those of the items after them move with them.
+    mutating func splice(_ range: Range<Int>, count: Int) {
+        for item in range where items[item] != nil { items[item] = nil }
+        let moved = count - range.count
+        guard moved != 0, !items.isEmpty else { return }
+        items = Dictionary(uniqueKeysWithValues: items.map { ($0 < range.lowerBound ? $0 : $0 + moved, $1) })
+    }
+
     /// The widest of `lines`, by `width`; `end`: where the last one ends now (it tells a grown line apart).
     mutating func widest(item: Int, lines: Range<Int>, end: Int32, width: (Int) -> CGFloat) -> CGFloat {
         var run = items[item]?[lines.lowerBound] ?? Run()
