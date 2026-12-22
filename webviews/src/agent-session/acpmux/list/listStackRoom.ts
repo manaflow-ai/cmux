@@ -210,8 +210,8 @@ type SendRooms = Pick<StackBase, "sent" | "sentIds" | "sentFor" | "sentUntil" | 
  * The room kept for a send's part of the stack that left since `base`, while the view follows:
  * - `cleared`: the lines the composer's card gave back within a send's window. A send clears the card
  *   in a pass of its own, before or after the pass that brings its prompt's row: drawn down by the
- *   lines in one and up by the prompt in the other, the rows bounced. Kept until a prompt's row comes
- *   at the end (`promptCame`: its rise gives it all back in one move) or rows grow into it;
+ *   lines in one and up by the prompt in the other, the rows bounced. Kept and absorbed pixel-for-pixel
+ *   as rows (the prompt's row and reply) grow into it, so a shorter prompt row never drops the transcript down;
  * - `sent`: what the stack's reach dropped by with a queued prompt's card. Kept for a prompt on its
  *   way (not withdrawn, its row not there yet) for `SENT_ROOM_MS`, and for any card while a turn runs,
  *   whose reply fills it, for `WITHDRAWN_ROOM_MS` after the turn's rows last changed. Which prompts
@@ -242,7 +242,7 @@ function sendRoomsFor(
   };
   const cardDrop = base.card - (parts.card ?? 0);
   const gaveCard = pass.follows && now < sendUntil && cardDrop > ROWS_MOVED_PX ? Math.min(cardDrop, dropped) : 0;
-  const cleared = pass.follows ? take((pass.promptCame ? 0 : base.cleared) + gaveCard) : 0;
+  const cleared = pass.follows ? take(base.cleared + gaveCard) : 0;
   const left = base.queued === queued ? NO_IDS : base.queued.filter((id) => !queued.includes(id) && !pass.landed?.(id));
   const coming = (ids: readonly string[]) => ids.some((id) => !pass.withdrawn?.(id));
   const onItsWay = coming(left);

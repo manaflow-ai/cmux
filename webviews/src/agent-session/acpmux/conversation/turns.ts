@@ -1055,9 +1055,12 @@ export function turnViewFrom(
     }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
-    // Only the last turn can still be running.
+    // Only the last turn can still be running, and not once a newer pending prompt sits inside it
+    // (when `_acpmux/session_changed` arrives before `user_message` clears `pending`, `working`
+    // belongs to that newer prompt — unless this turn is actively running a compaction that the
+    // pending prompt is waiting on).
     const last = at === starts.length - 1;
-    const live = working && last;
+    const live = working && last && !(hasPendingNextPrompt(rows, start, end) && !isCompactingTurn(rows, start, end));
     // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
     if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
@@ -2391,6 +2394,53 @@ const subagentsOnly = (work: readonly AcpmuxRow[], shown: ReadonlySet<string>) =
 
 const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
 
+/// Whether a newer pending non-steer user prompt sits inside `rows[start + 1 .. end]`.
+function hasPendingNextPrompt(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  for (let i = start + 1; i < end; i += 1) {
+    const r = rows[i]!;
+    if (
+      r.kind === "user" &&
+      r.pending === true &&
+      !r.failed &&
+      !r.incoming &&
+      !r.received &&
+      !continuesTurn(r) &&
+      !sentSteer(r) &&
+      r.steer === undefined &&
+      r.continues !== true &&
+      r.delivery?.queued !== true
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether the turn at `rows[start .. end]` is actively running a compaction that a pending
+/// non-steer prompt (`waitsForCompaction`) is waiting on.
+function isCompactingTurn(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  const user = rows[start]!;
+  if (compactPrompt(user)) {
+    for (let i = start + 1; i < end; i += 1) {
+      if (rows[i]!.kind === "turnSummary") return false;
+    }
+    return true;
+  }
+  for (let i = end - 1; i > start; i -= 1) {
+    const r = rows[i]!;
+    if (r.kind === "compaction") return r.compaction?.state === "running";
+    if (
+      r.kind === "turnSummary" ||
+      r.kind === "assistant" ||
+      r.kind === "activity" ||
+      (r.kind === "user" && !sentByPerson(r))
+    ) {
+      return false;
+    }
+  }
+  return false;
+}
+
 /// The tagged ask (nextStepAsk.ts) of the reply just before a non-person message (another agent's, a
 /// notice) steered into the turn, with that reply: the newest such, if the person said nothing after it.
 /// Each steer's reply is the last words before it (`repliesIn`); a cut-off reply stays in sight (`keptOut`).
@@ -2795,8 +2845,9 @@ function shapeTurn(
   // Flat: the family folds turns but this one has little to hide. Replies stay plain (no `settled`, no
   // `foldedReply`), so every answer reads as drawn (replyAlwaysVisible.test.ts), unlike `runs`, whose
   // earlier replies draw as folded notes.
-  const flat =
-    family.conclusion && compactShortTurnsOn() && !foldsTurn(user, body, summary, live ? turnStartedAtMs : undefined);
+  // Never pass a newer turn's `turnStartedAtMs` into a turn whose summary already landed (`!concluding`).
+  const summaryLiveStart = live && concluding ? turnStartedAtMs : undefined;
+  const flat = family.conclusion && compactShortTurnsOn() && !foldsTurn(user, body, summary, summaryLiveStart);
   const style = flat ? CLAUDE_IN_PLACE : family;
   // Other agents' messages that started the turn fold into its "Worked for" once it ends, as its
   // first entries (Leo, 2026-11-07: "fold the receiving and sending messages into the worked for as
@@ -2817,7 +2868,7 @@ function shapeTurn(
   // The turn's one clock (`turnClock`): "Worked for" reads what "Working for" read, same start and end.
   // Timed work is read once: the clock reads its spans and the footer's Timeline draws them.
   const timedWork = turnWork(body);
-  const workedDurationMs = turnClock(user, body, live ? turnStartedAtMs : undefined, summary, timedWork).durationMs;
+  const workedDurationMs = turnClock(user, body, summaryLiveStart, summary, timedWork).durationMs;
   // A tagged ask the answer ends on (nextStepAsk.ts) draws as a card under it, answerable until a
   // later prompt picks one of its answers or the person moves on past a later card
   // (`settleNextSteps`), whatever turns come between. Read once per ended turn, never while the turn

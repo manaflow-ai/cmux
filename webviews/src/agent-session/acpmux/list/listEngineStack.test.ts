@@ -210,10 +210,12 @@ describe("the composer's card that a send clears", () => {
     rig.update(cleared);
     rig.setHeight("row-100", 150);
     rig.update({ rows: [...rows, ...makeRows(1, 100)] });
-    expect(rig.frame.stack.cleared).toBe(0);
-    // The row is 150 px under an 8 px gap.
+    // Before measurement `row-100` is estimated at 50 + 8 px, so the pre-measure frame holds the
+    // remaining 55 px instead of dropping rows; `adopt` then measures 150 px and consumes all 113 px.
     expect(rig.screenY("row-99")).toBe(row - (158 - 113));
     expect(under(rig)).toBe(0);
+    rig.render();
+    expect(rig.frame.stack.cleared).toBe(0);
   });
 
   test("the prompt's row first, the cleared card after: nothing moves a second time", () => {

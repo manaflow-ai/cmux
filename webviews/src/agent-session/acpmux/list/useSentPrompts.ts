@@ -26,6 +26,23 @@ class LastCommit {
  * a bounded number of sends wait for their row: a prompt that arrives at the end while one waits is that send's.
  * `switched`: another chat is drawn, whose rows are no sends of this pane.
  */
+const LOCAL_PREFIX = "local-";
+
+function promptAliasOf(row: AcpmuxRow): string | undefined {
+  if (row.promptId) return row.promptId;
+  if (row.delivery?.promptId) return row.delivery.promptId;
+  if (row.id.startsWith(LOCAL_PREFIX) && row.id.length > LOCAL_PREFIX.length) {
+    return row.id.slice(LOCAL_PREFIX.length);
+  }
+  return undefined;
+}
+
+function rememberSentPromptRow(ids: Set<string>, row: AcpmuxRow): void {
+  rememberSentPromptId(ids, row.id);
+  const alias = promptAliasOf(row);
+  if (alias && alias !== row.id) rememberSentPromptId(ids, alias);
+}
+
 export function useSentPrompts(rows: readonly AcpmuxRow[], sends: number, switched: boolean): ReadonlySet<string> {
   const [sentPromptIds, setSentPromptIds] = useState(() => {
     const initial = new Set<string>();
@@ -34,7 +51,7 @@ export function useSentPrompts(rows: readonly AcpmuxRow[], sends: number, switch
     for (let index = Math.max(0, rows.length - ARRIVAL_TAIL); index < rows.length; index += 1) {
       const row = rows[index];
       if (row?.kind === "user" && !isLineRow(row) && row.pending === true && (sends > 0 || row.queued !== undefined)) {
-        rememberSentPromptId(initial, row.id);
+        rememberSentPromptRow(initial, row);
       }
     }
     return initial;
@@ -60,6 +77,21 @@ export function useSentPrompts(rows: readonly AcpmuxRow[], sends: number, switch
   let promptIds = sentPromptIds;
   if (sends > sendsAt) pending = Math.min(SENT_PROMPT_ID_LIMIT, pending + sends - sendsAt);
   else if (sends < sendsAt) pending = 0;
+  // Preserve sent-prompt recognition when an optimistic `local-<promptId>` row is replaced by its
+  // canonical `user-<seq>` row carrying `promptId` (or `delivery.promptId`), before matching new
+  // sends so an identity hand-off never drops `data-send-thinking` / `sendTopRoom` or consumes a
+  // later send's pending count.
+  if (promptIds.size > 0) {
+    for (let index = Math.max(0, rows.length - ARRIVAL_TAIL); index < rows.length; index += 1) {
+      const row = rows[index];
+      if (row?.kind !== "user" || isLineRow(row) || promptIds.has(row.id)) continue;
+      const alias = promptAliasOf(row);
+      if (alias && (promptIds.has(alias) || promptIds.has(`${LOCAL_PREFIX}${alias}`))) {
+        if (promptIds === sentPromptIds) promptIds = new Set(sentPromptIds);
+        rememberSentPromptRow(promptIds, row);
+      }
+    }
+  }
   // Only a send that waits for its prompt's row has anything to match.
   if (pending > 0) {
     const previous = committed.before(rows, sends);
@@ -79,7 +111,7 @@ export function useSentPrompts(rows: readonly AcpmuxRow[], sends: number, switch
         !promptIds.has(row.id)
       ) {
         if (promptIds === sentPromptIds) promptIds = new Set(sentPromptIds);
-        rememberSentPromptId(promptIds, row.id);
+        rememberSentPromptRow(promptIds, row);
         pending -= 1;
       }
     }

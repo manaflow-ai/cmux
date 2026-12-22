@@ -305,13 +305,16 @@ describe("the room kept for a send's cleared composer card", () => {
     expect(stackRoomFor(held, cleared, idle({ now: 60_000 })).cleared).toBe(113);
   });
 
-  test("rows that grow fill it, and a prompt's row that comes at the end gives all of it back", () => {
+  test("rows that grow fill it, and a shorter prompt row keeps the remainder so rows never drop", () => {
     const held = stackRoomFor(sent(), cleared, idle());
     const some = stackRoomFor(held, cleared, idle({ rowsGrew: 20 }));
     expect([some.cleared, some.over]).toEqual([93, -93]);
-    // A one-line prompt's row: shorter than the room, which goes with its rise all the same.
+    // A one-line prompt's row shorter than `cleared` absorbs only its own growth (60 of 113 px),
+    // leaving 53 px held so rows do not drop down before the reply/live line arrives.
     const came = stackRoomFor(held, cleared, idle({ rowsGrew: 60, promptCame: true }));
-    expect([came.cleared, came.over]).toEqual([0, 0]);
+    expect([came.cleared, came.over]).toEqual([53, -53]);
+    const filled = stackRoomFor(came, cleared, idle({ rowsGrew: 53 }));
+    expect([filled.cleared, filled.over]).toEqual([0, 0]);
   });
 
   test("the card cleared in the pass that brings the prompt's row: the row comes into the room", () => {
