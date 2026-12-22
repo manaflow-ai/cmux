@@ -333,7 +333,7 @@ pub(super) async fn move_steps(
             None => v,
         },
         Err(e) => {
-            if let Some(mut data) = lane_data.take()
+            if let Some(data) = lane_data.take()
                 && let Err(clean_err) = data.cleanup(&target.ssh).await
             {
                 tracing::warn!(error = %clean_err, "lane-data stage cleanup failed");

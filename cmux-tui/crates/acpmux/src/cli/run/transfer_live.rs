@@ -50,8 +50,7 @@ const FILE_PIPELINE: usize = 8;
 /// Offload zstd compression to a blocking thread once a page reaches this size so Tokio I/O
 /// workers stay free to drive sibling pipelined RPCs.
 const OFFLOAD_COMPRESS_OVER: usize = 64 << 10;
-/// Short ceiling for best-effort `_acpmux/transfer_progress` updates so a wedged link never
-/// stalls a pipeline slot for `PAGE_WAIT` (120s).
+// timeout: best-effort UI progress note; 5s bounds a wedged link without stalling a pipeline slot for `PAGE_WAIT` (120s).
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(5);
 /// zstd's level for the first page, before anything is measured: fast, and about 10x on an
 /// event log.
