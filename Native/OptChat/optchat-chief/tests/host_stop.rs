@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-mod real_python;
+use crate::real_python;
 
 /// A fake `acpmux`: `daemon run` listens on $ACPMUX_SOCKET and writes its pid;
 /// `daemon shutdown` records the call and ends it. The host speaks only to a

@@ -581,7 +581,7 @@ public final class TabStripView: NSView {
         if opensNewTabMenuOnPress { metrics.newTabButtonWidth += Metrics.space4 }
         trailingButtons = TabTunables.effectiveTrailingButtons
         newTabButton.hoverStyle = trailingButtons.hoverStyle
-        newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split && !NewTabChooserInPlus.isInline(self)
+        newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split
         newTabMenuButton.style = trailingButtons
         syncNewTabControlsVisibility()
         updateChooserReveal()

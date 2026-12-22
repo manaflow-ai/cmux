@@ -67,12 +67,6 @@ const PLACEMENT: &[(&str, To)] = &[
     ("end", To::Text("bottom")),
 ];
 const EQUALIZE: &[(&str, To)] = &[("true", To::Text("even")), ("false", To::Text("halve"))];
-const MINIMAL: &[(&str, To)] = &[
-    ("true", To::Text("minimal")),
-    ("false", To::Text("standard")),
-    ("minimal", To::Text("minimal")),
-    ("standard", To::Text("standard")),
-];
 const HISTORY: &[(&str, To)] =
     &[("true", To::Text("everything")), ("false", To::Text("workspaces"))];
 const DISCARD: &[(&str, To)] = &[("false", To::Text("off"))];
@@ -122,7 +116,6 @@ const RENAMES: &[Rename] = &[
     ),
     mapped(&["app", "newWorkspacePlacement"], &["workspaces", "newPlacement"], PLACEMENT),
     mapped(&["app", "equalizeSplitsOnCreate"], &["layout", "splitSizing"], EQUALIZE),
-    mapped(&["app", "minimalMode"], &["window", "titlebar"], MINIMAL),
     mapped(
         &["app", "focusHistoryIncludesPanesAndTabs"],
         &["navigation", "history", "scope"],
@@ -371,7 +364,8 @@ const fn pref(next: &'static [&'static str], read: Read) -> Preference {
 /// editor command (`code --wait`) is not next's app name; classic's resume
 /// after errors is not next's resume after a restart. Left to next's defaults by
 /// decision (2026-12-17): classic's quit confirmation, unread pane ring and
-/// close-tab warning.
+/// close-tab warning, and classic's titlebar (minimal mode off showed the
+/// title strip): every 2.0 window has the minimal titlebar, whatever classic had.
 const PREFERENCES: &[Preference] = &[
     Preference {
         next: &["browser", "openLinksInCmuxBrowser"],
@@ -394,12 +388,12 @@ const PREFERENCES: &[Preference] = &[
     ),
     // General
     pref(&["appearance", "mode"], Read::Text("appearanceMode", Map::Same)),
+    pref(&["app", "appIcon"], Read::Text("appIconMode", Map::Same)),
     pref(&["app", "language"], Read::Text("appLanguage", Map::Same)),
     pref(
         &["workspaces", "newPlacement"],
         Read::Text("newWorkspacePlacement", Map::Table(PLACEMENT)),
     ),
-    pref(&["window", "titlebar"], Read::Text("workspacePresentationMode", Map::Table(MINIMAL))),
     pref(
         &["navigation", "history", "scope"],
         Read::Bool("focusHistoryIncludesPanesAndTabs", Map::Table(HISTORY)),

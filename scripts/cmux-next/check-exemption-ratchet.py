@@ -70,6 +70,52 @@ def rows(root: str, marker: str) -> list[dict]:
         return load_toml(handle).get("exemption", [])
 
 
+_MARKER_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _marker_re(marker: str) -> re.Pattern[str]:
+    pat = _MARKER_RE_CACHE.get(marker)
+    if pat is None:
+        # Matches POSIX ERE `(//|#|/\*|\*)[[:space:]]*<marker>:[[:space:]]*[^[:space:]]` on a line.
+        pat = _MARKER_RE_CACHE[marker] = re.compile(
+            rf"(?://|#|/\*|\*)[ \t\r\f\v]*{re.escape(marker)}:[ \t\r\f\v]*[^ \t\r\f\v]"
+        )
+    return pat
+
+
+def _grep_comment_markers(
+    root: str, markers: list[str], *, strict: bool = True
+) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]]:
+    """One fixed-string `git grep -nF` pass for all comment markers, filtered by the exact comment regex."""
+    counts_by: dict[str, dict[str, int]] = {m: {} for m in markers}
+    listings_by: dict[str, list[str]] = {m: [] for m in markers}
+    if not markers:
+        return counts_by, listings_by
+    cmd = ["git", "-c", "core.quotePath=false", "-C", root, "grep", "-nF"]
+    for m in markers:
+        cmd.extend(["-e", f"{m}:"])
+    cmd.extend(["--", *SOURCE, *EXCLUDE])
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode not in (0, 1):
+        if strict:
+            raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
+        return counts_by, listings_by
+    compiled = [(m, f"{m}:", _marker_re(m)) for m in markers]
+    for line in out.stdout.splitlines():
+        path, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        _, sep2, content = rest.partition(":")
+        if not sep2:
+            continue
+        for m, needle, pat in compiled:
+            if needle in content and pat.search(content):
+                per_file = counts_by[m]
+                per_file[path] = per_file.get(path, 0) + 1
+                listings_by[m].append(line)
+    return {m: dict(sorted(per_file.items())) for m, per_file in counts_by.items()}, listings_by
+
+
 def counts(root: str, marker: str) -> dict[str, int]:
     """{file: number of `// MARKER: <reason>` comments} over tracked source, or of MARKER's rows."""
     if marker in ROW_FILES:
@@ -80,25 +126,13 @@ def counts(root: str, marker: str) -> dict[str, int]:
                 continue
             result[row["file"]] = result.get(row["file"], 0) + int(row.get("lines", 1))
         return dict(sorted(result.items()))
-    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
-    out = subprocess.run(["git", "-C", root, "grep", "-cE", pattern, "--", *SOURCE, *EXCLUDE],
-                         capture_output=True, text=True)
-    if out.returncode not in (0, 1):
-        raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
-    result: dict[str, int] = {}
-    for line in out.stdout.splitlines():
-        path, _, n = line.rpartition(":")
-        result[path] = int(n)
-    return dict(sorted(result.items()))
+    return _grep_comment_markers(root, [marker], strict=True)[0][marker]
 
 
 def listing(root: str, marker: str) -> list[str]:
     if marker in ROW_FILES:
         return [f"{row['file']}: {row['site']}" for row in rows(root, marker)]
-    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
-    out = subprocess.run(["git", "-C", root, "grep", "-nE", pattern, "--", *SOURCE, *EXCLUDE],
-                         capture_output=True, text=True)
-    return out.stdout.splitlines()
+    return _grep_comment_markers(root, [marker], strict=False)[1][marker]
 
 
 def main() -> int:
@@ -124,7 +158,12 @@ def main() -> int:
             body = handle.read()
     raises = {m.group("marker"): m.group("reason").strip() for m in RAISE.finditer(body)}
 
-    now = {marker: counts(root, marker) for marker in MARKERS}
+    comment_markers = [m for m in MARKERS if m not in ROW_FILES]
+    grepped_counts, grepped_listings = _grep_comment_markers(root, comment_markers, strict=True)
+    now = {
+        marker: (counts(root, marker) if marker in ROW_FILES else grepped_counts[marker])
+        for marker in MARKERS
+    }
     if args.update_baseline:
         written = {}
         for marker, files in now.items():
@@ -144,9 +183,12 @@ def main() -> int:
               + ", ".join(f"{m} {w['total']}" for m, w in sorted(written.items())))
         return 0
 
+    def marker_listing(marker: str) -> list[str]:
+        return listing(root, marker) if marker in ROW_FILES else grepped_listings[marker]
+
     if args.list:
         for marker in MARKERS:
-            for line in listing(root, marker):
+            for line in marker_listing(marker):
                 print(f"{marker}: {line}")
 
     failures, lowered = 0, []
@@ -182,10 +224,12 @@ def main() -> int:
             failures += 1
             print(f"exemption-ratchet violation: {marker} ({entry['check']}): {total} marker(s), baseline "
                   f"{entry['total']}")
+            lines_for_marker = marker_listing(marker)
             for f, n, was in grew:
                 print(f"    {f}: {was} -> {n}")
-                for line in listing(root, marker):
-                    if line.startswith(f + ":"):
+                prefix = f + ":"
+                for line in lines_for_marker:
+                    if line.startswith(prefix):
                         print(f"        {line}")
         elif total < entry["total"]:
             lowered.append(f"{marker} {entry['total']} -> {total}")

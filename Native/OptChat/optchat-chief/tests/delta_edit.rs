@@ -5,7 +5,7 @@
 //! <new text>`), and a scripted model that quotes what it reads quotes the
 //! edited text, not the old one.
 
-mod common;
+use crate::common;
 
 use cmux_conversation::{Change, Part};
 use common::*;

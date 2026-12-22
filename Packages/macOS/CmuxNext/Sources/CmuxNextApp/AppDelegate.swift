@@ -362,10 +362,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settings = settings
         services.settings = settings
         services.onboarding.classicFolderDefaults = .standard
+        let classicUpgrade = services.environment.classicUpgrade
         services.onboarding.importClassicSettings = { [weak services] in
             GhosttyRuntime.shared.reloadConfig()
             var failure: (any Error)?
-            do { try await settings.importClassicConfig(marker: .standard) } catch { failure = error }
+            do { try await settings.importClassicConfig(marker: .standard, preserveNextSidebarRowDefaults: classicUpgrade) } catch { failure = error }
             do { try await settings.importClassicDefaults(marker: .standard) } catch { failure = failure ?? error }
             do { try await services?.paletteUsage.importClassicHistory() } catch { failure = failure ?? error }
             if let failure { throw failure }
@@ -402,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.
         services.featureFlags.refreshInBackground()
-        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
+        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
         // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
         AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)
         Task { [weak services] in
@@ -522,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the incognito close confirmation, saves windows, and for End stops
     /// the local daemon. `kill` never gets here.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        services?.quit.shouldTerminate(sender) ?? .terminateNow
+        services?.onboarding.noteQuitDuringDemo(); return services?.quit.shouldTerminate(sender) ?? .terminateNow
     }
 
     /// Chromium's `CommandDispatcher` asks NSApp.delegate (in Chrome, its `AppController`) to

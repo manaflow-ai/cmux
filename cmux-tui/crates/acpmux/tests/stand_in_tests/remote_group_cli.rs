@@ -337,7 +337,7 @@ async fn grouped_detached_prompt_flags_submit_once() {
         let session_id = records
             .iter()
             .find(|event| event.record.kind == "created" && event.record.msg["harness"] == "fake")
-            .map(|event| event.session_id.clone())
+            .map(|event| event.session_id.as_str().to_owned())
             .or_else(|| local.resolve(name).ok().map(|session| session.id.clone()))
             .expect("grouped launch created no session");
         let prompts = records

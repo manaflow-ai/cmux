@@ -276,12 +276,14 @@ public struct WorkspacesList: View {
             // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
             // reads only `creator.folders`).
             .modifier(MacFolderPrompts(folders: creator.folders,
-                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder },
+                                       choose: { path, macID in creator.taskDraft.chooseFolder(path, on: macID) }) { path, macID, agent in
                 create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
             .navigationTitle(MobileNavigationText.workspaces)
             .background { WorkspacesToolbarHost(host: self) }
-            // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
+            // New Workspace and new task: the compose button and the inline composer beside it above
+            // the tab bar (one line, the button's height), and the room the rows leave under them.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
             .overlay { WorkspaceComposeHost(host: self) }
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
@@ -612,7 +614,7 @@ public struct WorkspacesList: View {
         switch launchState {
         case .firstLoad:
             Color.clear
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
                        message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
@@ -620,7 +622,7 @@ public struct WorkspacesList: View {
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .noMacs, .content:
             if macs.isEmpty {
                 ConnectMacEmptyState(
@@ -631,7 +633,7 @@ public struct WorkspacesList: View {
                     noMacsForAccount: store.accountMacCount == 0,
                     openAccount: openAccount
                 )
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
             } else {
                 WorkspacesListRows(host: self)
             }
@@ -654,7 +656,7 @@ public struct WorkspacesList: View {
     func rows() -> some View {
         let inbox = inbox
         return list(inbox)
-            .navigationSubtitle(subtitle(inbox))
+            .cmuxMobileNavigationSubtitle(subtitle(inbox))
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
@@ -1002,11 +1004,13 @@ public struct WorkspacesList: View {
         }
     }
 
-    /// Close and Rename, trailing only: a rightward swipe from the leading edge
-    /// belongs to the team sidebar.
+    /// Close, Mark as Read / Unread and Rename, trailing only: a rightward swipe from the leading
+    /// edge belongs to the team sidebar, so the read mark Mail and Messages put on the leading
+    /// edge sits beside Close here.
     private func swipeActions(_ item: WorkspacesListItem) -> UISwipeActionsConfiguration? {
         guard case let .row(model) = item, model.canManage else { return nil }
         let ws = model.workspace
+        var actions: [UIContextualAction] = []
         let close = UIContextualAction(style: .destructive, title: "Close") { _, _, done in
             confirmClose(ws)
             done(true)
@@ -1018,7 +1022,22 @@ public struct WorkspacesList: View {
         }
         rename.image = UIImage(systemName: "pencil")
         rename.backgroundColor = .systemGray
-        let configuration = UISwipeActionsConfiguration(actions: [close, rename])
+        actions.append(close)
+        if model.canArrange {
+            // What the row shows as the finger swipes (`AppStore.showsUnread`), not the row's model
+            // from its last configure.
+            let unread = store.showsUnread(store.workspace(id: ws.id) ?? ws)
+            let mark = UIContextualAction(style: .normal, title: WorkspaceActionCopy.unreadSwipeTitle(unread: unread)) { _, _, done in
+                theme.haptics.selection()
+                creator.setUnread(ws, !unread)
+                done(true)
+            }
+            mark.image = CmuxSymbol.image(WorkspaceActionCopy.unreadSymbol(unread: unread))
+            mark.backgroundColor = .systemBlue
+            actions.append(mark)
+        }
+        actions.append(rename)
+        let configuration = UISwipeActionsConfiguration(actions: actions)
         configuration.performsFirstActionWithFullSwipe = false
         return configuration
     }
@@ -1043,7 +1062,8 @@ public struct WorkspacesList: View {
         return WorkspaceRowModel(workspace: ws, status: status, macName: inbox.showsMacNames ? macName : nil,
                                  offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
                                  tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
-                                 canDuplicate: canManage && !ws.isHome, canMoveUp: moves.up, canMoveDown: moves.down,
+                                 canDuplicate: canManage && !ws.isHome, canArchive: canArrange && creator.canArchive(ws),
+                                 canMoveUp: moves.up, canMoveDown: moves.down,
                                  compact: compactList, isSelected: ws.id == selectedWorkspaceID)
     }
 
@@ -1078,7 +1098,7 @@ public struct WorkspacesList: View {
     @ViewBuilder private func groupAccessibilityActions(_ group: MacWorkspaceGroup, macID: String, canEdit: Bool) -> some View {
         if canEdit {
             Button("Rename Group…") { startRenameGroup(group, macID: macID) }
-            Button("Delete Group") { deletingGroup = GroupTarget(group: group, macID: macID) }
+            Button("Delete Group", role: .destructive) { deletingGroup = GroupTarget(group: group, macID: macID) }
         }
     }
 
@@ -1504,26 +1524,46 @@ public struct WorkspacesList: View {
         return WorkspacesToolbar(model: model, host: self).equatable()
     }
 
-    /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
-    /// the target Mac, and the other ways to start in its panel. Its own view (`WorkspaceComposeHost`)
-    /// because the recent folders read the workspaces.
-    func composeButton() -> some View {
+    /// What the compose panel lists (`WorkspaceComposeButton`), read from the store: the target Mac's
+    /// recent folders follow its activity, so each Mac update re-reads them. `WorkspaceComposeHost`
+    /// reads it through a `MenuSnapshot`, so an open panel keeps what it showed when it opened.
+    func composeModel() -> WorkspaceComposeModel {
         let target = target
-        return WorkspaceComposeButton(
-            creator: creator, target: target, showsMacPicker: scope == .all, sameNames: sameNames,
+        return WorkspaceComposeModel(
+            target: target, showsMacPicker: scope == .all, sameNames: sameNames,
             recents: target.map { creator.recentDirectories(on: $0.id) } ?? [],
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, macs: creator.availableMacs,
             canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
-            newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+        )
+    }
+
+    /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
+    /// the target Mac, and the other ways to start in its panel, drawn from `model` (a snapshot of
+    /// `composeModel()`, `WorkspaceComposeHost`). `presented` tells the snapshot the panel opened or closed.
+    func composeButton(_ model: WorkspaceComposeModel, presented: @escaping (Bool) -> Void) -> some View {
+        let target = model.target
+        return WorkspaceComposeButton(
+            creator: creator, target: target, showsMacPicker: model.showsMacPicker, sameNames: model.sameNames,
+            recents: model.recents, tap: model.tap, options: model.options, macs: model.macs,
+            canNewGroup: model.canNewGroup,
+            newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
+            agentDestinations: model.agentDestinations,
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
-            unavailable: { newWorkspaceUnavailable() }
+            browsesFolders: model.browsesFolders,
+            unavailable: { newWorkspaceUnavailable() },
+            presented: presented
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
         .equatable()
+    }
+
+    /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
+    func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded)
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).
@@ -1606,6 +1646,8 @@ struct WorkspaceRowModel: Equatable {
     var canManage: Bool
     var canArrange: Bool
     var canDuplicate: Bool
+    /// Archive / Unarchive Workspace (its Mac keeps the sidebar document).
+    var canArchive = false
     var canMoveUp: Bool
     var canMoveDown: Bool
     /// Settings → Compact Workspace List: the name line only.
@@ -1672,7 +1714,10 @@ struct WorkspaceListRow: View, Equatable {
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
-                    Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(current(), !ws.isPinned) }
+                    Button(WorkspaceActionCopy.pinTitle(pinned: ws.isPinnedAnywhere)) { host.creator.setPinned(current(), !ws.isPinnedAnywhere) }
+                    if model.canArchive {
+                        Button(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived)) { host.creator.setArchived(current(), !ws.isArchived) }
+                    }
                     if model.canMoveUp {
                         Button("Move Workspace Up") {
                             let ws = current()
@@ -1924,9 +1969,12 @@ struct GroupHeaderLabel: View {
                     .foregroundStyle(theme.colors.label2)
             }
         }
+        // An archived group draws its header dimmed, as the Mac's (`GroupHeaderRowView`, archivedAlpha).
+        .opacity(group.isArchived == true ? WorkspaceRow.archivedOpacity : 1)
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: group.isArchived)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(group.displayName)
+        .accessibilityLabel(group.isArchived == true ? "\(group.displayName), archived" : group.displayName)
         .accessibilityValue(group.isCollapsed ? "Collapsed, \(count) workspaces" : "Expanded")
     }
 
@@ -2088,6 +2136,7 @@ struct WorkspaceRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             mark
+                .opacity(glyphOpacity)
                 .frame(width: gutter)
                 .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + needsYouDisc / 2 }
                 .animation(theme.motion.snap.animation.unlessReduceMotion, value: status)
@@ -2105,10 +2154,11 @@ struct WorkspaceRow: View {
                 if showsStatusLine {
                     StatusLine(workspace: workspace, status: status, macName: macName)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .opacity(status == .offline ? 0.6 : 1)
+                        .opacity(status == .offline ? 0.6 : glyphOpacity)
                 }
             }
         }
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: workspace.isArchived)
         .frame(minHeight: showsStatusLine ? 40 : 32, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
@@ -2156,7 +2206,7 @@ struct WorkspaceRow: View {
     /// alone on a line; else an ordinary space, where it may wrap.
     private func nameText(holdingIcon: Bool) -> Text {
         let title = titleText(workspace.title)
-        guard let icon = iconText else { return title }
+        guard let icon = leadingText else { return title }
         return holdingIcon ? Text("\(icon)\u{00A0}\(title)") : Text("\(icon) \(title)")
     }
 
@@ -2164,7 +2214,7 @@ struct WorkspaceRow: View {
     /// (``WholeWordsText``): held, the icon and the first word are one piece.
     private func nameWords(holdingIcon: Bool) -> [Text] {
         var words = Self.wrapWords(workspace.title).map(titleText)
-        guard let icon = iconText else { return words }
+        guard let icon = leadingText else { return words }
         guard holdingIcon, let first = words.first else { return [icon] + words }
         words[0] = Text("\(icon)\u{00A0}\(first)")
         return words
@@ -2173,16 +2223,42 @@ struct WorkspaceRow: View {
     private func titleText(_ string: String) -> Text {
         Text(verbatim: string)
             .font(theme.type.rowTitle.weight(.semibold))
-            .foregroundStyle(status == .offline ? theme.colors.label3 : theme.colors.label)
+            .foregroundStyle(titleInk)
+    }
+
+    /// The Mac's archived look (`SidebarStyle.archivedAlpha`, archiving-DESIGN.md rule 3): its
+    /// glyphs at this opacity, its title in the secondary ink.
+    static let archivedOpacity = 0.45
+    /// The pin mark of a workspace pinned inside its group, as the Mac's row leads with it
+    /// (`WorkspaceRowView+LeadingPin`).
+    static let pinInGroupSymbol = "pin.fill"
+
+    /// The gutter mark's, icon's, pin's and status line's opacity: dimmed when archived.
+    private var glyphOpacity: Double { workspace.isArchived ? Self.archivedOpacity : 1 }
+
+    /// The title's ink: tertiary on an offline Mac, secondary when archived (the Mac drops an
+    /// archived title to its detail ink, with no opacity of its own).
+    private var titleInk: CmuxMobileColorToken {
+        status == .offline ? theme.colors.label3 : workspace.isArchived ? theme.colors.label2 : theme.colors.label
     }
 
     /// The Mac's workspace icon as text: an SF Symbol the phone draws, else an emoji.
     private var iconText: Text? {
         guard let icon = workspace.icon, !icon.isEmpty else { return nil }
         if WorkspaceSwatch.isSymbol(icon) {
-            return Text(Image(systemName: icon)).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+            return Text(Image(systemName: icon)).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2.color.opacity(glyphOpacity))
         }
         return WorkspaceIcon.emoji(icon) != nil ? Text(verbatim: icon).font(theme.type.rowTitle) : nil
+    }
+
+    /// What leads the name at accessibility sizes: the pin of a workspace pinned in its group,
+    /// then the workspace's icon.
+    private var leadingText: Text? {
+        guard workspace.isPinnedInGroup else { return iconText }
+        let pin = Text(Image(systemName: Self.pinInGroupSymbol)).font(theme.type.meta)
+            .foregroundStyle(theme.colors.label2.color.opacity(glyphOpacity))
+        guard let icon = iconText else { return pin }
+        return Text("\(pin)\u{00A0}\(icon)")
     }
 
     /// Where a name may wrap (Unicode line breaking, UAX #14): at spaces, and after a hyphen that a
@@ -2206,19 +2282,29 @@ struct WorkspaceRow: View {
 
     private var name: some View {
         HStack(spacing: 5) {
+            // Pinned inside its group on the Mac: the row leads with its pin, as the Mac's does.
+            if workspace.isPinnedInGroup {
+                Image(systemName: Self.pinInGroupSymbol).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                    .opacity(glyphOpacity)
+                    .accessibilityIdentifier("workspace.pinned-in-group")
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
             // The Mac's workspace icon: an SF Symbol the phone draws, else an emoji.
             if let icon = workspace.icon, !icon.isEmpty {
                 if WorkspaceSwatch.isSymbol(icon) {
                     Image(systemName: icon).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+                        .opacity(glyphOpacity)
                         .accessibilityIdentifier("workspace.icon")
                 } else if WorkspaceIcon.emoji(icon) != nil {
-                    Text(icon).font(theme.type.rowTitle).accessibilityIdentifier("workspace.icon")
+                    Text(icon).font(theme.type.rowTitle).opacity(glyphOpacity).accessibilityIdentifier("workspace.icon")
                 }
             }
             Text(workspace.title)
                 .font(theme.type.rowTitle.weight(.semibold))
-                .foregroundStyle(status == .offline ? theme.colors.label3 : theme.colors.label)
+                .foregroundStyle(titleInk)
+                .accessibilityIdentifier(workspace.isArchived ? "workspace.archived" : "workspace.title")
         }
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: workspace.isPinnedInGroup)
     }
 
     /// Only a real activity time: none for a live workspace with no activity
@@ -2229,6 +2315,7 @@ struct WorkspaceRow: View {
                 .font(theme.type.meta)
                 .monospacedDigit()
                 .foregroundStyle(status == .needsYou ? theme.colors.label : theme.colors.label2)
+                .opacity(glyphOpacity)
                 .fixedSize()
         }
     }
@@ -2257,7 +2344,8 @@ struct WorkspaceRow: View {
 
     private var spoken: String {
         var parts = [workspace.title]
-        if workspace.isPinned { parts.append("pinned") }
+        if workspace.isPinnedAnywhere { parts.append("pinned") }
+        if workspace.isArchived { parts.append("archived") }
         if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)

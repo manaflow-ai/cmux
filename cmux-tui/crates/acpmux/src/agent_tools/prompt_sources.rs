@@ -10,11 +10,9 @@ pub const BASE_INSTRUCTIONS: &str = "These tools control the cmux app and its se
     On in_progress, retry with the same idempotency_key if the error returns one. Without a key the call may have run, so check its effect first. \
     Tools do not change focus unless focus: true is passed or the tool's purpose is focus.";
 
-/// Pure tool mechanics for code mode (without behavioral directives).
-pub const CODE_MODE_INSTRUCTIONS: &str = "cmux tools run through cmux_exec scripts (`await cmux.<tool>({...})`, `await cmux.docs(\"query\")`). \
-    Selectors take a public id (ws_…, screen_…, pane_…, tab_…, term_…, win_…), a unique prefix, <session>:<id>, or an exact name; workspace, screen, pane, and tab also take `current` (this chat's own) or `focused` (the one currently focused). \
-    Folded servers (cu_*, secrets_*, sessions_*, subsessions_*, forum_*) expose their tool schemas and server notes via cmux.docs. \
-    Mutating calls accept idempotency_key: on in_progress, retry with the key from the error; an upstream call that fails in_progress has no key and may have run, so check its effect first. \
+/// Pure tool mechanics for code mode (non-overlapping with cmux_exec's own description).
+pub const CODE_MODE_INSTRUCTIONS: &str = "Selectors accept a public id (ws_…, screen_…, pane_…, tab_…, term_…, win_…), unique prefix, <session>:<id>, exact name, `current` (this chat's own), or `focused`. \
+    On in_progress, retry with idempotency_key if returned; without one the call may have run, so check its effect first. \
     Tools do not change focus unless focus: true is passed or the tool's purpose is focus.";
 
 fn source(id: String, kind: &str, label: String, channel: &str) -> ContextPart {
@@ -151,6 +149,8 @@ impl AgentTools {
                     true,
                 ));
             }
+        }
+        if claude && (self.plugin_dir.is_some() || !self.servers.is_empty()) {
             parts.push(source(
                 "bash-hook".into(),
                 "hook",

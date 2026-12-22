@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
+import CmuxTelemetryUplink
 import OSLog
 import SwiftUI
 import UIKit
@@ -18,8 +19,10 @@ public struct SetupFlow: View {
     /// `intro` (the screenshot strip) opens setup whenever setup has anything else to
     /// ask; the last planned page ends it with the finale, then Home.
     /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
+    /// `diagnostics`: the optional Share diagnostics choice, only where the person has one and has not made it
+    /// (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``).
     public enum Step: String, Hashable, Sendable, CaseIterable {
-        case intro, team, pairMac, notifications, plan, createTeam, permissions
+        case intro, team, pairMac, notifications, plan, createTeam, permissions, diagnostics
     }
 
     /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
@@ -221,12 +224,11 @@ public struct SetupFlow: View {
     private func framed(_ step: Step) -> some View {
         page(step)
             .toolbar {
-                ToolbarItem(placement: .principal) {
+                CmuxMobileToolbarItem(placement: .principal, hidden: true) {
                     if let progress = Self.progress(of: step, in: plan ?? steps) {
                         SetupProgressBar(count: progress.count, index: progress.index)
                     }
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
     }
 
@@ -255,6 +257,7 @@ public struct SetupFlow: View {
             PairMacStep(email: auth.user?.email, store: store, approvals: approvals, askMacs: askMacs, askAgain: askAgain,
                         useAllowedMac: useAllowedMac, demoMacReady: auth.isReviewDemo, next: { advance(from: .pairMac) })
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
+        case .diagnostics: DiagnosticsStep(next: { advance(from: .diagnostics) })
         case .permissions:
             // The variant the switch picks; a capture that asks for the page by name with the switch off gets
             // the checklist. Every Mac of the account, as Settings' per-Mac pages list them.
@@ -273,6 +276,8 @@ public struct SetupFlow: View {
         guard (path.last ?? steps.first) == step || (step == .team && path.last == .createTeam) else { return }
         let steps = plan ?? self.steps
         var next = Self.step(after: step, in: steps)
+        // A choice stored since the plan was fixed is not asked about again.
+        if next == .diagnostics, TelemetryPreference.userChoice() != nil { next = Self.step(after: .diagnostics, in: steps) }
         if next == .plan, planPage?.skips() ?? true { next = Self.step(after: .plan, in: steps) }
         let said = "setup: after \(step), \(next.map { "\($0)" } ?? "done") (plan \(steps))"
         log.info("\(said, privacy: .public)")
@@ -296,7 +301,7 @@ public struct SetupFlow: View {
     }
 
     /// Setup's pages in the order they can appear.
-    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .plan]
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .diagnostics, .plan]
 
     /// Setup's plan for an account: the space choice when it has no team or
     /// several, Connect your Mac until a Mac in the space has allowed this
@@ -308,9 +313,12 @@ public struct SetupFlow: View {
     /// permissions page's variant (`devswitch.onboarding.permissions`, nil when
     /// off): after Connect your Mac, in place of the notifications page when the
     /// variant asks for notifications itself; never on its own either, so a
-    /// returning account still sees no setup.
+    /// returning account still sees no setup. `offersDiagnostics`: the optional
+    /// Share diagnostics page (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``),
+    /// after the other questions and before the plans page; never on its own, so
+    /// an install that already finished setup (an upgrade) is never asked.
     public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false,
-                                        permissions: PermissionsOnboardingVariant? = nil) -> [Step] {
+                                        permissions: PermissionsOnboardingVariant? = nil, offersDiagnostics: Bool = false) -> [Step] {
         var core: [Step] = []
         if teamCount != 1 { core.append(.team) }
         if !macReady { core.append(.pairMac) }
@@ -320,14 +328,16 @@ public struct SetupFlow: View {
             if permissions.asksForNotifications { core.removeAll { $0 == .notifications } }
             core.insert(.permissions, at: core.firstIndex(of: .notifications) ?? core.endIndex)
         }
-        return [.intro] + core + (sellsPlans ? [.plan] : [])
+        return [.intro] + core + (offersDiagnostics ? [.diagnostics] : []) + (sellsPlans ? [.plan] : [])
     }
 
     /// DEBUG captures of one page (`-cmux-mobile-setup-step NAME`): every page in setup's order, so Back walks
     /// them all. The plans page only for a build that sells plans, the permissions page only with its switch on
-    /// (or when the capture asks for it by name), as in a real plan.
-    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool) -> [Step] {
-        order.filter { $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions) }
+    /// (or when the capture asks for it by name), the diagnostics page only where it is offered (or asked for by
+    /// name), as in a real plan.
+    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool, diagnostics: Bool = false) -> [Step] {
+        order.filter { $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions)
+            && ($0 != .diagnostics || diagnostics) }
     }
 
     /// The stack that shows `step` with the planned pages before it under it
@@ -351,10 +361,24 @@ public struct SetupFlow: View {
 /// (`onboardingRise`); the actions are there from the first frame.
 struct SetupPage<Header: View, Content: View, Actions: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    let title: LocalizedStringKey
+    let title: Text
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
+
+    init(title: LocalizedStringKey, @ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder actions: @escaping () -> Actions) {
+        self.init(titleText: Text(title), header: header, content: content, actions: actions)
+    }
+
+    /// A title already localized (a module catalog's string, `bundle: .module`).
+    init(titleText: Text, @ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder actions: @escaping () -> Actions) {
+        self.title = titleText
+        self.header = header
+        self.content = content
+        self.actions = actions
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -362,7 +386,7 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header().frame(maxWidth: .infinity)
                         .onboardingRise(0)
-                    Text(title)
+                    title
                         .font(theme.type.welcomeTitle)
                         .foregroundStyle(theme.colors.label)
                         .multilineTextAlignment(.center)

@@ -36,6 +36,12 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import ui_proof_exec  # noqa: E402
+
+suite_to_flow = ui_proof_exec.suite_to_flow
+unsupported_native_actions = ui_proof_exec.unsupported_native_actions
 REPO_ROOT = HERE.parents[1]
 SUITE_DIR = HERE / "ui-proof-suites"
 
@@ -52,7 +58,20 @@ SUITE_REQUIRED_KEYS = frozenset({
     "schema", "name", "title", "why", "backend", "capture", "budgets",
     "triggers", "fixture", "steps", "assertions",
 })
-SUITE_ALLOWED_KEYS = SUITE_REQUIRED_KEYS | frozenset({"cleanup"})
+SUITE_ALLOWED_KEYS = SUITE_REQUIRED_KEYS | frozenset({"cleanup", "web_shots"})
+ALLOWED_THEMES = ("dark", "light", "tinted")
+ALLOWED_WAIT_UNTIL = ("load", "domcontentloaded", "networkidle", "commit")
+ALLOWED_SHOT_ACTION_TYPES = (
+    "hover", "click", "fill", "type", "press", "scroll", "waitForSelector", "waitMs",
+)
+WEB_SHOT_ALLOWED_KEYS = frozenset({
+    "name", "label", "gallery", "url", "theme", "themes", "viewport", "scale",
+    "full_page", "clip_selector", "wait_until", "wait_for", "selectors",
+    "hit_test_selectors", "no_overlap_selectors", "css_vars", "expected_css_vars",
+    "actions", "telemetry", "telemetry_frames", "telemetry_scroll",
+    "check_overflow", "check_clipped_text", "check_contrast", "min_contrast",
+    "check_runtime_hygiene", "timeout_ms", "diff_threshold",
+})
 
 # Visual path rules aligned with scripts/ci/ui_proof_verdict.py.
 WEB_VISUAL_PREFIXES = ("webviews/src/", "webviews/index.html")
@@ -148,6 +167,113 @@ def is_visual_path(path: str) -> bool:
         if fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch("/" + norm, pat):
             return False
     return True
+
+
+def is_web_visual_path(path: str) -> bool:
+    """True when PATH is a webview visual file (no native macOS Swift/Resources pixels)."""
+    if not is_visual_path(path):
+        return False
+    norm = path.strip().lstrip("./")
+    return norm.startswith(WEB_VISUAL_PREFIXES) or any(fnmatch.fnmatch(norm, pat) for pat in WEB_VISUAL_GLOBS)
+
+
+def web_shots_problems(web_shots: Any, *, required: bool = False) -> list[str]:
+    """Validate optional (or required for warm-web-daemon) web_shots entries."""
+    if web_shots is None:
+        return ["warm-web-daemon suites must declare a non-empty web_shots list"] if required else []
+    if not isinstance(web_shots, list) or not web_shots:
+        return ["web_shots must be a non-empty list of shot objects"]
+    errs: list[str] = []
+    seen_names: set[str] = set()
+    for idx, shot in enumerate(web_shots):
+        prefix = f"web_shots[{idx}]"
+        if not isinstance(shot, dict):
+            errs.append(f"{prefix} must be an object")
+            continue
+        unknown = sorted(set(shot) - WEB_SHOT_ALLOWED_KEYS)
+        if unknown:
+            errs.append(f"{prefix}: unknown key(s): {', '.join(unknown)}")
+        name = shot.get("name")
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            errs.append(f"{prefix}.name must match ^[a-z][a-z0-9-]{{0,47}}$")
+        elif name in seen_names:
+            errs.append(f"{prefix}.name duplicate {name!r}")
+        else:
+            seen_names.add(name)
+        gallery = shot.get("gallery")
+        url = shot.get("url")
+        has_gallery = isinstance(gallery, str) and bool(gallery.strip())
+        has_url = isinstance(url, str) and bool(url.strip())
+        if has_gallery == has_url:
+            errs.append(f"{prefix} must specify exactly one non-empty string of gallery or url")
+        if "label" in shot and (not isinstance(shot["label"], str) or not shot["label"].strip()):
+            errs.append(f"{prefix}.label must be a non-empty string")
+        if "theme" in shot and shot["theme"] not in ALLOWED_THEMES:
+            errs.append(f"{prefix}.theme must be one of {', '.join(ALLOWED_THEMES)}")
+        if "themes" in shot:
+            themes = shot["themes"]
+            if not isinstance(themes, list) or not themes or not all(t in ALLOWED_THEMES for t in themes):
+                errs.append(f"{prefix}.themes must be a non-empty list of {', '.join(ALLOWED_THEMES)}")
+        if "viewport" in shot:
+            vp = shot["viewport"]
+            if (
+                not isinstance(vp, dict)
+                or not isinstance(vp.get("width"), int)
+                or vp["width"] <= 0
+                or not isinstance(vp.get("height"), int)
+                or vp["height"] <= 0
+            ):
+                errs.append(f"{prefix}.viewport must have positive integer width and height")
+        if "scale" in shot:
+            sc = shot["scale"]
+            if isinstance(sc, bool) or not isinstance(sc, (int, float)) or sc <= 0:
+                errs.append(f"{prefix}.scale must be a positive number")
+        if "wait_until" in shot and shot["wait_until"] not in ALLOWED_WAIT_UNTIL:
+            errs.append(f"{prefix}.wait_until must be one of {', '.join(ALLOWED_WAIT_UNTIL)}")
+        for str_key in ("clip_selector", "wait_for", "telemetry_scroll"):
+            if str_key in shot and (not isinstance(shot[str_key], str) or not shot[str_key].strip()):
+                errs.append(f"{prefix}.{str_key} must be a non-empty string")
+        for list_key in ("selectors", "hit_test_selectors", "no_overlap_selectors", "css_vars"):
+            if list_key in shot:
+                vals = shot[list_key]
+                if not isinstance(vals, list) or not all(isinstance(v, str) and v.strip() for v in vals):
+                    errs.append(f"{prefix}.{list_key} must be a list of non-empty strings")
+        if "expected_css_vars" in shot:
+            ev = shot["expected_css_vars"]
+            if not isinstance(ev, dict) or not all(
+                isinstance(k, str) and k.strip() and isinstance(v, str) for k, v in ev.items()
+            ):
+                errs.append(f"{prefix}.expected_css_vars must be a string->string object")
+        if "actions" in shot:
+            acts = shot["actions"]
+            if not isinstance(acts, list):
+                errs.append(f"{prefix}.actions must be a list")
+            else:
+                for aidx, act in enumerate(acts):
+                    if not isinstance(act, dict) or act.get("type") not in ALLOWED_SHOT_ACTION_TYPES:
+                        errs.append(
+                            f"{prefix}.actions[{aidx}].type must be one of {', '.join(ALLOWED_SHOT_ACTION_TYPES)}"
+                        )
+        for bool_key in ("full_page", "telemetry", "check_overflow", "check_clipped_text", "check_contrast", "check_runtime_hygiene"):
+            if bool_key in shot and not isinstance(shot[bool_key], bool):
+                errs.append(f"{prefix}.{bool_key} must be a boolean")
+        if "telemetry_frames" in shot:
+            tf = shot["telemetry_frames"]
+            if isinstance(tf, bool) or not isinstance(tf, int) or tf < 0:
+                errs.append(f"{prefix}.telemetry_frames must be a non-negative integer")
+        if "timeout_ms" in shot:
+            tm = shot["timeout_ms"]
+            if isinstance(tm, bool) or not isinstance(tm, int) or tm <= 0:
+                errs.append(f"{prefix}.timeout_ms must be a positive integer")
+        if "min_contrast" in shot:
+            mc = shot["min_contrast"]
+            if isinstance(mc, bool) or not isinstance(mc, (int, float)) or mc <= 0:
+                errs.append(f"{prefix}.min_contrast must be a positive number")
+        if "diff_threshold" in shot:
+            dt = shot["diff_threshold"]
+            if isinstance(dt, bool) or not isinstance(dt, (int, float)) or dt < 0:
+                errs.append(f"{prefix}.diff_threshold must be a non-negative number")
+    return errs
 
 
 def click_readback_problems(steps: list[Any]) -> list[str]:
@@ -261,6 +387,8 @@ def problems(manifest: Any) -> list[str]:
     cleanup = manifest.get("cleanup", [])
     if not isinstance(cleanup, list) or not all(isinstance(s, dict) for s in cleanup):
         errs.append("cleanup must be a list of objects")
+
+    errs.extend(web_shots_problems(manifest.get("web_shots"), required=manifest.get("backend") == "warm-web-daemon"))
 
     return errs
 
@@ -443,6 +571,7 @@ def plan_suites(
     visual_diff_symbols_low = {s.lower() for s in visual_diff_symbols}
 
     intent_corpus = f"{pr_title}\n{pr_body}".lower()
+    has_native_visual_files = any(not is_web_visual_path(p) for p in visual_files)
 
     scored: list[dict[str, Any]] = []
     if explicit_all:
@@ -467,10 +596,17 @@ def plan_suites(
                 sym for sym in trig.get("symbols", [])
                 if sym in visual_diff_symbols or sym.lower() in visual_diff_symbols_low
             ]
-            # Intent keywords only contribute when visual files changed (prevents backend title false positives).
+            # Intent keywords only contribute when visual files changed (prevents backend title false positives),
+            # and native-only suites do not false-trigger on pure-webview PRs purely from title/body keywords.
+            allow_intent = bool(visual_files) and (
+                suite["backend"] != "host-world-native"
+                or has_native_visual_files
+                or bool(matched_paths)
+                or bool(matched_symbols)
+            )
             matched_intents = (
                 [kw for kw in trig.get("intent_keywords", []) if kw.lower() in intent_corpus]
-                if visual_files
+                if allow_intent
                 else []
             )
 
@@ -563,6 +699,7 @@ def _selected_entry(
         "format": suite["capture"]["format"],
         "fixture_id": suite["fixture"]["id"],
         "gallery_entry": suite["fixture"].get("gallery_entry"),
+        "web_shots_count": len(suite.get("web_shots") or []),
         "budgets": suite["budgets"],
         "score": score,
         "explicit": explicit,
@@ -571,6 +708,32 @@ def _selected_entry(
         "matched_symbols": matched_symbols,
         "matched_intents": matched_intents,
     }
+
+
+def recommend_backend(selected: list[dict[str, Any]], visual_files: list[str]) -> str | None:
+    """Recommend execution backend for CI/fleet routing.
+
+    Returns warm-web-daemon when every selected suite supports warm-web-daemon AND
+    all changed visual files are web-only (or explicit warm-web-daemon-only pick),
+    otherwise host-world-native or dual.
+    """
+    if not selected:
+        return None
+    backends = {str(item.get("backend") or "host-world-native") for item in selected}
+    all_support_web = all(b in ("warm-web-daemon", "dual") for b in backends)
+    all_support_native = all(b in ("host-world-native", "dual") for b in backends)
+    has_native_files = any(not is_web_visual_path(p) for p in visual_files)
+    has_web_files = any(is_web_visual_path(p) for p in visual_files)
+
+    if all_support_web and not has_native_files and (has_web_files or backends == {"warm-web-daemon"}):
+        return "warm-web-daemon"
+    if all_support_native and (
+        not all_support_web
+        or (has_native_files and not has_web_files)
+        or backends == {"host-world-native"}
+    ):
+        return "host-world-native"
+    return "dual"
 
 
 def _plan_result(
@@ -591,6 +754,7 @@ def _plan_result(
         "visual_required": visual_required,
         "skip_reason": skip_reason,
         "selection_mode": selection_mode,
+        "recommended_backend": recommend_backend(selected, visual_files) if status == "run" else None,
         "selected": selected,
         "changed_visual_files": visual_files,
         "ignored_non_visual_files": non_visual_files,
@@ -760,10 +924,12 @@ def format_plan_text(plan: dict[str, Any]) -> str:
             f"{len(plan['ignored_non_visual_files'])} non-visual ignored"
         )
     else:
+        rec = plan.get("recommended_backend")
+        rec_note = f", recommended_backend={rec}" if rec else ""
         lines.append(
             f"  selected {len(plan['selected'])} suite(s) from "
             f"{len(plan['changed_visual_files'])} visual file(s) "
-            f"({len(plan['ignored_non_visual_files'])} non-visual ignored):"
+            f"({len(plan['ignored_non_visual_files'])} non-visual ignored{rec_note}):"
         )
         for item in plan["selected"]:
             lines.append(
@@ -804,6 +970,24 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "run":
             sp.add_argument("--out", type=Path, required=True, help="Output directory for materialized fixtures and run plan")
             sp.add_argument("--dry-run", action="store_true", help="Materialize fixtures and emit execution commands without launching apps")
+            sp.add_argument("--execute", action="store_true", help="Execute materialized Host-World flows via warm-web-daemon or hot-verify.py")
+            sp.add_argument("--backend", choices=ui_proof_exec.ALLOWED_EXEC_BACKENDS, default="auto", help="Execution backend (auto|host-world-native|warm-web-daemon)")
+            sp.add_argument("--vite-url", help="Warm Vite gallery URL for warm-web-daemon shots")
+            sp.add_argument("--base-vite-url", help="Optional base Vite gallery URL for before/after pixel diffs on warm-web-daemon")
+            sp.add_argument("--daemon-socket", type=Path, help="Optional Unix socket path for visual-proof-daemon.ts")
+            sp.add_argument("--daemon-script", type=Path, default=ui_proof_exec.DEFAULT_VISUAL_PROOF_DAEMON, help="Path to webviews/scripts/visual-proof-daemon.ts")
+            sp.add_argument("--bun", default=ui_proof_exec.DEFAULT_BUN, help="Bun executable used to invoke visual-proof-daemon.ts")
+            sp.add_argument("--hot-verify", type=Path, default=ui_proof_exec.DEFAULT_HOT_VERIFY, help="Path to hot-verify.py")
+            sp.add_argument("--clip-tool", type=Path, default=ui_proof_exec.DEFAULT_CLIP_TOOL, help="Path to ui_proof_clip.py")
+            sp.add_argument("--source", help="Source spec (dir:PATH|pr:N|sha:SHA) forwarded to hot-verify.py look")
+            sp.add_argument("--pr", help="Optional PR number forwarded to hot-verify.py look")
+            sp.add_argument("--head", help="Optional PR head SHA (derives --source sha:SHA when --source omitted)")
+            sp.add_argument("--app", type=Path, help="Base .app bundle forwarded as --app to hot-verify.py look")
+            sp.add_argument("--head-app", type=Path, help="Optional prebuilt head .app bundle forwarded as --head-app")
+            sp.add_argument("--kit", type=Path, help="Optional capture kit directory forwarded as --kit")
+            sp.add_argument("--readback", action="store_true", help="Pass --readback to hot-verify.py look")
+            sp.add_argument("--cmux-cli", help="Optional cmux CLI path for first-party cmux computer-use capture")
+            sp.add_argument("--no-package", action="store_true", help="Skip ui_proof_clip.py packaging after execution")
 
     p_mat = sub.add_parser("materialize", help="Materialize a deterministic Host-World fixture for one suite")
     p_mat.add_argument("--suite", required=True, help="Scenario suite name")
@@ -907,15 +1091,48 @@ def main(argv: list[str] | None = None) -> int:
         suite = by_name[item["name"]]
         suite_out = out_dir / suite["name"]
         fixture_manifest = materialize_fixture(suite, suite_out / "fixture")
-        runs.append({
-            "suite": suite["name"],
-            "backend": suite["backend"],
-            "fps": suite["capture"]["fps"],
-            "fixture_digest": fixture_manifest["digest_sha256"],
-            "fixture_manifest": str(suite_out / "fixture" / "host-world-fixture.json"),
-            "dry_run": bool(args.dry_run),
-            "status": "planned" if args.dry_run else "fixture_ready",
-        })
+        if args.execute and not args.dry_run:
+            runs.append(
+                ui_proof_exec.execute_suite(
+                    suite,
+                    fixture_manifest,
+                    suite_out,
+                    backend=args.backend,
+                    hot_verify=args.hot_verify,
+                    clip_tool=args.clip_tool,
+                    daemon_script=args.daemon_script,
+                    bun_bin=args.bun,
+                    vite_url=args.vite_url,
+                    base_vite_url=args.base_vite_url,
+                    daemon_socket=args.daemon_socket,
+                    source=args.source,
+                    pr=args.pr,
+                    head=args.head,
+                    app_path=args.app,
+                    head_app=args.head_app,
+                    kit_dir=args.kit,
+                    readback=args.readback,
+                    cmux_cli=args.cmux_cli,
+                    package_clip=not args.no_package,
+                )
+            )
+        else:
+            flow = suite_to_flow(suite, fixture_manifest)
+            flow_path = suite_out / "flow.json"
+            flow_path.write_text(json.dumps(flow, indent=2) + "\n", encoding="utf-8")
+            runs.append({
+                "suite": suite["name"],
+                "backend": suite["backend"],
+                "effective_backend": ui_proof_exec.resolve_execution_backend(
+                    suite, backend=args.backend, app_path=args.app
+                ),
+                "fps": suite["capture"]["fps"],
+                "fixture_digest": fixture_manifest["digest_sha256"],
+                "fixture_manifest": str(suite_out / "fixture" / "host-world-fixture.json"),
+                "flow_path": str(flow_path),
+                "dry_run": bool(args.dry_run),
+                "status": "planned" if args.dry_run else "fixture_ready",
+            })
     run_report = {"plan": plan, "runs": runs}
     (out_dir / "ui-proof-run-plan.json").write_text(json.dumps(run_report, indent=2) + "\n", encoding="utf-8")
     if args.json:
@@ -923,8 +1140,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(format_plan_text(plan))
         for r in runs:
-            print(f"  -> fixture ready: {r['suite']} ({r['fixture_digest'][:12]}) -> {r['fixture_manifest']}")
-    return 0
+            status = r.get("status") or "unknown"
+            detail = f" ({r['error']})" if r.get("error") else ""
+            print(f"  -> {status}: {r['suite']} ({r['fixture_digest'][:12]}) -> {r['fixture_manifest']}{detail}")
+    failed = [r for r in runs if r.get("status") not in ("planned", "fixture_ready", "executed")]
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

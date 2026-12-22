@@ -174,6 +174,14 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        // CMUX_MOBILE_MOCK_ARCHIVE_PIN=1 (with the groups): the Mac's archive and pin-in-group marks
+        // (ArchivePinInGroupUITests).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_ARCHIVE_PIN"] == "1" { all = Self.mockArchivePin(all) }
+        // CMUX_MOBILE_MOCK_PINNED_PARITY=1 | reordered | unpinned: the Mac Studio's rows arranged from a
+        // sidebar document through the phone's own parser (PinnedParityUITests).
+        if let variant = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PINNED_PARITY"], !variant.isEmpty {
+            all = Self.mockPinnedParity(all, variant: variant)
+        }
         return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
@@ -289,6 +297,78 @@ extension AppStore {
     /// `CMUX_MOBILE_MOCK_GROUPS=1`): Ship and Docs, which hold rows, then the two empty groups.
     public static var mockListedGroups: [String: [MacWorkspaceGroup]] {
         ["mac-studio": [mockShipGroup, mockDocsGroup, mockLaterGroup, mockArchiveGroup]]
+    }
+
+    /// The Mac's marks on the grouped mock rows, in the order its document keeps them: in Ship,
+    /// cmux-next-ios pinned inside the group (first), then cmux.com, then fleet archived (last);
+    /// Docs archived as a group, so both its rows draw dimmed.
+    public static func mockArchivePin(_ rows: [Workspace]) -> [Workspace] {
+        let web = rows.first { $0.id == "ws-web" }?.sidebarIndex
+        let ios = rows.first { $0.id == "ws-ios" }?.sidebarIndex
+        return rows.map { row in
+            var row = row
+            switch row.id {
+            case "ws-ios":
+                row.isPinnedInGroup = true
+                row.sidebarIndex = web ?? row.sidebarIndex
+            case "ws-web": row.sidebarIndex = ios ?? row.sidebarIndex
+            case "ws-infra": row.isArchived = true
+            case "ws-design", "ws-blog":
+                row.isArchived = true
+                row.group?.isArchived = true
+            default: break
+            }
+            return row
+        }
+    }
+
+    /// The Mac Studio's sidebar document for the Pinned parity captures, read by the phone's own parser
+    /// (`SidebarArrangement.document`, then `apply`), over rows no agent waits on (a waiting row lists
+    /// in Needs You): release 0.64 and design system at the top of the Pinned band, a pinned group
+    /// "Launch" holding fleet (its member's order key sorts before the band's), and in the machine
+    /// section Ship (cmux.com, cmux-next-ios pinned in the group) and Docs (blog pinned in the group).
+    /// The Mac's Pinned section: release 0.64, design system (cmux-next-ios and blog stay in their
+    /// groups with a pin). `reordered`: design system moved above release 0.64 on the Mac; `unpinned`:
+    /// cmux-next-ios unpinned inside Ship on the Mac.
+    public static func mockPinnedParityDocument(variant: String) -> [String: Any] {
+        func ws(_ id: String, _ section: String, _ order: String, parent: String? = nil, pinned: Bool = false) -> [String: Any] {
+            var item: [String: Any] = ["id": "itm_w_\(id)", "section": section, "order": order,
+                                       "body": ["type": "workspace", "ref": ["session_id": "studio", "workspace_id": id]]]
+            if let parent { item["parent"] = parent }
+            if pinned { item["extra"] = ["pinned": true] }
+            return item
+        }
+        func group(_ id: String, _ name: String, _ section: String, _ order: String) -> [String: Any] {
+            ["id": "itm_g_\(id)", "section": section, "order": order, "body": ["type": "group", "name": name, "collapsed": false]]
+        }
+        let machine = "sec_m_studio"
+        let items: [[String: Any]] = [
+            ws("ws-release", "sec_pinned", "WW"),
+            ws("ws-design", "sec_pinned", variant == "reordered" ? "V" : "X"),
+            group("grp_mock_launch", "Launch", "sec_pinned", "e"),
+            ws("ws-infra", "sec_pinned", "G", parent: "itm_g_grp_mock_launch"),
+            group("grp_mock_ship", "Ship", machine, "M"),
+            ws("ws-web", machine, "V", parent: "itm_g_grp_mock_ship"),
+            ws("ws-ios", machine, "W", parent: "itm_g_grp_mock_ship", pinned: variant != "unpinned"),
+            group("grp_mock_docs", "Docs", machine, "N"),
+            ws("ws-blog", machine, "W", parent: "itm_g_grp_mock_docs", pinned: true),
+        ]
+        return ["revision": "1", "sections": [["id": "sec_pinned"], ["id": machine]], "items": items]
+    }
+
+    /// The Mac Studio's rows arranged by ``mockPinnedParityDocument(variant:)``; other Macs' rows as they are.
+    public static func mockPinnedParity(_ rows: [Workspace], variant: String) -> [Workspace] {
+        guard let doc = SidebarArrangement.document(mockPinnedParityDocument(variant: variant)) else { return rows }
+        var studio = rows.filter { $0.macID == "mac-studio" }.map { row in
+            var row = row
+            row.resourceID = row.id
+            return row
+        }
+        let arrangement = SidebarArrangement(rows: [], pins: doc.pins, groups: [mockShipGroup, mockDocsGroup],
+                                             documentItems: doc.items, documentRows: doc.rows, documentGroups: doc.groups)
+        arrangement.apply(to: &studio, registryID: "studio", legacyPinned: [])
+        let byID = Dictionary(uniqueKeysWithValues: studio.map { ($0.id, $0) })
+        return rows.map { byID[$0.id] ?? $0 }
     }
 
     public static func mockGroups(_ rows: [Workspace]) -> [Workspace] {

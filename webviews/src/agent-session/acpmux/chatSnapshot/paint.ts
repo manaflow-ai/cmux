@@ -154,6 +154,65 @@ function adoptShadowSheets(root: ParentNode, sheets: CSSStyleSheet[]): void {
   }
 }
 
+/// Centered rail geometry matching threadMinimap/model.ts (`railRoom` + `railTop`), kept inline so
+/// the standalone `chat-snapshot.js` boot bundle imports none of the pane's modules.
+const RAIL_ROOM_TOP = 28; // TRANSCRIPT_FADE_TOP (24) + EDGE_MARGIN / 2 (4)
+const RAIL_ROOM_BOTTOM_CLEAR = 4; // TRANSCRIPT_FADE_BOTTOM (0) + EDGE_MARGIN / 2 (4)
+
+function centeredRailBox(height: number, viewportHeight: number, foot: number): { top: number; height: number } {
+  const roomBottom = Math.min(viewportHeight, foot) - RAIL_ROOM_BOTTOM_CLEAR;
+  const maxRoom = Math.max(0, Math.floor(roomBottom - RAIL_ROOM_TOP));
+  const fitHeight = viewportHeight > 0 ? Math.min(height, maxRoom) : height;
+  const centered = Math.round((viewportHeight - fitHeight) / 2);
+  if (viewportHeight <= 0) return { top: centered, height: fitHeight };
+  if (roomBottom - fitHeight >= RAIL_ROOM_TOP) {
+    return {
+      top: Math.max(RAIL_ROOM_TOP, Math.min(centered, Math.floor(roomBottom - fitHeight))),
+      height: fitHeight,
+    };
+  }
+  const view = Math.min(viewportHeight, foot);
+  return {
+    top: Math.max(0, Math.min(Math.round((RAIL_ROOM_TOP + roomBottom - fitHeight) / 2), Math.floor(view - fitHeight))),
+    height: fitHeight,
+  };
+}
+
+/// Repositions the copied prompt rail (`.acpmux-minimap__rail` and `.acpmux-minimap__strip`) when
+/// the relaunched window has a different height than the snapshot's (within `SNAPSHOT_HEIGHT_SLACK`),
+/// matching `ThreadMinimap`'s centered placement so the rail neither jumps on swap nor fails
+/// `liveMatchesCopy` for the full `SWAP_MATCH_MS` timeout.
+export function adjustRailForHeight(root: ParentNode, savedHeight: number, currentHeight: number): void {
+  const delta = currentHeight - savedHeight;
+  if (savedHeight <= 0 || currentHeight <= 0 || Math.abs(delta) < 1) return;
+  const scroller = root.querySelector<HTMLElement>(".acpmux-scroll");
+  const rail = root.querySelector<HTMLElement>(".acpmux-minimap__rail");
+  if (!scroller || !rail) return;
+  const oldTop = Number.parseFloat(rail.style.top);
+  const oldHeight = Number.parseFloat(rail.style.height);
+  if (!Number.isFinite(oldTop) || !Number.isFinite(oldHeight) || oldHeight <= 0) return;
+  const scrollerH = scroller.clientHeight;
+  if (scrollerH <= 0) return;
+  const dock = root.querySelector<HTMLElement>(".acpmux-dock");
+  const dockH = dock ? dock.getBoundingClientRect().height : 0;
+  const newFoot = Math.max(0, scrollerH - dockH);
+  const oldScrollerH = scrollerH - delta;
+  const oldFoot = Math.max(0, oldScrollerH - dockH);
+  if (oldScrollerH <= 0) return;
+  // Only adjust rails that were vertically centered by the shipped `railTop` formula (never
+  // misplace top/bottom-aligned experiment arms or rails offset by a solo-tab top inset).
+  const expectedOld = centeredRailBox(oldHeight, oldScrollerH, oldFoot);
+  if (Math.abs(oldTop - expectedOld.top) > 1) return;
+  const next = centeredRailBox(oldHeight, scrollerH, newFoot);
+  rail.style.top = `${next.top}px`;
+  if (next.height !== oldHeight) rail.style.height = `${next.height}px`;
+  const strip = root.querySelector<HTMLElement>(".acpmux-minimap__strip");
+  if (strip) {
+    strip.style.top = `${next.top}px`;
+    if (next.height !== oldHeight) strip.style.height = `${next.height}px`;
+  }
+}
+
 function restoreScroll(root: ParentNode): void {
   // Reads before every write: one layout for the whole copy. The copy's shadow roots too (capture.ts
   // `shadowTemplate` keeps their offsets).
@@ -282,6 +341,7 @@ export function paintSnapshot(
     host.style.removeProperty("opacity");
     live.style.opacity = "0";
     restoreScroll(body);
+    if (!chromeOnly) adjustRailForHeight(body, snapshot.height, view.innerHeight);
     // The copy's prompt takes clicks and typing now (skeleton.ts); it never sends.
     const prompt = copyPrompt(body);
     if (prompt) drawSkeleton(doc, body, prompt);

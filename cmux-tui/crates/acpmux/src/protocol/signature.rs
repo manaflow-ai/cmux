@@ -1,8 +1,8 @@
-//! `session/signature`: each named session's dot glyph (`cmux_wallpaper::signature`).
+//! `session/signature`: each named session's dot glyph (`cmux_wallpaper_signature`).
 
 use std::collections::BTreeMap;
 
-use cmux_wallpaper::Glyph;
+use cmux_wallpaper_signature::Glyph;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

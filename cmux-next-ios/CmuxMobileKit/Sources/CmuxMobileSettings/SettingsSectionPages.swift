@@ -50,7 +50,7 @@ struct GeneralPage: View {
     }
 }
 
-/// Settings → Appearance: Light, Dark or System, the accent, and the Home Screen icon.
+/// Settings → Appearance: Light, Dark or System, the accent, and the Home Screen icon's picker.
 struct AppearancePage: View {
     let settings: SettingsStore
     let accents: CmuxMobileAccentTheme
@@ -85,14 +85,8 @@ struct AppearancePage: View {
                 Text("Color")
             }
             if appIcons.isSupported {
-                Section {
-                    NavigationLink(value: SettingsRoute.appIcon) {
-                        SettingsLabel("App Icon", value: AppIconPage.title(appIcons))
-                    }
-                    .accessibilityIdentifier("settings.appIcon")
-                } header: {
-                    Text("Home Screen")
-                }
+                // The Home Screen icon, picked here (Aziz, 2026-12-19: no page of its own).
+                AppIconSection(store: appIcons)
             }
         }
         .settingsPage("Appearance")
@@ -123,12 +117,10 @@ struct PrivacyPage: View {
             } header: {
                 Text("This iPhone")
             }
-            if HelpPage.currentSharing == .choice {
-                Section {
-                    DiagnosticsSharingRow()
-                } footer: {
-                    DiagnosticsSharingPolicyLink()
-                }
+            Section {
+                DiagnosticsSharingRow()
+            } footer: {
+                DiagnosticsSharingPolicyLink()
             }
         }
         .settingsPage("Privacy & Security")
@@ -197,7 +189,7 @@ struct AboutPage: View {
 }
 
 /// The About page's top: the app icon as the person's home screen shows it (the alternate icon they
-/// picked in App Icon, else the primary, ``HomeScreenIcon``), the name and the full version line. Read on every
+/// picked under Appearance › App Icon, else the primary, ``HomeScreenIcon``), the name and the full version line. Read on every
 /// appearance, so a newly picked icon shows the next time About opens.
 private struct AboutHeader: View {
     @ScaledMetric(relativeTo: .largeTitle) private var mark: CGFloat = 76
@@ -209,7 +201,7 @@ private struct AboutHeader: View {
         VStack(spacing: 10) {
             Group {
                 // A picked alternate icon has no loose PNG beside the binary (actool keeps alternate
-                // Icon Composer icons in Assets.car only), so it draws from the App Icon page's preview.
+                // Icon Composer icons in Assets.car only), so it draws from the App Icon picker's preview.
                 if appIcons.choice != .automatic {
                     AppIconPreview(choice: appIcons.choice, side: side)
                         .padding(-(AppIconPreview.ringGap + AppIconPreview.ringWidth))

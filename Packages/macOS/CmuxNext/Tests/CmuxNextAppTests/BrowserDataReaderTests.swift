@@ -129,6 +129,51 @@ import Testing
         #expect(requests.allSatisfy { $0.count < 4 << 20 })
     }
 
+    @Test func safariImportDistinguishesAbsentFromFailedHistorySidecar() async throws {
+        let home = try Self.temporary("safari-sidecar")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appending(path: "Library/Safari/History.db")
+        for failed in [false, true] {
+            let upload = ProtectedProfileUpload(home: home, safariRead: { store in
+                if store == "history-wal" { return failed ? nil : Data() }
+                return Data("synthetic".utf8)
+            })
+            let wire = Wire { _ in ["ok": NSNull()] }
+            do {
+                try await upload.file(file, over: { try await wire.answer($0) }) { _ in
+                    #expect(!failed)
+                }
+                #expect(!failed)
+            } catch {
+                #expect(failed)
+            }
+            let sent = await Self.sent(wire)
+            #expect(sent.filter { $0["reader"] as? String == "upload.append" }.count == 1)
+            #expect(sent.last?["reader"] as? String == "upload.drop")
+        }
+    }
+
+    @Test func safariHelperUsesFixedStoresAndTheExistingInMemoryUpload() async throws {
+        let home = try Self.temporary("safari-fixture")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let upload = ProtectedProfileUpload(home: home, safariRead: { Data($0.utf8) })
+        let folder = home.appending(path: "Library/Safari")
+        #expect(upload.safariStore(folder.appending(path: "Bookmarks.plist")) == "bookmarks")
+        #expect(upload.safariStore(folder.appending(path: "Cookies.binarycookies")) == nil)
+        #expect(upload.safariStore(home.appending(path: "Library/Other/History.db")) == nil)
+        let wire = Wire { _ in ["ok": NSNull()] }
+        let file = folder.appending(path: "History.db")
+        try await upload.file(file, over: { try await wire.answer($0) }) { source in
+            #expect(source.upload != nil)
+        }
+        let sent = await Self.sent(wire)
+        let appends = sent.filter { $0["reader"] as? String == "upload.append" }
+        #expect(appends.compactMap { $0["name"] as? String } == ["History.db", "History.db-wal"])
+        #expect(appends.compactMap { $0["base64"] as? String } == ["history", "history-wal"].map { Data($0.utf8).base64EncodedString() })
+        #expect(sent.last?["reader"] as? String == "upload.drop")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func aProtectedProfileIsSentIntoAnUploadNeverCopiedToDisk() async throws {
         let home = try Self.temporary("protected-home")
         defer { try? FileManager.default.removeItem(at: home) }

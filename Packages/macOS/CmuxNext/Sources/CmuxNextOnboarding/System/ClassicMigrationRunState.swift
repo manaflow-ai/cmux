@@ -82,6 +82,19 @@ public struct ClassicWorkspaceTurn: Sendable {
     }
 }
 
+/// Determinate progress for a Classic restore.
+public struct ClassicImportProgress: Sendable {
+    public let fraction: Double
+    public let handled: Int
+    public let total: Int
+
+    public init(fraction: Double, handled: Int, total: Int) {
+        self.fraction = fraction
+        self.handled = handled
+        self.total = total
+    }
+}
+
 /// One run's state, which each workspace it makes writes.
 @MainActor
 public final class ClassicMigrationRunState {
@@ -100,18 +113,20 @@ public final class ClassicMigrationRunState {
     public let hosts: [String: DaemonService]
     /// The window each classic window's workspaces go to, by index.
     public let targets: [String]
+    /// Every item the run handles, including per-window Docks.
+    public let totalHandled: Int
     public var unreachable = Set<String>()
     public var lastError: (any Error)?
     public var reveal: String?
     public var openedInFirstWindow = false
     /// Hears the share of the plan's workspaces handled so far.
-    public let progress: (@MainActor (Double) -> Void)?
+    public let progress: (@MainActor (ClassicImportProgress) -> Void)?
     private var handledCount = 0
 
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
                 groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
                 parksBackgroundTerminals: Bool? = nil,
-                progress: (@MainActor (Double) -> Void)? = nil, targets: [String]) {
+                progress: (@MainActor (ClassicImportProgress) -> Void)? = nil, targets: [String]) {
         self.client = client
         self.outcome = outcome
         self.mode = mode
@@ -120,13 +135,15 @@ public final class ClassicMigrationRunState {
         self.groups = groups
         self.hosts = hosts
         self.targets = targets
+        self.totalHandled = plan.windows.reduce(0) { $0 + $1.workspaces.count + ($1.dock == nil ? 0 : 1) }
         self.progress = progress
     }
 
     /// One more of the plan's workspaces was handled: opened, left in classic or failed.
     public func handled() {
         handledCount += 1
-        progress?(Double(handledCount) / Double(max(plan.workspaces.count, 1)))
+        progress?(ClassicImportProgress(fraction: Double(handledCount) / Double(max(totalHandled, 1)),
+                                       handled: handledCount, total: totalHandled))
     }
 }
 

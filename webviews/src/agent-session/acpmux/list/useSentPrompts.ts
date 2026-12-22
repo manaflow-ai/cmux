@@ -27,7 +27,18 @@ class LastCommit {
  * `switched`: another chat is drawn, whose rows are no sends of this pane.
  */
 export function useSentPrompts(rows: readonly AcpmuxRow[], sends: number, switched: boolean): ReadonlySet<string> {
-  const [sentPromptIds, setSentPromptIds] = useState(() => new Set<string>());
+  const [sentPromptIds, setSentPromptIds] = useState(() => {
+    const initial = new Set<string>();
+    // A brand-new chat mounts with its first prompt already pending: mark it so its send header
+    // and thinking line land on the send clock without a delayed fade.
+    for (let index = Math.max(0, rows.length - ARRIVAL_TAIL); index < rows.length; index += 1) {
+      const row = rows[index];
+      if (row?.kind === "user" && !isLineRow(row) && row.pending === true && (sends > 0 || row.queued !== undefined)) {
+        rememberSentPromptId(initial, row.id);
+      }
+    }
+    return initial;
+  });
   const [pendingCount, setPendingCount] = useState(0);
   // The sends last taken in, set while rendering (React's state adjustment on a prop change).
   const [sendsAt, setSendsAt] = useState(sends);

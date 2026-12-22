@@ -57,7 +57,7 @@ import {
 import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "./conversation/pendingMessages";
 import { type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
 import { AcpmuxDirectClient, type HarnessBlock, isTrustRefusal, type WarmedChat } from "./direct";
-import { restoredChatSession, watchRestoredTail } from "./restoredTail";
+import { consumeInlineRestoredTail, restoredChatSession, watchRestoredTail } from "./restoredTail";
 import { useHeldFork } from "./forkHold";
 import { drawsCopy } from "./conversation/turnEndFold";
 import {
@@ -392,6 +392,7 @@ import {
 import {
   OpenBackgroundTasks,
   requestBackgroundFocus,
+  syncBackgroundFocus,
   useBackgroundFocus,
   type BackgroundTaskTarget,
 } from "./backgroundTasks/openBackgroundTasks";
@@ -420,7 +421,11 @@ import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
 import { createWorkflowAdapter, workflowDetailRequest } from "./summary/foldWorkflows";
 import { workflowPaneId, workflowPaneRequest, type SubagentTranscriptRequest } from "./summary/workflowTranscript";
-import { useSubagentTranscript, useWorkflowTranscript } from "./summary/useWorkflowTranscript";
+import {
+  shouldPullSubagentTranscript,
+  useSubagentTranscript,
+  useWorkflowTranscript,
+} from "./summary/useWorkflowTranscript";
 import { SubagentViewCorner } from "./subagents/SubagentViewCorner";
 import { releaseReaderScroll, useHeldWhileScrolling } from "./summary/heldWhileScrolling";
 import type { WorkflowAgent, WorkflowSummary } from "./summary/workflow";
@@ -727,7 +732,7 @@ import {
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
-import { type PaneFolds } from "./conversation/wakeFolds";
+import { FOLD_AWAY_RESET_MS, foldsAfterTimeAway, type PaneFolds } from "./conversation/wakeFolds";
 import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
@@ -832,6 +837,13 @@ import { supportsBtwGuest } from "./btwCapability";
 import { OfferDefaultsContext, offerDefaults } from "./offer/offerChoice";
 import { queueingOn, setQueueing } from "./queueing";
 import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "./started/startedSessionCardModel";
+import {
+  buildHelperLinks,
+  descendantSessions,
+  findSessionByConversationId,
+  helperLinksKey,
+  type HelperLinkIndex,
+} from "./conversation/helperLinks";
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
 import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
@@ -1434,8 +1446,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudTeamMachine, setCloudTeamMachine] = useState(false);
   const [scrollAnchor, setScrollAnchor] = useState<(ScrollAnchor & { sessionId: string }) | undefined>();
   const [githubRepository, setGithubRepository] = useState<string | undefined>();
+  /// Retained tail inlined into `__snapshot/chat.js` so a relaunched chat mounts straight into its
+  /// restored rows on render 1 without an empty first render or `chat.tail.get` IPC round trip.
+  const [inlineRestored] = useState(() => (initialChat ? undefined : consumeInlineRestoredTail()));
   /// Last report of the direct client (or host); `snapshot` draws a pending harness/model switch over it (harnessSwitch.ts).
-  const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(() => initialChat?.snapshot ?? cachedSnapshot());
+  const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(
+    () => initialChat?.snapshot ?? inlineRestored?.snapshot ?? cachedSnapshot(),
+  );
   // The header's tools wait for the first chats (the copy this page held, the host's, or a beat after
   // the handshake at most): the Needs you badge widens by its count when the chats come in, and drawn before them it
   // shoved every tool beside it left in the next frame (gallery app.window#environment-picker, the
@@ -1460,7 +1477,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lastPaneClient = clientSnapshot;
   }
   // Rows as a store (pane/rowsStore.ts): each `rowsRef.current =` publishes to the transcript and `useRowsValue` readers.
-  const [rowsRef] = useState(() => createRowsStore(initialChat?.snapshot.rows ?? []));
+  const [rowsRef] = useState(() => createRowsStore(initialChat?.snapshot.rows ?? inlineRestored?.snapshot.rows ?? []));
   const [harnessSwitch] = useState(() => new HarnessSwitch());
   const switchView = useSyncExternalStore(harnessSwitch.subscribe, harnessSwitch.view, harnessSwitch.view);
   const switchViewRef = useRef(switchView);
@@ -2038,6 +2055,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const agent = revealedSubagent(value);
     if (agent === undefined) return void revealTurnWhenShown(value);
     if (isBackgroundPane(agent)) {
+      syncBackgroundFocus();
       setOwnBackgroundPane(true);
       return;
     }
@@ -2377,7 +2395,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
-    await client.setChatRoute(sessionId, routeId);
+    try {
+      await client.setChatRoute(sessionId, routeId);
+    } catch (error) {
+      const candidate =
+        error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
+      const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
+      if (reason !== "route.account_home_mismatch") throw error;
+      await client.forkToAccount(sessionId, routeId);
+    }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
     setChatRoute,
@@ -3017,15 +3043,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatFamilyOrHarness.startsWith("antigravity_") ||
     chatFamilyOrHarness.startsWith("agy-") ||
     chatFamilyOrHarness.startsWith("agy_");
-  const subagentPullsTranscript = Boolean(
-    subagentView &&
-    !workflowRequest &&
-    isAntigravityChat &&
-    selectedSubagent &&
-    selectedSubagent.kind !== "workflow" &&
-    selectedSubagent.agentId &&
-    !snapshot.subagentViews?.[subagentView]?.length,
-  );
+  const subagentPullsTranscript = shouldPullSubagentTranscript({
+    paneId: subagentView,
+    isWorkflowRequest: Boolean(workflowRequest),
+    canPullTranscript: isAntigravityChat && Boolean(shownSessionId),
+    kind: selectedSubagent?.kind,
+    agentId: selectedSubagent?.agentId,
+  });
   const awaitingAntigravityAgentId = Boolean(
     subagentView &&
     !workflowRequest &&
@@ -3043,6 +3067,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     selectedSubagent,
     readWorkflowAgent,
     snapshot.connection,
+    subagentView ? snapshot.subagentViews?.[subagentView]?.length : undefined,
   );
   const pulledTranscript = workflowTranscript.rows
     ? workflowTranscript
@@ -3420,6 +3445,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           canLoadNewer: snapshot.canLoadNewer,
           clockOffsetMs: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           summary: { family: snapshot.summary?.family },
           waitingSteers: snapshot.waitingSteers,
           heldFromAt: snapshot.heldFromAt,
@@ -3444,6 +3470,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       snapshot.canLoadNewer,
       snapshot.clockOffsetMs,
       snapshot.turnStartedAtMs,
+      snapshot.turnModelHeardAtMs,
       snapshot.summary?.family,
       snapshot.waitingSteers,
       supersededReplyIds,
@@ -3754,6 +3781,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         expanded: Set<string>;
         opened: ReadonlySet<string>;
         viewToggles: ReadonlyMap<TranscriptView, ReadonlySet<string>>;
+        leftAt?: number;
       }
     >
   >(() => new Map());
@@ -3772,23 +3800,44 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
-    const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
+    const nowMs = Date.now();
+    const keptRaw = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
+    const kept = keptRaw ? foldsAfterTimeAway(keptRaw, keptRaw.leftAt, nowMs) : undefined;
     if (subagentChat !== undefined)
       setChatFolds(
         new Map(chatFolds).set(subagentChat, {
           expanded,
           opened: openedGroups,
           viewToggles,
+          leftAt: nowMs,
         }),
       );
     // A never-shown chat opens with the folds its turns were shaped with (`shapeAhead`), since
     // turnViewFrom reuses turns only under the same folds object.
     const ahead = shownSessionId === undefined ? undefined : aheadFolds.current.get(shownSessionId);
     if (shownSessionId !== undefined) aheadFolds.current.delete(shownSessionId);
-    setExpanded(kept?.expanded ?? ahead ?? new Set());
+    setExpanded(kept ? new Set(kept.expanded) : (ahead ?? new Set()));
     setViewToggles(kept?.viewToggles ?? new Map());
     setOpenedGroups(kept?.opened ?? new Set());
   }
+  // Returning to a hidden tab/pane after time away closes stale manually-opened tool/turn folds
+  // while leaving auto-opened subagent history and Thinking/Verbose view toggles intact.
+  const foldsHiddenAtRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        foldsHiddenAtRef.current = Date.now();
+        return;
+      }
+      const leftAt = foldsHiddenAtRef.current;
+      foldsHiddenAtRef.current = undefined;
+      if (leftAt !== undefined && Date.now() - leftAt >= FOLD_AWAY_RESET_MS) {
+        setExpanded((current) => (current.size ? new Set() : current));
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   // A page rebuilt after a hidden release restores its chat's folds (wake `folds`).
   const [wokenFolds, setWokenFolds] = useState<{ session: string; folds: PaneFolds } | undefined>(undefined);
   if (wokenFolds && shownSessionId !== undefined && subagentChat === shownSessionId) {
@@ -4604,7 +4653,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A prompt that timed out and returned to the composer, then was taken by acpmux, leaves it again.
   useEffect(() => onHandedBackRecorded((back) => composerHandle.current?.withdraw(back.text, back.attachments)), []);
   /// The newest snapshot, for host requests (pane.context).
-  const snapshotRef = useRef<AcpmuxSnapshot | undefined>(initialChat?.snapshot);
+  const snapshotRef = useRef<AcpmuxSnapshot | undefined>(initialChat?.snapshot ?? inlineRestored?.snapshot);
   /// Chrome drawn before the attach answered stays until then (shownChrome.ts): the page's first show
   /// (reload copy) until the first frame, then the last one.
   const [chrome] = useState(() => shownChrome());
@@ -5013,7 +5062,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // handshake. A page with no word draws no chat screen until a New Tab context, handshake or host error
   // says what it is (ask-acaf57cddd; Lucas 2026-10-24: Cmd-T spam flashed it). A restored chat's tail
   // (watchRestoredTail) also names it a chat.
-  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined);
+  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined || inlineRestored !== undefined);
   // A context from `newTab.context` (not injected) carries the start too: drawn with it.
   const takeEarlyNewTab = useCallback((host: NewTabHost) => {
     pickedProject.current = undefined;
@@ -6706,6 +6755,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [chatAgents, showSubagent],
   );
+  // Child helpers/subagents and child subsessions this chat can link inline (full UUID, short
+  // prefix, or `conversation://<id>`), taking priority over bare GitHub commit SHA auto-linking.
+  const helperChildSessions = useMemo(
+    () => descendantSessions(snapshot.sessions, shownSessionId),
+    [snapshot.sessions, shownSessionId],
+  );
+  const chatHelpersKey = helperLinksKey(chatAgents, helperChildSessions, chatMark);
+  const chatHelperLinks = useMemo<HelperLinkIndex>(
+    () =>
+      buildHelperLinks({
+        agents: chatAgents,
+        childSessions: helperChildSessions,
+        openSubagent: showSubagent,
+        openSession: openOfferChat,
+        fallbackHarness: chatMark,
+        resolveListedSession: (id) => findSessionByConversationId(subsessions.store.senderEntries().values(), id),
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on helper identity/labels, not progress ticks
+    [chatHelpersKey, showSubagent, subsessions],
+  );
   const freshWaiting = useMemo(
     () => (chatAgents.some(running) ? waitingSubagents(askedToolCalls, snapshot.subagentViews) : new Set<string>()),
     [chatAgents, askedToolCalls, snapshot.subagentViews],
@@ -7732,6 +7801,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       canResume: Boolean(
         state.canSend &&
         current &&
+        current.summary?.status !== "closed" &&
         !current.isWorking &&
         !current.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner) &&
         goal?.status !== "active" &&
@@ -7745,6 +7815,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     drawnSessionId: shownSessionId,
     canResume: Boolean(
       restartChat &&
+      snapshot.summary?.status !== "closed" &&
       !snapshot.isWorking &&
       !queueRunsNext &&
       snapshot.summary?.goal?.status !== "active" &&
@@ -8391,6 +8462,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
   /// Where the shown transcript rests now (VirtualTranscript `anchorNow`).
   const transcriptAnchor = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
+  /// Viewport anchor for Find in Chat: `null` at latest (most recent match), else the visible rows.
+  const readFindAnchor = useCallback(() => {
+    const anchor = transcriptAnchor.current?.();
+    if (anchor === null) return null;
+    return {
+      rowId: anchor?.rowId ?? null,
+      visibleRowIds: transcriptOnScreen.current?.() ?? transcriptInView.current?.() ?? null,
+    };
+  }, []);
   /// Transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
   const placeTranscript = useRef<((rowId: string | null) => boolean) | null>(null);
   /// Prompts sent from this pane (every `chat.send`): each puts the transcript at its latest message.
@@ -8643,13 +8723,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A tab opening an existing chat adopted this prewarmed New Tab page (useSessionAdoption): the
   // chat it switches to, until drawn. Until then the page has not drawn what it is.
   const [adoptingSession, setAdoptingSession] = useState<string>();
-  const [restoredTailSession, setRestoredTailSession] = useState<string>();
+  const [restoredTailSession, setRestoredTailSession] = useState<string | undefined>(() => inlineRestored?.session);
   // The restored tail's rows of a chat kept while running (`watchRestoredTail`), while they are what the pane holds:
   // they cannot draw it working. Over the last launch's copy, which draws it working (its live line at the bottom),
   // they are not the chat read: the copy handed over to them at the handshake dropped the live line until the open
   // drew the chat a frame or two later (first-load-after-restart MODE=native-ready RUNNING=1, "bottom row
   // thinking-live replaced by activity-483"). The copy stays for the open's own frame instead.
-  const [restoredRunning, setRestoredRunning] = useState<AcpmuxSnapshot>();
+  const [restoredRunning, setRestoredRunning] = useState<AcpmuxSnapshot | undefined>(() =>
+    inlineRestored?.keptRunning ? inlineRestored.snapshot : undefined,
+  );
   // A New Tab page is what it is from its first render: its frame draws before the handshake
   // (cx-0rpl.10) and the host shows no loading mark. A chat the handshake named is what it is once
   // acpmux attached it; before, an empty transcript with stand-in chips faded in, then rows, title
@@ -8880,6 +8962,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The selected tab's retained rows need no daemon or native handshake. Keep the saved HTML frame
   // if present; a tail fills its miss with the same fold as a cache-first attach.
   useEffect(() => {
+    if (inlineRestored) {
+      acpmuxPerf.markLaunch("restoredTailDrawn");
+      return;
+    }
     const selection = sessionSelectionToken.current;
     const adoption = adoptionTicket.current;
     return watchRestoredTail((next, keptRunning) => {
@@ -11542,9 +11628,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (heroShown !== undefined) acpmuxPerf.noteStartState(heroShown);
   });
-  // A tour task's Start (repoTour/TourCard.tsx): a new worktree of the chat's folder, then a tagged
-  // chat there opened as this chat's side chat before its prompt goes. The prompt is the agent's
-  // words, so it never runs in the person's checkout: no worktree means no task, and the card says why.
+  // A tour task's Start (repoTour/TourCard.tsx): opens a worktree side chat with the task prompt.
   const startTourTask = useCallback(async (task: TourTask) => {
     const client = directClient.current;
     const summary = snapshotRef.current?.summary;
@@ -11561,18 +11645,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Stable: memoized transcript rows compare it.
   const toggleActivity = useCallback((id: string, covers?: readonly string[]) => {
     const view = chatViewRef.current;
-    // A held-open Worked (`heldWorked`) is closed by the reader's click: it was never their open fold
-    // (pane/useTurnActions.ts `letGoHeldWorked`). In Thinking and Verbose the view opens it too, so the
-    // click also closes it below; else it needed a second click.
+    // A held-open Worked (`heldWorked` / `turnEndKeep`) closes on the first click.
     const letGo = letGoHeldWorked(heldWorked.current, id);
     if (letGo) {
       heldWorked.current = letGo;
       releaseCalls();
       if (view === "normal") return;
     }
-    // A turn's fold opens with every line in it closed, whatever the reader opened before (Lucas,
-    // 2026-11-11): the toggle forgets them. Closed, nothing draws, so open or close alike.
     if (isWorkedFold(id)) {
+      const released = turnEndKeep.current?.releaseFold(id);
+      if (released) {
+        letGoTurnEnd();
+        releaseCalls();
+        if (released === "closed" && view === "normal") return;
+      }
       const edits = new Set<string>();
       forgetInsideTurn(shownSessionRef.current, turnInsideIds(turnRowsRef.current, id, edits), edits);
     }
@@ -11776,6 +11862,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                       <SubsessionNamesProvider
                                                         subsessions={subsessions}
                                                         started={subsessionNames}
+                                                        helpers={chatHelperLinks}
                                                       >
                                                         <StartedMentionsContext.Provider value={startedMentions}>
                                                           <FailedSendsContext.Provider value={failedSends}>
@@ -11791,6 +11878,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 shown={childRows ? undefined : transcriptRows}
                                                                 openFold={openFold}
                                                                 showHeld={showHeldRuns}
+                                                                readAnchor={childRows ? undefined : readFindAnchor}
                                                                 findRef={findRef}
                                                               >
                                                                 {(find) => (
@@ -13010,12 +13098,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       heldForkPick.model ??
       heldForkPick.name)
     : undefined;
-  const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine
-      since={snapshot.forkPending.since}
-      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
-      onCancel={() => directClient.current?.cancelFork()}
-    />
+  // Drawn out of flow in an always-present slot (HostLineSlot), as hostLine is, so starting,
+  // ticking or ending a fork never shifts the transcript or composer (Leo, 2026-12-18).
+  const forkPendingLine = (
+    <HostLineSlot>
+      {snapshot.forkPending && (
+        <ForkPendingLine
+          since={snapshot.forkPending.since}
+          {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+          onCancel={() => directClient.current?.cancelFork()}
+        />
+      )}
+    </HostLineSlot>
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;

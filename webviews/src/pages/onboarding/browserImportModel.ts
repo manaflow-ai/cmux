@@ -132,6 +132,17 @@ export function isActualWebBrowserRow(row: BrowserImportRow): boolean {
   return true;
 }
 
+/** Show one app icon per browser, in detection order, even with several profiles. */
+export function browserHeaderIcons(rows: readonly BrowserImportRow[], darkTemplateSrcs: ReadonlySet<string>) {
+  const icons = new Map<string, string>();
+  for (const { browserName, icon } of rows) {
+    if (!icon?.src || icon.template || darkTemplateSrcs.has(icon.src) || icons.has(browserName)) continue;
+    icons.set(browserName, icon.src);
+    if (icons.size === 4) break;
+  }
+  return Array.from(icons, ([name, src]) => ({ name, src }));
+}
+
 export interface FanSlot {
   x: number;
   y: number;

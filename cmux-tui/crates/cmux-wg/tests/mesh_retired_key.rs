@@ -1,7 +1,7 @@
 //! A mesh that moved to a new key and still answers its retired key, only
 //! for the peers it put on it (`WgMesh::start_retiring`).
 
-mod mesh_support;
+use crate::mesh_support;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;

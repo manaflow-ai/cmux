@@ -1,0 +1,19 @@
+{
+  "id": "composer-back-swipe",
+  "title": "With the keyboard up on a pushed screen, a slow back swipe from the left edge slides the composer with its screen, rigidly and drawn once (a workspace's agent chat tab, the agent chat pushed from Chief, a workspace's terminal, a pushed Chief conversation; light and dark); a cancelled swipe leaves the composer and the keyboard where they were, with no drop and no jump back",
+  "source": ["regression:composer-back-swipe"],
+  "kit": [],
+  "ui": ["ComposerBackSwipeUITests"],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardPopHold.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardFrameTracker.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/KeyboardPopCarry.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/UITests/ComposerBackSwipeUITests.swift"
+  ]
+}

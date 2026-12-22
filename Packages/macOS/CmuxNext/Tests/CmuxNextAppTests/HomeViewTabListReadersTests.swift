@@ -1,3 +1,4 @@
+import CmuxNextBridge
 import AppKit
 import CmuxHomeCore
 @testable import CmuxNextApp
@@ -165,7 +166,7 @@ struct HomeViewTabListReadersTests {
         await settings.reload()
         let keepAwake = KeepAwakeService()
         kept.append(keepAwake) // its power-source monitor has an unretained context: never freed in this process
-        keepAwake.start(settings: settings, store: store)
+        keepAwake.start(settings: settings, store: store, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) })
 
         // The Home store lists ONE Chief conversation, as this Mac's owner reports it.
         let id = CmuxHomeCore.ConversationID(conversation)

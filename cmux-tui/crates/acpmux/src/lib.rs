@@ -59,6 +59,7 @@ pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
 pub mod adopt;
+pub mod adopt_antigravity;
 pub mod adopt_live;
 pub mod adopt_replay;
 pub mod adopt_subagents;
@@ -275,6 +276,8 @@ pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+#[path = "daemon/vsock_listener.rs"]
+pub(crate) mod vsock_listener;
 /// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
 #[doc(hidden)]
 pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
@@ -561,7 +564,7 @@ pub mod run_elsewhere;
 pub mod sccache_env;
 pub mod schema;
 pub mod secret_mcp;
-pub mod secret_scan;
+pub use cmux_redact::secret_scan;
 pub mod self_command;
 pub mod send_fanout;
 pub(crate) mod sender_env;
