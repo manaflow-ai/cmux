@@ -399,10 +399,11 @@ recorder's own pixel read), Ghostty's renderer thread 0.5%.
   a dropped frame lets the page land back on the curve UIKit coasts along (0.998 per ms),
   17 to 42 ms later. Sorted by that, the recording above has 13 drops, 19 catches and 5 that
   could be either; the one of 2026-12-21 (58 columns, output streaming) has 1, 10 and 2. No
-  simulator run shows a drop (above). Over three recordings about 14 drops are in 18 s of
-  coasting below 1,800 pt/s and 1 is in 12 s above it. A fast coast draws the most frames, so
-  the size of a frame (17.8 megapixels at 108 columns), the first suspect here, does not
-  explain them. What fits and is not proven: iOS lowers a ProMotion screen's rate as a scroll
+  simulator run shows a drop (above). Where the page coasts undisturbed, over three
+  recordings, about 13 drops are in 20 s below 1,800 pt/s and 1 is in 12 s above it. A fast
+  coast draws the most rows, which speaks against the first suspect here, the size of a frame
+  (17.8 megapixels at 108 columns). The counts are small, and the two recordings above also
+  differ in columns, build type and output. What fits and is not proven: iOS lowers a ProMotion screen's rate as a scroll
   slows. While output streams, `scheduleOutput`'s link asks for the full rate; an idle session
   has nothing that does, and the idle recording has most of the drops. A recording of the same
   flicks in another app says whether they are the terminal's at all.
