@@ -11,8 +11,18 @@ extension ClassicImportPreview {
     public static let importButton = "import"
     public static let dialogIdentifier = "cmux.dialog.classicImport"
 
-    /// The one prompt for every entry point (the launch after onboarding, Settings › Import, the palette): the same
-    /// title, sentences and buttons. Not Now, not Cancel: the import waits, and the toast after it offers Import….
+    /// Wait for an explicit answer before reading Classic data. Closing the
+    /// dialog leaves the import unanswered, just as it did on first launch.
+    @MainActor public func confirmImport(in host: NSWindow?) async -> ClassicImportAnswer {
+        let window = host ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible)
+        let answer = await CmuxDialogCenter.shared.present(dialogSpec(), in: window.map(CmuxDialogScope.window) ?? .app)
+        switch answer.button {
+        case "settings": return .settingsOnly
+        case Self.importButton: return .accepted
+        default: return answer.isDismissal ? .unanswered : .declined
+        }
+    }
+
     public func dialogSpec() -> CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: false,
             // Once the daemon has read the save, put the concrete scope in the title. This gives the prompt a
@@ -22,6 +32,7 @@ extension ClassicImportPreview {
             lines: promptLines(),
             buttons: [
                 .cancel(ClassicImportPreviewStrings.notNow),
+                CmuxDialogButton(id: "settings", title: ClassicImportPreviewStrings.settingsOnly),
                 CmuxDialogButton(id: Self.importButton, title: ClassicImportPreviewStrings.importButton, role: .default),
             ],
             leadsWithIcon: false,

@@ -84,7 +84,7 @@ final class OnboardingService {
     /// Tests inject an answer without creating UI.
     var classicMigrationConfirmation: (@MainActor (ClassicImportPreview) async -> ClassicImportAnswer)?
     /// The app installs the import of its settings and palette history alongside the settings controller.
-    var importClassicSettings: (@MainActor () async throws -> Void)?
+    var importClassicSettings: (@MainActor (_ retry: Bool) async throws -> Void)?
     /// The migration run in flight or last finished: a new run waits for it.
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
     private var classicRestoreProgressHandle: ClassicRestoreProgressHandle?

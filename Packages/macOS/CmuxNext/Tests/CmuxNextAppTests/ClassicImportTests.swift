@@ -327,7 +327,8 @@ struct ClassicImportTests {
         }, "classic import showed no preview")
         #expect(preview.spec.title == ClassicImportPreviewStrings.consentTitle)
         #expect(preview.spec.lines.count >= 2 && preview.spec.lines.allSatisfy { !$0.isEmpty }, "\(preview.spec.lines)")
-        #expect(preview.spec.defaultButton?.id == ClassicImportConfirmation.importButton)
+        #expect(preview.spec.defaultButton?.id == ClassicImportPreview.importButton)
+        #expect(preview.spec.buttons.contains { $0.id == "settings" && $0.title == ClassicImportPreviewStrings.settingsOnly })
         #expect(preview.spec.cancelButton?.id == "cancel")
         #expect(try await connection.listWorkspaces().workspaces.count == before,
                 "classic workspaces opened before confirmation")

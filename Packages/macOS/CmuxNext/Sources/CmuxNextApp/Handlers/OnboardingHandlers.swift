@@ -129,11 +129,12 @@ enum OnboardingHandlers {
             }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() })
     }
 
-    /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux
+    /// Import Settings and Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux
     /// Classic card): the import with its preview, then its toast in `window` (the key window
     /// when nil). Returns what it did, nil when the person declined the preview.
     static func importClassic(_ services: AppServices, in window: NSWindow?,
                               progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicImportSummary? {
+        let window = window ?? services.windows.active?.window
         do {
             guard let summary = try await AppOnboardingServices(owner: services.onboarding).importClassicSessions(progress: progress) else {
                 return nil
@@ -186,7 +187,7 @@ enum ClassicImportStrings {
     static var allHere: String { String(localized: "classicImport.toast.allHere", defaultValue: "Every workspace from classic cmux is already open here.", bundle: .module.inAppLanguage) }
     static var nothingSaved: String { String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage) }
     static var settingsComplete: String { String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage) }
-    static var failed: String { String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage) }
+    static var failed: String { String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t finish importing from classic cmux. Try again.", bundle: .module.inAppLanguage) }
     static var cloudVMsStay: String {
         String(localized: "classicImport.toast.cloudVMsStay",
                defaultValue: "Cloud VM workspaces stay in classic cmux; cmux-next can’t open them yet.", bundle: .module.inAppLanguage)

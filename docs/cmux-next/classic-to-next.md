@@ -19,11 +19,17 @@ back. When cmux-next already has workspaces of your own, they keep their place
 and classic's are added at the bottom of the sidebar (pinned ones stay
 pinned). Set `CMUX_NEXT_CLASSIC_MIGRATION=0` to turn it off.
 
-To bring workspaces over by hand, run **Import Workspaces from Classic cmux**
-in cmux-next's command palette, or `cmux workspace import-classic`. It opens
-every workspace from classic's last saved session that is not open here (one
-you closed here comes back), never a duplicate, and shows a toast when it
-finishes.
+To retry a missed or declined import, run **Import Settings and Workspaces
+from Classic cmux** in the command palette, or `cmux workspace import-classic`.
+Choose **Settings Only** to bring over the Classic terminal configuration
+and fill in missing settings and shortcuts without reopening any workspaces.
+Existing cmux-next settings take precedence. Classic font magnification is
+applied once to the terminal font and interface text within their supported
+ranges. For example, 120% turns a 15-point terminal font into 18 points.
+
+Choose **Import** to also open every workspace from Classic’s last saved
+session that is missing here. A workspace you closed here comes back.
+Workspaces that are already open stay open without duplicates.
 
 - Terminals open in their folders. A command that was running doesn't start
   again. A terminal's saved scrollback prints once above its first prompt, as
