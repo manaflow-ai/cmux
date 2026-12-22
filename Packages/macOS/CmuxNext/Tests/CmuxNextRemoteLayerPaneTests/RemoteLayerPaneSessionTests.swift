@@ -55,6 +55,8 @@ struct RemoteLayerPaneSessionTests {
         let pid: pid_t
         /// The build each start reports as in Preview (nil: one the person uses).
         let preview: RemoteLayerHelperSigner?
+        /// Whether that build's code is reported as not sealed.
+        let previewNotSealed: Bool
         /// What a refused start throws (``refuseStarts()``).
         private let refusal = Mutex<(any Error)?>(nil)
 
@@ -62,9 +64,10 @@ struct RemoteLayerPaneSessionTests {
         let app: String?
 
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, app: String? = nil) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, previewNotSealed: Bool = false, app: String? = nil) {
             self.pid = pid
             self.preview = preview
+            self.previewNotSealed = previewNotSealed
             self.app = app
         }
 
@@ -88,7 +91,7 @@ struct RemoteLayerPaneSessionTests {
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: app)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: previewNotSealed, app: app)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {

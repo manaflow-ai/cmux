@@ -20,7 +20,8 @@ public final class RemoteLayerSurface {
     /// with cmux's only when the view draws it in time.
     public var onLiveResize: ((Bool) -> Void)?
     /// What the pane shows beyond the view while the view has not caught up with a larger pane (the first frames of a
-    /// live resize, when the view draws slower than cmux). Nil: the pane's background (``Theme/background``).
+    /// live resize, when the view draws slower than cmux), and what glass in the view samples where nothing of the view is
+    /// under it. Nil: clear, so what cmux draws under the pane shows (PROTOCOL.md, "The pane's background").
     public var backgroundColor: NSColor? {
         didSet { paintCanvas() }
     }
