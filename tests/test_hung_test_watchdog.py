@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import pathlib
 import select
@@ -590,36 +589,6 @@ class WatchdogProcessTests(unittest.TestCase):
             output,
         )
         self.assertTrue(wait_for_exit(int(pid_file.read_text())), "child survived cancellation")
-
-    def test_a_crashed_test_process_prints_its_open_tests_and_stack(self) -> None:
-        # cmux#87912's third try: CmuxMobileLiveTests ended on signal 11 and the log held no stack.
-        report = "\n".join([json.dumps({"app_name": "swiftpm-testing-helper"}), json.dumps({
-            "exception": {"type": "EXC_BAD_ACCESS", "signal": "SIGSEGV"},
-            "faultingThread": 1,
-            "usedImages": [{"name": "CmuxMobileLiveTests"}],
-            "threads": [{"frames": []}, {"queue": "com.apple.main-thread", "frames": [
-                {"imageIndex": 0, "symbol": "Wire.answers(_:)", "sourceFile": "/x/Wire.swift", "sourceLine": 52},
-                {"imageIndex": 0, "imageOffset": 4096}]}],
-        })])
-        command = textwrap.dedent("""
-            import pathlib, sys
-            print("\u25c7 Test opens() started.", flush=True)
-            print("error: Process 'swiftpm-testing-helper' exited with unexpected signal code 11", flush=True)
-            folder = pathlib.Path.home() / "Library/Logs/DiagnosticReports"
-            folder.mkdir(parents=True)
-            (folder / "swiftpm-testing-helper-1.ips").write_text(sys.argv[1])
-            sys.exit(1)
-        """)
-        with tempfile.TemporaryDirectory() as home:
-            done = subprocess.run(
-                [sys.executable, str(SCRIPT), "--stall-seconds", "60", "--label", "kit", "--",
-                 sys.executable, "-c", command, report],
-                env={**os.environ, "HOME": home}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("opens()  (started", done.stdout)
-        self.assertIn("Thread 1 crashed (com.apple.main-thread):", done.stdout)
-        self.assertIn("Wire.answers(_:) (Wire.swift:52)", done.stdout)
-        self.assertIn("ended on signal 11", done.stdout)
 
     def test_requires_a_bound(self) -> None:
         completed = self.watchdog(command=["true"])

@@ -20,11 +20,6 @@ is done (SwiftPM's "Build complete!" or the first test event), no test starting
 or finishing for that long is a hang even while something keeps printing. The
 annotation then names the tests that started and did not finish and says "made
 no progress".
-
-A test process that crashes ends the run with only SwiftPM's "exited with
-unexpected signal code 11" in the log. The wrapper keeps the command's exit
-code, and prints the tests that were open and the crashed thread's stack from
-the report macOS writes (`~/Library/Logs/DiagnosticReports`).
 """
 
 from __future__ import annotations
@@ -32,7 +27,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import errno
-import json
 import os
 import pty
 import re
@@ -81,11 +75,6 @@ XCTEST_SUITE = re.compile(r"^\s*Test Suite '[^']+' (?:started|passed|failed)\b")
 # SwiftPM's last build line; the stall clock starts here, so a slow compile or
 # link is bounded only by the total timeout.
 BUILD_COMPLETE = re.compile(r"^(?:\[\d+/\d+\] )?Build complete!")
-
-# SwiftPM's line for a test process a signal ended.
-CRASHED = re.compile(r"exited with unexpected signal code (?P<signal>\d+)")
-CRASH_REPORTS = Path("Library/Logs/DiagnosticReports")
-MAX_CRASH_FRAMES = 40
 
 # Process names worth a stack sample: the XCTest bundle runner and the Swift
 # Testing helper SwiftPM launches. Everything else in the group is a driver.
@@ -375,61 +364,6 @@ def sample_stacks(
             out.line("::endgroup::")
 
 
-def crash_stack(text: str) -> list[str]:
-    """The crashed thread's stack from a macOS `.ips` report: a JSON header line, then a JSON body."""
-    body = json.loads(text.split("\n", 1)[1])
-    threads = body.get("threads") or []
-    index = body.get("faultingThread", 0)
-    thread = threads[index]
-    images = body.get("usedImages") or []
-    exception = body.get("exception") or {}
-    head = f"{exception.get('type', '?')} {exception.get('signal', '')} {exception.get('subtype', '')}".rstrip()
-    lines = [head, f"Thread {index} crashed ({thread.get('queue') or thread.get('name') or 'unnamed'}):"]
-    frames = thread.get("frames") or []
-    for number, frame in enumerate(frames[:MAX_CRASH_FRAMES]):
-        at = frame.get("imageIndex", -1)
-        image = images[at].get("name", "?") if 0 <= at < len(images) else "?"
-        place = frame.get("symbol") or f"+{frame.get('imageOffset', '?')}"
-        if frame.get("sourceFile"):
-            place += f" ({Path(frame['sourceFile']).name}:{frame.get('sourceLine', '?')})"
-        lines.append(f"  {number:2} {image}  {place}")
-    if len(frames) > MAX_CRASH_FRAMES:
-        lines.append(f"  ... {len(frames) - MAX_CRASH_FRAMES} more frames")
-    return lines
-
-
-def print_crash(since: float, out: Output, wait_seconds: float) -> None:
-    """The stack of a test process that crashed after `since` (epoch seconds). ReportCrash writes the
-    report a few seconds after the process ends, so this waits up to `wait_seconds` for it."""
-    folder = Path.home() / CRASH_REPORTS
-    end = time.monotonic() + wait_seconds
-    problem = "no report was written"
-    while True:
-        try:
-            reports = sorted((path.stat().st_mtime, path) for path in folder.glob("*.ips")
-                             if TEST_PROCESS.search(path.name))
-        except OSError as error:
-            reports, problem = [], str(error)
-        for written, path in reversed(reports):
-            if written < since:
-                break
-            try:
-                lines = crash_stack(path.read_text(encoding="utf-8", errors="replace"))
-            except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
-                # Half written: read again on the next pass.
-                problem = f"{path.name} could not be read ({type(error).__name__})"
-                continue
-            out.line(f"::group::Crash report {path.name}")
-            for text in lines:
-                out.line(text)
-            out.line("::endgroup::")
-            return
-        if time.monotonic() >= end:
-            out.line(f"No crash report for the test process: {problem}.")
-            return
-        time.sleep(0.5)
-
-
 def child_environment() -> dict[str, str]:
     env = os.environ.copy()
     # On a terminal SwiftPM redraws one progress line and Swift Testing emits
@@ -493,16 +427,13 @@ def run(
     log_path: Optional[Path],
     stall_seconds: float = 0,
     drain_seconds: float = 2.0,
-    crash_wait_seconds: float = 20,
 ) -> int:
     out = Output()
     progress = TestProgress()
     log = log_path.open("wb") if log_path else None
     process, fd = spawn(command, out)
     started = last_output = last_progress = time.monotonic()
-    started_at = time.time()
     seen_events = 0
-    crash_signal: Optional[str] = None
     exited_at: Optional[float] = None
     pending = b""
     eof = False
@@ -518,7 +449,7 @@ def run(
     previous = {signum: signal.signal(signum, on_signal) for signum in watched}
 
     def consume(chunk: bytes) -> None:
-        nonlocal pending, crash_signal
+        nonlocal pending
         out.write_bytes(chunk)
         if log:
             log.write(chunk)
@@ -526,17 +457,7 @@ def run(
         pending += chunk
         *complete, pending = pending.split(b"\n")
         for raw in complete:
-            line = raw.decode("utf-8", "replace")
-            crashed = CRASHED.search(line)
-            if crashed and crash_signal is None:
-                crash_signal = crashed["signal"]
-                # Now, before another test process's lines close tests of the same name.
-                state = progress.in_flight()
-                out.line(f"::group::{label}: tests in flight when the test process crashed")
-                for text in format_report(state, time.monotonic()):
-                    out.line(text)
-                out.line("::endgroup::")
-            progress.feed(line)
+            progress.feed(raw.decode("utf-8", "replace"))
 
     def report(heading: str) -> InFlight:
         if pending:
@@ -560,11 +481,6 @@ def run(
                 # A detached descendant can hold the pipe open after the test
                 # process exits; it does not extend the step.
                 if eof or now - max(exited_at, last_output) >= drain_seconds:
-                    if crash_signal is not None and status != 0:
-                        print_crash(started_at, out, crash_wait_seconds)
-                        title = escape_property(f"Crashed test process in {label}")
-                        out.line(f"::error title={title}::" + escape_annotation(
-                            f"{label}: a test process ended on signal {crash_signal}; its stack is above"))
                     return status if status >= 0 else 128 - status
             else:
                 if timeout_seconds and now - started >= timeout_seconds:

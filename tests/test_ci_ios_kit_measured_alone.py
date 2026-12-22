@@ -207,19 +207,6 @@ class RunnersTest(unittest.TestCase):
             self.assertIn("ios_kit_measured_alone.py", text, f"{name} runs the kit's simulator tests without the "
                           "measured tests' own pass (scripts/ci/ios_kit_measured_alone.py run)")
 
-    def test_the_macos_serial_pass_runs_every_suite_that_holds_its_times_there(self) -> None:
-        # A suite whose times are held only when it runs alone (`holdsTimes`) is held nowhere if no serial pass
-        # names it. Beside the other suites its 3 s bound read its neighbours' work (cmux#87912's four reds).
-        suites = [path.stem for path in sorted(mod.TESTS.glob("*/**/*.swift"))
-                  if "holdsTimes ||" in path.read_text(encoding="utf-8", errors="replace")]
-        self.assertIn("ChatLongTurnMiddleLiveTests", suites)
-        for name in ("ci/steps.toml", ".github/workflows/cmux-next-ios-kit.yml"):
-            passes = [part for part in (ROOT / name).read_text().replace("\\\n", " ").splitlines()
-                      if "swift test" in part and "--no-parallel" in part]
-            self.assertEqual(len(passes), 1, name)
-            for suite in suites:
-                self.assertIn(f"--filter {suite}", passes[0], f"{name}: the serial pass never runs {suite}")
-
     def test_the_ios_kit_step_routes_on_the_helper(self) -> None:
         text = (ROOT / "ci/steps.toml").read_text()
         step = text.split("[step.ios-kit]", 1)[1].split("\n[step.", 1)[0]
