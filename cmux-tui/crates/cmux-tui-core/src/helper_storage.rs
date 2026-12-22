@@ -450,7 +450,7 @@ fn check_format(format: u32) -> Result<(), Refusal> {
     if format > FORMAT_VERSION {
         return Err(Refusal::new(
             "storage_newer",
-            "a newer cmux wrote this storage; update cmux to use it",
+            "this storage is in a newer format than this cmux reads; it was left as it is",
         ));
     }
     Ok(())
