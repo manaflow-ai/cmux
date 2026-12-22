@@ -191,7 +191,8 @@ A link in a helper opens in cmux, as a link clicked in a cmux terminal does: the
 (`browser.openLinksInCmuxBrowser`, the hosts to open in cmux and the URLs to always open outside), and a cmux browser
 tab opens beside the helper's pane. Send `link.open` with the URL; cmux opens it and answers nothing. cmux takes only
 `http` and `https` links with a host; a file, `mailto:` or app link is yours to open with the system (`NSWorkspace`).
-No card asks first: the helper is one the person added. A cmux that sends no `hello.links` does not know the message
+No card asks first: the helper is one the person added. A build in Preview opens none: cmux drops its `link.open`
+without an answer, and the SDK does not open it elsewhere. A cmux that sends no `hello.links` does not know the message
 and skips it, so open links yourself there.
 
 ```json

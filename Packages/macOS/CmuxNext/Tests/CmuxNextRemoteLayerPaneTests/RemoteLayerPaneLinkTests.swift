@@ -34,4 +34,25 @@ struct RemoteLayerPaneLinkTests {
         #expect(opened.map(\.1) == [false, true])
         #expect(opened.allSatisfy { $0.2 === session.view })
     }
+
+    /// A build in Preview opens no link: the person's clicks never reach it, so a link it sends is its own doing. Once
+    /// the person uses the build, the same helper's links open.
+    @Test func aBuildInPreviewOpensNoLink() async throws {
+        let build = RemoteLayerHelperSigner(identifier: "stand-in", teamID: nil, cdhash: String(repeating: "c", count: 40), path: "/x")
+        let (session, helper, window) = try await Stand.running(Stand.StandInLauncher(preview: build))
+        defer { window.close() }
+        #expect(session.preview != nil)
+        var opened: [URL] = []
+        session.onOpenLink = { url, _, _ in opened.append(url) }
+        helper.send(.openLink(.init(url: "https://example.com/from-preview")))
+        // A title sent after it arriving shows the link was taken in, and refused.
+        helper.send(.title(.init(text: "after-link")))
+        try await Stand.until { session.tabTitle == "after-link" }
+        #expect(opened.isEmpty)
+
+        session.usePreviewedBuild()
+        helper.send(.openLink(.init(url: "https://example.com/approved")))
+        try await Stand.until { opened.count == 1 }
+        #expect(opened.map(\.absoluteString) == ["https://example.com/approved"])
+    }
 }

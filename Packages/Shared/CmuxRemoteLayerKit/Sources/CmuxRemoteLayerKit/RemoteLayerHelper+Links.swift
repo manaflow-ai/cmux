@@ -23,7 +23,8 @@ extension RemoteLayerHelper {
     /// Opens `url` as a link clicked in the helper's pane: an `http` or `https` link in cmux, by the person's link
     /// settings; any other link, or any link while cmux is not connected (or is older and does not open links), with
     /// the system (`NSWorkspace`). `background` opens a cmux browser tab without selecting it, as a Command-click does.
-    /// Use it instead of `NSWorkspace.shared.open` in AppKit code.
+    /// Use it instead of `NSWorkspace.shared.open` in AppKit code. A link sent to cmux is never also opened here: while
+    /// the build is in Preview cmux drops it, and it opens nowhere.
     public func open(_ url: URL, background: Bool = false) {
         if !sendLink(url, background: background) { openOutside(url) }
     }
