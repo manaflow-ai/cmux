@@ -89,7 +89,7 @@ final class FilesPaneService: InternalPageProvider {
         if let selection = pendingSelection {
             pendingSelection = nil
             switch FileOpenKind(url: selection) {
-            case .markdown, .web, .preview, .editor:
+            case .markdown, .web, .preview, .editor, .office:
                 tab.initialFile = selection.lastPathComponent
             case .folder, .app, .other, .none:
                 break

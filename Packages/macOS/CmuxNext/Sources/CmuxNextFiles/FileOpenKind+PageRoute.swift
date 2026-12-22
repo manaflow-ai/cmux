@@ -12,6 +12,8 @@ extension FileOpenKind {
         case editor
         /// The browser previews an image, PDF or media file.
         case preview
+        /// The system Quick Look panel previews a local Office document.
+        case quickLook
 
         /// Chooses the view before file access. The Markdown page supports `.md` and `.markdown`;
         /// other Markdown aliases keep the code editor. Remote callers may restrict browser routes.
@@ -22,6 +24,7 @@ extension FileOpenKind {
             case .web: self = .renderedPage
             case .markdown: self = ["md", "markdown"].contains((fileName as NSString).pathExtension.lowercased()) ? .markdown : .editor
             case .preview: self = .preview
+            case .office: self = .quickLook
             default: self = .editor
             }
         }

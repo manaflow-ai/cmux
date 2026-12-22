@@ -37,6 +37,9 @@ struct FileOpenAsTextTests {
         ("notes.mkdn", .editor, .editor),
         ("main.swift", .editor, .editor),
         ("shot.png", .preview, .preview),
+        ("report.docx", .quickLook, .quickLook),
+        ("budget.xlsx", .quickLook, .quickLook),
+        ("slides.pptx", .quickLook, .quickLook),
     ])
     func openAsTextRoutesARenderedPageToTheCodeEditor(name: String, open: FilePageOpener.Route, asText: FilePageOpener.Route) {
         #expect(FilePageOpener.route(for: Self.url(name), userChose: true) == open)
