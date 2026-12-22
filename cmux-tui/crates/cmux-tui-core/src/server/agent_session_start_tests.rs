@@ -17,9 +17,6 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(start_policy(false, true, None, false), None);
     assert_eq!(start_policy(false, false, Some("fullAccess"), false), Some("ask"));
     assert_eq!(start_policy(false, false, Some("fullAccess"), true), None);
-    assert_eq!(start_policy(false, false, Some("standard"), true), None);
-    assert_eq!(start_policy(false, false, Some("ask"), true), Some("ask"));
-    assert_eq!(start_policy(false, false, None, true), Some("ask"));
     let parsed = |mode: &str| {
         serde_json::from_value::<StartParams>(
             json!({"surface": 1, "cwd": "/w", "permission_mode": mode}),
@@ -28,26 +25,6 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     };
     assert_eq!(parsed("fullAccess").ok(), Some(true));
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
-}
-
-/// A keyed SSH start keeps the mode acpmux selected at `session/new`; only an unkeyed remote
-/// start needs the asking-mode settle that protects Mac and SSH starts.
-#[test]
-fn a_keyed_ssh_start_keeps_its_start_mode() {
-    assert!(keeps_start_mode(false, false, true));
-    assert!(keeps_start_mode(false, true, false));
-    assert!(keeps_start_mode(true, false, false));
-    assert!(!keeps_start_mode(false, false, false));
-}
-
-/// Keyed SSH standard follows the owner Cloud settlement path, while Full access keeps the
-/// machine's configured mode and an unkeyed start cannot request either behavior.
-#[test]
-fn a_keyed_ssh_standard_start_settles_away_from_full_access() {
-    assert!(uses_standard_mode_settlement(false, true, Some("standard")));
-    assert!(uses_standard_mode_settlement(true, false, Some("standard")));
-    assert!(!uses_standard_mode_settlement(false, true, Some("fullAccess")));
-    assert!(!uses_standard_mode_settlement(false, false, Some("standard")));
 }
 
 /// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
