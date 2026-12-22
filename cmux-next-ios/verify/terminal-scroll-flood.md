@@ -191,7 +191,7 @@ touch):
 | What | Before (simulator, iPhone 17 Pro) | After |
 | --- | --- | --- |
 | the scroll indicator held and dragged through 4,000 rows | 37 frames with background where the terminal has rows (the page moved up to 313 rows a frame; the frame holds 53 beyond the page) | 0; the frame stood off its rows in 25 to 45 frames, with the page |
-| older rows arriving under a reader at rest | Jump to bottom hidden and shown again inside every rebuild | stays |
+| older rows arriving under a reader at rest | Jump to bottom hidden and shown again inside every rebuild | stays (2026-12-22: until the page is placed. A page clamped on its way there still hid it, and in one run it did not come back) |
 | the line at the top of the page after a rebuild of wrapped lines | another line (48 pt) in 1 or 2 of 7 rebuilds | the same line after every rebuild (7 a run; iPhone 17 Pro and iPhone 16e) |
 
 1. **UIKit's own moves had no gate.** A move the screen makes waits for the frame that covers

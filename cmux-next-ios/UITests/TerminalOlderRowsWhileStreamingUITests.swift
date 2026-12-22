@@ -585,6 +585,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sum("reader-drained."), 3, "held output was not fed to its end after the key, the Send and the Clear: \(counters)")
         XCTAssertEqual(sum("reader-drain-late."), 0, "held output was not on screen in time: \(counters)")
         XCTAssertEqual(scroll["jumpRowMissingFrames"] as? Int, 0, "frames without Jump to bottom on a page away from the prompt")
+        XCTAssertEqual(scroll["jumpRowBlinks"] as? Int, 0, "Jump to bottom was hidden and shown in one step")
         XCTAssertNotNil(echoMax, "the key's echo was never on screen")
     }
 
@@ -752,6 +753,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertLessThanOrEqual(over.count, 2, "\(over.count) fetches asked for more rows than the phone's copy holds (\(held)): fetch after fetch at its limit, asked \(over.compactMap { $0["asked"] as? Int }), replays of \(over.compactMap { $0["bytes"] as? Int }) bytes")
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
         XCTAssertEqual(scroll["jumpRowMissingFrames"] as? Int, 0, "frames without Jump to bottom on a page away from the prompt: \(timeline.filter { $0.contains("jump to bottom") })")
+        XCTAssertEqual(scroll["jumpRowBlinks"] as? Int, 0, "Jump to bottom was hidden and shown in one step: \(timeline.filter { $0.contains("jump to bottom") })")
         let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
         XCTAssertFalse(phases.keys.filter { $0.hasPrefix("reading") }.isEmpty, "the page was never at rest above the prompt: \(phases.keys.sorted())")

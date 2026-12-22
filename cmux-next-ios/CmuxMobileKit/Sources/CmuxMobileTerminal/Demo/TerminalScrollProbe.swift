@@ -113,6 +113,9 @@ public final class TerminalScrollProbe {
         public var thumbOverBar: CGFloat?
         /// The page is away from the prompt and Jump to bottom is not in the stack.
         public var jumpRowMissing = false
+        /// How many times that row was taken away so far, and whether it shows now.
+        public var jumpRowHides = 0
+        public var jumpRowShows = false
         /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
         public var rebuilding = false
         /// How far rebuilds have moved the content under the page so far (points, summed).
@@ -191,6 +194,8 @@ public final class TerminalScrollProbe {
     /// Frames without Jump to bottom on a page away from the prompt, past the first 30 in a row
     /// (SwiftUI says a show a frame or two after the screen decided it).
     private var jumpRowMissing = (frames: 0, run: 0)
+    /// Frames that took the row away and have it again (a hide and a show in one step), and the hides heard of.
+    private var jumpRowBlinks = (frames: 0, hides: 0)
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
@@ -621,6 +626,8 @@ public final class TerminalScrollProbe {
         }
         jumpRowMissing.run = sample.jumpRowMissing ? jumpRowMissing.run + 1 : 0
         if jumpRowMissing.run > 30 { jumpRowMissing.frames += 1 }
+        if sample.jumpRowHides > jumpRowBlinks.hides, sample.jumpRowShows { jumpRowBlinks.frames += 1 }
+        jumpRowBlinks.hides = sample.jumpRowHides
         if sample.legibleTop < 0 {
             topBounce.frames += 1
             topBounce.pagePt = max(topBounce.pagePt, Double(-sample.legibleTop))
@@ -1068,7 +1075,7 @@ public final class TerminalScrollProbe {
                               "bandPt": tenth(topBounce.bandPt), "thumbFrames": topBounce.thumbFrames,
                               "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
-                "jumpRowMissingFrames": jumpRowMissing.frames,
+                "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }

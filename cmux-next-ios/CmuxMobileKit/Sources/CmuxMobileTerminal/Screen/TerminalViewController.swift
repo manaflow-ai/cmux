@@ -550,6 +550,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
         sample.topLift = topBounceLift
         sample.jumpRowMissing = model.isScrolledUp && !jumpRowShown && !model.isTUI
+        sample.jumpRowHides = model.jumpRowHides
+        sample.jumpRowShows = model.isScrolledUp
         if let thumb = scrollProbeThumb, thumb.alpha > 0.01, !thumb.isHidden {
             sample.thumbOverBar = chromeTop - (scrollView.convert(thumb.frame.origin, to: view).y - topBounceLift)
         }
@@ -2913,13 +2915,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             guard let self, !self.replayGate.isReplaying, self.replayRowsEpoch == epoch else { return }
             self.reportOverdue = true
             self.judgeOlderFetch()
-            if self.rebuildAwaitsReport {
-                self.probeNote("no report after the replay: rows placed with the count at hand")
-                self.placeRebuiltRows()
-            } else if self.readingMarkAwaitsReport {
-                self.restoreReadingMark()
-                self.updateDocument()
-                self.applyScroll()
+            self.puttingReaderBack {
+                if self.rebuildAwaitsReport {
+                    self.probeNote("no report after the replay: rows placed with the count at hand")
+                    self.placeRebuiltRows()
+                } else if self.readingMarkAwaitsReport {
+                    self.restoreReadingMark()
+                    self.updateDocument()
+                    self.applyScroll()
+                }
             }
         }
     }
@@ -3025,12 +3029,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if self.heardMidReplayReport(rows: rows?.count ?? 0) { return }
             #endif
             guard self.placeAwaitsRows else { return }
-            if self.rebuildAwaitsReport {
-                self.placeRebuiltRows()
-            } else if self.readingMarkAwaitsReport {
-                self.restoreReadingMark()
-                self.updateDocument()
-                self.applyScroll()
+            self.puttingReaderBack {
+                if self.rebuildAwaitsReport {
+                    self.placeRebuiltRows()
+                } else if self.readingMarkAwaitsReport {
+                    self.restoreReadingMark()
+                    self.updateDocument()
+                    self.applyScroll()
+                }
             }
         }
         if !asked { replayRows = (true, nil) }
@@ -3244,17 +3250,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             self.model.mirrorPlaced()
             self.outputSinceProbe = true
             self.originScanDue = true
-            if self.rebuildKeepsPage {
-                self.placeRebuiltRows(late: true)
-            } else {
-                self.rebuild = nil
-                self.updateDocument()
-                if self.restoreDue {
-                    self.restoreReadingMark(late: true)
+            self.puttingReaderBack {
+                if self.rebuildKeepsPage {
+                    self.placeRebuiltRows(late: true)
+                } else {
+                    self.rebuild = nil
                     self.updateDocument()
+                    if self.restoreDue {
+                        self.restoreReadingMark(late: true)
+                        self.updateDocument()
+                    }
                 }
+                self.applyScroll()
             }
-            self.applyScroll()
             if let held = self.freezeView, !self.restorePending { self.releaseHeldFrameAtCap(ObjectIdentifier(held), recover: true) }
         }
     }
@@ -3429,11 +3437,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         reportColumns = surface.grid.columns
         let restoring = readingMarkAwaitsReport
         if rebuildAwaitsReport {
-            placeRebuiltRows()
+            puttingReaderBack { placeRebuiltRows() }
+        } else if restoring {
+            puttingReaderBack {
+                restoreReadingMark()
+                updateDocument()
+                applyScroll()
+            }
         } else {
-            if restoring { restoreReadingMark() }
             updateDocument()
-            if restoring { applyScroll() }
         }
         if restoring { probeNote(String(format: "after the replay's report: state=%@ off=%.0f of %.0f, %d rows; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, total, probeTopRow)) }
         #if DEBUG
@@ -3544,12 +3556,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     self.updateDocument()
                 }
             }
-            if self.rebuildAwaitsReport {
-                self.placeRebuiltRows(late: true)
-            } else if self.restoreDue {
-                self.restoreReadingMark(late: true)
-                self.updateDocument()
-                self.applyScroll()
+            self.puttingReaderBack {
+                if self.rebuildAwaitsReport {
+                    self.placeRebuiltRows(late: true)
+                } else if self.restoreDue {
+                    self.restoreReadingMark(late: true)
+                    self.updateDocument()
+                    self.applyScroll()
+                }
             }
             self.releaseHeldFrameAtCap(held, recover: true)
         }
@@ -4802,12 +4816,28 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if dragPinsToComposer { targetContentOffset.pointee = scrollView.contentOffset }
     }
 
+    /// A reader's rows are being put back (`puttingReaderBack`).
+    private var placingReader = false
+
+    /// Puts a reader back on their rows after a replay, in one step. On the way the page can be
+    /// clamped to the end of a shorter document and moved back (the place is no longer kept by
+    /// then): Jump to bottom was hidden and shown inside the step. It is decided once, by where
+    /// the page ends up.
+    private func puttingReaderBack(_ place: () -> Void) {
+        guard !placingReader else { return place() }
+        placingReader = true
+        place()
+        placingReader = false
+        if !model.isTUI { placeScrollButton() }
+    }
+
     /// Jump to bottom for where the page is. Not while a reader's rows are being rebuilt: a
     /// reset's replay takes the scroll model back to the prompt until their place is put back
     /// (`restoreReadingMark`), but the reader has gone nowhere. The row left, the composer
     /// shrank, and both came back at every arrival of older rows under a reader at rest
     /// (Aziz, 2026-12-15, "a blinking-ish effect").
     private func placeScrollButton() {
+        if placingReader { return }
         if model.isScrolledUp, readingMark != nil || pendingRestore != nil { return }
         setScrollButton(visible: scrollButtonVisibility.update(
             offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
@@ -4836,15 +4866,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // 250 jumps drew it on the first moved frame; SwiftUI's own pass
         // came one frame later).
         guard !visible, let host = jumpRowHost?.view else { return }
-        model.jumpRowHides += 1
         UIView.performWithoutAnimation {
-            // SwiftUI's pass now; the pill and its row go here. A show that
-            // follows in this turn is a change to it by the count.
+            // SwiftUI's pass now; the pill and its row go here.
             host.setNeedsLayout()
             host.layoutIfNeeded()
             setJumpPill(shown: false)
             setJumpRowSpace()
         }
+        // Counted once they are gone: a show that follows in this turn, or came inside that pass,
+        // is a change to the row's view by the count.
+        model.jumpRowHides += 1
         updateBottomBacking()
     }
 
