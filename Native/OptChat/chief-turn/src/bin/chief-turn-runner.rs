@@ -152,7 +152,7 @@ fn main() {
             "PATH",
             "/home/chief/.local/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin",
         ),
-        ("AGENT_HUB_URL", "http://100.127.110.65:8790"),
+        ("AGENT_HUB_URL", "http://100.64.0.211:8790"),
         (
             "AGENT_HUB_TOKEN_FILE",
             "/home/chief/.config/agent-hub/token",
