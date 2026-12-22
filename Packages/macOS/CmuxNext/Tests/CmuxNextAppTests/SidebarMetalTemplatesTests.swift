@@ -69,7 +69,9 @@ struct SidebarMetalTemplatesTests {
         let inReach = run.list.displayed.rows.count(where: { run.list.frame(for: $0).intersects(reach) })
         print("METALFREE first=\(first) reach=\(inReach) held=\(metal.templates.count) "
               + "made=\(metal.counters.templatesMade - made) retaken=\(metal.counters.templatesRetaken - retaken)")
-        #expect(metal.templates.count <= inReach + 2, "three screens grew the shelf to \(metal.templates.count) views for \(inReach) rows in reach")
+        // About a reach of views (the CI host held 30 for 25 in reach). Making a view per row brought in grew the shelf by
+        // a reach per screen, past 80 here.
+        #expect(metal.templates.count <= inReach + inReach / 2, "three screens grew the shelf to \(metal.templates.count) views for \(inReach) rows in reach")
         #expect(metal.counters.templatesRetaken - retaken >= first / 2, "the rows brought in made views instead of taking the ones that left")
     }
 

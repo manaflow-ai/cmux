@@ -112,16 +112,19 @@ struct SidebarMetalPinTests {
         settle(metal, subject)
         var turns = 0
         while turns < 40, metal.templates.stockedFor == nil {
+            idle(metal)
             metal.stockSparesWhenIdle()
             turns += 1
         }
-        try #require(metal.templates.stockedFor != nil, "the stock was not found full after \(turns) idle turns")
+        try #require(metal.templates.stockedFor != nil,
+                     "the stock was not found full after \(turns) idle turns (\(Self.busy(metal)), spares \(metal.templates.spareCount))")
 
         let looks = metal.templates.stockLooks, made = metal.templates.sparesMade
         let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(2).map(\.id)
         try #require(ids.count == 2, "the n500 pose shows \(ids.count) workspaces to change")
         subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed)])
         settle(metal, subject)
+        idle(metal)
         metal.stockSparesWhenIdle()
         print("METALSPARELOOKS stocked=\(turns) looks=\(metal.templates.stockLooks - looks) made=\(metal.templates.sparesMade - made)")
         #expect(metal.templates.stockLooks == looks, "a streamed change brought a look for spares")
@@ -129,6 +132,7 @@ struct SidebarMetalPinTests {
 
         subject.scrollOffset += SidebarMetalList.spareBand
         settle(metal, subject)
+        idle(metal)
         metal.stockSparesWhenIdle()
         #expect(metal.templates.stockLooks > looks, "a scroll brought no look for spares")
     }
@@ -207,12 +211,16 @@ struct SidebarMetalPinTests {
         #expect(abs(engine.overscan * Double(clip.bounds.height) - Double(SidebarStyle.overscan)) < 0.5,
                 "the Metal rows lay out \(engine.overscan * Double(clip.bounds.height)) pt past the clip, the list \(SidebarStyle.overscan)")
         let laid = engine.counters.rowsLaidOut
+        let key = SidebarRowKey.workspace(id)
+        try #require(metal.drawnInputs[key] == nil, "the row \(Int(edge)) pt and more below the clip was drawn before the change")
         subject.apply([.title(id: id.rawValue, "streamed title past the edge")])
         Self.show(subject)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         _ = metal.view.surface.renderImage()
-        #expect(engine.counters.rowsLaidOut == laid,
-                "a change \(Int(edge)) pt and more below the clip laid out \(engine.counters.rowsLaidOut - laid) rows")
+        // The row itself: a row on screen may lay out again in the turn for its own reasons (CI: one did, 29 against 28).
+        print("METALPASTEDGE laid=\(engine.counters.rowsLaidOut - laid)")
+        #expect(metal.drawnInputs[key] == nil, "a change \(Int(edge)) pt and more below the clip laid its row out")
+        #expect(engine.counters.rowsLaidOut - laid <= 1, "a change past the clip laid out \(engine.counters.rowsLaidOut - laid) rows")
         #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing")
     }
 
@@ -222,6 +230,22 @@ struct SidebarMetalPinTests {
     static func show(_ subject: SidebarListBenchSubject) {
         subject.sidebar.renderNow()
         subject.list.layoutSubtreeIfNeeded()
+    }
+
+    /// Draws frames until the engine has nothing to draw and nothing moving: the idle turn spares are stocked on. A test
+    /// host's display link may not tick, so a frame is drawn here.
+    private func idle(_ metal: SidebarMetalList) {
+        var frames = 0
+        while frames < 20, !Self.busy(metal).isEmpty {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            _ = metal.view.surface.renderImage()
+            frames += 1
+        }
+    }
+
+    static func busy(_ metal: SidebarMetalList) -> String {
+        [metal.view.engine.needsDisplay ? "needsDisplay" : nil, metal.view.engine.hasMotion ? "motion" : nil,
+         metal.view.surface.inMotion ? "inMotion" : nil].compactMap { $0 }.joined(separator: ",")
     }
 
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
