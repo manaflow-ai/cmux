@@ -72,5 +72,39 @@ final class W: NSWindow {
         strip.assert_not_called()
 
 
+
+    def test_git_grep_fast_path_handles_deleted_symlink_and_color_config(self) -> None:
+        import os
+        import subprocess
+        import tempfile
+
+        bad = 'final class W: NSWindow { override func addChildWindow(_ c: NSWindow, ordered: NSWindow.OrderingMode) {} }\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', '-C', str(root), 'init', '-q'], check=True)
+            mod = root / 'Packages/macOS/CmuxNext/Sources/M'
+            mod.mkdir(parents=True)
+            (mod / 'Real.swift').write_text(bad)
+            (mod / 'Deleted.swift').write_text(bad)
+            ext = root / 'ext_nil.swift'
+            ext.write_text(bad.replace('addChildWindow', 'removeChildWindow'))
+            (mod / 'Sym.swift').symlink_to(ext)
+            subprocess.run(['git', '-C', str(root), 'add', 'Packages'], check=True)
+            (mod / 'Deleted.swift').unlink()
+
+            prev_cfg = os.environ.get('GIT_CONFIG_PARAMETERS')
+            os.environ['GIT_CONFIG_PARAMETERS'] = "'color.ui=always' 'color.grep=always'"
+            try:
+                hits = checker.check_root(root, [])
+            finally:
+                if prev_cfg is None:
+                    os.environ.pop('GIT_CONFIG_PARAMETERS', None)
+                else:
+                    os.environ['GIT_CONFIG_PARAMETERS'] = prev_cfg
+            self.assertEqual(len(hits), 2, hits)
+            self.assertTrue(any('Real.swift' in h for h in hits), hits)
+            self.assertTrue(any('Sym.swift' in h for h in hits), hits)
+
+
 if __name__ == "__main__":
     unittest.main()
