@@ -1,4 +1,5 @@
 import CmuxNextDaemon
+import CmuxNextCloudUI
 import CmuxNextRemote
 import CmuxNextSidebar
 

@@ -12,15 +12,15 @@ public import Observation
 @MainActor
 @Observable
 public final class ClassicCloudMachineSession {
-    let machineID: String
-    var name: String
-    let daemon: DaemonService
+    public let machineID: String
+    public var name: String
+    public let daemon: DaemonService
     @ObservationIgnored private let vms: CloudClassicVMs
     @ObservationIgnored private let link: ClassicCloudMachineLink
     @ObservationIgnored private let deviceFingerprint: @Sendable () async throws -> String
     @ObservationIgnored private let deviceName: String
-    private(set) var status: String = "offline"
-    var autoConnect = true
+    public private(set) var status: String = "offline"
+    public var autoConnect = true
 
     public init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, pathsRoot: URL, daemon: DaemonService,
          deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String) {
