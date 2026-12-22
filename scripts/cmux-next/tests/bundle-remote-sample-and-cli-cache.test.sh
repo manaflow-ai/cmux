@@ -37,9 +37,18 @@ while [[ \$# -gt 0 ]]; do
   esac
 done
 mkdir -p "\$scratch/\$arch-apple-macosx/\$cfg"
-printf '#!/bin/sh\necho sample\n' >"\$scratch/\$arch-apple-macosx/\$cfg/cmux-remote-layer-sample"
+printf '#!/bin/sh\necho %s\n' "\$arch" >"\$scratch/\$arch-apple-macosx/\$cfg/cmux-remote-layer-sample"
 chmod +x "\$scratch/\$arch-apple-macosx/\$cfg/cmux-remote-layer-sample"
 EOF
+
+cat >"$tmp/bin/lipo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == -create && "$4" == -output ]]
+cat "$2" "$3" > "$5"
+chmod +x "$5"
+EOF
+chmod +x "$tmp/bin/lipo"
 
 cat >"$tmp/bin/strip-rpaths" <<EOF
 #!/usr/bin/env bash
@@ -69,10 +78,10 @@ run_sample() {
   : >"$log"
   env TARGET_BUILD_DIR="$tmp/build" WRAPPER_NAME="cmux.app" TARGET_TEMP_DIR="$tmp/temp" \
     SRCROOT="$fixture" CONFIGURATION="${SAMPLE_CFG:-Debug}" \
-    PRODUCT_BUNDLE_IDENTIFIER="${SAMPLE_BUNDLE_ID:-com.cmuxterm.app.debug}" ARCHS=arm64 \
+    PRODUCT_BUNDLE_IDENTIFIER="${SAMPLE_BUNDLE_ID:-com.cmuxterm.app.debug}" ARCHS="${SAMPLE_ARCHS:-arm64}" \
     EXPANDED_CODE_SIGN_IDENTITY="${SAMPLE_ID:-AppleDev}" \
     CMUX_REMOTE_LAYER_SAMPLE_ALLOW_NON_DARWIN=1 \
-    CMUX_XCRUN="$tmp/bin/xcrun" CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL="$tmp/bin/strip-rpaths" CMUX_CODESIGN="$tmp/bin/codesign" \
+    CMUX_LIPO="$tmp/bin/lipo" CMUX_XCRUN="$tmp/bin/xcrun" CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL="$tmp/bin/strip-rpaths" CMUX_CODESIGN="$tmp/bin/codesign" \
     bash "$fixture/scripts/cmux-next/bundle-remote-layer-sample.sh" >/dev/null
 }
 
@@ -125,6 +134,15 @@ assert_count xcrun 1 "sample release"
 assert_count codesign 1 "sample release"
 grep -q -- "-c release" "$log" || { echo "FAIL [sample release]: not built with -c release" >&2; cat "$log" >&2; exit 1; }
 [[ -x "$tmp/build/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" ]]
+
+# A universal release must replace a warm arm64 helper before the Intel bundle is thinned.
+sample="$tmp/build/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample"
+SAMPLE_CFG=Release SAMPLE_ID=DeveloperID SAMPLE_ARCHS="arm64 x86_64" run_sample
+grep -qx 'echo arm64' "$sample"
+grep -qx 'echo x86_64' "$sample" || { echo "FAIL: missing Intel helper slice" >&2; exit 1; }
+assert_count codesign 1 "universal sample"
+SAMPLE_CFG=Release SAMPLE_ID=DeveloperID SAMPLE_ARCHS="arm64 x86_64" run_sample
+assert_count xcrun 0 "universal sample warm"
 
 # 1g. Switching back to Debug rebuilds (the configuration is part of the input key).
 SAMPLE_ID="DeveloperID" run_sample
