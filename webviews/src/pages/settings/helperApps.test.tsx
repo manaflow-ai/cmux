@@ -80,6 +80,43 @@ test("Remove asks what to do with the app's data; Cancel keeps the app; the samp
   expect(rowIDs()).toEqual(["cmux.sample", CLOCK, "folder:Notes.app"]);
 });
 
+/** A key pressed where the keyboard is; whether the page let the button have it. */
+async function press(key: string, repeat = false): Promise<boolean> {
+  let reached = true;
+  await act(async () => {
+    reached = document.activeElement!.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  return reached;
+}
+
+test("Remove's question starts on the choice that keeps the data; Escape cancels it and removes nothing", async () => {
+  await open();
+  await click(button(CLOCK, "remove")!);
+  await settle();
+  expect(document.activeElement).toBe(button(CLOCK, "removeKeep"));
+  await press("Escape");
+  expect(card().querySelector("[data-helper-app-confirm]")).toBeNull();
+  expect(document.activeElement).toBe(button(CLOCK, "remove"));
+  expect(page!.provider.helperAppRuns).toEqual([]);
+  expect(rowIDs()).toEqual(["cmux.sample", CLOCK, "folder:Notes.app"]);
+});
+
+// A button's own Return is the browser's: the page must stop only the one still held from Remove.
+test("a Return held on Remove answers nothing, a new one answers the button it is on, never the delete", async () => {
+  await open();
+  await click(button(CLOCK, "remove")!);
+  await settle();
+  expect(await press("Enter", true)).toBe(false);
+  expect(await press("Enter")).toBe(true);
+  expect(document.activeElement).toBe(button(CLOCK, "removeKeep"));
+  expect(button(CLOCK, "removeDelete")!.type).toBe("button");
+  expect(card().querySelector("form")).toBeNull();
+  expect(page!.provider.helperAppRuns).toEqual([]);
+});
+
 // A helper put in the helpers folder is listed with its path; Open forwards its id (the app asks on its card
 // before it runs); it has no Remove, since nothing was added.
 test("a helper in the helpers folder opens by its id and has no Remove", async () => {

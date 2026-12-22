@@ -134,8 +134,18 @@ fn a_deleted_helper_leaves_nothing_and_a_late_write_brings_nothing_back() {
     save(&storage, ONE, Some(TAB_A), json!({"a": 1}));
     save(&storage, ONE, None, json!({"s": 1}));
     save(&storage, TWO, Some(TAB_A), json!({"kept": 1}));
+    save(&storage, TWO, None, json!({"kept": 2}));
+    for (helper, tab) in [(ONE, Some(TAB_A)), (ONE, None), (TWO, Some(TAB_A)), (TWO, None)] {
+        let folder = storage.open(helper, tab, 0).unwrap().directory.unwrap();
+        std::fs::write(folder.join("big"), helper).unwrap();
+    }
     storage.delete(ONE).unwrap();
     assert!(!root.0.join(FOLDERS).join(ONE).exists());
+    for tab in [Some(TAB_A), None] {
+        let folder = storage.open(TWO, tab, 0).unwrap().directory.unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("big")).unwrap(), TWO);
+    }
+    assert_eq!(values(&storage, TWO, None), json!({"kept": 2}));
     let late = storage.write(ONE, Some(TAB_A), &map(json!({"a": 2}))).unwrap_err();
     assert_eq!(late.reason, "not_open");
     assert_eq!(values(&storage, ONE, Some(TAB_A)), json!({}));

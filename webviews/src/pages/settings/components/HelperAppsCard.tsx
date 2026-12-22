@@ -11,6 +11,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import { useStore } from "../context";
 import type { HelperAppsRun } from "../ops";
 import { HELPER_APPS_KEY, helperAppsQuery } from "../sectionQueries";
@@ -25,6 +26,8 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // The helper whose question was cancelled: its Remove takes the keyboard back.
+  const [cancelled, setCancelled] = useState<string | null>(null);
   const card = useRef<HTMLElement>(null);
   const drawn = query.isFetched;
   useLayoutEffect(() => {
@@ -97,6 +100,7 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
                         data-helper-app-action="remove"
                         aria-label={t("settingsPage.helperApps.removeNamed", name)}
                         disabled={busy}
+                        ref={cancelled === helper.id ? keyboardBack : undefined}
                         onClick={() => setConfirming(helper.id)}
                       >
                         {t("settingsPage.remove")}
@@ -109,7 +113,10 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
                     name={name}
                     busy={busy}
                     onRemove={(data) => void run({ action: "remove", id: helper.id, data })}
-                    onCancel={() => setConfirming(null)}
+                    onCancel={() => {
+                      setCancelled(helper.id);
+                      setConfirming(null);
+                    }}
                   />
                 )}
               </div>
@@ -139,7 +146,14 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
   );
 }
 
-/** What to do with the data the helper saved in cmux, asked under its row. */
+/** A cancelled question's Remove, drawn again. */
+function keyboardBack(remove: HTMLElement | null) {
+  if (remove) focusRoute(remove, "person", "a cancelled Remove question to its Remove button");
+}
+
+/** What to do with the data the helper saved in cmux, asked under its row. The keyboard starts on the choice that
+ * deletes nothing, Escape cancels, and a Return still held from Remove answers nothing: only a press of Remove and
+ * Delete Data itself deletes. */
 function RemoveHelper({
   name,
   busy,
@@ -153,12 +167,31 @@ function RemoveHelper({
 }) {
   const title = t("settingsPage.helperApps.removeTitle", name);
   return (
-    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-    <div className="accounts-form" data-helper-app-confirm="" role="group" aria-label={title}>
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- keys of the buttons inside it.
+    <div
+      className="accounts-form"
+      data-helper-app-confirm=""
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+      role="group"
+      aria-label={title}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onCancel();
+        } else if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}
+    >
       <div className="row-title">{title}</div>
       <div className="row-help">{t("settingsPage.helperApps.removeBody")}</div>
       <div className="accounts-buttons">
-        <Button className="button" data-helper-app-action="removeKeep" disabled={busy} onClick={() => onRemove("keep")}>
+        <Button
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- the question opens on the person's Remove.
+          autoFocus
+          className="button"
+          data-helper-app-action="removeKeep"
+          disabled={busy}
+          onClick={() => onRemove("keep")}
+        >
           {t("settingsPage.helperApps.removeKeep")}
         </Button>
         <Button
