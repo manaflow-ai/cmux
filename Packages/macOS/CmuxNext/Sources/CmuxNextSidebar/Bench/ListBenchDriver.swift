@@ -117,6 +117,7 @@ public final class ListBenchDriver {
         case "drag": await drag(&record)
         case "pin": await pin(&record)
         case "insert-remove": await insertRemove(fixture, &record)
+        case "spinner": await spinner(&record)
         default: return
         }
         await mark("end", fixture.name, appearance, phase)
@@ -212,6 +213,52 @@ public final class ListBenchDriver {
         actions += rows.map { id in { [subject] in subject.setPinned(id, pinned: false) } }
         await timed(actions, every: 0.15, &record)
         record.counters["pinned"] = Double(rows.count)
+    }
+
+    /// One spinner for a recording (not in `allPhases`; asked for by name): the second row on screen starts working
+    /// with every other row on screen idle, spins at rest, is scrolled a viewport past the bottom and back, spins on,
+    /// then stops. A test host cannot show it (`Motion.canAnimate` refuses with the display asleep), so a GUI Mac's
+    /// recording of both lists is the spinner's evidence: it turns on screen, keeps turning after the scroll, and the
+    /// row draws still once it stops.
+    private func spinner(_ record: inout ListBenchRecord) async {
+        let shown = subject.visibleWorkspaces().map(\.id)
+        guard shown.count > 1 else {
+            record.counters["spinnerRow"] = 0
+            return
+        }
+        let id = shown[1]
+        subject.apply(shown.map { .status(id: $0, .idle) })
+        await frames.idle(0.5)
+        _ = subject.takeCounters()
+        let subject = self.subject
+        let away = min(subject.viewportHeight + 200, max(0, subject.contentHeight - subject.viewportHeight))
+        // Seconds: spins at rest to 2, out by 2.6, held out to 3.6, back by 4.2, spins to 6.2, then stops; ends at 8.
+        func offset(at t: Double) -> CGFloat {
+            switch t {
+            case ..<2: 0
+            case ..<2.6: away * CGFloat((t - 2) / 0.6)
+            case ..<3.6: away
+            case ..<4.2: away * CGFloat(1 - (t - 3.6) / 0.6)
+            default: 0
+            }
+        }
+        var started = false, stopped = false
+        frames.beginRecording()
+        await frames.drive { elapsed, _ in
+            if !started {
+                started = true
+                subject.apply([.status(id: id, .working)])
+            }
+            subject.scrollOffset = offset(at: elapsed)
+            if elapsed >= 6.2, !stopped {
+                stopped = true
+                subject.apply([.status(id: id, .idle)])
+            }
+            return elapsed < 8
+        }
+        record.take(frames.endRecording())
+        record.counters["spinnerRow"] = 1
+        record.counters["spinnerAwayPt"] = away
     }
 
     private func insertRemove(_ fixture: ListFixture, _ record: inout ListBenchRecord) async {
