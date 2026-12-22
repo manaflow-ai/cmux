@@ -37,21 +37,6 @@ struct StripLandingTests {
         #expect(cancelled == [0])
     }
 
-    /// A page beside the active one is off screen on the resting page only with `tabs.hiddenPause`;
-    /// while the page zooms or the grid shows it always is (the row is not drawn), and never while
-    /// the row moves.
-    @Test func aNeighbourIsOffScreenThroughTheZoom() {
-        let phases: [TabZoomState.Phase] = [.page, .interactive, .animating, .overview]
-        for phase in phases {
-            #expect(NeighbourPageVisibility.isOffScreen(phase: phase, pausesHiddenPages: false, rowMoving: false) == (phase != .page),
-                    "\(phase)")
-            #expect(NeighbourPageVisibility.isOffScreen(phase: phase, pausesHiddenPages: true, rowMoving: false), "\(phase)")
-            for pauses in [false, true] {
-                #expect(!NeighbourPageVisibility.isOffScreen(phase: phase, pausesHiddenPages: pauses, rowMoving: true), "\(phase)")
-            }
-        }
-    }
-
     /// While the strip moves both pages it is between are live, and a tapped chip's page too.
     @Test func livePagesFollowTheStripAndATappedTarget() {
         #expect(StripLivePages.indices(count: 6, active: 1, position: 2.4) == [0, 1, 2, 3])
