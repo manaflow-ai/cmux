@@ -171,6 +171,25 @@ read from `policy.rs`) go to cmux CU through its owner policy file on Linux and
 Windows and `cmux settings set computerUse.deniedApps` on macOS. The baseline
 has no deny list to set (see the doc).
 
+## Helper panes
+
+`python3 -m cueval ax` checks whether an outside accessibility tool can drive a cmux helper app in a pane as well as the
+same app in its own window. The app is `fixtures/helper-reminders/EvalReminders.swift`, put in the bundled sample helper of a
+Mac-built app; it writes every act it does to a state file, and that file decides, not the tool's reply. Run it on a test Mac
+only: it clicks and types. The program that runs it needs the Accessibility permission.
+
+```bash
+swiftc -O ax/axclient.swift -o axclient
+python3 -m cueval ax --condition direct --app App.app --axclient ./axclient --cua-driver cua-driver --rounds 4 --out out
+python3 -m cueval ax ... --clients agent-desktop --tool agent-desktop=/path/agent-desktop   # also peekaboo, macos-use
+python3 -m cueval ax ... --ocr 10 [--typesafe venv/bin/python]                              # screenshot, OCR and click
+python3 -m cueval ax ... --notes                                                             # processes, notifications, menus
+python3 -m cueval.ax_summary out/ax-tool.jsonl
+```
+
+`--condition` is `direct` (the pane shows the helper's own elements), `copy` (a build before that) or `standalone`. The
+criteria are in `prereg-helper-ax.md`. `python3 -m cueval ax-agent` runs a Claude model over the same app.
+
 ## Tasks
 
 | Task | Split | What it checks |
