@@ -4,8 +4,8 @@ import Foundation
 extension SidebarSnapshot {
     /// The rows `snapshot.get` describes for the cmux window `window` (its `key`; nil: the one with the keyboard): the
     /// workspaces its sidebar lists, in their order, by name, the one it shows selected, an agent's state as the row's
-    /// mark (one that waits for the person wins over one that works) and the unread count. Nil when `reply` is not a
-    /// snapshot or has no such window.
+    /// mark (one that waits for the person wins over one that works) and the unread count. The home workspace is the
+    /// Chief row, as in cmux's own sidebar, not a row of its own. Nil when `reply` is not a snapshot or has no such window.
     ///
     /// The snapshot's fields are this cmux's control methods' own (PROTOCOL.md, "Using cmux from a helper"): a field
     /// that is missing reads as nothing, never as an error.
@@ -19,6 +19,8 @@ extension SidebarSnapshot {
             if let id = workspace["id"].stringValue { workspaces[id] = workspace }
         }
         let listed = shown["listed_workspaces"].arrayValue ?? shown["workspaces"].arrayValue ?? []
+        var chief = chief
+        let home = listed.lazy.compactMap(\.stringValue).first { workspaces[$0]?["kind"].stringValue == "home" }
         let rows: [SidebarEntry] = listed.compactMap { item in
             guard let id = item.stringValue, let workspace = workspaces[id] else { return nil }
             let states = (workspace["screens"].arrayValue ?? []).flatMap { $0["panes"].arrayValue ?? [] }
@@ -27,8 +29,10 @@ extension SidebarSnapshot {
             return SidebarEntry(id: id, title: workspace["title"].stringValue ?? workspace["name"].stringValue ?? id, status: status,
                                 unread: workspace["unread"].intValue ?? 0)
         }
+        if let row = rows.first(where: { $0.id == home }) { (chief.status, chief.unread) = (row.status, row.unread) }
         let selected = shown["workspace"].stringValue
-        return SidebarSnapshot(chief: chief, workspaces: rows, selected: rows.contains { $0.id == selected } ? selected : chief.id)
+        return SidebarSnapshot(chief: chief, workspaces: rows.filter { $0.id != home },
+                               selected: selected != home && rows.contains { $0.id == selected } ? selected : chief.id, home: home)
     }
 }
 
@@ -121,8 +125,9 @@ final class CmuxSidebarData: SidebarDataSource {
         // The row shows chosen at once; cmux's answer, read after the action, has the last word.
         next.selected = id
         show(next)
-        let action: CmuxJSON = id == next.chief.id ? "home.openChief" : "goToWorkspace"
-        let args: CmuxJSON = id == next.chief.id ? [:] : ["workspace": .string(id)]
+        let workspace = id == next.chief.id ? next.home : id
+        let action: CmuxJSON = workspace == nil ? "home.openChief" : "goToWorkspace"
+        let args: CmuxJSON = workspace.map { id -> CmuxJSON in ["workspace": .string(id)] } ?? [:]
         // Called from the person's click or key, as a change of what they look at must be.
         Task { [weak self, weak cmux] in
             _ = try? await cmux?.call("action.run", ["action": action, "args": args, "origin": "script", "wait": true])

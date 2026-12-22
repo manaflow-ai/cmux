@@ -505,7 +505,8 @@ for a new build). Nothing on the wire is new.
 - **cmux's state.** A helper sidebar gets no workspace list over this protocol. It reads cmux (workspaces, tabs,
   agents' status) and acts on it (switching workspace) as any helper does, with the access the person gave it: see
   [Using cmux from a helper](#using-cmux-from-a-helper). `snapshot.get` has each window (`topology.windows`, whose `key`
-  is WINDOW_ID) with its `listed_workspaces` in the sidebar's order and the `workspace` it shows. The event
+  is WINDOW_ID) with its `listed_workspaces` in the sidebar's order and the `workspace` it shows. The workspace whose
+  `kind` is `home` is the one cmux's sidebar shows as Chief. The event
   `workspace.changed` (category `workspace`, `control` access) says that a workspace list changed: a name, the order,
   an unread count, an agent's state, or the workspace shown, by a shortcut for example. It carries no details and is not
   replayed: read `snapshot.get` once after the stream opens and again at each event. `action.run` with `goToWorkspace

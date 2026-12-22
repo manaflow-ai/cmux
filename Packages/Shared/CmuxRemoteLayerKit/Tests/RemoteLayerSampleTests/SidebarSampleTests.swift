@@ -282,6 +282,23 @@ struct SidebarLiveSnapshotTests {
         }
     }
 
+    /// Found live (PR 86318): the home workspace showed twice, as Chief and as a last row "Home", so the rows did not
+    /// match Cmd-1 to Cmd-9.
+    @Test("the home workspace is the Chief row, not a second one")
+    func homeIsChief() throws {
+        let text = """
+        {"topology": {"windows": [{"id": "win_1", "key": "W1", "key_window": true, "workspace": "ws_home", "listed_workspaces": ["ws_1", "ws_home"]}],
+          "workspaces": [{"id": "ws_1", "name": "work", "kind": null},
+                         {"id": "ws_home", "name": "Home", "kind": "home", "unread": 3, "screens": [{"panes": [{"tabs": [{"agent_state": "working"}]}]}]}]}}
+        """
+        let snapshot = try #require(SidebarSnapshot.live(try #require(CmuxJSON(json: Data(text.utf8))), window: "W1", chief: Self.chief))
+        #expect(snapshot.entries == [SidebarEntry(id: "chief", title: "Chief", status: .working, unread: 3),
+                                     SidebarEntry(id: "ws_1", title: "work", status: .idle, unread: 0)])
+        #expect(snapshot.selected == "chief")
+        // A click on Chief goes to it.
+        #expect(snapshot.home == "ws_home")
+    }
+
     @Test("a reply that is no snapshot, or has no such window, gives no rows")
     func tolerant() throws {
         #expect(SidebarSnapshot.live(["error": "nope"], window: "W1", chief: Self.chief) == nil)

@@ -40,6 +40,8 @@ struct SidebarSnapshot: Equatable, Sendable {
     var workspaces: [SidebarEntry]
     /// The id of the selected row (Chief's or a workspace's), if any.
     var selected: String?
+    /// The workspace the Chief row shows (cmux's home workspace), when the window lists one.
+    var home: String?
 
     /// The rows top to bottom: Chief, then the workspaces.
     var entries: [SidebarEntry] { [chief] + workspaces }

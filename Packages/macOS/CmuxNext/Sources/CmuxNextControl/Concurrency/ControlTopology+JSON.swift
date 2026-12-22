@@ -52,6 +52,7 @@ extension ControlWorkspaceGroupInfo {
 extension ControlWorkspaceInfo {
     public var json: JSONValue {
         ["id": .string(publicID), "key": .string(id), "handle": .string(handle), "name": .string(name), "title": .optional(title),
+         "kind": .optional(kind), // `home`: the workspace a sidebar shows as Chief
          "color": .optional(color), "icon": .optional(icon), "group": .optional(groupID), "unread": JSONValue(unreadCount),
          "machine": .optional(machine), "screens": .array(screens.map(\.json)), "session": .optional(sessionID)]
     }
