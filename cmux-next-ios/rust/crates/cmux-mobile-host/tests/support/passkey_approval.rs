@@ -106,7 +106,9 @@ impl Phone {
     async fn hears(&mut self) -> Value {
         while !self.heard.contains(&b'\n') {
             let event = tokio::time::timeout(Duration::from_secs(10), self.channel.recv()).await;
-            let Some(ChannelEvent::Data(data)) = event.expect("a message") else { panic!("the channel closed") };
+            let Some(ChannelEvent::Data(data)) = event.expect("a message") else {
+                panic!("the channel closed")
+            };
             self.heard.extend_from_slice(&data);
         }
         let end = self.heard.iter().position(|byte| *byte == b'\n').unwrap();
@@ -115,7 +117,7 @@ impl Phone {
     }
 
     async fn says(&mut self, message: Bytes) {
-        self.channel.send([&message[..], b"\n"].concat().into()).await.unwrap();
+        self.channel.send([&message[..], b"\n"].concat()).await.unwrap();
     }
 }
 
@@ -190,7 +192,7 @@ async fn a_long_passkey_request_and_its_answer_arrive_whole() {
     let Outcome::Answer { response, .. } = ends(ended).await else { panic!("no answer") };
     assert_eq!(response["rawId"], b64(&long));
 
-    phone.channel.send(vec![b'x'; passkey::MAX_BYTES + 1].into()).await.unwrap();
+    phone.channel.send(vec![b'x'; passkey::MAX_BYTES + 1]).await.unwrap();
     assert_eq!(drain(&mut phone.channel).await.1, "too_large");
     passkey::set_enabled(false);
 }
