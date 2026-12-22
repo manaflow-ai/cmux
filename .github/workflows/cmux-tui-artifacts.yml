@@ -3297,7 +3297,6 @@ jobs:
           merge-multiple: true
 
       - *lay-ci-stable-step
-      - *lay-ci-stable-step
       - name: Determine RC publish mode and supplement state
         id: rc-publish-mode
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && env.CMUX_TUI_DARWIN_X86_64 == '1'
@@ -4653,9 +4652,7 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: write the commit manifest from the published tree
     needs: [tree-preflight, tree-owner-wait]
-    # Every push verify-cdn-publication checks whose run builds nothing: the
-    # macOS targets are off (a published tree), or another run owns the key.
-    # main always builds; a superseded push publishes nothing on purpose.
+    # Adopt published or externally owned trees for CDN checks. Main builds, superseded pushes skip.
     if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.stale != 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && !(startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel')) && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') &&
       (needs.tree-preflight.outputs.run_macos != 'true' ||
@@ -4669,10 +4666,7 @@ jobs:
       id-token: write
       attestations: write
     outputs:
-      # present: the commit had its manifest; adopted: this job wrote it;
-      # pending: the tree is not published and this run left its deferred
-      # marker; missing: the tree is not published and nobody will re-run this
-      # run (verify-cdn-publication is red).
+      # present = existing, adopted = written here, pending = deferred, missing = no publisher (red).
       state: ${{ steps.adopt.outputs.state }}
       cdn_verified: ${{ steps.verify_cdn.outputs.verified }}
     steps:
@@ -4741,8 +4735,19 @@ jobs:
         run: |
           set -euo pipefail
           # The query string bypasses a cached 404 at the CDN edge.
-          code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
-            "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json?adopt=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" || code=000
+          # Job 154411980399 timed out here. Retry the read once before any signing or publication.
+          for try in 1 2; do
+            rc=0
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
+              "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json?adopt=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" || rc=$?
+            if [[ "$rc" == 28 && "$try" == 1 ]]; then
+              echo "::warning::Commit manifest lookup timed out. Retrying the read once."
+              sleep 2
+              continue
+            fi
+            if [[ "$rc" != 0 ]]; then code=000; fi
+            break
+          done
           if [[ "$code" == 200 ]]; then
             echo "Commit $GITHUB_SHA has its cmux-tui manifest."
             echo "state=present" >> "$GITHUB_OUTPUT"; exit 0
@@ -4765,10 +4770,7 @@ jobs:
             exit 1
           fi
 
-      # The bytes come from R2, which only this workflow writes; their
-      # publisher's manifest must still carry its own attestation before this
-      # run attests the same digests as its commit's. Offline from the bundle
-      # the publisher uploaded, as the installer checks it, else the API.
+      # Verify the publisher's attestation from its R2 bundle or the API before attesting these digests.
       - name: Verify the publishing commit's attested manifest
         if: steps.adopt.outputs.state == 'adopted'
         env:
@@ -4791,9 +4793,7 @@ jobs:
             echo "The manifest of $source is attested (attestations API)."
           fi
 
-      # The same artifacts as publish's own check (Verify Unix manifests
-      # before upload): the publisher's set, so a tree published without one
-      # of them is not adopted (tests/test_ci_cmux_tui_latest_acpmux.py).
+      # Require the publisher's full set (tests/test_ci_cmux_tui_latest_acpmux.py).
       - name: Verify the prepared manifest
         if: steps.adopt.outputs.state == 'adopted'
         run: |
@@ -5452,7 +5452,6 @@ jobs:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
 
-      - *lay-ci-stable-step
       - *lay-ci-stable-step
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies for the tree

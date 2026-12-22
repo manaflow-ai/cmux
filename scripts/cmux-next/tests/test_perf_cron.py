@@ -7717,6 +7717,24 @@ class SideLinuxRequestTests(unittest.TestCase):
                 state["part_stored"][p["name"]] = {"sha": self.TIP, "at": self.STORED_AT, "rows": 1}
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
 
+    def test_a_pool_full_side_yield_does_not_use_the_tip_retry_budget(self):
+        state = self.state()
+        for p in cron.PARTS:
+            if p["name"] != "web-ui-ladder" and p.get("where") == "linux" and cron.side_goal(p["name"]):
+                state["part_stored"][p["name"]] = {"sha": self.TIP, "at": self.STORED_AT, "rows": 1}
+        t = self.NOW
+        for attempt in range(cron.LINUX_REQUESTS_MAX + 2):
+            self.assertEqual(cron.side_linux_pick(state, self.TIP, t, True, True), "web-ui-ladder")
+            cron.side_ask(state, "web-ui-ladder", self.TIP, t)
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "result.json"), "w") as f:
+                    json.dump({"state": "yielded", "sha": self.TIP, "step_id": f"y{attempt}",
+                               "tail": ["not queued: Linux pool is busy"]}, f)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", t))
+            self.assertLess(state["side_asks"]["web-ui-ladder"]["tries"], cron.LINUX_REQUESTS_MAX)
+            t += datetime.timedelta(minutes=1)
+
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
         def answer(state, result, report=None):
             with tempfile.TemporaryDirectory() as d:

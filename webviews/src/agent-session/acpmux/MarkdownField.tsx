@@ -99,11 +99,24 @@ import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import {
+  ResizableTableView,
+  runTableAction,
+  selectTableCellForTarget,
+  tableClipboard,
+  tableDragOutPlugin,
+  tableKeyDown,
+  tableTextSelectPlugin,
+  type TableAction,
+  type TableEditCapabilities,
+  type TablePointerTarget,
+} from "../../pages/markdown/tables";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
 import { FADE_BAND_PX } from "./markdownFieldModel";
 import { blockwiseMarkdown } from "./blockwiseMarkdown";
+import { plainDocAgentText } from "./composer/plainDocAgentText";
 import { draftFoot } from "./draftFoot.experiment";
 import { focusRoute } from "../../ui/focusRoute";
 
@@ -250,6 +263,11 @@ export type MarkdownFieldHandle = {
   /// Writes `text` over the whole `@word` at the caret, letters after it too, as one undoable edit;
   /// false with no such word or no editor.
   insertMention(text: string): boolean;
+  /// Table edit capabilities at the current selection (or at a right-clicked target, selecting that
+  /// cell unless the selection already covers it). Null outside a table.
+  tableCapabilities(at?: TablePointerTarget): TableEditCapabilities | null;
+  /// Runs a GFM-safe table edit on the active table selection (context menu).
+  runTableAction(action: TableAction): boolean;
 };
 
 export type PlainPrompt = { value: string; selectionStart: number; selectionEnd: number };
@@ -649,6 +667,7 @@ function asWritten(node: MdNode): MdNode {
  * `\\*`) so it reads back identically; the agent gets the typed characters, and formatted nodes keep
  * their markdown syntax. */
 function typedText(remark: RemarkParser, markdown: string): string {
+  if (!markdown) return "";
   // ProseMirror has no reference-definition node, so a serialized paragraph that looks like one is
   // literal text; protect it before inline-links can remove it on this second parse.
   const parsed = remark.parse(markdown);
@@ -1749,7 +1768,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 if (markdown === known.current) return;
                 known.current = markdown;
                 echoes.current.push(markdown);
-                if (echoes.current.length > 8) echoes.current.shift();
+                if (echoes.current.length > 64) echoes.current.shift();
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -1885,8 +1904,18 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           ctx.update(editorViewOptionsCtx, (options) => ({
             ...options,
             attributes: { class: "acpmux-md", "data-focus-ring": "none" },
+            // Tables use the same ProseMirror view as the markdown editor, with widths kept out of the
+            // prompt document so resizing never changes the draft.
+            nodeViews: {
+              table: (node, view, getPos) => new ResizableTableView(node, view, getPos, undefined, 100),
+            },
             // A copy's plain text is the lines as shown, not Milkdown's markdown (blank line as `<br />`); a view prop, so it runs before the clipboard plugin's.
             clipboardTextSerializer: copiedText,
+            handleKeyDown: (view, event) => tableKeyDown(view, event, view.state.schema),
+            handleDOMEvents: {
+              copy: (view, event) => tableClipboard(view, event, (cell) => cell.textContent, false),
+              cut: (view, event) => tableClipboard(view, event, (cell) => cell.textContent, false),
+            },
             scrollMargin: FADE_BAND_PX,
           }));
         })
@@ -1900,10 +1929,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         // The field's height moves to its text's on one motion; a value from outside lands at once.
         .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
+        // Keep table selection behavior identical to the markdown editor. This must precede GFM's
+        // table selection handling.
+        .use(tableTextSelectPlugin)
         .use(boundedCommonmark)
         .use(gfm)
         .use(history)
         .use(clipboard)
+        // Let a drag leave a table into ordinary document text, as in the markdown editor.
+        .use(tableDragOutPlugin)
         .use(
           placesInline ? [inlineAttachmentNode, inlinePlugin(inline.current), $prose(() => inlineCaretPlugin())] : [],
         )
@@ -2277,11 +2311,27 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           else if (standIn.current) standIn.current.textContent = markdown;
         },
         // Before the editor exists nothing was typed: the value is what came in.
-        agentText: (markdown) => (remark.current ? typedText(remark.current, markdown) : markdown),
+        agentText: (markdown) => {
+          if (!markdown) return "";
+          if (markdown === known.current && view.current) {
+            const fast = plainDocAgentText(view.current.state.doc);
+            if (fast !== undefined) return fast;
+          }
+          return remark.current ? typedText(remark.current, markdown) : markdown;
+        },
         format: (format, href) => {
           if (editor.current && view.current) applyFormat(editor.current, view.current, format, href);
         },
         formats: () => (view.current ? activeFormats(view.current.state) : new Set()),
+        tableCapabilities: (at) => (view.current ? selectTableCellForTarget(view.current, at) : null),
+        runTableAction: (action) => {
+          const current = view.current;
+          if (!current) return false;
+          refocus.current = null;
+          const applied = runTableAction(current, action);
+          if (applied) current.dispatch(closeHistory(current.state.tr));
+          return applied;
+        },
       }),
     [],
   );

@@ -34,6 +34,7 @@ public enum ArtifactFilter: String, CaseIterable, Identifiable, Sendable {
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxTelemetryUplink
+import CmuxMobileSupport
 import SwiftUI
 
 /// Navigation and view state of one artifacts browser (the demo driver sets it too).
@@ -99,6 +100,9 @@ public struct ArtifactsBrowser: View {
                         ForEach(shown) { artifact in
                                 NavigationLink(value: artifact) { ArtifactRow(artifact: artifact) }
                                     .contextMenu {
+                                        #if DEBUG
+                                        let _ = MenuBuildProbe.built("artifacts.row")
+                                        #endif
                                         Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
                                     }
                                     .swipeActions(edge: .trailing) {
@@ -112,7 +116,7 @@ public struct ArtifactsBrowser: View {
             }
             // One chip row above both layouts, so it sits at the same y in list and grid: the list's
             // top bar, so the rows under it take the system's scroll edge (no material strip).
-            .safeAreaBar(edge: .top, spacing: 0) {
+            .cmuxMobileSafeAreaBar(edge: .top, spacing: 0) {
                 chips(filters, counts: counts).padding(.horizontal, 20)
             }
             .overlay {
@@ -134,7 +138,11 @@ public struct ArtifactsBrowser: View {
                     .accessibilityIdentifier("artifacts.layout")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
+                    if #available(iOS 26, *) {
+                        Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
+                    } else {
+                        Button("Done", systemImage: "checkmark") { dismiss() }
+                    }
                 }
             }
         }

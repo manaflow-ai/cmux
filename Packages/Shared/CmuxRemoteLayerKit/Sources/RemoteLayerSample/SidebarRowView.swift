@@ -1,23 +1,18 @@
 import AppKit
 import CmuxRemoteLayerKit
 
-/// The sidebar sample's colors, from the look cmux sends. cmux's sidebar has no fill of its own (it is clear over the
-/// window's backdrop), so for a sidebar helper `appearance.background` is the sidebar's color: the view fills itself
-/// with it, opaque.
+/// The sidebar sample's colors, from the look cmux sends.
 struct SidebarPalette {
-    var background: NSColor
     var foreground: NSColor
     var accent: NSColor
 
     /// Until cmux's look arrives (it comes with the first message, before the first picture).
     init() {
-        background = .windowBackgroundColor
         foreground = .labelColor
         accent = .controlAccentColor
     }
 
     init(theme: RemoteLayerHelper.Theme) {
-        background = theme.background.withAlphaComponent(1)
         foreground = theme.foreground
         accent = theme.accentColor
     }

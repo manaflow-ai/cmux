@@ -534,6 +534,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             Source::Peer { .. } if names_here(&args.host, &here) => Some(Target {
                 name: here.clone(),
                 ssh: String::new(),
+                vm_boundary: false,
                 probed: Some(local_daemon()?),
             }),
             _ => None,
@@ -1421,10 +1422,11 @@ fn run_here(script: &str, input: &[u8]) -> Result<crate::hosts::RemoteOut> {
 
 /// A chosen target: its peer name and ssh destination, and its discovery answer when the
 /// pick already asked (`auto` asks each host it tries).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Target {
     name: String,
     ssh: String,
+    vm_boundary: bool,
     probed: Option<RemoteDaemon>,
 }
 
@@ -1450,7 +1452,7 @@ fn about(ssh: &str) -> Result<RemoteDaemon> {
 /// host per checkout, spread by the chats this run placed.
 struct Targets {
     named: Option<String>,
-    peers: Vec<(String, String)>,
+    peers: Vec<(String, String, bool)>,
     by_group: HashMap<PathBuf, Target>,
     placed: HashMap<String, f64>,
     /// Hosts `auto` found it could not reach in this run, and why: not asked again.
@@ -1469,19 +1471,7 @@ impl Targets {
     /// [`Targets::new`]; `here` is this machine as the named target (`--machine local` on a move
     /// `--from` another machine).
     fn with_here(host: &str, peers: &Value, here: Option<Target>) -> Result<Self> {
-        let peers: Vec<(String, String)> = peers
-            .get("peers")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                let name = p.get("name").and_then(Value::as_str)?;
-                let url = p.get("url").and_then(Value::as_str)?;
-                let t = crate::peer::ssh_target(url).ok()?;
-                // The daemon's own socket is reached as the ssh login, not another user.
-                Some((name.to_owned(), t.destination))
-            })
-            .collect();
+        let peers = steps::parse_peer_targets(peers);
         if let Some(t) = here {
             return Ok(Self {
                 named: Some(t.name.clone()),
@@ -1495,7 +1485,7 @@ impl Targets {
         }
         let named = (host != "auto").then(|| host.to_owned());
         if let Some(n) = &named
-            && !peers.iter().any(|(p, _)| p.eq_ignore_ascii_case(n))
+            && !peers.iter().any(|(p, _, _)| p.eq_ignore_ascii_case(n))
         {
             bail!("{n} is not an ssh peer of this daemon (`acpmux machine ls`)");
         }
@@ -1519,21 +1509,19 @@ impl Targets {
             identity(registry, peer) == source_id || endpoint.eq_ignore_ascii_case(ssh)
         };
         if let Some(named) = &self.named
-            && self.peers.iter().any(|(peer, endpoint)| {
+            && self.peers.iter().any(|(peer, endpoint, _)| {
                 peer.eq_ignore_ascii_case(named) && is_source(peer, endpoint)
             })
         {
             bail!("the chats are on {name} already: name another machine");
         }
-        self.peers.retain(|(peer, endpoint)| !is_source(peer, endpoint));
+        self.peers.retain(|(peer, endpoint, _)| !is_source(peer, endpoint));
         Ok(())
     }
 
     fn target(&self, name: &str) -> Option<Target> {
-        self.peers.iter().find(|(p, _)| p.eq_ignore_ascii_case(name)).map(|(p, ssh)| Target {
-            name: p.clone(),
-            ssh: ssh.clone(),
-            probed: None,
+        self.peers.iter().find(|(p, _, _)| p.eq_ignore_ascii_case(name)).map(|(p, ssh, vm)| {
+            Target { name: p.clone(), ssh: ssh.clone(), vm_boundary: *vm, probed: None }
         })
     }
 
@@ -1553,18 +1541,7 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: a move off one avoids it
-        // (`server/place.rs`). A named one is the caller's choice.
-        let observer = self.observer.as_deref().unwrap_or(src);
-        let verdict = observer
-            .request(
-                "_acpmux/place",
-                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
-            )
-            .await?;
-        let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
-        // The registry's one reader of holds and reservations (`placement::held`); placement
-        // already refuses such a host, and a named one is checked the same way.
+        // Named targets only check registry holds (`placement::held`), skipping `_acpmux/place`.
         let registry = crate::placement::load_registry();
         let held = |name: &str| crate::placement::held(registry.as_ref(), name);
         let target = match &self.named {
@@ -1576,6 +1553,16 @@ impl Targets {
                 t
             }
             None => {
+                // A machine a person works at is never a target (`server/place.rs`).
+                let observer = self.observer.as_deref().unwrap_or(src);
+                let verdict = observer
+                    .request(
+                        "_acpmux/place",
+                        json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
+                    )
+                    .await?;
+                let hosts =
+                    verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
                 let (order, mut skipped) = ranked(&hosts, &self.placed, |n| {
                     auto_refusal(n, self.target(n).is_some(), registry.as_ref())
                 });

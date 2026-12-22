@@ -20,6 +20,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/nightly/restore-published-web-bundles.sh"
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 RELEASE = ROOT / ".github/workflows/release.yml"
 
@@ -38,11 +39,14 @@ class NightlyWebBundlesR2FastpathTests(unittest.TestCase):
             def __init__(self, *args, **kwargs):
                 super().__init__(*args, directory=str(directory), **kwargs)
 
+            def address_string(self):
+                return self.client_address[0]
+
             def log_message(self, format, *args):
                 pass
 
         httpd = socketserver.TCPServer(("127.0.0.1", 0), QuietHandler)
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         self.addCleanup(httpd.shutdown)
         self.addCleanup(httpd.server_close)
@@ -147,7 +151,7 @@ class NightlyWebBundlesR2FastpathTests(unittest.TestCase):
             self.assertFalse(out_miss.exists())
 
     def test_nightly_skips_azure_blob_web_bundles_on_r2_hit_and_bounds_fallbacks(self) -> None:
-        jobs = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]
+        jobs = yaml.load(NIGHTLY.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)["jobs"]
 
         # build-nightly-app: files.cmux.com R2 step before artifact download, artifact skipped on R2 hit, bounded <= 2m.
         app_steps = jobs["build-nightly-app"]["steps"]
@@ -193,7 +197,7 @@ class NightlyWebBundlesR2FastpathTests(unittest.TestCase):
         self.assertIn("scripts/nightly/deltas-variant-from-feed.sh", pack_step["run"])
 
         # release.yml uses cache-restore-r2 directly.
-        rel_jobs = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))["jobs"]
+        rel_jobs = yaml.load(RELEASE.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)["jobs"]
         rel_r2 = next(s for s in rel_jobs["build-sign-notarize"]["steps"] if s.get("id") == "web-bundle-r2")
         self.assertEqual(rel_r2["uses"], "./.github/actions/cache-restore-r2")
 

@@ -62,7 +62,7 @@ struct SidebarSnapshot: Equatable, Sendable {
 /// seconds), asks for a row with ``select(_:)``, and redraws when ``onChange`` runs.
 @MainActor
 protocol SidebarDataSource: AnyObject {
-    /// Chief and the workspaces of this process's window, as last known. Always answers at once.
+    /// Chief and the workspaces of this surface's window, as last known. Always answers at once.
     var snapshot: SidebarSnapshot { get }
     /// Runs on the main thread after ``snapshot`` changed.
     var onChange: (() -> Void)? { get set }
@@ -74,7 +74,7 @@ protocol SidebarDataSource: AnyObject {
 /// what the sample shows until the person gave it access to cmux (``CmuxSidebarData``, SidebarLiveData.swift).
 @MainActor
 final class StaticSidebarData: SidebarDataSource {
-    /// The cmux window this process draws for (`--cmux-window`); the live source lists that window's workspaces.
+    /// The cmux window the surface draws for (`--cmux-window`); the live source lists that window's workspaces.
     let window: String?
     private(set) var snapshot: SidebarSnapshot
     var onChange: (() -> Void)?

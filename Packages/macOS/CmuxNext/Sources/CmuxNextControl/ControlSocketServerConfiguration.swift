@@ -17,6 +17,9 @@ public struct ControlSocketServerConfiguration: Sendable {
     /// Processes the app started that `.cmuxOnly` refuses with all they start (the remote-layer helpers): asked
     /// on each check, so a pid the system hands out again after one exits is not refused.
     public var untrustedProcesses: @Sendable () -> Set<pid_t>
+    /// What the person let each of those helpers use: one with a level is admitted as that helper, in both modes,
+    /// and each of its requests passes ``ControlHelperPolicy``; one with none stays refused.
+    public var helpers: ControlHelperAdmission
     /// Longest accepted request line.
     public var maxLineBytes: Int
     /// Parsed request lines that may wait per connection before reading pauses.
@@ -35,6 +38,7 @@ public struct ControlSocketServerConfiguration: Sendable {
         trustedAncestor: pid_t = getpid(),
         trustedExecutables: Set<String> = [],
         untrustedProcesses: @escaping @Sendable () -> Set<pid_t> = { [] },
+        helpers: ControlHelperAdmission? = nil,
         maxLineBytes: Int = 4 << 20,
         maxQueuedLinesPerConnection: Int = 64,
         maxOutboxBytesPerConnection: Int = 8 << 20,
@@ -45,7 +49,8 @@ public struct ControlSocketServerConfiguration: Sendable {
         self.protectStateDirectory = protectStateDirectory
         self.trustedAncestor = trustedAncestor
         self.trustedExecutables = trustedExecutables
-        self.untrustedProcesses = untrustedProcesses
+        self.helpers = helpers ?? ControlHelperAdmission(running: untrustedProcesses)
+        self.untrustedProcesses = helpers?.running ?? untrustedProcesses
         self.maxLineBytes = maxLineBytes
         self.maxQueuedLinesPerConnection = maxQueuedLinesPerConnection
         self.maxOutboxBytesPerConnection = maxOutboxBytesPerConnection

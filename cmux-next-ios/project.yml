@@ -52,7 +52,10 @@ configs:
 options:
   bundleIdPrefix: dev.cmux.mobile
   deploymentTarget:
-    iOS: "26.0"
+    # Keep the app installable on iOS 18. Newer SwiftUI surfaces are wrapped
+    # behind availability checks and retain their Liquid Glass behavior on
+    # iOS 26 and later.
+    iOS: "18.0"
 settings:
   base:
     CMUX_MOBILE_TAG: ""
@@ -127,6 +130,11 @@ settings:
     # the app instead of handing over what was typed.
     CMUX_MOBILE_APP_GROUP: "NO"
     "CMUX_MOBILE_APP_GROUP[sdk=iphonesimulator*]": "YES"
+    # Whether the app carries its Share extension (verify/share-extension.md). The App Store
+    # distribution configurations leave it out until `group.<bundle id>` is registered and their
+    # profiles carry it (an extension that cannot hand files over would only say so): its target
+    # then builds unsigned and the app's "Share extension" phase removes it before signing.
+    CMUX_MOBILE_SHARE_EXTENSION: "YES"
     # Info.plist `CmuxMobileAppGroup`: the group only in a build signed with it,
     # so a build without it never asks containermanagerd for one (the app also
     # checks its own signed entitlements, PushAppGroup.swift).
@@ -146,6 +154,7 @@ settings:
     CMUX_MOBILE_APP_PROFILE: cmux Internal Distribution
     CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux Internal Distribution Notification Content
     CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux Internal Distribution Notification Service
+    CMUX_MOBILE_SHARE_EXTENSION_PROFILE: cmux Internal Distribution Share
     # The keychain group the app shares with its notification service
     # extension: the push key and the Macs' trust record (verify/notifications-trust.md).
     CMUX_MOBILE_KEYCHAIN_GROUP: $(DEVELOPMENT_TEAM).$(CMUX_MOBILE_APP_BUNDLE_ID).push
@@ -180,6 +189,7 @@ settings:
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
     TestFlight:
       CMUX_MOBILE_INSTANCE_LABEL: INTERNAL
+      CMUX_MOBILE_SHARE_EXTENSION: "NO"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_TESTFLIGHT
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""
@@ -190,6 +200,7 @@ settings:
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
     TestFlightStaging:
       CMUX_MOBILE_INSTANCE_LABEL: "INTERNAL STAGING"
+      CMUX_MOBILE_SHARE_EXTENSION: "NO"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_TESTFLIGHT
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""
@@ -200,6 +211,7 @@ settings:
       CMUX_MOBILE_STACK_ENVIRONMENT: development
     AppStore:
       CMUX_MOBILE_INSTANCE_LABEL: ""
+      CMUX_MOBILE_SHARE_EXTENSION: "NO"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""
@@ -216,14 +228,16 @@ settings:
       # app_review_gate.py `version --lane appstore` and asc_review_package.py
       # read this value; the review package
       # (cmux-next-ios/AppStoreReview/metadata/version/<it>) is named for it.
-      MARKETING_VERSION: 1.0.2
+      MARKETING_VERSION: 1.0.4
       CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux App Store CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux App Store CI Notification Service
+      CMUX_MOBILE_SHARE_EXTENSION_PROFILE: cmux App Store CI Share
     Beta:
       CMUX_MOBILE_INSTANCE_LABEL: BETA
+      CMUX_MOBILE_SHARE_EXTENSION: "NO"
       # The AppStore configuration's compile conditions: no code tells the beta apart at compile
       # time. What differs at run time (the connectivity report's `config`) reads the bundle id.
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
@@ -244,6 +258,7 @@ settings:
       CMUX_MOBILE_APP_PROFILE: cmux Beta CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux Beta CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux Beta CI Notification Service
+      CMUX_MOBILE_SHARE_EXTENSION_PROFILE: cmux Beta CI Share
 packages:
   CmuxMobileKit:
     path: CmuxMobileKit
@@ -258,6 +273,22 @@ targets:
     sources:
       - App
       - path: ../AppIcon.icon
+        buildPhase: resources
+      # Settings > Appearance > App Icon's alternate icons (AppIconChoice.swift), each pinned to one
+      # look (export-app-icon.sh pinned).
+      - path: AppIcons/AppIcon-Light.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Dark.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Mono.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Tinted.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-TintedDark.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Clear.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-ClearDark.icon
         buildPhase: resources
       # cmux's own symbols (cmux.buddy, the agent's mark): CmuxSymbol in CmuxMobileDesign.
       - path: Symbols/Symbols.xcassets
@@ -285,6 +316,9 @@ targets:
       - target: CmuxMobileNotificationContent
       # Opens sealed pushes (verify/notifications-trust.md).
       - target: CmuxMobileNotificationService
+      # "cmux" in the Share sheet: photos, videos and files to Chief, an agent or a terminal
+      # (verify/share-extension.md).
+      - target: CmuxMobileShareExtension
     # UI tests run with `xcodebuild test -scheme CmuxMobileApp` on one simulator (verify/parity/pq_tabs.py).
     scheme:
       testTargets:
@@ -326,6 +360,9 @@ targets:
         # welcome hides "Continue with Apple" everywhere else (it could only fail).
         CMUX_MOBILE_APPLE_SIGN_IN: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The alternates actool compiles into Assets.car and lists in CFBundleAlternateIcons, in
+        # AppIconChoice's order (tests/test_app_icon_wiring.py keeps them equal).
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Light AppIcon-Dark AppIcon-Mono AppIcon-Tinted AppIcon-TintedDark AppIcon-Clear AppIcon-ClearDark
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         # The "Voice purpose strings" phase edits the built Info.plist, which a sandboxed
         # script cannot write without declaring it an output (another task's output).
@@ -383,6 +420,14 @@ targets:
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
     postBuildScripts:
+      # A build that leaves the Share extension out (CMUX_MOBILE_SHARE_EXTENSION NO, the App Store
+      # distribution configurations until their App Group exists): its unsigned appex goes before the
+      # app is signed, so the archive carries the two notification extensions alone.
+      - name: Share extension
+        basedOnDependencyAnalysis: false
+        script: |
+          [ "${CMUX_MOBILE_SHARE_EXTENSION}" = NO ] || exit 0
+          rm -rf "${TARGET_BUILD_DIR}/${PLUGINS_FOLDER_PATH}/CmuxMobileShareExtension.appex"
       # I56 (Aziz 2026-12-03: voice is removed from the iPhone app's v1). Release, Production,
       # TestFlight, TestFlightStaging and AppStore compile every microphone and speech API out
       # (CmuxMobileVoice VoiceBuild), so their Info.plist asks for neither and declares no audio
@@ -431,6 +476,10 @@ targets:
         CmuxMobileAppleSignIn: $(CMUX_MOBILE_APPLE_SIGN_IN)
         # The App Group the notification content extension shares (when signed with it).
         CmuxMobileAppGroup: $(CMUX_MOBILE_APP_GROUP_ID_$(CMUX_MOBILE_APP_GROUP))
+        # The Share extension's group in every build: used only when the app's own signature names
+        # it (ShareSpace.resolver), so a device build signed with a group-capable profile on the Mac
+        # it installs from shares, and one signed without it never asks for the group.
+        CmuxMobileShareAppGroup: group.$(CMUX_MOBILE_APP_BUNDLE_ID)
         CmuxMobileKeychainGroup: $(CMUX_MOBILE_KEYCHAIN_GROUP)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -456,6 +505,10 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
+          # The Share extension opens this build alone (`<bundle id>://share?job=…`, ShareURL): every
+          # build claims `cmux://`, so a share made in a tagged dev build's sheet never opens NIGHTLY.
+          - CFBundleURLName: dev.cmux.mobile.share
+            CFBundleURLSchemes: [$(CMUX_MOBILE_APP_BUNDLE_ID)]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
         NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes
@@ -604,6 +657,74 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  # Share Extension: "cmux" in the Share sheet of Photos, Files and every app (verify/share-extension.md).
+  # It copies what was shared into the App Group, lets the person pick Chief, an agent's chat or a
+  # terminal and add a message, and opens the app, which sends it to the Mac over its link. Small on
+  # purpose: CmuxMobileShareUI (SwiftUI) and CmuxMobileShare only, no link or network.
+  CmuxMobileShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes: ["*.entitlements"]
+    dependencies:
+      - package: CmuxMobileKit
+        product: CmuxMobileShareUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_MOBILE_APP_BUNDLE_ID).share
+        PRODUCT_NAME: CmuxMobileShareExtension
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        DEVELOPMENT_TEAM: 7WLXT3NR37
+        CODE_SIGN_STYLE: Automatic
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        # Left out of the app (CMUX_MOBILE_SHARE_EXTENSION NO): built unsigned, removed before the app signs.
+        CMUX_MOBILE_SHARE_SIGNING_YES: "YES"
+        CMUX_MOBILE_SHARE_SIGNING_NO: "NO"
+        CODE_SIGNING_ALLOWED: $(CMUX_MOBILE_SHARE_SIGNING_$(CMUX_MOBILE_SHARE_EXTENSION))
+      configs:
+        TestFlight:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SHARE_EXTENSION_PROFILE)
+        TestFlightStaging:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SHARE_EXTENSION_PROFILE)
+        AppStore:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SHARE_EXTENSION_PROFILE)
+        Beta:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SHARE_EXTENSION_PROFILE)
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: $(CMUX_MOBILE_DISPLAY_NAME)
+        CFBundleName: cmux
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CmuxMobileShareAppGroup: group.$(CMUX_MOBILE_APP_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Photos, videos and files, several at once (ShareLimits.maxItems), and a page's link or
+            # text, which becomes the message.
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsAttachmentsWithMaxCount: 20
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
   # XCUITest: real touches on a simulator (a long press then a drag reorders grid cards,
   # which simulated HID drags could not do). Runs against mock data, or the paired Mac
   # when TEST_RUNNER_CMUX_MOBILE_UI_WORKSPACE names a live workspace.

@@ -31,7 +31,11 @@ function hunkRange(hunk: CommentHunk, side: DiffCommentSide): { start: number; c
 function lineContent(lines: string[], index: number): string {
   // @pierre/diffs keeps each line's trailing newline; strip it so excerpts,
   // anchors, and previews never double-space.
-  return (lines[index] ?? "").replace(/\r?\n$/, "");
+  const line = lines[index];
+  if (!line) return "";
+  const len = line.length;
+  if (line.charCodeAt(len - 1) !== 10) return line;
+  return len > 1 && line.charCodeAt(len - 2) === 13 ? line.slice(0, len - 2) : line.slice(0, len - 1);
 }
 
 function sideLines(fileDiff: CommentFileDiff | null | undefined, side: DiffCommentSide): string[] {
@@ -87,18 +91,22 @@ export function anchorComment(
     return { state: "anchored", line: comment.endLine };
   }
   const lines = sideLines(fileDiff, comment.side);
-  const matches = new Set<number>();
-  for (const hunk of fileDiff?.hunks ?? []) {
-    const { start, count, lineIndex } = hunkRange(hunk, comment.side);
-    for (let offset = 0; offset < count; offset += 1) {
-      if (lineContent(lines, lineIndex + offset) === comment.lineText) {
-        matches.add(start + offset);
+  const hunks = fileDiff?.hunks;
+  let matchedLine: number | undefined;
+  if (hunks) {
+    for (let h = 0; h < hunks.length; h += 1) {
+      const { start, count, lineIndex } = hunkRange(hunks[h]!, comment.side);
+      for (let offset = 0; offset < count; offset += 1) {
+        if (lineContent(lines, lineIndex + offset) === comment.lineText) {
+          const line = start + offset;
+          if (matchedLine === undefined) matchedLine = line;
+          else if (matchedLine !== line) return { state: "outdated" };
+        }
       }
     }
   }
-  if (matches.size === 1) {
-    const line = matches.values().next().value as number;
-    return { state: "moved", line, delta: line - comment.endLine };
+  if (matchedLine !== undefined) {
+    return { state: "moved", line: matchedLine, delta: matchedLine - comment.endLine };
   }
   return { state: "outdated" };
 }

@@ -47,7 +47,7 @@ public enum CmuxMobilePressShape: Sendable {
     case rounded
     case circle
     case capsule
-    /// No wash: the label is interactive Liquid Glass (`.glassEffect(... .interactive())`), whose own press
+    /// No wash: the label is interactive Liquid Glass (`.cmuxMobileGlassEffect(... .interactive())`), whose own press
     /// response is the pressed look. The label still never dims or changes.
     case glass
     /// The label draws its own fill with ``SwiftUI/View/cmuxMobilePressBackground(_:in:)`` exactly where its

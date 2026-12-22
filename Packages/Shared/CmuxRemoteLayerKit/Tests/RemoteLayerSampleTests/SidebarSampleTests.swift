@@ -1,3 +1,4 @@
+import AppKit
 import CmuxRemoteLayerKit
 import CoreGraphics
 import Foundation
@@ -242,45 +243,50 @@ struct SidebarLayoutTests {
     }
 }
 
-/// The sidebar sample's rows from `cmux agents snapshot`, read through `helper.cmux`.
+/// The sidebar sample's rows from `snapshot.get`, read through `helper.cmux`.
 @Suite("The sidebar sample's rows from cmux")
 struct SidebarLiveSnapshotTests {
     static let chief = SidebarEntry(id: "chief", title: "Chief", status: .idle, unread: 0)
     static let text = """
-    {"workspaces": [{"id": "ws_1", "name": "work", "focused": false}, {"id": "ws_2", "name": "deploy", "focused": true},
-                    {"id": "ws_3", "focused": false}, {"name": "no id"}],
-     "screens": [{"id": "screen_1", "workspace_id": "ws_1"}, {"id": "screen_2", "workspace_id": "ws_2"}],
-     "panes": [{"id": "pane_1", "screen_id": "screen_1"}, {"id": "pane_2", "screen_id": "screen_2"}],
-     "tabs": [{"id": "tab_a", "pane_id": "pane_1"}, {"id": "tab_b", "pane_id": "pane_2"}, {"id": "tab_c", "pane_id": "pane_2"}],
-     "terminals": [{"id": "term_a", "tab_id": "tab_a"}, {"id": "term_b", "tab_id": "tab_b"}, {"id": "term_c", "tab_id": "tab_c"}],
-     "agents": [{"id": "agent_a", "terminal_id": "term_a", "state": "working"},
-                {"id": "agent_b", "terminal_id": "term_b", "state": "blocked"},
-                {"id": "agent_c", "terminal_id": "term_c", "state": "working"},
-                {"id": "agent_d", "terminal_id": "term_gone", "state": "blocked"}],
-     "notifications": [{"id": "n1", "terminal_id": "term_a", "unread": true}, {"id": "n2", "terminal_id": "term_a", "unread": true},
-                       {"id": "n3", "terminal_id": "term_b", "unread": false}]}
+    {"topology": {
+      "windows": [{"id": "win_1", "key": "W1", "key_window": false, "workspace": "ws_2",
+                   "workspaces": ["ws_2", "ws_4", "ws_1", "ws_gone"], "listed_workspaces": ["ws_2", "ws_1", "ws_gone"]},
+                  {"id": "win_2", "key": "W2", "key_window": true, "workspace": "ws_home", "workspaces": ["ws_3"]}],
+      "workspaces": [
+        {"id": "ws_1", "name": "work", "unread": 2, "screens": [{"panes": [{"tabs": [{"agent_state": "working"}, {"agent_state": null}]}]}]},
+        {"id": "ws_2", "name": "deploy", "title": "Deploy", "unread": 0,
+         "screens": [{"panes": [{"tabs": [{"agent_state": "working"}]}, {"tabs": [{"agent_state": "blocked"}]}]}]},
+        {"id": "ws_3", "name": "other"}, {"id": "ws_4", "name": "another space"}, {"name": "no id"}]}}
     """
 
-    @Test("workspaces by name, the shown one selected, agents' state and unread counts")
+    @Test("the surface's window: the workspaces it lists, in its order, the shown one selected, agents' state and unread counts")
     func rows() throws {
         let json = try #require(CmuxJSON(json: Data(Self.text.utf8)))
-        let snapshot = try #require(SidebarSnapshot.live(json, chief: Self.chief))
+        let snapshot = try #require(SidebarSnapshot.live(json, window: "W1", chief: Self.chief))
         #expect(snapshot.chief == Self.chief)
         #expect(snapshot.workspaces == [
-            SidebarEntry(id: "ws_1", title: "work", status: .working, unread: 2),
             // An agent that waits for the person wins over one that works, whichever comes first.
-            SidebarEntry(id: "ws_2", title: "deploy", status: .needsYou, unread: 0),
-            SidebarEntry(id: "ws_3", title: "ws_3", status: .idle, unread: 0),
+            SidebarEntry(id: "ws_2", title: "Deploy", status: .needsYou, unread: 0),
+            SidebarEntry(id: "ws_1", title: "work", status: .working, unread: 2),
         ])
         #expect(snapshot.selected == "ws_2")
     }
 
-    @Test("text that is no snapshot gives no rows, and missing lists read as nothing")
+    @Test("a window that shows Chief's home, and an older cmux's fields")
+    func home() throws {
+        let json = try #require(CmuxJSON(json: Data(Self.text.utf8)))
+        for window in ["W2", nil] {
+            let snapshot = try #require(SidebarSnapshot.live(json, window: window, chief: Self.chief))
+            #expect(snapshot.workspaces == [SidebarEntry(id: "ws_3", title: "other", status: .idle, unread: 0)])
+            #expect(snapshot.selected == "chief")
+        }
+    }
+
+    @Test("a reply that is no snapshot, or has no such window, gives no rows")
     func tolerant() throws {
-        #expect(SidebarSnapshot.live(["error": "nope"], chief: Self.chief) == nil)
-        let bare = try #require(SidebarSnapshot.live(["workspaces": [["id": "ws_9", "name": "only"]]], chief: Self.chief))
-        #expect(bare.workspaces == [SidebarEntry(id: "ws_9", title: "only", status: .idle, unread: 0)])
-        #expect(bare.selected == nil)
+        #expect(SidebarSnapshot.live(["error": "nope"], window: "W1", chief: Self.chief) == nil)
+        let json = try #require(CmuxJSON(json: Data(Self.text.utf8)))
+        #expect(SidebarSnapshot.live(json, window: "W9", chief: Self.chief) == nil)
     }
 
     @MainActor @Test("with no access the made-up rows show, and a choice stays in the app")
@@ -294,5 +300,21 @@ struct SidebarLiveSnapshotTests {
         data.select("workspace-2")
         #expect(data.snapshot.selected == "workspace-2")
         #expect(changes == 1)
+    }
+
+    /// One process serves every window: each surface has its own rows and choice.
+    @MainActor @Test("two windows' surfaces do not share a choice")
+    func surfacesAreSeparate() throws {
+        let cmux = RemoteLayerHelper(name: "test", view: NSView()).cmux
+        let access = SampleAccessFollowers()
+        let views = try ["w1", "w2"].map { window in
+            let surface = SidebarSample.surface(options: SampleArguments(["--cmux-sidebar", "--cmux-window", window]), cmux: cmux, access: access)
+            return try #require(surface.view as? SidebarSampleView)
+        }
+        views[0].data.select("workspace-3")
+        #expect(views[0].data.snapshot.selected == "workspace-3")
+        #expect(views[1].data.snapshot.selected == "workspace-1")
+        // Clear, as cmux's own sidebar is: what cmux draws behind the sidebar shows.
+        #expect(views.allSatisfy { $0.layer?.backgroundColor == nil })
     }
 }

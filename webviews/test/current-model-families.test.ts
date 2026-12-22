@@ -8,7 +8,7 @@ import { topModelsFor } from "../src/agent-session/acpmux/topModels";
 // Leo's requested releases are an independent behavioral oracle, not a copy of the source being tested.
 const requested = {
   claude: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
-  codex: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-luna", "gpt-6.2-astra"],
+  codex: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-luna", "gpt-6.3-astra"],
 };
 const ids = (models: readonly { id: string }[]) => models.map((model) => model.id);
 

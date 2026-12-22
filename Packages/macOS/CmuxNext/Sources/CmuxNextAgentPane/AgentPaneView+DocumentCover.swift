@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextPages
 import os
 
@@ -56,7 +56,7 @@ extension AgentPaneView {
         let picture = cover.picture(size: place.size, appearance: launchImageAppearance)
         if cover.isShown {
             // A fresh picture of the old document that landed before its reload committed replaces the older one.
-            if let picture, cover.documentsSince == 0, cover.cause == .reload { drawCoverPicture(picture, in: cover) }
+            if let picture, cover.documentsSince == 0, cover.cause == .reload { cover.drawPicture(picture, scale: window?.backingScaleFactor ?? 2) }
             return
         }
         if onlyWithPicture, picture == nil { return }
@@ -67,7 +67,7 @@ extension AgentPaneView {
         view.frame = place
         view.paint(performWithTheme { AgentPaneTheme.pageColor(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor)
         view.marksLoading = { [weak cover] in cover?.showsPicture == false }
-        drawCoverPicture(picture, in: cover)
+        cover.drawPicture(picture, scale: window?.backingScaleFactor ?? 2)
         view.isHidden = false
         addSubview(view, positioned: .above, relativeTo: nil)
         view.showMarkLater()
@@ -102,16 +102,6 @@ extension AgentPaneView {
         guard cover.isShown, cover.waitsOnUncommittedReload else { return }
         cover.uncommittedEnded()
         endDocumentCover(painted: false, reason: "reload-never-committed")
-    }
-
-    private func drawCoverPicture(_ picture: NSImage?, in cover: AgentPaneDocumentCover) {
-        let layer = cover.view.layer
-        layer?.contentsGravity = .resize
-        layer?.contents = picture
-        if picture != nil {
-            cover.pictureShown()
-            cover.view.hideMark()
-        }
     }
 
     /// From the model, at each `pane.painted`: the first report of a document that committed after the cover
@@ -157,16 +147,7 @@ extension AgentPaneView {
     }
 
     /// The cover follows the page's web contents; a picture of another size gives way to the loading state.
-    func layOutDocumentCover(_ place: NSRect) {
-        let cover = documentCover
-        guard cover.isShown, cover.view.superview === self else { return }
-        if cover.view.frame.size != place.size, cover.showsPicture {
-            cover.view.layer?.contents = nil
-            cover.droppedPicture()
-            cover.view.showMarkLater()
-        }
-        cover.view.frame = place
-    }
+    func layOutDocumentCover(_ place: NSRect) { documentCover.layOut(place, in: self) }
 
     /// Remembers the page's frame a moment from now (after its paint report or the person's click or key in it).
     func rememberLastFrameSoon() {

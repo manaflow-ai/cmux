@@ -75,7 +75,11 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
 
   /** Runs in the page: the model button's drawn effort labels (text and ::before) and any it cuts. */
   function effortChip() {
-    const button = document.querySelector<HTMLElement>(".acpmux-chips .acpmux-model .acpmux-picker-button")!;
+    // New Tab keeps a premounted chat view laid out of the page (an <Activity mode="hidden">): only the
+    // composer on screen counts.
+    const button = [
+      ...document.querySelectorAll<HTMLElement>(".acpmux-chips .acpmux-model .acpmux-picker-button"),
+    ].find((element) => element.getClientRects().length > 0)!;
     const shown = (element: Element) =>
       element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
     const box = button.getBoundingClientRect();
@@ -152,7 +156,7 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
           expect(chip.labels, "the form the row's fit chose, whole").toEqual([short ? label[1] : label[0]]);
         }
         // One model control: no separate Reasoning chip beside it.
-        expect(await page.locator(".acpmux-chips .acpmux-effort").count()).toBe(0);
+        expect(await page.locator(".acpmux-chips .acpmux-effort:visible").count()).toBe(0);
         await page.close();
       });
 });

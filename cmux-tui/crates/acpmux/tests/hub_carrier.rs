@@ -1085,7 +1085,7 @@ struct PipeFixture {
 }
 
 async fn pipe_fixture() -> PipeFixture {
-    use cmux_remote::daemon::{RemoteDaemon, serve_direct_websocket};
+    use cmux_remote::daemon::RemoteDaemon;
     use cmux_remote::identity::AuthDatabase;
     use cmux_remote::session::SessionLimits;
 
@@ -1107,12 +1107,7 @@ async fn pipe_fixture() -> PipeFixture {
     let state = tempfile::tempdir().unwrap();
     let auth = AuthDatabase::load_or_create(state.path(), "machine-b", false).unwrap();
     let (daemon, accepted) = RemoteDaemon::new(auth.clone(), SessionLimits::default());
-    let server = serve_direct_websocket(daemon, "127.0.0.1:0".parse().unwrap(), 65_535, false)
-        .await
-        .unwrap();
-    let daemon_address = server.local_addr();
-    // The listener lives as long as the test's runtime.
-    std::mem::forget(server);
+    let daemon_address = test_ws::serve_loopback_ws(daemon, 65_535).await;
     let (key_a, key_b) = (random_key(), random_key());
     let fast = Timings {
         control: Duration::from_secs(5),
@@ -4209,6 +4204,9 @@ async fn hub_carrier_a_broker_call_with_early_bytes_costs_one_round_trip() {
     tokio::time::sleep(rtt).await;
     assert_eq!(seen.load(Ordering::SeqCst), 11, "a refused stream's bytes reached the broker");
 }
+
+#[path = "hub_carrier_cases/test_ws.rs"]
+mod test_ws;
 
 #[path = "hub_carrier_cases/held_ssh.rs"]
 mod held_ssh;

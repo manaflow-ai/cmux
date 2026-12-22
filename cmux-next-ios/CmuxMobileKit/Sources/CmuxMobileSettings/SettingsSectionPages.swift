@@ -50,10 +50,11 @@ struct GeneralPage: View {
     }
 }
 
-/// Settings → Appearance: Light, Dark or System, and the accent.
+/// Settings → Appearance: Light, Dark or System, the accent, and the Home Screen icon's picker.
 struct AppearancePage: View {
     let settings: SettingsStore
     let accents: CmuxMobileAccentTheme
+    private let appIcons = AppIconStore.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
 
@@ -83,8 +84,13 @@ struct AppearancePage: View {
             } header: {
                 Text("Color")
             }
+            if appIcons.isSupported {
+                // The Home Screen icon, picked here (Aziz, 2026-12-19: no page of its own).
+                AppIconSection(store: appIcons)
+            }
         }
         .settingsPage("Appearance")
+        .onAppear { appIcons.refresh() }
     }
 }
 
@@ -111,12 +117,10 @@ struct PrivacyPage: View {
             } header: {
                 Text("This iPhone")
             }
-            if HelpPage.currentSharing == .choice {
-                Section {
-                    DiagnosticsSharingRow()
-                } footer: {
-                    DiagnosticsSharingPolicyLink()
-                }
+            Section {
+                DiagnosticsSharingRow()
+            } footer: {
+                DiagnosticsSharingPolicyLink()
             }
         }
         .settingsPage("Privacy & Security")
@@ -184,18 +188,25 @@ struct AboutPage: View {
     }
 }
 
-/// The About page's top: the app icon as the person's home screen shows it (``HomeScreenIcon``: the
-/// alternate icon they picked, else the primary), the name and the full version line. Read on every
+/// The About page's top: the app icon as the person's home screen shows it (the alternate icon they
+/// picked under Appearance › App Icon, else the primary, ``HomeScreenIcon``), the name and the full version line. Read on every
 /// appearance, so a newly picked icon shows the next time About opens.
 private struct AboutHeader: View {
     @ScaledMetric(relativeTo: .largeTitle) private var mark: CGFloat = 76
     @State private var icon: UIImage? = HomeScreenIcon.current()
+    private let appIcons = AppIconStore.shared
 
     var body: some View {
         let side = min(mark, 120)
         VStack(spacing: 10) {
             Group {
-                if let icon {
+                // A picked alternate icon has no loose PNG beside the binary (actool keeps alternate
+                // Icon Composer icons in Assets.car only), so it draws from the App Icon picker's preview.
+                if appIcons.choice != .automatic {
+                    AppIconPreview(choice: appIcons.choice, side: side)
+                        .padding(-(AppIconPreview.ringGap + AppIconPreview.ringWidth))
+                        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                } else if let icon {
                     // The home screen's mask: a continuous corner at 22.4% of the side.
                     Image(uiImage: icon)
                         .resizable()
@@ -208,7 +219,10 @@ private struct AboutHeader: View {
                     drawnMark(side)
                 }
             }
-            .onAppear { icon = HomeScreenIcon.current() }
+            .onAppear {
+                appIcons.refresh()
+                icon = HomeScreenIcon.current()
+            }
             Text(verbatim: "cmux")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(theme.colors.label)

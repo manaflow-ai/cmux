@@ -8,9 +8,10 @@ import Observation
 import Testing
 
 /// A helper app as the left sidebar (PROTOCOL.md, "A helper as the left sidebar"), against a stand-in helper: the
-/// person's choice starts one helper per window, which draws only once it has a picture; a helper that is not added,
-/// is still starting, stops answering, crashes or quits does not draw, so cmux's own sidebar shows, and cmux's notice
-/// offers the fix and the way back; clearing the choice ends the helper.
+/// person's choice starts one process with a surface per window, which draws only once it has a picture; a helper that
+/// is not added, is missing, is still starting, runs a build the person has not said to use, stops answering, crashes
+/// or quits does not draw, so cmux's own sidebar shows, and cmux's notice offers the fix and the way back; clearing the
+/// choice ends the helper.
 @MainActor @Suite(.serialized)
 struct RemoteLayerSidebarHelperTests {
     typealias Sessions = RemoteLayerPaneSessionTests
@@ -31,19 +32,16 @@ struct RemoteLayerSidebarHelperTests {
 
     struct Rig {
         let panes: RemoteLayerPanes
-        let launcher = Sessions.StandInLauncher()
+        let launcher: Sessions.StandInLauncher
         let clock = ManualClock()
         let setting = Setting()
         let card = Card()
         var helpers: RemoteLayerSidebarHelpers { panes.sidebar }
 
-        init(panes: RemoteLayerPanes = RemoteLayerPanes(), standIn: Bool = true) {
+        init(panes: RemoteLayerPanes = RemoteLayerPanes(), standIn: Bool = true, launcher: Sessions.StandInLauncher = .init()) {
             self.panes = panes
-            if standIn {
-                panes.makeSession = { [launcher, clock] source, restored, once in
-                    RemoteLayerPaneSession(source: source, restored: restored, launcher: launcher, clock: clock, once: once)
-                }
-            }
+            self.launcher = launcher
+            if standIn { panes.standIn = (launcher, clock) }
             panes.sidebar.chosen = { [setting] in setting.value }
             panes.sidebar.write = { [setting] value, _ in
                 setting.written.append(value)
@@ -58,32 +56,80 @@ struct RemoteLayerSidebarHelperTests {
             }
         }
 
-        /// The host's view where the sidebar keeps it: in a window, hidden until the helper draws.
-        func mount(_ host: RemoteLayerSidebarHost) throws -> NSWindow {
+        /// The host's view where the sidebar keeps it: in a region of a window, shown only while the helper draws, as
+        /// `SidebarRegionSwap` does on each change.
+        func mount(_ host: RemoteLayerSidebarHost) throws -> Bar {
             let view = try #require(host.view)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 500), styleMask: [.borderless], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false // ARC owns it; `close()` must not release it again
-            view.frame = NSRect(x: 0, y: 0, width: 240, height: 500)
+            let bar = Bar()
+            host.onChange = { [weak host, weak bar] in
+                bar?.changes += 1
+                host?.view?.isHidden = host?.isDrawn != true
+            }
+            view.frame = bar.region.bounds
             view.isHidden = true
-            window.contentView?.addSubview(view)
-            return window
+            bar.region.addSubview(view)
+            return bar
         }
 
-        /// A window's host whose stand-in helper runs and has sent a picture.
-        func drawing(window id: String = "w1") async throws -> (RemoteLayerSidebarHost, Sessions.StandInHelper, NSWindow) {
-            let started = launcher.helpers.count
+        /// The surface of `host` as the helper got it.
+        func opened(_ host: RemoteLayerSidebarHost, by helper: Sessions.StandInHelper) -> RemoteLayerMessage.SurfaceOpen? {
+            helper.messages.lazy.compactMap { if case .surfaceOpen(let open) = $0, open.id == host.session?.surfaceID { open } else { nil } }.first
+        }
+
+        /// The messages the helper got for `host`'s surface.
+        func received(_ host: RemoteLayerSidebarHost, by helper: Sessions.StandInHelper) -> [RemoteLayerMessage] {
+            helper.messages.compactMap { if case .surface(let id, let message) = $0, id == host.session?.surfaceID { message } else { nil } }
+        }
+
+        /// The helper draws `host`'s surface at the size it was given, as the SDK does.
+        func draw(_ host: RemoteLayerSidebarHost, by helper: Sessions.StandInHelper, context: UInt32 = 77) async throws {
+            try await Sessions.until { opened(host, by: helper) != nil }
+            let open = try #require(opened(host, by: helper))
+            helper.send(.surface(id: open.id, message: .resized(.init(width: open.geometry.width, height: open.geometry.height))))
+            helper.send(.surface(id: open.id, message: .context(.init(id: context))))
+        }
+
+        /// A window's host whose stand-in helper runs and has sent a picture. The first one starts the process.
+        func drawing(window id: String = "w1") async throws -> (RemoteLayerSidebarHost, Sessions.StandInHelper, Bar) {
             let host = helpers.host(window: id)
             setting.value = RemoteLayerSidebarHelpers.setting(for: RemoteLayerSidebarHelperTests.app)
             try await Sessions.until { host.session != nil }
-            let window = try mount(host)
-            try await Sessions.until { launcher.helpers.count == started + 1 }
+            let bar = try mount(host)
+            try await Sessions.until { !launcher.helpers.isEmpty }
             let helper = try #require(launcher.helpers.last)
-            try await Sessions.until { helper.messages.contains { $0.type == "hello" } }
-            helper.send(.ready(.init(pid: 42, name: "Stand In")))
-            helper.send(.context(.init(id: 77)))
+            try await greet(helper)
+            try await draw(host, by: helper)
             try await Sessions.until { host.isDrawn }
-            return (host, helper, window)
+            return (host, helper, bar)
         }
+
+        /// The helper answers cmux's hello, once.
+        func greet(_ helper: Sessions.StandInHelper) async throws {
+            try await Sessions.until { helper.messages.contains { $0.type == "hello" } }
+            guard !helper.messages.contains(where: { $0.type == "surface.open" }) else { return }
+            helper.send(.ready(.init(version: 2, pid: 42, name: "Stand In")))
+        }
+    }
+
+    /// A window's sidebar: the region the helper's view sits in, inside a container collapsing the sidebar hides.
+    final class Bar {
+        /// The tests' windows are never on screen; a helper is told it is hidden while its window is covered.
+        final class Seen: NSWindow {
+            override var occlusionState: NSWindow.OcclusionState { .visible }
+        }
+
+        let window = Seen(contentRect: NSRect(x: 0, y: 0, width: 240, height: 500), styleMask: [.borderless], backing: .buffered, defer: true)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 500))
+        let region = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 500))
+        var changes = 0
+
+        init() {
+            window.isReleasedWhenClosed = false // ARC owns it; `close()` must not release it again
+            container.addSubview(region)
+            window.contentView?.addSubview(container)
+        }
+
+        func close() { window.close() }
     }
 
     @Test func theSettingNamesAHelperOnlyAsHelperPath() {
@@ -123,11 +169,11 @@ struct RemoteLayerSidebarHelperTests {
         // Later it starts, and until its first picture cmux's own sidebar stays.
         try await Sessions.until { host.session != nil }
         let window = try rig.mount(host)
+        defer { window.close() }
         try await Sessions.until { rig.launcher.helpers.count == 1 }
         #expect(host.session?.phase == .starting)
         #expect(!host.isDrawn)
         #expect(rig.card.shown.isEmpty)
-        window.close()
     }
 
     @Test func aChosenHelperDrawsOnceItHasAPictureAndKnowsItsWindow() async throws {
@@ -136,13 +182,13 @@ struct RemoteLayerSidebarHelperTests {
         #expect(host.key == "sidebar:w1")
         #expect(host.session?.source == .launch(path: Self.app, arguments: ["--cmux-sidebar", "--cmux-window", "w1"]))
         #expect(host.session?.view.sitsInSidebar == true)
-        // It said hello from the hidden view the sidebar keeps in the region: the helper drew for the region's size.
-        guard case .hello(let hello)? = helper.messages.first else {
-            Issue.record("the first message is not hello")
-            return
-        }
-        #expect(hello.geometry.width == 240)
-        #expect(hello.geometry.height == 500)
+        // Opened from the hidden view the sidebar keeps in the region, and not told it is hidden: the helper draws for the
+        // region's size while cmux's own sidebar still shows.
+        let open = try #require(rig.opened(host, by: helper))
+        #expect(open.args == ["--cmux-sidebar", "--cmux-window", "w1"])
+        #expect(open.geometry.width == 240)
+        #expect(open.geometry.height == 500)
+        #expect(!host.surfaceStates(helper).contains(.hidden))
         #expect(rig.panes.sessions["sidebar:w1"] === host.session)
         #expect(rig.card.shown.isEmpty)
         window.close()
@@ -151,7 +197,7 @@ struct RemoteLayerSidebarHelperTests {
     @Test func aPictureOfNothingDoesNotDraw() async throws {
         let rig = Rig()
         let (host, helper, window) = try await rig.drawing()
-        helper.send(.context(.init(id: 0)))
+        helper.send(.surface(id: try #require(host.session?.surfaceID), message: .context(.init(id: 0))))
         try await Sessions.until { !host.isDrawn }
         #expect(host.session?.phase == .running)
         window.close()
@@ -159,13 +205,14 @@ struct RemoteLayerSidebarHelperTests {
 
     @Test func aCrashFallsBackAndTheNoticeOffersReopenAndTheBuiltInSidebar() async throws {
         let rig = Rig()
-        let (host, helper, window) = try await rig.drawing()
-        var changes = 0
-        host.onChange = { changes += 1 }
-        helper.write("this is not a message\n")
+        let (host, _, window) = try await rig.drawing()
+        window.changes = 0
+        rig.launcher.exit(.signaled(11))
         try await Sessions.until { !host.isDrawn }
+        #expect(host.session?.phase == .ended(reason: RemoteLayerHelperExit.signaled(11).description, crashed: true))
         try await Sessions.until { rig.card.shown.count == 1 }
-        #expect(changes > 0)
+        #expect(window.changes > 0)
+        #expect(host.view?.isHidden == true)
         let notice = try #require(rig.card.shown.first)
         #expect(notice.id.hasPrefix("sidebar-helper.crashed:"))
         #expect(notice.actions.map(\.id) == [RemoteLayerSidebarNotice.reopen, RemoteLayerSidebarNotice.builtIn])
@@ -173,22 +220,27 @@ struct RemoteLayerSidebarHelperTests {
         // Reopen starts it again, and its notice goes.
         await rig.helpers.answered(RemoteLayerSidebarNotice.reopen)
         try await Sessions.until { rig.launcher.helpers.count == 2 }
-        #expect(host.session?.phase == .starting)
         try await Sessions.until { rig.card.withdrawn == 1 }
+        // It says hello and draws again, in the same place.
+        let again = try #require(rig.launcher.helpers.last)
+        try await rig.greet(again)
+        try await rig.draw(host, by: again)
+        try await Sessions.until { host.isDrawn && host.view?.isHidden == false }
         window.close()
     }
 
     @Test func aHelperThatStopsAnsweringFallsBackThenDrawsAgain() async throws {
         let rig = Rig()
         let (host, helper, window) = try await rig.drawing()
-        try await rig.clock.waitForSleeper()
+        // The ping after its surface opened is unanswered; the process's own timers sleep on the clock too.
+        try await Sessions.until { rig.clock.sleeperDeadlines.contains { $0.offset == RemoteLayerPaneSession.hangTimeout } }
         rig.clock.advance(by: RemoteLayerPaneSession.hangTimeout)
         try await Sessions.until { host.session?.phase == .notResponding }
         #expect(!host.isDrawn)
         try await Sessions.until { rig.card.shown.count == 1 }
         #expect(rig.card.shown.first?.actions.map(\.id) == [RemoteLayerSidebarNotice.forceQuit, RemoteLayerSidebarNotice.builtIn])
-        let seq = try #require(helper.messages.compactMap(\.inputSequence).max())
-        helper.send(.ack(.init(seq: seq)))
+        let seq = try #require(rig.received(host, by: helper).compactMap(\.inputSequence).max())
+        helper.send(.surface(id: try #require(host.session?.surfaceID), message: .ack(.init(seq: seq))))
         try await Sessions.until { host.isDrawn }
         try await Sessions.until { rig.card.withdrawn == 1 }
         window.close()
@@ -196,8 +248,8 @@ struct RemoteLayerSidebarHelperTests {
 
     @Test func aHelperThatQuitsFallsBack() async throws {
         let rig = Rig()
-        let (host, helper, window) = try await rig.drawing()
-        helper.close()
+        let (host, _, window) = try await rig.drawing()
+        rig.launcher.exit(.exited(0))
         try await Sessions.until { if case .ended(_, false)? = host.session?.phase { true } else { false } }
         #expect(!host.isDrawn)
         try await Sessions.until { rig.card.shown.count == 1 }
@@ -249,27 +301,203 @@ struct RemoteLayerSidebarHelperTests {
         window.close()
     }
 
-    @Test func eachWindowGetsItsOwnHelperProcess() async throws {
+    @Test func everyWindowsSidebarIsASurfaceOfOneProcess() async throws {
         let rig = Rig()
-        let (one, _, first) = try await rig.drawing(window: "w1")
-        let (two, _, second) = try await rig.drawing(window: "w2")
-        #expect(rig.launcher.helpers.count == 2)
+        let (one, helper, first) = try await rig.drawing(window: "w1")
+        let (two, same, second) = try await rig.drawing(window: "w2")
+        #expect(rig.launcher.helpers.count == 1)
+        #expect(helper === same)
         #expect(one.session !== two.session)
+        #expect(one.session?.runtime != nil && one.session?.runtime === two.session?.runtime)
         #expect(rig.helpers.host(window: "w1") === one)
-        #expect(two.session?.source == .launch(path: Self.app, arguments: ["--cmux-sidebar", "--cmux-window", "w2"]))
+        // Each surface says which window it is for.
+        #expect(rig.opened(one, by: helper)?.args == ["--cmux-sidebar", "--cmux-window", "w1"])
+        #expect(rig.opened(two, by: helper)?.args == ["--cmux-sidebar", "--cmux-window", "w2"])
         let state = rig.helpers.state()
         #expect(state["sidebar"] as? String == Self.app)
         let windows = try #require(state["windows"] as? [String: Any])
         #expect(Set(windows.keys) == ["w1", "w2"])
         #expect((windows["w2"] as? [String: Any])?["tab"] as? String == "sidebar:w2")
         #expect((windows["w2"] as? [String: Any])?["drawn"] as? Bool == true)
-        // A window that closes ends its own helper; the other keeps drawing.
+        // A window that closes ends its own surface; the process and the other window's keep going.
+        let closed = try #require(one.session?.surfaceID)
         one.release()
         #expect(one.session == nil)
         #expect(rig.panes.sessions.keys.sorted() == ["sidebar:w2"])
+        try await Sessions.until { helper.messages.contains(.surfaceClose(.init(id: closed))) }
         #expect(two.isDrawn)
+        #expect(!helper.messages.contains(.quit))
+        // A crash takes the picture from every window at once: each shows cmux's own sidebar.
+        let (third, _, bar) = try await rig.drawing(window: "w3")
+        rig.launcher.exit(.signaled(11))
+        try await Sessions.until { !two.isDrawn && !third.isDrawn }
+        // The notice is one, and Reopen brings every window back on one process.
+        try await Sessions.until { rig.card.shown.count == 1 }
+        await rig.helpers.answered(RemoteLayerSidebarNotice.reopen)
+        try await Sessions.until { rig.launcher.helpers.count == 2 }
+        let again = try #require(rig.launcher.helpers.last)
+        try await rig.greet(again)
+        try await rig.draw(two, by: again)
+        try await rig.draw(third, by: again, context: 78)
+        try await Sessions.until { two.isDrawn && third.isDrawn }
+        #expect(rig.launcher.helpers.count == 2)
         first.close()
         second.close()
+        bar.close()
+    }
+
+    // MARK: Coming back by itself, and the states nobody asked for
+
+    @Test func aHelperCmuxKeepsRunningComesBackByItselfAfterACrash() async throws {
+        let rig = Rig()
+        let (host, _, window) = try await rig.drawing()
+        let runtime = try #require(host.session?.runtime)
+        runtime.supervising = true // `CMUXHelperBackground`, or Open at Launch
+        rig.launcher.exit(.signaled(11))
+        try await Sessions.until { host.session?.phase == .starting }
+        #expect(!host.isDrawn)
+        #expect(host.view?.isHidden == true)
+        // A second later cmux starts it again, with no question: the first restart is not worth a card.
+        try await Sessions.until { rig.clock.sleeperDeadlines.contains { $0.offset == .seconds(1) } }
+        #expect(rig.card.shown.isEmpty)
+        rig.clock.advance(by: .seconds(1))
+        try await Sessions.until { rig.launcher.helpers.count == 2 }
+        let again = try #require(rig.launcher.helpers.last)
+        try await rig.greet(again)
+        try await rig.draw(host, by: again)
+        try await Sessions.until { host.isDrawn && host.view?.isHidden == false }
+        #expect(host.restarts == 1)
+        // One that keeps crashing says so, and how to be rid of it.
+        rig.launcher.exit(.signaled(11))
+        try await Sessions.until { rig.card.shown.count == 1 }
+        #expect(!host.isDrawn)
+        #expect(rig.card.shown.first?.id == "sidebar-helper.restarting")
+        #expect(rig.card.shown.first?.actions.map(\.id) == [RemoteLayerSidebarNotice.builtIn])
+        await rig.helpers.answered(RemoteLayerSidebarNotice.builtIn)
+        try await Sessions.until { host.session == nil }
+        window.close()
+    }
+
+    @Test func aHelperThatNeverDrawsLeavesCmuxsOwnSidebarAndIsEnded() async throws {
+        let rig = Rig()
+        let host = rig.helpers.host(window: "w1")
+        rig.setting.value = RemoteLayerSidebarHelpers.setting(for: Self.app)
+        try await Sessions.until { host.session != nil }
+        let window = try rig.mount(host)
+        try await Sessions.until { rig.launcher.helpers.count == 1 && rig.clock.sleeperDeadlines.contains { $0.offset == RemoteLayerPaneSession.readyTimeout } }
+        #expect(!host.isDrawn)
+        rig.clock.advance(by: RemoteLayerPaneSession.readyTimeout)
+        try await Sessions.until { if case .ended? = host.session?.phase { true } else { false } }
+        #expect(!host.isDrawn)
+        try await Sessions.until { rig.card.shown.count == 1 }
+        #expect(rig.card.shown.first?.actions.last?.id == RemoteLayerSidebarNotice.builtIn)
+        window.close()
+    }
+
+    @Test func aHelperThatIsGoneFromTheDiskLeavesCmuxsOwnSidebar() async throws {
+        // The real launcher: the app the setting names was deleted, or its disk is not there.
+        let rig = Rig(standIn: false)
+        let host = rig.helpers.host(window: "w1")
+        rig.setting.value = RemoteLayerSidebarHelpers.setting(for: "/Applications/Not There \(UUID().uuidString).app")
+        try await Sessions.until { if case .ended? = host.session?.phase { true } else { false } }
+        #expect(!host.isDrawn)
+        try await Sessions.until { rig.card.shown.count == 1 }
+        #expect(rig.card.shown.first?.actions.map(\.id) == [RemoteLayerSidebarNotice.reopen, RemoteLayerSidebarNotice.builtIn])
+    }
+
+    @Test func aBuildThePersonHasNotSaidToUseDoesNotTakeTheSidebar() async throws {
+        // A new build runs in Preview, which gets no click or key: no way to switch workspaces on it.
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let build = try RemoteLayerCode.file(RemoteLayerHelperApprovalTests.signed).get().signer
+        let rig = Rig(panes: RemoteLayerPanes(approvals: approvals), launcher: .init(preview: build))
+        let host = rig.helpers.host(window: "w1")
+        rig.setting.value = RemoteLayerSidebarHelpers.setting(for: Self.app)
+        try await Sessions.until { host.session != nil }
+        let window = try rig.mount(host)
+        try await Sessions.until { rig.launcher.helpers.count == 1 }
+        let helper = try #require(rig.launcher.helpers.last)
+        try await rig.greet(helper)
+        try await rig.draw(host, by: helper)
+        try await Sessions.until { host.session?.phase == .running }
+        #expect(!host.isDrawn)
+        #expect(host.view?.isHidden == true)
+        try await Sessions.until { rig.card.shown.count == 1 }
+        #expect(rig.card.shown.first?.actions.map(\.id) == [RemoteLayerSidebarNotice.useBuild, RemoteLayerSidebarNotice.builtIn])
+        // The notice only asks: cmux's approval card decides. Declined, nothing changes; Show New Build, it draws.
+        let card = RemoteLayerControlMethodsTests.Card(rig.panes, answer: .added)
+        await rig.helpers.answered(RemoteLayerSidebarNotice.useBuild)
+        #expect(card.shown.count == 1)
+        try await Sessions.until { host.isDrawn && host.view?.isHidden == false }
+        #expect(rig.launcher.helpers.count == 1, "the running build is used; it is not started again")
+        try await Sessions.until { rig.card.withdrawn == 1 }
+        window.close()
+    }
+
+    @Test func aHelperNotFromAnAllowedSourceSaysWhy() {
+        let notice = RemoteLayerSidebarHelpers.notice(for: .blocked(.notAllowedSource), name: "Rows")
+        #expect(notice?.actions.map(\.id) == [RemoteLayerSidebarNotice.builtIn])
+    }
+
+    // MARK: The sidebar's size, look and collapse
+
+    @Test func theHelperFollowsTheSidebarsWidth() async throws {
+        let rig = Rig()
+        let (host, helper, window) = try await rig.drawing()
+        for width in [160.0, 360.0] {
+            host.view?.setFrameSize(NSSize(width: width, height: 480))
+            try await Sessions.until { rig.received(host, by: helper).contains { if case .geometry(let geometry) = $0 { geometry.width == width && geometry.height == 480 } else { false } } }
+        }
+        #expect(host.isDrawn)
+        window.close()
+    }
+
+    @Test func theHelperFollowsLightAndDark() async throws {
+        let rig = Rig()
+        let (host, helper, window) = try await rig.drawing()
+        for (name, dark) in [(NSAppearance.Name.darkAqua, true), (.aqua, false), (.darkAqua, true)] {
+            window.window.appearance = NSAppearance(named: name)
+            try await Sessions.until {
+                rig.received(host, by: helper).compactMap { if case .appearance(let look) = $0 { look.dark } else { nil } }.last == dark
+                    || (rig.received(host, by: helper).allSatisfy { $0.type != "appearance" } && rig.opened(host, by: helper)?.appearance.dark == dark)
+            }
+        }
+        #expect(host.isDrawn)
+        window.close()
+    }
+
+    @Test func aCollapsedSidebarPausesTheHelperAndExpandingShowsItAgain() async throws {
+        let rig = Rig()
+        let (host, helper, window) = try await rig.drawing()
+        window.container.isHidden = true
+        try await Sessions.until { host.surfaceStates(helper).last == .hidden }
+        // It keeps running, so expanding shows it at once.
+        #expect(host.isDrawn)
+        window.container.isHidden = false
+        try await Sessions.until { host.surfaceStates(helper).last == .visible }
+        #expect(host.view?.isHidden == false)
+        #expect(rig.launcher.helpers.count == 1)
+        #expect(rig.card.shown.isEmpty)
+        window.close()
+    }
+
+    @Test func aHelperStartedUnderACollapsedSidebarDrawsWhenItExpands() async throws {
+        let rig = Rig()
+        let host = rig.helpers.host(window: "w1")
+        rig.setting.value = RemoteLayerSidebarHelpers.setting(for: Self.app)
+        try await Sessions.until { host.session != nil }
+        let window = try rig.mount(host)
+        window.container.isHidden = true
+        try await Sessions.until { rig.launcher.helpers.count == 1 }
+        let helper = try #require(rig.launcher.helpers.last)
+        try await rig.greet(helper)
+        try await Sessions.until { host.surfaceStates(helper).last == .hidden }
+        // Hidden, it draws nothing. The helper's own view is hidden too, so only the region says when it shows.
+        #expect(!host.isDrawn)
+        window.container.isHidden = false
+        try await Sessions.until { host.surfaceStates(helper).last == .visible }
+        try await rig.draw(host, by: helper)
+        try await Sessions.until { host.isDrawn && host.view?.isHidden == false }
+        window.close()
     }
 
     // MARK: remoteLayer.sidebar.set / clear
@@ -346,5 +574,12 @@ struct RemoteLayerSidebarHelperTests {
         for name in ["remoteLayer.sidebar.set", "remoteLayer.sidebar.clear", "remoteLayer.sidebar.state"] {
             #expect(methods.contains { $0.name == name })
         }
+    }
+}
+
+private extension RemoteLayerSidebarHost {
+    /// The states of this window's surface `helper` was told, in order.
+    func surfaceStates(_ helper: RemoteLayerPaneSessionTests.StandInHelper) -> [RemoteLayerMessage.SurfaceStateValue] {
+        helper.messages.compactMap { if case .surfaceState(let state) = $0, state.id == session?.surfaceID { state.state } else { nil } }
     }
 }

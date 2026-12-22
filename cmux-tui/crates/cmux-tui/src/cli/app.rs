@@ -17,7 +17,6 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -27,15 +26,19 @@ use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
 use options::Options;
-use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot, takes_caller};
+#[cfg(test)]
+use page::takes_caller;
+use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot};
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
     safe_to_resend,
 };
 
+pub(super) mod agent_claim;
 mod agent_open;
 mod batch;
 pub(super) mod call;
+mod caller;
 mod chat_memory;
 mod chat_perf;
 mod classic;
@@ -79,6 +82,8 @@ mod version;
 pub(super) mod wait;
 mod web_cas;
 mod web_pieces;
+pub(super) use caller::caller_from;
+use caller::{CALLER_METHODS, with_caller};
 pub(super) use helper::USAGE as HELPER_USAGE;
 pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use try_cmd::cu_upgrade;
@@ -1322,16 +1327,16 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 && let Some(line) = human_reply::line(method, &params, &value, global)
             {
                 print!("{line}");
-                return Ran::Done(0);
+                return Ran::Done(helper::doctor_status(method, &value, 0));
             }
             let code = super::wire::print_local_success(&value, global.output);
             // Explain grey areas of a masked capture.
             if global.output == OutputMode::Human
-                && let Some(note) = page::masked_note(&params, &value)
+                && let Some(note) = human_reply::note(method, &params, &value)
             {
                 println!("{note}");
             }
-            Ran::Done(code)
+            Ran::Done(helper::doctor_status(method, &value, code))
         }
         // `not_found` sans `reason`: no CLI action; with one, a missing target (error).
         Err(error)
@@ -1550,42 +1555,8 @@ pub(super) struct AppSocket {
     pub named_by: Option<&'static str>,
 }
 
-/// App half of daemon commands (focus, tabs, snapshot, MCP). `--socket`/`--session`: only
-/// the owning app or `--app-socket` (cx-siev); else env's or bundle's app.
-pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
-    let messages = &crate::localization::catalog().app_control;
-    if let Some(path) = &global.app_socket {
-        return Ok(path.clone());
-    }
-    let exe = std::env::current_exe().ok();
-    let identity = AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let Some(flag) = explicit_daemon_route(global) else {
-        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY. So too a `cmux` in no
-        // bundle whose environment names a NIGHTLY build whose socket is not there.
-        let bundled = AppIdentity::from_bundle(exe.as_deref()).is_some();
-        return identity
-            .map(|identity| {
-                let own = identity.control_socket(&home);
-                if fallback_socket::stands_in(&identity, bundled, &own) {
-                    return fallback_socket::nightly(&home).unwrap_or(own);
-                }
-                own
-            })
-            .or_else(|| fallback_socket::nightly(&home))
-            .ok_or_else(|| messages.no_app.to_owned());
-    };
-    let no_app = || messages.explicit_no_app.replace("{flag}", flag);
-    let (daemon, _) = super::wire::resolve_socket_with_origin(global)
-        .map_err(|error| super::wire::resolve_failure_message(&error))?;
-    match identity {
-        Some(identity) if app_owns_daemon(&identity, &daemon) => Ok(identity.control_socket(&home)),
-        // A `cmux` in no app (a copied binary, ssh in): the channel app whose daemon this is.
-        // A `cmux` of one app never takes another app's (per-build isolation S4, cx-is1kf.5).
-        None => channel_owner(&daemon).map(|owner| owner.control_socket(&home)).ok_or_else(no_app),
-        Some(_) => Err(no_app()),
-    }
-}
+mod control_route;
+pub(super) use control_route::socket_path;
 
 /// The untagged channel apps (release, NIGHTLY, RC, staging): one of them owns a daemon a `cmux`
 /// in no app names. A tagged DEV build's daemon is reached with `--app-socket`.
@@ -1698,68 +1669,6 @@ const NO_DAEMON_STATE: [&str; 6] = [
     "feed.list",
     "agent.acpmux",
 ];
-
-/// Methods that place a tab or report the caller: beside its chat
-/// (`beside_caller`), else its session's workspace. `browser.open_link`,
-/// `file.open`: agent shims run them terminal-less; without a caller they
-/// opened in Home (user, 2026-11-18).
-const CALLER_METHODS: [&str; 6] = [
-    "action.run",
-    "browser.open_link",
-    "browser.open_split",
-    "file.open",
-    "snapshot.get",
-    "system.identify",
-];
-
-/// Caller from env: agent session (`CMUX_AGENT_SESSION`) and workspace
-/// (`CMUX_WORKSPACE_ID`), else the terminal (`CMUX_TUI_TERMINAL_ID`).
-pub(super) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Option<Value> {
-    let set = |key: &str| env(key).filter(|value| !value.is_empty());
-    // A Chief turn (`CMUX_CALLER_HOME_CHAT=1`) has no session the app
-    // knows: name Home chat for its tabs.
-    let home_chat = set("CMUX_CALLER_HOME_CHAT").as_deref() == Some("1");
-    if let Some(session) = set("CMUX_AGENT_SESSION") {
-        let mut caller = json!({ "agent_session": session });
-        if home_chat {
-            caller.set("home_chat", json!(true));
-        } else if let Some(workspace) = set("CMUX_WORKSPACE_ID") {
-            caller.set("workspace", json!(workspace));
-        }
-        return Some(caller);
-    }
-    if home_chat {
-        return Some(json!({ "home_chat": true }));
-    }
-    set("CMUX_TUI_TERMINAL_ID").map(|terminal| json!({ "terminal_id": terminal }))
-}
-
-/// Adds a caller to [`CALLER_METHODS`] params lacking one (bool: added);
-/// `browser.open_split` gets only an agent one. `caller: null` means none
-/// (frontend_browser.rs).
-fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
-    if let Some(object) = params.as_object_mut()
-        && object.get("caller").is_some_and(Value::is_null)
-    {
-        object.remove("caller");
-        return (params, false);
-    }
-    if !takes_caller(method) {
-        return (params, false);
-    }
-    let Some(caller) = caller_from(|key| std::env::var(key).ok()) else { return (params, false) };
-    if method == "browser.open_split" && caller.get("agent_session").is_none() {
-        return (params, false);
-    }
-    let mut added = false;
-    if let Some(object) = params.as_object_mut()
-        && !object.contains_key("caller")
-    {
-        object.insert("caller".into(), caller);
-        added = true;
-    }
-    (params, added)
-}
 
 /// Apps from before `caller` refuse it as an unknown param: resend without
 /// it. Newer daemons ignore unknown params; this is for older builds.

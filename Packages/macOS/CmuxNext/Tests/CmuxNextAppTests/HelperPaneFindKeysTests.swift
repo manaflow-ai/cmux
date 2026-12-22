@@ -41,6 +41,25 @@ import Testing
         }
     }
 
+    /// A helper app as the left sidebar (`cmux helper sidebar set`) is the window's sidebar: with the keyboard in it,
+    /// cmux still switches workspaces (Cmd-1 to Cmd-9) and tabs, and a plain key is the helper's.
+    @Test(arguments: PageFirstKeysTests.windowKeys) func aSidebarHelperNeverTakesAWorkspaceShortcut(_ key: Key) throws {
+        guard case .run = try Self.sidebarDecision(key) else {
+            Issue.record("\(key) went to the sidebar's helper app before cmux ran its action")
+            return
+        }
+    }
+
+    @Test func aSidebarHelperGetsItsArrowKeys() throws {
+        #expect(try Self.sidebarDecision(Key(name: "Down", characters: "\u{F701}", keyCode: 125, modifiers: [])) == .deliver)
+    }
+
+    private static func sidebarDecision(_ key: Key) throws -> KeyRouter.Decision {
+        var focus = FocusState()
+        focus.resolved = .sidebar(keyboard: true)
+        return KeyRouter(registry: PageFirstKeysTests.sharedRegistry).decide(try PageFirstKeysTests.event(key), focus: focus, keyWindow: .content, facts: .init())
+    }
+
     /// Another internal page keeps cmux's Find (its own search field, or a refusal).
     @Test func anotherPageKeepsCmuxFind() throws {
         guard case .run(let candidate) = try Self.decision(Self.findKeys[0], tab: "local-page:files-pane:A1B2") else {

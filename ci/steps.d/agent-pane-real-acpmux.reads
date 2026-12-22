@@ -55,6 +55,8 @@ cmux-tui/crates/acpmux-hot/src/**
 cmux-tui/crates/acpmux-hot/wit/**
 cmux-tui/crates/acpmux-list-types/Cargo.toml
 cmux-tui/crates/acpmux-list-types/src/**
+cmux-tui/crates/acpmux-sandbox/Cargo.toml
+cmux-tui/crates/acpmux-sandbox/src/**
 cmux-tui/crates/acpmux/.gitignore
 cmux-tui/crates/acpmux/COORDINATION.md
 cmux-tui/crates/acpmux/Cargo.toml
@@ -66,6 +68,7 @@ cmux-tui/crates/acpmux/catalog/**
 cmux-tui/crates/acpmux/data/**
 cmux-tui/crates/acpmux/docs/**
 cmux-tui/crates/acpmux/harnesses/**
+cmux-tui/crates/acpmux/layers.toml
 cmux-tui/crates/acpmux/rules/**
 cmux-tui/crates/acpmux/sandbox/**
 cmux-tui/crates/acpmux/schema/**
@@ -84,6 +87,7 @@ cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/database_url.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/generated_edit.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/no_correction.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/pnpm_correction.jsonl
+cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json
 cmux-tui/crates/acpmux/tests/support/held_turn.rs
 cmux-tui/crates/acpmux/web/**
 cmux-tui/crates/cmux-action-catalog/Cargo.toml
@@ -110,9 +114,6 @@ cmux-tui/crates/cmux-app-host/src/**
 cmux-tui/crates/cmux-app-host/tools/**
 cmux-tui/crates/cmux-apps/Cargo.toml
 cmux-tui/crates/cmux-apps/src/**
-cmux-tui/crates/cmux-auto-session/Cargo.toml
-cmux-tui/crates/cmux-auto-session/fixtures/**
-cmux-tui/crates/cmux-auto-session/src/**
 cmux-tui/crates/cmux-bounded/Cargo.toml
 cmux-tui/crates/cmux-bounded/src/**
 cmux-tui/crates/cmux-braid-carrier/Cargo.toml
@@ -189,6 +190,7 @@ cmux-tui/crates/cmux-git-cache/Cargo.toml
 cmux-tui/crates/cmux-git-cache/bench/**
 cmux-tui/crates/cmux-git-cache/src/**
 cmux-tui/crates/cmux-git/Cargo.toml
+cmux-tui/crates/cmux-git/fuzz/**
 cmux-tui/crates/cmux-git/src/**
 cmux-tui/crates/cmux-host-budget/Cargo.toml
 cmux-tui/crates/cmux-host-budget/include/**
@@ -247,6 +249,8 @@ cmux-tui/crates/cmux-pty/src/**
 cmux-tui/crates/cmux-rd-host/systemd/cmux-screen-host.service
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay/src/relay.rs
 cmux-tui/crates/cmux-relay/src/relay_inline.rs
 cmux-tui/crates/cmux-remote-protocol/Cargo.toml
@@ -322,8 +326,8 @@ cmux-tui/crates/cmux-tui-platform/Cargo.toml
 cmux-tui/crates/cmux-tui-platform/src/**
 cmux-tui/crates/cmux-tui-util/Cargo.toml
 cmux-tui/crates/cmux-tui-util/src/**
-cmux-tui/crates/cmux-tui/src/cli.rs
 cmux-tui/crates/cmux-tui/src/cli/chief/messages.rs
+cmux-tui/crates/cmux-tui/src/cli/extra_help.rs
 cmux-tui/crates/cmux-tui/src/cli/intent.rs
 cmux-tui/crates/cmux-tui/src/cli/repo_hold.rs
 cmux-tui/crates/cmux-unix-socket/Cargo.toml
@@ -339,11 +343,9 @@ cmux-tui/crates/cmux-vault-e2e/Cargo.toml
 cmux-tui/crates/cmux-vault-e2e/src/**
 cmux-tui/crates/cmux-vault-egress/Cargo.toml
 cmux-tui/crates/cmux-vault-egress/src/**
-cmux-tui/crates/cmux-wallpaper/Cargo.toml
-cmux-tui/crates/cmux-wallpaper/build.rs
-cmux-tui/crates/cmux-wallpaper/src/**
-cmux-tui/crates/cmux-wallpaper/tests/fixtures/lottie/orbs.json
-cmux-tui/crates/cmux-wallpaper/wallpapers/**
+cmux-tui/crates/cmux-wallpaper-signature/Cargo.toml
+cmux-tui/crates/cmux-wallpaper-signature/src/**
+cmux-tui/crates/cmux-wallpaper/wallpapers/particles/wallpaper.json
 cmux-tui/crates/cmux-web-route/Cargo.toml
 cmux-tui/crates/cmux-web-route/src/**
 cmux-tui/crates/cmux-wg/Cargo.toml
@@ -361,6 +363,7 @@ cmux-tui/relays/cloudflare-do/src/slot.rs
 cmux-tui/rust-toolchain
 cmux-tui/rust-toolchain.toml
 cmux-tui/rustfmt.toml
+cmux-tui/spec/api-registry.json
 cmux-tui/spec/browser-host-operations.json
 cmux-tui/spec/full-access-modes.json
 cmux-tui/spec/wire/cmux-remote.json
@@ -404,6 +407,7 @@ schemas/settings/retired-keys.json
 schemas/settings/settings-schema.json
 schemas/settings/source/agent-cache.json
 schemas/settings/source/agent-defaults.json
+schemas/settings/source/agent-pane-display.json
 schemas/settings/source/agent-retry.json
 schemas/settings/source/agent-settle.json
 schemas/settings/source/general.json
@@ -424,6 +428,7 @@ schemas/sidebar-region-layout/vectors.json
 schemas/sidebar-row-rules/vectors.json
 schemas/theme/slots.json
 schemas/theme/theme-ink-vectors.json
+schemas/theme/theme-sides.json
 schemas/transcript-look/transcript-look.json
 schemas/window-registry-store/vectors.json
 schemas/window-registry/vectors.json

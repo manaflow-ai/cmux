@@ -3280,6 +3280,270 @@
         }
       }
     },
+    "remoteLayer.blocked.notAllowedSource": {
+      "comment": "Title of a pane status card when Helpers: Allowed Sources requires Developer ID code. %@ is the helper name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "value": "%@ is blocked by helper trust settings",
+            "state": "translated"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "value": "حظرت إعدادات الثقة بالتطبيقات المساعدة تشغيل %@",
+            "state": "translated"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "value": "Postavke povjerenja za pomoćne aplikacije blokiraju %@",
+            "state": "translated"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "value": "%@ er blokeret af tillidsindstillingerne for hjælpeprogrammer",
+            "state": "translated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "value": "Die Vertrauenseinstellungen für Hilfsprogramme blockieren %@",
+            "state": "translated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "value": "Los ajustes de confianza de las aplicaciones auxiliares bloquean %@",
+            "state": "translated"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "value": "Les réglages de confiance des applications auxiliaires bloquent %@",
+            "state": "translated"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "value": "Le impostazioni di attendibilità delle app ausiliarie bloccano %@",
+            "state": "translated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "value": "ヘルパーの信頼設定により %@ はブロックされました",
+            "state": "translated"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "value": "ការកំណត់ទំនុកចិត្តលើកម្មវិធីជំនួយបានរារាំង %@",
+            "state": "translated"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "value": "도우미 신뢰 설정에 따라 %@ 실행이 차단됨",
+            "state": "translated"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "value": "Tillitinnstillingene for hjelpeprogrammer blokkerer %@",
+            "state": "translated"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "value": "Ustawienia zaufania aplikacji pomocniczych blokują %@",
+            "state": "translated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "value": "Os ajustes de confiança dos apps auxiliares bloqueiam %@",
+            "state": "translated"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "value": "Настройки доверия к вспомогательным приложениям блокируют %@",
+            "state": "translated"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "value": "การตั้งค่าความเชื่อถือแอปตัวช่วยปิดกั้น %@",
+            "state": "translated"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "value": "Yardımcı uygulama güven ayarları %@ uygulamasını engelliyor",
+            "state": "translated"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "value": "Налаштування довіри до допоміжних програм блокують %@",
+            "state": "translated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "value": "Cài đặt tin cậy ứng dụng trợ giúp đã chặn %@",
+            "state": "translated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "value": "辅助程序信任设置已阻止 %@",
+            "state": "translated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "value": "輔助程式信任設定已阻擋 %@",
+            "state": "translated"
+          }
+        }
+      }
+    },
+    "remoteLayer.blocked.notAllowedSourceDetail": {
+      "comment": "Detail of a pane status card when Helpers: Allowed Sources requires Developer ID and sealed code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "value": "Only sealed helpers signed with Developer ID can run.",
+            "state": "translated"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "value": "لا يمكن تشغيل سوى التطبيقات المساعدة المختومة والموقّعة باستخدام Developer ID.",
+            "state": "translated"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "value": "Mogu se pokrenuti samo zapečaćene pomoćne aplikacije potpisane certifikatom Developer ID.",
+            "state": "translated"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "value": "Kun forseglede hjælpeprogrammer signeret med Developer ID kan køre.",
+            "state": "translated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "value": "Nur versiegelte, mit Developer ID signierte Hilfsprogramme können ausgeführt werden.",
+            "state": "translated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "value": "Solo pueden ejecutarse aplicaciones auxiliares selladas y firmadas con Developer ID.",
+            "state": "translated"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "value": "Seules les applications auxiliaires scellées et signées avec Developer ID peuvent s’exécuter.",
+            "state": "translated"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "value": "Possono essere eseguite solo le app ausiliarie sigillate e firmate con Developer ID.",
+            "state": "translated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "value": "Developer ID で署名され、封印されたヘルパーのみ実行できます。",
+            "state": "translated"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "value": "មានតែកម្មវិធីជំនួយដែលបានបិទត្រា និងចុះហត្ថលេខាដោយ Developer ID ប៉ុណ្ណោះដែលអាចដំណើរការ។",
+            "state": "translated"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "value": "Developer ID로 서명되고 봉인된 도우미만 실행할 수 있습니다.",
+            "state": "translated"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "value": "Bare forseglede hjelpeprogrammer signert med Developer ID kan kjøre.",
+            "state": "translated"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "value": "Można uruchamiać tylko zapieczętowane aplikacje pomocnicze podpisane certyfikatem Developer ID.",
+            "state": "translated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "value": "Apenas apps auxiliares selados e assinados com Developer ID podem ser executados.",
+            "state": "translated"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "value": "Можно запускать только вспомогательные приложения с защищённым кодом и подписью Developer ID.",
+            "state": "translated"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "value": "เรียกใช้ได้เฉพาะแอปตัวช่วยที่ปิดผนึกและลงนามด้วย Developer ID เท่านั้น",
+            "state": "translated"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "value": "Yalnızca mühürlenmiş ve Developer ID ile imzalanmış yardımcı uygulamalar çalışabilir.",
+            "state": "translated"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "value": "Можна запускати лише допоміжні програми із захищеним кодом і підписом Developer ID.",
+            "state": "translated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "value": "Chỉ có thể chạy ứng dụng trợ giúp đã niêm phong và ký bằng Developer ID.",
+            "state": "translated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "value": "只能运行已封印且使用 Developer ID 签名的辅助程序。",
+            "state": "translated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "value": "只能執行已封印且使用 Developer ID 簽署的輔助程式。",
+            "state": "translated"
+          }
+        }
+      }
+    },
     "remoteLayer.blocked.showOnce": {
       "comment": "Button on that card: asks, on cmux's approval card, to show the helper for this one start.",
       "extractionState": "manual",
@@ -5393,7 +5657,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits."
+            "value": "macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type until it quits."
           }
         },
         "ar": {
@@ -5514,6 +5778,1062 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "你已加入它，但 macOS 不會檢查它載入的程式碼，因此這可能不是你加入的程式碼。在它結束前，它能看到你在其面板中輸入的內容。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.givesSee": {
+      "comment": "Second sentence of the Add card's paragraph, for a helper app that asks to see cmux: what else it gets.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can also see your workspaces, tabs and agent status."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يمكنه أيضًا رؤية مساحات العمل وعلامات التبويب وحالة الوكلاء لديك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Može vidjeti i vaše radne prostore, kartice i status agenata."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan også se dine arbejdsområder, faner og agentstatus."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sie kann außerdem deine Arbeitsbereiche, Tabs und den Agentenstatus sehen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "También puede ver tus espacios de trabajo, pestañas y el estado de los agentes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Elle peut aussi voir vos espaces de travail, vos onglets et l’état des agents."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Può anche vedere i tuoi spazi di lavoro, le schede e lo stato degli agenti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ワークスペース、タブ、エージェントの状態も見ることができます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាក៏អាចមើលឃើញកន្លែងធ្វើការ ថេប និងស្ថានភាពភ្នាក់ងាររបស់អ្នកផងដែរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "워크스페이스, 탭, 에이전트 상태도 볼 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan også se arbeidsområdene dine, fanene og agentstatusen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Może też widzieć Twoje obszary robocze, karty i status agentów."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele também pode ver seus espaços de trabalho, abas e o status dos agentes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Она также может видеть ваши рабочие пространства, вкладки и статус агентов."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แอปนี้ยังเห็นเวิร์กสเปซ แท็บ และสถานะเอเจนต์ของคุณได้ด้วย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ayrıca çalışma alanlarınızı, sekmelerinizi ve ajan durumunu görebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вона також може бачити ваші робочі простори, вкладки та стан агентів."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ứng dụng cũng có thể xem các không gian làm việc, tab và trạng thái tác nhân của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它还能看到你的工作区、标签页和代理状态。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它還能看到你的工作區、分頁和代理程式狀態。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.givesControl": {
+      "comment": "Second sentence of the Add card's paragraph, for a helper app that asks to control cmux: what else it gets.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can also read and type into your terminals and chats, and run commands."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يمكنه أيضًا القراءة والكتابة في الطرفيات والمحادثات لديك، وتشغيل الأوامر."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Može i čitati i kucati u vašim terminalima i razgovorima te pokretati naredbe."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan også læse og skrive i dine terminaler og chats og køre kommandoer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sie kann außerdem in deinen Terminals und Chats lesen und tippen sowie Befehle ausführen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "También puede leer y escribir en tus terminales y chats, y ejecutar comandos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Elle peut aussi lire et taper dans vos terminaux et vos discussions, et exécuter des commandes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Può anche leggere e digitare nei tuoi terminali e nelle tue chat, ed eseguire comandi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ターミナルやチャットの読み取りと入力、コマンドの実行もできます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាក៏អាចអាន និងវាយក្នុងទែមីណាល់ និងការជជែករបស់អ្នក ហើយដំណើរការពាក្យបញ្ជាផងដែរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "터미널과 채팅을 읽고 입력하며 명령을 실행할 수도 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan også lese og skrive i terminalene og chattene dine, og kjøre kommandoer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Może też czytać i pisać w Twoich terminalach i czatach oraz uruchamiać polecenia."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele também pode ler e digitar nos seus terminais e chats, e executar comandos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Она также может читать и вводить текст в ваших терминалах и чатах и выполнять команды."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แอปนี้ยังอ่านและพิมพ์ในเทอร์มินัลและแชตของคุณ รวมถึงรันคำสั่งได้ด้วย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ayrıca terminallerinizi ve sohbetlerinizi okuyabilir, bunlara yazabilir ve komut çalıştırabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вона також може читати й вводити текст у ваших терміналах і чатах та виконувати команди."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ứng dụng cũng có thể đọc và nhập vào các terminal và cuộc trò chuyện của bạn, cũng như chạy lệnh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它还能读取你的终端和聊天、在其中输入，并运行命令。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它還能讀取你的終端機和聊天、在其中輸入，並執行指令。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.onceNoAccess": {
+      "comment": "On the Show this time card: a helper shown once gets no use of cmux.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can’t use cmux this time."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يمكنه استخدام cmux هذه المرة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj put ne može koristiti cmux."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan ikke bruge cmux denne gang."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sie kann cmux dieses Mal nicht verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta vez no puede usar cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Elle ne peut pas utiliser cmux cette fois-ci."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questa volta non può usare cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "今回はcmuxを使用できません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "លើកនេះវាមិនអាចប្រើ cmux បានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이번에는 cmux를 사용할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan ikke bruke cmux denne gangen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tym razem nie może korzystać z cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele não pode usar o cmux desta vez."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "В этот раз она не может использовать cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ครั้งนี้แอปใช้ cmux ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu sefer cmux’u kullanamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цього разу вона не може використовувати cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lần này ứng dụng không thể dùng cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这次它无法使用 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這次它無法使用 cmux。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.accessTitleSee": {
+      "comment": "Title of the card asking to let a helper app see cmux's layout. %@ is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let “%@” see your cmux layout?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ «%@» برؤية تخطيط cmux لديك؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da „%@“ vidi vaš cmux raspored?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Må »%@« se dit cmux-layout?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Darf „%@“ dein cmux-Layout sehen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que “%@” vea tu disposición de cmux?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser « %@ » à voir votre disposition cmux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a “%@” di vedere il tuo layout di cmux?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%@」にcmuxのレイアウトの表示を許可しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ «%@» មើលប្លង់ cmux របស់អ្នកឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "‘%@’이(가) cmux 레이아웃을 보도록 허용하겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du la «%@» se cmux-oppsettet ditt?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pozwolić „%@” widzieć Twój układ cmux?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que “%@” veja seu layout do cmux?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить «%@» видеть ваш макет cmux?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ “%@” เห็นเลย์เอาต์ cmux ของคุณไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” cmux düzeninizi görsün mü?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити «%@» бачити ваш макет cmux?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép “%@” xem bố cục cmux của bạn?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”查看你的 cmux 布局？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要允許「%@」查看你的 cmux 佈局嗎？"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.accessTitleControl": {
+      "comment": "Title of the card asking to let a helper app control cmux. %@ is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let “%@” control cmux?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ «%@» بالتحكم في cmux؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da „%@“ upravlja aplikacijom cmux?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Må »%@« styre cmux?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Darf „%@“ cmux steuern?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que “%@” controle cmux?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser « %@ » à contrôler cmux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a “%@” di controllare cmux?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%@」にcmuxの操作を許可しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ «%@» គ្រប់គ្រង cmux ឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "‘%@’이(가) cmux를 제어하도록 허용하겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du la «%@» styre cmux?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pozwolić „%@” sterować cmux?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que “%@” controle o cmux?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить «%@» управлять cmux?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ “%@” ควบคุม cmux ไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” cmux’u kontrol etsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити «%@» керувати cmux?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép “%@” điều khiển cmux?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”控制 cmux？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要允許「%@」控制 cmux 嗎？"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.accessSee": {
+      "comment": "Body of the card asking to let a helper app see cmux: what it gets.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can see your workspaces, tabs and agent status."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يمكنه رؤية مساحات العمل وعلامات التبويب وحالة الوكلاء لديك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Može vidjeti vaše radne prostore, kartice i status agenata."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan se dine arbejdsområder, faner og agentstatus."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sie kann deine Arbeitsbereiche, Tabs und den Agentenstatus sehen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Puede ver tus espacios de trabajo, pestañas y el estado de los agentes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Elle peut voir vos espaces de travail, vos onglets et l’état des agents."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Può vedere i tuoi spazi di lavoro, le schede e lo stato degli agenti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ワークスペース、タブ、エージェントの状態を見ることができます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាអាចមើលឃើញកន្លែងធ្វើការ ថេប និងស្ថានភាពភ្នាក់ងាររបស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "워크스페이스, 탭, 에이전트 상태를 볼 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan se arbeidsområdene dine, fanene og agentstatusen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Może widzieć Twoje obszary robocze, karty i status agentów."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele pode ver seus espaços de trabalho, abas e o status dos agentes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Она может видеть ваши рабочие пространства, вкладки и статус агентов."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แอปนี้เห็นเวิร์กสเปซ แท็บ และสถานะเอเจนต์ของคุณได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Çalışma alanlarınızı, sekmelerinizi ve ajan durumunu görebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вона може бачити ваші робочі простори, вкладки та стан агентів."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ứng dụng có thể xem các không gian làm việc, tab và trạng thái tác nhân của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它能看到你的工作区、标签页和代理状态。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它能看到你的工作區、分頁和代理程式狀態。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.accessControl": {
+      "comment": "Body of the card asking to let a helper app control cmux: what it gets.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can read and type into your terminals and chats, and run commands."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يمكنه القراءة والكتابة في الطرفيات والمحادثات لديك، وتشغيل الأوامر."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Može čitati i kucati u vašim terminalima i razgovorima te pokretati naredbe."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan læse og skrive i dine terminaler og chats og køre kommandoer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sie kann in deinen Terminals und Chats lesen und tippen sowie Befehle ausführen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Puede leer y escribir en tus terminales y chats, y ejecutar comandos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Elle peut lire et taper dans vos terminaux et vos discussions, et exécuter des commandes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Può leggere e digitare nei tuoi terminali e nelle tue chat, ed eseguire comandi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ターミナルやチャットの読み取りと入力、コマンドの実行ができます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាអាចអាន និងវាយក្នុងទែមីណាល់ និងការជជែករបស់អ្នក ហើយដំណើរការពាក្យបញ្ជា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "터미널과 채팅을 읽고 입력하며 명령을 실행할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kan lese og skrive i terminalene og chattene dine, og kjøre kommandoer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Może czytać i pisać w Twoich terminalach i czatach oraz uruchamiać polecenia."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele pode ler e digitar nos seus terminais e chats, e executar comandos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Она может читать и вводить текст в ваших терминалах и чатах и выполнять команды."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แอปนี้อ่านและพิมพ์ในเทอร์มินัลและแชตของคุณ รวมถึงรันคำสั่งได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminallerinizi ve sohbetlerinizi okuyabilir, bunlara yazabilir ve komut çalıştırabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вона може читати й вводити текст у ваших терміналах і чатах та виконувати команди."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ứng dụng có thể đọc và nhập vào các terminal và cuộc trò chuyện của bạn, cũng như chạy lệnh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它能读取你的终端和聊天、在其中输入，并运行命令。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它能讀取你的終端機和聊天、在其中輸入，並執行指令。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.allow": {
+      "comment": "Button on the card asking to let a helper app see or control cmux: allows it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "السماح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoli"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillad"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "許可"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "허용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pozwól"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "İzin Ver"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許"
           }
         }
       }
@@ -5781,6 +7101,137 @@
         }
       }
     },
+    "remoteLayer.preview.noticeNotSealed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks at each start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "معاينة لإصدار جديد. لا تصل إليه كتابتك ونقراتك. لا يتحقق macOS من الشيفرة التي يحمّلها، لذا يسأل cmux في كل مرة يبدأ فيها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pregled nove verzije. Vaše kucanje i klikovi ne stižu do nje. macOS ne provjerava kod koji učitava, pa cmux pita svaki put kad se pokrene."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forhåndsvisning af en ny version. Det, du skriver og klikker, når ikke frem til den. macOS kontrollerer ikke den kode, den indlæser, så cmux spørger, hver gang den starter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vorschau eines neuen Builds. Deine Eingaben und Klicks erreichen ihn nicht. macOS prüft den Code nicht, den sie lädt, daher fragt cmux bei jedem Start."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vista previa de una nueva compilación. Lo que escribes y tus clics no le llegan. macOS no comprueba el código que carga, así que cmux pregunta cada vez que se inicia."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aperçu d’une nouvelle version. Vos saisies et vos clics ne lui parviennent pas. macOS ne vérifie pas le code qu’elle charge, donc cmux demande à chaque démarrage."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Anteprima di una nuova build. Ciò che digiti e i tuoi clic non la raggiungono. macOS non controlla il codice che carica, quindi cmux chiede a ogni avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新しいビルドのプレビューです。入力やクリックはこのビルドに届きません。macOSはこのアプリが読み込むコードを確認しないため、起動するたびにcmuxが確認します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការមើលជាមុននៃកំណែថ្មី។ ការវាយ និងការចុចរបស់អ្នកមិនទៅដល់វាទេ។ macOS មិនពិនិត្យកូដដែលវាផ្ទុកទេ ដូច្នេះ cmux សួររាល់ពេលវាចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "새 빌드의 미리보기입니다. 입력과 클릭은 이 빌드에 전달되지 않습니다. macOS가 이 앱이 불러오는 코드를 확인하지 않으므로 cmux는 시작할 때마다 묻습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forhåndsvisning av en ny versjon. Det du skriver og klikker på, når ikke frem til den. macOS kontrollerer ikke koden den laster inn, så cmux spør hver gang den starter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podgląd nowej wersji. Wpisywany tekst i kliknięcia do niej nie docierają. macOS nie sprawdza kodu, który wczytuje, więc cmux pyta przy każdym uruchomieniu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prévia de uma nova versão. O que você digita e seus cliques não chegam a ela. O macOS não verifica o código que ele carrega, então o cmux pergunta sempre que ele inicia."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Предварительный просмотр новой сборки. Ваш ввод и щелчки до нее не доходят. macOS не проверяет код, который она загружает, поэтому cmux спрашивает при каждом запуске."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตัวอย่างของบิลด์ใหม่ สิ่งที่คุณพิมพ์และคลิกจะไม่ถูกส่งไปยังบิลด์นี้ macOS ไม่ตรวจสอบโค้ดที่แอปนี้โหลด cmux จึงถามทุกครั้งที่เริ่ม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Yeni bir derlemenin önizlemesi. Yazdıklarınız ve tıklamalarınız ona ulaşmaz. macOS yüklediği kodu denetlemiyor, bu yüzden cmux her başlatıldığında soruyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Попередній перегляд нової збірки. Ваше введення й клацання до неї не доходять. macOS не перевіряє код, який вона завантажує, тому cmux питає під час кожного запуску."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bản xem trước của một bản dựng mới. Thao tác nhập và nhấp chuột của bạn không đến được bản dựng này. macOS không kiểm tra mã mà ứng dụng tải, nên cmux hỏi mỗi lần ứng dụng khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新构建版本的预览。你的输入和点按不会传送到它。macOS 不会检查它加载的代码，因此每次启动时 cmux 都会询问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新建置版本的預覽。你的輸入和點按不會傳送到它。macOS 不會檢查它載入的程式碼，因此每次啟動時 cmux 都會詢問。"
+          }
+        }
+      }
+    },
     "remoteLayer.preview.use": {
       "comment": "Button: switches the pane to the previewed build.",
       "extractionState": "manual",
@@ -5909,6 +7360,399 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "使用此建置版本"
+          }
+        }
+      }
+    },
+    "remoteLayer.openAtLaunch": {
+      "comment": "Helper pane menu. Start this helper in the background when cmux launches.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open at Launch"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح عند بدء التشغيل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otvori pri pokretanju"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn ved start"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Start öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir al iniciar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir au démarrage"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri all’avvio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動時に開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើកនៅពេលចាប់ផ្ដើម"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시작 시 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne ved oppstart"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz przy uruchomieniu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ao iniciar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открывать при запуске"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดเมื่อเริ่มต้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başlangıçta aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкривати під час запуску"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở khi khởi động"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟動時打開"
+          }
+        }
+      }
+    },
+    "remoteLayer.sample.name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sample Helper"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "المساعد النموذجي"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Primjer pomoćnika"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eksempelhjælper"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Beispiel-Hilfsprogramm"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ayudante de ejemplo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Assistant d’exemple"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Assistente di esempio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "サンプルヘルパー"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កម្មវិធីជំនួយគំរូ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "샘플 도우미"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eksempelhjelper"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Przykładowy pomocnik"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Auxiliar de exemplo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Пример помощника"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตัวช่วยตัวอย่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Örnek Yardımcı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Приклад помічника"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trình trợ giúp mẫu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "示例助手"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "範例助手"
+          }
+        }
+      }
+    },
+    "remoteLayer.crash.legacyOneSurface": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this version of the helper shows one pane at a time"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يعرض هذا الإصدار من التطبيق المساعد جزءًا واحدًا في كل مرة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ova verzija pomoćne aplikacije prikazuje jedno okno odjednom"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "denne version af hjælpeappen viser én rude ad gangen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "diese Version der Hilfs-App zeigt jeweils nur einen Bereich"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "esta versión de la app auxiliar muestra un panel a la vez"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cette version de l’app d’assistance n’affiche qu’un panneau à la fois"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "questa versione dell’app di supporto mostra un pannello alla volta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このバージョンのヘルパーは一度に 1 つのペインしか表示できません"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កំណែនៃកម្មវិធីជំនួយនេះបង្ហាញផ្ទាំងមួយក្នុងមួយពេល"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 버전의 헬퍼는 한 번에 하나의 패널만 표시합니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "denne versjonen av hjelpeappen viser én rute om gangen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ta wersja aplikacji pomocniczej pokazuje jeden panel naraz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "esta versão do app auxiliar mostra um painel por vez"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "эта версия вспомогательного приложения показывает одну панель за раз"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แอปผู้ช่วยเวอร์ชันนี้แสดงได้ทีละหนึ่งบานหน้าต่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "yardımcı uygulamanın bu sürümü aynı anda tek bir bölme gösterir"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ця версія допоміжної програми показує одну панель за раз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "phiên bản này của ứng dụng trợ giúp chỉ hiển thị một ngăn mỗi lần"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此版本的辅助应用一次只能显示一个面板"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此版本的輔助 App 一次只能顯示一個面板"
           }
         }
       }

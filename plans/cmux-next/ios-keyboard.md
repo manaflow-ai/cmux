@@ -97,7 +97,8 @@ Terminal (ghostty-next section 5, decisions D5, D6, D8):
 
 - Tap focuses the terminal and shows the keyboard (user action only).
 - The view adopts `UITextInput`: autocorrect, smart punctuation, spell check, autocapitalize off,
-  `.asciiCapable` by default; marked text goes to `ghostty_surface_preedit` and is never sent;
+  keyboard type `.default` (2026-12-21; `.asciiCapable` replaced third-party and non-Latin
+  keyboards with Apple's); marked text goes to `ghostty_surface_preedit` and is never sent;
   `caretRect`/`firstRect` come from `ghostty_surface_ime_point`; `insertText` goes to
   `ghostty_surface_text_input`; Backspace is a Ghostty key event; hold-to-repeat Backspace
   works with an empty document (zero-width anchor, as the old app did).

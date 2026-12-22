@@ -11,7 +11,7 @@ public nonisolated struct RemoteLayerSidebarNotice: Equatable, Sendable {
         public var prominent: Bool
     }
 
-    public static let builtIn = "builtIn", reopen = "reopen", forceQuit = "forceQuit", add = "add"
+    public static let builtIn = "builtIn", reopen = "reopen", forceQuit = "forceQuit", add = "add", useBuild = "useBuild"
 
     /// The state it is about: a notice is shown once per state, and goes when the state does.
     public var id: String
@@ -99,7 +99,9 @@ public final class RemoteLayerSidebarHelpers {
 
     /// A host's helper changed state: the card follows.
     func hostChanged() {
-        let next = hosts.keys.sorted().compactMap { hosts[$0]?.session }.compactMap { Self.notice(for: $0.phase, name: $0.name) }.first
+        let next = hosts.keys.sorted().compactMap { hosts[$0] }.compactMap { host in
+            host.session.flatMap { Self.notice(for: $0.phase, name: $0.name, preview: $0.preview != nil, restarts: host.restarts) }
+        }.first
         guard next != noticed else { return }
         asking?.cancel()
         asking = nil
@@ -113,8 +115,10 @@ public final class RemoteLayerSidebarHelpers {
         }
     }
 
-    /// The notice for a session in `phase`; nil while it draws or is about to.
-    static func notice(for phase: RemoteLayerPaneSession.Phase, name: String) -> RemoteLayerSidebarNotice? {
+    /// The notice for a session in `phase`; nil while it draws or is about to. `preview`: it runs a new build the person
+    /// has not said to use. `restarts`: how often it ended and cmux started it again by itself; the first is not told,
+    /// since the helper is back a second later.
+    static func notice(for phase: RemoteLayerPaneSession.Phase, name: String, preview: Bool = false, restarts: Int = 0) -> RemoteLayerSidebarNotice? {
         typealias Notice = RemoteLayerSidebarNotice
         typealias Strings = RemoteLayerStrings
         func notice(_ kind: String, _ symbol: String, _ title: String, _ detail: String, fix: (id: String, title: String)?) -> Notice {
@@ -124,6 +128,10 @@ public final class RemoteLayerSidebarHelpers {
                           dismissLabel: Strings.approvalNotNow)
         }
         switch phase {
+        case .running where preview:
+            return notice("preview", "eye", Strings.approvalChangedTitle(name), Strings.sidebarFallback, fix: (Notice.useBuild, Strings.approvalAllowChange))
+        case .starting where restarts > 1:
+            return notice("restarting", "exclamationmark.triangle", Strings.crashed(name), Strings.sidebarFallback, fix: nil)
         case .empty, .starting, .running:
             return nil
         case .paused:
@@ -141,6 +149,8 @@ public final class RemoteLayerSidebarHelpers {
             return notice("blocked:not_sealed", "lock.shield", Strings.notSealed(name), Strings.notSealedDetail, fix: (Notice.add, Strings.showOnce))
         case .blocked(.notSigned):
             return notice("blocked:not_signed", "xmark.shield", Strings.notSigned(name), Strings.notSignedDetail, fix: nil)
+        case .blocked(.notAllowedSource):
+            return notice("blocked:not_allowed_source", "xmark.shield", Strings.notAllowedSource(name), Strings.notAllowedSourceDetail, fix: nil)
         }
     }
 
@@ -161,6 +171,10 @@ public final class RemoteLayerSidebarHelpers {
             for session in sessions where session.phase == .notResponding { session.forceQuit() }
         case RemoteLayerSidebarNotice.add:
             await addBlocked(sessions)
+        case RemoteLayerSidebarNotice.useBuild:
+            // The click on the notice only asks: the approval card takes the person's own click.
+            guard let panes, let build = sessions.compactMap(\.preview).first else { return }
+            if await panes.ask(build, changed: true, requester: .person) == .added { await panes.accepted(build) }
         default: break
         }
     }

@@ -54,16 +54,17 @@ public final class ControlService {
         frameSource: any ControlFrameSource = MainQueueFrameSource(),
         watchdog: MainThreadWatchdog? = nil,
         sessionConsent: SessionConsentResponder? = nil,
-        untrustedProcesses: @escaping @Sendable () -> Set<pid_t> = { [] }
+        helpers: ControlHelperAdmission = .none
     ) async throws -> ControlService {
         await firstFrame()
         return try start(registry: registry, settings: settings, launch: launch, environment: environment, bundle: bundle,
                          accessMode: explicitMode, frameSource: frameSource, watchdog: watchdog, sessionConsent: sessionConsent,
-                         untrustedProcesses: untrustedProcesses)
+                         helpers: helpers)
     }
 
-    /// Resolves path and access mode, binds, and starts serving. `untrustedProcesses`: the running processes the app
-    /// started that `cmuxOnly` refuses with all they start (``ControlSocketServer/Configuration/untrustedProcesses``).
+    /// Resolves path and access mode, binds, and starts serving. `helpers`: the running helper apps the app started and
+    /// what the person let each use (``ControlSocketServer/Configuration/helpers``); one with no access is refused
+    /// with all it starts.
     public static func start(
         registry: ActionRegistry,
         settings: SettingsController?,
@@ -75,7 +76,7 @@ public final class ControlService {
         watchdog: MainThreadWatchdog? = nil,
         sessionConsent: SessionConsentResponder? = nil,
         classicMode: String? = ControlService.classicStoredMode(.standard),
-        untrustedProcesses: @escaping @Sendable () -> Set<pid_t> = { [] }
+        helpers: ControlHelperAdmission = .none
     ) throws -> ControlService {
         let listenerAccessMode: @MainActor () -> ControlAccessMode = {
             let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
@@ -99,7 +100,7 @@ public final class ControlService {
             configuration: ControlSocketServer.Configuration(path: launch.socketPath, accessMode: listenerAccessMode(),
                                                              protectStateDirectory: protectsStateDirectory(launch),
                                                              trustedExecutables: bundledExecutables(bundle, environment: environment),
-                                                             untrustedProcesses: untrustedProcesses,
+                                                             helpers: helpers,
                                                              compatibilityLink: launch.compatibilityLink),
             identity: identity,
             frameSource: frameSource,

@@ -34,6 +34,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use cmux_classic_import::decode::{Error as DecodeError, STABLE_BUNDLE_ID};
 use cmux_classic_import::ledger::{self, Entry, Folder, Ledger, Load, Stage, State};
 use cmux_classic_import::plan::{self, Mode, Preview};
 use cmux_classic_import::read;
@@ -180,6 +181,26 @@ impl Places {
                 "bundle_id is a reverse-DNS bundle identifier",
             )
         })
+    }
+
+    /// The save a run reads. The stable app updates in place, so its classic is gone and its own save
+    /// comes over at launch even while another channel's classic is open and saved later: waiting for
+    /// that one to quit would bring nothing.
+    fn read(&self, finder: &Finder, mode: Mode) -> Result<Option<read::Save>, DecodeError> {
+        let newest = read::read(finder, None, &self.home)?;
+        let other = newest.as_ref().is_some_and(|save| {
+            mode == Mode::Automatic
+                && finder.own_bundle_id.as_deref() == Some(STABLE_BUNDLE_ID)
+                && save.source.bundle_id != STABLE_BUNDLE_ID
+                && self.classic_running(&save.source)
+        });
+        if !other {
+            return Ok(newest);
+        }
+        let own = read::read_channel(finder, STABLE_BUNDLE_ID, &self.home).ok().flatten();
+        Ok(own
+            .filter(|own| !own.snapshot.is_empty() && !self.classic_running(&own.source))
+            .or(newest))
     }
 
     fn classic_running(&self, source: &Source) -> bool {
@@ -562,6 +583,12 @@ impl Mux {
                 {
                     Decision::Skip(SkipReason::Unchanged)
                 }
+                Load::Ledger(ledger)
+                    if ledger.declined_at.is_none()
+                        && (ledger.observed_classic_files.is_some() || ledger.source.is_some()) =>
+                {
+                    Decision::Skip(SkipReason::AlreadyMigrated)
+                }
                 Load::Ledger(_) => Decision::Merge,
                 Load::None => Decision::FirstRun,
             };
@@ -629,7 +656,7 @@ impl Mux {
         };
         let (save, error) = match resumed {
             Some(save) => (Some(save), None),
-            None => match read::read(&finder, None, &places.home) {
+            None => match places.read(&finder, mode) {
                 Ok(save) => {
                     if let Some(ref found) = save {
                         for (path, err) in &found.skipped {

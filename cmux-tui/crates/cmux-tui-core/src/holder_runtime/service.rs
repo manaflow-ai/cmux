@@ -409,7 +409,7 @@ impl HolderService {
         let _claim = self.claiming.read().recover_poison();
         let chan = self.next_chan.fetch_add(1, Ordering::AcqRel);
         let sink = HolderSink::new(0);
-        sink.prepend(seed);
+        sink.seed(seed);
         match link.spawn(chan, request, sink.clone() as Arc<dyn TerminalSink>) {
             Ok(spawned) => {
                 Ok(self.track(chan, request.id, spawned.pid, (spawned.master, spawned.ring), sink))

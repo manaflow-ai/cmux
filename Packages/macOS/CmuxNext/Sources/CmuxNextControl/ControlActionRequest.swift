@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// A validated `action.run` request: the canonical action ID, the target,
 /// and arguments already checked against the action's schema.

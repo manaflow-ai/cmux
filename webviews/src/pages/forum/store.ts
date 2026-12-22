@@ -33,6 +33,7 @@ export class ForumStore {
   private state: ForumStoreState;
   private readonly listeners = new Set<() => void>();
   private generation = 0;
+  private starting?: Promise<void>;
   private readonly newKey: () => string;
 
   constructor(
@@ -47,11 +48,19 @@ export class ForumStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    if (this.listeners.size === 1) void this.reload();
+    if (this.listeners.size === 1) void this.start();
     return () => {
       this.listeners.delete(listener);
+      if (this.listeners.size === 0) this.starting = undefined;
     };
   };
+
+  /** Reads the initial snapshot once; idempotent while in flight or mounted. */
+  start(): Promise<void> {
+    if (!this.client) return Promise.resolve();
+    this.starting ??= this.reload();
+    return this.starting;
+  }
 
   private set(next: Partial<ForumStoreState>): void {
     this.state = { ...this.state, ...next };

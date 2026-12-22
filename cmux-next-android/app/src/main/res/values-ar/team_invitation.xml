@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">دعوة</string>
+    <string name="team_invite_to">دعوة للانضمام إلى %1$s</string>
+    <string name="team_invite_action">دعوة للانضمام إلى الفريق</string>
+    <string name="team_invite_message">ستصل دعوة الانضمام عبر البريد الإلكتروني.</string>
+    <string name="team_invite_email">البريد الإلكتروني</string>
+    <string name="team_invite_invalid_email">أدخل عنوان بريد إلكتروني صالحًا.</string>
+    <string name="team_invite_sent">أُرسلت الدعوة</string>
+    <string name="team_invite_failed">تعذّر إرسال الدعوة.</string>
+    <string name="team_invite_unavailable">تتطلب روابط الدعوة خدمة cmux.</string>
+    <string name="team_appearance_action">تغيير اللون والأيقونة</string>
+    <string name="team_copy_name">نسخ اسم الفريق</string>
+</resources>

@@ -102,15 +102,30 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
       const next = selectionReplyTarget(doc);
       if (!next) setTarget(undefined);
     };
+    let scrollFrame = 0;
+    const syncScroll = () => {
+      scrollFrame = 0;
+      if (!shown.current) return;
+      setTarget((previous) => {
+        const next = selectionReplyTarget(doc);
+        return previous && next && sameReplyTarget(previous, next) ? previous : next;
+      });
+    };
     const scrolled = () => {
-      if (shown.current) setTarget(selectionReplyTarget(doc));
+      if (!shown.current || scrollFrame) return;
+      if (view?.requestAnimationFrame) {
+        scrollFrame = view.requestAnimationFrame(syncScroll);
+      } else {
+        syncScroll();
+      }
     };
     doc.addEventListener("pointerup", ended);
     doc.addEventListener("keyup", keyUp);
     doc.addEventListener("selectionchange", changed);
-    view?.addEventListener("scroll", scrolled, true);
+    view?.addEventListener("scroll", scrolled, { capture: true, passive: true });
     view?.addEventListener("resize", scrolled);
     return () => {
+      if (scrollFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(scrollFrame);
       doc.removeEventListener("pointerup", ended);
       doc.removeEventListener("keyup", keyUp);
       doc.removeEventListener("selectionchange", changed);

@@ -124,6 +124,7 @@ async fn a_stop_while_the_prompt_is_queued_still_ends_it() {
         panic!()
     };
     t.inbound(&lifecycle(&second[0], "queued")).await;
+    assert!(t.yield_text_step(|_| true).await.is_none(), "text yield must spare the queued prompt");
     let Outbound::Lines(_) = t
         .outbound(&Message::notification(method::SESSION_CANCEL, json!({"sessionId": "acp-1"})))
         .await

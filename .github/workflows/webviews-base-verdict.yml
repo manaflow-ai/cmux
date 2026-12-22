@@ -10,6 +10,11 @@ name: webviews base verdict
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   # A change to this workflow judges its own merge parent, so the same pull request's react-apps-base-check reads the
   # verdict the changed workflow made (a workflow off the default branch cannot be dispatched).
   pull_request:

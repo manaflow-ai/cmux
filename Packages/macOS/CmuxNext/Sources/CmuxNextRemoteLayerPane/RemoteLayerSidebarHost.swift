@@ -3,15 +3,16 @@ import CmuxNextCompat
 public import CmuxNextDesign
 
 /// One window's helper app as its sidebar (`SidebarRegionReplacement`): it starts the helper the person chose
-/// (`sidebar.workspaceListApp` as `helper:PATH`) as an any-content pane's session of its own, whose view the
-/// sidebar keeps in its region from the Chief entry down to the last workspace row.
+/// (`sidebar.workspaceListApp` as `helper:PATH`) as an any-content pane's session, whose view the sidebar keeps in
+/// its region from the Chief entry down to the last workspace row.
 ///
-/// One helper process per window: a view has one window, and a helper cmux starts serves one pane (PROTOCOL.md,
-/// "A helper as the left sidebar"). The helper is told which window it draws for (``arguments(window:)``).
+/// The session is one surface of the helper's process (``RemoteLayerHelperRuntime``): the sidebars of every window and
+/// the helper's tabs share it. Each surface is told which window it draws for (``arguments(window:)``; PROTOCOL.md,
+/// "A helper as the left sidebar").
 ///
-/// It is admitted as every helper is: the launcher starts only code the person added, checks its signature at each
-/// start and shows a new build in Preview. Nothing here adds or trusts code, and no card is raised from here: a
-/// helper that is not added does not start, and cmux's own sidebar shows.
+/// It is admitted as every helper is: the launcher starts only code the person added and checks its signature at each
+/// start. A new build runs in Preview, which takes none of the person's input, so cmux's own sidebar shows until they
+/// say to use it. Nothing here adds or trusts code, and no card is raised from here.
 @MainActor
 public final class RemoteLayerSidebarHost: SidebarRegionReplacement {
     /// The session's key among the app's panes (`remoteLayer.state`, `cmux helper state`): `sidebar:WINDOW`.
@@ -23,6 +24,9 @@ public final class RemoteLayerSidebarHost: SidebarRegionReplacement {
     public var onChange: (() -> Void)?
     /// The path the session was made for.
     private var path: String?
+    /// How often the helper ended while it drew and cmux started it again by itself, since it was chosen.
+    private(set) var restarts = 0
+    private var drew = false
     private var chosenWatch: Task<Void, Never>?
     private var stateWatch: Task<Void, Never>?
 
@@ -47,17 +51,18 @@ public final class RemoteLayerSidebarHost: SidebarRegionReplacement {
 
     public var view: NSView? { session?.view }
 
-    /// The helper runs and has sent a picture. Starting, not responding, ended, blocked and paused all read false:
-    /// cmux's own sidebar shows.
+    /// The helper runs, has sent a picture and takes the person's input. Starting, not responding, ended, blocked,
+    /// paused and a build in Preview all read false: cmux's own sidebar shows.
     public var isDrawn: Bool {
         guard let session else { return false }
-        return session.phase == .running && session.contextID != 0
+        return session.phase == .running && session.contextID != 0 && session.preview == nil
     }
 
     /// Starts the helper at `path` in place of the one shown, or ends it (nil: cmux's own sidebar).
     func show(_ path: String?) {
         guard path != self.path else { return }
         self.path = path
+        (restarts, drew) = (0, false)
         stateWatch?.cancel()
         stateWatch = nil
         if session != nil {
@@ -88,10 +93,12 @@ public final class RemoteLayerSidebarHost: SidebarRegionReplacement {
     private static func reads(_ session: RemoteLayerPaneSession?) -> Int {
         guard let session else { return 0 }
         _ = session.phase
+        _ = session.preview
         return Int(session.contextID)
     }
 
     private func changed() {
+        if isDrawn { drew = true } else if drew, session?.phase == .starting { (restarts, drew) = (restarts + 1, false) }
         onChange?()
         helpers?.hostChanged()
     }
@@ -108,4 +115,12 @@ public final class RemoteLayerSidebarHost: SidebarRegionReplacement {
         helpers?.released(self)
         onChange?()
     }
+}
+
+/// An empty view beside a sidebar helper's view: AppKit tells it when the sidebar hides and shows again, which a view
+/// that is hidden itself (the helper's, until it draws) never hears.
+final class RemoteLayerSidebarSight: NSView {
+    var onChange: (() -> Void)?
+    override func viewDidHide() { super.viewDidHide(); onChange?() }
+    override func viewDidUnhide() { super.viewDidUnhide(); onChange?() }
 }

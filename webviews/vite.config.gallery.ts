@@ -8,7 +8,7 @@
 // --lightningcss-light fallbacks and reorders rules, which moved 66 control-contrast readings on rose-pine-dawn.
 import type { Plugin } from "vite-plus";
 import base from "./vite.config";
-import { galleryEntrySubset, galleryModules } from "./dev-server/galleryHost";
+import { galleryBuildInputs, galleryEntrySubset, galleryModules } from "./dev-server/galleryHost";
 
 const outDir = process.env.CMUX_GALLERY_OUT_DIR ?? "dist/gallery";
 
@@ -38,13 +38,7 @@ export default {
     ...(process.env.CMUX_GALLERY_STAGE_CSS === "dev" ? { cssMinify: false } : {}),
     rolldownOptions: {
       ...base.build?.rolldownOptions,
-      input: {
-        gallery: "src/gallery/index.html",
-        "gallery-frame": "src/gallery/frame.html",
-        "gallery-app": "src/gallery/app.html",
-        "gallery-mock-app": "src/gallery/mock-app.html",
-        "diff-worker": "src/diff-worker.ts",
-      },
+      input: galleryBuildInputs(),
     },
   },
 };

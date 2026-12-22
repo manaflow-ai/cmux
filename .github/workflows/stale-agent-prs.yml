@@ -41,7 +41,8 @@ env:
 
 jobs:
   stale-agent-prs:
-    if: github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable STALE_AGENT_PRS_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STALE_AGENT_PRS_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     environment:
       name: ci-bot
       deployment: false

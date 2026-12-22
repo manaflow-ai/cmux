@@ -1,9 +1,9 @@
 import Foundation
 
-/// The sample's command line, read once at its start.
+/// The sample's command line, or the arguments of one surface cmux opens in its process (`surface.open`).
 ///
 ///   --cmux-sidebar            draw the sidebar sample (cmux adds it when the sample is the left sidebar's helper)
-///   --cmux-window ID          the cmux window this process draws for (cmux starts one process per window)
+///   --cmux-window ID          the cmux window the surface draws the sidebar of
 ///   --sidebar-test-controls   show Crash, Hang and Quit under the sidebar sample's rows
 ///   --start-delay SECONDS     wait before connecting
 ///   --resize-markers          draw the resize markers over the pane sample

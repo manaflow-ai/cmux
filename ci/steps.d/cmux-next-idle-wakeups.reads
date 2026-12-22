@@ -1,6 +1,6 @@
 # cmux-next-idle-wakeups runs cmux-tui's integration test with every package the post-merge gate names (cargo test -p
 # ... --test it; scripts/ci/cmux-next-member-tests.sh): cargo unifies features over all of them, so each one's closure.
-# crates: cmux-tui/crates/acpmux cmux-tui/crates/cmux-auto-session cmux-tui/crates/cmux-config cmux-tui/bindings/rust
+# crates: cmux-tui/crates/acpmux cmux-tui/crates/cmux-config cmux-tui/bindings/rust
 # crates: cmux-tui/crates/cmux-server-core cmux-tui/crates/cmux-tui cmux-tui/crates/cmux-tui-core
 # crates: cmux-tui/crates/cmux-tui-hooks cmux-tui/crates/cmux-tui-lib cmux-tui/crates/cmux-tui-machine-protocol
 # binaries: false
@@ -9,7 +9,6 @@
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
 .github/workflows/nightly.yml
-Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/**
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift
@@ -58,6 +57,8 @@ cmux-tui/crates/acpmux-hot/src/**
 cmux-tui/crates/acpmux-hot/wit/**
 cmux-tui/crates/acpmux-list-types/Cargo.toml
 cmux-tui/crates/acpmux-list-types/src/**
+cmux-tui/crates/acpmux-sandbox/Cargo.toml
+cmux-tui/crates/acpmux-sandbox/src/**
 cmux-tui/crates/acpmux-tui/Cargo.toml
 cmux-tui/crates/acpmux-tui/docs/**
 cmux-tui/crates/acpmux-tui/src/**
@@ -92,9 +93,6 @@ cmux-tui/crates/cmux-app-manifest/Cargo.toml
 cmux-tui/crates/cmux-app-manifest/src/**
 cmux-tui/crates/cmux-apps/Cargo.toml
 cmux-tui/crates/cmux-apps/src/**
-cmux-tui/crates/cmux-auto-session/**
-cmux-tui/crates/cmux-autocloud/Cargo.toml
-cmux-tui/crates/cmux-autocloud/src/**
 cmux-tui/crates/cmux-automations/Cargo.toml
 cmux-tui/crates/cmux-automations/src/**
 cmux-tui/crates/cmux-bookmarks-core/Cargo.toml
@@ -157,8 +155,6 @@ cmux-tui/crates/cmux-cloud-handlers/Cargo.toml
 cmux-tui/crates/cmux-cloud-handlers/src/**
 cmux-tui/crates/cmux-cloud-machine/Cargo.toml
 cmux-tui/crates/cmux-cloud-machine/src/**
-cmux-tui/crates/cmux-cloud-phone-acp/Cargo.toml
-cmux-tui/crates/cmux-cloud-phone-acp/src/**
 cmux-tui/crates/cmux-cloud-start-core/Cargo.toml
 cmux-tui/crates/cmux-cloud-start-core/src/**
 cmux-tui/crates/cmux-cloud-wire/Cargo.toml
@@ -233,6 +229,7 @@ cmux-tui/crates/cmux-git-cache/Cargo.toml
 cmux-tui/crates/cmux-git-cache/bench/**
 cmux-tui/crates/cmux-git-cache/src/**
 cmux-tui/crates/cmux-git/Cargo.toml
+cmux-tui/crates/cmux-git/fuzz/**
 cmux-tui/crates/cmux-git/src/**
 cmux-tui/crates/cmux-history/Cargo.toml
 cmux-tui/crates/cmux-history/src/**
@@ -250,6 +247,8 @@ cmux-tui/crates/cmux-image-linear/Cargo.toml
 cmux-tui/crates/cmux-image-linear/src/**
 cmux-tui/crates/cmux-install-check/Cargo.toml
 cmux-tui/crates/cmux-install-check/src/**
+cmux-tui/crates/cmux-install-import/Cargo.toml
+cmux-tui/crates/cmux-install-import/src/**
 cmux-tui/crates/cmux-intent/Cargo.toml
 cmux-tui/crates/cmux-intent/intent_aliases.json
 cmux-tui/crates/cmux-intent/intent_vectors.json
@@ -331,6 +330,8 @@ cmux-tui/crates/cmux-rd-link/Cargo.toml
 cmux-tui/crates/cmux-rd-link/src/**
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay-snapshot/Cargo.toml
 cmux-tui/crates/cmux-relay-snapshot/src/**
 cmux-tui/crates/cmux-relay/Cargo.toml
@@ -364,12 +365,15 @@ cmux-tui/crates/cmux-signed-bundle/Cargo.toml
 cmux-tui/crates/cmux-signed-bundle/src/**
 cmux-tui/crates/cmux-signed-envelope/Cargo.toml
 cmux-tui/crates/cmux-signed-envelope/src/**
+cmux-tui/crates/cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json
 cmux-tui/crates/cmux-signed-envelope/tests/fixtures/production_ml_dsa_87_partner.json
 cmux-tui/crates/cmux-source-scan/Cargo.toml
 cmux-tui/crates/cmux-source-scan/src/**
 cmux-tui/crates/cmux-stack-auth/BrowserSignIn.md
 cmux-tui/crates/cmux-stack-auth/Cargo.toml
 cmux-tui/crates/cmux-stack-auth/src/**
+cmux-tui/crates/cmux-startup-timings/Cargo.toml
+cmux-tui/crates/cmux-startup-timings/src/**
 cmux-tui/crates/cmux-supervise-core/Cargo.toml
 cmux-tui/crates/cmux-supervise-core/src/**
 cmux-tui/crates/cmux-sync/Cargo.toml
@@ -462,6 +466,11 @@ cmux-tui/crates/cmux-view-rows/Cargo.toml
 cmux-tui/crates/cmux-view-rows/src/**
 cmux-tui/crates/cmux-vnc/Cargo.toml
 cmux-tui/crates/cmux-vnc/src/**
+cmux-tui/crates/cmux-wallpaper-manifest/Cargo.toml
+cmux-tui/crates/cmux-wallpaper-manifest/src/**
+cmux-tui/crates/cmux-wallpaper-signature/Cargo.toml
+cmux-tui/crates/cmux-wallpaper-signature/src/**
+cmux-tui/crates/cmux-wallpaper/<absolute path>
 cmux-tui/crates/cmux-wallpaper/Cargo.toml
 cmux-tui/crates/cmux-wallpaper/build.rs
 cmux-tui/crates/cmux-wallpaper/src/**
@@ -485,7 +494,7 @@ cmux-tui/crates/ghostty-vt-sys/src/**
 cmux-tui/crates/ghostty-vt/Cargo.toml
 cmux-tui/crates/ghostty-vt/src/**
 cmux-tui/persisted-formats/agent-host-record/**
-cmux-tui/persisted-formats/auto-session-manifest/**
+cmux-tui/persisted-formats/journal-checkpoint-boundary-row/**
 cmux-tui/persisted-formats/terminal-host-record/**
 cmux-tui/persisted-formats/window-docks/**
 cmux-tui/relays/cloudflare-do/src/slot.rs
@@ -494,6 +503,7 @@ cmux-tui/rust-toolchain.toml
 cmux-tui/rustfmt.toml
 cmux-tui/scripts/machine-join.ps1
 cmux-tui/spec/api-compat.json
+cmux-tui/spec/api-registry.json
 cmux-tui/spec/app-client-contract.json
 cmux-tui/spec/browser-host-operations.json
 cmux-tui/spec/fixtures/carrier-child-argv.json
@@ -572,7 +582,6 @@ plans/cmux-next/spec-proposals/visuals/design-tokens.json
 samples/apps/**
 schemas/agent-pane/stylesheet-guard.json
 schemas/agent-url-policy/vectors.json
-schemas/auto-session-holder/table.json
 schemas/automation-input/vectors.json
 schemas/automation-lease/vectors.json
 schemas/build-identity/vectors.json
@@ -602,6 +611,7 @@ schemas/sidebar-row-rules/vectors.json
 schemas/terminal-sizing/fixtures.json
 schemas/theme/slots.json
 schemas/theme/theme-ink-vectors.json
+schemas/theme/theme-sides.json
 schemas/transcript-look/transcript-look.json
 schemas/type-scale/scene-type.json
 schemas/type-scale/type-scale.json
@@ -647,6 +657,7 @@ webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl
 webviews/src/apps/scene/extTemplateScenes.json
 webviews/src/apps/scene/fixtures/design-check-scenes.json
 webviews/test/fixtures/adopted-codex-turn.events.json
+webviews/test/fixtures/picker-parity/**
 workers/cmux-vm/cli/crates/cmux-vm-client/Cargo.toml
 workers/cmux-vm/cli/crates/cmux-vm-client/src/**
 workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs

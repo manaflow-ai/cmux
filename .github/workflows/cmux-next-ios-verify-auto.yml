@@ -52,7 +52,10 @@ on:
     # through the FFI closure); ios_verify.py's own selection decides, and a head it does not reach stops at the plan.
     paths:
       - "cmux-next-ios/**"
-      - "Packages/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/**"
       - "cmux-tui/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -759,7 +762,7 @@ jobs:
   # runs and dispatches the verify workflow on feat-cmux-next. No checkout, no secrets: one `gh workflow run`.
   resume:
     name: cmux ios verify resume
-    if: ${{ github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
+    if: ${{ github.event_name != 'pull_request' && github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
     timeout-minutes: 5
     permissions:

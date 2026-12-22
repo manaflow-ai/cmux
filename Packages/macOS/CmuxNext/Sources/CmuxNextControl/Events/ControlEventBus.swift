@@ -51,9 +51,15 @@ public final class ControlEventBus: Sendable {
 
     public var latestSequence: Int64 { state.withLock { $0.nextSequence - 1 } }
 
-    /// Appends one event and delivers it to matching subscribers.
+    /// Whether a subscriber takes events named `name` of `category` now.
+    func isFollowed(name: String, category: String) -> Bool {
+        state.withLock { $0.subscribers.values.contains { ($0.names.isEmpty || $0.names.contains(name)) && ($0.categories.isEmpty || $0.categories.contains(category)) } }
+    }
+
+    /// Appends one event and delivers it to matching subscribers. `retain` false: live only, never replayed, for an
+    /// event that says only "read again" and would push the ones worth replaying out of the log.
     @discardableResult
-    public func publish(name: String, category: String, source: String, payload: [String: JSONValue]) -> Int64 {
+    public func publish(name: String, category: String, source: String, payload: [String: JSONValue], retain: Bool = true) -> Int64 {
         state.withLock { state in
             let sequence = state.nextSequence
             state.nextSequence += 1
@@ -64,7 +70,7 @@ public final class ControlEventBus: Sendable {
                 "occurred_at": .string(Self.timestamp()), "workspace_id": .null, "surface_id": .null, "pane_id": .null,
                 "window_id": .null, "payload": .object(payload),
             ])
-            state.retained.append(event)
+            if retain { state.retained.append(event) }
             if state.retained.count > retainLimit { state.retained.removeFirst(state.retained.count - retainLimit) }
             for subscriber in state.subscribers.values where Self.matches(event, subscriber.names, subscriber.categories) {
                 subscriber.continuation.yield(event)

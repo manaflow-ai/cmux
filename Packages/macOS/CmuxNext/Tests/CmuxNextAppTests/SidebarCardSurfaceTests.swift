@@ -82,6 +82,25 @@ import Testing
         try Self.expectThemedCardSurface(card, "notice")
     }
 
+    /// Leo 2026-12-19: "help our media player thingy is unthemed glass! this should've been
+    /// warned/arguably blocked!" The Now Playing media card sits on `CardSurfaceView`, whose veil
+    /// takes the theme's glass tint by default (not neutral gray over a themed sidebar).
+    @Test func theNowPlayingCardSitsOnTheSharedCardSurfaceInTheThemesTint() throws {
+        ReduceTransparency.shared.override = false
+        defer { ReduceTransparency.shared.override = nil }
+        let labels = SidebarNowPlaying.Labels(play: "Play", pause: "Pause", previous: "Previous", next: "Next")
+        let track = SidebarNowPlaying(title: "Midnight", artist: "Artist", isPlaying: true,
+                                      position: 30, duration: 180, rate: 1, positionDate: Date(),
+                                      canPrevious: true, canNext: true, site: "YouTube",
+                                      canPictureInPicture: true, labels: labels)
+        let card = SidebarNowPlayingCardView(frame: NSRect(x: 0, y: 0, width: 216,
+                                                           height: SidebarNowPlayingCardView.height(for: track)))
+        card.configure(track)
+        card.isHidden = false
+        #expect(card.surface.takesThemeTint, "Now Playing CardSurfaceView dropped the theme tint")
+        try Self.expectThemedCardSurface(card, "Now Playing")
+    }
+
     /// Leo 2026-11-07, on the Updated card beside the composer: "the border styles, the glass
     /// intensity is different". The Updated card's glass is the composer's material, which its page
     /// paints from the theme (webviews `ui/glass/composerMaterial.css`; updated-card-theme.test.ts

@@ -45,6 +45,12 @@ impl Snapshot {
         opened
     }
 
+    /// Whether it holds no workspace and no Dock: classic's restore takes such
+    /// a save as unusable and reads its `-previous` copy.
+    pub fn is_empty(&self) -> bool {
+        self.windows.iter().all(|window| window.workspaces.is_empty() && window.dock.is_none())
+    }
+
     /// This snapshot with each terminal's scrollback as the text its new
     /// shell prints ([`crate::replay::replay`]); none when nothing printable
     /// is left.

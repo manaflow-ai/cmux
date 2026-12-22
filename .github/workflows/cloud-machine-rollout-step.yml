@@ -38,7 +38,8 @@ env:
 jobs:
   step:
     name: step the Cloud machine channel's rollout share
-    if: github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != ''
+    # Native-timer cutover switch: set repo variable CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != '') }}
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}

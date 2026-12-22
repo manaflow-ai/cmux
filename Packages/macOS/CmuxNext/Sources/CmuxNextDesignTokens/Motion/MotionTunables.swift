@@ -1,4 +1,4 @@
-public import Foundation
+package import Foundation
 
 /// Debug Settings tunables for every Motion token (plans/cmux-next/motion.md).
 /// The literal defaults live here, inside the Motion directory, so

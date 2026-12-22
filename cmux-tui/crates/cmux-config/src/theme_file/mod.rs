@@ -14,7 +14,7 @@
 //!
 //! Besides settings, a file may carry its own terminal colors (`"colors"`
 //! or a `"ghostty"` block), which become `appearance.themeEdits` of the
-//! terminal theme it names ([`colors`]). [`render`] writes the current look
+//! terminal theme it names (`colors`). [`render`] writes the current look
 //! as a theme file: applying it changes nothing.
 
 mod colors;
@@ -731,5 +731,5 @@ fn line_of_key(text: &str, dotted: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod contrast_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "full"))]
 mod tests;

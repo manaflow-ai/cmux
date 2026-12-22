@@ -9,11 +9,11 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 322,
-        "events": 102
+        "commands": 324,
+        "events": 103
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:4db08c3c477b1acd",
+      "digest": "fnv1a64:090077fa226c0927",
       "id": "mux",
       "lists": {
         "commands": "/commands",
@@ -30,7 +30,7 @@
         "operations": 402
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:b8cb74a4807ed0e7",
+      "digest": "fnv1a64:3ed011822fb7a03f",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
@@ -43,10 +43,10 @@
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 550
+        "methods": 560
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:e11a8cbcfef3b211",
+      "digest": "fnv1a64:6457be37dba0adfd",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"

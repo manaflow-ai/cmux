@@ -1234,6 +1234,7 @@ export type AcpmuxPermission = {
 export type AcpmuxCatalogModel = {
   id: string;
   name?: string;
+  isDefault?: boolean;
   /** Daemon catalog metadata is not proof the account reported this model. */
   curated?: boolean;
   declared?: boolean;
@@ -1437,6 +1438,8 @@ export type AcpmuxSnapshot = {
   peerResources?: Record<string, MachineResources>;
   /// Peer group (`peers[].group`, environments.ts peerGroupsFromStatus): own or agent.
   peerGroups?: Record<string, PeerGroup>;
+  /// Configured default target machine (`defaultMachine`) from `_acpmux/peers` / `_acpmux/status`.
+  defaultMachine?: string | null;
   /// Open chat is a fork: seq of its `forked` event, where copied history ends (cx-ncc.61).
   forkedAtSeq?: number;
   /// Chat's newest held surge snapshot (conversation/surgeHold.ts), for Session Info's
@@ -1644,6 +1647,9 @@ export type AcpmuxSnapshot = {
   isWorking: boolean;
   /// Current turn's daemon start time, session clock. Unset when no turn runs.
   turnStartedAtMs?: number;
+  /// Latest daemon timestamp when acpmux heard the model answer in the running turn (`turn_alive`
+  /// with `progress: "modelAnswered"` or `turn_heard`), session clock. Unset before heard or idle.
+  turnModelHeardAtMs?: number;
   /**
    * Agent's guess at the next prompt (acpmux `prompt_suggestion`, Claude Code's prompt
    * suggestions), for composer ghost text: set only between turns, with no newer prompt or turn
@@ -1773,7 +1779,12 @@ export type AcpmuxSnapshot = {
       effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: same chain without the saved default a chat
        * pick rewrites (Leo 2026-11-27: "it should purely just be new tab"). Empty when nothing names one. */
-      newTab?: { model?: string; modelSource?: StartSource };
+      newTab?: {
+        model?: string;
+        modelSource?: StartSource;
+        effort?: string;
+        effortUnfit?: { effort: string; model: string };
+      };
     };
     /** Profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`) and its state: enabled, awaiting
      * Enable, awaiting Trust, or broken (`diagnostic`: first problem). Global harnesses have none. */
@@ -5345,4 +5356,4 @@ export function paneHeader(
 }
 
 /** Source of acpmux's start model or effort: `saved` (acpmux defaults or the person's pick), `profile` (harness profile), `catalog` (model catalog default). */
-export type StartSource = "saved" | "profile" | "catalog";
+export type StartSource = "saved" | "profile" | "harness" | "catalog";

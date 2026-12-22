@@ -1,4 +1,5 @@
-public import Darwin
+public import CmuxNextControl
+import Darwin
 import Foundation
 import Security
 
@@ -70,6 +71,13 @@ nonisolated struct RemoteLayerCode {
     /// status word for it, both (false when either could not be read). A helper without it is asked about each time it
     /// starts (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
     var sealed: Bool
+    /// What the code asks to use of cmux itself: `CMUXHelperAccess` (`see` or `control`) in the Info.plist its
+    /// signature covers (an app's, or the one embedded in a bare executable); nil when it asks for nothing. The
+    /// card shows it, and the person's Add grants it.
+    var statedAccess: ControlHelperAccess?
+    /// The signed helper opts into a process that stays alive without a pane.
+    var background = false
+    var invalidAccessDeclaration = false
     private let check: (SecRequirement) -> Bool
     private let checkFiles: () -> Bool
 
@@ -213,7 +221,13 @@ nonisolated struct RemoteLayerCode {
             // the checks' @concurrent paths and an embedded cmux's check of who connects, off the main thread.
             return SecStaticCodeCheckValidity(onDisk, strict, sameBuild) == errSecSuccess
         }
+        let plist = fields.object(forKey: kSecCodeInfoPList) as? [String: Any] ?? [:]
+        let declaration = plist[accessKey]
+        let stated = (declaration as? String).flatMap(ControlHelperAccess.init(rawValue:))
+        let background = (plist[backgroundKey] as? Bool) ?? false
         return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, sealed: sealed,
+                                        statedAccess: stated, background: background,
+                                        invalidAccessDeclaration: declaration != nil && stated == nil,
                                         check: check, checkFiles: checkFiles))
     }
 
@@ -225,6 +239,10 @@ nonisolated struct RemoteLayerCode {
         if name.hasSuffix(")"), let open = name.lastIndex(of: "(") { name = name[..<open].trimmingCharacters(in: .whitespaces) }
         return name.isEmpty ? nil : name
     }
+
+    /// The Info.plist key a helper states its access with.
+    static let accessKey = "CMUXHelperAccess"
+    static let backgroundKey = "CMUXHelperBackground"
 
     static func requirement(_ text: String) -> SecRequirement? {
         var made: SecRequirement?

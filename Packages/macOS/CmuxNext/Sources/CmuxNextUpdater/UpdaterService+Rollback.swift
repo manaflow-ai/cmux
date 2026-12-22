@@ -1,4 +1,4 @@
-public import CmuxUpdater
+import CmuxUpdater
 public import Foundation
 import CmuxNextWakeups
 
@@ -360,6 +360,7 @@ extension UpdaterService {
         Task(priority: WorkPriority.bestEffort.taskPriority) { [weak self] in
             let tidied: [String] = (try? await work.run(.bestEffort, mayBlock: .files) { () -> [String] in
                 var tidied: [String] = RollbackSwap.recover(current: bundle, store: store)
+                tidied += ClassicSwap.recover(current: bundle)
                 tidied += store.sweep()
                 tidied += store.sealPending(runningBuild: running).map { (build: String) -> String in "sealed \(build)" }
                 return tidied

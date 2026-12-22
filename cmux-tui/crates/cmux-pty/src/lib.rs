@@ -19,26 +19,31 @@
     )
 )]
 
+#[cfg(feature = "pty")]
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "pty")]
 use std::fmt;
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 use std::fs::File;
+#[cfg(feature = "pty")]
 use std::io;
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 use std::os::fd::{FromRawFd, OwnedFd};
+#[cfg(feature = "pty")]
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 use std::sync::Arc;
 
+#[cfg(feature = "pty")]
 pub use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
 
-#[cfg(any(windows, test))]
+#[cfg(all(feature = "pty", any(windows, test)))]
 mod console_ctrl_c;
-#[cfg(all(test, unix))]
+#[cfg(all(feature = "pty", test, unix))]
 mod env_tests;
-#[cfg(target_vendor = "apple")]
+#[cfg(all(feature = "pty", target_vendor = "apple"))]
 mod input_queue;
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 mod macos;
 #[cfg(unix)]
 mod open_files;
@@ -49,6 +54,7 @@ pub use open_files::{
 };
 
 /// Stable classification for failures at the PTY allocation boundary.
+#[cfg(feature = "pty")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PtyOpenErrorKind {
     /// The operating system cannot allocate another PTY or required file
@@ -60,12 +66,14 @@ pub enum PtyOpenErrorKind {
 
 /// A PTY allocation failure that preserves both its machine-readable class
 /// and the original operating-system error.
+#[cfg(feature = "pty")]
 #[derive(Debug)]
 pub struct PtyOpenError {
     kind: PtyOpenErrorKind,
     source: io::Error,
 }
 
+#[cfg(feature = "pty")]
 impl PtyOpenError {
     pub fn from_io(source: io::Error) -> Self {
         let kind = if is_capacity_exhaustion(&source) {
@@ -85,6 +93,7 @@ impl PtyOpenError {
     }
 }
 
+#[cfg(feature = "pty")]
 impl fmt::Display for PtyOpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
@@ -98,13 +107,14 @@ impl fmt::Display for PtyOpenError {
     }
 }
 
+#[cfg(feature = "pty")]
 impl std::error::Error for PtyOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.source)
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 fn is_capacity_exhaustion(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),
@@ -112,7 +122,7 @@ fn is_capacity_exhaustion(error: &io::Error) -> bool {
     )
 }
 
-#[cfg(not(unix))]
+#[cfg(all(feature = "pty", not(unix)))]
 fn is_capacity_exhaustion(error: &io::Error) -> bool {
     matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory)
 }
@@ -133,9 +143,11 @@ fn is_capacity_exhaustion(error: &io::Error) -> bool {
 /// Ghostty version turns off their copy-on-select fallback (cmux#22585), so
 /// their wrappers start them with `TERM_PROGRAM=ghostty` and no version
 /// (`cmux-tui` `agent_terminal_identity`).
+#[cfg(feature = "pty")]
 pub const TERMINAL_IDENTITY: [(&str, &str); 2] =
     [("TERM_PROGRAM", "cmux"), ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))];
 
+#[cfg(feature = "pty")]
 impl PtyCommand {
     /// Sets [`TERMINAL_IDENTITY`] on this command, over any earlier value.
     pub fn terminal_identity(&mut self) {
@@ -146,6 +158,7 @@ impl PtyCommand {
 }
 
 /// The subset of process configuration needed by both cmux PTY runtimes.
+#[cfg(feature = "pty")]
 #[derive(Debug, Clone)]
 pub struct PtyCommand {
     program: String,
@@ -160,6 +173,7 @@ pub struct PtyCommand {
     clean_environment: bool,
 }
 
+#[cfg(feature = "pty")]
 impl PtyCommand {
     pub fn new(program: impl Into<String>) -> Self {
         Self {
@@ -218,11 +232,13 @@ impl PtyCommand {
 }
 
 /// An allocated PTY whose slave has not yet spawned its child.
+#[cfg(feature = "pty")]
 pub struct PtyPair {
     master: Box<dyn MasterPty + Send>,
     slave: platform::Slave,
 }
 
+#[cfg(feature = "pty")]
 impl PtyPair {
     /// Duplicate the master descriptor before spawning so a reader can poll
     /// its own owned descriptor without borrowing a handle that another
@@ -265,6 +281,7 @@ impl PtyPair {
     }
 }
 
+#[cfg(feature = "pty")]
 pub struct SpawnedPty {
     pub master: Box<dyn MasterPty + Send>,
     pub child: Box<dyn Child + Send + Sync>,
@@ -273,6 +290,7 @@ pub struct SpawnedPty {
 #[cfg(windows)]
 pub mod windows_jobs;
 
+#[cfg(feature = "pty")]
 pub fn open(size: PtySize) -> anyhow::Result<PtyPair> {
     let (master, slave) = platform::open(size)?;
     Ok(PtyPair { master, slave })
@@ -281,17 +299,17 @@ pub fn open(size: PtySize) -> anyhow::Result<PtyPair> {
 /// Wrap an inherited PTY master, for example one received from a process
 /// that held it, as a master of a session this process did not spawn. Its
 /// writer never sends end-of-file to that session when dropped.
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 pub fn adopt_master(master: OwnedFd) -> anyhow::Result<Box<dyn MasterPty + Send>> {
     macos::adopt_master(master)
 }
 
-#[cfg(unix)]
+#[cfg(all(feature = "pty", unix))]
 mod platform {
     pub(crate) use super::macos::{Slave, open, spawn};
 }
 
-#[cfg(not(unix))]
+#[cfg(all(feature = "pty", not(unix)))]
 mod platform {
     use portable_pty::{CommandBuilder, SlavePty, native_pty_system};
 
@@ -333,7 +351,7 @@ mod platform {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(feature = "pty", test, unix))]
 mod tests {
     use std::error::Error as _;
     use std::fs::File;
@@ -634,7 +652,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(feature = "pty", test, windows))]
 mod windows_tests {
     use std::io::{Read, Write};
     use std::sync::mpsc::{self, RecvTimeoutError};
@@ -735,5 +753,28 @@ mod windows_tests {
         spawned.child.kill()?;
         let text = String::from_utf8_lossy(&output).escape_debug().to_string();
         Ok(format!("still running after 30 s (0x03 written: {interrupted}): {text}"))
+    }
+}
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn portable_pty_is_gated_behind_pty_feature() {
+        let manifest = include_str!("../Cargo.toml");
+        for dep in ["portable-pty", "anyhow"] {
+            let needle = format!("\"dep:{dep}\"");
+            assert!(
+                manifest.contains(&needle),
+                "Cargo.toml pty feature must gate {dep} via {needle}"
+            );
+            let dep_line = manifest
+                .lines()
+                .find(|line| line.trim().starts_with(&format!("{dep} =")))
+                .unwrap_or_else(|| panic!("Cargo.toml missing {dep}"));
+            assert!(
+                dep_line.contains("optional = true"),
+                "Cargo.toml {dep} must be optional = true so non-PTY crates skip it: {dep_line}"
+            );
+        }
     }
 }

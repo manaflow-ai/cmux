@@ -151,5 +151,6 @@ class TerminalSizingFixtureTest {
             assertTrue(error is TerminalSizingWireException.Invalid)
         }
         assertEquals(TerminalDeviceKind.UNKNOWN, terminalDeviceKindFromWire("quantum"))
+        assertEquals(TerminalDeviceKind.ANDROID, terminalDeviceKindFromWire("android"))
     }
 }

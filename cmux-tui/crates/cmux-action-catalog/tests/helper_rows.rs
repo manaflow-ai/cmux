@@ -3,8 +3,9 @@
 //! the same params (cmux-tui's `catalog_request_matches_cli` compares each with its CLI verb).
 //!
 //! These pin what the rows promise: the method and params each sends, which ones the palette
-//! offers, that the two that wait on cmux's approval card get the person deadline, that none is
-//! person-only, destructive or kept from MCP, and that every title is translated.
+//! offers, that the ones that wait on cmux's card (Open, Add, Set Sidebar Helper App, and Access
+//! when it raises a level) get the person deadline, that none is person-only, destructive or kept
+//! from MCP, and that every title is translated.
 //!
 //! The sidebar rows (`helper.sidebar.*`) let a helper app draw the left sidebar: Set waits on the
 //! approval card as Open does, and Use Built-In Sidebar is the way back that asks nothing and is
@@ -24,10 +25,12 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
         "remoteLayer.open",
         &["path", "args", "socket", "pane", "focus"],
     ),
+    ("helper.openNamed", "helper open-named", "remoteLayer.open", &["helper", "pane", "focus"]),
     ("helper.add", "helper add", "remoteLayer.helpers.add", &["path"]),
     ("helper.list", "helper list", "remoteLayer.helpers.list", &[]),
     ("helper.remove", "helper remove", "remoteLayer.helpers.remove", &["helper"]),
     ("helper.reload", "helper reload", "remoteLayer.helpers.reload", &["helper"]),
+    ("helper.access", "helper access", "remoteLayer.helpers.access", &["helper", "access"]),
     ("helper.check", "helper check", "remoteLayer.helpers.check", &["path", "socket"]),
     ("helper.state", "helper state", "remoteLayer.state", &["tab"]),
     ("helper.tree", "helper tree", "remoteLayer.tree", &["tab"]),
@@ -40,9 +43,16 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
 
 /// The rows the palette lists: the ones a person can finish there (a path to type, an added
 /// helper to pick). The rest need a tab's key, or answer data the palette cannot show (Reload
-/// answers the tabs it restarted). The sidebar's two changes are there; its state is data.
-const IN_PALETTE: &[&str] =
-    &["helper.open", "helper.add", "helper.remove", "helper.sidebar.set", "helper.sidebar.clear"];
+/// answers the tabs it restarted, Access the helper's level). The sidebar's two changes are
+/// there; its state is data.
+const IN_PALETTE: &[&str] = &[
+    "helper.open",
+    "helper.openNamed",
+    "helper.add",
+    "helper.remove",
+    "helper.sidebar.set",
+    "helper.sidebar.clear",
+];
 
 fn row(id: &str) -> &'static Action {
     find(id).unwrap_or_else(|| panic!("{id} is not a catalog action"))
@@ -89,6 +99,15 @@ fn tree_says_it_answers_only_inside_cmux() {
     assert!(description.contains("outside_cmux"), "{description}");
 }
 
+/// `helper open` tells its caller what a parked open is: the reply's `parked`, which the app sets
+/// for a pane of a workspace no window shows, where a requested focus moves nothing.
+#[test]
+fn open_says_what_a_parked_tab_is() {
+    let description = row("helper.open").description.expect("a description");
+    assert!(description.contains("parked: true"), "{description}");
+    assert!(description.contains("focus moves nothing"), "{description}");
+}
+
 /// The approval card is cmux's own and the person answers it there, so no row is person-only, and
 /// every row reaches MCP. Nothing deletes a person's data: Remove narrows trust, Quit keeps the tab.
 #[test]
@@ -123,7 +142,7 @@ fn the_palette_lists_the_rows_a_person_can_finish_there() {
     // Open asks for the path (an empty answer leaves it out); Add needs one.
     assert!(argument(row("helper.open"), "path").asked_in_palette);
     assert!(argument(row("helper.add"), "path").required);
-    // Set Sidebar Helper App asks for the helper: `sample` (a DEV build's own) is not a question.
+    // Set Sidebar Helper App asks for the helper: `sample` (cmux's own) is not a question.
     let set = row("helper.sidebar.set");
     assert!(argument(set, "helper").asked_in_palette);
     assert!(!argument(set, "sample").asked_in_palette);
@@ -151,14 +170,18 @@ fn the_built_in_sidebar_is_one_step_away() {
     }
 }
 
-/// Open, Add and Set Sidebar Helper App wait for the person's answer on the approval card, so
-/// `action.run` gives them the person deadline; the checks that read a signature, an accessibility tree or restart a process
-/// get the waited-run one.
+/// Open, Add and Set Sidebar Helper App wait for the person's answer on the approval card, and so
+/// does Access when it raises a level, so `action.run` gives them the person deadline; the checks
+/// that read a signature, an accessibility tree or restart a process get the waited-run one.
 #[test]
 fn waits_match_the_work() {
     let waits: Vec<&str> =
         ROWS.iter().map(|(id, ..)| *id).filter(|id| row(id).waits_for_person).collect();
-    assert_eq!(waits, ["helper.open", "helper.add", "helper.sidebar.set"], "the approval card");
+    assert_eq!(
+        waits,
+        ["helper.open", "helper.openNamed", "helper.add", "helper.access", "helper.sidebar.set"],
+        "the approval card"
+    );
     for id in ["helper.check", "helper.tree", "helper.restart", "helper.reload"] {
         assert!(row(id).waits_for_result, "{id} outlasts the 2 s control-plane deadline");
     }
@@ -188,11 +211,35 @@ fn arguments_have_their_kinds() {
     assert_eq!(argument(set, "sample").kind, ArgKind::Bool);
 }
 
-/// Remove, Reload and Set Sidebar Helper App pick an added helper from the app's own list, by id,
-/// titled by name. Only Set may go without one (its `sample`), and it also takes a typed path.
+/// Access reads without a level and sets one of the three; no other word is a level. Its
+/// description tells an agent what the CLI's usage tells a person: lowering asks nothing, raising
+/// waits for the person's click, which the agent cannot make.
+#[test]
+fn access_takes_one_of_three_levels_and_says_who_grants_it() {
+    let action = row("helper.access");
+    let access = argument(action, "access");
+    assert!(!access.required, "without a level the run reads it");
+    let ArgKind::Enumeration(cases) = access.kind else { panic!("access is one of its levels") };
+    assert_eq!(cases.iter().map(|c| c.value).collect::<Vec<_>>(), ["none", "see", "control"]);
+    let description = action.description.expect("a description");
+    for words in [
+        "Lowering asks nothing and takes effect at once",
+        "Raising shows the person cmux's card",
+        "you cannot make for them",
+        "CMUXHelperAccess",
+        "not_stated",
+        "declined",
+        "timed_out",
+    ] {
+        assert!(description.contains(words), "{words:?}: {description}");
+    }
+}
+
+/// Remove, Reload, Access and Set Sidebar Helper App pick an added helper from the app's own list,
+/// by id, titled by name. Only Set may go without one (its `sample`); it also takes a typed path.
 #[test]
 fn the_helper_argument_lists_the_added_helpers() {
-    for id in ["helper.remove", "helper.reload", "helper.sidebar.set"] {
+    for id in ["helper.remove", "helper.reload", "helper.access", "helper.sidebar.set"] {
         let helper = argument(row(id), "helper");
         assert_eq!(helper.required, id != "helper.sidebar.set", "{id}");
         let suggestions = helper.suggestions.expect("suggestions");
@@ -210,6 +257,11 @@ fn every_title_has_a_value_in_every_language() {
         ROWS.iter().map(|(id, ..)| row(id).title).collect();
     texts.push(argument(row("helper.remove"), "helper").title);
     texts.push(argument(row("helper.open"), "socket").title);
+    let access = argument(row("helper.access"), "access");
+    texts.push(access.title);
+    if let ArgKind::Enumeration(cases) = access.kind {
+        texts.extend(cases.iter().map(|case| case.title));
+    }
     texts.push(argument(row("helper.sidebar.set"), "sample").title);
     for text in texts {
         assert_eq!(strings::lookup(text.table, text.key, 0), Some(text.en), "{} in en", text.key);
@@ -227,6 +279,31 @@ fn every_title_has_a_value_in_every_language() {
             Some(text.en),
             "{}: ja",
             text.key
+        );
+    }
+}
+
+/// Open Helper… (the palette's way to a helper with no path to type) lists the sample helper the
+/// build carries and the added ones, by id, and sends that id to `remoteLayer.open` as `helper`
+/// (`each_row_sends_its_app_method_with_its_arguments`), with the person deadline
+/// (`waits_match_the_work`): a helper whose code changed still asks on the card.
+#[test]
+fn open_helper_lists_the_openable_helpers_and_opens_one_by_name() {
+    let action = row("helper.openNamed");
+    assert_eq!(action.title.en, "Open Helper…");
+    let helper = argument(action, "helper");
+    assert!(helper.required);
+    let list =
+        list_source(helper.suggestions.expect("suggestions").source).expect("an op: list source");
+    assert_eq!(list.lane, RequestLane::App);
+    assert_eq!(list.operation, "remoteLayer.helpers.openable");
+    assert_eq!((list.items, list.value, list.title), (Some("helpers"), "id", "name"));
+    for (index, locale) in LOCALES.iter().enumerate().skip(1) {
+        let value = strings::lookup(action.title.table, action.title.key, index);
+        assert!(
+            value.is_some_and(|v| !v.trim().is_empty()),
+            "{} has no value in {locale}",
+            action.title.key
         );
     }
 }

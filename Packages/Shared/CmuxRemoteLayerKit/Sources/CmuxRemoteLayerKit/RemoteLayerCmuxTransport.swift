@@ -27,9 +27,17 @@ enum RemoteLayerCmuxTransport {
             interrupt.detach()
             Darwin.close(fd)
         }
-        try send(fd, id: id, method: method, params: params)
-        var reader = LineReader(fd: fd)
-        guard let line = try reader.next() else {
+        var answer: Data?
+        do {
+            try send(fd, id: id, method: method, params: params)
+            var reader = LineReader(fd: fd)
+            answer = try reader.next()
+        } catch {
+            // A cancelled call's socket was shut down under it: that is a cancellation, not cmux being away.
+            if interrupt.isInterrupted { throw CancellationError() }
+            throw error
+        }
+        guard let line = answer else {
             if interrupt.isInterrupted { throw CancellationError() }
             throw CmuxError(code: "unavailable", message: "cmux closed the connection without an answer")
         }
@@ -224,13 +232,13 @@ enum RemoteLayerCmuxTransport {
         // forever.
         let errorText = OSAllocatedUnfairLock<Data>(initialState: Data())
         let errorsRead = DispatchSemaphore(value: 0)
-        let errorHandle = errors.fileHandleForReading
+        let errorDescriptor = errors.fileHandleForReading.fileDescriptor
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = errorHandle.readDataToEndOfFile()
+            let data = readToEnd(errorDescriptor)
             errorText.withLock { $0 = data }
             errorsRead.signal()
         }
-        let outputData = output.fileHandleForReading.readDataToEndOfFile()
+        let outputData = readToEnd(output.fileHandleForReading.fileDescriptor)
         errorsRead.wait()
         process.waitUntilExit()
         if interrupt.isInterrupted { throw CancellationError() }
@@ -240,6 +248,22 @@ enum RemoteLayerCmuxTransport {
             throw failure(stdout: stdout, stderr: stderr, status: process.terminationStatus)
         }
         return stdout
+    }
+
+    /// Everything a descriptor gives until its end (the pipe's writers all closed it).
+    static func readToEnd(_ fd: Int32) -> Data {
+        var data = Data()
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        while true { // ends at the end of the pipe or an error: each pass blocks in read
+            let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if count > 0 {
+                data.append(contentsOf: chunk[0..<count])
+            } else if count < 0, errno == EINTR {
+                continue
+            } else {
+                return data
+            }
+        }
     }
 
     /// The error of a command that exited non-zero: its message is what it printed to standard error (else to standard

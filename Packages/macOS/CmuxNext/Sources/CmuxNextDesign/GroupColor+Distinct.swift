@@ -1,4 +1,4 @@
-public import CmuxTheme
+import CmuxTheme
 
 /// The color a new space or browser profile takes: the palette color that looks the most unlike the ones there are.
 /// The rules are cmux-design-core's (`tokens.group_automatic_after`, `tokens.group_perceptual_distance`).

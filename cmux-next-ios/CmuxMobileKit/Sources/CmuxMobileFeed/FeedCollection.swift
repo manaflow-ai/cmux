@@ -91,7 +91,7 @@ final class FeedCollectionController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        collection.topEdgeEffect.style = .soft
+        if #available(iOS 26, *) { collection.topEdgeEffect.style = .soft }
         setContentScrollView(collection, for: .top)
         setContentScrollView(collection, for: .bottom)
     }

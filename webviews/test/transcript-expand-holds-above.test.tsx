@@ -1,6 +1,6 @@
 // Expanding a transcript row grows it downward in place: nothing above it moves, on any frame,
 // in a live turn with room under it or after the turn ends (the expand-holds-above detector).
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
@@ -149,9 +149,15 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { setChatDisplay, SEND_SCROLLS_TO_TOP_KEY } = await import("../src/agent-session/acpmux/chatDisplay");
 
+// The live turn's viewport floor is the opt-in `agentPane.display.sendScrollsToTop` (off by default).
+beforeEach(() => {
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: true });
+});
 afterEach(() => {
   observedEntries.length = 0;
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: false });
 });
 
 afterAll(async () => {

@@ -152,6 +152,8 @@ def subject_is_container(selector):
 
 
 def css_findings(text):
+    if "border" not in text or "-radius" not in text:
+        return []
     allowed = {text.count("\n", 0, m.start()) + 1 for m in ALLOW_CSS.finditer(text)}
     bare = CSS_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
     out, stack, start = [], [], 0
@@ -190,23 +192,52 @@ def walk(root, base, suffix):
                 yield os.path.relpath(path, root).replace(os.sep, "/"), path
 
 
+_SURFACE_NEEDLES_B = (b"Glass.make", b"CardSurfaceView(", b"OverlaySurfaceView(")
+_CARD_NEEDLES_B = (b"CardSurfaceView(", b"GlassPanelView(", b"OverlaySurfaceView(", b"Glass.make")
+
+
 def findings(root):
     found = []
-    sources = []
+    derived_set = set()
+    candidates = []
     for rel, path in walk(root, SWIFT_ROOT, ".swift"):
-        with open(path, encoding="utf-8") as handle:
-            sources.append((rel, handle.read()))
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        has_token_decl = b"buttonContainer(" in raw
+        has_corner = b"cornerRadius" in raw
+        may_swift = b"Button" in raw and (has_corner or any(n in raw for n in _SURFACE_NEEDLES_B))
+        may_close = b".frame" in raw and any(n in raw for n in _CARD_NEEDLES_B)
+        may_keycap = has_corner and bool(KEYCAP_FILE.search(rel))
+        if not (has_token_decl or may_swift or may_close or may_keycap):
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if has_token_decl:
+            for token in TOKEN_DECL.findall(text):
+                if token != "cornerRadius":
+                    derived_set.add(token)
+        if may_swift or may_close or may_keycap:
+            candidates.append((rel, text, may_swift, may_close, may_keycap))
     # A corner token declared from the buttons anywhere (`BrowserMetrics.promptCornerRadius`) is derived everywhere.
     # The bare name `cornerRadius` is every view's own; it never counts as a token.
-    derived = frozenset(token for _, text in sources for token in TOKEN_DECL.findall(text) if token != "cornerRadius")
-    for rel, text in sources:
-        found += [f"{rel}: {line}" for line in swift_findings(text, derived)]
-        found += [f"{rel}: {line}" for line in close_swift_findings(text)]
-        if KEYCAP_FILE.search(rel):
+    derived = frozenset(derived_set)
+    for rel, text, may_swift, may_close, may_keycap in candidates:
+        if may_swift:
+            found += [f"{rel}: {line}" for line in swift_findings(text, derived)]
+        if may_close:
+            found += [f"{rel}: {line}" for line in close_swift_findings(text)]
+        if may_keycap:
             found += [f"{rel}: {line}" for line in keycap_swift_findings(text)]
     for rel, path in walk(root, WEB_ROOT, ".css"):
-        with open(path, encoding="utf-8") as handle:
-            found += [f"{rel}: {line}" for line in css_findings(handle.read())]
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"border" not in raw or b"-radius" not in raw:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found += [f"{rel}: {line}" for line in css_findings(text)]
     return found
 
 

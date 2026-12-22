@@ -1,48 +1,46 @@
 import AppKit
 import CmuxRemoteLayerKit
 
-// The sidebar sample: what the sample draws when cmux starts it as the left sidebar's helper (`--cmux-sidebar
-// --cmux-window ID`, one process per window). It fills the region cmux gives a sidebar helper, from the band that holds
+// The sidebar sample: what the sample draws in a surface cmux opens as a window's left sidebar (`--cmux-sidebar
+// --cmux-window ID`; one process serves every window). It fills the region cmux gives a sidebar helper, from the band that holds
 // the Chief entry down to the last workspace row, at any width from 160 to 360 points: a Chief row, then workspace
 // rows with a status mark, a title and an unread count. Hover is drawn in the rows (a helper has no tooltips yet), up,
 // down and Return work once a click gave it the keyboard, and a right click opens a menu.
 //
-// Its rows are cmux's own once the person gave it access (`helper.cmux`, SidebarLiveData.swift), and made-up ones
-// until then (SidebarData.swift).
+// Its rows are cmux's own while it has access (`helper.cmux`, SidebarLiveData.swift), and made-up ones until then
+// (SidebarData.swift). It paints no background: cmux's own sidebar has none either, and what cmux draws behind the
+// sidebar shows through.
 //
 // It draws its first frame with no work at all, and nothing here waits on the main thread: cmux shows its own sidebar
 // while a sidebar helper is starting, not responding, crashed, quit or blocked.
 
-/// Starts the sidebar sample.
-struct SidebarSampleLauncher {
-    var options: SampleArguments
-
+/// Makes the surface of one window's sidebar.
+enum SidebarSample {
     @MainActor
-    func run() -> Never {
-        // cmux's own rows once the person gave this app access (`helper.cmux`), made-up rows until then.
+    static func surface(options: SampleArguments, cmux: RemoteLayerCmux, access: SampleAccessFollowers) -> RemoteLayerSurface {
         let data = CmuxSidebarData(window: options.window)
         let view = SidebarSampleView(frame: NSRect(x: 0, y: 0, width: 240, height: 480), data: data,
                                      testControls: options.sidebarTestControls)
-        let helper = RemoteLayerHelper(name: "Sample Sidebar", view: view)
-        helper.onTheme = { view.apply($0) }
-        helper.onFocus = { focused in
-            view.paneFocused(focused)
-            if focused { data.refresh() }
+        let surface = RemoteLayerSurface(view: view)
+        surface.onTheme = { [weak view] in view?.apply($0) }
+        surface.onFocus = { [weak view] in view?.paneFocused($0) }
+        view.onContent = { [weak surface] in surface?.contentDidChange() }
+        data.attach(cmux)
+        access.add { [weak data] in
+            data?.accessChanged()
+            return data != nil
         }
-        data.attach(helper.cmux)
-        view.onContent = { helper.contentDidChange() }
-        helper.run()
+        return surface
     }
 }
 
-/// The sidebar sample's root: the scrolling list, over the sidebar's background color, and under it Crash, Hang and
-/// Quit when `--sidebar-test-controls` asks for them.
+/// The sidebar sample's root: the scrolling list, and under it Crash, Hang and Quit when `--sidebar-test-controls` asks for them.
 final class SidebarSampleView: NSView {
     /// The rows changed without input (the data did), so cmux's copy of the accessibility tree follows.
     var onContent: (() -> Void)?
     private let scroll = NSScrollView()
     private let list: SidebarListView
-    private let data: any SidebarDataSource
+    let data: any SidebarDataSource
     private var controls: [NSButton] = []
     private let misbehavior = SampleMisbehavior()
 
@@ -105,7 +103,6 @@ final class SidebarSampleView: NSView {
     }
 
     private func apply(_ palette: SidebarPalette) {
-        layer?.backgroundColor = palette.background.cgColor
         list.palette = palette
     }
 

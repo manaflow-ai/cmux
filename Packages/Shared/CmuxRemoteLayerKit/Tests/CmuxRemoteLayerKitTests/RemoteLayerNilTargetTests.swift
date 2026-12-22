@@ -18,7 +18,8 @@ struct RemoteLayerNilTargetTests {
     /// here are the only ones that may have cmux's keyboard. Each test is synchronous on the main actor: no other test
     /// runs until it ends.
     static func alone(_ body: () throws -> Void) rethrows {
-        let others = NSApp.windows.compactMap { $0 as? RemoteLayerWindow }.filter(\.hostFocused)
+        // NSApp is nil until something makes the application: in a run where this suite comes first, nothing has.
+        let others = NSApplication.shared.windows.compactMap { $0 as? RemoteLayerWindow }.filter(\.hostFocused)
         others.forEach { $0.hostFocused = false }
         defer { others.forEach { $0.hostFocused = true } }
         try body()

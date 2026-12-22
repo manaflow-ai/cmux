@@ -1,9 +1,10 @@
 public import AppKit
 public import CmuxNextDesign
-package import CmuxNextScreenshots
+import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
+import CmuxNextWakeups
 import QuartzCore
 
 /// An any-content pane: the helper's Core Animation context shown through a `CALayerHost` in cmux's own layer tree (it
@@ -31,7 +32,9 @@ public final class RemoteLayerPaneView: NSView {
     private let root = CALayer()
     private var remote: CALayer?
     /// Commits cmux's window after each of the helper's commits, so the window server shows the helper's new picture.
-    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self)
+    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self, trace: { [weak self] in
+        RemoteLayerLatencyTrace(pane: self?.contextID ?? 0)
+    })
     /// Sends the pane's new sizes to the helper: at once, or with pacing on (`debug.remote_layer`), at most once a
     /// refresh in a live resize of the window.
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
@@ -50,9 +53,13 @@ public final class RemoteLayerPaneView: NSView {
     var pinsPictureTop = true {
         didSet { placePicture() }
     }
-    /// The pane is a window's sidebar (``RemoteLayerSidebarHost``): the helper is told the sidebar's background, not the content's.
+    /// The pane is a window's sidebar (``RemoteLayerSidebarHost``): the helper is told the sidebar's background, not the
+    /// content's, and draws while the sidebar shows (``sidebarSight``).
     var sitsInSidebar = false
-    private let status = RemoteLayerStatusView()
+    /// Beside this view in the sidebar, while it sits there: whether the sidebar shows. The sidebar hides this view
+    /// itself until the helper draws, and a helper told it is hidden draws nothing.
+    private(set) var sidebarSight: RemoteLayerSidebarSight?
+    let status = RemoteLayerStatusView()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var seenGeometry: RemoteLayerMessage.Geometry?
@@ -110,7 +117,7 @@ public final class RemoteLayerPaneView: NSView {
             contextID = id
             placePicture()
         }
-        frameNudge.host(remote)
+        frameNudge.host(session?.surfaceHidden == true ? nil : remote)
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
@@ -193,8 +200,8 @@ public final class RemoteLayerPaneView: NSView {
     }
 
     /// The Preview strip over a build the person has not chosen to use, or none.
-    func showPreview(_ shown: Bool) {
-        status.showPreview(shown)
+    func showPreview(_ shown: Bool, notSealed: Bool = false) {
+        status.showPreview(shown, notSealed: notSealed)
     }
 
     // MARK: Geometry, look and window state
@@ -226,6 +233,14 @@ public final class RemoteLayerPaneView: NSView {
                      accent: Self.hex(tokens.accent))
     }
 
+    /// What `helper shot` draws under the helper's picture: the pane's background, opaque. Under a running helper the
+    /// pane's own layers are clear and the content area behind them paints the ground (or, in a see-through window, the
+    /// window's glass or picture shows), which the helper's clear canvas lets show through.
+    var pictureGround: CGColor {
+        let tokens = themeScope.tokens
+        return (sitsInSidebar ? tokens.sidebarBackground : tokens.contentBackground).withAlpha(1).cgColor
+    }
+
     /// `#rrggbb` (a theme color's description, without its alpha suffix).
     static func hex(_ color: ThemeRGB) -> String { String(color.description.prefix(7)) }
 
@@ -236,7 +251,15 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
+    func pauseDrawing(_ hidden: Bool) {
+        frameNudge.host(hidden ? nil : remote)
+        sizePacer.discard()
+        seenGeometry = nil
+        if !hidden { lastGeometry = nil; reportGeometry() }
+    }
+
     func reportGeometry() {
+        guard session?.surfaceHidden != true else { return }
         guard let geometry = currentGeometry(), geometry != seenGeometry else { return }
         seenGeometry = geometry
         // The pane moved or resized: cmux's window commits this turn, over the helper's pictures so far.
@@ -283,13 +306,30 @@ public final class RemoteLayerPaneView: NSView {
         sizePacer.flush()
     }
 
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        sidebarSight?.removeFromSuperview()
+        sidebarSight = nil
+        guard sitsInSidebar, let superview else { return }
+        let sight = RemoteLayerSidebarSight(frame: .zero)
+        sight.onChange = { [weak self] in self?.session?.reportVisibility() }
+        superview.addSubview(sight, positioned: .below, relativeTo: self)
+        sidebarSight = sight
+    }
+
+    public override func viewDidHide() { super.viewDidHide(); session?.reportVisibility() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); session?.reportVisibility() }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if followedWindow !== window {
             followedWindow?.unfollowKeyFamily(self)
+            if let followedWindow { FrameScheduler.unfollowSight(of: followedWindow, owner: self) }
             window?.followKeyFamily(self)
+            // Hiding the app, minimizing and covering the window all change its occlusion: the app's one observer.
+            if let window { FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.session?.reportVisibility() } }
             followedWindow = window
         }
+        session?.reportVisibility()
         guard window != nil else { return }
         reportGeometry()
         reportActivation()
@@ -304,6 +344,9 @@ public final class RemoteLayerPaneView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        reportAppearance()
+    }
+    func reportAppearance() {
         let appearance = currentAppearance()
         guard appearance != lastAppearance else { return }
         lastAppearance = appearance
@@ -371,16 +414,4 @@ public final class RemoteLayerPaneView: NSView {
         "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "contents": NSNull(), "hidden": NSNull(),
         "opacity": NSNull(),
     ]
-}
-
-extension RemoteLayerPaneView: KeyFamilyFollowing {
-    /// The window gained or lost the keyboard (another window, another app): the helper draws active or inactive.
-    public func keyFamilyChanged(inactive: Bool) { reportActivation() }
-}
-
-extension RemoteLayerPaneView: PanePointerFollowing {
-    public func panePointerCursor(at point: NSPoint) -> NSCursor? { contextID == 0 ? nil : cursor }
-    public func panePointerEntered(with event: NSEvent) { pointerEntered(event) }
-    public func panePointerMoved(with event: NSEvent) { mouseMoved(with: event) }
-    public func panePointerExited(with event: NSEvent) { mouseExited(with: event) }
 }

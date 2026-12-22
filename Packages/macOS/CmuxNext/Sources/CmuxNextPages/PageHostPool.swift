@@ -1,7 +1,7 @@
 public import AppKit
 public import CmuxNextCompat
 public import CmuxNextDesign
-public import CmuxNextSettings
+import CmuxNextSettings
 public import CmuxNextWakeups
 
 /// A small pool of prewarmed bundled React page hosts.

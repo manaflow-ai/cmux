@@ -1,4 +1,5 @@
 import CmuxNextCompat
+public import CmuxNextControl
 public import Foundation
 
 /// One helper the person added: the code cmux shows in a pane (PROTOCOL.md, "Which helpers cmux shows").
@@ -17,8 +18,14 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     /// That build's code for each architecture, when it came from a universal file (the kernel runs one of them).
     public var cdhashes: [String]?
     public var addedAt: Date
+    /// What the person let it use of cmux itself (``ControlHelperAccess``); nil for nothing, as every helper added
+    /// before levels existed. Only their click on cmux's card sets or raises it; lowering it asks nothing.
+    public var access: ControlHelperAccess?
+    /// nil follows the helper's signed Info.plist, including pre-v2 entries.
+    public var openAtLaunch: Bool?
 
-    public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date()) {
+    public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date(), access: ControlHelperAccess? = nil) {
+        self.access = access
         id = signer.teamID.map { "\($0).\(signer.identifier)" } ?? "local:\(signer.path)"
         self.name = name
         path = signer.path
@@ -49,7 +56,13 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
 
     /// Whether `signer` is this helper in other code: the same identifier, from the same team or at the same path.
     func isSameHelper(_ signer: RemoteLayerHelperSigner) -> Bool {
-        signer.identifier == identifier && ((teamID != nil && signer.teamID == teamID) || signer.path == path)
+        signer.identifier == identifier && ((teamID != nil && signer.teamID == teamID) || isAt(signer.path))
+    }
+
+    /// Whether `other` is the file this helper was added from, through any symbolic link: a file's signature names the
+    /// path cmux was given (`/tmp/app`), a running process's the file the kernel opened (`/private/tmp/app`).
+    func isAt(_ other: String) -> Bool {
+        other == path || RemoteLayerOwnCode.resolved(other) == RemoteLayerOwnCode.resolved(path)
     }
 }
 
@@ -108,9 +121,13 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
 
     /// Adds `signer` (the person said Add), in place of an entry for the same helper.
     @concurrent @discardableResult
-    public func add(_ signer: RemoteLayerHelperSigner, name: String) async -> RemoteLayerAddedHelper {
-        let entry = RemoteLayerAddedHelper(signer: signer, name: name)
-        change { $0.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }; $0.append(entry) }
+    public func add(_ signer: RemoteLayerHelperSigner, name: String, access: ControlHelperAccess? = nil) async -> RemoteLayerAddedHelper {
+        var entry = RemoteLayerAddedHelper(signer: signer, name: name, access: access)
+        change { list in
+            entry.openAtLaunch = list.first { $0.id == entry.id }?.openAtLaunch
+            list.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }
+            list.append(entry)
+        }
         return entry
     }
 
@@ -124,12 +141,29 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
     /// A helper built on this Mac, rebuilt at the path it was added from: cmux shows the new build from now on (the
     /// caller checked who asks). The entry moved, nil when `signer` is no rebuild of an added helper.
     @concurrent public func retrust(_ signer: RemoteLayerHelperSigner) async -> RemoteLayerAddedHelper? {
-        guard signer.builtHere, var entry = loaded().first(where: { $0.teamID == nil && $0.identifier == signer.identifier && $0.path == signer.path })
+        guard signer.builtHere, var entry = loaded().first(where: { $0.teamID == nil && $0.identifier == signer.identifier && $0.isAt(signer.path) })
         else { return nil }
         entry.cdhash = signer.cdhash
         entry.cdhashes = signer.cdhashes
         change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
         return entry
+    }
+
+    /// Sets what the helper `query` names may use of cmux (nil: nothing); the entry after, nil when none matched.
+    /// SECURITY: the caller decides who may: raising a level takes the person's click on the card
+    /// (``RemoteLayerPanes/setAccess(_:to:requester:)``).
+    @concurrent @discardableResult public func setAccess(_ query: String, to access: ControlHelperAccess?) async -> RemoteLayerAddedHelper? {
+        guard var entry = Self.find(query, in: loaded()) else { return nil }
+        entry.access = access
+        change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
+        return entry
+    }
+
+    @concurrent func setOpenAtLaunch(_ id: String, to enabled: Bool) async {
+        change { entries in
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+            entries[index].openAtLaunch = enabled
+        }
     }
 
     /// The entry `query` names: its id, path or name (case-insensitive), in that order.

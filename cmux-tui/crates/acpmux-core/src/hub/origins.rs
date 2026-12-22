@@ -213,6 +213,7 @@ impl HubWriter {
         }
         REFUSED_ORIGINS.fetch_add(1, Ordering::Relaxed);
         self.origins_refused.fetch_add(1, Ordering::Release);
+        self.compaction_counters.tee_notify.notify_one();
         Err(HubError::OriginLimit)
     }
 
@@ -435,6 +436,7 @@ impl HubWriter {
     /// (`Hub::origin_slots_freed`). Called after the index without it is published.
     pub(super) fn origin_slot_freed(&self) {
         self.origin_slots_freed.fetch_add(1, Ordering::Release);
+        self.compaction_counters.tee_notify.notify_one();
     }
 
     /// Answers whether `next` dropped a removed origin's record (a compaction

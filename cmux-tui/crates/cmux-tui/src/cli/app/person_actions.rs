@@ -27,8 +27,12 @@ const PERSON_ACTIONS: &[&str] = &[
     "agent.share.invite",
     "helper open",
     "helper.open",
+    "helper open-named",
+    "helper.openNamed",
     "helper add",
     "helper.add",
+    "helper access",
+    "helper.access",
     "helper sidebar set",
     "helper.sidebar.set",
 ];

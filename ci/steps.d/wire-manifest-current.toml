@@ -6,6 +6,8 @@
 [step.wire-manifest-current]
 job = "linux"
 timeout = 1200
+# reads_diff = false: it rebuilds wire manifests from the tree and compares them to spec/wire/*.json, never the diff (shadow key only).
+reads_diff = false
 title = "Wire manifests match the protocol code"
 about = "acpmux, cmux-remote-protocol and the relay frame each rebuild their wire manifest from code and compare it to cmux-tui/spec/wire/*.json; regenerate with CMUX_UPDATE_WIRE_MANIFEST=1 and the same test"
 needs = ["rust"]
@@ -20,11 +22,24 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-transport/src/relay_frame.rs",
   "cmux-tui/crates/cmux-transport/tests/wire_lockstep.rs",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 ignore = [
   "cmux-tui/crates/**/*.md",
 ]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 rc=0
 cargo test --locked -p acpmux --test wire_lockstep -- --exact manifest_is_current || rc=1

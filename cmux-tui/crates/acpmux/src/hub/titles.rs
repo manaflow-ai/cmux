@@ -408,7 +408,7 @@ impl Hub {
     /// Retry a thin first-message title after its first turn completes. The normal request starts
     /// when the first prompt is accepted; this watcher is only the optional refresh path.
     pub(super) fn watch_titles(self: &Arc<Self>) {
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("title-events", async move {
             loop {

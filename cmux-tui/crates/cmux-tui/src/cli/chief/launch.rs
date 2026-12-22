@@ -136,7 +136,13 @@ fn brains_value(home: &ChiefHome) -> Option<String> {
     // daemon keeps only absolute entries.
     let path = std::env::var("PATH").ok().filter(|p| !p.is_empty());
     let value = serde_json::json!({"executable": executable, "home": home.root,
-                                   "app": {"bin_dir": bin_dir, "path": path}});
+        "app": {
+            "bin_dir": bin_dir,
+            "path": path,
+            "memory_review": std::env::var("OPTCHAT_MEMORY_REVIEW").ok(),
+            "memory_review_model": std::env::var("OPTCHAT_MEMORY_REVIEW_MODEL").ok(),
+        }
+    });
     Some(value.to_string())
 }
 
@@ -162,7 +168,7 @@ pub(super) fn brain_running(lock: &Path) -> bool {
 /// `CMUX_CHIEF_BRAIN_BIN` (or the app's `CMUX_NEXT_MUX_HOST`), the
 /// `optchat-chief` next to this `cmux` (an app bundle's `Resources/bin`),
 /// else one on `PATH`.
-pub(super) fn brain_binary() -> Option<PathBuf> {
+pub(in crate::cli) fn brain_binary() -> Option<PathBuf> {
     for key in ["CMUX_CHIEF_BRAIN_BIN", "CMUX_NEXT_MUX_HOST"] {
         if let Some(path) = std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from) {
             return path.is_file().then_some(path);

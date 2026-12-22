@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Closed-schema product analytics events sent via `POST /v1/flags/events` so PostHog funnels
 /// and Axiom logs automatically correlate with every active `$feature/<key>` flag, Sentry

@@ -58,7 +58,8 @@ What stays, and why:
 - **Consent the phone shows for itself.** Chief's AI consent, the informational alert on a
   Mac's folders' first use, and the phone's own per-Mac choice to use a Mac's sign-ins in its
   browser (`site-data`).
-- **Not phone policy.** macOS privacy (TCC, Full Disk Access: a phone never raises a macOS prompt),
+- **Not phone policy.** macOS privacy (TCC: a phone never raises a macOS prompt, and never has fewer
+  of the app's grants than the Mac app; "macOS privacy from an approved phone" below),
   the phone's own DNS-rebinding guard on `localhost`, secret redaction and sealing of what leaves
   the Mac for the push service, frame, memory and size caps that protect the processes, and
   refusals that apply to the Mac app's own connection too (peer changes, the GitHub broker,
@@ -75,6 +76,85 @@ What stays, and why:
 A new phone-only limit needs the owner's decision recorded in this file and a reasoned entry in the
 allowlist of `tests/test_no_phone_only_refusals.py`, which fails on any phone-only refusal it does
 not list.
+
+### Screen Sharing from an approved phone (2026-12-19)
+
+Aziz, 2026-12-19: no phone action may wait for someone to click on the Mac. Before this, a phone
+asking to see this Mac's screen, or moving from View to Full Control, got the Mac's "Allow / Allow
+Only This Time / Not Now" panel whenever the Mac had stored Ask or View Only for it (the panel's
+Allow on a View request stored View Only), and the phone waited up to five minutes, then read
+"Nobody answered".
+
+Now a request from a phone this Mac approved, with Full access on, is answered at once, with no
+panel: Allow Once (the device hub's Once) at the scope it asked for. Nothing is stored: a stored View
+Only stays View Only, and every request is decided again, so once the person turns Full access off,
+removes the phone or turns Allow iPhone Connections off, its next request asks. cmux-rd-core's
+`rd_hub_phone_request` (`rd_hub/phone.rs`) decides; the app's approval prompt
+(`MacScreenApprovalPrompt`) asks it before it shows anything, and reads the phone's Full access
+fresh for each request (a failed read is unknown, and asks).
+
+How the phone is matched: the device hub admits only devices of this Mac's own account and lists
+each one's platform. The phone's hub record and its pairing here hold different keys (the request's
+`viewerKeyFingerprint` matches nothing the pairing stores), so the Mac joins them by the name the
+phone gives both, compared whole and exactly. The hub list must be `ios`, exactly one of the
+account's hub devices may carry the name, and exactly one phone paired with this Mac may carry it.
+The pairing keeps 64 characters of a name and the hub never shortens one, so a longer name asks.
+
+Still asks, and why:
+
+- **Any doubt about which phone asks**: a name another of the account's hub devices also has, a
+  name two paired phones share, a name the hub's list does not show, or a renamed phone whose hub
+  and pairing names differ.
+- **A phone whose Full access the person turned off**, or whose Full access this Mac could not
+  read: that switch is the person's narrowing.
+- **A phone of the account this Mac never paired** (no paired phone of that name), and Allow iPhone
+  Connections off: pairing approval is the gate.
+- **A phone whose Mac Screen access the person set to Ask** in Settings > Devices, or while the
+  hub has not loaded this Mac's stored access (a pending request means Ask or View Only, so unknown
+  reads as Ask): their explicit choice. None still refuses on the hub, with no panel.
+- **Machines** (another Mac, a Linux or Windows desktop): T45 covers the phone, not machines.
+- **cmux Remote hosting with the app quit**: it does not read this Mac's phone pairings, so its banner still asks.
+
+Not a cmux prompt: the helper's macOS Screen Recording and Accessibility grants. Without Screen
+Recording this Mac's sharing goes off, and the phone's request is refused at once as "isn't sharing
+its screen".
+
+### macOS privacy from an approved phone (2026-12-19)
+
+Aziz, 2026-12-19: "the iOS app should have the same full access the Mac app has with regard to
+everything." What the phone does on this Mac runs where the Mac's own action runs, so macOS checks it
+against the same grants: a terminal's shell under the terminal daemon's holder, an agent under
+acpmux, a Chief turn under its owner, whoever started them. hostd's own reads and writes (the
+`folders` browser, `file` and `file-preview`, `upload`) run as the app's child, so the app's grants
+are theirs, as the Mac's Files pane's are.
+
+- **Never fewer of the app's grants.** A folder macOS guards (`acpmux/data/protected-folders.json`)
+  opens for the phone when the app holds that folder's own Files & Folders grant (Desktop,
+  Documents, Downloads; `/Volumes` with both the removable and the network volumes grants, as a
+  file server mounts there too; `/Network` and `/net` with the network one) or Full Disk Access.
+  iCloud Drive, other cloud storage, Pictures, Music, Movies and other apps' data open only with
+  Full Disk Access (macOS grants File Provider storage per provider). Before,
+  only Full Disk Access opened one, so a Mac that listed Documents showed it locked on the phone.
+  hostd reads the grant with `TCCAccessPreflight`, which never prompts (`folders.rs`, `tcc.rs`); a
+  missing symbol or any doubt reads as not granted.
+- **Never a prompt from a phone.** A folder the app may not open without asking is never touched
+  for the phone, a tab's folder and a Chat Folder too (before, those two skipped the check, so an
+  upload or preview there could raise a prompt on the Mac and hold the phone until someone clicked
+  it). An upload there completes in hostd's private uploads folder instead. A listing marks such a
+  folder locked with its kind (`locked_kind`) and the grant that would open it (`locked_service`);
+  a refused folder or file says `privacy` with the folder named; the phone names that grant and
+  the Mac.
+- **One place to grant it.** Settings > Mobile > Allow Everything Your iPhone Needs lists the
+  Desktop, Documents, Downloads, removable and network volumes grants with their state (read without prompting) and an Allow that asks macOS from the app,
+  at the person's own click.
+- **Every Mac prompt is accounted for.** `cmux-next-ios/verify/mac-prompts.json` lists every panel,
+  approval and confirmation in the Mac app's sources and how a phone gets past it;
+  `tests/test_phone_answers_mac_prompts.py` fails on a new one it does not list. Its `gap` rows are
+  the prompts a phone action can still wait on, each with its follow-up.
+
+Not changed: which identity the terminal daemon, its holders and acpmux run as in shipped builds
+(their own, or the app that first started them, as before); a phone's terminal and a Mac's share
+it, so they share its grants.
 
 ## A paired phone has the Mac app's own powers (2026-12-05)
 
@@ -668,7 +748,11 @@ A phone browser tab streams from a CEF remote browser host the Mac app runs,
   `blob:`, web `view-source:` and `file:` inside the shared folders, at
   most 8 KiB.
 - **How many.** At most `CMUX_MOBILE_RB_MAX_TABS` hosts run at once (4 by
-  default): each is a browser process on the Mac.
+  default): each is a browser process on the Mac. A phone's preview host
+  (`browser {"preview": true}`, one hidden page for a tab card's picture) counts
+  among them, is refused when all are in use, runs one at a time (the next
+  starts after the last one's processes exited), and never outlives its
+  channel or 20 s.
 - **What it can touch.** Its CEF cache lives in a fresh work folder that is
   removed when it exits (`<state>/browser`), separate from the person's own
   cmux browser profiles. It runs as the person, like the app's own CEF.
@@ -762,8 +846,9 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 
 ## `site-data`: a Mac's sign-in for a page on the iPhone (2026-12-04; on by default since T45)
 
-A Mac's browser page that opens in the phone's own browser (Open New Pages: On
-iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+A Mac's browser page that opens in the phone's own browser (Open New Pages:
+Automatic for a public page, the default since 2026-12-17; Always on iPhone, the
+default from 2026-12-04; or Open on iPhone) can bring the Mac
 browser tab's cookies and local storage for that page's site, so it loads
 signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
 0089). It hands the person's own session cookies to the person's own approved
@@ -1420,7 +1505,7 @@ actions send the lines below:
 
 | Phone action | Line it sends | Rule 2 notes |
 | --- | --- | --- |
-| New Agent Chat, New Agent Chat With… | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
+| New Agent Chat | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
 | Rename Tab… | `rename-surface {surface, name}` | The person's own tab; the name is text the daemon shows. |
 | Duplicate Tab | `new-tab {pane}` (folder chosen by hostd, `with_pane_folder`), `new-browser-tab {url, pane}` | Same as New Terminal and New Browser Tab. Agent chats have no duplicate. |
 | Drag to reorder tabs | `move-tab {surface, pane, index}` | Position only, within the person's workspaces. |
@@ -1460,6 +1545,30 @@ another to the daemon. A refusal is a v2 failure response
   {pinned: true}`). A Mac whose sidebar has pinned tiles turns a flagged
   workspace into its tile and clears the flag
   (`SidebarLayoutService.migrateLegacyPins`).
+
+## Workspace archive (`feat-cmux-next-ios-archive-pin`)
+
+The phone follows the Mac's archived workspaces and members pinned inside their group, and offers the Mac's
+Archive Workspace / Unarchive Workspace. It reads both marks from the sidebar document it already reads
+(`sidebar.get`, each item's `extra.archived` and `extra.pinned`), and sends the line the Mac's own row menu sends
+(`SidebarDocStore.setArchived`): `sidebar.apply {ops: [{op: "archive" | "unarchive", items: [item]}]}`.
+
+hostd forwards a phone's `sidebar.apply` only with exactly one op, `archive` or `unarchive`, of exactly one
+workspace item (`itm_w_<session>_ws_…`), with no other field and with its idempotency key
+(`machine_policy::archive_item`). Like `sidebar.pin`, the item is checked against the Mac's live workspaces of
+this session first (`Ownership::DocumentWorkspaceItem`). Every other reducer op (`move`, `item.remove`,
+`machine.forget`, a reset, a group or section) stays refused. Pin on a grouped workspace is the existing
+`sidebar.pin`: the Mac's reducer pins a group member inside its group.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. Archive only marks the item and moves it to the end of its own list; the workspace stays open on the Mac. |
+| Mutates or destroys objects the session does not own? | Only the person's own sidebar organization, one live workspace of this Mac at a time, as the Mac's row menu does. Unarchive puts it back. |
+| Reads local state the remote should not see? | Nothing new: the marks are in the `sidebar.get` reply the phone already reads. |
+| Origin | The phone's lane has origin `agent`; `sidebar.apply` is not user-only (`USER_ONLY_OPERATIONS`), and a phone's line carries no origin claim. |
+
+- Tests: `machine_policy_tests::a_phone_archives_and_unarchives_one_workspace_and_nothing_else` (Rust),
+  `SidebarDocumentMarksTests`, `WorkspaceArchiveCreatorTests` (kit).
 
 ## Workspace groups (`feat-cnx-ios-parity3`)
 
@@ -1529,12 +1638,13 @@ so a prompt carrying an image reaches acpmux whole. A frame sequence that is
 not JSON closes the channel with `bad_request`. This adds no new method and
 does not change acpmux's own guard.
 
-## `acpmux`: one zstd stream per channel (`zstd-stream-v1`, 2026-11-24)
+## `acpmux`: one zstd stream per channel (`zstd-stream-v2`, 2026-12-18)
 
-A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
+A phone that lists `zstd-stream-v2` in the channel's `compressions` gets every
 acpmux message from the Mac through one zstd stream kept for the channel's
 life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
-policy: hostd compresses what acpmux sends this phone. Two things to know:
+policy: hostd compresses what acpmux sends this phone, after its exposure
+filter. Three things to know:
 
 - **Size hints across messages.** Like WebSocket permessage-deflate's context
   takeover, a message that repeats something earlier on the channel comes out
@@ -1544,10 +1654,23 @@ policy: hostd compresses what acpmux sends this phone. Two things to know:
   per-message deflate. The stream carries only the Mac's messages to the
   phone, so the phone cannot mix chosen text with the Mac's secrets in one
   context (the CRIME/BREACH shape), and no relay or Worker sees either.
-- **Decoder bounds.** The phone's decoder (Rust, `ZstdStreamDecoder`) refuses a
-  window over 1 MiB, a text over 64 MiB and any envelope that does not decode
-  to exactly its stated length; a refusal closes the channel. Before the
-  pairing check the joiner's held-byte budget still bounds what it keeps.
+- **Decoder bounds.** The phone's reader (Rust, cmux-mobile-link
+  `stream_zstd.rs`) refuses a window over 16 MiB, a text over 64 MiB, a zstd
+  length past zstd's bound for its text, and any envelope that does not decode
+  to exactly its stated length; a refusal closes the channel. A data frame is
+  only kept when it comes in: the reader decodes one envelope per call, as the
+  channel's reader takes messages, so a frame packed with envelopes that each
+  expand to 64 MiB (about 2 KiB each on the wire) costs one 64 MiB message at a
+  time, never the frame's whole expansion. So one channel decodes at most a
+  16 MiB window and one 64 MiB message at a time on the phone, the same message
+  bound as before (review of 2026-12-19).
+- **Before the pairing check.** The reader decodes a message whole before the
+  Swift joiner sees it, so a held channel's byte budget
+  (`AcpmuxConnection.heldByteLimit`) applies to what is kept, not to the one
+  decode: a peer that never passes the check can make the phone decode one
+  message of at most 64 MiB before the channel is cut off, where a deflate
+  envelope was refused by its header. The bound is the one every answer to the
+  phone's own requests already had.
 
 ## `upload`: phone attachments into this Mac
 
@@ -1867,8 +1990,11 @@ connect?" prompt, exactly as Allow would (`IPhoneDevAutoApprove`,
 - the paired list it would join is the signed-in user's (`account.userID == list.userID`), and the
   Mac was not removed from the account. Admission is already same-user only (hostd serves a dial
   only when the backend stamped it with the Mac's own user, "Who the peer is");
-- the phone names its app as `dev.cmux.mobile.<the same tag>` (the `auth` arg `bundleId`, which
-  hostd forwards as `bundle_id`, PROTOCOL.md "Pairing");
+- the phone names the same tag in its `auth` argument `bundleId`. hostd forwards the value as
+  `bundle_id` (PROTOCOL.md “Pairing”). iOS sends `dev.cmux.mobile.<tag>`. A tagged Android DEBUG
+  build sends its installed package `dev.cmux.android.t<tag>` with dashes encoded as underscores.
+  The host accepts the canonical lowercase Android format and checks the decoded tag. Untagged and
+  release Android apps omit this argument. Malformed and reserved Android tags cannot auto-approve.
 - the launch did not set `CMUX_NEXT_IPHONE_APPROVE_FIRST=1` (`review.sh --approve-first`), which
   keeps the prompt to test it.
 
@@ -2173,3 +2299,29 @@ That is a missing feature, not a limit: under T45 the owner's approved phone may
 Mac app does, once a phone surface carries them.
 
 Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md`.
+
+## The Share extension: photos, videos and files from other apps (`ios-share-extension`)
+
+The system share sheet runs cmux's Share extension (`<app>.share`) in its own process. It reads the
+shared items, lets the person pick Chief, an agent chat or a terminal and add a message, and hands the
+job to the app through the App Group `group.<app>`. The extension holds no session, no link and no
+keys: only the app sends, over the same link and the same requests a share from the app's own
+composer makes (Chief `send`, the agent chat's upload and prompt, the terminal upload and a bracketed
+paste). So the Mac sees nothing it would not see from the app itself, and this adds no phone-only
+rule on the Mac.
+
+| Threat | What stops it | What's left |
+| --- | --- | --- |
+| Another app or extension writes a job into the inbox | the App Group container is readable and writable only by apps signed by the team with that group in their entitlements; the app resolves the group only when its own signed entitlements carry it (`ShareSpace.resolver`) | none beyond the team's own apps |
+| A job written while the phone is locked, or read by a later process | every job file is written with complete file protection (`.completeFileProtection`), so it exists only from an unlocked phone and cannot be read while it is locked | none |
+| A job file name walks out of its folder (`../`) | `ShareInbox.commit` refuses a name that is not one plain path component; the app re-checks each name when it claims the job | none |
+| A job sent to the wrong account | the job names the account the directory snapshot was written for; the app refuses a job for another account (`failureOtherAccount`), and signing out removes every job, the snapshot and the recents | none |
+| A terminal gets input nobody meant to send | the terminal paste is bracketed (`paste: true`) and runs only when the app is active and not behind the app lock; the person picked that terminal and pressed Send in the sheet | the person reads what they send, as with the app's own paste |
+| A job waits for days | jobs older than 7 days, and a half-written job older than an hour, are removed at the next look | none |
+| The share URL (`<app>://share?job=UUID`) opened by another app | the URL only names a job; the app sends only a job it finds in its own inbox, so a forged URL sends nothing | none |
+| The directory snapshot (workspace, tab and Mac names) in the App Group | written only by the app, with protection until first unlock so the sheet can list it; it holds names and ids, no content or credentials | names are readable by the team's other apps in that group |
+
+Builds: the App Store and TestFlight configurations build without the extension until
+`group.com.cmux.app` and the extension's profiles exist (`CMUX_MOBILE_SHARE_EXTENSION`,
+`verify/share-extension.md`). A dev device build whose profile lacks the group installs the
+extension, which then says sharing is not available in that build.

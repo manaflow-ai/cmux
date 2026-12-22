@@ -32,6 +32,7 @@ final class ControlSnapshotPublisher {
     private var observers: [MainActorObservation] = []
     /// Per-workspace control values kept between publishes (cx-9c8m).
     let workspaceInfos = ControlWorkspaceInfoCache()
+    private var workspaceEvents = ControlWorkspaceEvents() // `workspace.changed`, for a client that draws a list of workspaces
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "control.snapshot")
     /// Something the last build read changed since it ran. Set in the observation callback, which runs
     /// synchronously inside the mutation, so a sequence change that follows in the same batch sees it.
@@ -130,6 +131,7 @@ final class ControlSnapshotPublisher {
             snapshot.settings = settings
             snapshot.tabSearch = tabSearch
         }
+        workspaceEvents.published(topology, on: router.events)
         let elapsed = ContinuousClock.now - started
         // The cache keeps the tab count as entries change: no walk of every tab per publish.
         DebugTimings.controlPublished(tabs: workspaceInfos.tabCount, elapsed)

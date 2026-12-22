@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The calculator row's arithmetic (plans/cmux-next/omnibar-suggestions.md,
 /// "Sources"): `+ - * / % ^`, `×` and `÷`, parentheses, unary minus and

@@ -175,7 +175,7 @@ impl Hub {
         let mut closed = session.closed.subscribe();
         loop {
             // Subscribed before the look, so a record that comes between them still wakes it.
-            let mut events = self.subscribe();
+            let mut events = self.subscribe_control();
             // The terminal can go while it waits (the person interrupted it, or closed its tab).
             // The chat's agent is not stopped for a process that is gone: the chat would be
             // held by nothing, and load its conversation again for no reason.

@@ -384,7 +384,7 @@ class FlowPass(unittest.TestCase):
             class FakeVideo:
                 running = False
 
-                def __init__(self, folder, kit, stage):
+                def __init__(self, folder, kit, stage, sock=None):
                     self.folder, self.stage, self.facts = folder, stage, {"window": video_ok, "display": "why"}
 
                 def start(self, pid):
@@ -431,6 +431,57 @@ class FlowPass(unittest.TestCase):
         _, info, files = self.run_pass([{"ok": True}, {"ok": True}], gif_why="no ffmpeg here to make a GIF")
         self.assertFalse(info["gif"])
         self.assertTrue(any("no ffmpeg" in error for error in info["errors"]))
+
+
+    def test_flow_pass_surfaces_chat_turn_error_ahead_of_long_reply(self):
+        long_reply = "echo: Compare the two caches:\n" + ("| a | b | c |\n" * 30)
+        answer = {"chat": "c1", "expect": "row's height", "seen": False, "reply": long_reply,
+                  "turns": 12, "turn": 13, "turn_error": "rate_limited: at most 5 messages in 10 seconds"}
+        _, info, _ = self.run_pass([{"ok": False, "name": "A chat with history", "answer": answer}])
+        err = next(e for e in info["errors"] if "A chat with history" in e)
+        self.assertIn("turn=13", err)
+        self.assertIn("rate_limited", err)
+
+    def test_wrap_kit_cli_retries_rate_limited_chat_send(self):
+        import subprocess
+        replies = [
+            subprocess.CompletedProcess([], 1, "", "rate_limited: at most 5 messages in 10 seconds"),
+            subprocess.CompletedProcess([], 1, "at most 5 messages in 10 seconds", ""),
+            subprocess.CompletedProcess([], 0, '{"ok": true}', ""),
+        ]
+        sleeps = []
+
+        def base(cli, sock, env, args):
+            return replies.pop(0)
+
+        wrapped = hv.wrap_kit_cli(base, sleep=sleeps.append, max_retries=4, wait_s=2.5)
+        got = wrapped("/bin/cmux", "/sock", {}, ["agents", "chat", "send", "c1", "--", "hello"])
+        self.assertEqual(got.returncode, 0)
+        self.assertEqual(sleeps, [2.5, 2.5])
+
+    def test_wrap_kit_cli_does_not_retry_other_errors_or_commands(self):
+        import subprocess
+        calls = []
+
+        def base(cli, sock, env, args):
+            calls.append(args)
+            return subprocess.CompletedProcess([], 1, "", "unknown chat")
+
+        wrapped = hv.wrap_kit_cli(base, sleep=lambda _: self.fail("should not sleep"))
+        got = wrapped("/bin/cmux", "/sock", {}, ["agents", "chat", "send", "c1", "--", "hello"])
+        self.assertEqual(got.returncode, 1)
+        self.assertEqual(len(calls), 1)
+
+        calls.clear()
+
+        def rate_limited(cli, sock, env, args):
+            calls.append(args)
+            return subprocess.CompletedProcess([], 1, "", "rate_limited")
+
+        wrapped2 = hv.wrap_kit_cli(rate_limited, sleep=lambda _: self.fail("should not sleep"))
+        got2 = wrapped2("/bin/cmux", "/sock", {}, ["agents", "chat", "read", "c1"])
+        self.assertEqual(got2.returncode, 1)
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

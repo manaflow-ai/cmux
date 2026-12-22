@@ -2,69 +2,63 @@ import CmuxRemoteLayerKit
 import Foundation
 
 extension SidebarSnapshot {
-    /// The rows `cmux agents snapshot` describes: every workspace by its name, the one the window shows selected, an
-    /// agent's state as the row's mark (one that waits for the person wins over one that works) and the workspace's
-    /// unread notifications as its count. Nil when the text is not a snapshot.
+    /// The rows `snapshot.get` describes for the cmux window `window` (its `key`; nil: the one with the keyboard): the
+    /// workspaces its sidebar lists, in their order, by name, the one it shows selected, an agent's state as the row's
+    /// mark (one that waits for the person wins over one that works) and the unread count. Nil when `reply` is not a
+    /// snapshot or has no such window.
     ///
-    /// The snapshot's fields are this cmux's command line's own (PROTOCOL.md, "Using cmux from a helper"): a field
+    /// The snapshot's fields are this cmux's control methods' own (PROTOCOL.md, "Using cmux from a helper"): a field
     /// that is missing reads as nothing, never as an error.
-    static func live(_ snapshot: CmuxJSON, chief: SidebarEntry) -> SidebarSnapshot? {
-        guard let workspaces = snapshot["workspaces"].arrayValue else { return nil }
-        func parents(_ list: String, _ parent: String) -> [String: String] {
-            var map: [String: String] = [:]
-            for item in snapshot[list].arrayValue ?? [] {
-                if let id = item["id"].stringValue, let up = item[parent].stringValue { map[id] = up }
-            }
-            return map
+    static func live(_ reply: CmuxJSON, window: String?, chief: SidebarEntry) -> SidebarSnapshot? {
+        let topology = reply["topology"]
+        guard let windows = topology["windows"].arrayValue,
+              let shown = windows.first(where: { window == nil ? $0["key_window"].boolValue == true : $0["key"].stringValue == window })
+        else { return nil }
+        var workspaces: [String: CmuxJSON] = [:]
+        for workspace in topology["workspaces"].arrayValue ?? [] {
+            if let id = workspace["id"].stringValue { workspaces[id] = workspace }
         }
-        let screens = parents("screens", "workspace_id"), panes = parents("panes", "screen_id")
-        let tabs = parents("tabs", "pane_id"), terminals = parents("terminals", "tab_id")
-        func workspace(ofTerminal terminal: String?) -> String? {
-            terminal.flatMap { terminals[$0] }.flatMap { tabs[$0] }.flatMap { panes[$0] }.flatMap { screens[$0] }
+        let listed = shown["listed_workspaces"].arrayValue ?? shown["workspaces"].arrayValue ?? []
+        let rows: [SidebarEntry] = listed.compactMap { item in
+            guard let id = item.stringValue, let workspace = workspaces[id] else { return nil }
+            let states = (workspace["screens"].arrayValue ?? []).flatMap { $0["panes"].arrayValue ?? [] }
+                .flatMap { $0["tabs"].arrayValue ?? [] }.compactMap { $0["agent_state"].stringValue }
+            let status: SidebarStatus = states.contains("blocked") ? .needsYou : states.contains("working") ? .working : .idle
+            return SidebarEntry(id: id, title: workspace["title"].stringValue ?? workspace["name"].stringValue ?? id, status: status,
+                                unread: workspace["unread"].intValue ?? 0)
         }
-        var status: [String: SidebarStatus] = [:]
-        for agent in snapshot["agents"].arrayValue ?? [] {
-            guard let id = workspace(ofTerminal: agent["terminal_id"].stringValue) else { continue }
-            switch agent["state"].stringValue {
-            case "blocked": status[id] = .needsYou
-            case "working" where status[id] != .needsYou: status[id] = .working
-            default: break
-            }
-        }
-        var unread: [String: Int] = [:]
-        for notification in snapshot["notifications"].arrayValue ?? [] where notification["unread"].boolValue == true {
-            if let id = workspace(ofTerminal: notification["terminal_id"].stringValue) { unread[id, default: 0] += 1 }
-        }
-        var selected: String?
-        let rows: [SidebarEntry] = workspaces.compactMap { item in
-            guard let id = item["id"].stringValue else { return nil }
-            if item["focused"].boolValue == true { selected = id }
-            return SidebarEntry(id: id, title: item["name"].stringValue ?? id, status: status[id] ?? .idle, unread: unread[id] ?? 0)
-        }
-        return SidebarSnapshot(chief: chief, workspaces: rows, selected: selected)
+        let selected = shown["workspace"].stringValue
+        return SidebarSnapshot(chief: chief, workspaces: rows, selected: rows.contains { $0.id == selected } ? selected : chief.id)
     }
 }
 
 /// The sidebar sample's rows from cmux itself, through `helper.cmux` (PROTOCOL.md, "Using cmux from a helper"): no
-/// channel of its own. With access `see` or more it reads `cmux agents snapshot`; choosing a workspace runs
-/// `cmux agents workspace select ID`, which cmux allows a `control` helper. Until the person gave access, and with a
-/// cmux that offers none, it shows ``StaticSidebarData``'s made-up rows, so the sample still draws.
-///
-/// It reads again when access changes, when the sidebar gets the keyboard and after a choice.
-/// TODO(helper-access): follow changes as they happen once `helper.cmux` has events (its design names
-/// `helper.cmux.events(["workspace", "agent"])`; the branch merged here has `call` and `run` only), and open Chief
-/// from its row (no command for it is settled; the row selects only here).
+/// channel of its own. With access `see` or more it reads `snapshot.get`; with `control` it also follows cmux's
+/// `workspace.changed` events, so the list and the selected row keep up with cmux's shortcuts and menus, and a row runs
+/// the action cmux's own sidebar does. Until the person gave access, and with a cmux that offers none, it shows
+/// ``StaticSidebarData``'s made-up rows, so the sample still draws.
 @MainActor
 final class CmuxSidebarData: SidebarDataSource {
+    private let window: String?
     private let fallback: StaticSidebarData
     private var live: SidebarSnapshot?
     private weak var cmux: RemoteLayerCmux?
+    /// The one read in flight; a change meanwhile reads once more after it.
     private var reading: Task<Void, Never>?
+    private var readAgain = false
+    /// The event stream, while the access allows it.
+    private var following: Task<Void, Never>?
     var onChange: (() -> Void)?
 
     init(window: String?) {
+        self.window = window
         fallback = StaticSidebarData(window: window)
         fallback.onChange = { [weak self] in self?.onChange?() }
+    }
+
+    deinit {
+        reading?.cancel()
+        following?.cancel()
     }
 
     /// Whether the rows are cmux's (false: the made-up ones).
@@ -75,23 +69,38 @@ final class CmuxSidebarData: SidebarDataSource {
     /// Reads from `cmux` from now on, whenever the person's access allows.
     func attach(_ cmux: RemoteLayerCmux) {
         self.cmux = cmux
-        cmux.onAccess = { [weak self] _ in self?.refresh() }
+        accessChanged()
+    }
+
+    /// The access the person gave changed: follow cmux, or go back to the made-up rows.
+    func accessChanged() {
+        following?.cancel()
+        following = nil
         refresh()
+        guard let cmux, cmux.isAvailable, cmux.access >= .control else { return }
+        let events = cmux.events(["workspace"])
+        // The surface's one stream; it ends with the access, and the next change of the access opens another.
+        following = Task { [weak self] in
+            do { for try await _ in events { self?.refresh() } } catch {}
+        }
     }
 
     /// Reads the rows again, off the main thread; the rows shown stay until the answer is here.
     func refresh() {
-        reading?.cancel()
         guard let cmux, cmux.isAvailable, cmux.access >= .see else {
+            reading?.cancel()
             reading = nil
             show(nil)
             return
         }
-        // The one read in flight: a newer one, and the end of access, cancel it.
+        guard reading == nil else { return readAgain = true }
+        readAgain = false
         reading = Task { [weak self, weak cmux] in
-            guard let text = try? await cmux?.run("agents", "snapshot"), !Task.isCancelled, let self else { return }
-            guard let json = CmuxJSON(json: Data(text.utf8)) else { return }
-            self.show(SidebarSnapshot.live(json, chief: Self.chief))
+            let reply = try? await cmux?.call("snapshot.get")
+            guard !Task.isCancelled, let self else { return }
+            self.reading = nil
+            if let reply, let rows = SidebarSnapshot.live(reply, window: self.window, chief: Self.chief) { self.show(rows) }
+            if self.readAgain { self.refresh() }
         }
     }
 
@@ -109,13 +118,14 @@ final class CmuxSidebarData: SidebarDataSource {
             return
         }
         guard id == next.chief.id || next.workspaces.contains(where: { $0.id == id }) else { return }
-        // The row shows chosen at once; cmux's answer, read after the command, has the last word.
+        // The row shows chosen at once; cmux's answer, read after the action, has the last word.
         next.selected = id
         show(next)
-        guard id != next.chief.id else { return }
+        let action: CmuxJSON = id == next.chief.id ? "home.openChief" : "goToWorkspace"
+        let args: CmuxJSON = id == next.chief.id ? [:] : ["workspace": .string(id)]
         // Called from the person's click or key, as a change of what they look at must be.
         Task { [weak self, weak cmux] in
-            _ = try? await cmux?.run("agents", "workspace", "select", id)
+            _ = try? await cmux?.call("action.run", ["action": action, "args": args, "origin": "script", "wait": true])
             self?.refresh()
         }
     }

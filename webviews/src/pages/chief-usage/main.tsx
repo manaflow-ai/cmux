@@ -6,6 +6,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { BillingStore } from "./billing";
@@ -16,7 +17,11 @@ import "../shared/pageBase.css";
 import "../../ui/ui.css";
 import "./styles.css";
 
-export function mountChiefUsagePage(root: HTMLElement, client: PageClient | null = defaultClient()): ChiefUsageStore {
+export function mountChiefUsagePage(
+  root: HTMLElement,
+  client: PageClient | null = defaultClient(),
+  options?: { holdPaint?: boolean },
+): ChiefUsageStore {
   const store = new ChiefUsageStore(client);
   const billing = new BillingStore(client);
   renderLocalized(
@@ -25,8 +30,8 @@ export function mountChiefUsagePage(root: HTMLElement, client: PageClient | null
     (strings) => <UsageBillingPage billing={billing} chief={store} strings={strings} />,
     (strings) => strings.t("usage.page.title"),
   );
-  void store.start();
-  void billing.load();
+  const started = Promise.all([store.start(), billing.load()]);
+  if (options?.holdPaint) void holdFirstPaint(started);
   return store;
 }
 
@@ -36,4 +41,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "chief-usage") mountChiefUsagePage(root);
+if (root && document.documentElement.dataset.cmuxPage === "chief-usage") {
+  mountChiefUsagePage(root, defaultClient(), { holdPaint: true });
+}

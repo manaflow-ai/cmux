@@ -5,7 +5,7 @@
 //! finishes. It joins no topic group (#27712): only a `Group: Chief agents`
 //! line asks for the user's own group of that name.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

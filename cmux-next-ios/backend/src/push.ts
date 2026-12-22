@@ -596,28 +596,34 @@ export const apnsPayload = (e: NotifyEvent, opts: { previews?: boolean } = {}) =
 }
 
 /** The registrations to push `kind` from `macId` to: they want the kind and did not mute the Mac. */
-export const pushTargets = (regs: ReadonlyArray<PushRegistration>, macId: string, kind: PushKind): Array<PushRegistration> =>
+export const pushTargets = <T extends Pick<PushRegistration, "kinds" | "mutedMacs">>(
+  regs: ReadonlyArray<T>, macId: string, kind: PushKind
+): Array<T> =>
   regs.filter((r) => r.kinds.includes(kind) && !r.mutedMacs.includes(macId))
 
 /**
  * The targets this notify reaches, so each phone gets one push however many requests the Mac splits it into:
  * a batch only the phones it has a box for; a lead every target but the phones its batches reach.
  */
-export const notifyTargets = (targets: ReadonlyArray<PushRegistration>, e: Pick<NotifyEvent, "sealed" | "batch" | "batchedPhones">): Array<PushRegistration> => {
+export const notifyTargets = <T extends Pick<PushRegistration, "deviceId">>(
+  targets: ReadonlyArray<T>, e: Pick<NotifyEvent, "sealed" | "batch" | "batchedPhones">
+): Array<T> => {
   if (e.batch) return targets.filter((t) => !!e.sealed?.[t.deviceId.toLowerCase()])
   const later = new Set(e.batchedPhones ?? [])
   return targets.filter((t) => !later.has(t.deviceId.toLowerCase()))
 }
 
 /** The kinds some phone that has not muted `macId` wants, in PUSH_KINDS order. */
-export const wantedKinds = (regs: ReadonlyArray<PushRegistration>, macId: string): Array<PushKind> => {
+export const wantedKinds = (regs: ReadonlyArray<Pick<PushRegistration, "kinds" | "mutedMacs">>, macId: string): Array<PushKind> => {
   const wanted = new Set(regs.filter((r) => !r.mutedMacs.includes(macId)).flatMap((r) => r.kinds))
   return PUSH_KINDS.filter((k) => wanted.has(k))
 }
 
+/** Interactive requests expire in one day, informational notifications in one hour. */
+export const pushLifetimeSeconds = (kind: PushKind): number => kind === "question" || kind === "permission" ? 86400 : 3600
+
 export const apnsRequest = (target: PushRegistration, e: NotifyEvent, token: string, now: number): Request => {
   const host = target.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
-  const ask = e.kind === "question" || e.kind === "permission"
   return new Request(`https://${host}/3/device/${target.token}`, {
     method: "POST",
     headers: {
@@ -626,7 +632,7 @@ export const apnsRequest = (target: PushRegistration, e: NotifyEvent, token: str
       "apns-push-type": "alert",
       "apns-priority": "10",
       // An ask matters for a day; a finished turn or a terminal notification for an hour.
-      "apns-expiration": String(Math.floor((now + (ask ? 24 * 3600_000 : 3600_000)) / 1000)),
+      "apns-expiration": String(Math.floor(now / 1000) + pushLifetimeSeconds(e.kind)),
       "apns-collapse-id": collapseId(e),
       "content-type": "application/json"
     },

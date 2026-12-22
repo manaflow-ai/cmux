@@ -5,7 +5,7 @@
 //! with "line N is not a message in the conversation", and 14 were not
 //! retried at once.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use optchat_chief::acpmux::AgentEvent;
 use optchat_chief::brain::Input;
 use optchat_chief::subagents::{Spawner, SubagentSettings};
 use optchat_chief::tools::{Orchestrator, SendCall};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const REPORT: &str = "Landed the sidebar fix.";
 
@@ -28,12 +28,12 @@ fn script() -> Script {
         let text = serde_json::to_string(blocks).unwrap_or_default();
         if text.contains("REPORT-TASK") {
             return vec![
-                json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+                serde_json::json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
                 update(
                     "agent_message_chunk",
-                    json!({"content": {"type": "text", "text": REPORT}}),
+                    serde_json::json!({"content": {"type": "text", "text": REPORT}}),
                 ),
-                json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
+                serde_json::json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
             ];
         }
         default(turn, blocks)
@@ -106,7 +106,7 @@ fn sub_session(h: &Harness) -> Option<String> {
 }
 
 fn idle(session: &str) -> cmux_chief::acp::SessionSummary {
-    serde_json::from_value(json!({
+    serde_json::from_value(serde_json::json!({
         "sessionId": session, "name": "a1", "status": "idle", "harness": "claude",
     }))
     .unwrap()
@@ -140,7 +140,10 @@ fn report_line(h: &mut Harness) -> u64 {
             h.brain.step(input);
             continue;
         }
-        if !idle_sent && let Some(session) = sub_session(h) {
+        if idle_sent {
+            continue;
+        }
+        if let Some(session) = sub_session(h) {
             idle_sent = true;
             h.brain
                 .step(Input::from(AgentEvent::SessionChanged(idle(&session))));
@@ -230,4 +233,146 @@ fn a_send_to_a_line_with_no_message_behind_it_goes_to_the_top_level() {
     let (_, reply_to, root) = wait_send(&mut h, "Top level instead.");
     assert_eq!(reply_to, None);
     assert_eq!(root, None);
+}
+
+#[test]
+fn a_restarted_chief_can_address_the_first_of_513_saved_reports() {
+    busy_report(false);
+}
+
+#[test]
+fn a_refused_correction_keeps_the_first_of_513_inherited_reports() {
+    busy_report(true);
+}
+
+fn busy_report(correct: bool) {
+    use optchat_chief::state::{
+        HostState, SpawnRecord, StateFile, SubRecord, SubStatus, UnreadResult,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = HostState {
+        conversation: Some(CONV.into()),
+        logged_seq: 1,
+        ..Default::default()
+    };
+    for group in 0..22 {
+        let mut sub = SubRecord {
+            id: format!("a{}", group + 1),
+            status: SubStatus::Reported,
+            ..Default::default()
+        };
+        for receipt in 0..24 {
+            let n = group * 24 + receipt;
+            if n > 512 {
+                break;
+            }
+            sub.previous_results.insert(
+                receipt,
+                UnreadResult {
+                    text: format!("Report {n} complete."),
+                    answers: vec!["msg_1".into()],
+                    conversation: Some(CONV.into()),
+                    requires_approval: false,
+                },
+            );
+        }
+        state.spawns.insert(
+            format!("batch-{group:03}"),
+            SpawnRecord {
+                subs: vec![sub],
+                conversation: Some(CONV.into()),
+                ..Default::default()
+            },
+        );
+    }
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&state)
+        .unwrap();
+    let owner = Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        messages: vec![message(1, "user_local", "Check progress.")],
+        ..Default::default()
+    }));
+    let default = default_script();
+    let script: Script = Box::new(move |turn, blocks| {
+        if correct && turn == 0 {
+            // Await the refused steer. A pre-recorded turn_end makes
+            // the first turn look complete before the cancel happens.
+            return vec![serde_json::json!({"dir":"mux","kind":"turn_started","msg":{}})];
+        }
+        default(turn, blocks)
+    });
+    let mut config = settings(dir.path());
+    config.harness = "codex-acp".into();
+    config.families.insert(
+        config.harness.clone(),
+        optchat_chief::acpmux::Family::from_name("codex"),
+    );
+    config.codex_preset = Some("optchat-chief-codex-1a2b3c4d".into());
+    let mut h = Harness::configured(dir, script, owner, config, Arc::new(|_: &str| {}));
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.system_prompts = true;
+        agent.catalog = Some(
+            serde_json::json!({"defaultHarness":"codex-acp","harnesses":{"codex-acp":{"kind":"acp","family":"codex","argv":["/usr/bin/codex-acp"]}}}),
+        );
+    }
+    h.agents.hold(true);
+    h.connect();
+    h.step_to_prompts(1);
+    let lines = h.log();
+    let reports: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, t))| t.contains("] Report "))
+        .collect();
+    assert_eq!(reports.len(), 513);
+    let line = reports[0].0 as u64;
+    if correct {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let tick = |h: &mut Harness| {
+            assert!(Instant::now() < deadline, "no replacement turn");
+            if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
+                h.brain.step(input);
+            }
+            if h.brain.next_timer().is_some_and(|t| t <= Instant::now()) {
+                h.brain.on_timer();
+            }
+        };
+        while h
+            .brain
+            .state()
+            .turn
+            .as_ref()
+            .and_then(|t| t.session_id.as_ref())
+            .is_none()
+        {
+            tick(&mut h);
+        }
+        {
+            let mut agent = h.agents.inner.lock().unwrap();
+            agent.steering = true;
+            agent.steer_refused = true;
+        }
+        h.say(
+            "user_local",
+            "Give me the first result in its original thread.",
+        );
+        while h.agents.inner.lock().unwrap().prompts.len() < 2 {
+            tick(&mut h);
+        }
+        assert_eq!(h.agents.inner.lock().unwrap().cancels.len(), 1);
+        let replacement = h.brain.state().turn.as_ref().unwrap();
+        assert!(replacement.answers.iter().any(|id| id == "msg_1"));
+    }
+    let sp = spawner(&h);
+    let result = run(&mut h, move || {
+        sp.reply(line, "The earliest task finished.")
+    });
+    h.agents.hold(false);
+    h.agents.release();
+    result.expect("the oldest live report still has a route");
+    let (_, parent, root) = wait_send(&mut h, "The earliest task finished.");
+    assert_eq!(parent.map(|p| p.message_id).as_deref(), Some("msg_1"));
+    assert_eq!(root.as_deref(), Some("msg_1"));
 }

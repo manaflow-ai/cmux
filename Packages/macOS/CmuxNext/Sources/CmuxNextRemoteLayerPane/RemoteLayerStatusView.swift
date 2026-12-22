@@ -20,13 +20,14 @@ final class RemoteLayerStatusView: NSView {
     private let spinner = StatusIndicatorView.spinner()
     private let title = NSTextField(labelWithString: "")
     let detail = SpokenLabel(wrappingLabelWithString: "")
-    private let primary = NSButton(title: "", target: nil, action: nil)
+    let primary = NSButton(title: "", target: nil, action: nil)
     private let banner = NSTextField(labelWithString: "")
     /// The Preview strip, along the pane's top over the helper's picture: cmux's own view, which the helper cannot
     /// draw over or hide.
     let previewStrip = NSStackView()
     let previewLabel = NSTextField(wrappingLabelWithString: "")
     let previewUse = NSButton(title: "", target: nil, action: nil)
+    private let previewIcon = NSImageView(image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil) ?? NSImage())
     private var dims = false
     private var primaryAction: (() -> Void)?
     private(set) var shownState = "running"
@@ -61,9 +62,14 @@ final class RemoteLayerStatusView: NSView {
         banner.lineBreakMode = .byTruncatingTail
         addSubview(banner)
         previewLabel.stringValue = RemoteLayerStrings.previewNotice
-        previewLabel.font = Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)
-        // A narrow pane wraps the notice (it says what Preview withholds), never cuts it; the button keeps its title.
-        previewLabel.maximumNumberOfLines = 3
+        previewLabel.font = Typography.system(size: TypeScale.caption)
+        previewLabel.textColor = .secondaryLabelColor
+        previewIcon.contentTintColor = .secondaryLabelColor
+        previewIcon.symbolConfiguration = .init(pointSize: TypeScale.caption, weight: .regular)
+        previewIcon.setContentHuggingPriority(.required, for: .horizontal)
+        // A narrow pane wraps the notice (it says what Preview withholds, and of a build that is not sealed what using
+        // it leaves as it is), never cuts it; the button keeps its title.
+        previewLabel.maximumNumberOfLines = 0
         previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         previewUse.title = RemoteLayerStrings.previewUse
         previewUse.bezelStyle = .push
@@ -71,21 +77,38 @@ final class RemoteLayerStatusView: NSView {
         previewUse.target = self
         previewUse.action = #selector(usePressed)
         previewUse.setAccessibilityIdentifier("cmux.remote-layer.preview.use")
+        primary.setAccessibilityIdentifier("cmux.remote-layer.status.primary")
         previewUse.setContentCompressionResistancePriority(.required, for: .horizontal)
         previewStrip.orientation = .horizontal
         previewStrip.spacing = 8
         previewStrip.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
-        previewStrip.wantsLayer = true
-        previewStrip.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.92).cgColor
+        previewStrip.alignment = .centerY
+        // A quiet header in the window's own look, light or dark: a bar like a title bar's, a hairline under it.
+        let ground = NSBox()
+        ground.boxType = .custom
+        ground.borderWidth = 0
+        ground.fillColor = .windowBackgroundColor
+        let rule = NSBox()
+        rule.boxType = .separator
+        for view in [ground, rule] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            previewStrip.addSubview(view, positioned: .below, relativeTo: nil)
+        }
+        NSLayoutConstraint.activate([
+            ground.leadingAnchor.constraint(equalTo: previewStrip.leadingAnchor),
+            ground.trailingAnchor.constraint(equalTo: previewStrip.trailingAnchor),
+            ground.topAnchor.constraint(equalTo: previewStrip.topAnchor),
+            ground.bottomAnchor.constraint(equalTo: previewStrip.bottomAnchor),
+            rule.leadingAnchor.constraint(equalTo: previewStrip.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: previewStrip.trailingAnchor),
+            rule.bottomAnchor.constraint(equalTo: previewStrip.bottomAnchor),
+        ])
+        previewStrip.addArrangedSubview(previewIcon)
         previewStrip.addArrangedSubview(previewLabel)
         previewStrip.addArrangedSubview(previewUse)
         previewStrip.translatesAutoresizingMaskIntoConstraints = false
         previewStrip.isHidden = true
         previewStrip.setAccessibilityIdentifier("cmux.remote-layer.preview")
-        previewLabel.textColor = .black
-        // The strip is yellow with black text in either theme, so its button draws as on a light ground: a dark
-        // theme's button would sit faint on the yellow.
-        previewStrip.appearance = NSAppearance(named: .aqua)
         addSubview(previewStrip)
         NSLayoutConstraint.activate([
             previewStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -115,7 +138,7 @@ final class RemoteLayerStatusView: NSView {
     /// The notice wraps at the room the strip leaves it beside the button.
     override func layout() {
         let insets = previewStrip.edgeInsets
-        let room = max(0, bounds.width - insets.left - insets.right - previewStrip.spacing - previewUse.intrinsicContentSize.width)
+        let room = max(0, bounds.width - insets.left - insets.right - 2 * previewStrip.spacing - previewIcon.intrinsicContentSize.width - previewUse.intrinsicContentSize.width)
         if previewLabel.preferredMaxLayoutWidth != room {
             previewLabel.preferredMaxLayoutWidth = room
             previewLabel.invalidateIntrinsicContentSize()
@@ -123,13 +146,21 @@ final class RemoteLayerStatusView: NSView {
         super.layout()
     }
 
-    /// Shows or hides the Preview strip.
-    func showPreview(_ shown: Bool) {
+    /// Shows or hides the Preview strip. `notSealed`: the build's code is not sealed (``RemoteLayerCode/sealed``), so
+    /// the notice says before the person's Use This Build that cmux will go on asking at each start. The button is
+    /// named with what it acts on: read aloud alone, "Use This Build" says nothing of which build or what it gives.
+    func showPreview(_ shown: Bool, notSealed: Bool = false) {
         previewStrip.isHidden = !shown
         shownPreview = shown
+        shownPreviewNotSealed = shown && notSealed
+        previewLabel.stringValue = notSealed ? RemoteLayerStrings.previewNoticeNotSealed : RemoteLayerStrings.previewNotice
+        previewUse.setAccessibilityLabel(previewUse.title)
+        previewUse.setAccessibilityHelp(previewLabel.stringValue)
+        needsLayout = true
     }
 
     private(set) var shownPreview = false
+    private(set) var shownPreviewNotSealed = false
 
     @objc private func usePressed() { onUseBuild?(NSApp.currentEvent) }
 
@@ -196,6 +227,9 @@ final class RemoteLayerStatusView: NSView {
         case .notSigned:
             present(symbol: "xmark.shield", title: RemoteLayerStrings.notSigned(name), detail: RemoteLayerStrings.notSignedDetail,
                     primary: RemoteLayerStrings.chooseHelper) { [weak self] in self?.choose() }
+        case .notAllowedSource:
+            present(symbol: "lock.shield", title: RemoteLayerStrings.notAllowedSource(name),
+                    detail: RemoteLayerStrings.notAllowedSourceDetail, primary: nil, action: nil)
         }
     }
 
@@ -220,6 +254,10 @@ final class RemoteLayerStatusView: NSView {
         detail.isHidden = detailText.isEmpty
         primary.title = label ?? ""
         primary.isHidden = label == nil
+        // Named for assistive apps by what it says and, as its help, by the card's title, which names the helper:
+        // "Show Once…" read alone says nothing of what is shown.
+        primary.setAccessibilityLabel(label)
+        primary.setAccessibilityHelp(label == nil ? nil : text)
         primaryAction = action
     }
 

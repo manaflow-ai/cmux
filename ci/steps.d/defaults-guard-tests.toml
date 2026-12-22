@@ -3,6 +3,8 @@
 # a `**` input routes on a pull request only with pr_scope = false (#57511).
 [step.defaults-guard-tests]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for defaults_guard.py; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 900
 title = "The defaults snapshot tests"
 about = "tests/test_defaults_guard.py: defaults_guard.py's snapshot of user-visible defaults, on fixture repos"
