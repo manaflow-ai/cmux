@@ -438,6 +438,20 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
     ] {
         allowed_origin(field, origin, selected)?;
     }
+    // Production signs in at the official site with a production project, whatever the response or the
+    // cache file says: the staging sign-in host allowed above is only for the other backends.
+    if selected == crate::PRODUCTION_API {
+        let official = crate::PRODUCTION_DEPLOYMENT.auth_web_origin;
+        if bare_origin(&c.auth_web_origin)? != official {
+            return Err(format!(
+                "production client-config auth_web_origin must be {official}: {}",
+                c.auth_web_origin
+            ));
+        }
+        if c.stack_project_id == crate::DEVELOPMENT_STACK_PROJECT {
+            return Err("production client-config names the development Stack project".into());
+        }
+    }
     if config.configuration.stack_project_id.is_empty() {
         return Err("client-config Stack project is empty".into());
     }
@@ -776,6 +790,31 @@ mod tests {
         // The selected API origin is checked against the selection first; the classic host can't be
         // selected at all.
         assert!(Environment::parse(&classic).is_err());
+    }
+
+    #[test]
+    fn production_never_signs_in_at_staging_from_a_response_or_a_cache() {
+        let mut valid = config(crate::PRODUCTION_API);
+        valid.configuration = Environment::Prod.configuration();
+        validate(&valid, crate::PRODUCTION_API).unwrap();
+        let mut staging_page = valid.clone();
+        staging_page.configuration.auth_web_origin =
+            format!("https://{CLASSIC_STAGING_SIGN_IN_HOST}");
+        let mut staging_project = valid;
+        staging_project.configuration.stack_project_id = crate::DEVELOPMENT_STACK_PROJECT.into();
+
+        let home = Home::new();
+        let resolver = Resolver::new("com.cmuxterm.app.rc", &home.0).unwrap();
+        let selected = resolver.resolve(None).unwrap();
+        let path = cache_path(&resolver, crate::PRODUCTION_API).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for poisoned in [staging_page, staging_project] {
+            assert!(validate(&poisoned, crate::PRODUCTION_API).is_err());
+            // A cache an earlier build wrote is refused too, at launch and when the backend is down.
+            fs::write(&path, serde_json::to_vec(&poisoned).unwrap()).unwrap();
+            assert!(without_fetch(&resolver, selected.clone()).is_none());
+            assert!(cached_or_fallback(selected.clone(), &path, crate::PRODUCTION_API).is_err());
+        }
     }
 
     #[test]
