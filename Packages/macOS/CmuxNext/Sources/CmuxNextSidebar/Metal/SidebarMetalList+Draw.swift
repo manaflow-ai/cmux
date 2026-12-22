@@ -139,6 +139,15 @@ extension SidebarMetalList {
             if leaveToView(row, in: list) { return .leftToView }
         } else {
             litRows.remove(row.key)
+            // A live row whose own view owns its slot and still moves: that view draws it and says when it stops; no
+            // template is laid out, and the row's template rests hidden, so a spinner on it does not keep turning unseen.
+            if let until = ownViewKeepsLive(row, in: list) {
+                noteLive(row.key, until: until)
+                drawnInputs[row.key] = inputs(of: row.key, in: list)
+                if drawnListInputs == nil { drawnListInputs = listInputs(list) }
+                counters.spinnerRows += 1
+                return .leftToView
+            }
         }
         let view = template(for: row.key, in: list)
         let frame = list.frame(for: row)
@@ -189,6 +198,8 @@ extension SidebarMetalList {
     private func leaveToView(_ row: SidebarRow, in list: SidebarListView) -> Bool {
         if viewOwns(row, in: list) {
             if drawnByMetal.remove(row.key) != nil { ownersChanged() }
+            // The row's own view draws it from now: its template rests hidden, so a spinner on it stops (`shownAgain`).
+            if let template = templates.existing(row.key), !template.isHidden { template.isHidden = true }
             return true
         }
         if drawnByMetal.insert(row.key).inserted { ownersChanged() }
@@ -261,7 +272,7 @@ extension SidebarMetalList {
         }, retake: { view in
             view.prepareForReuse(key: key)
             list.wire(view, key: key)
-        })
+        }).shownAgain()
     }
 
     /// A layer outside any window whose change opens the run loop turn's implicit transaction.
@@ -300,5 +311,14 @@ extension SidebarMetalList {
             if subview.layer == nil { subview.wantsLayer = true }
             giveLayers(under: subview)
         }
+    }
+}
+
+private extension SidebarRowView {
+    /// A template that rested hidden while its row's own view drew the row (`ownViewKeepsLive`) shows again to draw:
+    /// shown through its own flag, it repaints a theme change it missed (`ThemeRepaint`) and its spinner turns again.
+    func shownAgain() -> SidebarRowView {
+        if isHidden { isHidden = false }
+        return self
     }
 }

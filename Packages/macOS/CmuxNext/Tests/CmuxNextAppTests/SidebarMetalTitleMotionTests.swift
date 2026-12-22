@@ -45,7 +45,7 @@ struct SidebarMetalTitleMotionTests {
         let key = SidebarTunables.workspaceTitleMotion.key
         let previous = store.override(key)
         Motion.reduceMotionOverride = false
-        store.set(key, motion.map { .choice($0) })
+        store.set(key, motion.map { TunableValue.choice($0) })
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {
