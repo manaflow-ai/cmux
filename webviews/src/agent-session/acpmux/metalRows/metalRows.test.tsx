@@ -288,7 +288,7 @@ const workshop = (ends = true) => {
     b,
     "web-1",
     { title: "Fetch https://example.com/birds", kind: "fetch", rawInput: { url: "https://example.com/birds" } },
-    says("Blue tits nest in April."),
+    says("Robins nest in April."),
   );
   call(
     b,

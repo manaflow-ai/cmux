@@ -31,8 +31,9 @@ final class AgentPaneMetalPageRows {
     private var early: String?
     /// The transcript row and record each drawn row stands for, by its id.
     private(set) var made: [String: AgentPaneMetalPageRow.Made] = [:]
-    /// How many of the page's changes the view drew (a test's and the debug state's count).
+    /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
+    private(set) var costs: [Double] = []
 
     init(side: AgentPaneMetalSide) { self.side = side }
 
@@ -120,8 +121,9 @@ final class AgentPaneMetalPageRows {
 
     private func draw(_ update: AgentPaneMetalPageFeed.Update, how: String) {
         guard let side, let change = update.change else { return }
+        let began = ContinuousClock.now
+        defer { note(ContinuousClock.now - began) }
         AgentPaneMetalSide.register(update.icons)
-        changes += 1
         switch change {
         case .reset(let items, _):
             made = update.rows
@@ -136,6 +138,22 @@ final class AgentPaneMetalPageRows {
             guard drawn == update.number else { return }
             made.merge(update.rows) { $1 }
             side.apply(.ops(ops, kept: kept ?? taken(by: ops)), newest: side.newestSeq, made: update.made)
+        }
+    }
+
+    private func note(_ cost: Duration) {
+        changes += 1
+        if costs.count == 512 { costs.removeFirst() }
+        costs.append(Double(cost.components.seconds) * 1000 + Double(cost.components.attoseconds) / 1e15)
+    }
+
+    /// Where each live side's rows come from, for `debug.metal_transcript`'s state.
+    static var states: [String] {
+        AgentPaneMetalSide.panes.compactMap { AgentPaneMetalSide.side(of: $0, create: false)?.rows }.map { rows in
+            guard let drawn = rows.drawn else { return "records" }
+            let sorted = rows.costs.sorted(), at = { (part: Double) in sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * part)] }
+            return String(format: "page list %d, %d rows, %d changes, ms p50 %.2f p95 %.2f max %.2f", drawn, rows.side?.view.surface.document.items.count ?? 0,
+                          rows.changes, at(0.5), at(0.95), at(1))
         }
     }
 
