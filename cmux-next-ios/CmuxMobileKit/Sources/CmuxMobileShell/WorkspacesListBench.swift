@@ -235,7 +235,10 @@ final class WorkspacesListBench: NSObject {
     /// (`creator.setGroupCollapsed` in the app's animation).
     private func collapse() async {
         guard let surface = await waitForSurface(), let scroll = surface.benchScrollView else { return fail("collapse", "no scroll view") }
-        place(scroll, fraction: 0.25)
+        // A quarter of the way down the first page, in both lists (a quarter of the content was row 25 of the UIKit
+        // list's window and row 1250 of the Metal list's 5000: two groups folded there against ten).
+        let rowCount = current(excluding: []).count
+        if await placeRow(surface, near: min(rowCount / 4, WorkspacesListPages.size / 4)) == nil { place(scroll, fraction: 0.25) }
         try? await Task.sleep(for: .milliseconds(800))
         let store = shell.store
         var seen: Set<String> = []
@@ -365,15 +368,21 @@ final class WorkspacesListBench: NSObject {
     /// the second lands where the first's measured rows put it.
     private func placeMiddle(_ surface: ListBenchSurface, _ scroll: UIScrollView) async {
         let rows = current(excluding: [])
-        guard !rows.isEmpty else { return }
-        let middle = rows.count / 2
-        let order = (0..<rows.count).sorted { abs($0 - middle) < abs($1 - middle) }
-        guard let target = order.first(where: { surface.benchScrollToRow(rows[$0].id) }) else {
-            return place(scroll, fraction: 0.5)
-        }
+        guard let id = await placeRow(surface, near: rows.count / 2) else { return place(scroll, fraction: 0.5) }
+        mark("LISTBENCH-STILL-ROW \(id)")
+    }
+
+    /// The workspace `index` rows down the Mac's order (or the nearest one the list can scroll to) at the top of the
+    /// list, placed twice as heights land; its id, nil when none could be. Both lists then show the same rows, where
+    /// a fraction of the content is another row in each: the UIKit list holds a window of pages, the Metal list all.
+    private func placeRow(_ surface: ListBenchSurface, near index: Int) async -> String? {
+        let rows = current(excluding: [])
+        guard !rows.isEmpty else { return nil }
+        let order = (0..<rows.count).sorted { abs($0 - index) < abs($1 - index) }
+        guard let target = order.first(where: { surface.benchScrollToRow(rows[$0].id) }) else { return nil }
         try? await Task.sleep(for: .milliseconds(300))
         _ = surface.benchScrollToRow(rows[target].id)
-        mark("LISTBENCH-STILL-ROW \(rows[target].id)")
+        return rows[target].id
     }
 
     // MARK: Moving the list
