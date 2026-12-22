@@ -129,6 +129,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertFalse(set(routed) & table_jobs)
         # Every table job of the pipeline gates on inputs.jobs, so this list skips them all.
         for name, job in self.pipeline["jobs"].items():
+            if name == "android":
+                # Android is a reusable workflow selected by the router's dedicated
+                # boolean.  It is outside the one-step table and therefore has no
+                # inputs.jobs gate of its own.
+                self.assertEqual(job.get("if"), "${{ inputs.android && !inputs.web_browser_only }}")
+                continue
             if name.startswith("ios-fast") or name == "mac-fallback":
                 continue
             with self.subTest(job=name):
