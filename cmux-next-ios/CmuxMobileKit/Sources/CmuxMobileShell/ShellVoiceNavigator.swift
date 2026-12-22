@@ -442,9 +442,9 @@ final class ShellVoiceNavigator: VoiceNavigating {
 
     /// The moves asked for are drawn and no push or pop runs, so what is named next is what is on screen.
     private func settled(_ shell: ShellModel) async {
-        repeat {
-            await withCheckedContinuation { done in NavigationTransitions.shared.afterTransitions { done.resume() } }
-        } while !Task.isCancelled && (shell.navigator.running || !shell.navigator.queue.isEmpty)
+        await shell.navigationEnded()
+        screen()?.trackStacks()
+        await withCheckedContinuation { done in NavigationTransitions.shared.afterTransitions { done.resume() } }
     }
 }
 #endif

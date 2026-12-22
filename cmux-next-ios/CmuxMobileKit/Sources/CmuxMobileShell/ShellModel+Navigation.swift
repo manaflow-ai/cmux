@@ -38,6 +38,14 @@ enum ShellNavigationStep {
 final class ShellNavigator {
     var queue: [ShellNavigationStep] = []
     var running = false
+    /// Who waits for the last step (``ShellModel/navigationEnded()``).
+    fileprivate var waiting: [CheckedContinuation<Void, Never>] = []
+
+    fileprivate func ended() {
+        let waiting = waiting
+        self.waiting = []
+        for one in waiting { one.resume() }
+    }
 }
 
 extension ShellModel {
@@ -78,13 +86,21 @@ extension ShellModel {
         navigate([.tab(.workspaces), .workspaces([workspace], rebuild: true)])
     }
 
+    /// Returns once every step asked for so far has run; at once when none waits. The last step says so: a
+    /// loop on ``NavigationTransitions/afterTransitions(_:)`` never let go of the main thread between a tab
+    /// switch and a Settings page, whose stack that does not track (it answers at once then).
+    func navigationEnded() async {
+        guard navigator.running || !navigator.queue.isEmpty else { return }
+        await withCheckedContinuation { navigator.waiting.append($0) }
+    }
+
     private func runNavigation() {
         guard !navigator.running, !navigator.queue.isEmpty else { return }
         navigator.running = true
         NavigationTransitions.shared.afterTransitions { [weak self] in
             guard let self else { return }
             self.navigator.running = false
-            guard !self.navigator.queue.isEmpty else { return }
+            guard !self.navigator.queue.isEmpty else { return self.navigator.ended() }
             self.apply(self.navigator.queue.removeFirst())
             self.runNavigation()
         }

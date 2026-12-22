@@ -1,4 +1,5 @@
 import CmuxMobileAuth
+import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import SwiftUI
@@ -80,6 +81,24 @@ import UIKit
             #expect(shell.settingsPath == place.path, "\(place.id)")
         }
         #expect(before.isEqual(to: UserDefaults.standard.dictionaryRepresentation()), "voice changed a setting")
+    }
+
+    /// With a window up, a move's steps wait for frames, and waiting for them must leave the main thread to draw
+    /// one: opening a Settings page by voice froze the app.
+    @Test func waitingForAMoveLetsTheScreenDraw() async {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let stack = UINavigationController(rootViewController: UIViewController())
+        window.rootViewController = stack
+        window.isHidden = false
+        defer { window.isHidden = true }
+        NavigationTransitions.shared.track(stack)
+        let shell = shell()
+        shell.navigate([.tab(.settings), .settings([.terminal])])
+        // The stack that was up leaves with its tab, before the second step has run.
+        window.rootViewController = UIViewController()
+        await shell.navigationEnded()
+        #expect(shell.tab == .settings)
+        #expect(shell.settingsPath == [.terminal])
     }
 
     /// A route added to Settings must have a place, or be named here as hidden in this launch.

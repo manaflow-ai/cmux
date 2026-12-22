@@ -240,6 +240,7 @@ public final class VoiceControl {
             case .refused(let word):
                 heard = rest
                 choices = []
+                showsHelp = false
                 settle(.refused(word))
                 return
             case .choose(let requests):

@@ -63,6 +63,11 @@ struct VoiceScreen {
         return true
     }
 
+    /// Settings' stack is not among those whose pushes are waited for; what is on screen now is.
+    func trackStacks() {
+        for case let stack as UINavigationController in descendants(of: top) where isShown(stack.view) { NavigationTransitions.shared.track(stack) }
+    }
+
     enum Scroll { case top, bottom, middle, up, down }
 
     enum Scrolled { case moved, atEnd, nothing }

@@ -42,8 +42,8 @@ final class VoiceControlUITests: XCTestCase {
         let app = say(["show chief", "show workspaces", "open ghostty", "next tab", "tab one", "show all tabs", "hide the tab grid",
                        "go back", "open cmux", "open swift docs", "open the refactor transport layer agent"],
                       name: "navigate",
-                      expect: ["done:Chief", "done:Workspaces", "done:ghostty", "done:Codex", "done:zsh", "done:Tabs", "done:Hidden",
-                               "done:Back", "done:cmux", "done:Swift docs", "done:Claude"]) { index, app in
+                      expect: ["done:Chief", "done:Workspaces", "done:ghostty", "done:Resolve merge conflicts", "done:zsh", "done:Tabs", "done:Hidden",
+                               "done:Back", "done:cmux", "done:Swift docs", "done:Refactor transport layer"]) { index, app in
             if index == 2 { XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-ghostty"].waitForExistence(timeout: 5)) }
         }
         XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-cmux"].exists)
@@ -76,7 +76,7 @@ final class VoiceControlUITests: XCTestCase {
     func testChatPanelsAndScrolling() {
         say(["open cmux", "open the refactor transport layer agent", "scroll to the top", "scroll to the bottom", "scroll up",
              "show session info", "go back", "show files", "show display settings", "find in this chat"], name: "chat",
-            expect: ["done:cmux", "done:Claude", "done:Top", "done:Bottom", "done:Scrolled up", "done:Info", "done:Back", "done:Files",
+            expect: ["done:cmux", "done:Refactor transport layer", "done:Top", "done:Bottom", "done:Scrolled up", "done:Info", "done:Back", "done:Files",
                      "done:Text and width", "done:Search"]).terminate()
     }
 
@@ -84,7 +84,7 @@ final class VoiceControlUITests: XCTestCase {
     func testStepsThroughAChatAndFindsInIt() {
         say(["open cmux", "open the refactor transport layer agent", "next match", "scroll to transport", "next match", "previous match",
              "next turn", "previous turn", "show the status", "go back", "show copy options", "go back"], name: "chat-steps",
-            expect: ["done:cmux", "done:Claude", "unavailable:Find something first", "done:Finding “transport”", "done:Match", "done:Match",
+            expect: ["done:cmux", "done:Refactor transport layer", "unavailable:Find something first", "done:Finding “transport”", "done:Match", "done:Match",
                      "done:Turn", "done:Turn", "done:Status", "done:Back", "done:Copy", "done:Back"]).terminate()
     }
 
@@ -104,9 +104,9 @@ final class VoiceControlUITests: XCTestCase {
 
     @MainActor
     func testListsSearchesAndSheets() {
-        say(["show teams", "hide teams", "search workspaces", "new task", "scroll to notes to self", "what can I say", "never mind"],
+        say(["show teams", "hide teams", "search workspaces", "new task", "scroll to dotfiles", "what can I say", "never mind"],
             name: "lists",
-            expect: ["done:Teams", "done:Hidden", "done:Search", "done:New task", "done:notes to self", "done:Things to say",
+            expect: ["done:Teams", "done:Hidden", "done:Search", "done:New task", "done:dotfiles", "done:Things to say",
                      "done:Cancelled"]).terminate()
     }
 
