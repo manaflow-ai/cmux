@@ -938,6 +938,62 @@ fn care_a_linked_worktree_in_a_guarded_location_is_left_alone() {
     assert!(wt.join("README").exists(), "the pass removed a guarded worktree");
 }
 
+/// What cmux leaves when it makes the worktree at `path` on `branch`.
+fn record_made(main: &Path, path: &Path, branch: &str) {
+    git(main, &["config", &format!("branch.{branch}.cmuxBase"), "main"]);
+    let git_dir = git(path, &["rev-parse", "--absolute-git-dir"]);
+    cmux_git::worktree_made::record(Path::new(&git_dir)).unwrap();
+}
+
+/// cmux#87766: a worktree cmux made, removed and made again by hand at the same place on the
+/// same branch, is the person's. The branch and its `cmuxBase` are still cmux's.
+#[cfg(unix)]
+#[test]
+fn care_an_automatic_pass_keeps_a_worktree_made_again_by_hand() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("made-again");
+    let in_repo = main.join(".claude/worktrees");
+    let paths = [in_repo.join("removed"), in_repo.join("deleted")];
+    for path in &paths {
+        let (at, name) = (path.to_str().unwrap(), path.file_name().unwrap().to_str().unwrap());
+        let branch = format!("cmux/{name}");
+        git_ago(&main, 25, &["worktree", "add", "-q", "-b", &branch, at, "origin/main"]);
+        record_made(&main, path, &branch);
+    }
+    age(&base, 25);
+    let store = Store::open(base.join("store")).unwrap();
+    let options = |apply| Options {
+        roots: vec![base.clone()],
+        pressure: Some(Pressure::Critical),
+        made: Some(cmux_worktree_care::made::MadeIn {
+            own: base.join(".cmux/worktrees"),
+            location: None,
+        }),
+        ..high_pressure(&base, apply)
+    };
+    let before = pass::run(&options(false), &store).unwrap();
+    for path in &paths {
+        let verdict = verdict_of(&before, path);
+        assert_eq!(verdict.action, Action::Reclaim, "{}: {}", path.display(), verdict.reason);
+    }
+
+    git(&main, &["worktree", "remove", paths[0].to_str().unwrap()]);
+    git_ago(&main, 25, &["worktree", "add", "-q", paths[0].to_str().unwrap(), "cmux/removed"]);
+    // Its folder deleted instead, and the new one put over the registration left behind.
+    std::fs::remove_dir_all(&paths[1]).unwrap();
+    let again = ["worktree", "add", "-q", "--force", paths[1].to_str().unwrap(), "cmux/deleted"];
+    git_ago(&main, 25, &again);
+    age(&base, 25);
+    let report = pass::run(&options(true), &store).unwrap();
+    for path in &paths {
+        let verdict = verdict_of(&report, path);
+        assert_eq!(verdict.action, Action::Keep, "{}: {}", path.display(), verdict.reason);
+        assert!(verdict.reason.starts_with("not known to be made by cmux"), "{}", verdict.reason);
+        assert!(path.join("README").exists(), "{} was removed", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// cmux#85944: right after an update, automatic passes on a 97% full disk
 /// removed 58 worktrees their owner had made by hand or with Claude Code. A
 /// pass nobody asked for acts only on those cmux made, at any pressure.
@@ -951,7 +1007,7 @@ fn care_an_automatic_pass_removes_only_worktrees_cmux_made() {
         let at = path.to_str().unwrap();
         git_ago(&main, 25, &["worktree", "add", "-q", "-b", branch, at, "origin/main"]);
         if recorded {
-            git(&main, &["config", &format!("branch.{branch}.cmuxBase"), "main"]);
+            record_made(&main, &path, branch);
         }
         path
     };
@@ -968,7 +1024,10 @@ fn care_an_automatic_pass_removes_only_worktrees_cmux_made() {
         add(projects.join("ours-too"), "cmux/ours-too", true),
         // Made by something else inside one of cmux's.
         add(own.join("main/kept/.claude/worktrees/deep"), "worktree-deep", false),
+        // By a cmux that left no record in the worktree yet: not known.
+        add(in_repo.join("older"), "cmux/older", false),
     ];
+    git(&main, &["config", "branch.cmux/older.cmuxBase", "main"]);
     let ours = [
         // On whatever branch its agent switched to.
         add(own.join("main/lane"), "fix/other-name", false),

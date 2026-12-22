@@ -1,16 +1,23 @@
 //! Whether cmux made a worktree. A pass nobody asked for acts only on those
 //! (`pass::Options::made`): a worktree someone made by hand, with a script or
 //! with another program looks just as finished, and is theirs to remove
-//! (cmux#85944). The evidence is what the makers already leave:
+//! (cmux#85944). The evidence is what the makers leave:
 //!
 //! - its place, `~/.cmux/worktrees/<project>/<name>`: cmux's own folder;
-//! - its branch's `cmuxBase` in the repository's config, which cmux writes for
-//!   each worktree it makes, on a branch that ends in the folder's name, in one
-//!   of the other places cmux puts them (`<repo>/.claude/worktrees/<name>`,
-//!   which Claude Code uses too, and `<worktrees.location>/<project>/<name>`,
-//!   which can be any folder of the person's);
+//! - in one of the other places cmux puts them
+//!   (`<repo>/.claude/worktrees/<name>`, which Claude Code uses too, and
+//!   `<worktrees.location>/<project>/<name>`, which can be any folder of the
+//!   person's): the record cmux leaves in the private git folder of each
+//!   worktree it makes ([`cmux_git::worktree_made`]), and its branch's
+//!   `cmuxBase` in the repository's config on a branch that ends in the
+//!   folder's name;
 //! - the owner record of the session that made it, in its private git folder
 //!   ([`crate::owner`]).
+//!
+//! The branch and its `cmuxBase` outlive the worktree, so they alone say
+//! nothing about one made again by hand on that branch. The private git
+//! folder goes with the worktree. One made before cmux left the record is
+//! kept in those other places.
 //!
 //! A session that ran in a worktree is no evidence: a chat can be opened in
 //! any folder. Whatever cannot be read is no evidence either.
@@ -50,7 +57,12 @@ impl MadeIn {
             .as_ref()
             .zip(project.and_then(Path::parent))
             .is_some_and(|(location, root)| is(root, location));
-        (in_project || in_location) && recorded(repo, worktree)
+        (in_project || in_location)
+            && worktree
+                .facts
+                .as_ref()
+                .is_ok_and(|facts| cmux_git::worktree_made::recorded(&facts.git_dir))
+            && on_its_branch(repo, worktree)
     }
 }
 
@@ -59,9 +71,9 @@ fn is(folder: &Path, named: &Path) -> bool {
     std::fs::canonicalize(named).is_ok_and(|named| named == folder)
 }
 
-/// Whether the repository records the base of a worktree cmux made on
-/// `worktree`'s branch, and the branch is named for this folder.
-fn recorded(repo: &Repo, worktree: &Worktree) -> bool {
+/// Whether `worktree` is still on a branch cmux made (the repository records
+/// its base) and named for this folder.
+fn on_its_branch(repo: &Repo, worktree: &Worktree) -> bool {
     let (Some(branch), Some(name)) =
         (&worktree.branch, worktree.path.file_name().and_then(|n| n.to_str()))
     else {

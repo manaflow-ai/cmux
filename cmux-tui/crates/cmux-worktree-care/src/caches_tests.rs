@@ -1,3 +1,4 @@
+use super::removal::{guard_of, may_hold_checkout, still_an_entry};
 use super::*;
 use crate::procs::Process;
 use crate::store::care_tests::scratch;
@@ -272,8 +273,8 @@ fn a_clone_reached_through_a_link_out_of_home_is_not_an_entry() {
 }
 
 /// Idle, clean, pushed clones in `<home>/src` (one a folder down), and in a stand-in for `/tmp`:
-/// a clone, a folder holding one, a linked worktree and a folder that is none of these. With the
-/// two families that act on them.
+/// a clone, folders holding one directly and far down, a linked worktree and a folder that is
+/// none of these. With the two families that act on them.
 fn checkouts(home: &Path) -> (Vec<PathBuf>, PathBuf, Vec<Family>) {
     let git = |dir: &Path, args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -291,10 +292,18 @@ fn checkouts(home: &Path) -> (Vec<PathBuf>, PathBuf, Vec<Family>) {
     git(&origin, &["commit", "-q", "--allow-empty", "-m", "one"]);
     let (src, tmp) = (home.join("src"), home.join("tmp"));
     let mut kept = Vec::new();
-    for clone in [src.join("app"), src.join("group/lib"), tmp.join("clone"), tmp.join("holder/r")] {
+    for (entry, below) in [
+        (src.join("app"), ""),
+        (src.join("group/lib"), ""),
+        (tmp.join("clone"), ""),
+        (tmp.join("holder"), "r"),
+        (tmp.join("job"), "group/repo"),
+        (tmp.join("deep"), "a/b/c/d/e/repo"),
+    ] {
+        let clone = if below.is_empty() { entry.clone() } else { entry.join(below) };
         std::fs::create_dir_all(clone.parent().unwrap()).unwrap();
         git(home, &["clone", "-q", "origin", clone.to_str().unwrap()]);
-        kept.push(if clone.ends_with("holder/r") { tmp.join("holder") } else { clone });
+        kept.push(entry);
     }
     kept.push(tmp.join("linked"));
     git(&origin, &["worktree", "add", "-q", "-b", "side", tmp.join("linked").to_str().unwrap()]);
@@ -348,6 +357,18 @@ fn an_automatic_pass_keeps_every_checkout_and_a_requested_one_does_not() {
     for path in &clones {
         assert!(!path.exists(), "{} stayed: {report:?}", path.display());
     }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A look for a checkout that ran out of time found nothing out, so the folder may have one.
+#[test]
+fn a_folder_not_looked_through_in_time_may_hold_a_checkout() {
+    let home = scratch("caches-checkouts-late");
+    std::fs::create_dir_all(home.join("a/b")).unwrap();
+    std::fs::write(home.join("a/b/f"), "x").unwrap();
+    let now = Instant::now();
+    assert!(!may_hold_checkout(&home, now + Duration::from_secs(600)));
+    assert!(may_hold_checkout(&home, now));
     let _ = std::fs::remove_dir_all(&home);
 }
 
