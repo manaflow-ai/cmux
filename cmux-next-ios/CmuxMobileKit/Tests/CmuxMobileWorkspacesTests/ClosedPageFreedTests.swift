@@ -77,6 +77,39 @@ import UIKit
         return shown
     }
 
+    /// Diagnostic: which page stays held, for how long, and whether the window's teardown frees it.
+    @Test func diagWhichPageIsHeld() async throws {
+        for round in 0 ..< 3 {
+            let store = AppStore.mock(tabMemory: .inMemory())
+            let path = Path()
+            let canaries = Canaries()
+            var window: UIWindow? = host(Stack(store: store, path: path, canaries: canaries))
+            let ids = Array(store.workspaces.filter { store.openingTab(for: $0) != nil }.prefix(3).map(\.id))
+            var steps: [String] = []
+            for id in ids {
+                path.ids = [id]
+                await settle(window!) { store.lastTabByWorkspace[id] != nil }
+                steps.append("open \(id) \(canaries.mask)")
+                path.ids = []
+                let start = ContinuousClock.now
+                await settle(window!) { canaries.alive == 0 }
+                steps.append("close \(canaries.mask) \(ContinuousClock.now - start)")
+            }
+            let held = ContinuousClock.now
+            for _ in 0 ..< 3000 where canaries.alive > 0 {
+                window!.rootViewController?.view.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(10)) // diagnostic
+            }
+            steps.append("waited \(ContinuousClock.now - held) \(canaries.mask)")
+            window!.isHidden = true
+            window!.rootViewController = nil
+            window = nil
+            for _ in 0 ..< 100 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
+            steps.append("windowGone \(canaries.mask)")
+            Issue.record("DIAG round \(round): \(steps.joined(separator: " | "))")
+        }
+    }
+
     /// Back from a workspace to the list (the iPhone's Back): the page and its source are freed.
     @Test func aClosedWorkspacePageIsFreed() async throws {
         let store = AppStore.mock(tabMemory: .inMemory())
@@ -105,38 +138,6 @@ import UIKit
         #expect(await openAndClose(ids, store, path, canaries, in: window), "a workspace page never showed")
         #expect(canaries.count >= 3)
         #expect(canaries.alive == 0, "\(canaries.alive) of \(canaries.count) pages still held")
-    }
-
-    /// Diagnostic: which page stays held, for how long, and whether the window's teardown frees it.
-    @Test func diagWhichPageIsHeld() async throws {
-        for round in 0 ..< 5 {
-            let store = AppStore.mock(tabMemory: .inMemory())
-            let path = Path()
-            let canaries = Canaries()
-            var window: UIWindow? = host(Stack(store: store, path: path, canaries: canaries))
-            let ids = Array(store.workspaces.filter { store.openingTab(for: $0) != nil }.prefix(3).map(\.id))
-            var steps: [String] = []
-            for id in ids {
-                path.ids = [id]
-                await settle(window!) { store.lastTabByWorkspace[id] != nil }
-                steps.append("open \(id) \(canaries.mask)")
-                path.ids = []
-                let start = ContinuousClock.now
-                await settle(window!) { canaries.alive == 0 }
-                steps.append("close \(canaries.mask) \(ContinuousClock.now - start)")
-            }
-            for _ in 0 ..< 500 where canaries.alive > 0 {
-                window!.rootViewController?.view.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(10)) // diagnostic
-            }
-            steps.append("+5s \(canaries.mask)")
-            window!.isHidden = true
-            window!.rootViewController = nil
-            window = nil
-            for _ in 0 ..< 100 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
-            steps.append("windowGone \(canaries.mask)")
-            Issue.record("DIAG round \(round): \(steps.joined(separator: " | "))")
-        }
     }
 
     /// The tab view's slot: a source while it shows, nil once it is taken out.
