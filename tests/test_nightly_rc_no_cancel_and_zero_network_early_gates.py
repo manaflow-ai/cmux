@@ -18,6 +18,8 @@ This test verifies:
 """
 from __future__ import annotations
 
+import copy
+import functools
 import os
 import re
 import subprocess
@@ -27,6 +29,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 PR_CANCEL = ROOT / ".github/workflows/ci-pr-superseded-cancel.yml"
@@ -34,15 +43,20 @@ SHA_A = "a" * 40
 INFRA_SHA = "d" * 40
 
 
+@functools.lru_cache(maxsize=None)
+def _load_repo_yaml(path: Path) -> dict:
+    return _safe_load_yaml(path.read_text(encoding="utf-8"))
+
+
 def load_nightly() -> dict:
-    return yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))
+    return copy.deepcopy(_load_repo_yaml(NIGHTLY))
 
 
 def handoff_job(doc: dict) -> dict:
     caller = doc["jobs"]["nightly-handoff-gate"]
     assert caller["uses"] == "./.github/workflows/nightly-classic-handoff.yml", caller
     assert caller["permissions"] == {} and "secrets" not in caller, caller
-    callee = yaml.safe_load((ROOT / caller["uses"][2:]).read_text(encoding="utf-8"))
+    callee = _load_repo_yaml(ROOT / caller["uses"][2:])
     trigger = callee.get("on", callee.get(True))
     assert set(trigger) == {"workflow_call"}, trigger
     inputs = trigger["workflow_call"]["inputs"]
@@ -52,7 +66,8 @@ def handoff_job(doc: dict) -> dict:
         assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
     assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
     job = callee["jobs"]["nightly-handoff-gate"]
-    assert job["runs-on"] == "${{ inputs.runner_label }}" and job["permissions"] == {}, job
+    assert job["permissions"] == {}, job
+    assert job["runs-on"].endswith(" || inputs.runner_label }}"), job
     return job
 
 
@@ -126,7 +141,10 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             if str(s.get("name", "")).startswith("Use local cmux-infra scripts/ci")
         )
         script = local_step["run"]
-        self.assertNotRegex(script, r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
+        overlay = Path("scripts/ci/nightly-steps/use-local-cmux-infra.sh")
+        self.assertIn(f"bash -e {overlay}", script)
+        body = (ROOT / overlay).read_text(encoding="utf-8")
+        self.assertNotRegex(script + "\n" + body, r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
 
         with tempfile.TemporaryDirectory() as tmp_s:
             tmp = Path(tmp_s)
@@ -145,7 +163,8 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
 
             def run_local(extra_env: dict[str, str], label: str) -> tuple[subprocess.CompletedProcess, Path]:
                 ws = tmp / f"ws-{label}"
-                (ws / "scripts/ci").mkdir(parents=True)
+                (ws / overlay).parent.mkdir(parents=True)
+                (ws / overlay).write_text(body, encoding="utf-8")
                 (ws / "scripts/ci/tool.py").write_text("in-tree\n")
                 rt = tmp / f"rt-{label}"
                 rt.mkdir()
@@ -154,6 +173,9 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
                     **os.environ,
                     "PATH": f"{bin_dir}:{os.environ['PATH']}",
                     "GITHUB_WORKSPACE": str(ws),
+                    "GITHUB_JOB": "runner-preflight",
+                    "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                    "GITHUB_REF": "refs/heads/nightly-next",
                     "RUNNER_TEMP": str(rt),
                     "RUNNER_TOOL_CACHE": str(tmp / f"tc-{label}"),
                     "CMUX_INFRA_LOCAL_DIR": str(tmp / f"host-{label}"),
@@ -248,7 +270,7 @@ class RcNoCancelAndPublicationEvidence(unittest.TestCase):
         self.assertNotIn("scripts/nightly/rc-redundant-run.sh", NIGHTLY.read_text(encoding="utf-8"))
 
     def test_pr_superseded_cancel_skips_rc_branches(self) -> None:
-        doc = yaml.safe_load(PR_CANCEL.read_text(encoding="utf-8"))
+        doc = _load_repo_yaml(PR_CANCEL)
         cond = doc["jobs"]["cancel"]["if"]
         self.assertIn("!startsWith(github.event.pull_request.head.ref, 'rc/')", cond)
         self.assertIn("!startsWith(github.event.pull_request.head.ref, 'rc-dry/')", cond)

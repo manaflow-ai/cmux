@@ -138,7 +138,12 @@ public final class ChiefSession {
             // Only while no Chief is attached: the coordinator names the next
             // Mac before that Mac's backend replaces the current one, and until
             // then what shows is still the current Chief's.
-            if backend is ChiefOfflineBackend {
+            if backend is ChiefOfflineBackend, store.hasLoadedNewest,
+               Self.target(of: backend, macID: macID, previous: chiefTarget) != chiefTarget {
+                // Rows the store kept as it went offline in place are the last Mac's Chief's:
+                // they go with a store of this Mac's (what the phone keeps for it shows).
+                replaceOfflineStore()
+            } else if backend is ChiefOfflineBackend {
                 let previous = chiefTarget
                 chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
                 store.useTranscriptCache(transcripts, key: transcriptKey)
@@ -230,6 +235,10 @@ public final class ChiefSession {
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var backgroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var seenObservers: [any NSObjectProtocol] = []
+    #if DEBUG
+    /// The `chief-relink` demo's foreground observer (ChiefRelinkDemo.swift).
+    @ObservationIgnored var relinkDemoObserver: (any NSObjectProtocol)?
+    #endif
 
     /// The bench Chief drives itself in this launch (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=2`):
     /// it stays this session's Chief and the Chief tab's conversation, on a signed-in phone too.
@@ -292,11 +301,26 @@ public final class ChiefSession {
         unsent?.removeAll()
         ChiefAttachmentBytes.shared.removeAll()
         keptBytes.removeAll()
+        // Rows a store kept as it went offline in place go too.
+        replaceOfflineStore()
     }
 
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
     /// up, or to ``ChiefCloudBackend`` with the Cloud Chief's `identity`).
     public func use(_ backend: any ConversationBackend, identity: ChiefIdentity? = nil) {
+        use(backend, identity: identity, keepsStore: true)
+    }
+
+    /// The store's rows were read for a Chief or an account that no longer shows (another Mac
+    /// named, another account, sign-out) while Chief is offline: a store of its own over the same
+    /// offline backend, which holds no state, shows only what is kept for the one that shows now.
+    private func replaceOfflineStore() {
+        guard backend is ChiefOfflineBackend, store.hasLoadedNewest else { return }
+        use(backend, identity: nil, keepsStore: false)
+    }
+
+    /// ``use(_:identity:)``. `keepsStore`: false makes a new store even for the same Chief.
+    private func use(_ backend: any ConversationBackend, identity: ChiefIdentity?, keepsStore: Bool) {
         // A bench Chief under pressure is this launch's Chief: a Mac link coming up or going
         // away does not replace it (verify/chief-bench.md, "By hand on a phone").
         guard !holdsBenchPressure else { return }
@@ -316,21 +340,41 @@ public final class ChiefSession {
                 && (message.delivery == .sending || message.delivery?.isFailed == true || message.delivery?.isWaiting == true)
         }
         let nextTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
+        // The same Chief on a new backend (its link back after the app was away, Try Again, a
+        // kept conversation going live): the store stays and only its backend changes
+        // (``ConversationStore/rebind(to:)``), so the screen drawing it keeps its place, its
+        // composer and its keyboard. Before, a new store rebuilt the screen at the bottom with the
+        // keyboard down (Aziz, 2026-12-18). Another Chief gets a store of its own.
+        // The store's rows are this account's (``storeAccount``): another account's never stay.
+        // The same Chief: the same target, or the conversation the store shows (a Mac Home
+        // conversation's session has no target of its own; its new link's channel names it).
+        // A backend that names another conversation than the one shown (the Mac's Chief made a
+        // new one) never takes the shown one's store.
+        let nextConversation = Self.conversation(of: backend)
+        let sameConversation = nextConversation != nil && nextConversation == store.info?.id
+        let otherConversation = nextConversation != nil && store.info?.id != nil && nextConversation != store.info?.id
+        let rebinds = keepsStore && !otherConversation && ((nextTarget != nil && nextTarget == chiefTarget) || sameConversation)
+            && (identity == nil || identity == self.identity) && storeAccount == boundAccount
         let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsentRows : []
-        if carried.isEmpty {
+        if rebinds {
+            // Unsent rows and sends waiting for the connection stay in the store, which sends them
+            // on the new backend (the outbox, or ``ConversationStore/sendWhenConnected(_:)``).
+        } else if carried.isEmpty {
             // Another Chief's store is next: what is kept on disk stays there for this Chief and
             // shows again with it; only what is not goes back to the composer.
             let loose = outbox?.release(unsentRows) ?? unsentRows
             keepUnsent(loose.map(\.text))
             outbox?.forget(loose)
         }
-        keepUnsent(awaitingSender.map(\.text))
-        awaitingSender = []
+        if !rebinds {
+            keepUnsent(awaitingSender.map(\.text))
+            awaitingSender = []
+        }
         store.sendOutbox = nil
         // What the old store shows now is what a later store shows first.
         store.saveTranscript()
         keepSeen()
-        store.stop()
+        if !rebinds { store.stop() }
         if let identity, identity != self.identity {
             self.identity = identity
             avatar = identity.avatar
@@ -349,7 +393,12 @@ public final class ChiefSession {
         if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
             daemon.useMovies(.over(files))
         }
-        store = ConversationStore(backend: backend)
+        if rebinds {
+            store.rebind(to: backend)
+        } else {
+            store = ConversationStore(backend: backend)
+            storeAccount = boundAccount
+        }
         showKeptPictures()
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
@@ -365,12 +414,13 @@ public final class ChiefSession {
         answers = [:]
         chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
         // The Chief's newest messages as this phone last saw them show at once (an offline
-        // backend keeps the Chief that was open), until this backend reads the newest page.
-        store.useTranscriptCache(transcripts, key: transcriptKey)
+        // backend keeps the Chief that was open), until this backend reads the newest page. A
+        // store kept for the same Chief shows its own rows already.
+        if !rebinds { store.useTranscriptCache(transcripts, key: transcriptKey) }
         if !carried.isEmpty { outbox?.carry(carried, to: store) }
         attachOutbox()
         restoreUnsent()
-        attach()
+        attach(observingStore: !rebinds)
         syncHistory()
     }
 
@@ -415,16 +465,36 @@ public final class ChiefSession {
         let first = boundAccount == nil
         boundAccount = .some(account)
         store.discardKeptTranscript()
+        if !first, store.hasLoadedNewest, backend is ChiefOfflineBackend {
+            // The previous account's rows, kept by a store that went offline in place: they go
+            // with a store of this account's.
+            replaceOfflineStore()
+            return
+        }
         // A store with the server's rows talks to the previous account's backend: it keeps
-        // nothing more (the next backend's store reads this account's history).
-        if first || !store.hasLoadedNewest { store.useTranscriptCache(transcripts, key: transcriptKey) }
+        // nothing more (the next backend's store reads this account's history; ``storeAccount``).
+        if first || !store.hasLoadedNewest {
+            store.useTranscriptCache(transcripts, key: transcriptKey)
+            storeAccount = boundAccount
+        }
     }
+
+    /// The account whose rows the store holds: a backend swap keeps the store only for it
+    /// (``use(_:identity:)``).
+    @ObservationIgnored private var storeAccount: String??
 
     /// The account this session's store was last bound to (nil: never bound).
     @ObservationIgnored private var boundAccount: String??
 
     /// The Chief `backend` talks to (``chiefTarget``). An offline backend
     /// keeps the Chief that was open: what is written meanwhile is for it.
+    /// The conversation `backend` was opened on, when it names one.
+    static func conversation(of backend: any ConversationBackend) -> String? {
+        if let daemon = backend as? ChiefDaemonBackend { return daemon.openedConversationID }
+        if let cloud = backend as? ChiefCloudBackend { return cloud.conversationID }
+        return nil
+    }
+
     static func target(of backend: any ConversationBackend, macID: String?, previous: String?) -> String? {
         if let cloud = backend as? ChiefCloudBackend { return "cloud:\(cloud.conversationID)" }
         if let macID { return "mac:\(macID)" }
@@ -436,17 +506,18 @@ public final class ChiefSession {
     public private(set) var lastTurnFailure: ChiefTurnFailure?
     /// The id of that message.
     public private(set) var lastTurnFailureID: String?
-    /// The failed message whose Try Again was sent (its toast goes away).
+    /// The failed message whose Try Again was sent (its button goes away).
     private var retriedFailureID: String? {
         didSet { updateFailedTurnToRetry() }
     }
 
     /// Chief's newest turn failed and was not tried again yet, while Chief is connected and the
-    /// message it answered is here to send again: the screen says so in the app's top toast with
-    /// Try Again (``ChiefFailureToast``). The toast goes when its button is tapped, so it is never
-    /// offered for a Try Again that would send nothing. Kept (observed) and worked out again on
-    /// every change of the store (``refresh()``): the message it answered may become sendable after
-    /// the failure lands (its seq from the Mac's ack, its attachment's bytes).
+    /// message it answered is here to send again: the failed reply's row offers Try Again under its
+    /// sentence ("Chief couldn't finish this reply."), the one place that says the turn failed
+    /// (Aziz, 2026-12-17: a toast saying it too was redundant). The button goes when tapped, so it
+    /// is never offered for a Try Again that would send nothing. Kept (observed) and worked out again
+    /// on every change of the store (``refresh()``): the message it answered may become sendable
+    /// after the failure lands (its seq from the Mac's ack, its attachment's bytes).
     public private(set) var failedTurnToRetry: ChiefFailedTurn?
 
     private func updateFailedTurnToRetry() {
@@ -454,6 +525,22 @@ public final class ChiefSession {
             lastTurnFailure.map { ChiefFailedTurn(id: found.id, failure: $0) }
         }
         if turn != failedTurnToRetry { failedTurnToRetry = turn }
+        // The button under the failed reply, on whichever store the conversation draws now.
+        guard let turn else {
+            store.setMessageAction(nil, perform: nil)
+            return
+        }
+        let action = ConversationMessageAction(messageID: turn.id, title: Self.tryAgainTitle)
+        let perform: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.retryFailedTurn()
+        }
+        store.setMessageAction(action, perform: perform)
+    }
+
+    /// The failed reply's button.
+    static var tryAgainTitle: String {
+        String(localized: "mobile.chief.failure.tryAgain", defaultValue: "Try Again", bundle: .module)
     }
 
     /// The failed newest turn's id and the message it answered, ready to send again; nil when
@@ -474,7 +561,7 @@ public final class ChiefSession {
     }
 
     /// What the bar over the conversation shows: why Chief is unavailable, else the Mac away.
-    /// Open questions get no bar (see ``ChiefBarItem``); a failed turn is a toast (``failedTurnToRetry``).
+    /// Open questions get no bar (see ``ChiefBarItem``); a failed turn offers Try Again under its reply (``failedTurnToRetry``).
     public var barItem: ChiefBarItem? {
         // The Mac's Chief refused or is missing (D2): say why, instead of
         // the conversation's endless first-load spinner.
@@ -772,13 +859,15 @@ public final class ChiefSession {
     public func refreshEngine() async -> ChiefEngineProblem? {
         guard let control else { return nil }
         let store = store
+        // A store kept across a backend swap: only this backend's answer applies.
+        let asked = ObjectIdentifier(backend)
         do {
             let report = try await control.engine()
-            guard self.store === store else { return nil }
+            guard self.store === store, ObjectIdentifier(backend) == asked else { return nil }
             engineError = nil
             adopt(report)
         } catch {
-            guard self.store === store else { return nil }
+            guard self.store === store, ObjectIdentifier(backend) == asked else { return nil }
             engineProblem = ChiefEngineProblem(error)
             engineError = error
         }
@@ -930,6 +1019,13 @@ public final class ChiefSession {
         return message.senderID == identity.chiefID && unreadCount > 0
     }
 
+    /// The Chief tab's badge (``ChiefSources/tabBadge``): the messages from Chief this phone has not
+    /// read, as the store counts them from the conversation's read cursor (the Mac's, or this
+    /// phone's own with Send Read Receipts off), so a message read on the Mac or before a relaunch
+    /// is not counted again. None while the conversation's alerts are hidden, as the Mac's Chief
+    /// item shows no dot for a muted conversation. Read while the conversation is on screen, it is 0.
+    public var tabBadge: Int { isMuted ? 0 : unreadCount }
+
     /// The conversation the store shows, once connected.
     public var conversationID: String? { store.info?.id }
 
@@ -957,12 +1053,16 @@ public final class ChiefSession {
         try await backend.rename(title)
     }
 
-    private func attach() {
+    /// Listens to the backend's live run and questions and starts the store. `observingStore`:
+    /// false for a store kept across a backend swap, which this session observes already.
+    private func attach(observingStore: Bool = true) {
         let store = store
+        // A store kept across a swap outlives the backend: only this backend's feeds apply.
+        let attached = ObjectIdentifier(backend)
         if let source = backend as? any ChiefLiveSource {
             source.liveFeed.observe { [weak self] live in
                 Task { @MainActor [weak self] in
-                    guard let self, self.store === store, self.live != live else { return }
+                    guard let self, self.store === store, ObjectIdentifier(self.backend) == attached, self.live != live else { return }
                     #if DEBUG
                     let benchStart = ConversationBenchSections.begin()
                     defer { ConversationBenchSections.end("chief live frame", since: benchStart) }
@@ -974,7 +1074,7 @@ public final class ChiefSession {
         if let source = backend as? any ChiefQuestionSource {
             source.questionFeed.observe { [weak self] found in
                 Task { @MainActor [weak self] in
-                    guard let self, self.store === store, self.questions != found else { return }
+                    guard let self, self.store === store, ObjectIdentifier(self.backend) == attached, self.questions != found else { return }
                     self.questions = found
                     // A lost reply whose answer the Mac did store reads Sent.
                     for question in found where !question.isPending && self.answers[question.id]?.state == .unconfirmed {
@@ -983,9 +1083,11 @@ public final class ChiefSession {
                 }
             }
         }
-        store.addObserver { [weak self, weak store] _ in
-            guard let self, let store, store === self.store else { return }
-            self.refresh()
+        if observingStore {
+            store.addObserver { [weak self, weak store] _ in
+                guard let self, let store, store === self.store else { return }
+                self.refresh()
+            }
         }
         store.start()
         refresh()

@@ -39,8 +39,9 @@ binds to your cmux workspace, or to the focused workspace outside cmux.
   user's tabs in other workspaces and windows (with `workspace`), and
   `use(id)` takes any of them; `use(id)` and `get(id)` return a `Page`.
   A tab the person links (`cmux-nightly://tab/tab_…`) is `use(link)` or `use("tab_…")`:
-  the app's tabs list in a session opened with `engine: "cef"` (or `webkit`), never in a
-  headless one.
+  the app's tabs list in a session on the app's engine (`cef` or `webkit`), never in a
+  headless one. A named session opened with no engine (`auto`) is on the app's tabs
+  whenever the cmux app is connected; `engine: "headless"` asks for a separate browser.
   `content({ urls, format })` loads URLs in background tabs and returns
   `[{ url, title, status, content }]` (`format`: `text`, `markdown`,
   `html`, `snapshot`) without changing the current tab.

@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-use cmux_build_identity::BUILD_IDENTITY;
 use cmux_remote::ssh_bootstrap::{BootstrapOutcome, SshBootstrapConfig, SshBootstrapper};
 use cmux_remote_protocol::REMOTE_PROTOCOL_VERSION;
 use sha2::{Digest, Sha256};
@@ -9,12 +8,11 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// What the cmux-tui binary passes to `SshBootstrapConfig::defaults`
-/// (cmux-tui `distribution.rs`).
-const DISTRIBUTION_VERSION: &str = match option_env!("CMUX_TUI_DISTRIBUTION_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
-};
+/// Fixed build identity and distribution version for this test fixture so
+/// `cmux-remote` tests have zero compile-time dependency on the per-commit
+/// `cmux-build-identity` crate or `CMUX_TUI_DISTRIBUTION_VERSION`.
+const BUILD_IDENTITY: &str = "0123456789abcdef0123456789abcdef01234567";
+const DISTRIBUTION_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Creates an executable script without this process ever holding a write
 /// descriptor for it. Tests run on many threads, and a sibling test that

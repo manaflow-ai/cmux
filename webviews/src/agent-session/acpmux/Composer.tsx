@@ -4,11 +4,11 @@ import { sentWords } from "./computerUse/computerUseState";
 import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
-import { useStableProps } from "./stableProps";
 import { chatPlace } from "./chatMachine";
 import { cloudV2On } from "./cloudV2";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -45,6 +45,7 @@ import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
 import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
+import { ChatViewParked } from "./pickerOpeners";
 import { awaitsOriginals } from "./promptBudget";
 import type { UploadProgressReport, UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
@@ -86,7 +87,8 @@ import {
   mentionPath,
   mentionWantsFiles,
 } from "./mentionItems";
-import type { ContextMenuItem } from "../../ui/ContextMenu";
+import type { ContextMenuItem, ContextMenuOpening } from "../../ui/ContextMenu";
+import type { TableAction, TableEditCapabilities } from "../../pages/markdown/tables";
 import { openChipMenu } from "./composerChipMenu";
 import type { FileSearchSource } from "./fileSearchModel";
 import {
@@ -152,9 +154,9 @@ import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import { followUpSteers, returnQueues } from "./followUpMode";
+import { followUpSteers, returnQueues, steersBeforeSummary, commandReturnSteers } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
-import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
+import { setScrollToBottomOnSend, useComposerSettings, setFollowUpMode } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2 } from "./composerV2";
 import { useEscapeStop } from "./escapeStop";
@@ -544,12 +546,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
-  onMoveTo?(id: string): void;
-  /// Says a refused machine chip action in the pane's toast (its plain error).
-  onMachineNotice?(text: string): void;
-  /// The place control, for a started chat (see ComposerContext).
-  placeControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (see ComposerContext).
   offloadReasons?: OffloadReasons;
@@ -774,17 +770,8 @@ const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
-  // The pane builds the place control inline (pane/PaneComposer.tsx: PlaceChip, HybridChip with their
-  // own `claims`), a new element each render, which redrew the composer on every replayed record.
-  // Same element with same parts is returned (stableProps.ts); `claims` and `say` call the newest,
-  // read only at a pick. Kept per chat.
-  const place = useStableProps(
-    { placeControl: stable.placeControl },
-    undefined,
-    stable.snapshot.sessionId,
-  ).placeControl;
   usePropChurn("composer", stable, acpmuxPerf.enabled, (key) => acpmuxPerf.render(key));
-  return <MemoComposer {...stable} {...(place === undefined ? {} : { placeControl: place })} />;
+  return <MemoComposer {...stable} />;
 }
 
 /// The prompt box with the agent's `/` command menu: the prompt over a bar with +, mode and model
@@ -864,7 +851,6 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
-  placeControl,
   offloads,
   offloadReasons,
   onRefreshMachines,
@@ -930,7 +916,10 @@ function ComposerFrame({
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
   // A chat New Tab just started: the box glides down from New Tab's place (composer/composerHandover.ts).
-  useLayoutEffect(() => glideComposerFromHeld(form.current), []);
+  const chatViewParked = useContext(ChatViewParked);
+  useLayoutEffect(() => {
+    if (!chatViewParked) glideComposerFromHeld(form.current);
+  }, [chatViewParked]);
   // Focus-visible in the card (ComposerBox `onFocusVisible`): the form's `data-focused` and the dock's
   // edge read it, avoiding a `:has(> .acpmux-composer-box :focus-visible)` rechecked per inserted node
   // (transcript-motion-model step 7). Written to the DOM, not React state: focus renders nothing.
@@ -2643,22 +2632,26 @@ function ComposerFrame({
   const queues = !shell && snapshot.isWorking && remote.canSend && !blockSend && !blocked?.reason;
   // An agent that steers takes Return into the running turn at its current step's end; ⌘Return queues for after the turn (Claude's keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer. An agent that cannot steer queues on both keys.
   // The agent's own slash commands always queue (cliOnlyCommands.ts): they run as their own turn, never a steer.
+  const steeringUnknown = !snapshot.summary;
   const steers =
     queues &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || steeringUnknown) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   // Annotations alone are a prompt too (annotations/annotationModel.ts): they steer as words do.
   const returnSteers = steers && (!facts.empty || attachments.length > 0 || annotationDraft.annotations.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
   // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
+  // While a new chat is still starting (`!snapshot.summary`), `summary.steering` has not arrived yet:
+  // in steer mode (or with queueing off), Return keeps steer intent so a rapid follow-up steers once
+  // the chat starts instead of sitting in the queue behind a later steer.
   const steersUnseen =
     !shell &&
     !snapshot.isWorking &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || (steeringUnknown && steersBeforeSummary(followUpMode, queueing))) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
-  // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
-  const followUp = { returnSteers, steersAlways, steersUnseen };
+  const queuedAhead = running && !snapshot.summary?.queuePaused && ownQueue(turnQueue ?? snapshot.queue).length > 0;
+  const followUp = { returnSteers, steersAlways, steersUnseen, queuedAhead };
   // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
   // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
   const annotationSend = useRef<(annotations: readonly ResponseAnnotation[], taken: () => void) => boolean>(
@@ -2670,7 +2663,10 @@ function ComposerFrame({
       const taken = onSend(
         withAnnotations("", annotations, sessionId),
         annotationShots(annotations, sessionId),
-        followUpSteers("return", followUpMode, followUp),
+        followUpSteers("return", followUpMode, {
+          ...followUp,
+          returnSteers: steers && (annotations.length > 0 || returnSteers),
+        }),
       );
       if (taken === false) return false;
       trackSentAnnotations(sessionId, annotations);
@@ -2686,8 +2682,10 @@ function ComposerFrame({
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
         takesImages: () => allowImages,
+        ...(localPaths ? { localPaths } : {}),
+        ...(upload ? { upload: (files: File[]) => upload(files) } : {}),
       }),
-    [sessionId, allowImages],
+    [sessionId, allowImages, localPaths, upload],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
@@ -2830,17 +2828,21 @@ function ComposerFrame({
     else if (typedSlash) promptRef.current.dismiss("slash");
     else if (mentionAt) promptRef.current.dismiss("mention");
   };
-  // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
+  // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, table edits when inside a table, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
   const [fieldSelected, setFieldSelected] = useState(false);
   const [fieldHistory, setFieldHistory] = useState({ undo: false, redo: false });
-  const noteSelection = () => {
+  const [fieldTable, setFieldTable] = useState<TableEditCapabilities | null>(null);
+  const noteSelection = (opening?: ContextMenuOpening) => {
     const shellInput = shellField.current;
     if (shell && shellInput) {
+      setFieldTable(null);
       setFieldSelected(shellInput.selectionStart !== shellInput.selectionEnd);
       // A plain text area's history is unreadable by the page: both stay offered.
       setFieldHistory({ undo: true, redo: true });
       return;
     }
+    const table = field.current?.tableCapabilities(opening) ?? null;
+    setFieldTable(table);
     const selection = window.getSelection();
     const element = field.current?.element();
     setFieldSelected(Boolean(selection && !selection.isCollapsed && element?.contains(selection.anchorNode)));
@@ -2859,11 +2861,70 @@ function ComposerFrame({
   };
   /// Focuses the visible prompt: the shell line in shell mode (Markdown field hidden).
   const focusPrompt = () => (shell ? shellField.current : field.current)?.focus();
+  const runTable = (action: TableAction) => {
+    focusPrompt();
+    field.current?.runTableAction(action);
+  };
   const runEdit = (command: ComposerEditCommand) => {
     focusPrompt();
     if (command === "pasteAsPlainText") box.current?.plainPaste();
     onEdit?.(command);
   };
+  const tableMenu: ContextMenuItem[] =
+    !shell && fieldTable?.inTable
+      ? [
+          ...(fieldTable.canAddRowAbove
+            ? [
+                {
+                  id: "tableAddRowAbove",
+                  label: t(COMPOSER_LABELS.tableAddRowAbove),
+                  separatorBefore: true,
+                  onSelect: () => runTable("addRowBefore"),
+                },
+              ]
+            : []),
+          {
+            id: "tableAddRowBelow",
+            label: t(COMPOSER_LABELS.tableAddRowBelow),
+            separatorBefore: !fieldTable.canAddRowAbove,
+            onSelect: () => runTable("addRowAfter"),
+          },
+          {
+            id: "tableAddColumnLeft",
+            label: t(COMPOSER_LABELS.tableAddColumnLeft),
+            onSelect: () => runTable("addColumnBefore"),
+          },
+          {
+            id: "tableAddColumnRight",
+            label: t(COMPOSER_LABELS.tableAddColumnRight),
+            onSelect: () => runTable("addColumnAfter"),
+          },
+          ...(fieldTable.canDeleteRow
+            ? [
+                {
+                  id: "tableDeleteRow",
+                  label: t(COMPOSER_LABELS.tableDeleteRow),
+                  onSelect: () => runTable("deleteRow"),
+                },
+              ]
+            : []),
+          ...(fieldTable.canDeleteColumn
+            ? [
+                {
+                  id: "tableDeleteColumn",
+                  label: t(COMPOSER_LABELS.tableDeleteColumn),
+                  onSelect: () => runTable("deleteColumn"),
+                },
+              ]
+            : []),
+          {
+            id: "tableDeleteTable",
+            label: t(COMPOSER_LABELS.tableDeleteTable),
+            destructive: true,
+            onSelect: () => runTable("deleteTable"),
+          },
+        ]
+      : [];
   const fieldMenu: ContextMenuItem[] = [
     {
       id: "undo",
@@ -2903,6 +2964,7 @@ function ComposerFrame({
       onSelect: () => runEdit("pasteAsPlainText"),
     },
     { id: "selectAll", label: t(COMPOSER_LABELS.selectAll), onSelect: () => runField("selectAll") },
+    ...tableMenu,
     {
       id: "attach",
       label: t(COMPOSER_LABELS.attachFiles),
@@ -2922,6 +2984,16 @@ function ComposerFrame({
       separatorBefore: true,
       onSelect: () => setScrollToBottomOnSend(!scrollToBottomOnSend),
     },
+    ...(!shell && queueing && snapshot.summary?.steering !== false
+      ? [
+          {
+            id: "queueFollowUpsOnReturn",
+            label: t(COMPOSER_LABELS.queueFollowUpsOnReturn),
+            checked: followUpMode === "queue",
+            onSelect: () => setFollowUpMode(followUpMode === "queue" ? "steer" : "queue"),
+          },
+        ]
+      : []),
   ];
 
   // Location strip: folder and computer chips over the card (hq#1957, composerLocation.css). Visible only on a new chat before its first send (locationRow.ts).
@@ -2961,7 +3033,6 @@ function ComposerFrame({
       onBrowseFolder={onBrowseFolder}
       onConnect={onConnect}
       {...(onOffload ? { onOffload } : {})}
-      {...(placeControl ? { placeControl } : {})}
       {...(offloads ? { offloads } : {})}
       {...(offloadReasons ? { offloadReasons } : {})}
       summary={snapshot.summary}
@@ -3067,18 +3138,28 @@ function ComposerFrame({
     },
     [onResume, sessionId, setAttachError, t],
   );
-  // Send's menu (composer/SendMenu.tsx): other ways to send, each only where it differs from Send. Queue for later is ⌘Return's queue while Return steers.
+  // Send's menu (composer/SendMenu.tsx): other ways to send, each only where it differs from Send.
+  // Queue for later is ⌘Return's queue while Return steers; Steer now is ⌘Return's steer while Return queues.
   const sendChoices = shell
     ? []
     : sendMenuChoices({
         // Send refused for now (trust, sign-in, held send): no other way goes either.
         draft: hasDraft && !(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend),
         sendSteers: returnSteers && !steersAlways && !returnHolds && !onOpenInWindow,
+        sendQueues: returnHolds && !steersAlways && commandReturnSteers(followUpMode, followUp) && !onOpenInWindow,
         side: Boolean(sendsToSide) && remote.canSend && !onOpenInWindow,
       });
+  const sendFollowUpToggle =
+    !shell && !onOpenInWindow && snapshot.isWorking && queueing && snapshot.summary?.steering !== false
+      ? {
+          checked: followUpMode === "queue",
+          onToggle: () => setFollowUpMode(followUpMode === "queue" ? "steer" : "queue"),
+        }
+      : undefined;
   const chooseSend = (choice: SendChoice) => {
     if (choice === "side") send(false, false, undefined, "side");
-    // Queue for later is ⌘Return; Send is the button's own send.
+    else if (choice === "steer") send(false, followUpSteers("menuSteer", followUpMode, followUp));
+    // Queue for later is ⌘Return in steer mode; Steer now is ⌘Return in queue mode; Send is the button's own send.
     else send(false, followUpSteers(choice === "queue" ? "menuQueue" : "return", followUpMode, followUp));
   };
   // Declared after every value they read: the React Compiler refuses a closure that reads one declared
@@ -3145,7 +3226,8 @@ function ComposerFrame({
     if (suggested && plain && event.key === "Escape") setSuggestionDismissed(suggestionKey);
     // During a turn ⌘Return queues the prompt, Return steers; Follow-Up Messages = Queue swaps them. Nothing sent from the composer stops the turn: only Stop and Esc (Leo 2026-10-20). Quick Composer keeps its own ⌘Return and Esc, below.
     const quick = Boolean(onOpenInWindow);
-    const commandReturn = sendChoiceForKey(event) === "queue" && !quick;
+    const commandReturnKey = sendChoiceForKey(event, followUpMode);
+    const commandReturn = (commandReturnKey === "queue" || commandReturnKey === "steer") && !quick;
     const annotated = annotationsNow().length > 0;
     if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
       event.preventDefault();
@@ -3338,7 +3420,20 @@ function ComposerFrame({
       // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
       // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
-      if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
+      // Never enter shell mode when the draft already carries attachments, pending uploads, or annotations/quotes.
+      if (
+        !onShell ||
+        cloudStarting ||
+        state.composing ||
+        !state.empty ||
+        attachments.length > 0 ||
+        attachmentsRef.current.length > 0 ||
+        pending.length > 0 ||
+        pendingRef.current.length > 0 ||
+        annotationDraft.annotations.length > 0 ||
+        !data.startsWith("!")
+      )
+        return false;
       enterShell(data.slice(1));
       return true;
     };
@@ -3396,7 +3491,7 @@ function ComposerFrame({
     // BUTTONS"): mid-turn the empty prompt's slot is Stop, the first letter makes it Send (does what Return does: steers if the agent steers, else queues).
     // Quiet footer hides Send at rest unless Always Show Composer Buttons is on; its slot sits before the mic (Claude desktop's ↵), so the mic keeps the right edge. Codex's look always draws ↑ after the mic (quietActions off).
     // Right-click or long press opens its menu (composer/SendMenu.tsx).
-    <SendMenu key="send" choices={sendChoices} onChoose={chooseSend}>
+    <SendMenu key="send" choices={sendChoices} onChoose={chooseSend} followUpToggle={sendFollowUpToggle}>
       <button
         ref={sendButton}
         type="submit"
@@ -3421,9 +3516,9 @@ function ComposerFrame({
                         !snapshot.isWorking
                           ? "composer.sendTooltip"
                           : returnHolds
-                            ? onOpenInWindow
-                              ? "composer.queueTooltip"
-                              : COMPOSER_LABELS.queueSteerTooltip
+                            ? !onOpenInWindow && commandReturnSteers(followUpMode, followUp)
+                              ? COMPOSER_LABELS.queueSteerTooltip
+                              : "composer.queueTooltip"
                             : returnSteers && !steersAlways && !onOpenInWindow
                               ? COMPOSER_LABELS.steerQueueTooltip
                               : steersAlways || returnSteers
@@ -3896,11 +3991,6 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
-            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
-                `placeControl`). The location strip that also takes it shows only before the first send, so
-                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
-                be able to toggle a chat on and off of autocloud"). */}
-            {!locationVisible && placeControl}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />

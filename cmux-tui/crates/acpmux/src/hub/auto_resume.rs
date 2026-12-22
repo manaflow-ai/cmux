@@ -80,6 +80,7 @@ pub(super) mod reset_hint;
 mod restart_resume;
 pub(in crate::hub) use restart_resume::{Cut, silent};
 mod restore;
+mod stop;
 
 use super::{Control, Hub, PromptOptions, Session, SessionStatus, TurnInfo};
 use crate::rpc::RpcError;
@@ -154,14 +155,10 @@ fn retry_decided_on(error: &str) -> bool {
         || crate::model_catalog::is_model_error(error)
 }
 
+pub use crate::hub_parts::auto_resume_delays::MAX_CONFIGURED_ATTEMPTS;
+
 /// Waits before attempts 1, 2, 3 and 4, in milliseconds.
 pub const DEFAULT_DELAYS_MS: [u64; 4] = [10_000, 60_000, 300_000, 1_200_000];
-
-/// Most attempts `autoResumeDelaysMs` may set. The default's four span about 26 minutes, which a
-/// capacity outage outlives; twelve entries of up to an hour each let a configured loop ride one
-/// out, and still bound the attempt a prompt id's suffix carries and what one cut turn writes to
-/// the log. Never a floor on the default, which stays four.
-pub const MAX_CONFIGURED_ATTEMPTS: usize = 12;
 
 /// How many attempts the configured waits allow, for a chain of daemon restarts as for a turn a
 /// transport cut: one per wait, or the default's four when the config says nothing. 0 (`[]`)
@@ -210,19 +207,23 @@ pub(super) fn default_capacity_wait(index: usize, session_id: &str) -> u64 {
 /// Gateway: upstream request failed"): the gateway or its upstream is down, and the outage ends
 /// when it answers again. On 2026-12-14 two Codex lanes used up every configured attempt on that
 /// 502 and sat failed, their work lost to an API fault. Every other transport error (a dropped stream, a reset
-/// connection) keeps its configured attempts. Off (`[]`) stays off.
+/// connection) keeps its configured attempts. An explicit empty wait list still leaves capacity and
+/// 429 outages parked with the built-in backoff, while finite retries for other errors remain off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
-    let outage = match reason {
-        RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
+    match reason {
+        // Capacity and HTTP 429 are durable outages. They must not turn into a dead lane merely
+        // because a caller disabled finite retry waits with `[]`.
+        RetryReason::Capacity | RetryReason::RateLimit => true,
+        RetryReason::Disk => !delays.is_empty(),
         RetryReason::Transport => {
-            super::turn_errors::is_refused_connection(error)
+            let outage = super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
                 || super::turn_errors::is_route_account_signed_out(error)
-                || super::turn_errors::is_gateway_error(error)
+                || super::turn_errors::is_gateway_error(error);
+            outage && !delays.is_empty()
         }
         RetryReason::AgentExited | RetryReason::Context => false,
-    };
-    outage && !delays.is_empty()
+    }
 }
 
 /// The wait before capacity attempt `index` (from 0): the configured wait, at most
@@ -298,9 +299,9 @@ pub(in crate::hub) fn resent_command(text: &str) -> Option<&str> {
     (t == "/compact" || t.starts_with("/compact ")).then_some(t)
 }
 
-/// Shortest and longest configured wait, in milliseconds.
-const MIN_DELAY_MS: u64 = 1_000;
-const MAX_DELAY_MS: u64 = 3_600_000;
+#[cfg(test)]
+use crate::hub_parts::auto_resume_delays::checked_delays;
+use crate::hub_parts::auto_resume_delays::{MAX_DELAY_MS, MIN_DELAY_MS};
 
 /// The prompt-id suffix of an automatic continuation, before its attempt number.
 const SUFFIX: &str = "~resume-";
@@ -310,7 +311,7 @@ const MAX_ERROR_CHARS: usize = 300;
 
 /// The prompt a continuation (or an attempt's compaction, `compact_first::SUFFIX`) answers
 /// for, and the attempt it is (0 for a prompt of its own).
-fn split_attempt(prompt_id: &str) -> (&str, usize) {
+pub(super) fn split_attempt(prompt_id: &str) -> (&str, usize) {
     for suffix in [SUFFIX, compact_first::SUFFIX] {
         if let Some((root, n)) = prompt_id.rsplit_once(suffix)
             && let Ok(n) = n.parse::<usize>()
@@ -672,40 +673,6 @@ pub(super) fn staggered(delay: u64, session_id: &str) -> u64 {
     delay.saturating_add(h.finish() % (delay / 5 + 1))
 }
 
-/// `autoResumeDelaysMs` as the config gives it, checked: see the module doc.
-pub(crate) fn delays_from_config<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Vec<u64>>, D::Error> {
-    use serde::Deserialize;
-    Ok(Option::<Value>::deserialize(d)?.and_then(|v| checked_delays(&v)))
-}
-
-fn checked_delays(v: &Value) -> Option<Vec<u64>> {
-    let refuse = |why: String| -> Option<Vec<u64>> {
-        tracing::warn!("autoResumeDelaysMs: {why}; using the default waits");
-        None
-    };
-    let Some(items) = v.as_array() else {
-        return refuse(format!("{v} is not a list of milliseconds"));
-    };
-    let mut delays = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(ms) = item.as_u64() else {
-            return refuse(format!("{item} is not a whole number of milliseconds of 0 or more"));
-        };
-        delays.push(ms.clamp(MIN_DELAY_MS, MAX_DELAY_MS));
-    }
-    if delays.len() > MAX_CONFIGURED_ATTEMPTS
-        || delays.iter().zip(items).any(|(d, i)| i.as_u64() != Some(*d))
-    {
-        delays.truncate(MAX_CONFIGURED_ATTEMPTS);
-        tracing::warn!(
-            "autoResumeDelaysMs: kept to {MAX_CONFIGURED_ATTEMPTS} attempts of 1 s to 1 h each: {delays:?}"
-        );
-    }
-    Some(delays)
-}
-
 impl TurnInfo {
     /// The turn a prompt starts (`run_prompt`), before its `turn_started` record gives its seq,
     /// showing its prompt's own line (`prompt_line.rs`, no provenance).
@@ -890,16 +857,14 @@ impl Hub {
         // order here too: taking append_lock in finish_turn before this retry lock
         // deadlocks against Stop. Attestation still shares the turn-clear boundary.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let turn = {
-            let mut running = session.turn.lock().unwrap_or_else(|e| e.into_inner());
-            let turn = running.take();
-            if turn.as_ref().is_some_and(|t| t.turn_id == turn_id) {
-                *running = next;
-            }
-            turn
-        };
-        let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
+        let turn = session.take_answered_turn(&self.scope, turn_id, next);
         let took = turn.as_ref().is_some_and(|t| t.turn_id == turn_id);
+        // After taking this prompt no more tap markers can target it.
+        // Do not transfer a text yield to a carried successor.
+        if took && session.turn().is_none() && super::stop_cause::settles(session, turn_id) {
+            pending.replace(Mark::Stopped(turn_id.to_owned()));
+        }
+        let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
         let carried_to = session
             .turn
             .lock()
@@ -1273,7 +1238,7 @@ impl Hub {
         let cut = session.turn().is_some()
             || matches!(
                 session.auto_resume.lock().as_ref(),
-                Some(Mark::Ending(_) | Mark::Stopping { .. })
+                Some(Mark::Ending(_) | Mark::Stopped(_) | Mark::Stopping { .. })
             );
         if !cut {
             self.stop_auto_resume_by(session, Some(by));
@@ -1476,6 +1441,13 @@ impl Hub {
             &session.id,
             &["queued", "user_message", "turn_started", "turn_result", "auto_resume_scheduled"],
             &mut |event| {
+                // A steer names its parent's turn but cannot stop it.
+                // prompt_stop_requested already fences this exact ID.
+                if event.kind == "user_message"
+                    && event.msg.get("steer") == Some(&Value::Bool(true))
+                {
+                    return true;
+                }
                 if event.dir == "mux"
                     && matches!(
                         event.kind.as_str(),
@@ -1554,129 +1526,6 @@ impl Hub {
             }
         }
         Ok(active.map(|turn| turn.prompt_id))
-    }
-
-    /// [`Hub::stop_auto_resume`], reading the journal only until `by`: the scan checks it on
-    /// every line, so one large log cannot hold a shutdown past its deadline.
-    fn stop_auto_resume_by(&self, session: &Session, by: Option<std::time::Instant>) {
-        let expired = || by.is_some_and(|by| std::time::Instant::now() >= by);
-        let mut pending = session.auto_resume.lock();
-        #[cfg(test)]
-        if let Some(locked) =
-            session.auto_resume.stop_locked.lock().unwrap_or_else(|e| e.into_inner()).take()
-        {
-            let _ = locked.send(());
-        }
-        // A lazy startup may not have installed the saved retry's mark yet. Journal the
-        // cancellation boundary under the same lock as recovery: only schedules before
-        // this record are stopped, never a later turn after an earlier idle Stop.
-        // The first close records this boundary while the chat is still open. A closed
-        // chat cannot restore a retry, and stopping it again must not refresh its age.
-        let waiting_mark = matches!(
-            pending.as_ref(),
-            Some(Mark::Waiting { retry: Some(_), .. } | Mark::Firing(..))
-        );
-        let mut journal_retry = None;
-        let mut journal_prompt = None;
-        let boundaries = [
-            b"auto_resume_scheduled".as_slice(),
-            b"auto_resume_stopped",
-            b"auto_resume_skipped",
-            b"auto_resume_settled",
-            b"auto_resume_exhausted",
-            b"turn_stop_requested",
-            b"turn_started",
-            b"turn_result",
-        ];
-        let _ = self.store.scan_back(
-            &session.id,
-            0,
-            u64::MAX,
-            // Past `by`, the next line goes to `visit`, which ends the scan.
-            &|_, kind| !boundaries.contains(&kind) && !expired(),
-            &mut |e: EventRecord| {
-                if expired() {
-                    return false;
-                }
-                // A crash can leave the failed result durable before its schedule. Stop
-                // must suppress that unscheduled recovery too, even before startup loads it.
-                let retryable_result = e.kind == "turn_result"
-                    && e.msg.get("status").and_then(Value::as_str) == Some("failed")
-                    && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
-                        super::turn_errors::resume_cause(error, error).is_some()
-                    });
-                if e.kind == "auto_resume_scheduled" || retryable_result {
-                    journal_retry = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
-                    journal_prompt =
-                        e.msg.get("promptId").and_then(Value::as_str).map(str::to_owned);
-                }
-                false
-            },
-        );
-        let active = session.turn();
-        let active_turn = active.as_ref().map(|turn| turn.turn_id.clone());
-        let stopping_turn = active_turn.clone().or_else(|| match pending.as_ref() {
-            Some(Mark::Ending(t) | Mark::Stopped(t)) => Some(t.clone()),
-            Some(Mark::Waiting { turn, retry: None, .. }) => Some(turn.clone()),
-            _ => None,
-        });
-        if session.status() != SessionStatus::Closed
-            && !session.replaced.load(std::sync::atomic::Ordering::SeqCst)
-        {
-            if let Some(turn_id) = stopping_turn {
-                // Ordinary Stop has no retry state or retry watcher update. Its durable
-                // turn-scoped boundary still forbids recovery if the turn later fails,
-                // or if restart interrupts it before a result was written.
-                self.append(
-                    session,
-                    "mux",
-                    "turn_stop_requested",
-                    json!({"turnId": turn_id, "promptId": active.as_ref().map(|turn| &turn.prompt_id)}),
-                );
-            } else if waiting_mark || journal_retry.is_some() {
-                let turn_id = match pending.as_ref() {
-                    Some(Mark::Waiting { turn, .. } | Mark::Firing(turn, _)) => Some(turn.clone()),
-                    _ => journal_retry,
-                };
-                let prompt_id = match pending.as_ref() {
-                    Some(Mark::Waiting { retry: Some(retry), .. }) => Some(retry.prompt_id.clone()),
-                    _ => journal_prompt,
-                };
-                self.append(
-                    session,
-                    "mux",
-                    "auto_resume_stopped",
-                    json!({"turnId": turn_id, "promptId": prompt_id}),
-                );
-            }
-        }
-        let settles = settled_by_stop(pending.as_ref());
-        let (ending, fired) = match pending.as_ref() {
-            Some(Mark::Ending(t)) => (Some(t.clone()), None),
-            Some(Mark::Firing(t, fired_gen) | Mark::Stopping { turn: t, fired_gen, .. }) => {
-                (Some(t.clone()), Some(*fired_gen))
-            }
-            _ => (None, None),
-        };
-        if fired.is_some() {
-            // The fired task's turn never starts now, even once its mark is gone.
-            session.auto_resume.fence_fired();
-        }
-        match (session.turn().map(|t| t.turn_id), ending) {
-            (Some(t), _) => pending.replace(Mark::Stopped(t)),
-            // A nested match, not an `if let` guard: those need Rust 1.95, past the 1.91 MSRV.
-            (None, Some(t)) => match fired {
-                Some(fired_gen) => pending.replace(Mark::stopping(t, fired_gen)),
-                None => pending.replace(Mark::Stopped(t)),
-            },
-            (None, None) => pending.take(),
-        };
-        drop(pending);
-        // A row may have shown this turn's retry being decided: watchers and peers hear it
-        // settle, though an idle Stop records nothing else (Codex review, round 3).
-        if let Some(turn) = settles {
-            self.settled_unretried(session, &turn, "stopped");
-        }
     }
 
     /// Tests: the chat's turn `turn` ends with its continuation not settled yet (`Mark::Ending`),

@@ -12,6 +12,8 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 DEAD = "cmux-fleet-linux-x64"
 NETEM = "cmux-has-netem"
@@ -34,6 +36,19 @@ def dead_pairs(root: Path = ROOT) -> list[str]:
 
 
 class NetemRouteOwned(unittest.TestCase):
+    def test_serial_backend_deploys_reserve_the_vm_for_vm_jobs(self):
+        # A runner advertising cmux-linux as well can take an ordinary job before the deploy.
+        workflow = ROOT / ".github" / "workflows" / "backend.yml"
+        jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        expected = (
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+            "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "
+            "!= github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }}"
+        )
+        for job in ("deploy-development", "deploy-staging"):
+            with self.subTest(job=job):
+                self.assertEqual(jobs[job]["runs-on"], expected)
+
     def test_no_workflow_asks_netem_on_the_gcp_pool_label(self):
         self.assertEqual(dead_pairs(), [], f"ask for [cmux-linux, {NETEM}] (the owned jailed-VM route), not {DEAD}")
 

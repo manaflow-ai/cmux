@@ -1,0 +1,27 @@
+# sdk-publish-go.yml's validate-go-module job: validates the Go SDK module (test, build, vet)
+# and verifies its package license metadata.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/sdk-publish-go.yml
+# so the step-table linux job and land gates run it directly.
+[step.sdk-go-validate]
+job = "linux"
+# reads_diff = false: pure-tree Go module test/build/vet and license check under cmux-tui/bindings/go; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "cmux-tui Go SDK validation and license check"
+about = "go test/build/vet under cmux-tui/bindings/go and check_package_license.py (sdk-publish-go.yml validate-go-module)"
+needs = ["go"]
+inputs = [
+  "ci/steps.d/sdk-go-validate.toml",
+  "cmux-tui/bindings/go/**",
+  "cmux-tui/bindings/check_package_license.py",
+  ".github/workflows/sdk-publish-go.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+(cd cmux-tui/bindings/go && go test ./... && go build ./... && go vet ./...)
+python3 cmux-tui/bindings/check_package_license.py go-module cmux-tui/bindings/go
+'''

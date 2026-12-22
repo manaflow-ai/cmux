@@ -848,9 +848,12 @@ jobs:
       # VM restored this 710 MB cache in 22 s (median of 104; p90 30-39 s). A Freestyle VM (fsr-*) pulled it at about
       # 1 MB/s, and at 600 s the download link expired ("Server failed to authenticate the request"), so the restore
       # failed and the gates installed cold anyway: 605 s median over 84 jobs. An R2 miss on Freestyle still lands here.
+      # Only a real R2 miss lands here. An R2 restore that ran into its own bound says this runner's network is slow
+      # right now, so the gates install cold at once: job 152115724579 (2026-12-14) spent 4 min on R2, then 2 more here,
+      # and this step's orphaned tar then failed the cleanup below.
       - name: Restore the Bun package cache
         id: bun-cache
-        if: ${{ (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') && steps.bun-r2.outputs.cache-matched-key == '' && steps.bun-warm.outputs.warm != 'true' && steps.fsr-bun-cache.outputs.hit != 'true' }}
+        if: ${{ (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') && steps.bun-r2.outcome == 'success' && steps.bun-r2.outputs.cache-matched-key == '' && steps.bun-warm.outputs.warm != 'true' && steps.fsr-bun-cache.outputs.hit != 'true' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -860,11 +863,15 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # A restore stopped at its bound can leave a half-extracted cache. Bun would trust it, so the install
-      # starts from an empty one instead.
+      # starts from an empty one instead. The extractor that timed-out step started can still be writing here, so
+      # this stops it before the drop and never fails the job (.github/actions/drop-partial-dir).
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-cache.outcome == 'failure' || steps.bun-cache.outcome == 'cancelled' || steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        run: rm -rf ~/.bun/install/cache
+        uses: ./.github/actions/drop-partial-dir
+        with:
+          path: ~/.bun/install/cache
+          env-name: BUN_INSTALL_CACHE_DIR
 
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
@@ -1050,8 +1057,45 @@ jobs:
     permissions:
       contents: read
     steps:
+      # A terminal controller verdict already judges this exact head/base pair. Read it before materializing the
+      # merge: cmux#87551's second same-head router run (50761572898) spent 86 s on checkout before a pass.
+      # Fetch only the standalone trusted reader from the same published ref as ci-infra-lay (RFD 0284), with
+      # no checkout or token. A short unsuccessful read keeps the existing checkout, reader and fallback below.
+      - name: Probe controller static checks verdict before checkout
+        id: controller-precheckout
+        if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
+        timeout-minutes: 1
+        env:
+          BASH_ENV: ""
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          tmp="$(mktemp -d "$RUNNER_TEMP/controller-static.XXXXXX")" || exit 0
+          trap 'rm -rf "$tmp"' EXIT
+          if ! curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 3 --max-time 8 \
+            -o "$tmp/fleet_compile_result.py" \
+            https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/fleet_compile_result.py; then
+            echo "::notice title=Static checks::trusted reader unavailable; using the normal checkout"
+            exit 0
+          fi
+          # With --wait 2 the reader makes one short-hold query. Its HTTP timeout can exceed --wait; cap wall time.
+          word="$(timeout 20s python3 -I "$tmp/fleet_compile_result.py" --sha "$HEAD_SHA" --base "$BASE_SHA" \
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 2 --no-record 0 --queued-max 1)" || word=none
+          case "$word" in
+            pass)
+              echo "verdict=pass" >> "$GITHUB_OUTPUT"
+              echo "- static checks (changed inputs): passed on controller placement at \`$HEAD_SHA\` before checkout" >> "$GITHUB_STEP_SUMMARY" ;;
+            fail)
+              echo "::error title=Static checks (controller)::static checks failed at $HEAD_SHA on controller placement (see the controller log above)"
+              exit 1 ;;
+            *)
+              echo "::notice title=Static checks::no terminal controller verdict ($word); using the normal checkout" ;;
+          esac
+
       - name: Checkout the merge ref
-        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 5
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1060,7 +1104,7 @@ jobs:
           fetch-depth: 2
 
       - name: "Pool mirror: checkout the merge ref"
-        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 5
         env:
           SHA: ${{ github.sha }}
@@ -1069,7 +1113,7 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1081,7 +1125,7 @@ jobs:
       # A known running check and a definitive red verdict keep their existing handling.
       - name: Read controller static checks verdict
         id: controller
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
         timeout-minutes: 8
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1104,7 +1148,7 @@ jobs:
 
       - name: Key the fallback concurrency comparison
         id: concurrency-key
-        if: ${{ steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
         timeout-minutes: 1
         run: |
@@ -1116,7 +1160,7 @@ jobs:
 
       - name: Reuse the fallback concurrency comparison
         id: concurrency-result
-        if: ${{ steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != '' }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: ./.github/actions/tree-result
@@ -1127,7 +1171,7 @@ jobs:
 
       - name: Run the checks job's guards the change reaches
         id: static-guards
-        if: ${{ steps.controller.outputs.verdict != 'pass' }}
+        if: ${{ steps.controller-precheckout.outputs.verdict != 'pass' && steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 12
         env:
           CONCURRENCY_HIT: ${{ steps.concurrency-result.outcome == 'success' && steps.concurrency-result.outputs.hit == 'true' }}
@@ -1146,7 +1190,7 @@ jobs:
           python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" ${reuse[@]+"${reuse[@]}"}
 
       - name: Save the green fallback concurrency comparison
-        if: ${{ success() && steps.static-guards.outputs.concurrency_pass == 'true' }}
+        if: ${{ success() && steps.controller-precheckout.outputs.verdict != 'pass' && steps.static-guards.outputs.concurrency_pass == 'true' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: ./.github/actions/tree-result
@@ -1179,6 +1223,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Reused elastic workspaces with another sparse list trip actions/checkout ("Path ... not uptodate")
+      # and fall back to checking out all ~85k files (~25 s instead of ~2 s). Drop .git and seed the mirror.
+      - name: Drop a reused workspace's repository
+        if: ${{ runner.environment == 'self-hosted' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        run: &seed-reader-mirror |
+          rm -rf "$GITHUB_WORKSPACE/.git"
+          m="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}"
+          [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] && [ -e "$m/cmux-ready" ] && [ -d "$m/objects" ] || exit 0
+          git init -q "$GITHUB_WORKSPACE" && g=(git -C "$GITHUB_WORKSPACE") &&
+            "${g[@]}" config remote.origin.url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" &&
+            "${g[@]}" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' &&
+            printf '%s\n' "$m/objects" > "$GITHUB_WORKSPACE/.git/objects/info/alternates" &&
+            seed="$(GIT_AUTHOR_NAME=cmux-runner-pool GIT_AUTHOR_EMAIL=pool@cmux.invalid GIT_AUTHOR_DATE='1700000000 +0000' \
+              GIT_COMMITTER_NAME=cmux-runner-pool GIT_COMMITTER_EMAIL=pool@cmux.invalid GIT_COMMITTER_DATE='1700000000 +0000' \
+              "${g[@]}" commit-tree "$("${g[@]}" hash-object -w -t tree /dev/null)" -m 'cmux-runner-pool: empty seed HEAD')" &&
+            "${g[@]}" update-ref --no-deref HEAD "$seed" ||
+            rm -rf "$GITHUB_WORKSPACE/.git"
       - name: Checkout the reader
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1288,6 +1349,9 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - name: Drop a reused workspace's repository
+        if: ${{ runner.environment == 'self-hosted' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        run: *seed-reader-mirror
       - name: Checkout the reader
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1421,6 +1485,32 @@ jobs:
           persist-credentials: false
           # The base (HEAD^1) too: a red is judged against it.
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &settings-schema-sparse |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /cmux-tui/
+            /schemas/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
+            /Resources/cmux-themes/
+            /Resources/ghostty/themes/
+            /docs/mdm/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /examples/**/themes/*.json
+            /webviews/src/agent-session/shared/styles.css
+            /webviews/src/agent-session/acpmux/conversation/conversation.css
+            /webviews/src/pages/shared/desktop.css
+            /Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /scripts/cmux-next/cmux-config-schema-tests.sh
+            /scripts/cmux-next/cargo-locks.py
 
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1428,7 +1518,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *settings-schema-sparse
         run: *pool-checkout
 
       - name: Set up cmux-tui Rust
@@ -1731,7 +1821,7 @@ jobs:
           # mkdir+chown gave it to the first slot's user and the other 15 slots skipped the seed (job 141573963774).
           if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
           for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then cp -n "$have/$name" "$want/$name" 2>/dev/null || true; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$want (was $have)"
@@ -2139,6 +2229,27 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &cargo-locks-sparse |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /scripts/cmux-next/cargo-locks.py
+            /cmux-tui/
+            /cmux-next-ios/rust/
+            /cmux-screen/
+            /Native/
+            /first-party-apps/cloud/server/
+            /samples/apps/ssh-terminal/server/
+            /scripts/bench/phone-speed/
+            /scripts/cmux-next/rust-change-class/
+            /scripts/journeys/tui-kit/rust/
+            /scripts/measure/workspace-factory/
+            /services/iroh-relay-minter/
+            /workers/cmux-vm/cli/
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -2146,7 +2257,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *cargo-locks-sparse
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -2196,6 +2307,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Sparse checkout of TS_WORKSPACES directories, their declared extra inputs, and webviews'
+      # transitive imports (~34% of repo files; skips Swift/Rust/iOS/docs/vendor), cutting Checkout
+      # from 55-84 s to ~15 s and reusing the pool VM's sparse workspace cache.
       - name: Checkout
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 6
@@ -2203,6 +2317,63 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &compile-ts-sparse |
+            /*
+            !/*/
+            /.github/actions/ci-infra-lay/
+            /.github/actions/cache-restore/
+            /.github/actions/drop-partial-dir/
+            /scripts/
+            /agent-chat/
+            /backend/
+            /cmux-next-ios/backend/
+            /cmux-tui/bindings/typescript/
+            /cmux-tui/frontends/web/
+            /cmux-tui/crates/acpmux/spec/
+            /cmux-tui/crates/cmux-pane-protocol/spec/
+            /cmux-tui/crates/cmux-transport/tests/vectors/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
+            /mux/
+            /workers/ci-artifacts/
+            /workers/cmux-actions/
+            /workers/cmux-vm/
+            /workers/iroh-v2/
+            /workers/presence/
+            /experiments/cmux-vnc-ios/signal/
+            /webviews/
+            /clients/ts/
+            /libs/integrations-core/
+            /libs/svix-webhook/
+            /libs/vm-instance-identity/
+            /config/vite-plus/
+            /images/cmux-vm/promote.ts
+            /web/bun.lock
+            /web/messages/
+            /web/data/
+            /web/services/
+            /web/dashboard-app/screens/mobile-devices/
+            /schemas/
+            /examples/
+            /Resources/markdown-viewer/
+            /release-notes/
+            /Packages/Shared/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json
+            /first-party-apps/
+            /design/icons/neko-candidates/
+            /Native/OptChat/optchat-chief/inspector/
+            /cmux-next-ios/contract/telemetry/
+            /cmux-tui/spec/page-router.json
+            /cmux-tui/crates/acpmux-book/src/translate/fixtures/
+            /cmux-tui/crates/acpmux/src/agent_text_cases.json
+            /cmux-tui/crates/acpmux/src/tool_mention_cases.json
+            /cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json
+            /cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json
+            /cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -2210,7 +2381,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *compile-ts-sparse
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -2241,6 +2412,13 @@ jobs:
           bun-version: "1.4.4"
           no-cache: true
 
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
@@ -2259,7 +2437,7 @@ jobs:
       # from the registry.
       - name: Restore the Bun package cache from R2
         id: bun-r2
-        if: ${{ steps.bun-warm.outputs.warm != 'true' }}
+        if: ${{ steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -2272,11 +2450,14 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # A restore stopped at its bound can leave a half-extracted cache. Bun would trust it, so the install
-      # starts from an empty one instead.
+      # starts from an empty one instead, and never fails the job (.github/actions/drop-partial-dir).
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        run: rm -rf ~/.bun/install/cache
+        uses: ./.github/actions/drop-partial-dir
+        with:
+          path: ~/.bun/install/cache
+          env-name: BUN_INSTALL_CACHE_DIR
 
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Foundation
 
 // ACP data as acpmux relays it (cmux-tui/crates/acpmux/docs/acpmux-schema.json,
@@ -491,6 +492,64 @@ public struct ACPPermissionOption: Hashable, Sendable, Codable, Identifiable {
     }
 }
 
+/// acpmux's marker on the ask it raises when macOS refused an agent's file read on the Mac
+/// (cmux-tui acpmux `hub/permissions/external.rs`): `toolCall._meta.acpmux.externalAccess`
+/// `{kind, target, operation, platform}`. Decoded as strictly as the Mac's agent pane does
+/// (webviews `permissions/externalAccess.ts`): any other shape is no marker, so arbitrary tool
+/// text never turns an ask into an access card. acpmux strips a marker it didn't raise itself.
+public struct ACPExternalAccess: Hashable, Sendable, Codable {
+    public enum Kind: String, Hashable, Sendable, Codable {
+        /// The folder's own switch in Files & Folders (Desktop, Documents, ...).
+        case filesAndFolders = "files_and_folders"
+        /// Full Disk Access (other apps' data).
+        case fullDiskAccess = "full_disk_access"
+    }
+
+    public var kind: Kind
+    /// The absolute path the agent tried to read.
+    public var target: String
+    /// `read_text_file`, the only operation acpmux raises this for.
+    public var operation: String
+    /// `macos`.
+    public var platform: String
+
+    public init(kind: Kind, target: String, operation: String = "read_text_file", platform: String = "macos") {
+        self.kind = kind
+        self.target = target
+        self.operation = operation
+        self.platform = platform
+    }
+
+    /// The marker of a `session/request_permission` tool call, or nil.
+    public init?(toolCall: JSONValue) {
+        guard let value = toolCall["_meta"]?["acpmux"]?["externalAccess"],
+              let kind = value["kind"]?.stringValue.flatMap(Kind.init(rawValue:)),
+              let target = value["target"]?.stringValue, target.hasPrefix("/"),
+              value["operation"]?.stringValue == "read_text_file",
+              value["platform"]?.stringValue == "macos" else { return nil }
+        self.init(kind: kind, target: target)
+    }
+
+    /// The privacy setting that opens it, with the folder named from the path when it is one
+    /// macOS asks about by name.
+    public var access: MacPrivacyAccess {
+        switch kind {
+        case .filesAndFolders: .filesAndFolders(kind: MacPrivacyAccess.folderKind(ofPath: target))
+        case .fullDiskAccess: .fullDisk
+        }
+    }
+
+    /// "cmux needs access to <path>", as the Mac's agent pane titles the card.
+    public var title: String { MacPrivacyAccess.externalTitle(target: target) }
+
+    /// What to allow on which Mac ("your Mac" when its name is unknown), where that is, and what
+    /// Allow once does: one line each.
+    public func explanation(macName: String?) -> [String] {
+        let mac = macName.flatMap { $0.isEmpty ? nil : $0 } ?? MacPrivacyAccess.yourMac
+        return [access.title(macName: mac), access.settingsPath, MacPrivacyAccess.externalRetry]
+    }
+}
+
 /// `session/request_permission` as acpmux relays it (`_acpmux/permission_pending`).
 public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
     public var id: String
@@ -504,15 +563,20 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
     /// headline in place of "<agent> wants to …", with the tool call's title as its plain body.
     /// Nil for every ask from an agent.
     public var heading: String?
+    /// A read macOS blocked on the Mac, raised by acpmux itself (`_meta.acpmux.externalAccess`,
+    /// `ACPExternalAccess`): the card says which privacy setting on which Mac opens it. Nil for any
+    /// other ask.
+    public var externalAccess: ACPExternalAccess?
 
     public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil,
-                heading: String? = nil) {
+                heading: String? = nil, externalAccess: ACPExternalAccess? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
         self.cwd = cwd
         self.plan = plan
         self.heading = heading
+        self.externalAccess = externalAccess
     }
 
     /// The plan of a `session/request_permission` tool call, as the Mac pane reads it (webviews
@@ -624,7 +688,7 @@ public struct ACPMode: Hashable, Sendable, Codable, Identifiable {
 extension ACPMode {
     /// The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux (`hub/start_mode.rs`)
     /// and the Mac (`AgentPaneModeConfirmation`) apply.
-    static let fullAccessMarkers = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions"]
+    static let fullAccessMarkers = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions", "allowall"]
 
     /// A mode that skips every approval: lowercased, without `-`, `_` or spaces, it contains a marker.
     public static func isFullAccess(_ id: String) -> Bool {

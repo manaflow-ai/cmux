@@ -843,10 +843,7 @@ impl Hub {
         // running turn and is reported separately as `loopEpisode`.
         let stuck =
             (m.status != SessionStatus::Closed).then(|| m.harness_failures.stuck()).flatten();
-        let stopping = turn.as_ref().is_some_and(|t| {
-            session.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
-                == Some(t.turn_id.as_str())
-        });
+        let stopping = turn.as_ref().is_some_and(|t| session.marked_stopping(&t.turn_id));
         let summary = SessionSummary {
             session_id: m.id.clone(),
             name: m.name.clone(),
@@ -1271,6 +1268,9 @@ impl Hub {
         v.set("gitHead", json!(m.git_head));
         // What the session's turns cost together (`turn_usage.rs`).
         v.set("totals", json!(m.totals));
+        // What this chat keeps in acpmux's store, as the last store pass measured it
+        // (`session_store.rs`): a quiet status for Session Info, never a notice in the chat.
+        v.set("store", crate::session_store::session_json(&session.id));
         // The sub-session limits in force and where each comes from (`subsessions.rs`).
         v.set("subsessionLimits", self.subsession_limits_value(&m));
         let mut pending = session.permissions.lock().unwrap().pending_records();
@@ -1491,7 +1491,7 @@ impl Hub {
             // Startup phases, memory, list rebuilds and each connection's queued bytes
             // (`gauges.rs`, `server/queue_gauge.rs`): atomics and short locks no request holds.
             "gauges": ({
-                let mut gauges = crate::gauges::daemon_status();
+                let mut gauges = crate::server::queue_gauge::daemon_status();
                 gauges["v2SnapshotDamagedFrames"] = json!(self.events.damaged_snapshot_frames());
                 // The v2 list stream on peer links: frames dropped, held bytes (`link_v2.rs`).
                 if let Some(gauges) = gauges.as_object_mut() {

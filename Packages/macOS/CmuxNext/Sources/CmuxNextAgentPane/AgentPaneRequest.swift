@@ -216,6 +216,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case sandboxState(wait: Bool)
     /// `cloudMachine.list|mcpServers`: the account's Cloud state/plan/team/MCP servers (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
+    /// `cloud.hybrid.keepCount`: the Rust-owned Keep Running count for Session Info.
+    case cloudHybridKeepCount(AgentPaneCloudHybridKeepCountRequest)
     /// `cloud.repo.*`: Cloud repository actions forwarded over the owning daemon connection (``AgentPaneCloudRepositoryRequest``).
     case cloudRepository(AgentPaneCloudRepositoryRequest)
     /// The new chat folder picker's GitHub section (``AgentPaneGitHubRequest``, ``AgentPaneModel/gitHub``).
@@ -470,9 +472,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case composerSetting(path: [String], show: Bool)
     /// `pane.setDisplay {key, value}`: the ··· menu's Text & Width popover writes one `agentPane.display.*`
     /// key (``AgentPaneDisplaySetting/writablePath(_:)``); a null value removes it.
-    /// `pane.setAttachmentView {view}` writes `agentPane.attachmentView` the same way (`inline`, `strip` or `both`),
-    /// and `pane.setComposerRing {ring}` writes `agentPane.composerRing` (`context` or `planUsage`),
-    /// and `pane.setDictationSource {source}` writes `agentPane.dictationSource`.
+    /// `pane.setAttachmentView {view}`, `pane.setComposerRing {ring}`, `pane.setDictationSource {source}`,
+    /// and `pane.setFollowUpMode {mode}` write their `agentPane.*` keys the same way.
     case displaySetting(path: [String], value: JSONValue?)
     /// `tips.state`: read the feature tip records, keep one, or ask to show a tip
     /// (``AgentPaneFeatureTipRecords``).

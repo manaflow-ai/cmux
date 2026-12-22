@@ -1,6 +1,201 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.navigation.workspaces": {
+      "comment": "Title of the list of workspaces on connected Macs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Workspaces"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Arbeitsbereiche"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Espaces de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مساحات العمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Espacios de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "워크스페이스"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペース"}}
+      }
+    },
+    "mobile.navigation.workspacesTab": {
+      "comment": "Short title for the Workspaces tab in the bottom bar.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Workspaces"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bereiche"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Espaces"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المساحات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Espacios"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "워크스페이스"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペース"}}
+      }
+    },
+    "mobile.navigation.settings": {
+      "comment": "Title of the Settings screen and its tab.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Settings"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Einstellungen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Réglages"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الإعدادات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ajustes"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "設定"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设置"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "설정"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "設定"}}
+      }
+    },
+    "mobile.navigation.teams": {
+      "comment": "Button opening the team sidebar.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Teams"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Teams"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Équipes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الفِرق"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Equipos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "團隊"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "团队"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "팀"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "チーム"}}
+      }
+    },
+    "mobile.stamp.now": {
+      "comment": "Activity less than a minute ago, also read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "now"}},
+        "de": {"stringUnit": {"state": "translated", "value": "jetzt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "maintenant"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الآن"}},
+        "es": {"stringUnit": {"state": "translated", "value": "ahora"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "現在"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "现在"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "지금"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "たった今"}}
+      }
+    },
+    "mobile.stamp.minutes": {
+      "comment": "Compact elapsed time in minutes.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%lldm"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%lld Min."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%lld min"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%lld د"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%lld min"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%lld 分鐘"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 分钟"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld분"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld分"}}
+      }
+    },
+    "mobile.stamp.hours": {
+      "comment": "Compact elapsed time in hours.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%lldh"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%lld Std."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%lld h"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%lld س"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%lld h"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%lld 小時"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 小时"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld時間"}}
+      }
+    },
+    "mobile.stamp.days": {
+      "comment": "Compact elapsed time in days.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%lldd"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%lld T."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%lld j"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%lld ي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%lld d"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%lld 天"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 天"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld일"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld日"}}
+      }
+    },
+    "mobile.presence.online": {
+      "comment": "Mac connection state.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Online"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Online"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En ligne"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متصل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "En línea"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "線上"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在线"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "온라인"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オンライン"}}
+      }
+    },
+    "mobile.presence.offline": {
+      "comment": "Mac connection state.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Offline"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Offline"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Hors ligne"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متصل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sin conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "離線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "离线"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "오프라인"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オフライン"}}
+      }
+    },
+    "mobile.presence.justNow": {
+      "comment": "Mac last seen less than a minute ago.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last seen just now"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gerade eben gesehen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vu à l’instant"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "آخر ظهور الآن"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Visto ahora mismo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "剛剛在線上"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "刚刚在线"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "방금 접속"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "たった今オンライン"}}
+      }
+    },
+    "mobile.presence.elapsed": {
+      "comment": "Last Mac activity with an abbreviated duration, such as 4m.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last seen %@ ago"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zuletzt vor %@ gesehen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vu il y a %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "آخر ظهور قبل %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Visto hace %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "上次上線於 %@ 前"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上次在线于 %@ 前"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막 접속 %@ 전"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最終接続 %@前"}}
+      }
+    },
+    "mobile.presence.date": {
+      "comment": "Last Mac activity with a calendar date.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last seen %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zuletzt gesehen am %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vu le %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "آخر ظهور في %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Visto el %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "上次上線 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上次在线 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막 접속 %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最終接続 %@"}}
+      }
+    },
     "mobile.devices.removal.supported": {
       "extractionState": "manual",
       "localizations": {
@@ -287,15 +482,15 @@
       "comment": "Toast detail: this iPhone has no link to the Mac (its name) now.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "This iPhone isn't connected to %@ right now."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist gerade nicht mit %@ verbunden."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Cet iPhone n’est pas connecté à %@ pour le moment."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بـ %@ الآن."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Este iPhone no está conectado a %@ en este momento."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 iPhone 目前未連線到 %@。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 iPhone 目前未连接到 %@。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone은 지금 %@에 연결되어 있지 않습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この iPhone は現在 %@ に接続されていません。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "This iPad isn't connected to %@ right now."}}, "other": {"stringUnit": {"state": "translated", "value": "This iPhone isn't connected to %@ right now."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dieses iPad ist gerade nicht mit %@ verbunden."}}, "other": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist gerade nicht mit %@ verbunden."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Cet iPad n’est pas connecté à %@ pour le moment."}}, "other": {"stringUnit": {"state": "translated", "value": "Cet iPhone n’est pas connecté à %@ pour le moment."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "هذا الـ iPad غير متصل بـ %@ الآن."}}, "other": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بـ %@ الآن."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Este iPad no está conectado a %@ en este momento."}}, "other": {"stringUnit": {"state": "translated", "value": "Este iPhone no está conectado a %@ en este momento."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "這部 iPad 目前未連線到 %@。"}}, "other": {"stringUnit": {"state": "translated", "value": "這部 iPhone 目前未連線到 %@。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "这台 iPad 目前未连接到 %@。"}}, "other": {"stringUnit": {"state": "translated", "value": "这台 iPhone 目前未连接到 %@。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad은 지금 %@에 연결되어 있지 않습니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone은 지금 %@에 연결되어 있지 않습니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "この iPad は現在 %@ に接続されていません。"}}, "other": {"stringUnit": {"state": "translated", "value": "この iPhone は現在 %@ に接続されていません。"}}}}}
       }
     },
     "mobile.workspaceCreation.macBusy": {
@@ -329,18 +524,18 @@
       }
     },
     "mobile.workspaceCreation.task.composer": {
-      "comment": "Toast: New Task couldn't start on the Mac (its name); the task is back in the New Task composer.",
+      "comment": "Toast: a new task couldn't start on the Mac (its name); its prompt is back in the Workspaces list's composer bar.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the task on %@. It's back in New Task."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe konnte auf %@ nicht gestartet werden. Sie ist wieder in „Neue Aufgabe“."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lancer la tâche sur %@. Elle est de retour dans Nouvelle tâche."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المهمة على %@. أُعيدت إلى «مهمة جديدة»."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar la tarea en %@. Volvió a Nueva tarea."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上開始任務。任務已回到「新任務」。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上开始任务。任务已回到“新任务”。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업을 시작하지 못했습니다. 새 작업으로 돌아갔습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。「新しいタスク」に戻しました。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the task on %@. It's back in the composer."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe konnte auf %@ nicht gestartet werden. Sie ist wieder im Eingabefeld."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lancer la tâche sur %@. Elle est de retour dans le champ de saisie."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المهمة على %@. أُعيدت إلى حقل الكتابة."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar la tarea en %@. Volvió al campo de texto."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上開始任務。任務已回到輸入列。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上开始任务。任务已回到输入栏。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업을 시작하지 못했습니다. 입력창으로 돌아갔습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。入力欄に戻しました。"}}
       }
     },
     "mobile.workspaceCreation.task.drafts": {
@@ -2424,6 +2619,1206 @@
           "stringUnit": {
             "state": "translated",
             "value": "اخترت عدم الوثوق بـ %1$@، لذا لم يبدأ %2$@."
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.allowFullDisk": {
+      "comment": "What the person allows on a Mac before a protected place opens. The argument is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give cmux Full Disk Access on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib cmux auf %@ Festplattenvollzugriff"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accordez à cmux l’accès complet au disque sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "امنح cmux الوصول الكامل إلى القرص على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dale a cmux acceso total al disco en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上給予 cmux「完整磁碟取用權限」"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上给予 cmux“完全磁盘访问权限”"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 cmux에 전체 디스크 접근 권한을 주세요"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ で cmux にフルディスクアクセスを許可してください"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.where.filesAndFolders": {
+      "comment": "Where the Files & Folders setting is on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the Mac: System Settings > Privacy & Security > Files & Folders"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Mac: Systemeinstellungen > Datenschutz & Sicherheit > Dateien & Ordner"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sur le Mac : Réglages Système > Confidentialité et sécurité > Fichiers et dossiers"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "على جهاز Mac: إعدادات النظام > الخصوصية والأمن > الملفات والمجلدات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En el Mac: Ajustes del Sistema > Privacidad y seguridad > Archivos y carpetas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上：系統設定 > 隱私權與安全性 > 檔案與檔案夾"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上：系统设置 > 隐私与安全性 > 文件与文件夹"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서: 시스템 설정 > 개인정보 보호 및 보안 > 파일 및 폴더"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で：システム設定 > プライバシーとセキュリティ > ファイルとフォルダ"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.where.fullDisk": {
+      "comment": "Where the Full Disk Access setting is on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the Mac: System Settings > Privacy & Security > Full Disk Access"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Mac: Systemeinstellungen > Datenschutz & Sicherheit > Festplattenvollzugriff"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sur le Mac : Réglages Système > Confidentialité et sécurité > Accès complet au disque"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "على جهاز Mac: إعدادات النظام > الخصوصية والأمن > الوصول الكامل إلى القرص"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En el Mac: Ajustes del Sistema > Privacidad y seguridad > Acceso total al disco"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上：系統設定 > 隱私權與安全性 > 完整磁碟取用權限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上：系统设置 > 隐私与安全性 > 完全磁盘访问权限"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서: 시스템 설정 > 개인정보 보호 및 보안 > 전체 디스크 접근 권한"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で：システム設定 > プライバシーとセキュリティ > フルディスクアクセス"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.allowThisFolder": {
+      "comment": "What the person allows on a Mac when the folder's name is unknown. The argument is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow cmux to access this folder on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube cmux den Zugriff auf diesen Ordner auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez cmux à accéder à ce dossier sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اسمح لـ cmux بالوصول إلى هذا المجلد على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite que cmux acceda a esta carpeta en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許 cmux 取用 %@ 上的這個檔案夾"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 cmux 访问 %@ 上的这个文件夹"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 cmux가 이 폴더에 접근하도록 허용하세요"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ で cmux にこのフォルダへのアクセスを許可してください"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.allowFolders": {
+      "comment": "What the person allows on a Mac in Files & Folders. First argument: one or more folder names as a list (Desktop, Documents and Downloads); second: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow cmux to access %1$@ on %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube cmux den Zugriff auf %1$@ auf %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez cmux à accéder à %1$@ sur %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اسمح لـ cmux بالوصول إلى %1$@ على %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite que cmux acceda a %1$@ en %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許 cmux 取用 %2$@ 上的「%1$@」"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 cmux 访问 %2$@ 上的“%1$@”"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@에서 cmux가 %1$@에 접근하도록 허용하세요"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ で cmux に %1$@ へのアクセスを許可してください"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.needsFilesAndFolders": {
+      "comment": "A locked folder row in Browse Folders: its own Files & Folders switch on the Mac opens it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs Files & Folders Access"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benötigt Zugriff unter „Dateien & Ordner“"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requiert l’accès Fichiers et dossiers"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتطلب الوصول إلى الملفات والمجلدات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requiere acceso a Archivos y carpetas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要「檔案與檔案夾」取用權限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要“文件与文件夹”访问权限"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일 및 폴더 접근 권한 필요"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ファイルとフォルダ」へのアクセスが必要"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.desktop": {
+      "comment": "The Desktop folder on a Mac, as macOS names it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schreibtisch"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bureau"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سطح المكتب"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escritorio"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데스크탑"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デスクトップ"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.documents": {
+      "comment": "The Documents folder on a Mac, as macOS names it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dokumente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المستندات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documentos"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文稿"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書類"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.downloads": {
+      "comment": "The Downloads folder on a Mac, as macOS names it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Téléchargements"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التنزيلات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載項目"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロード"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.pictures": {
+      "comment": "The Pictures folder on a Mac, as macOS names it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pictures"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bilder"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Images"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الصور"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imágenes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピクチャ"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.music": {
+      "comment": "The Music folder on a Mac, as macOS names it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Music"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Musik"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Musique"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الموسيقى"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Música"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音樂"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音乐"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음악"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ミュージック"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.movies": {
+      "comment": "The Movies folder on a Mac, as macOS names it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movies"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filme"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Films"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الأفلام"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Películas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동영상"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ムービー"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.iCloudDrive": {
+      "comment": "iCloud Drive on a Mac (Apple's product name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 雲碟"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 云盘"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Drive"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.cloudStorage": {
+      "comment": "Cloud storage providers' folders on a Mac (Dropbox, Google Drive, ...).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud Storage"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud-Speicher"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stockage cloud"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التخزين السحابي"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Almacenamiento en la nube"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端儲存空間"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云存储"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "클라우드 저장 공간"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウドストレージ"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.volumes": {
+      "comment": "Other disks attached to a Mac, as macOS's Files & Folders names them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removable Volumes"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wechselmedien"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volumes amovibles"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وحدات التخزين القابلة للإزالة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volúmenes extraíbles"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可移除的卷宗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可移除宗卷"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이동식 볼륨"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リムーバブルボリューム"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.network": {
+      "comment": "Network disks on a Mac, as macOS's Files & Folders names them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network Volumes"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Netzwerkvolumes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volumes réseau"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وحدات تخزين الشبكة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volúmenes de red"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網路卷宗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络宗卷"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "네트워크 볼륨"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネットワークボリューム"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.folder.appData": {
+      "comment": "Other apps' data folders on a Mac (Mail, Messages, Safari, app containers).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Data"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App-Daten"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Données d’apps"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بيانات التطبيقات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datos de apps"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 資料"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 数据"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱 데이터"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App データ"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.external.title": {
+      "comment": "An agent's read macOS blocked on the Mac (the Mac's agent pane says the same). The argument is the file's path.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux needs access to %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux braucht Zugriff auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux a besoin d'accéder à %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحتاج cmux إلى الوصول إلى %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux necesita acceso a %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 需要存取 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 需要访问 %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 %@에 접근해야 합니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux は %@ へのアクセスが必要です"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.external.retry": {
+      "comment": "Under an agent's blocked read: Allow once (the card's button) tries the read again once the Mac allows it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS blocked this read. Once it's allowed on the Mac, Allow once tries it again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS hat diesen Lesezugriff blockiert. Sobald er auf dem Mac erlaubt ist, versucht „Allow once“ es erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS a bloqué cette lecture. Une fois l’accès autorisé sur le Mac, « Allow once » réessaie."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حظر macOS هذه القراءة. بعد السماح بها على جهاز Mac، يعيد «Allow once» المحاولة."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS bloqueó esta lectura. Cuando se permita en el Mac, «Allow once» lo vuelve a intentar."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 已阻擋這次讀取。在 Mac 上允許後，「Allow once」會再試一次。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 阻止了这次读取。在 Mac 上允许后，“Allow once”会再试一次。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS가 이 읽기를 차단했습니다. Mac에서 허용한 후 'Allow once'를 누르면 다시 시도합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS がこの読み取りをブロックしました。Mac で許可したあと「Allow once」で再試行します。"
+          }
+        }
+      }
+    },
+    "mobile.macPrivacy.yourMac": {
+      "comment": "Stands in for the Mac's name (Allow cmux to access Documents on your Mac) when the phone doesn't know it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "your Mac"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "deinem Mac"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "votre Mac"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جهاز Mac الخاص بك"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tu Mac"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お使いの Mac"
           }
         }
       }

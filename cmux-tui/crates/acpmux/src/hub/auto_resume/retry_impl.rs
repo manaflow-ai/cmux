@@ -3,6 +3,19 @@
 use super::*;
 
 impl Hub {
+    /// A Stop for this prompt follows its root across attempts, including
+    /// admission as a steer while a different prompt owns the active turn.
+    pub(in crate::hub) fn prompt_is_stopped(
+        &self,
+        session: &Session,
+        prompt_id: &str,
+    ) -> Result<bool, RpcError> {
+        Ok(self
+            .prompt_stop_set(session)?
+            .as_ref()
+            .is_some_and(|roots| roots.contains(split_attempt(prompt_id).0)))
+    }
+
     /// Starts the chat's turn (`run_prompt`). A continuation (`after` its cut turn) that Stop
     /// or close overtook since it fired is refused instead, in one step with Stop's check. A
     /// prompt that never waits (`exclusive`, `PromptOptions::no_queue`) is refused `retry.busy`
@@ -25,11 +38,7 @@ impl Hub {
         if session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(superseded());
         }
-        if self
-            .prompt_stop_set(session)?
-            .as_ref()
-            .is_some_and(|roots| roots.contains(split_attempt(&turn.prompt_id).0))
-        {
+        if self.prompt_is_stopped(session, &turn.prompt_id)? {
             return Err(super::super::turns::stopped_before_prompt());
         }
         Self::compaction_started(session, &turn);
@@ -270,6 +279,9 @@ impl Hub {
             return;
         }
         let mut provenance = json!({"kind": "auto_resume", "promptId": root, "attempt": attempt, "turnId": cut_turn});
+        if reason == "agent_exited" {
+            provenance.set("reason", json!(reason));
+        }
         if let Some(from) = cut.from {
             provenance.set("from", json!(from));
         }
@@ -293,13 +305,8 @@ impl Hub {
             ..PromptOptions::default()
         };
         // A cut `/compact` goes again as itself: the chat still needs compacting.
-        let mut text =
+        let text =
             cut.slash.map_or_else(|| continue_text_for(session, cut.error, reason), str::to_owned);
-        // A dead agent took the steers it had not read with it (`unread_steers.rs`). A live one
-        // still holds them and runs them itself (`carried_turn.rs`).
-        if reason == "agent_exited" {
-            text = unread_steers::with_unread(text, &self.unread_steers(&session.id, cut_turn));
-        }
         let blocks = vec![json!({"type": "text", "text": text})];
         // An agent sent through an earlier daemon's vault egress proxy cannot reach it
         // (`ECONNREFUSED`, or a CA it does not trust): retrying in that process fails the same
@@ -384,6 +391,7 @@ impl Hub {
         }
         #[cfg(test)]
         after_finish_replaced_check();
+        let notice_result = result.clone();
         let skipped = |why: &str| json!({"promptId": root, "attempt": attempt, "turnId": cut_turn, "skipped": why});
         match result {
             Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled") => {
@@ -407,6 +415,7 @@ impl Hub {
             },
         }
         drop(_pending);
+        self.inbox_auto_resume_done(session, root, notice_result);
         // A refused retry never reached turn completion. Its model still needs to go back
         // if the retry already installed a provider-requested fallback.
         if !accepted {

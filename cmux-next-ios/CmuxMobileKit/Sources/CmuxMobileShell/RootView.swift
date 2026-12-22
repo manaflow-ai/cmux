@@ -151,7 +151,7 @@ public struct RootView: View {
             theme.colors.bg.color.ignoresSafeArea()
             #if DEBUG
             // `-cmux-scroll-edge-probe`: the scroll edge effects on screen, for UI tests.
-            if ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
+            if #available(iOS 26, *), ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
             #endif
             if launchFinished {
                 Group {
@@ -426,14 +426,21 @@ public struct RootView: View {
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
         if let step = options.setupStep {
             return SetupFlow.captureSteps(sellsPlans: offeredBilling != nil,
-                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue)
+                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue,
+                                          diagnostics: offersDiagnostics || step == SetupFlow.Step.diagnostics.rawValue)
         }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
         return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true,
-                                           permissions: PermissionsOnboardingVariant.current())
+                                           permissions: PermissionsOnboardingVariant.current(), offersDiagnostics: offersDiagnostics)
+    }
+
+    /// Setup's optional Share diagnostics page: every build and account, cmux team included, while no choice is stored
+    /// (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``).
+    private var offersDiagnostics: Bool {
+        DiagnosticsSharingMode.offersOnboardingChoice()
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
@@ -538,7 +545,8 @@ public struct RootView: View {
                                    macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: offeredBilling != nil,
-                                   permissions: PermissionsOnboardingVariant.current())
+                                   permissions: PermissionsOnboardingVariant.current(),
+                                   offersDiagnostics: offersDiagnostics)
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).

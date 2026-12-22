@@ -14,6 +14,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextImportCards
+import CmuxNextMacScreen
 import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -34,12 +35,42 @@ final class AppOnboardingServices: OnboardingServices {
     /// Folder grants: a browser's profiles are read only after the person picked its folder.
     private let folderAccess = BrowserFolderAccess()
 
+    static let profileUpload = ProtectedProfileUpload(safariRead: { store in
+        await MacScreenHelper.bundled()?.safariImportData(store)
+    })
+    private(set) var safariImportHelperURL: URL?
+
     /// None while `browser.import.enabled` is off: nothing reads another browser's folders.
     func detectBrowsers() async -> [BrowserSource] {
-        guard services.browserImportEnabled else { return [] }
-        return await folderAccess.detect()
+        guard services.browserImportEnabled else {
+            safariImportHelperURL = nil
+            return []
+        }
+        var sources = await folderAccess.detect()
+        guard !Task.isCancelled else { return sources }
+        guard let index = sources.firstIndex(where: { $0.browser == .safari && $0.needsFullDiskAccess }),
+              let directory = sources[index].profiles.first?.path else {
+            safariImportHelperURL = nil
+            return sources
+        }
+        let access = await Self.safariAccess(at: directory)
+        guard !Task.isCancelled else { return sources }
+        safariImportHelperURL = access?.app
+        if let access { sources[index].applySafariAccess(bookmarks: access.bookmarks, history: access.history) }
+        return sources
     }
+    @concurrent private static func safariAccess(at directory: URL) async -> (app: URL, bookmarks: Bool, history: Bool)? {
+        await MacScreenHelper.bundled()?.safariImportAccess(for: directory)
+    }
+
+    func canReadSafari(at directory: URL) async -> Bool {
+        guard services.browserImportEnabled, let helper = safariImportHelperURL,
+              let access = await Self.safariAccess(at: directory), access.app == helper else { return false }
+        return access.bookmarks || access.history
+    }
+
     func browsersAwaitingAccess() async -> [ImportBrowser] { await folderAccess.awaiting() }
+    func offerInstallImportAtLaunch() async { await ImportSuggestionsCenter.shared.offerInstallImportAtLaunch(byDefault: classicMigrationRunsAtLaunch) } // once: another cmux install's settings (`cmux import offer`), gated as the classic migration is
     func accessFolder(for browser: ImportBrowser) -> URL? { folderAccess.folder(browser) }
     func requestFolderAccess(for browser: ImportBrowser) async -> Bool { await folderAccess.request(browser) }
 
@@ -131,7 +162,12 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     var daemon: DaemonService { services.daemon }
     var settings: SettingsController? { services.settings }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { services.cache.existingBrowser(tabID) }
-    func localBrowserTabIDs() -> [String] { activeOnboardingController()?.state.localBrowserTabs.all.flatMap { $0.tabs.map(\.id) } ?? [] }
+    func localBrowserTabIDs() -> [String] {
+        // The live homepage stays in the background showcase. Only the current
+        // workspace's tabs can satisfy the later "visit a website" step.
+        guard let controller = activeOnboardingController() else { return [] }
+        return mountedPaneIDs().flatMap { controller.state.localBrowserTabs[$0].map(\.id) }
+    }
     func browserTabCurrentURL(_ tab: TabModel) -> String { services.browserProfiles.currentURL(of: tab) }
     func isStandInPane(_ paneID: PaneID) -> Bool { ProvisionalPane.isStandIn(paneID) }
     func paneHandle(id: String) -> PaneID? { paneController(id: id)?.pane.handle }
@@ -161,11 +197,19 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func splashSidebarMetricsData() -> Data? { guard let c = activeOnboardingController(), !c.sidebar.model.isHidden, !c.state.sidebarHidden else { return nil }; c.root.layoutSubtreeIfNeeded(); return c.sidebar.container.sidebarView.splashGeometryJSON(dividerX: c.root.contentHost.frame.minX, toggleFrame: c.root.sidebarToggleFrame, backFrame: c.root.historyButtonFrame(.back), forwardFrame: c.root.historyButtonFrame(.forward)) }
     func setSidebarVisible(_ visible: Bool, animated: Bool) { guard let c = activeOnboardingController() else { return }; let w = Double(c.sidebar.model.width) >= 160 ? Double(c.sidebar.model.width) : 222; if animated { c.sidebar.model.width = w; c.sidebar.model.presentation = visible ? .shown : .hidden; c.state.sidebarHidden = !visible; c.root.sidebarHidden = !visible; c.window?.layoutIfNeeded() } else { c.sidebar.restore(width: w, hidden: !visible); c.state.sidebarHidden = !visible; c.root.sidebarHidden = !visible; c.root.layoutSubtreeIfNeeded(); c.relayoutTopRowStrips() } }
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect? { guard let c = activeOnboardingController(), !c.state.sidebarHidden, let win = c.window, let r = c.sidebar.container.sidebarView.rowFrameOnScreen(for: CmuxNextSidebar.WorkspaceID(workspaceID)) else { return nil }; return NSRect(x: r.minX - win.frame.minX, y: r.minY - win.frame.minY, width: r.width, height: r.height) }
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?) { if let ids { activeOnboardingController()?.state.onboardingVisibleWorkspaceIDs = ids } else { for c in services.windows.controllers where c.state.onboardingVisibleWorkspaceIDs != nil { c.state.onboardingVisibleWorkspaceIDs = nil } } }
+    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?, first: String?) {
+        if let ids {
+            activeOnboardingController()?.state.tourSidebar = TourSidebar(members: ids, first: first)
+        } else {
+            for controller in services.windows.controllers where controller.state.tourSidebar != nil {
+                controller.state.tourSidebar = nil
+            }
+        }
+    }
     func setNewTabPrewarm(count: Int?) { services.newTabSpares.setOnboardingPrewarm(count: count, in: count == nil ? nil : activeOnboardingController()?.window) }
     func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: AppOnboardingServices(owner: self), step: .makeItYours, choices: firstRunChoices) }
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { signInHarnesses.agentIcon(agent, side: side) }
-    func setActionLock(active: Bool, allowedActionIDs: Set<String>, isInternalAllowed: @escaping @MainActor () -> Bool, onBlocked: (@MainActor () -> Void)?) { guard active else { services.registry.onboardingActionAllowed = nil; services.registry.onOnboardingActionRejected = nil; return }; let always: Set<String> = ["quit", "about", "copy", "paste", "cut", "selectAll", "undo", "redo"]; services.registry.onboardingActionAllowed = { id, _ in isInternalAllowed() || always.contains(id.rawValue) || allowedActionIDs.contains(id.rawValue) }; services.registry.onOnboardingActionRejected = { _, inv in if inv.origin == .user { onBlocked?() } } }
+    func setActionLock(active: Bool, allowedActionIDs: Set<String>, isInternalAllowed: @escaping @MainActor () -> Bool, onBlocked: (@MainActor () -> Void)?) { let lockedCtrl = active ? activeOnboardingController() : nil; for c in services.windows.controllers { c.sidebar.model.isOnboardingLocked = (c === lockedCtrl) }; guard active else { services.registry.onboardingActionAllowed = nil; services.registry.onOnboardingActionRejected = nil; return }; let always: Set<String> = ["quit", "about", "copy", "paste", "cut", "selectAll", "undo", "redo"]; services.registry.onboardingActionAllowed = { id, _ in isInternalAllowed() || always.contains(id.rawValue) || allowedActionIDs.contains(id.rawValue) }; services.registry.onOnboardingActionRejected = { _, inv in if inv.origin == .user { onBlocked?() } } }
     func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool { var inv = ActionInvocation(target: paneTargetID.map { ActionTargetRef(kind: .pane, id: $0) }, origin: .user); if opensTerminal { inv.opensTerminal = true }; if let urlArgument { inv.arguments["url"] = .string(urlArgument) }; return services.registry.perform(ActionID(rawValue: id), invocation: inv) }
     func notifyOnboardingFinished(completed: Bool) { immersiveOnboardingDidFinish(completed: completed) }
     func notifyPostOnboardingAgentsReady() { for c in services.windows.controllers { guard let panes = c.content?.panes.values else { continue }; for p in panes { for id in Set(p.pane.tabs.map(\.id) + [p.currentTabKey].compactMap(\.self)) { services.agentTabs.existingView(id)?.showPostOnboardingAgentsIfPending() } } } }
@@ -173,7 +217,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func isShowingTopPage() -> Bool { activeOnboardingController()?.state.page != nil }
     func workspaceExists(_ id: String) -> Bool { services.machines.workspace(id: id) != nil }
     private func prepareDedicatedOnboardingWindow() async {
-        guard let wid = immersiveDedicatedWindowID else { return }; if services.windows.controller(for: wid) == nil { services.windows.behindWindows.insert(wid) }; let local = services.machines.local; guard local.supports(DaemonCapability.profiles.rawValue), let conn = local.connection else { return }
+        guard let wid = immersiveDedicatedWindowID else { return }; if services.windows.controller(for: wid) == nil { services.windows.behindWindows.insert(wid); if let frame = immersiveController?.initialDedicatedWindowFrame() { services.windows.pendingFrames[wid] = frame } }; let local = services.machines.local; guard local.supports(DaemonCapability.profiles.rawValue), let conn = local.connection else { return }
         let space = immersiveDedicatedSpaceID ?? ProfileID.generate(); immersiveDedicatedSpaceID = space; services.windows.spaceInstances.assign(space, to: "onboarding-\(wid)"); if local.store.profile(space) == nil, (try? await conn.createProfile(name: "Space 1", id: space, color: nil, icon: nil, browserProfileID: nil)) != nil { await local.store.mirrored(profile: space) }; if services.windows.states[wid]?.profileID != space { services.windows.state(for: wid).enterProfile(space) }
     }
     func createDemoWorkspace(key: WorkspaceKey, name: String, withAgentChat: Bool, opensNewTabPage: Bool, command: String?) async -> String? { await prepareDedicatedOnboardingWindow(); guard let targetID = immersiveDedicatedWindowID ?? activeOnboardingController()?.state.id else { return nil }; var spawn = WorkspaceSpawn(cwd: nil, name: name, command: command, newTabPage: opensNewTabPage, key: key); if withAgentChat { spawn.firstChat = AgentPaneSeed() }; return try? await services.windows.createWorkspace(spawn, into: targetID) }

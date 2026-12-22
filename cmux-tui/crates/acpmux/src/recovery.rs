@@ -255,7 +255,25 @@ pub fn probe_needs_person(message: &str) -> bool {
         || lower.contains("authentication required")
         || lower.contains("api key missing")
         || lower.contains("api key is missing")
+        // Muse 1.4.28 signed out: "log in to Muse before opening a session" (2026-12-14).
+        || (lower.contains("log in to ") && lower.contains(" before "))
+        // Gemini Code Assist individual deprecation: retrying a background probe cannot clear it.
+        || lower.contains("no longer supported for gemini code assist")
         || (lower.starts_with("connect ") && lower.ends_with(" in models"))
+}
+
+/// Whether a model probe's refusal `message` is the agent's own sign-in, which its login command
+/// clears: a refusal only the person can clear ([`probe_needs_person`]) that names no provider's
+/// API key ([`says_api_key`]) and no connection to set up in Models. acpmux marks such a probe
+/// `probeSignIn` (`hub/models_view.rs`, `hub/harness_view.rs`) so the picker offers the login on
+/// this reading, never on its own copy of the words (the person's Nightly, 2026-12-14: Cursor read
+/// Unavailable with a Refresh models row that could not help).
+pub fn probe_wants_sign_in(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    probe_needs_person(message)
+        && !says_api_key(message)
+        && !lower.contains("no longer supported for gemini code assist")
+        && !(lower.starts_with("connect ") && lower.ends_with(" in models"))
 }
 
 /// Whether `message` is OpenClaw's ACP bridge refused by its own local Gateway, which nothing
@@ -280,8 +298,20 @@ pub fn openclaw_gateway_not_started(family: &str, message: &str) -> bool {
 pub fn says_api_key(message: &str) -> bool {
     let m = message.to_lowercase();
     let key = ["api key", "api_key", "apikey", "x-api-key"].iter().any(|k| m.contains(k));
-    let login =
-        ["/login", "auth login", "please log in", "run login"].iter().any(|k| m.contains(k));
+    // Kiro ("run `kiro-cli login` first") and Cursor ("run 'agent login' first") name their own
+    // login beside a key variable, and Pi's adapter offers one ("Configure an API key or log in
+    // with an OAuth provider"): a login fixes it.
+    let login = [
+        "/login",
+        "auth login",
+        "please log in",
+        "run login",
+        "login` first",
+        "login' first",
+        "or log in",
+    ]
+    .iter()
+    .any(|k| m.contains(k));
     key && !login
 }
 

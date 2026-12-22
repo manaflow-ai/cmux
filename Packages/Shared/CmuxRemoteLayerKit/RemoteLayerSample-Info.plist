@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The sample helper's Info.plist, linked into its executable's __TEXT,__info_plist section by
+     scripts/cmux-next/bundle-remote-layer-sample.sh, so its signature carries it: CMUXHelperBackground makes it a
+     background helper (PROTOCOL.md) that cmux may start at launch with no pane open. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>cmux-remote-layer-sample</string>
+	<key>CFBundleName</key>
+	<string>Sample Helper</string>
+	<key>CMUXHelperBackground</key>
+	<true/>
+</dict>
+</plist>

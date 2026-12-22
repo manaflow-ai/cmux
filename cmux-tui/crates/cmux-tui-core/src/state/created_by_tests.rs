@@ -265,3 +265,60 @@ fn an_agent_names_its_session_host_and_purpose_on_what_it_makes() {
     mutate(&mux, "room.delete", json!({"room": room}), "room-2-delete");
     mux.shutdown();
 }
+
+#[test]
+fn a_chief_spawn_creates_in_the_background_even_inside_a_group() {
+    use crate::workspace_registry::WorkspaceMutation;
+    for placement in [NewWorkspacePlacement::Top, NewWorkspacePlacement::AfterCurrent] {
+        let _placement = placement.set_for_test();
+        let session = Session::new("background-chief");
+        let mux = session.open();
+        let person = empty_workspace(&mux, "person");
+        let group = mutate(&mux, "workspace_group.create", json!({"name":"Private"}), "group");
+        mutate(
+            &mux,
+            "workspace.place",
+            json!({"workspace": person, "group": group["id"]}),
+            "place",
+        );
+        focus(&mux, &person);
+
+        let operation = WorkspaceMutation::daemon_local("optchat-chief");
+        let create = || {
+            mux.create_empty_workspace_with_mutation(
+                Some("subagent".into()),
+                None,
+                None,
+                None,
+                &operation,
+                false,
+            )
+            .unwrap()
+        };
+        let first = create();
+        let rows = read(&mux, "workspace.list", json!({}));
+        let id =
+            rows.as_array().unwrap().iter().find(|row| row["name"] == "subagent").unwrap()["id"]
+                .as_str()
+                .unwrap();
+        assert_eq!(workspace(&mux, &person)["focused"], true);
+        let order = read(&mux, "workspace.placement.list", json!({}));
+        let row = order
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["workspace"]["workspace_id"] == id)
+            .unwrap();
+        assert!(row["group_id"].is_null(), "inherited a private group: {row}");
+        assert_eq!(workspace(&mux, id)["extra"]["created_by"]["kind"], "agent");
+        let replay = create();
+        assert!(replay.replayed);
+        assert_eq!(replay.workspace, first.workspace);
+        assert_eq!(workspace(&mux, &person)["focused"], true);
+
+        // A normal raw create is still the person's foreground action.
+        mux.create_empty_workspace(Some("mine".into()), None, None).unwrap();
+        assert_eq!(workspace(&mux, &person)["focused"], false);
+        mux.shutdown();
+    }
+}

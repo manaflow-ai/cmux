@@ -31,6 +31,7 @@ long-retention steps that an allowlist reason excused (14, 21, 30 and 90 days), 
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -38,6 +39,24 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+@functools.lru_cache(maxsize=None)
+def _load_repo_yaml(path: Path) -> dict:
+    return _safe_load_yaml(path.read_text()) or {}
+
+
+def _load_workflow_yaml(path: Path, root: Path) -> dict:
+    if root == ROOT:
+        return _load_repo_yaml(path)
+    return _safe_load_yaml(path.read_text()) or {}
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = ROOT / "tests/upload_artifact_retention_allowlist.json"
@@ -86,7 +105,7 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
     callers: dict[str, list[tuple[str, dict]]] = {}
     docs: dict[Path, dict] = {}
     for path in workflow_files(root):
-        docs[path] = doc = yaml.safe_load(path.read_text()) or {}
+        docs[path] = doc = _load_workflow_yaml(path, root)
         for job_id, job in (doc.get("jobs") or {}).items():
             uses = str((job or {}).get("uses", ""))
             if uses.startswith("./.github/workflows/"):
@@ -94,7 +113,7 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
                     (f"{path.relative_to(root).as_posix()}::{job_id}", (job or {}).get("with") or {}))
     for path, doc in docs.items():
         rel = path.relative_to(root).as_posix()
-        for key, options in upload_steps(path, root):
+        for key, options in upload_steps(path, root, doc=doc):
             days = options.get("retention-days")
             match = INPUT_DAYS.match(days) if isinstance(days, str) else None
             if not match:
@@ -112,9 +131,10 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
     return sorted(set(findings))
 
 
-def upload_steps(path: Path, root: Path = ROOT):
+def upload_steps(path: Path, root: Path = ROOT, *, doc: dict | None = None):
     """(key, step `with:` mapping) for every upload-artifact step in one file."""
-    doc = yaml.safe_load(path.read_text()) or {}
+    if doc is None:
+        doc = _load_workflow_yaml(path, root)
     rel = path.relative_to(root).as_posix()
     if "runs" in doc:
         jobs = {"(composite)": {"steps": (doc.get("runs") or {}).get("steps") or []}}

@@ -2,26 +2,29 @@
 //! and delivered to their Cloud machines sealed to each machine's daemon key (cmuxterm-hq
 //! docs/design/e2e-vault.md). The server (cmux-platform `SealedVaultRoute.ts`) stores ciphertext only.
 //!
-//! - [`crypto`]: items, wraps, deliveries, safety codes.
+//! - `crypto`: items, wraps, deliveries, safety codes.
 //! - [`dotenv`]: "import from this .env".
 //! - [`plan`]: which values a machine gets.
-//! - [`client`]: every person operation over an [`client::Http`] and a [`client::DeviceStore`], without I/O of its
+//! - `client`: every person operation over a `client::Http` and a `client::DeviceStore`, without I/O of its
 //!   own, shared by the `cmux vault` CLI, the daemon, the iPhone and the tests.
-//! - [`machine`]: the machine's side (cmux-host): open its deliveries, keep revisions monotonic, write
+//! - `machine`: the machine's side (cmux-host): open its deliveries, keep revisions monotonic, write
 //!   `machine-secrets.env`.
 //! - [`snapshot`]: which snapshots enter the reusable environment cache and which may be restored or forked
 //!   (clean layers only; credential-bearing checkpoints held for containment; legacy kept as before, never cached).
 //!
 //! A value is never in a `Debug`, an error, a log line or an answer meant for display: [`mask`] is what shows.
 
+#[cfg(feature = "crypto")]
 pub mod client;
+#[cfg(feature = "crypto")]
 pub mod crypto;
 pub mod dotenv;
+#[cfg(feature = "crypto")]
 pub mod machine;
 pub mod plan;
 pub mod snapshot;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "crypto"))]
 mod tests;
 
 /// What every surface shows for a value.

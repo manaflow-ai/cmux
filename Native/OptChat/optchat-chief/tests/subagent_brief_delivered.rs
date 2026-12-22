@@ -6,7 +6,7 @@
 //! check later settled both as done with "(idle: its session went idle with no new reply since
 //! its last report)": two empty chats, no work, no error.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -93,9 +93,12 @@ fn first_brief_lost() -> Script {
             }
             return vec![
                 json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+                // A done report with its range and proof: a bare "Fixed it" gets the host's
+                // proof follow-up (`sub_watch::unproven`), whose next
+                // turn replaces this report, and both tests here failed on the base.
                 update(
                     "agent_message_chunk",
-                    json!({"content": {"type": "text", "text": "Fixed it: the PR is up."}}),
+                    json!({"content": {"type": "text", "text": "Fixed it: the PR is up, a1b2c3d..e4f5a6b, cargo test passed."}}),
                 ),
                 json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}}),
             ];

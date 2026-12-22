@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextControl
@@ -7,6 +8,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextMacScreen
 import CmuxNextMallocZone
+import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextTerminal
@@ -22,7 +24,7 @@ public struct CmuxNextApp {
         if StagedUpdatePrewarm.isChromiumPrewarm(CommandLine.arguments) { _ = cmux_early_malloc_zone_registration(); _exit(CEFStagedPrewarm().run(application: CmuxApplication.shared).rawValue) }; MacScreenStreamChild(arguments: CommandLine.arguments)?.run() // _exit: no static destructors under Chromium's threads; the Screen Sharing helper's child (the iPhone viewer's screen host) runs and exits, no app starts
         if case let epoch = cmux_next_first_initializer_epoch(), epoch > 0 { DebugTimings.markLaunch("premain.first_initializer", at: Date(timeIntervalSince1970: epoch)) } // process start to here: exec and dyld; to main_start: static initializers
         announceBenchHooksBuild()
-        ClassicFolderItemsMove.moveConfigItems(paths: .current); ScrollerStylePin().apply(to: .standard); FontSmoothingSetting.applyBeforeLaunch() // concurrency-allow: a few lstats, and once the renames of NEXT's files out of classic's config folder, before anything reads the settings file; defaults AppKit reads once as it starts: overlay scrollers, any mouse or setting; appearance.fontSmoothing
+        ClassicFolderItemsMove.moveConfigItems(paths: .current); ScrollerStylePin().apply(to: .standard); WindowPersistencePin().apply(to: .standard); FontSmoothingSetting.applyBeforeLaunch() // concurrency-allow: a few lstats, and once the renames of NEXT's files out of classic's config folder, before anything reads the settings file; defaults AppKit reads once as it starts: overlay scrollers, any mouse or setting; no AppKit window-state saves (each a WindowServer round trip); appearance.fontSmoothing
         // First, while the process has one thread: install the delegating
         // default malloc zone Chromium expects (Chromium's
         // EarlyMallocZoneRegistration). The Chromium framework is mapped
@@ -57,6 +59,8 @@ public struct CmuxNextApp {
         // concurrency-allow: one lstat, and once one rename of the folder older builds kept in classic's cmux, before anything reads it
         StateFolderMove().run(build: environment.launch.build)
         environment.sidebarSnapshotFile = SidebarSnapshotFile.standard(launch: environment.launch)
+        let hasPriorInstall = FirstLaunchOnboarding().hasPriorInstall(
+            hasVersionRecord: WhatsNewSeenStore(defaults: .standard).hasRecord, savedSidebar: environment.sidebarSnapshotFile?.url)
         environment.layoutTemplatesFile = environment.sidebarSnapshotFile?.url.deletingLastPathComponent().appending(path: "layout-templates.json")
         // `~/Library/Caches`, a DEV build's own caches folder (BuildStatePaths): Home's blob cache is not keyed by owner.
         environment.homeCachesDirectory = BuildStatePaths.current.homeCachesRoot
@@ -72,15 +76,18 @@ public struct CmuxNextApp {
         relaunchWake.begin(on: work)
         // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
         let cloudEnvironment = CloudEnvironmentBootstrap.startAtLaunch(work: work); let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) }; let debugTunablesRead = DebugSettingsService.startLaunchRead(launch: environment.launch) // and the settings + debug-tunables files: from AppDelegate's init they started ~37 ms later and tunables landed after frame 1
+        let sidebarSnapshotRead = environment.sidebarSnapshotFile?.startLaunchRead(on: work) ?? Task { nil }; let keptChatFacesRead = KeptChatFacesFile.startLaunchRead(beside: environment.sidebarSnapshotFile?.url, on: work)
         DebugTimings.markLaunch("main.reads_started") // DEV and NIGHTLY crash at an exception's throw site (cx-r3q), before NSApp exists.
         CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers")
         // Instantiate the CEF-ready subclass before anything touches NSApp.
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
-        environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled) // cmux 2.0's walk, once per channel (after CmuxApplication.shared)
+        environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled, hasExistingInstall: hasPriorInstall,
+                                              classicSessions: BuildStatePaths.current.classicSessionsDirectory(),
+                                              classicConfig: BuildStatePaths.current.classicDockConfigFile().deletingLastPathComponent())
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil
-        let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")
-        let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell, debugTunablesRead), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
+        let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront, classicWelcome: environment.showsClassicWelcome) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")
+        let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell, debugTunablesRead, sidebarSnapshotRead, keptChatFacesRead), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
         DebugTimings.markLaunch("main.delegate_made"); app.delegate = delegate; app.setActivationPolicy(.regular)
         DebugTimings.markLaunch("main.nsapp"); DebugTimings.markLaunch("main.run")
         // NSApplication.delegate is weak; keep the delegate alive for the run.

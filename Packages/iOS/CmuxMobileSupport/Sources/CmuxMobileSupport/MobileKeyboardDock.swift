@@ -70,6 +70,12 @@ public final class MobileKeyboardDock: NSObject {
     /// When the keyboard's current animation ends, and its curve.
     private var keyboardAnimationEnd: CFTimeInterval = 0
     private var keyboardCurve = UIView.AnimationCurve(rawValue: 7) ?? .easeInOut
+    /// A pop that carries this view's screen away carries the keyboard with it and posts it hiding:
+    /// the guide stays where it is through it (``MobileKeyboardPopHold``).
+    private let popHold: MobileKeyboardPopHold
+    /// Runs when a pop's hold ends with no keyboard frame of its own to follow (the pop finished, or
+    /// the keyboard did not come back after a cancelled one), after the guide re-read the keyboard.
+    public var onPopHoldReleased: (() -> Void)?
     /// How long after a keyboard notification's animation the dock keeps
     /// watching: a sheet that covered the view finishes going in about 0.5 s.
     static let settleWindow: CFTimeInterval = 1.5
@@ -90,7 +96,9 @@ public final class MobileKeyboardDock: NSObject {
         view.addLayoutGuide(guide)
         notifiedTop = guide.topAnchor.constraint(equalTo: view.bottomAnchor)
         systemTop = guide.topAnchor.constraint(equalTo: system.topAnchor)
+        popHold = MobileKeyboardPopHold(view: view)
         super.init()
+        popHold.onRelease = { [weak self] in self?.popHoldReleased() }
         NSLayoutConstraint.activate([
             guide.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             guide.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -98,8 +106,8 @@ public final class MobileKeyboardDock: NSObject {
             notifiedTop,
         ])
         notifiedTop.constant = notifiedConstant
-        keyboard.subscribe(self) { [weak self] _, change in
-            guard let self else { return }
+        keyboard.subscribe(self) { [weak self] end, change in
+            guard let self, !self.popHold.holds(keyboardEnd: end) else { return }
             switch change {
             case .willChangeFrame: self.follow()
             case .didChangeFrame: self.keyboardDidChangeFrame()
@@ -111,6 +119,27 @@ public final class MobileKeyboardDock: NSObject {
     /// keyboard layout guide right now.
     public var isFollowingSystemGuide: Bool { systemTop.isActive }
 
+    /// Whether a pop carrying this view's screen away holds the guide where it was
+    /// (``MobileKeyboardPopHold``): a host that reads the keyboard's show and hide notifications
+    /// itself ignores them meanwhile, as the dock does.
+    public var isHoldingForPop: Bool { popHold.isHolding }
+
+    /// The hold ended with no keyboard frame to follow: on the keyboard as it is now.
+    private func popHoldReleased() {
+        refresh()
+        if let view, view.window != nil {
+            // motion: allow a short ease onto a keyboard that did not come back after a cancelled back swipe (Reduce Motion lays it out at once).
+            if UIAccessibility.isReduceMotionEnabled {
+                view.layoutIfNeeded()
+            } else {
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+                    view.layoutIfNeeded()
+                }
+            }
+        }
+        onPopHoldReleased?()
+    }
+
     /// Follows the keyboard through `scrollView`'s interactive dismissals
     /// (`keyboardDismissMode = .interactive`).
     public func trackInteractiveDismissal(of scrollView: UIScrollView) {
@@ -121,7 +150,7 @@ public final class MobileKeyboardDock: NSObject {
     /// safe area (the view moved, resized or rotated while the keyboard
     /// stayed). Call it from the view's layout pass.
     public func refresh() {
-        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag else { return }
+        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
         let constant = notifiedConstant
         if notifiedTop.constant != constant { notifiedTop.constant = constant }
     }
@@ -206,6 +235,12 @@ public final class MobileKeyboardDock: NSObject {
             view.layoutIfNeeded()
             return
         }
+        if UIView.inheritedAnimationDuration > 0 {
+            // In the keyboard's animation: its curve, or a short ease when UIKit sends the keyboard off in
+            // a few frames after a let-go (`MobileKeyboardRelease`).
+            MobileKeyboardRelease.ride { view.layoutIfNeeded() }
+            return
+        }
         // Interruptible: without `.allowUserInteraction` UIKit drops every
         // touch on the views this pass moves until the keyboard settles, so a
         // keyboard key tap followed by a terminal tap waited instead of
@@ -279,7 +314,7 @@ public final class MobileKeyboardDock: NSObject {
     /// moves with what is left of the keyboard's animation.
     private func reReadIfMoved(_ view: UIView, in window: UIWindow) {
         // A drag places the guide itself; its end and the next notification re-read the keyboard.
-        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag else { return }
+        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
         let frame = view.convert(view.bounds, to: window)
         guard let was = settleFrame else {
             settleFrame = frame

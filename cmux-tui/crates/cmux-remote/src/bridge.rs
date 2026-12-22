@@ -13,6 +13,7 @@ use tokio::sync::{Mutex, Semaphore, oneshot, watch};
 
 use crate::mux_codec::{MAX_MUX_DOWNLOAD_LINE_BYTES, MAX_MUX_LINE_BYTES, mux_line_payload_len};
 use crate::service::{ServiceError, ServiceMultiplexer, ServiceStream};
+#[cfg(feature = "workspace")]
 use crate::services::ServicesError;
 
 pub const DEFAULT_MAX_FORWARD_CONNECTIONS: usize = 128;
@@ -446,7 +447,7 @@ where
         // RFD 0164 A6: with snapshot resume on, a READY can overtake replayed
         // output on the control lane; restore the stream's order before the
         // local socket sees it. Off by default: lines pass through untouched.
-        let mut resume_order = crate::client::snapshot_resume_from_env()
+        let mut resume_order = crate::mux_resume_order::snapshot_resume_from_env()
             .then(crate::mux_resume_order::SnapshotResumeOrder::default);
         loop {
             let chunk = if let Some(chunk) = initial.pop_front() {
@@ -600,6 +601,7 @@ where
 #[derive(Debug)]
 pub enum BridgeError {
     Service(ServiceError),
+    #[cfg(feature = "workspace")]
     Services(ServicesError),
     Io(std::io::Error),
     Json(serde_json::Error),
@@ -617,6 +619,7 @@ impl fmt::Display for BridgeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Service(error) => error.fmt(formatter),
+            #[cfg(feature = "workspace")]
             Self::Services(error) => error.fmt(formatter),
             Self::Io(error) => error.fmt(formatter),
             Self::Json(error) => error.fmt(formatter),
@@ -652,6 +655,7 @@ impl From<ServiceError> for BridgeError {
     }
 }
 
+#[cfg(feature = "workspace")]
 impl From<ServicesError> for BridgeError {
     fn from(error: ServicesError) -> Self {
         Self::Services(error)

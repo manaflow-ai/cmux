@@ -36,8 +36,12 @@ LAYOUT="versioned-3-locale-fallback-allowlist-credits-license-stripped-libs-no-i
 app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 frameworks="$app/Contents/Frameworks"
 phase_stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/embed-cef.stamp"
+embed_cef_work_tmp=""
 on_exit() {
   status=$?
+  if [[ -n "$embed_cef_work_tmp" ]]; then
+    rm -rf "$embed_cef_work_tmp"
+  fi
   if (( status == 0 )); then
     mkdir -p "$(dirname "$phase_stamp")"
     printf 'completed\n' > "$phase_stamp"
@@ -56,7 +60,7 @@ rm -f "$phase_stamp"
 # valid prior payload must not survive a skip, or a dependency-analysis stamp
 # would make the app claim CEF is unavailable while still shipping stale code.
 remove_embed() {
-  rm -rf "$frameworks/$FW_NAME" "$frameworks/libcmux_cef_shim.dylib" "$app/Contents/Resources/ChromiumLocales"
+  rm -rf "${frameworks:?}/$FW_NAME" "${frameworks:?}/libcmux_cef_shim.dylib" "${app:?}/Contents/Resources/ChromiumLocales"
   for helper in "$frameworks"/*" Helper"*.app "$frameworks"/*" Chromium Host.app"; do
     if [[ -e "$helper" ]]; then rm -rf "$helper"; fi
   done
@@ -79,14 +83,26 @@ want_arm=0; want_x86=0
 ensure_args=(--optional)
 [[ "${CMUX_NEXT_REQUIRE_CEF:-0}" == "1" ]] && ensure_args=()
 arm_dir=""; x86_dir=""
-if (( want_arm )); then
+if (( want_arm && want_x86 )); then
+  embed_cef_work_tmp="$(mktemp -d "${TMPDIR:-/tmp}/embed-cef-parallel.XXXXXX")"
   # `${a[@]+...}`: bash 3.2 (Xcode's /bin/bash) treats an empty array as
   # unset under `set -u`, so CMUX_NEXT_REQUIRE_CEF=1 failed here.
-  arm_dir="$("$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"})"
-fi
-if (( want_x86 )); then
   # Optional even with CMUX_NEXT_REQUIRE_CEF while the x86_64 engine is new:
   # a universal build then keeps the arm64 engine.
+  "$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"} > "$embed_cef_work_tmp/arm_dir" &
+  arm_ensure_pid=$!
+  "$SCRIPT_DIR/ensure-cef.sh" --optional --arch x86_64 > "$embed_cef_work_tmp/x86_dir" &
+  x86_ensure_pid=$!
+  arm_ensure_rc=0; x86_ensure_rc=0
+  wait "$arm_ensure_pid" || arm_ensure_rc=$?
+  wait "$x86_ensure_pid" || x86_ensure_rc=$?
+  if (( arm_ensure_rc != 0 )); then exit "$arm_ensure_rc"; fi
+  if (( x86_ensure_rc != 0 )); then exit "$x86_ensure_rc"; fi
+  arm_dir="$(cat "$embed_cef_work_tmp/arm_dir")"
+  x86_dir="$(cat "$embed_cef_work_tmp/x86_dir")"
+elif (( want_arm )); then
+  arm_dir="$("$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"})"
+elif (( want_x86 )); then
   x86_dir="$("$SCRIPT_DIR/ensure-cef.sh" --optional --arch x86_64)"
 fi
 # Two engine versions never merge: their resource paks differ and merge-cef-universal.sh refuses
@@ -130,8 +146,20 @@ shim_for() { # <arch> <dist>
   CMUX_CEF_ARCH="$1" "$SCRIPT_DIR/build-cef-shim.sh" "$2" "$cache_root/shim" | tail -n 1
 }
 if (( ${#shim_archs[@]} == 2 )); then
-  arm_shim="$(shim_for arm64 "$arm_dir")"
-  x86_shim="$(shim_for x86_64 "$x86_dir")"
+  if [[ -z "$embed_cef_work_tmp" ]]; then
+    embed_cef_work_tmp="$(mktemp -d "${TMPDIR:-/tmp}/embed-cef-parallel.XXXXXX")"
+  fi
+  shim_for arm64 "$arm_dir" > "$embed_cef_work_tmp/arm_shim" &
+  arm_shim_pid=$!
+  shim_for x86_64 "$x86_dir" > "$embed_cef_work_tmp/x86_shim" &
+  x86_shim_pid=$!
+  arm_shim_rc=0; x86_shim_rc=0
+  wait "$arm_shim_pid" || arm_shim_rc=$?
+  wait "$x86_shim_pid" || x86_shim_rc=$?
+  if (( arm_shim_rc != 0 )); then exit "$arm_shim_rc"; fi
+  if (( x86_shim_rc != 0 )); then exit "$x86_shim_rc"; fi
+  arm_shim="$(cat "$embed_cef_work_tmp/arm_shim")"
+  x86_shim="$(cat "$embed_cef_work_tmp/x86_shim")"
   universal_key="$(printf '%s %s' "$(cat "$arm_shim/.build-key")" "$(cat "$x86_shim/.build-key")" | shasum -a 256 | awk '{print $1}')"
   shim_out="$cache_root/shim/universal-${universal_key:0:16}"
   # A use refreshes the entry, so build-cef-shim.sh's week-old pruning of
@@ -404,7 +432,9 @@ for i in "${!kinds[@]}"; do
 </dict>
 </plist>
 PLIST
+  chmod 0644 "$tmp_plist"
   if ! cmp -s "$tmp_plist" "$plist"; then mv "$tmp_plist" "$plist"; else rm -f "$tmp_plist"; fi
+  chmod 0644 "$plist"
 done
 # Helpers left over from another product name (a renamed tag).
 for existing in "$frameworks"/*" Helper"*.app; do
@@ -447,7 +477,9 @@ if [[ "${CONFIGURATION:-}" == "Debug" ]]; then
 </dict>
 </plist>
 PLIST
+  chmod 0644 "$tmp_plist"
   if ! cmp -s "$tmp_plist" "$host_app/Contents/Info.plist"; then mv "$tmp_plist" "$host_app/Contents/Info.plist"; else rm -f "$tmp_plist"; fi
+  chmod 0644 "$host_app/Contents/Info.plist"
 else
   rm -rf "$host_app"
 fi

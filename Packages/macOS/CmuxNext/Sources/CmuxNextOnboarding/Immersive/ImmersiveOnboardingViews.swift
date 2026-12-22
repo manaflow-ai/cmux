@@ -82,15 +82,18 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.setAllowsFontSmoothing(ProcessFontSmoothing.chrome.smoothsStems)
         ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
 
-        let glyphFont = NSFont.monospacedSystemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.emphasis)
+        // The page's weights are the font's own axis values: 600 for the glyph, 500 for the label.
+        let glyphFont = NSFont.monospacedSystemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.regular).withPageWeight(600)
         let glyphColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.56) // colour-allow: approved immersive onboarding studio palette
         let glyphAttr = NSAttributedString(string: ">_", attributes: [.font: glyphFont, .foregroundColor: glyphColor])
         let glyphSize = glyphAttr.size()
-        let glyphX = pillX + 11.0
-        let glyphY = barH * 0.5 - glyphSize.height * 0.5
+        // The page's flex row puts the pill's text half a point right of the padding, and the glyph
+        // half a point below the bar's middle (measured against the page, pixel for pixel).
+        let glyphX = pillX + 11.5
+        let glyphY = barH * 0.5 - glyphSize.height * 0.5 + 0.5
         glyphAttr.draw(at: NSPoint(x: glyphX, y: glyphY))
 
-        let labelFont = NSFont.systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.regular)
+        let labelFont = NSFont.systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.regular).withPageWeight(500)
         let labelColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.78) // colour-allow: approved immersive onboarding studio palette
         let labelAttr = NSAttributedString(string: "~", attributes: [.font: labelFont, .foregroundColor: labelColor])
         let labelSize = labelAttr.size()
@@ -101,8 +104,8 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.restoreGState()
 
         // Vector `+` matching `<svg width="13" height="13" viewBox="0 0 14 14">` in `.imm-bb-intro-term-plus`.
-        let plusCenterX: CGFloat = pillX + pillW + 8 + 2 + 12
-        let plusCenterY: CGFloat = barH * 0.5
+        let plusCenterX: CGFloat = pillX + pillW + 8 + 2 + 12 + 0.5
+        let plusCenterY: CGFloat = barH * 0.5 + 0.5
         let plusArm: CGFloat = 4.75 * (13.0 / 14.0)
         ctx.setStrokeColor(NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.52).cgColor) // colour-allow: approved immersive onboarding studio palette
         ctx.setLineWidth(1.35 * (13.0 / 14.0))
@@ -131,6 +134,7 @@ private final class SplashOpeningTerminalContentView: NSView {
 
 final class SplashOpeningTerminalView: NSView {
     private let optScale: CGFloat
+    private let wakeView = SplashOpeningWakeView()
     private let glowLayer = CALayer()
     private let nearShadowLayer = CALayer()
     private let farShadowLayer = CALayer()
@@ -178,6 +182,20 @@ final class SplashOpeningTerminalView: NSView {
         contentView.wantsLayer = true
         contentView.layer?.masksToBounds = false
         addSubview(contentView)
+
+        // The prompt line: hidden until `startWake(at:)` plays the intro's first part here.
+        addSubview(wakeView)
+    }
+
+    /// Plays the intro's first part in this terminal from `beginTime` (``SplashOpeningWakeView/start(at:)``).
+    func startWake(at beginTime: CFTimeInterval) {
+        wakeView.frame = bounds
+        wakeView.start(at: beginTime)
+    }
+
+    /// Ends ``startWake(at:)``: the page draws the prompt line from here.
+    func stopWake() {
+        wakeView.stop()
     }
 
     @available(*, unavailable)
@@ -194,120 +212,11 @@ final class SplashOpeningTerminalView: NSView {
         }
         contentView.frame = bounds
         contentView.needsDisplay = true
+        wakeView.frame = bounds
     }
 }
 
-/// Single source of truth for onboarding stage geometry, driven ONLY by `screenFrame` and hardware
-/// camera `notchTop` (`screen.safeAreaInsets.top`) — never `visibleFrame`, which mutates when
-/// `NSApp.presentationOptions` hides the menu bar and Dock. Guarantees 0.0 px alignment across
-/// `ImmersiveLaunchCurtain`, `ImmersiveBackdropContainerView`, `ImmersiveOnboardingController`,
-/// and `SplashBezelBounceStage.tsx` on every display.
-enum SplashStageGeometry {
-    struct StageMetrics {
-        let safeTop: CGFloat
-        let topBandRect: NSRect
-        let showcaseAppRect: NSRect
-        let bottomBandRect: NSRect
-        let splashWindowAppKitRect: NSRect
-        let splashWindowCSSRect: CGRect
-        let terminalRectAppKit: NSRect
-        let opticalScale: CGFloat
-    }
-
-    static func notchTop(for screen: NSScreen?) -> CGFloat {
-        max(0, screen?.safeAreaInsets.top ?? 0)
-    }
-
-    static func stageMetrics(screenFrame: NSRect, notchTop: CGFloat) -> StageMetrics {
-        let topMargin: CGFloat = max(12, notchTop - 6)
-        let bottomMargin: CGFloat = 10
-        let usable = NSRect(
-            x: screenFrame.minX,
-            y: screenFrame.minY + bottomMargin,
-            width: screenFrame.width,
-            height: max(480, screenFrame.height - topMargin - bottomMargin)
-        )
-        let topHeight: CGFloat = round(min(144, max(108, usable.height * 0.125)))
-        let bottomHeight: CGFloat = round(min(126, max(98, usable.height * 0.11)))
-        let verticalGap: CGFloat = 12
-        let rawAppH = max(440, usable.height - topHeight - bottomHeight - verticalGap * 2)
-        let sideMargin = max(24, min(140, round(usable.width * 0.06)))
-        let maxScreenW = max(920, usable.width - sideMargin * 2)
-        let maxAspectW = round(rawAppH * 2.02)
-        let appMaxWidth = round(min(2480, min(maxScreenW, max(min(maxScreenW, 1280), maxAspectW))))
-        let appMaxHeight = round(min(rawAppH, max(440, appMaxWidth / 1.48)))
-        let middleMinY = usable.minY + bottomHeight + verticalGap
-        let appY = round(middleMinY + (rawAppH - appMaxHeight) * 0.5)
-        let appRect = NSRect(
-            x: round(usable.minX + (usable.width - appMaxWidth) * 0.5),
-            y: appY,
-            width: appMaxWidth,
-            height: appMaxHeight
-        )
-        let topRect = NSRect(
-            x: usable.minX,
-            y: usable.maxY - topHeight,
-            width: usable.width,
-            height: topHeight
-        )
-        let bottomRect = NSRect(
-            x: usable.minX,
-            y: usable.minY,
-            width: usable.width,
-            height: bottomHeight
-        )
-
-        let aspect = appRect.width / max(1, appRect.height)
-        let safeTop = max(14, notchTop)
-        let safeBottom: CGFloat = 18
-        let sUsableH = max(480, screenFrame.height - safeTop - safeBottom)
-        let headerReserve: CGFloat = 178
-        let footerReserve: CGFloat = 112
-        let maxW = min(1680, max(760, appRect.width * 0.72))
-        let maxH = min(920, max(380, min(appRect.height * 0.74, sUsableH - headerReserve - footerReserve)))
-        let sw = round(min(maxW, maxH * aspect))
-        let sh = round(sw / aspect)
-        let minTopCSS = safeTop + headerReserve
-        let maxTopCSS = max(minTopCSS, screenFrame.height - safeBottom - sh - footerReserve)
-        let idealTopCSS = round(minTopCSS + (maxTopCSS - minTopCSS) * 0.50)
-        let winTopCSS = round(max(minTopCSS, min(maxTopCSS, idealTopCSS)))
-        let winLeftCSS = round((screenFrame.width - sw) * 0.5)
-        let splashAppKit = NSRect(
-            x: screenFrame.minX + winLeftCSS,
-            y: screenFrame.maxY - winTopCSS - sh,
-            width: sw,
-            height: sh
-        )
-        let splashCSS = CGRect(x: winLeftCSS, y: winTopCSS, width: sw, height: sh)
-
-        let introW = round(min(780, max(500, sw * 0.64)))
-        let introH = round(min(478, max(326, min(sh * 0.74, introW * 0.613))))
-        let introLeftCSS = round(winLeftCSS + (sw - introW) * 0.5)
-        let introTopCSS = round(winTopCSS + (sh - introH) * 0.5)
-        let termRect = NSRect(
-            x: introLeftCSS,
-            y: screenFrame.height - introTopCSS - introH,
-            width: introW,
-            height: introH
-        )
-
-        return StageMetrics(
-            safeTop: safeTop,
-            topBandRect: topRect,
-            showcaseAppRect: appRect,
-            bottomBandRect: bottomRect,
-            splashWindowAppKitRect: splashAppKit,
-            splashWindowCSSRect: splashCSS,
-            terminalRectAppKit: termRect,
-            opticalScale: sw / max(1, appRect.width)
-        )
-    }
-
-    static func terminalMetrics(screenFrame: NSRect, notchTop: CGFloat) -> (rect: NSRect, opticalScale: CGFloat) {
-        let m = stageMetrics(screenFrame: screenFrame, notchTop: notchTop)
-        return (m.terminalRectAppKit, m.opticalScale)
-    }
-}
+        // Stage geometry & surface chrome live in `TheaterStageGeometry.swift`.
 
 /// Instant studio launch curtain shown inside `applicationDidFinishLaunching` when
 /// `--immersive-onboarding` is set. Fades in over 240 ms ease-out using a GPU-side
@@ -340,26 +249,20 @@ public final class ImmersiveLaunchCurtain {
     public func show() {
         guard window == nil else { return }
         let screen = OnboardingScreen.preferred()
-        let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let notchTop = SplashStageGeometry.notchTop(for: screen)
-        let metrics = SplashStageGeometry.stageMetrics(screenFrame: frame, notchTop: notchTop)
-        let curtain = NSWindow(
-            contentRect: frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
+        let visibleFrame = screen?.visibleFrame ?? screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let metrics = SplashStageGeometry.stageMetrics(visibleFrame: visibleFrame)
+        let frame = metrics.stageFrame
+        let curtain = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         curtain.isOpaque = false
         curtain.backgroundColor = .clear
-        curtain.hasShadow = false
+        curtain.hasShadow = true
         curtain.ignoresMouseEvents = false
         curtain.hidesOnDeactivate = false
         curtain.isReleasedWhenClosed = false
-        curtain.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        // Sit strictly above `StageLayer.overlay` (+5) during handoff so `backdropWindow` (+1)
-        // can order in underneath at alpha 1 while the GPU fade completes.
-        curtain.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 6)
+        curtain.title = "cmux"
+        curtain.collectionBehavior = OnboardingWindowLock.theaterCollectionBehavior
+        curtain.level = .normal
         curtain.appearance = NSAppearance(named: .darkAqua)
 
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -367,7 +270,7 @@ public final class ImmersiveLaunchCurtain {
         container.layer?.backgroundColor = studioDark.cgColor
 
         // Render the exact same `SplashStudioBackdropNSView` as `ImmersiveBackdropContainerView`
-        // so curtain dismissal has 0.00 luminance delta across the full display.
+        // so curtain dismissal has 0.00 luminance delta across the Theater Window.
         let studioHost = SplashStudioBackdropNSView(frame: container.bounds, winRectCSS: metrics.splashWindowCSSRect)
         studioHost.autoresizingMask = [.width, .height]
         container.addSubview(studioHost)
@@ -375,7 +278,9 @@ public final class ImmersiveLaunchCurtain {
         let termView = SplashOpeningTerminalView(frame: metrics.terminalRectAppKit, opticalScale: metrics.opticalScale)
         container.addSubview(termView)
 
+        let catchlight = CALayer()
         curtain.contentView = container
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: container, topCatchlight: catchlight)
         curtain.alphaValue = 1
         container.layer?.opacity = 1
         let fade = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
@@ -389,9 +294,9 @@ public final class ImmersiveLaunchCurtain {
         if savedPresentationOptions == nil {
             savedPresentationOptions = StagePresentation.personal(from: NSApp.presentationOptions)
         }
-        NSApp.presentationOptions = StagePresentation.stage
         curtain.displayIfNeeded()
-        curtain.orderFrontRegardless()
+        curtain.invalidateShadow()
+        curtain.orderFront(nil)
         FocusRoute(.person, "immersive launch curtain").activateApp()
         shownAt = CACurrentMediaTime()
         window = curtain
@@ -421,6 +326,7 @@ final class ImmersiveBackdropContainerView: NSView {
     private let studioView: SplashStudioBackdropNSView
     private let openingTerminalView: SplashOpeningTerminalView
     private let auroraView = NSView()
+    private let topCatchlight = CALayer()
     private var lastAuroraSize: CGSize = .zero
     private var auroraOpacityValue: CGFloat
     private var deferAuroraRender: Bool
@@ -458,6 +364,7 @@ final class ImmersiveBackdropContainerView: NSView {
         auroraView.layer?.contentsGravity = .resize
         auroraView.layer?.opacity = Float(auroraOpacityValue)
         addSubview(auroraView)
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: self, topCatchlight: topCatchlight)
         if !deferAuroraRender {
             renderStaticAuroraIfNeeded()
         }
@@ -471,11 +378,13 @@ final class ImmersiveBackdropContainerView: NSView {
     override func layout() {
         super.layout()
         auroraView.frame = bounds
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: self, topCatchlight: topCatchlight)
         renderStaticAuroraIfNeeded()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: self, topCatchlight: topCatchlight)
         lastAuroraSize = .zero
         renderStaticAuroraIfNeeded()
     }
@@ -500,7 +409,14 @@ final class ImmersiveBackdropContainerView: NSView {
         }
     }
 
+    /// Plays the intro's first part in the opening terminal (``SplashOpeningTerminalView/startWake(at:)``).
+    func startOpeningTerminalWake(at beginTime: CFTimeInterval) {
+        guard !openingTerminalView.isHidden else { return }
+        openingTerminalView.startWake(at: beginTime)
+    }
+
     func setOpeningTerminalVisible(_ visible: Bool, animated: Bool) {
+        if !visible { openingTerminalView.stopWake() }
         if visible {
             openingTerminalView.isHidden = false
             if animated {
@@ -540,6 +456,8 @@ final class ImmersiveBackdropContainerView: NSView {
         }
     }
 
+    func invalidateBackdropCache() { lastAuroraSize = .zero; renderStaticAuroraIfNeeded(); studioView.needsDisplay = true }
+
     func warmStaticAuroraIfNeeded() {
         guard deferAuroraRender else { return }
         deferAuroraRender = false
@@ -558,90 +476,6 @@ final class ImmersiveBackdropContainerView: NSView {
         CATransaction.setDisableActions(true)
         auroraView.layer?.opacity = Float(clamped)
         CATransaction.commit()
-    }
-}
-
-/// Pure AppKit / CoreGraphics studio backdrop for `ImmersiveLaunchCurtain` and `ImmersiveBackdropContainerView`.
-private final class SplashStudioBackdropNSView: NSView {
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
-    private var winRectCSS: CGRect
-
-    init(frame: NSRect, winRectCSS: CGRect) {
-        self.winRectCSS = winRectCSS
-        super.init(frame: frame)
-        wantsLayer = true
-        let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-        layer?.backgroundColor = studioDark.cgColor
-    }
-
-    func updateWinRectCSS(_ next: CGRect) {
-        guard winRectCSS != next else { return }
-        winRectCSS = next
-        needsDisplay = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let w = max(1, bounds.width)
-        let h = max(1, bounds.height)
-        let hasWin = winRectCSS.width > 300 && winRectCSS.height > 200
-        let keyCenterX = hasWin ? (winRectCSS.midX / w) : 0.5
-        let keyCenterY = hasWin ? max(0.18, (winRectCSS.minY - 24) / h) : 0.34
-
-        ctx.setFillColor(CGColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)) // colour-allow: approved immersive onboarding studio palette
-        ctx.fill(bounds)
-
-        func drawRadial(stops: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)], center: CGPoint, startR: CGFloat, endR: CGFloat) {
-            let colors = stops.map { CGColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: $0.3) } as CFArray // colour-allow: approved immersive onboarding studio palette
-            let locs = stops.map(\.4)
-            guard let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) else { return }
-            ctx.drawRadialGradient(grad, startCenter: center, startRadius: startR, endCenter: center, endRadius: endR, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        }
-
-        // Eased wide studio key light behind the upper bezel & cmux logo
-        drawRadial(
-            stops: [
-                (0.16, 0.28, 0.56, 0.24, 0.00), // colour-allow: approved immersive onboarding studio palette
-                (0.13, 0.23, 0.46, 0.16, 0.22), // colour-allow: approved immersive onboarding studio palette
-                (0.10, 0.17, 0.35, 0.09, 0.46), // colour-allow: approved immersive onboarding studio palette
-                (0.07, 0.11, 0.22, 0.04, 0.70), // colour-allow: approved immersive onboarding studio palette
-                (0.05, 0.07, 0.14, 0.012, 0.88), // colour-allow: approved immersive onboarding studio palette
-                (0.0, 0.0, 0.0, 0.0, 1.00),
-            ],
-            center: CGPoint(x: keyCenterX * w, y: keyCenterY * h),
-            startR: 20,
-            endR: max(w, h) * 0.62
-        )
-
-        // Cool-cyan floor wash behind the lower window shoulders
-        let floorY = hasWin ? min(0.86, (winRectCSS.maxY + 12) / h) : 0.76
-        drawRadial(
-            stops: [
-                (0.10, 0.34, 0.54, 0.11, 0.00), // colour-allow: approved immersive onboarding studio palette
-                (0.08, 0.22, 0.38, 0.05, 0.42), // colour-allow: approved immersive onboarding studio palette
-                (0.0, 0.0, 0.0, 0.0, 1.00),
-            ],
-            center: CGPoint(x: keyCenterX * w, y: floorY * h),
-            startR: 30,
-            endR: max(w, h) * 0.48
-        )
-
-        // Soft studio vignette anchoring attention to the center product stage
-        drawRadial(
-            stops: [
-                (0.0, 0.0, 0.0, 0.0, 0.45),
-                (0.0, 0.0, 0.0, 0.32, 0.82),
-                (0.0, 0.0, 0.0, 0.56, 1.00),
-            ],
-            center: CGPoint(x: w * 0.5, y: h * 0.5),
-            startR: min(w, h) * 0.25,
-            endR: hypot(w, h) * 0.58
-        )
     }
 }
 

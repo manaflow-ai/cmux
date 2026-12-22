@@ -189,27 +189,30 @@ done
 # 7. The build setting is OTHER_SWIFT_FLAGS=$(inherited) [bench defines], never a doubled
 #    "OTHER_SWIFT_FLAGS=OTHER_SWIFT_FLAGS=...": c6d2865fcf9 passed that to xcodebuild, which then read
 #    "-DXcode..." as an input file and failed every plain Release compile (landq 2026-10-25, tip 7921f4febe78).
-rm -f "$TMP/swiftflags"
-rm -f "$TMP/sizeopts"
+source "$ROOT/scripts/cmux-next/lib/swift-size-opt.sh"
+swift_size_opt_xcodebuild_args > "$TMP/expected-sizeopts"
+rm -f "$TMP/swiftflags" "$TMP/sizeopts"
 run || fail "the plain release compile exited $?"
 [[ "$(cat "$TMP/swiftflags")" == 'OTHER_SWIFT_FLAGS=$(inherited)' ]] \
   || fail "plain OTHER_SWIFT_FLAGS is '$(cat "$TMP/swiftflags")'"
-[[ ! -e "$TMP/sizeopts" ]] || fail "plain Release unexpectedly passed size settings"
-rm -f "$TMP/swiftflags"
-rm -f "$TMP/sizeopts"
+cmp -s "$TMP/expected-sizeopts" "$TMP/sizeopts" \
+  || fail "plain Release size settings did not match swift-size-opt.sh"
+rm -f "$TMP/swiftflags" "$TMP/sizeopts"
 RC_ARG=--bench-hooks run || fail "the bench-hooks release compile exited $?"
 # The bench defines come from one shared file (lib/bench-swift-defines.sh, also reload.sh's).
 # shellcheck source=../lib/bench-swift-defines.sh
 source "$ROOT/scripts/cmux-next/lib/bench-swift-defines.sh"
 [[ "$(cat "$TMP/swiftflags")" == "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_BENCH_SWIFT_DEFINES" ]] \
   || fail "bench OTHER_SWIFT_FLAGS is '$(cat "$TMP/swiftflags")'"
-[[ ! -e "$TMP/sizeopts" ]] || fail "bench hooks unexpectedly passed nightly size settings"
+cmp -s "$TMP/expected-sizeopts" "$TMP/sizeopts" \
+  || fail "bench-hooks Release size settings did not match swift-size-opt.sh"
 rm -f "$TMP/swiftflags" "$TMP/sizeopts"
 RC_ARG=--nightly run || fail "the nightly release compile exited $?"
-source "$ROOT/scripts/cmux-next/lib/swift-size-opt.sh"
-swift_size_opt_xcodebuild_args > "$TMP/expected-sizeopts"
 cmp -s "$TMP/expected-sizeopts" "$TMP/sizeopts" \
   || fail "nightly size settings were not passed exactly"
+rm -f "$TMP/swiftflags" "$TMP/sizeopts"
+RC_ARG=--debug run || fail "the debug compile exited $?"
+[[ ! -e "$TMP/sizeopts" ]] || fail "--debug unexpectedly passed Release size settings"
 
 # 8. A measurement step builds the app in <checkout>/.build/DerivedData/cmux-measure (reload.sh,
 #    measurement_derived_data_path), which its worker keeps between steps. A step that reused such a folder
@@ -246,6 +249,33 @@ checkout_clear "$MEASURE/../cmux-one"
 rm -rf "$MEASURE"; ln -s "$victim" "$MEASURE"
 checkout_clear "$MEASURE"
 [[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the measurement DerivedData cleared $victim (exit $status)"
+# A warm DEV slot: its checkout (~/Projects/cmux-warm/slot-a) clears its own dd-live and dd-debug in
+# ~/Library/Caches/cmux-warm/slot-a, never another slot's, another folder of its cache, or a link named like one;
+# a checkout of the same name outside ~/Projects/cmux-warm clears none.
+WH="$RT/warm-home"; WCO="$WH/Projects/cmux-warm/slot-a"; WDD="$WH/Library/Caches/cmux-warm/slot-a"
+mkdir -p "$WCO/scripts/cmux-next" "$WDD/dd-live/Build" "$WDD/dd-live/SourcePackages" "$WDD/dd-debug/Build" \
+  "$WDD/app/Build" "$WH/Library/Caches/cmux-warm/slot-b/dd-live/Build" "$RT/elsewhere/slot-a/scripts/cmux-next"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$WCO/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$RT/elsewhere/slot-a/scripts/cmux-next/"
+warm_clear() {
+  status=0
+  env -i PATH=/usr/bin:/bin HOME="$WH" /bin/bash "$1/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$2" >"$TMP/out" 2>&1 || status=$?
+}
+warm_clear "$WCO" "$WDD/dd-live"
+[[ $status -eq 0 ]] || fail "the warm slot's own dd-live was refused (exit $status: $(cat "$TMP/out"))"
+[[ ! -e "$WDD/dd-live/Build" && -d "$WDD/dd-live/SourcePackages" ]] || fail "the warm slot's dd-live was not cleared to its packages"
+warm_clear "$WCO" "$WDD/dd-debug"
+[[ $status -eq 0 && ! -e "$WDD/dd-debug/Build" ]] || fail "the warm slot's own dd-debug was not cleared (exit $status)"
+warm_clear "$WCO" "$WDD/app"
+[[ $status -eq 2 && -d "$WDD/app/Build" ]] || fail "another folder of the warm slot's cache was cleared (exit $status)"
+warm_clear "$WCO" "$WH/Library/Caches/cmux-warm/slot-b/dd-live"
+[[ $status -eq 2 && -d "$WH/Library/Caches/cmux-warm/slot-b/dd-live/Build" ]] || fail "another warm slot's dd-live was cleared (exit $status)"
+mkdir -p "$WDD/dd-live/Build"
+warm_clear "$RT/elsewhere/slot-a" "$WDD/dd-live"
+[[ $status -eq 2 && -d "$WDD/dd-live/Build" ]] || fail "a slot-a checkout outside ~/Projects/cmux-warm cleared the warm dd-live (exit $status)"
+rm -rf "$WDD/dd-debug"; ln -s "$victim" "$WDD/dd-debug"
+warm_clear "$WCO" "$WDD/dd-debug"
+[[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the warm slot's dd-debug cleared $victim (exit $status)"
 # An ios-live slot: its test checkout (SLOT/test-src) clears one folder of its own slot's SLOT/test-dd,
 # never test-dd itself, a folder below one, another slot's, or a link named like one.
 SLOT="$RT/slots/1"; mkdir -p "$SLOT/test-src/scripts/cmux-next" "$SLOT/test-dd/dd-ui/Build" "$SLOT/test-dd/dd-ui/SourcePackages" \

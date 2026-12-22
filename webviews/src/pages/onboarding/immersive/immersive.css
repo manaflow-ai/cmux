@@ -70,18 +70,14 @@ html.cmux-immersive #root {
     0 -8px 56px var(--imm-hero-frame-glow),
     inset 0 1px 0 color-mix(in srgb, white 24%, transparent),
     inset 0 0 0 0.5px color-mix(in srgb, white 12%, transparent);
-  --imm-plan-border: inset 0 0 0 1px color-mix(in srgb, white 8.5%, transparent);
-  --imm-plan-border-hover: inset 0 0 0 1px color-mix(in srgb, white 14%, transparent);
-  --imm-plan-featured-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, white 9.5%, transparent) 0%,
-    color-mix(in srgb, white 4%, transparent) 100%
-  );
-  --imm-plan-featured-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 16%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, white 22%, transparent),
-    0 10px 28px color-mix(in srgb, black 28%, transparent);
-  --imm-plan-cta-shadow: 0 2px 10px color-mix(in srgb, black 25%, transparent);
+  --imm-splash-icon-size: 42px;
+  --imm-splash-icon-shadow: 0 10px 24px color-mix(in srgb, black 52%, transparent);
+  --imm-splash-icon-vessel-shadow:
+    inset 0 0 0 0.5px color-mix(in srgb, white 14%, transparent),
+    var(--imm-splash-icon-shadow);
+  --imm-mobile-min-h: 472px;
+  --imm-mobile-left-pad: 28px 32px 24px;
+  --imm-mobile-phone-tuck: -28px;
   --imm-ease-sheet: var(--cmux-ease-settle, cubic-bezier(0.16, 1, 0.3, 1));
   --imm-gap-3: 3px;
   --imm-gap-5: 5px;
@@ -122,6 +118,12 @@ html.cmux-immersive #root {
   --imm-badge-pad-x: 7px;
   --imm-fade-delay: 45ms;
   --imm-fade-delay-short: 40ms;
+  --imm-tl-close: #ff5f57; /* colour-allow: macOS standard traffic light palette */
+  --imm-tl-min: #febc2e; /* colour-allow: macOS standard traffic light palette */
+  --imm-tl-glyph: color-mix(in srgb, black 62%, transparent);
+  --imm-tl-dim: color-mix(in srgb, white 18%, transparent);
+  --imm-tl-size: 12px;
+  --imm-top-chrome-pad: 8px 20px 0;
   background: transparent !important;
   margin: 0;
   padding: 0;
@@ -158,17 +160,17 @@ html.cmux-immersive cmux-live-note {
   justify-content: center;
 }
 
-/* Top chrome bar (Dev bar on left, Mute + Skip on right) */
+/* Top chrome bar (Theater traffic lights + Back on left, Mute + Skip on right) */
 .imm-top-chrome {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  padding: 14px 24px 0;
-  pointer-events: none;
+  padding: var(--imm-top-chrome-pad);
+  pointer-events: auto;
   z-index: 30;
   transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
@@ -182,10 +184,88 @@ html.cmux-immersive cmux-live-note {
   pointer-events: auto;
 }
 
+/* The Splash page waits for the app's start time: its controls stay clear with the stage. */
+.imm-root[data-splash-join="wait"] > .imm-top-chrome,
+.imm-root[data-splash-join="wait"] > .imm-lang-btn-overlay {
+  opacity: 0;
+  transition: none;
+}
+
+/* The Splash page joined the app's opening terminal mid-intro: its controls fade in around the terminal. */
+.imm-root[data-splash-join="true"] > .imm-top-chrome,
+.imm-root[data-splash-join="true"] > .imm-lang-btn-overlay {
+  animation: immSplashJoinControls var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out) backwards;
+}
+
+@keyframes immSplashJoinControls {
+  from {
+    opacity: 0;
+  }
+}
+
 .imm-left-controls {
   display: flex;
   align-items: center;
+  gap: var(--imm-gap-14);
+  min-height: 32px;
+}
+
+.imm-theater-lights {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
+  height: 32px;
+  opacity: 0.92;
+  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-theater-lights:hover,
+.imm-theater-lights:focus-within {
+  opacity: 1;
+}
+
+.imm-theater-light {
+  position: relative;
+  width: var(--imm-tl-size);
+  height: var(--imm-tl-size);
+  padding: 0;
+  border: 0;
+  border-radius: 999px; /* radius-allow: macOS circular traffic light */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--imm-tl-glyph);
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-theater-light::before {
+  content: "";
+  position: absolute;
+  inset: var(--imm-inset-hit);
+}
+
+.imm-theater-light-close {
+  background: var(--imm-tl-close);
+}
+
+.imm-theater-light-min {
+  background: var(--imm-tl-min);
+}
+
+.imm-theater-light-dim {
+  background: var(--imm-tl-dim);
+  pointer-events: none;
+}
+
+.imm-theater-light-glyph {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-theater-lights:hover .imm-theater-light-glyph,
+.imm-theater-lights:focus-within .imm-theater-light-glyph {
+  opacity: 1;
 }
 
 .imm-back-btn {
@@ -439,7 +519,6 @@ html.cmux-immersive cmux-live-note {
     border-radius 430ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 320ms ease-out,
     box-shadow 430ms ease-out;
-  will-change: left, top, width, height, border-radius;
 }
 
 .imm-splash-vessel[data-expanding="true"] {
@@ -2526,38 +2605,7 @@ html.cmux-immersive cmux-live-note {
   color: var(--imm-white);
 }
 
-.imm-finale-sub {
-  margin: 8px 0 0;
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1.45;
-  color: rgba(255, 255, 255, 0.74);
-  opacity: 0;
-  transform: translateY(6px);
-  filter: blur(5px);
-  transition:
-    opacity 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
-    transform 360ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
-    filter 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms;
-}
-
-.imm-finale-copy[data-revealed="true"] .imm-finale-sub {
-  opacity: 1;
-  transform: translateY(0);
-  filter: blur(0px);
-}
-
-.imm-finale-footer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 26px;
-  padding-bottom: 0;
-  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), transform var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-finale[data-launching="true"] .imm-finale-copy,
-.imm-finale[data-launching="true"] .imm-finale-footer {
+.imm-finale[data-launching="true"] .imm-finale-copy {
   opacity: 0;
   transform: translateY(6px);
   filter: blur(4px);
@@ -2622,8 +2670,6 @@ html.cmux-immersive cmux-live-note {
   .imm-prompt-char,
   .imm-prompt-caret,
   .imm-finale-copy,
-  .imm-finale-sub,
-  .imm-finale-footer,
   .imm-splash-vessel,
   .imm-splash-vessel-inner,
   .imm-splash-footer,
@@ -2651,6 +2697,23 @@ html.cmux-immersive cmux-live-note {
   -webkit-font-smoothing: antialiased;
 }
 
+/* GPU-scaled shadow sibling behind `.imm-bb-intro-terminal` so 120Hz expansion never re-blurs an 84px shadow */
+.imm-bb-intro-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  border-radius: var(--imm-rad-15);
+  background: #0f1116; /* colour-allow: approved immersive onboarding studio palette */
+  box-shadow:
+    0 32px 84px color-mix(in srgb, black 80%, transparent),
+    0 12px 28px color-mix(in srgb, black 58%, transparent),
+    0 -4px 44px rgba(64, 128, 240, 0.16); /* colour-allow: approved immersive onboarding studio palette */
+  transform-origin: top left;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
 /* Exact OG `v74` compact cmux intro terminal window matching `SplashOpeningTerminalView` to 0.0 px */
 .imm-bb-intro-terminal {
   position: absolute;
@@ -2658,10 +2721,6 @@ html.cmux-immersive cmux-live-note {
   border-radius: var(--imm-rad-15);
   overflow: hidden;
   background: #0f1116;
-  box-shadow:
-    0 32px 84px rgba(0, 0, 0, 0.80),
-    0 12px 28px rgba(0, 0, 0, 0.58),
-    0 -4px 44px rgba(64, 128, 240, 0.16);
   transform-origin: center center;
   pointer-events: none;
   box-sizing: border-box;
@@ -2672,17 +2731,25 @@ html.cmux-immersive cmux-live-note {
   position: relative;
   z-index: 3;
   width: 100%;
+  height: 42px;
   box-sizing: border-box;
 }
 
 .imm-bb-intro-term-dots {
   position: absolute;
+  left: 0;
+  top: 0;
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+  transform-origin: top left;
+  will-change: transform;
   z-index: 4;
 }
 
 .imm-bb-intro-term-dot {
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
 }
 
@@ -2692,12 +2759,12 @@ html.cmux-immersive cmux-live-note {
 
 .imm-bb-intro-term-tabgroup {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 0;
+  top: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  will-change: left, opacity;
+  will-change: transform, opacity;
 }
 
 .imm-bb-intro-term-pill {
@@ -2735,11 +2802,21 @@ html.cmux-immersive cmux-live-note {
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  overflow: hidden;
   z-index: 5;
   pointer-events: none;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+}
+
+.imm-bb-window-rim-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--imm-white);
+  opacity: 0.22;
+  will-change: opacity;
 }
 
 /* Layered sapphire studio elevation shadows framing the real live cmux window after crossfade.
@@ -2761,7 +2838,6 @@ html.cmux-immersive cmux-live-note {
   position: absolute;
   top: 0;
   left: 0;
-  bottom: 0;
   z-index: 2;
   overflow: hidden;
   background: #101216;
@@ -2769,16 +2845,17 @@ html.cmux-immersive cmux-live-note {
   box-sizing: border-box;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
-  will-change: width, opacity;
+  transform-origin: top left;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .imm-bb-intro-sidebar-inner {
   position: relative;
-  transform-origin: top left;
+  width: 100%;
+  height: 100%;
   box-sizing: border-box;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 
 .imm-bb-intro-sidebar-icon {
@@ -2841,18 +2918,16 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.54);
 }
 
-/* Single unified 54x54 #171717 macOS squircle matching the exact opaque cmux icon bounds 1:1 */
+/* Single unified 42x42 #171717 macOS squircle matching the exact opaque cmux icon bounds 1:1 */
 .imm-bb-icon-vessel {
   position: absolute;
   z-index: 13;
-  width: 54px;
-  height: 54px;
-  border-radius: 12.5px;
+  width: var(--imm-splash-icon-size);
+  height: var(--imm-splash-icon-size);
+  border-radius: var(--imm-rad-10);
   overflow: hidden;
   background: linear-gradient(160deg, #1a1a1c 0%, #171717 100%);
-  box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
-    0 12px 26px rgba(0, 0, 0, 0.56);
+  box-shadow: var(--imm-splash-icon-vessel-shadow);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(0.92);
@@ -2860,9 +2935,7 @@ html.cmux-immersive cmux-live-note {
 
 .imm-bb-icon-vessel[data-sliced="true"] {
   background: transparent;
-  box-shadow:
-    0 14px 32px rgba(0, 0, 0, 0.64),
-    0 0 28px rgba(72, 148, 255, 0.16);
+  box-shadow: var(--imm-splash-icon-shadow);
 }
 
 .imm-bb-logo-icon-sliced {
@@ -2875,7 +2948,7 @@ html.cmux-immersive cmux-live-note {
   pointer-events: none;
 }
 
-/* Wordmark & Tagline beneath the 54x54 squircle vessel */
+/* Wordmark & Tagline beneath the 42x42 squircle vessel */
 .imm-bb-logo {
   position: absolute;
   z-index: 15;
@@ -2891,25 +2964,23 @@ html.cmux-immersive cmux-live-note {
 .imm-bb-logo-wordmark {
   margin: 0;
   font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
-  font-size: 36px;
+  font-size: 23px;
   font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.04;
-  background: linear-gradient(180deg, #ffffff 30%, rgba(236, 242, 255, 0.78) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--imm-ink-96);
   opacity: 0;
   transform: translateY(6px);
 }
 
 .imm-bb-logo-tagline {
-  margin: 7px 0 0;
+  margin: var(--imm-gap-5) 0 0;
   font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 400;
-  letter-spacing: -0.01em;
-  color: rgba(232, 238, 250, 0.58);
+  letter-spacing: 0;
+  line-height: 1.35;
+  color: var(--imm-ink-50);
   opacity: 0;
   transform: translateY(6px);
 }
@@ -2993,302 +3064,139 @@ html.cmux-immersive cmux-live-note {
   transition: none;
 }
 
-/* Crisp physics & diagonal slice canvas */
+/* Crisp physics & diagonal slice canvas (cropped tightly to intro terminal + logo icon) */
 .imm-bb-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: 0;
+  top: 0;
   pointer-events: none;
   z-index: 14;
 }
 
-.imm-qr-box {
+/* Stage 7: Get cmux on your phone (Quiet Split: dark glass card, hero QR left, cropped live iPhone right) */
+.imm-glass-card.imm-mobile-card {
+  width: min(708px, calc(100vw - 48px));
+  min-height: var(--imm-mobile-min-h);
+  padding: 0;
+  gap: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.24fr) minmax(248px, 0.76fr);
+  overflow: hidden;
+}
+
+.imm-mobile-left {
+  padding: var(--imm-mobile-left-pad);
+  display: flex;
   flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  text-align: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.imm-mobile-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 8px;
-  padding: 16px;
+}
+
+.imm-card-icon.imm-mobile-icon {
+  width: 36px;
+  height: var(--imm-h-36);
+  border-radius: var(--imm-rad-9);
+  outline: 1px solid var(--imm-hairline);
+  outline-offset: -1px;
+}
+
+.imm-card-title.imm-mobile-title {
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.imm-card-sub.imm-mobile-sub {
+  line-height: 1.44;
+  max-width: 36ch;
+  text-wrap: balance;
+}
+
+.imm-mobile-qr-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.imm-mobile-qr-plate {
+  background: var(--imm-white);
+  border-radius: 16px; /* radius-allow: approved full-screen onboarding QR container */
+  padding: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  outline: 1px solid color-mix(in srgb, black 10%, transparent);
+  outline-offset: -1px;
+  filter: drop-shadow(0 14px 32px color-mix(in srgb, black 44%, transparent));
 }
 
 .imm-qr-img {
-  width: 176px;
+  width: 204px;
+  height: auto;
   aspect-ratio: 1;
-  border-radius: 8px;
   image-rendering: pixelated;
   display: block;
 }
 
-/* Stage 8: Studio Plans Showcase (3 monochrome dark-glass cards + Cloud highlights + Free footer) */
-.imm-glass-card.imm-plans-card {
-  width: min(820px, calc(100vw - 48px));
-  padding: var(--imm-pad-26) var(--imm-pad-26) var(--imm-pad-22);
-  gap: var(--imm-gap-18);
-}
-
-.imm-plans-sub {
-  max-width: 520px;
-}
-
-.imm-plans-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.imm-plan-tier {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  padding: var(--imm-pad-18) 16px 16px;
-  border-radius: var(--imm-rad-14);
-  background: var(--imm-fill-035);
-  box-shadow: var(--imm-plan-border);
-  transition:
-    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
-    box-shadow var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
-    transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-@media (hover: hover) {
-  .imm-plan-tier:hover:not([data-featured="true"]) {
-    background: var(--imm-fill-055);
-    box-shadow: var(--imm-plan-border-hover);
-  }
-}
-
-.imm-plan-tier[data-featured="true"] {
-  background: var(--imm-plan-featured-bg);
-  box-shadow: var(--imm-plan-featured-shadow);
-}
-
-.imm-plan-tier-head {
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.imm-plan-tier-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--imm-ink-96);
-}
-
-.imm-plan-tier-badge {
-  display: inline-flex;
-  align-items: center;
-  height: var(--imm-h-19);
-  padding: 0 var(--imm-badge-pad-x);
-  border-radius: 999px; /* radius-allow: approved full-screen onboarding studio control */
-  background: var(--imm-fill-09);
-  border: 0.5px solid var(--imm-stroke-14);
-  font-size: 10.5px;
-  font-weight: var(--weight-medium, 500);
-  color: var(--imm-ink-82);
-}
-
-.imm-plan-tier-price {
-  margin-top: 12px;
-  display: flex;
-  align-items: baseline;
-  gap: var(--imm-gap-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.imm-plan-tier-price strong {
-  font-size: 29px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.03em;
-  color: var(--imm-white);
-}
-
-.imm-plan-tier-price span {
-  font-size: 12.5px;
-  color: var(--imm-ink-46);
-}
-
-.imm-plan-tier-tagline {
-  margin: 8px 0 0;
-  min-height: var(--imm-h-34);
-  font-size: 12px;
-  line-height: 1.4;
+.imm-mobile-url {
   color: var(--imm-ink-56);
-}
-
-.imm-plan-tier-specs {
-  list-style: none;
-  margin: var(--imm-pad-14) 0 var(--imm-pad-18);
-  padding: var(--imm-pad-14) 0 0;
-  border-top: 0.5px solid var(--imm-stroke-09);
-  display: flex;
-  flex-direction: column;
-  gap: var(--imm-gap-7);
   font-size: 12px;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-  color: var(--imm-ink-72);
+  font-weight: var(--weight-medium, 500);
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
-.imm-plan-tier[data-featured="true"] .imm-plan-tier-specs {
-  border-top-color: var(--imm-stroke-12);
-  color: var(--imm-ink-86);
-}
-
-.imm-plan-tier-specs li {
+.imm-mobile-right {
+  position: relative;
+  background: var(--imm-fill-025);
+  border-left: 0.5px solid var(--imm-stroke-08);
   display: flex;
-  align-items: center;
-  gap: var(--imm-gap-7);
+  justify-content: center;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 24px 24px 0;
 }
 
-.imm-plan-tier-specs svg {
-  flex: none;
-  color: var(--imm-ink-44);
+.imm-mobile-phone-mask {
+  width: 214px;
+  margin-bottom: var(--imm-mobile-phone-tuck);
+  mask-image: linear-gradient(to bottom, black 62%, color-mix(in srgb, black 66%, transparent) 78%, transparent 94%);
+  -webkit-mask-image: linear-gradient(to bottom, black 62%, color-mix(in srgb, black 66%, transparent) 78%, transparent 94%);
 }
 
-.imm-plan-tier[data-featured="true"] .imm-plan-tier-specs svg {
-  color: var(--imm-ink-76);
-}
-
-.imm-plan-tier-cta {
-  margin-top: auto;
-}
-
-.imm-plan-cta-btn {
+.imm-mobile-phone-img {
+  display: block;
   width: 100%;
-  height: var(--imm-h-34);
-  border-radius: var(--imm-rad-9); /* radius-allow: approved full-screen onboarding studio control */
-  border: 0.5px solid var(--imm-stroke-12);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  background: var(--imm-fill-075);
-  color: var(--imm-ink-90);
-  transition:
-    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
-    opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+  height: auto;
+  opacity: 0.9;
+  pointer-events: none;
+  filter: drop-shadow(0 20px 36px color-mix(in srgb, black 50%, transparent));
 }
 
-.imm-plan-cta-btn:hover {
-  background: var(--imm-fill-13);
-}
-
-.imm-plan-cta-btn[data-featured="true"] {
-  border-color: transparent;
-  background: var(--imm-fill-95);
-  color: var(--imm-ink-on-light);
-  box-shadow: var(--imm-plan-cta-shadow);
-}
-
-.imm-plan-cta-btn[data-featured="true"]:hover {
-  opacity: 0.92;
-  background: var(--imm-fill-95);
-}
-
-.imm-plan-cta-btn:active {
-  background: var(--imm-fill-15);
-}
-
-.imm-plans-perks {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--imm-gap-14);
-  padding: var(--imm-pad-14) 4px 0;
-  border-top: 0.5px solid var(--imm-stroke-09);
-}
-
-.imm-plans-perk {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--imm-gap-9);
-}
-
-.imm-plans-perk svg {
-  flex: none;
-  margin-top: var(--imm-nudge-pos);
-  color: var(--imm-ink-58);
-}
-
-.imm-plans-perk-copy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--grid-half-step);
-  min-width: 0;
-}
-
-.imm-plans-perk-title {
-  font-size: 12px;
-  font-weight: var(--weight-medium, 500);
-  color: var(--imm-ink-90);
-}
-
-.imm-plans-perk-detail {
-  font-size: 11px;
-  line-height: 1.38;
-  color: var(--imm-ink-48);
-}
-
-.imm-plans-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--imm-gap-14);
-  padding-top: var(--imm-pad-14);
-  border-top: 0.5px solid var(--imm-stroke-09);
-}
-
-.imm-plans-signin-link {
-  padding: 4px var(--grid-half-step);
-  font-size: 12.5px;
-}
-
-.imm-plans-signed-in {
-  font-size: 12.5px;
-  font-weight: var(--weight-medium, 500);
-  color: var(--imm-ink-72);
-}
-
-.imm-plans-free-btn {
-  height: var(--imm-h-36);
-  padding: 0 16px;
-  border-radius: var(--imm-rad-10); /* radius-allow: approved full-screen onboarding studio control */
-  border: 0.5px solid var(--imm-stroke-14);
-  background: var(--imm-fill-08);
-  color: var(--imm-ink-94);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: var(--weight-medium, 500);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-plans-free-btn:hover {
-  background: var(--imm-fill-14);
-}
-
-.imm-plans-free-btn:active {
-  background: var(--imm-fill-20);
-}
-
-.imm-plans-free-btn .imm-enter-cap {
-  background: var(--imm-fill-10);
-  color: var(--imm-ink-68);
-}
-
-@media (max-width: 720px) {
-  .imm-plans-grid,
-  .imm-plans-perks {
+@media (max-width: 780px) {
+  .imm-glass-card.imm-mobile-card {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .imm-mobile-right {
+    display: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .imm-plan-tier,
-  .imm-plan-cta-btn,
-  .imm-plans-free-btn,
+  .imm-mobile-copy-btn,
   .imm-bb-stage[data-expanding="true"] .imm-bb-icon-vessel,
   .imm-bb-stage[data-expanding="true"] .imm-bb-logo,
   .imm-bb-stage[data-expanding="true"] .imm-bb-cta-dock,

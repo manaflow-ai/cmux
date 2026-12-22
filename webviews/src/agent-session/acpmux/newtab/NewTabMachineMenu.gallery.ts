@@ -68,7 +68,7 @@ const openMachines = async (ctx: PlayContext) => {
   await ctx.waitFor(() => ctx.document.querySelector(KEPT_ROWS));
 };
 
-/// One variant per look of the kept list's Cloud rows (cloudLastSeen.experiment.ts), Leo's pick.
+/// One variant per look of the kept list's Cloud rows (cloudLastSeen.experiment.ts), to choose from.
 const lastSeenVariant = (look: "dimmed-header" | "row-note" | "banner", note: string) => ({
   note,
   ready: newTab(),

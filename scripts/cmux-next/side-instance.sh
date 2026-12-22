@@ -55,12 +55,17 @@
 #                                             launch was before parked: measurements and fleet display
 #                                             recordings keep it with CMUX_SIDE_PLACEMENT=shown)
 #                                   --front   in front, active: for a person who asked to look at it
+#                                   A parked copy draws its background windows (CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1);
+#                                   --shown keeps Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1
 #                                   Leo, 2026-11-22: "when you guys are testing stuff on [a test Mac], if you're
 #                                   trying to capture or whatever, ideally you guys are in some sort of
 #                                   background"
 #                                   Where `mac-budget` is on PATH (Leo's laptop), an agent's launch first waits for
 #                                   room in the Mac's memory budget (SIDE_INSTANCE_BUDGET_WAIT_S, default 1800)
 #                                   and is recorded with its owner and a deadline for the budget's reaper
+#   side-instance.sh seed-chat NAME [--fixture NAME|PATH] [--id ID]
+#                                   put one recorded chat (a sanitized chat-sim fixture) in the copy's acpmux home,
+#                                   so a slot with no signed-in account still shows a transcript (slot_chat_seed.py)
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
@@ -71,6 +76,19 @@
 #   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
 #   side-instance.sh cli NAME -- ARGS...
 #                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh windows NAME [--json]
+#                                   every window the copy has (debug.window_list): id, kind, visible, size, title; sheets,
+#                                   Settings, the palette and popovers included (Computer Use lists only the main window)
+#   side-instance.sh shot NAME --out F.png [--title T | --kind K | --id N] [--all]
+#                                   the app draws one of its own windows into F.png (debug.window_snapshot: webviews and
+#                                   sheets included, no Screen Recording grant, parked copies too). No selector: the key
+#                                   window, with a sheet or card over it winning. --all: OUT-<id>.png for every match
+#   side-instance.sh open-settings NAME [--setting KEY] [--out F.png]
+#                                   open Settings (at the pane that holds KEY, e.g. tabs.newTabTemplate) through the
+#                                   `openSettings` action, not Cmd-comma, which Computer Use blocks; with --out, then
+#                                   wait for the window and shot it
+#   side-instance.sh open-palette NAME [--out F.png]
+#                                   the same for the command palette (`commandPalette` action)
 #   side-instance.sh agents-ready NAME [--timeout S]
 #                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
 #                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
@@ -183,6 +201,15 @@ if [[ "$cmd" != list ]]; then
   name="${1:-}"; [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "NAME must be lower case letters, digits and dashes"
   shift
 fi
+# A warm slot whose app sits on another volume (an AWS Mac's /Volumes/ephemeral0) keeps its copy under the slot's own
+# side root (loop.py side_root: ~/Library/Caches/cmux-warm/slot-X/side-root), and a call without CMUX_SIDE_ROOT
+# answered "no side instance warm-b" (2026-12-16). With no root given and no copy of that name in the default root,
+# a slot's side root that holds it is the root.
+if [[ -z "${CMUX_SIDE_ROOT:-}" && -n "$name" && ! -e "$root/$name/.side-instance" ]]; then
+  for slot_root in "$HOME"/Library/Caches/cmux-warm/slot-*/side-root; do
+    if [[ -f "$slot_root/$name/.side-instance" ]]; then root="$(cd "$slot_root" && pwd -P)"; break; fi
+  done
+fi
 dir="$root/$name"
 marker="$dir/.side-instance"
 
@@ -243,6 +270,11 @@ cli_env() {
   local tag
   tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
   if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
+  # A --neutral-shell copy is under capture (a look, a readback): its CLI says so too, so a prompt it sends names no
+  # machine (acpmux cli/sender.rs under_capture) and the transcript shows no "via CLI on <worker>" in the shots.
+  local capture
+  capture="$("$buddy" -c "Print :LSEnvironment:CMUX_CAPTURE_SHELL_HOME" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$capture" ]]; then printf 'export CMUX_CAPTURE_SHELL_HOME=%q\n' "$capture"; else echo "unset CMUX_CAPTURE_SHELL_HOME"; fi
   # --fresh: the copy's daemons run with HOME=NAME/home (their sockets are scoped by it), while the app keeps its
   # acpmux home under the account's (Swift reads the account's home, never HOME): the CLI gets both.
   if grep -qx 'fresh=1' "$marker"; then
@@ -323,6 +355,13 @@ copy_pids() {
     if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
   }'
 }
+pids_alive() {
+  local p
+  for p in "$@"; do
+    if kill -0 "$p" 2>/dev/null; then return 0; fi
+  done
+  return 1
+}
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -338,6 +377,11 @@ clear_state() {
   # The copy's own privacy rows (TCC: Full Disk Access, Automation, Screen Recording...), and those of its own
   # Screen Sharing helper (--fresh): ids only this copy ever had, so no other app's grant is touched.
   tcc_reset "$bundle"
+  # The copy's own staged Screen Sharing helper: a side build stages the helper it carries in its own
+  # folder, cmux-next/helper/<helper id>/<its bundle id>/ (cmux_signed_bundle::build_helper_folder).
+  for path in "$HOME/Library/Application Support/cmux-next/helper/"*/"$bundle"; do
+    if [[ -d "$path" && ! -L "$path" ]]; then rm -rf "${path:?}"; fi
+  done
   if [[ -n "$helper" ]]; then
     [[ "$helper" == com.cmuxterm.app.side-"$name"-*.screen-sharing ]] || die "unexpected helper id $helper"
     tcc_reset "$helper"
@@ -1116,6 +1160,13 @@ PY
     launch_acpmux_home="$(step_acpmux_home "$("$buddy" -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" 2>/dev/null || true)")"
     if [[ -n "$launch_acpmux_home" ]]; then open_args+=(--env ACPMUX_HOME="$launch_acpmux_home"); fi
     [[ "$placement" == front ]] || open_args+=(-g)
+    # A parked copy is one no person looks at, and Chromium draws nothing in a background window: its popovers and
+    # menus stayed invisible to window shots (2026-12-09). It draws anyway (CEFSwitches, CMUX_NEXT_CEF_UNTHROTTLE_
+    # BACKGROUND), also when the park display falls back to --shown. An explicit --shown is a measurement's and keeps
+    # Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1; --front is in front already.
+    if [[ "$placement" == parked || ( "$placement" == shown && "${CMUX_SIDE_UNTHROTTLE:-}" == 1 ) ]]; then
+      open_args+=(--env CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1)
+    fi
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
       # (TestWindowPlacement, WindowPlacement). A build older than those knobs opens behind, as --shown.
@@ -1189,14 +1240,42 @@ PY
       if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
     fi
     ;;
+  seed-chat)
+    # A recorded chat in the copy's acpmux home (slot_chat_seed.py): a slot has no signed-in account, so its chat
+    # starts no agent, but it can show a transcript. Before launch: the daemon reads its sessions at start.
+    [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+    seed_key="$(sed -n 's/^key=//p' "$marker")"
+    [[ -n "$seed_key" ]] || die "$name has no build key in its marker"
+    seed_account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || die "no account home"
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/slot_chat_seed.py" "$seed_account/.acpmux/builds/$seed_key" "$@"
+    ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
+    term_s="${SIDE_INSTANCE_STOP_TERM_SECONDS:-8}"
+    [[ "$term_s" =~ ^[1-9][0-9]*$ ]] || term_s=8
+    helper_term_s="${SIDE_INSTANCE_STOP_HELPER_TERM_SECONDS:-5}"
+    [[ "$helper_term_s" =~ ^[1-9][0-9]*$ ]] || helper_term_s=5
+    kill_s="${SIDE_INSTANCE_STOP_KILL_SECONDS:-5}"
+    [[ "$kill_s" =~ ^[1-9][0-9]*$ ]] || kill_s=5
+    term_ticks=$((term_s * 10))
+    helper_ticks=$((helper_term_s * 10))
+    kill_ticks=$((kill_s * 10))
     if running; then
       recorded="$(pid_of)"
       side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
-      for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
-      kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
+      for (( _i = 0; _i < term_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        # A wedged copy (frozen main thread / modal sheet) ignores TERM indefinitely: escalate to KILL
+        # after the grace period (running proved the pid is still this copy's own executable, never a
+        # reused pid). Before, stop waited 30 s and died without KILL, leaving the wedged copy alive.
+        ( trap '' PIPE; echo "side-instance: $name: pid $recorded ignored TERM for ${term_s} s, sending KILL" >&2 ) || true
+        kill -KILL "$recorded" 2>/dev/null || true
+        for (( _i = 0; _i < kill_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      fi
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        die "$name (pid $recorded) is still running after KILL"
+      fi
     fi
     rm -f "$dir/pid"
     park_stop
@@ -1205,16 +1284,19 @@ PY
     if [[ -n "$left" ]]; then
       # shellcheck disable=SC2086 # one pid per word
       kill -TERM $left 2>/dev/null || true
-      for _ in $(seq 1 75); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
-      # A helper that ignores TERM for 15 s gets KILL: copy_pids matches only executables inside this
+      # Poll kill -0 on the known pids (zero forks per tick), then re-scan copy_pids once they exit.
+      # shellcheck disable=SC2086 # one pid per word
+      for (( _i = 0; _i < helper_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
+      # A helper that ignores TERM gets KILL: copy_pids matches only executables inside this
       # copy's own bundle, so nothing else can be hit. Before, stop died here and hot-verify marked a
       # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
       left="$(copy_pids)"
       if [[ -n "$left" ]]; then
-        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for ${helper_term_s} s, sending KILL: $(echo $left)" >&2 ) || true
         # shellcheck disable=SC2086 # one pid per word
         kill -KILL $left 2>/dev/null || true
-        for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
+        # shellcheck disable=SC2086 # one pid per word
+        for (( _i = 0; _i < kill_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
       fi
       if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run after KILL: $(copy_pids | tr '\n' ' ')"; fi
     fi
@@ -1242,6 +1324,60 @@ PY
     [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  windows|shot)
+    app_of >/dev/null
+    sock="$(socket_of)"
+    [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
+    # side_window.py's own verbs are list and shot: `windows` is `list`; `shot` was passed on without its verb and
+    # argparse took --out for it (2026-12-16, a leased slot: "invalid choice").
+    if [[ "$cmd" == windows ]]; then set -- list "$@"; else set -- shot "$@"; fi
+    touch "$dir/cli-used" 2>/dev/null || true
+    exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" "$@"
+    ;;
+  open-settings|open-palette)
+    copy="$(app_of)"
+    sock="$(socket_of)"
+    out="" setting=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --out) out="${2:?--out needs a file}"; shift 2 ;;
+        --setting) [[ "$cmd" == open-settings ]] || usage 1; setting="${2:?--setting needs a key}"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    touch "$dir/cli-used" 2>/dev/null || true
+    sw="$(dirname "${BASH_SOURCE[0]}")/side_window.py"
+    before=" $(python3 -I "$sw" "$sock" list | awk '{print $1}' | tr '\n' ' ') "
+    action=openSettings; kind=settings
+    [[ "$cmd" == open-palette ]] && { action=commandPalette; kind=palette; }
+    (eval "$(cli_env)"; "$copy/Contents/Resources/bin/cmux" action run "$action" ${setting:+--setting "$setting"}) || die "the $action action failed in $name"
+    if [[ -n "$out" ]]; then
+      # The action answers while the window still opens: wait up to 15 s for a visible window that was not there
+      # before (Settings is an untitled web window, so no kind or title names it), and shoot that one by id.
+      new=""
+      for _ in $(seq 1 30); do
+        while read -r wid wkind wvis _; do
+          [[ "$wvis" == visible && "$before" != *" $wid "* && "$wid" -gt 0 ]] 2>/dev/null && new="$wid"
+        done < <(python3 -I "$sw" "$sock" list)
+        [[ -n "$new" ]] && break
+        /bin/sleep 0.5
+      done
+      if [[ -z "$new" && "$cmd" == open-settings ]]; then
+        # Settings opens as a tab of the main window by default ("Open Settings in: Tab"), so no window appears: the
+        # old fallback shot whatever other window it found (a hidden or half-drawn one) and the PNG came out blank
+        # (2026-12-16, a leased slot). Settings is then the main window's.
+        sleep 1
+        new="$(python3 -I "$sw" "$sock" list | awk '$2 == "main" && $3 == "visible" && $1 > 0 {id=$1} END {print id}')"
+      fi
+      if [[ -z "$new" ]]; then
+        # Already open (a second run): the action raised it again, so shoot the newest visible window that is not main.
+        new="$(python3 -I "$sw" "$sock" list | awk -v pal="$([[ "$cmd" == open-palette ]] && echo 1 || echo 0)" '$3 == "visible" && $2 != "main" && $1 > 0 && ($2 == "panel") == (pal == 1) {id=$1} END {print id}')"
+      fi
+      [[ -n "$new" ]] || die "no window of $action in $name (see: side-instance.sh windows $name)"
+      /bin/sleep 1
+      python3 -I "$sw" "$sock" shot --out "$out" --id "$new"
+    fi
     ;;
   agents-ready)
     timeout=120

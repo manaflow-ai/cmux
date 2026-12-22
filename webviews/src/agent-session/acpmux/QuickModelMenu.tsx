@@ -1,4 +1,4 @@
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import { authLoginText, authText, canSessionLogin, authBlocksSend } from "./sessionAuth";
 import React, {
   Fragment,
   useCallback,
@@ -38,7 +38,7 @@ import { useT } from "./i18n";
 import { useChatDisplay } from "./chatDisplay";
 import { resolveHarnessPlacement } from "../../ui/harnessPlacement";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdatesSection, HarnessUpdateDismissButton } from "./HarnessUpdates";
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -84,7 +84,16 @@ const rowValue = (model: Pick<QuickModel, "family" | "id">) => `${model.family}\
 /// What the composer passes the picker for its compact menu; the picker adds the models.
 export type QuickMenuExtras = Pick<
   QuickMenu,
-  "effort" | "account" | "signIn" | "auth" | "fast" | "searchField" | "providers" | "searchGroups" | "harnessPlacement"
+  | "effort"
+  | "effortChip"
+  | "account"
+  | "signIn"
+  | "auth"
+  | "fast"
+  | "searchField"
+  | "providers"
+  | "searchGroups"
+  | "harnessPlacement"
 >;
 
 /// Compact model menu: numbered rows, Effort and Account flyouts, Fast mode. Its search
@@ -792,7 +801,7 @@ export function QuickModelMenu({
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>
-      {rows.length === 0 && (query || !shown?.cloudSoon) ? (
+      {rows.length === 0 && (query || (!shown?.cloudSoon && (families || !authBlocksSend(auth?.verdict)))) ? (
         <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
@@ -1019,6 +1028,7 @@ export function QuickModelMenu({
       {!query &&
         onChatTab &&
         effort &&
+        !menu.effortChip &&
         levels.length > 1 &&
         (effort.slider ||
           !rows.some(
@@ -1061,7 +1071,9 @@ export function QuickModelMenu({
             </Submenu>
           </>
         )}
-      {!query && runningRow?.offers && providerLook === "row" && !(effort && levels.length > 1) && <MenuSeparator />}
+      {!query && runningRow?.offers && providerLook === "row" && !(effort && !menu.effortChip && levels.length > 1) && (
+        <MenuSeparator />
+      )}
       {!query && runningRow?.offers && providerLook === "row" && (
         <Submenu
           className="acpmux-quick-item acpmux-quick-sub"
@@ -1212,6 +1224,7 @@ export function QuickModelMenu({
               menu.update && (
                 <div className="acpmux-quick-update">
                   <span>{menu.update.text}</span>
+                  {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
                   <MenuItem
                     className="acpmux-quick-update-action"
                     onSelect={() => {

@@ -18,9 +18,14 @@ use crate::state::{WAKES_KEPT, Wake};
 use crate::tools::SleepCall;
 
 impl Brain {
-    /// The `stop` tool: ends the running turn; a noop outside one.
+    /// The `stop` tool: ends the running turn, or a turn Claude Code runs
+    /// on its own in a followed session (`background.rs`); a noop when
+    /// neither runs.
     pub(super) fn stop_turn(&mut self) -> Result<String, String> {
         if self.phase != Phase::Running {
+            if let Some(session) = self.background_live.clone() {
+                return Ok(self.stop_background_turn(session));
+            }
             return Ok("outcome: noop. no turn is running".to_owned());
         }
         self.refuse_unanswered("stop")?;
@@ -126,6 +131,11 @@ impl Brain {
     /// The `sleep` tool: saves a wake (or clears them all for 0 seconds) and
     /// ends the running turn.
     pub(super) fn sleep(&mut self, call: SleepCall) -> Result<String, String> {
+        // A sleep wake runs later as the Chief's own note. Check the
+        // actual turn again here, including sleep(0) and late calls.
+        if self.turn_is_ask() {
+            return Err("sleep: this turn cannot schedule or clear the owner's wakes".into());
+        }
         if self.phase == Phase::Running && call.seconds > 0 {
             self.refuse_unanswered("sleep")?;
             self.refuse_landed_untold("sleep")?;
@@ -179,6 +189,9 @@ impl Brain {
 
     /// When the next wake is due, on the brain's clock.
     pub(super) fn next_wake(&self) -> Option<Instant> {
+        if self.usage_limit_held() {
+            return None;
+        }
         let at = self.state.wakes.first()?.at_ms;
         let now = now_ms();
         Some(Instant::now() + Duration::from_millis(at.saturating_sub(now)))
@@ -187,6 +200,9 @@ impl Brain {
     /// Fires every wake due at `now_ms` (wall clock, ms since the epoch):
     /// each queues its note, which starts a turn.
     pub fn fire_wakes_at(&mut self, now_ms: u64) {
+        if self.usage_limit_held() {
+            return;
+        }
         // A follow-up the Chief set for itself that comes due in the
         // person's quiet hours (set or changed after it) moves to their end.
         let quiet = self.wake_settings.quiet.clone();

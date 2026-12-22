@@ -45,13 +45,6 @@
   }
  },
  "swift": {
-  "async_closure_default_arg": {
-   "CmuxAuthRuntime": 6,
-   "CmuxNextApp": 2,
-   "CmuxNextBrowserHost": 1,
-   "CmuxNextDaemon": 1,
-   "CmuxNextPalette": 1
-  },
   "dynamic_dispatch": {
    "CmuxNextApp": 1,
    "CmuxNextBrowser": 4,
@@ -130,6 +123,7 @@
     "CmuxNextPages": 4,
     "CmuxNextPalette": 6,
     "CmuxNextPhone": 1,
+    "CmuxRemoteLayerKit": 3,
     "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
    },
@@ -167,6 +161,7 @@
     "CmuxNextSignposts": 1,
     "CmuxNextTabs": 1,
     "CmuxNextVSCodeServer": 2,
+    "CmuxRemoteLayerWire": 1,
     "CmuxVNC": 3,
     "CmuxVNCDemoServer": 3,
     "CmuxVNCWebRTC": 24,

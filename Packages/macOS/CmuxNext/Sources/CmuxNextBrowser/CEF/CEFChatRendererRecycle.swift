@@ -18,10 +18,10 @@ public struct CEFChatRendererRecycle {
     /// The environment variable that turns recycling off (`0`; anything else, or unset, leaves it on).
     public static let environmentKey = "CMUX_NEXT_CHAT_RENDERER_RECYCLE"
     /// The least growth worth rebuilding the shown chats.
-    public static let growthFloorBytes = 256 << 20
+    public static let growthFloorBytes = 128 << 20
     /// A fresh chat renderer's resident size, the most a renderer first seen at a check is assumed to have
-    /// started at (the bench's fresh renderers: 120-190 MB).
-    public static let freshBytes = 192 << 20
+    /// started at (recycles once resident reaches 256 MB).
+    public static let freshBytes = 128 << 20
     /// The least time between two recycles.
     public static let cooldown: Duration = .seconds(600)
     /// The least time before another try once a page stopped one after its captures began (each try thaws every chat).
@@ -141,7 +141,9 @@ public struct CEFChatRendererRecycle {
     /// overwriting the baseline of another chat renderer that stayed alive.
     public static func settledRenderer(live: [Int32], before: Set<Int32>) -> Int32? {
         if let fresh = live.first(where: { !before.contains($0) }) { return fresh }
-        return live.count == 1 ? live.first : nil
+        // One renderer left and it was the only one before: it is the one that recycled. With other
+        // renderers before, the one left is an old one still holding its own baseline, so none settles.
+        return live.count == 1 && before.count <= 1 ? live.first : nil
     }
 
     /// The fresh renderer's resident size once its pages were built again: its baseline.

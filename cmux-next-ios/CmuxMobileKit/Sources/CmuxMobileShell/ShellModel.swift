@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxDeviceHub
 import CmuxMobileAgentChat
+import CmuxMobileArtifacts
 import CmuxMobileAuth
 import CmuxMobileBrowserStream
 import CmuxMobileChief
@@ -28,7 +29,10 @@ private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// "home tab on iOS will turn into Chief and it will simply be a single conversation of the main
 /// chief"); it was Home, a list of the Mac's conversations.
 enum RootTab: String, Hashable, CaseIterable {
-    case chief, workspaces, feed, settings
+    /// `search` is the bar's separate search tab (a `UISearchTab`, drawn apart at the bar's
+    /// trailing end). It is a button, never the selected tab: a tap opens the Workspaces list's
+    /// search (``ShellModel/openWorkspacesSearch()``, `ShellTabBarController`).
+    case chief, workspaces, feed, settings, search
 
     /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
     /// became Chief's conversation, still opens it: older scripts and capture scenes say it.
@@ -78,6 +82,56 @@ final class ShellModel {
             guard !feedEnabled else { return }
             feedPath.removeAll()
             if tab == .feed { tab = .chief }
+        }
+    }
+
+    /// Counts the Search tab's taps (``openWorkspacesSearch()``): each one opens the Workspaces
+    /// list's search field with the keyboard up (`WorkspacesList`'s `searchRequest`).
+    var workspacesSearchRequest = 0
+
+    /// The bar's Search tab was tapped: the Workspaces tab (as it was, when it is the one showing)
+    /// with its list's search field focused. From another tab, a workspace page left open on
+    /// Workspaces goes back to the list first, so the field is there to focus.
+    func openWorkspacesSearch() {
+        if tab != .workspaces, !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
+        tab = .workspaces
+        workspacesSearchRequest &+= 1
+    }
+
+    /// The selected tab's item was tapped again: what is pushed on its stack closes, back to its
+    /// root, as a tab bar's navigation stack does. A workspace open beside the list stays.
+    /// How many pages are pushed on a tab's stack (none on the wide split's Workspaces).
+    func depth(of tab: RootTab) -> Int {
+        switch tab {
+        case .chief: chiefPath.count
+        case .workspaces: workspacesSplit ? 0 : workspacesPath.count
+        case .feed: feedPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: workspacesSplit)
+        case .search: 0
+        }
+    }
+
+    /// Settings' pushed pages. In the wide layout (``workspacesSplit`` follows it) the path's first
+    /// route is the page beside the list (`SettingsScreen`'s split), not a push.
+    static func settingsDepth(_ path: [SettingsRoute], split: Bool) -> Int {
+        split ? max(path.count - 1, 0) : path.count
+    }
+
+    /// Settings' path once its tab is tapped again: back to the root, or in the wide layout back to
+    /// the page beside the list, which stays chosen.
+    static func settingsRoot(_ path: [SettingsRoute], split: Bool) -> [SettingsRoute] {
+        split ? Array(path.prefix(1)) : []
+    }
+
+    func popToRoot(of tab: RootTab) {
+        switch tab {
+        case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }
+        case .workspaces: if !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
+        case .feed: if !feedPath.isEmpty { feedPath.removeAll() }
+        case .settings:
+            let root = Self.settingsRoot(settingsPath, split: workspacesSplit)
+            if settingsPath != root { settingsPath = root }
+        case .search: break
         }
     }
 
@@ -248,6 +302,12 @@ final class ShellModel {
         self.settings = settings
         self.sidebar = sidebar
         terminalTabs.accountUserIDProvider = { [weak auth] in auth?.user?.id }
+        // Browser cards' pictures are kept on disk per account.
+        StreamedBrowserDirectory.shared.cards.accountID = { [weak auth] in auth?.user?.id }
+        // Card previews only from a Mac whose `version` says it stops a preview's host itself.
+        StreamedBrowserDirectory.shared.cards.macTakesPreviews = { [store] macID in
+            macID.flatMap { store.macCapabilities[$0] }?.contains(BrowserCardPictures.previewCapability) ?? false
+        }
         // Mock content only in DEBUG mock mode (mock auth); a live account
         // never falls back to it.
         // The review demo (a DEBUG test forces it on the mock account too) has its own content.
@@ -365,11 +425,6 @@ final class ShellModel {
             }
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
-        // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
-            mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
-            mock.failNextForPerson = true
-        }
         // `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (with `CMUX_MOBILE_MOCK_GROUPS=1`): the mock Mac Studio also
         // lists two groups no workspace is in, one open and one folded (EmptyGroupFoldUITests).
         let environment = ProcessInfo.processInfo.environment
@@ -396,6 +451,8 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        // A new chat's folder chip lists what the inline composer's does (recent folders, Browse Folders…).
+        creator.installChatFolderChoices()
         #if DEBUG
         // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
         // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.
@@ -424,7 +481,7 @@ final class ShellModel {
         // `CMUX_MOBILE_TASK_DRAFT_FILES=N`: New Task opens with N files attached (the system file
         // picker runs outside the app's process).
         if let count = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFT_FILES"].flatMap(Int.init), count > 0 {
-            let names = ["design-spec.pdf", "crash-log.txt", "schema.sql", "notes.md", "trace.json", "build.log"]
+            let names = ["design-spec.pdf", "screen-recording.mov", "crash-log.txt", "schema.sql", "metrics.csv", "assets.zip", "build.log"]
             creator.taskDraft.files = names.prefix(min(count, TaskDraft.fileLimit)).map { TaskFile(name: $0, data: Data("sample \($0)".utf8)) }
         }
         // `CMUX_MOBILE_TASK_DRAFTS=N`: N saved New Task drafts (Drafts' captures).
@@ -605,6 +662,9 @@ final class ShellModel {
             terminalTabs.sessionProvider = { [weak live] tab, macID in
                 live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID)
             }
+            terminalTabs.previewSessionProvider = { [weak live] tab, macID in
+                live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID, preview: true)
+            }
             terminalTabs.showConnectedDevices = { [weak self] session, macID in
                 self?.connectedDevices = ConnectedDevicesItem(live: session.sizing, macID: macID, surface: session.surface)
             }
@@ -647,13 +707,14 @@ final class ShellModel {
             // Browser tabs opened on this iPhone follow the Macs' tab lists.
             StreamedBrowserDirectory.shared.tabsRetained = { NativeBrowserTabs.shared.retain(tabs: $0) }
             StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
-            // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
+            // Browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
             StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
-            NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
-                guard let live else { throw CancellationError() }
-                return try await live.macHTMLPage(url, macID: macID)
-            }
+            NativeBrowserTabs.shared.macFiles = LinkMacFileReader(macName: { [store] macID in
+                await MainActor.run {
+                    store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac")
+                }
+            }, link: { macID in await StreamedBrowserDirectory.shared.fileLink(macID: macID) })
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
             // Nil until the Mac's `version` answers on this launch's link.
@@ -680,7 +741,7 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
-            NativeBrowserTabs.shared.readMacHTML = nil
+            NativeBrowserTabs.shared.macFiles = nil
             NativeBrowserTabs.shared.siteData = nil
             NativeBrowserTabs.shared.macHandsSiteData = { _ in false }
             NativeBrowserTabs.shared.macHasSiteDataSwitch = { _ in false }
@@ -691,6 +752,7 @@ final class ShellModel {
             terminalTabs.reconnect = nil
             AgentSessionDirectory.shared.reconnect = nil
             terminalTabs.sessionProvider = nil
+            terminalTabs.previewSessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
             terminalTabs.macLinkUp = nil
@@ -732,7 +794,7 @@ final class ShellModel {
             } else {
                 live.showing(macIDs: nil)
             }
-        case .feed:
+        case .feed, .search:
             live.showing(macIDs: nil)
         case .chief, .settings:
             live.showing(macIDs: [])
@@ -921,7 +983,9 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: split)
+        // Never selected (``openWorkspacesSearch()``).
+        case .search: 0
         }
     }
 
@@ -1045,7 +1109,7 @@ final class ShellModel {
         switch state {
         case .waiting(let mac)?: .waitingForPairing(on: mac, identity: identity)
         case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
-        case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
+        case .denied(let mac)?: .failed("\(mac) did not allow this \(CmuxMobileDevice.name)", identity: identity)
         case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
         // Held: the Mac decides by itself; the link's own loading state shows.
         case .idle?, .held?, .paired?, nil: nil
@@ -1089,7 +1153,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this iPhone only")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this \(CmuxMobileDevice.name) only")
             }
         }
     }
@@ -1123,10 +1187,10 @@ final class ShellModel {
 
     /// Mention in Chief… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
     /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
-    /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
-    /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
+    /// Mac's Home message box gets the link chip. Chief runs on the Mac the person picked, so that
+    /// Mac is picked first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
     func messageChief(about subject: ChiefMessageAbout) {
-        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID {
+        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID || live.chiefHomeID != subject.macID {
             live.select(macID: subject.macID)
         }
         openChiefComposer(with: subject.mention)

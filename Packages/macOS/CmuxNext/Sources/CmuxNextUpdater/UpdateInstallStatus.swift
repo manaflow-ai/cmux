@@ -3,6 +3,20 @@
 /// 2026-10-23: the card sat on Installing Update for about 80 s while
 /// Sparkle's installer checked the new version before it relaunched).
 nonisolated public struct UpdateInstallStatus: Equatable, Sendable {
+    /// The state shared by the control socket and Update Status, including staged updates
+    /// whose install timer has not started.
+    public enum State: String, Sendable {
+        case ready, installing, stalled
+
+        init?(_ phase: UpdateIndicatorPhase, install: UpdateInstallStatus?) {
+            switch phase {
+            case .ready: self = .ready
+            case .installing: self = install?.stage == .stalled ? .stalled : .installing
+            default: return nil
+            }
+        }
+    }
+
     /// The part of the install that runs now.
     public enum Stage: Equatable, Sendable {
         /// Sparkle's installer prepares the new version and checks its

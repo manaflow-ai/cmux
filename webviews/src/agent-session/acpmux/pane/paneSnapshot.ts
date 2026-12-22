@@ -1,6 +1,6 @@
 import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
-import { registerViewBridge } from "./viewBridges";
+import { registerViewBridge, takePendingReveal } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
 import React from "react";
@@ -118,7 +118,11 @@ import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
 import { setReadAloudState } from "../conversation/readAloud";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
-import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
+import {
+  interruptedResumeRunner,
+  shouldNoticeResumeFailure,
+  type InterruptedResumeState,
+} from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
 import type { ChatFind } from "../conversation/chatFind";
@@ -281,6 +285,7 @@ export type PaneSnapshotArgs = {
   setNewSession: React.Dispatch<React.SetStateAction<boolean>>;
   setHandshaken: React.Dispatch<React.SetStateAction<boolean>>;
   handshakenRef: React.RefObject<boolean>;
+  submitsReadyRef: React.RefObject<boolean>;
   reconnectingRef: React.RefObject<boolean>;
   setAwaitsChat: React.Dispatch<React.SetStateAction<boolean>>;
   pendingSubmits: React.RefObject<(() => void)[]>;
@@ -320,7 +325,7 @@ export type PaneSnapshotArgs = {
   showCheckpoint: React.RefObject<() => void>;
   setContinuing: React.Dispatch<React.SetStateAction<boolean>>;
   transcriptInView: React.RefObject<(() => readonly string[] | null) | undefined>;
-  revealRef: React.RefObject<(value: string) => undefined>;
+  revealRef: React.RefObject<(value: string, chat?: string) => undefined>;
   startFolderRef: React.RefObject<string | undefined>;
   peerTrustStarted: React.RefObject<(() => void) | undefined>;
   trustRefused: React.RefObject<((error: unknown, again?: () => void, declined?: () => void) => boolean) | undefined>;
@@ -483,6 +488,7 @@ export function paneSnapshotEffect({
   setNewSession,
   setHandshaken,
   handshakenRef,
+  submitsReadyRef,
   reconnectingRef,
   setAwaitsChat,
   pendingSubmits,
@@ -627,6 +633,7 @@ export function paneSnapshotEffect({
     },
   };
   let onboardingPinned = false;
+  let hostSessionId: string | undefined;
   window.cmuxAcpmuxBridge = {
     toggleInspector,
     perfCapture: (options) =>
@@ -872,10 +879,10 @@ export function paneSnapshotEffect({
     applyLinkPlacesChanged(places) {
       updateLinkPlaces(places);
     },
-    revealTurn(turnId, subagentTone) {
+    revealTurn(turnId, subagentTone, sessionId) {
       const agent = revealedSubagent(turnId);
       if (agent !== undefined && typeof subagentTone === "number") pinAgentTone(agent, subagentTone);
-      revealRef.current(turnId);
+      revealRef.current(turnId, sessionId || hostSessionId || directClient.current?.boundSession || undefined);
     },
     togglePlace() {
       return togglePlace(counted.current.transcriptRows, transcriptAnchor.current?.());
@@ -923,6 +930,10 @@ export function paneSnapshotEffect({
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
     paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
+  const queuedReveal = takePendingReveal(paneView);
+  if (queuedReveal && typeof queuedReveal.turn === "string" && queuedReveal.turn.length > 0) {
+    window.cmuxAcpmuxBridge?.revealTurn?.(queuedReveal.turn, queuedReveal.tone, queuedReveal.session);
+  }
   const unsubscribeSuggestedTasks = subscribeSuggestedTasks(() => directClient.current?.suggestedTasksChanged());
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
@@ -949,6 +960,7 @@ export function paneSnapshotEffect({
     },
     rowCount: () => rowsRef.current.length,
     rowIds: () => rowsRef.current.map((row) => row.id),
+    placeTranscript: (rowId) => placeTranscript.current?.(rowId) ?? false,
     sessionId: () => directClient.current?.selectedSession,
     toast: (text) => notices.transient(text),
     automation: {
@@ -1323,6 +1335,7 @@ export function paneSnapshotEffect({
       const received = receiveHandedCloudStart(answered, reconnect, handoffStore(), Date.now());
       const host = received.host;
       requestedSession = host.sessionId;
+      hostSessionId = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's agent pick: this chat's Cloud send starts on it (cloudAgentPick.ts); this Mac's own remembered pick is unchanged (cmux#51731).
       if (received.agent) holdCloudAgentPick({ ...received.agent, handed: true });
@@ -1344,7 +1357,7 @@ export function paneSnapshotEffect({
       if (subagentReveal !== undefined) {
         const agent = revealedSubagent(subagentReveal);
         if (agent !== undefined && typeof host.subagentTone === "number") pinAgentTone(agent, host.subagentTone);
-        revealRef.current(subagentReveal);
+        revealRef.current(subagentReveal, host.sessionId || undefined);
       }
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
@@ -1396,8 +1409,6 @@ export function paneSnapshotEffect({
       if (host.sandboxState === true) void sandbox.read();
       handshakenRef.current = true;
       reconnectingRef.current = false;
-      // Submits made on the New Tab page before acpmux answered go now, in order.
-      for (const run of pendingSubmits.current.splice(0)) run();
       if (
         !onboardingPinned &&
         ((host.newSession && !host.sessionId) ||
@@ -1517,6 +1528,8 @@ export function paneSnapshotEffect({
         paneSends.noAcpmux = true;
         setHostError(undefined);
         setHostErrorShown(false);
+        submitsReadyRef.current = true;
+        for (const run of pendingSubmits.current.splice(0)) run();
         return;
       }
       paneSends.noAcpmux = false;
@@ -1595,6 +1608,7 @@ export function paneSnapshotEffect({
           catalogClientId.current += 1;
           chrome.clientLost();
           directClient.current = undefined;
+          submitsReadyRef.current = false;
           delete window.cmuxAcpmuxActions;
           // A send made until the next client connects waits for it (sendWhenReady.ts `pageClientLink`).
           pageClientLink.lost();
@@ -2165,7 +2179,11 @@ export function paneSnapshotEffect({
             return await runInterruptedResume({ sessionId, rowId });
           } catch (error) {
             if ((error as { taken?: unknown } | null)?.taken === true) return true;
-            if (directClient.current === client && client.selectedSession === sessionId)
+            if (
+              directClient.current === client &&
+              client.selectedSession === sessionId &&
+              shouldNoticeResumeFailure(error)
+            )
               client.notice(failedSendText(error, false));
             return false;
           }
@@ -2631,6 +2649,21 @@ export function paneSnapshotEffect({
           );
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
+        // Post-install health + rescan for in-place picker installs (ComposerPickers -> harnessSetup.ts):
+        // the native host has no `harness.health` handler; this Mac's acpmux answers it directly.
+        "harness.health": async ({ id, refresh, rescan }) => {
+          const snap = trustRouteSnapshot.current;
+          const local =
+            !snap?.summary?.peer &&
+            snap?.summary?.hostKind !== "cloud" &&
+            (snap?.sessionId !== undefined || !client.newChatPeer());
+          if (!local) return {};
+          const row = await client.harnessHealth(String(id ?? ""), {
+            refresh: refresh === true,
+            rescan: rescan === true,
+          });
+          return { health: row ?? null };
+        },
         // Accept or Dismiss on a memory offer's facts (conversation/MemoryOfferCard.tsx).
         "chat.memory.resolve": async ({ offerId, accept, dismiss }) =>
           client.resolveMemory(
@@ -3364,6 +3397,10 @@ export function paneSnapshotEffect({
       // (heldModePick.ts). It waits for the gesture handler above so its session/set_mode carries
       // the gesture ticket.
       flushHeldModePick();
+      // Submits made on the New Tab page before acpmux connected go now, in order, once
+      // `window.cmuxAcpmuxActions` and `harnessSwitch.connect` are installed.
+      submitsReadyRef.current = true;
+      for (const run of pendingSubmits.current.splice(0)) run();
       // A pending chat's access chip asks this client the mode acpmux starts it in.
       setStartModeSource((harness, cwd) => client.startMode(harness, cwd));
       // Asked again at dispatch, after a send's uploads (direct.ts `sendHold`, CMUX-682).
@@ -3383,7 +3420,9 @@ export function paneSnapshotEffect({
       // A tab opened by a chat's name or harness session id is rebound to the chat it named.
       else if (client.rebound) void persistSession(client.rebound);
       // A `#turn-<turnId>` link that opened this tab: scroll once the turn's row renders.
-      if (typeof host.revealTurn === "string") revealRef.current(host.revealTurn);
+      if (typeof host.revealTurn === "string") {
+        revealRef.current(host.revealTurn, client.rebound ?? (host.sessionId || undefined));
+      }
       await startSeeded(host);
     } catch (error) {
       if (!cancelled && !onboardingPinned) {

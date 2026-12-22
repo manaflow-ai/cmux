@@ -19,22 +19,13 @@ import Testing
         var pinned: Bool
         var range: ExpectedRange
         var deletedID: String
-        /// What `scroll_knob` holds for the conversation (v2 on): a nil height was never measured.
-        var scrollKnob: ExpectedScrollKnob?
 
         enum CodingKeys: String, CodingKey {
             case userVersion = "user_version"
             case sql
             case newerBuildSQL = "newer_build_sql"
-            case conversation, messages, title, meID, participants, pinned, range, deletedID, scrollKnob
+            case conversation, messages, title, meID, participants, pinned, range, deletedID
         }
-    }
-
-    struct ExpectedScrollKnob: Decodable {
-        var layout: String
-        var base: Int
-        var estimate: Double
-        var heights: [Float?]
     }
 
     struct ExpectedMessage: Decodable {
@@ -79,6 +70,7 @@ import Testing
             statements += fixture.newerBuildSQL + ["PRAGMA user_version = \(newerVersion)"]
         }
         try Self.run(statements, at: url)
+        let hadScrollKnob = try Self.hasTable("scroll_knob", at: url)
 
         let label = "\(file)\(asNewerBuild ? " (newer build)" : "")"
         let conversation = fixture.conversation
@@ -103,16 +95,6 @@ import Testing
                 oldestSeq: fixture.range.oldestSeq, newestSeq: fixture.range.newestSeq, complete: fixture.range.complete
             ), "\(label): range")
             #expect(try database.conversations() == [conversation], "\(label): conversations")
-            // What the transcript measured for its scroll indicator: there from v2 on, and an
-            // older file gains the empty table.
-            let knob = try database.scrollKnob(conversation)
-            if let want = fixture.scrollKnob {
-                #expect(knob == ConversationStoredScrollKnob(layout: want.layout, base: want.base, estimate: want.estimate,
-                                                             heights: want.heights.map { $0 ?? .nan }), "\(label): scroll_knob")
-            } else {
-                #expect(knob == nil, "\(label): no scroll_knob row in a file written before it")
-            }
-
             // A message deleted for me stays deleted when a sync brings it again.
             var again = try #require(messages.last)
             again.id = fixture.deletedID
@@ -122,6 +104,10 @@ import Testing
         }
         let expectedVersion = asNewerBuild ? newerVersion : ConversationHistoryDatabase.schemaVersion
         #expect(try Self.userVersion(at: url) == expectedVersion, "\(label): user_version")
+        // What v2 kept for the scroll indicator (`scroll_knob`, a cache of row heights) is read by
+        // nothing since v3: this build's migration drops it, and a newer build's file is left as
+        // it is.
+        #expect(try Self.hasTable("scroll_knob", at: url) == (asNewerBuild && hadScrollKnob), "\(label): scroll_knob table")
     }
 
     /// The repo's persisted-formats/conversation-history-database, found from this file's path.
@@ -159,6 +145,17 @@ import Testing
                     throw FixtureError.sqlite("\(String(cString: sqlite3_errmsg(database))): \(statement)")
                 }
             }
+        }
+    }
+
+    private static func hasTable(_ name: String, at url: URL) throws -> Bool {
+        try withDatabase(at: url) { database in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(database, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '\(name)'", -1, &statement, nil) == SQLITE_OK else {
+                throw FixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+            }
+            return sqlite3_step(statement) == SQLITE_ROW
         }
     }
 

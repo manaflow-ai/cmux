@@ -12,7 +12,8 @@ import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
 import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
-import { NEXT_STEP } from "../conversation/turns";
+import { NEXT_STEP, DATE, isStopped } from "../conversation/turns";
+import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useLiveToolRow } from "../liveToolOutput";
@@ -470,6 +471,7 @@ export const RowFrame = React.memo(function RowFrame({
       id={rowDomId(row.id)}
       data-index={index}
       data-row-id={row.id}
+      data-empty-row={isEmptyRow(row) ? "true" : undefined}
       data-row-card={row.ended ? "true" : undefined}
       data-opens-turn={opensTurn ? "true" : undefined}
       data-send-thinking={sendThinking ? "true" : undefined}
@@ -487,11 +489,13 @@ export const RowFrame = React.memo(function RowFrame({
       // from the thread's padding edge, not where an unset one sat, so it adds the padding.
       // Large CSS numeric offsets lose fractional bits in WebKit. Keep the integer offset and
       // its subpixel remainder separate so animated row heights remain adjacent in long chats.
-      // The unread line's row takes no height and draws its mark over the gap under it
-      // (conversation/unread.css), so it reads the gap's length. A shelved row (shelvedRows.ts) holds
-      // its height hidden; any other settled row may hold its indexed height while the browser skips
-      // it (settledRowSkip.ts); with both off its style is exactly `{top, marginTop}`.
+      // The unread and date lines take no height and draw over the gap under them
+      // (conversation/unread.css, conversation/conversation.css), so they read the gap's length.
+      // A shelved row (shelvedRows.ts) holds its height hidden; any other settled row may hold its
+      // indexed height while the browser skips it (settledRowSkip.ts); with both off its style is
+      // exactly `{top, marginTop}`.
       data-shelved={shelved > 0 ? "true" : undefined}
+      data-date-edge={row.kind === DATE && top <= 0 && gapBelow <= 0 ? "top" : undefined}
       style={
         row.kind === SINCE_DIVIDER
           ? ({
@@ -499,11 +503,17 @@ export const RowFrame = React.memo(function RowFrame({
               marginTop: placedTop - integralTop,
               "--cv-since-gap": `${gapBelow}px`,
             } as React.CSSProperties)
-          : shelved > 0
-            ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
-            : compositedTop
-              ? { top: 0, transform: `translateY(${placedTop}px)` }
-              : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
+          : row.kind === DATE
+            ? ({
+                top: integralTop,
+                marginTop: placedTop - integralTop,
+                "--cv-date-gap": `${gapBelow}px`,
+              } as React.CSSProperties)
+            : shelved > 0
+              ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
+              : compositedTop
+                ? { top: 0, transform: `translateY(${placedTop}px)` }
+                : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
       }
       onFocus={() => onFocus(row.id)}
     >
@@ -530,10 +540,28 @@ export const RowFrame = React.memo(function RowFrame({
   );
 }, sameRowFrame);
 
+/// A row whose renderer draws nothing (only the frame's .acpmux-row__gap hit target): hidden
+/// turn-opener rows, visibly empty messages, session starts, and prompt-only blank turn summaries.
+/// Marked as `data-empty-row` so conversation.css pins them to z-index 0 at rest and excludes them
+/// from cancelling a sibling message's hover grace without nesting :has() inside :has().
+const isEmptyRow = (row: AcpmuxRow) =>
+  (row.kind === "user" && row.incoming?.kind === "hidden") ||
+  isVisiblyEmptyMessage(row) ||
+  row.kind === "sessionStart" ||
+  (row.kind === "turnSummary" &&
+    row.status !== "failed" &&
+    row.status !== "error" &&
+    !isStopped(row) &&
+    row.toolCount === 0 &&
+    !row.text &&
+    !row.turnCopy?.length &&
+    !row.turnWork?.length &&
+    !row.changedFiles);
+
 /// Who spoke, for assistive technology: each article is one message in the transcript feed.
 const speaker = (kind: string, t: Translate) =>
   kind === "user" ? t("transcript.you") : kind === "assistant" ? t("transcript.agent") : undefined;
 
 /// The thread's top padding (styles.css `.acpmux-thread`): rows draw this far below their places
 /// (each row's `top` adds it), so the transcript ends this far past their total height.
-export const THREAD_TOP = 16;
+export const THREAD_TOP = 32;

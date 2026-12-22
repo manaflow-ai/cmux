@@ -23,6 +23,8 @@ use crate::model::State;
 use crate::model::Workspace;
 use cmux_tui_util::short_id::short_id_without_set;
 use serde_json::Value;
+
+pub(crate) use super::slim2_row::{slim2_digest, slim2_fields};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -126,6 +128,12 @@ pub(crate) fn pane_json(
                     state.resource_indexes.content_ids.get(sid).map(|content| content.as_str())
                 });
             let directory = notifications.directories.get(sid);
+            // A terminal on its way: what it showed last (mux/terminal_respawn/shown.rs).
+            let shown = match state.resource_indexes.content_ids.get(sid) {
+                Some(ContentPublicId::Terminal(id)) => notifications.pending_shown.get(id.as_str()),
+                _ => None,
+            };
+            let directory = directory.or(shown.map(|shown| &shown.directory));
             let frontend_browser = surface
                 .and_then(|surface| surface.resource_identity())
                 .and_then(|identity| match &identity.content_id {
@@ -244,6 +252,7 @@ pub(crate) fn pane_json(
                     .map(|s| s.title())
                     .filter(|title| !title.is_empty())
                     .or_else(|| kept.and_then(|k| k.title.clone()))
+                    .or_else(|| shown.and_then(|shown| shown.title.clone()))
                     .unwrap_or_default(),
                 "size": surface.map(|s| {
                     let (c, r) = s.size();
@@ -363,13 +372,19 @@ pub(crate) fn workspaces_json_at(
 /// The shape of the `list-workspaces` rows a connection reads (server/list_workspaces_page.rs):
 /// the whole row, the row without its empty fields (`list-workspaces-omit-empty-v1`), or the slim
 /// row (`list-workspaces-slim-v1`): without its empty fields and without the fields no phone
-/// reads (`slim_fields`). Tree deltas are always the whole shape.
+/// reads (`slim_fields`), or the second slim row (`list-workspaces-slim-v2`, [`slim2_fields`]):
+/// also without each terminal's identity, and with a parked tab as the tab it becomes. Tree
+/// deltas are always the whole shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RowShape {
     #[default]
     Full,
     OmitEmpty,
     Slim,
+    Slim2,
+    /// The second slim row with its digest (`h`, `list-workspaces-row-digest-v1`,
+    /// tree_wire/row_digest.rs): a connection that declared both.
+    Slim2Stamped,
 }
 
 impl RowShape {
@@ -381,6 +396,15 @@ impl RowShape {
                 slim_fields(workspace);
                 omit_empty_fields(workspace);
             }
+            Self::Slim2 => {
+                slim2_fields(workspace);
+                omit_empty_fields(workspace);
+            }
+            Self::Slim2Stamped => {
+                slim2_fields(workspace);
+                omit_empty_fields(workspace);
+                super::row_digest::stamp(workspace);
+            }
         }
     }
 }
@@ -391,12 +415,13 @@ impl RowShape {
 /// reader), plus each tab's `short_id` and `content_resource_id` (the id a tab's content
 /// stream names). Every tab stays. Nested values (`layout`, `columns`, `conversation`,
 /// `notification`, `relaunch`, `tab_groups` entries) stay whole.
-const SLIM_WORKSPACE: &[&str] = &[
+pub(super) const SLIM_WORKSPACE: &[&str] = &[
     "id",
     "key",
     "resource_id",
     "name",
     "title",
+    "label",
     "color",
     "icon",
     "group",
@@ -406,11 +431,11 @@ const SLIM_WORKSPACE: &[&str] = &[
     "kind",
     "screens",
 ];
-const SLIM_SCREEN: &[&str] =
+pub(super) const SLIM_SCREEN: &[&str] =
     &["id", "name", "active", "active_pane", "zoomed_pane", "layout", "columns", "panes"];
-const SLIM_PANE: &[&str] =
+pub(super) const SLIM_PANE: &[&str] =
     &["id", "resource_id", "name", "dead", "active_tab", "focused_at", "tab_groups", "tabs"];
-const SLIM_TAB: &[&str] = &[
+pub(super) const SLIM_TAB: &[&str] = &[
     "surface",
     "kind",
     "short_id",
@@ -487,7 +512,7 @@ pub(crate) fn slim_digest(workspace: &Value) -> u64 {
 }
 
 /// The objects of `object[key]`, an array (a row's screens, a screen's panes, a pane's tabs).
-fn row_children<'a>(
+pub(super) fn row_children<'a>(
     object: &'a mut serde_json::Map<String, Value>,
     key: &'static str,
 ) -> impl Iterator<Item = &'a mut serde_json::Map<String, Value>> {
@@ -594,6 +619,14 @@ fn workspace_json(
         "color": presentation.and_then(|presentation| presentation.color.as_deref()),
         "icon": presentation.and_then(|presentation| presentation.icon.as_deref()),
         "title": presentation.and_then(|presentation| presentation.title.as_deref()),
+        // `workspace-label-v1`: the name the workspace's sidebar row shows.
+        // Left out once a rename or a title change made it stale.
+        "label": notifications.workspace_labels.get(&workspace.key).and_then(|label| {
+            label.current(
+                &workspace.name,
+                presentation.and_then(|presentation| presentation.title.as_deref()),
+            )
+        }),
         "pinned": presentation.is_some_and(|presentation| presentation.pinned),
         "marked_unread": presentation.is_some_and(|presentation| presentation.marked_unread),
         "keep_awake": presentation.is_some_and(|presentation| presentation.keep_awake),

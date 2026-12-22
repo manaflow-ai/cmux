@@ -18,7 +18,7 @@
 //!   or an empty one, and its agents ran in the scratch folder instead; it
 //!   now starts nothing and says why.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -581,6 +581,7 @@ fn a_session_whose_task_never_went_is_reported_after_twenty_minutes() {
             harness: None,
             made: None,
             goal: false,
+            brief: None,
         });
     settle(&mut s.h);
     assert!(s.sub().awaiting_task);

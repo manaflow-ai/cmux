@@ -21,22 +21,33 @@ export interface DashboardRow {
 
 const WORST: Record<JobState, number> = { failed: 0, running: 1, queued: 2, passed: 3, skipped: 4 };
 const MATRIX = /^(.*\S)\s*\(([^()]*)\)$/;
+const JOB_URL_ID = /\/job\/(\d+)/;
 
 /** `jobs` as rows: a matrix's shards (same workflow, `name (x)`) together, in their first job's place. */
 export function dashboardRows(jobs: readonly DashboardJob[]): DashboardRow[] {
   const byKey = new Map<string, DashboardRow>();
   const counts = new Map<string, number>();
-  const base = (job: DashboardJob) => MATRIX.exec(job.name)?.[1];
   // One matrix is one workflow run's shards: a push run's and a pull_request run's stay apart.
-  const matrix = (job: DashboardJob, name: string) => `${job.workflow}\0${job.event ?? ""}\0${name}`;
-  for (const job of jobs) {
-    const name = base(job);
-    if (name) counts.set(matrix(job, name), (counts.get(matrix(job, name)) ?? 0) + 1);
+  const names: (string | undefined)[] = [];
+  const matrixKeys: (string | undefined)[] = [];
+  for (let i = 0; i < jobs.length; i += 1) {
+    const job = jobs[i]!;
+    const name = MATRIX.exec(job.name)?.[1];
+    names.push(name);
+    if (name !== undefined) {
+      const mk = `${job.workflow}\0${job.event ?? ""}\0${name}`;
+      matrixKeys.push(mk);
+      counts.set(mk, (counts.get(mk) ?? 0) + 1);
+    } else {
+      matrixKeys.push(undefined);
+    }
   }
-  for (const job of jobs) {
-    const name = base(job);
-    const grouped = name !== undefined && (counts.get(matrix(job, name)) ?? 0) > 1;
-    const key = grouped ? matrix(job, name) : `${job.workflow}\0${job.name}\0${job.id}`;
+  for (let i = 0; i < jobs.length; i += 1) {
+    const job = jobs[i]!;
+    const name = names[i];
+    const mk = matrixKeys[i];
+    const grouped = mk !== undefined && (counts.get(mk) ?? 0) > 1;
+    const key = grouped ? mk : `${job.workflow}\0${job.name}\0${job.id}`;
     const row = byKey.get(key);
     if (row) {
       row.jobs.push(job);
@@ -57,12 +68,29 @@ export function dashboardRows(jobs: readonly DashboardJob[]): DashboardRow[] {
 
 /** Rows by what a person does with them: failing, running, queued, done. */
 export function dashboardBuckets(rows: readonly DashboardRow[]) {
-  return {
-    failed: rows.filter((row) => row.state === "failed"),
-    running: rows.filter((row) => row.state === "running"),
-    queued: rows.filter((row) => row.state === "queued"),
-    passed: rows.filter((row) => row.state === "passed" || row.state === "skipped"),
-  };
+  const failed: DashboardRow[] = [];
+  const running: DashboardRow[] = [];
+  const queued: DashboardRow[] = [];
+  const passed: DashboardRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    switch (row.state) {
+      case "failed":
+        failed.push(row);
+        break;
+      case "running":
+        running.push(row);
+        break;
+      case "queued":
+        queued.push(row);
+        break;
+      case "passed":
+      case "skipped":
+        passed.push(row);
+        break;
+    }
+  }
+  return { failed, running, queued, passed };
 }
 
 export interface DashboardSummary {
@@ -84,11 +112,27 @@ export function dashboardSummary(jobs: readonly DashboardJob[], now: number): Da
 
 /** The tally and the share done: what does not move with the clock, read once per answer. */
 export function dashboardTally(jobs: readonly DashboardJob[]): Omit<DashboardSummary, "eta"> {
-  const count = (state: JobState) => jobs.filter((job) => job.state === state).length;
-  const passed = count("passed") + count("skipped");
-  const failed = count("failed");
-  const running = count("running");
-  const queued = count("queued");
+  let passed = 0;
+  let failed = 0;
+  let running = 0;
+  let queued = 0;
+  for (let i = 0; i < jobs.length; i += 1) {
+    switch (jobs[i]!.state) {
+      case "passed":
+      case "skipped":
+        passed += 1;
+        break;
+      case "failed":
+        failed += 1;
+        break;
+      case "running":
+        running += 1;
+        break;
+      case "queued":
+        queued += 1;
+        break;
+    }
+  }
   const total = jobs.length;
   return { passed, failed, running, queued, total, progress: total ? (passed + failed) / total : 1 };
 }
@@ -125,33 +169,54 @@ export function wideRow(row: DashboardRow): boolean {
 /** `next` with each row that says the same as the one of its key in `previous` replaced by that
  *  one, so a memoized row draws again only when its own jobs changed. Once per answer. */
 export function keepRows(previous: readonly DashboardRow[], next: readonly DashboardRow[]): DashboardRow[] {
-  const held = new Map(previous.map((row) => [row.key, row]));
-  return next.map((row) => {
+  if (previous.length === 0) return [...next];
+  const held = new Map<string, DashboardRow>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const row = previous[i]!;
+    held.set(row.key, row);
+  }
+  const out: DashboardRow[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const row = next[i]!;
     const old = held.get(row.key);
-    return old && sameRow(old, row) ? old : row;
-  });
+    out.push(old && sameRow(old, row) ? old : row);
+  }
+  return out;
 }
 
 function sameRow(a: DashboardRow, b: DashboardRow): boolean {
-  return (
-    a.name === b.name &&
-    a.workflow === b.workflow &&
-    a.state === b.state &&
-    a.matrix === b.matrix &&
-    a.jobs.length === b.jobs.length &&
-    a.jobs.every((job, index) => sameJob(job, b.jobs[index]!))
-  );
+  if (
+    a.name !== b.name ||
+    a.workflow !== b.workflow ||
+    a.state !== b.state ||
+    a.matrix !== b.matrix ||
+    a.jobs.length !== b.jobs.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.jobs.length; i += 1) {
+    if (!sameJob(a.jobs[i]!, b.jobs[i]!)) return false;
+  }
+  return true;
 }
 
 function sameJob(a: DashboardJob, b: DashboardJob): boolean {
   if (a === b) return true;
-  const keys = Object.keys(a) as (keyof DashboardJob)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) =>
-    key === "failure"
-      ? a.failure?.step === b.failure?.step && a.failure?.excerpt === b.failure?.excerpt
-      : a[key] === b[key],
-  );
+  let aCount = 0;
+  for (const key in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+    aCount += 1;
+    if (key === "failure") {
+      if (a.failure?.step !== b.failure?.step || a.failure?.excerpt !== b.failure?.excerpt) return false;
+    } else if (a[key as keyof DashboardJob] !== b[key as keyof DashboardJob]) {
+      return false;
+    }
+  }
+  let bCount = 0;
+  for (const key in b) {
+    if (Object.prototype.hasOwnProperty.call(b, key)) bCount += 1;
+  }
+  return aCount === bCount;
 }
 
 /** The dashboard's groups, in the order they draw. */
@@ -259,30 +324,80 @@ export interface RollupCheck {
   readonly onBase?: boolean;
 }
 
-/** Whether `job` is the rollup's `check`: the Actions job its link names, else the same link; a
- * check with no link (a bare commit status) by name, the only identity it has. An Actions job and
- * its check run share one id: the rollup's link is `/actions/runs/R/job/<check run id>`, and the
- * host's `job.id` is that check run's `databaseId`, which `actions/jobs/<id>` answers. */
-function isCheck(job: DashboardJob, check: RollupCheck): boolean {
-  if (!check.url) return job.name === check.name;
-  const id = /\/job\/(\d+)/.exec(check.url)?.[1];
-  return id != null && job.id !== 0 ? job.id === Number(id) : job.url === check.url;
-}
-
 /** `checks` with what only the rollup knows: a failed job that also fails on the base branch is
  * marked, and when the host's read was cut short, the rollup's failing and pending checks it lacks
  * are added, so a failure past the read's window still shows. A rollup check is matched to a job by
  * its link, never by name alone: two workflows (or a shard past the window) share one name. */
 export function withRollup(checks: DashboardChecks, rollup: readonly RollupCheck[]): DashboardChecks {
-  const onBase = rollup.filter((check) => check.onBase);
-  const jobs = checks.jobs.map((job) =>
-    job.state === "failed" && onBase.some((check) => isCheck(job, check)) ? { ...job, onBase: true } : job,
-  );
+  // Index `onBase` checks once (preserving exact `isCheck` semantics: bare check by name,
+  // `/job/<id>` link by `job.id` when `job.id !== 0` else by `job.url`, other link by `job.url`).
+  let onBaseNames: Set<string> | undefined;
+  let onBaseIds: Set<number> | undefined;
+  let onBaseUrlsZeroId: Set<string> | undefined;
+  let onBaseUrlsAnyId: Set<string> | undefined;
+  for (let i = 0; i < rollup.length; i += 1) {
+    const check = rollup[i]!;
+    if (!check.onBase) continue;
+    if (!check.url) {
+      (onBaseNames ??= new Set()).add(check.name);
+      continue;
+    }
+    const id = JOB_URL_ID.exec(check.url)?.[1];
+    if (id != null) {
+      (onBaseIds ??= new Set()).add(Number(id));
+      (onBaseUrlsZeroId ??= new Set()).add(check.url);
+    } else {
+      (onBaseUrlsAnyId ??= new Set()).add(check.url);
+    }
+  }
+  const hasOnBase =
+    onBaseNames !== undefined ||
+    onBaseIds !== undefined ||
+    onBaseUrlsZeroId !== undefined ||
+    onBaseUrlsAnyId !== undefined;
+  const jobs: DashboardJob[] = [];
+  for (let i = 0; i < checks.jobs.length; i += 1) {
+    const job = checks.jobs[i]!;
+    let matched = false;
+    if (hasOnBase && job.state === "failed") {
+      if (onBaseNames?.has(job.name)) {
+        matched = true;
+      } else if (job.id !== 0 && onBaseIds?.has(job.id)) {
+        matched = true;
+      } else if (job.url !== undefined) {
+        if (onBaseUrlsAnyId?.has(job.url) || (job.id === 0 && onBaseUrlsZeroId?.has(job.url))) {
+          matched = true;
+        }
+      }
+    }
+    jobs.push(matched ? { ...job, onBase: true } : job);
+  }
   if (checks.truncated) {
-    const read = [...jobs];
-    for (const check of rollup) {
+    const readNames = new Set<string>();
+    const readNonZeroIds = new Set<number>();
+    const readUrlsZeroId = new Set<string>();
+    const readUrlsAll = new Set<string>();
+    for (let i = 0; i < jobs.length; i += 1) {
+      const job = jobs[i]!;
+      readNames.add(job.name);
+      if (job.id !== 0) readNonZeroIds.add(job.id);
+      if (job.url !== undefined) {
+        readUrlsAll.add(job.url);
+        if (job.id === 0) readUrlsZeroId.add(job.url);
+      }
+    }
+    for (let i = 0; i < rollup.length; i += 1) {
+      const check = rollup[i]!;
       if (check.state !== "failed" && check.state !== "pending") continue;
-      if (read.some((job) => isCheck(job, check))) continue;
+      let exists: boolean;
+      if (!check.url) {
+        exists = readNames.has(check.name);
+      } else {
+        const id = JOB_URL_ID.exec(check.url)?.[1];
+        exists =
+          id != null ? readNonZeroIds.has(Number(id)) || readUrlsZeroId.has(check.url) : readUrlsAll.has(check.url);
+      }
+      if (exists) continue;
       jobs.push({
         id: 0,
         name: check.name,
@@ -300,5 +415,10 @@ export function withRollup(checks: DashboardChecks, rollup: readonly RollupCheck
 
 /** The Actions runs with a failed job: what Re-run failed reruns. */
 export function failedRuns(jobs: readonly DashboardJob[]): number[] {
-  return [...new Set(jobs.filter((job) => job.state === "failed" && job.run != null).map((job) => job.run!))];
+  const runs = new Set<number>();
+  for (let i = 0; i < jobs.length; i += 1) {
+    const job = jobs[i]!;
+    if (job.state === "failed" && job.run != null) runs.add(job.run);
+  }
+  return [...runs];
 }

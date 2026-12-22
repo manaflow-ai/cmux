@@ -240,7 +240,7 @@ extension CEFRuntime {
             windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         }
         tabsByBrowser[browser] = tab; if isLiveWebPage(tab) { liveWebPageBrowsers.insert(browser) }
-        drawOnInput.addressChanged(browser: browser, url: tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url)
+        let initialURL = tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url; drawOnInput.addressChanged(browser: browser, url: initialURL); if CEFPageRendererGC.isCmuxPage(initialURL), shutdownSequence == nil { pageRendererGC.pageOpened() }
         tab.attach(browser: browser)
         accessibility.attached(browser)
         signInCallbacks.attached(tab)

@@ -238,6 +238,9 @@ export type DevicesJoinState = {
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
+/** A browser.siteEngines site that opens in WebKit (host `browser_webkit_sites`). */
+export type WebKitRuleSite = { site: string; built_in: boolean };
+
 export type HostLists = {
   /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
@@ -247,6 +250,9 @@ export type HostLists = {
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
+  /** Settings > Browser > Sites Moved to WebKit: the browser.siteEngines sites the router sends to
+   * WebKit, listed read-only above the person's own; `built_in` marks a default. */
+  browser_webkit_sites?: WebKitRuleSite[];
   /**
    * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
@@ -271,6 +277,8 @@ export type HostLists = {
   computer_use?: ComputerUseState | null;
   /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
+  /** Settings > Mobile: the macOS grants the iPhone needs, given up front on this Mac; text localized by host. */
+  phone_access?: PhoneAccessState | null;
   /** Settings > Server: per-server status, version, Restart Recommended, socket, tailnet address; host-localized. */
   server?: ServerHostState | null;
   /** Settings > Devices (plans/cmux-next/add-device-DESIGN.md): every device, app-localized text. */
@@ -394,6 +402,30 @@ export type IPhoneHostState = {
   standby?: IPhoneStandbyState;
 };
 
+/**
+ * Settings > Mobile's "Allow Everything Your iPhone Needs" (`PhoneAccessPageRoute.json` in the app): the
+ * Files & Folders grants the phone's folder browser, uploads and previews need, read without prompting.
+ */
+export type PhoneAccessState = {
+  title: string;
+  help: string;
+  rows: PhoneAccessRow[];
+};
+
+export type PhoneAccessRow = {
+  /** The grant's wire name (`desktop_folder`, `documents_folder`, ...): `cmux.settings.phone_access.grant`'s `kind`. */
+  kind: string;
+  title: string;
+  /** Why the phone needs it. */
+  detail: string;
+  /** `granted`, `denied`, `not_determined` or `unknown` (macOS cannot be asked: check System Settings). */
+  status: string;
+  status_text: string;
+  /** `ask` raises macOS's prompt on this Mac; `open_settings` opens Files & Folders; null once granted. */
+  action: "ask" | "open_settings" | null;
+  action_title: string | null;
+};
+
 /** `IPhoneHostStandby.page` in the app: the Mobile card's standby and sleep lines. */
 export type IPhoneStandbyState = {
   title: string;
@@ -460,6 +492,19 @@ export type PreviousBuild = {
   action: string;
   detail: string;
   build_label: string;
+  refusal: string | null;
+};
+
+/**
+ * Updates > App Update's Switch to cmux Classic (`cmux.settings.app_update.classic`, read when the card shows):
+ * cmux NEXT took Classic's place, and this row puts Classic's last release back. Text is the host's;
+ * `refusal` is why it would not run (null: it would). Null when this app did not replace Classic.
+ */
+export type ClassicSwitch = {
+  version: string;
+  title: string;
+  detail: string;
+  action: string;
   refusal: string | null;
 };
 
@@ -1871,6 +1916,22 @@ export type ArchivedState = {
   rows?: ArchivedEntryWire[];
 };
 export type ArchivedAction = "open" | "restore" | "delete";
+/** Settings > Extensions > Helper Apps (`cmux.settings.helpers.list`): the helpers a person opens in a pane, the sample helper cmux carries first, then each one they added. */
+export type HelperAppWire = {
+  /** `cmux.sample` for the sample; an added helper's id (`TEAM.identifier`, or `local:` and its path). */
+  id: string;
+  name: string;
+  path: string;
+  /** The sample, which comes with cmux: Open only, no Remove. */
+  bundled: boolean;
+};
+export type HelperAppsState = {
+  /** False when the app's control router is not up; the card says so. */
+  available: boolean;
+  helpers?: HelperAppWire[];
+};
+export type HelperAppsAction = "open" | "remove";
+export type HelperAppsRun = { action: HelperAppsAction; id: string };
 export type ArchivedRun = { action: ArchivedAction; kind: ArchivedEntryWire["kind"]; id: string };
 
 /** Settings > Keys (`cmux.settings.keys.list`): `cmux keys ls --json` output (cmux-tui cli/key_broker.rs) plus pending `cmux keys request`s. Never carries a value. Times are RFC 3339 UTC. Older records may lack newer fields, so each is optional and read defensively (keys.ts). */
@@ -2924,6 +2985,8 @@ export type SettingsOps = {
   "cmux.settings.machines.vm_host": [{ id: string; on: boolean }, { error?: string }];
   /** Native: Settings > Devices' consent switch of this joined Mac (Screen sharing, Control, Your other Macs); on: person's gesture only. */
   "cmux.settings.devices.join_consent": [{ surface: JoinConsentSurface; on: boolean }, { error?: string }];
+  /** Native: Settings > Mobile's Allow or Open System Settings on one grant the iPhone needs (person's gesture only). */
+  "cmux.settings.phone_access.grant": [{ kind: string }, Record<string, never>];
   /** Native: allow iPhone connections again after the owner removed this Mac (person's gesture only). */
   "cmux.settings.mobile.allow_again": [Record<string, never>, Record<string, never>];
   /** Native: Settings > Server's Restart…: opens the host's confirm, never restarts itself (person's gesture only). */
@@ -2938,6 +3001,10 @@ export type SettingsOps = {
   "cmux.settings.app_update.previous": [Record<string, never>, PreviousBuild | null];
   /** Native: Go Back: restarts once into the kept build via the one rollback path (person's gesture only). */
   "cmux.settings.app_update.rollback": [{ build: string }, Record<string, never>];
+  /** Native: Switch to cmux Classic row, read on demand (null: this app did not replace Classic). */
+  "cmux.settings.app_update.classic": [Record<string, never>, ClassicSwitch | null];
+  /** Native: Switch to Classic: asks in a native dialog, then replaces the app and quits (person's gesture only). */
+  "cmux.settings.app_update.switch_classic": [Record<string, never>, { cancelled?: boolean }];
   /** Native: Updates > Web UI's Check Now (updates.web.check); host lists follow. */
   "cmux.settings.web_updates.check": [Record<string, never>, Record<string, never>];
   /** Native: Updates > Web UI's Roll Back (updates.web.rollback), from the next safe point. */
@@ -3048,6 +3115,10 @@ export type SettingsOps = {
   "cmux.settings.archived.list": [Record<string, never>, ArchivedState];
   /** Native: open, restore (unarchive) or delete (close) a listed row; `error` is a refusal. */
   "cmux.settings.archived.run": [ArchivedRun, { error?: string }];
+  /** Native: the helpers a person opens in a pane (Settings > Extensions > Helper Apps). */
+  "cmux.settings.helpers.list": [Record<string, never>, HelperAppsState];
+  /** Native: open one in a new tab of the focused pane (`remoteLayer.open {helper}`) or remove an added one; `error` is a refusal. */
+  "cmux.settings.helpers.run": [HelperAppsRun, { error?: string }];
   /** Native: one `cmux customize library` verb via the bundled CLI (Appearance > Customization
    * Library). Changes run only on the person's click or key. */
   "cmux.settings.customize.library": [LibraryRun, LibraryAnswer];

@@ -10,61 +10,181 @@
 #
 # usage: swift-isolation-typecheck.sh [BASE]   (BASE defaults to HEAD^1: the merge commit's base)
 # env:   TYPECHECK_TARGETS="PackageDir:Target ..."  skip the diff and build exactly these (a timing sample)
+#        TYPECHECK_PACKAGE_COLLAPSE_THRESHOLD=4     collapse >=N independent targets in one package into one swift build
 set -uo pipefail
 root="${CMUX_MAC_ROOT:-$PWD}"
 cd "$root" || exit 2
 base="${1:-}"
-if [ -z "$base" ]; then
+if [ -z "$base" ] && [ -z "${TYPECHECK_TARGETS:-}" ]; then
   # the pull request's own change: its merge base with the base branch when the checkout has it, else the head's parent
   base="$(git merge-base HEAD origin/feat-cmux-next 2>/dev/null || true)"
   [ -n "$base" ] || base="$(git rev-parse -q --verify 'HEAD^1' 2>/dev/null || true)"
 fi
 
-pairs=()
-if [ -n "${TYPECHECK_TARGETS:-}" ]; then
-  # shellcheck disable=SC2206
-  pairs=($TYPECHECK_TARGETS)
-else
-  [ -n "$base" ] || { echo "swift-isolation-typecheck: no base commit to diff against"; exit 2; }
-  while IFS= read -r f; do
-    case "$f" in
-      Packages/*/*/Sources/*/*.swift) ;;
-      *) continue ;;
-    esac
-    pkg="$(printf '%s' "$f" | cut -d/ -f1-3)"
-    tgt="$(printf '%s' "$f" | cut -d/ -f5)"
-    pairs+=("$pkg:$tgt")
-  done < <(git diff --no-renames --diff-filter=AM --name-only "$base" HEAD)
+target_pairs() {
+  if [ -n "${TYPECHECK_TARGETS:-}" ]; then
+    printf '%s\n' "$TYPECHECK_TARGETS" | tr '[:space:]' '\n'
+    return
+  fi
+  [ -n "$base" ] || { echo "swift-isolation-typecheck: no base commit to diff against" >&2; return 2; }
+  git diff --no-renames --diff-filter=AM --name-only -z "$base" HEAD -- Packages/ |
+    while IFS=/ read -r -d '' tree platform package sources target file; do
+      [[ "$tree" == Packages && "$sources" == Sources && "$file" == *.swift ]] || continue
+      case "$platform/$package/$target" in
+        *:*|*$'\n'*) echo 'swift-isolation-typecheck: invalid package or target name' >&2; exit 2 ;;
+      esac
+      printf '%s/%s/%s:%s\n' "$tree" "$platform" "$package" "$target"
+    done
+}
+
+# Reduce per-package target invocations without dropping any changed target from compilation:
+# 1. When a package has ci-target-graph.json, drop any changed target A that is already a transitive
+#    dependency of another changed target B in the same package (building B compiles and typechecks A).
+# 2. When >= THRESHOLD independent changed targets remain in one package, collapse them into a single
+#    `swift build` invocation (either the smallest non-test target in ci-target-graph.json that covers
+#    all of them, or package-wide `swift build --package-path <pkg>`), avoiding N repeated 12-20 s
+#    SwiftPM planning passes that can exceed the 900 s step budget on multi-module refactors.
+plan_builds() {
+  if [ -n "${TYPECHECK_TARGETS:-}" ]; then
+    cat
+    return
+  fi
+  python3 -c '
+import json, os, sys
+
+threshold = max(2, int(sys.argv[1]))
+by_pkg = {}
+pkg_order = []
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line or ":" not in line:
+        continue
+    pkg, tgt = line.split(":", 1)
+    if pkg not in by_pkg:
+        by_pkg[pkg] = []
+        pkg_order.append(pkg)
+    if tgt not in by_pkg[pkg]:
+        by_pkg[pkg].append(tgt)
+
+def load_graph(pkg):
+    path = os.path.join(pkg, "ci-target-graph.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        data = json.load(open(path))
+    except Exception:
+        return None
+    targets = data.get("targets")
+    if not isinstance(targets, dict):
+        return None
+    memo = {}
+    def closure(name, stack=()):
+        if name in memo:
+            return memo[name]
+        if name in stack:
+            return frozenset()
+        entry = targets.get(name)
+        if not isinstance(entry, dict):
+            return frozenset()
+        deps = set()
+        for dep in entry.get("targets") or ():
+            deps.add(dep)
+            deps.update(closure(dep, stack + (name,)))
+        res = frozenset(deps)
+        memo[name] = res
+        return res
+    for name in targets:
+        closure(name)
+    return targets, memo
+
+for pkg in pkg_order:
+    tgts = by_pkg[pkg]
+    if len(tgts) == 1:
+        print(f"{pkg}:{tgts[0]}")
+        continue
+
+    graph = load_graph(pkg)
+    reduced = tgts
+    if graph is not None:
+        targets_meta, closures = graph
+        covered = set()
+        for t in tgts:
+            covered.update(closures.get(t, ()))
+        reduced = [t for t in tgts if t not in covered] or tgts[:1]
+
+    if len(reduced) >= threshold:
+        if graph is not None:
+            targets_meta, closures = graph
+            req = set(reduced)
+            best = None
+            best_size = None
+            for name, meta in targets_meta.items():
+                if not isinstance(meta, dict):
+                    continue
+                if meta.get("kind") not in ("library", "executable"):
+                    continue
+                cov = closures.get(name, frozenset()) | {name}
+                if req.issubset(cov):
+                    sz = len(cov)
+                    if best_size is None or sz < best_size or (sz == best_size and name < best):
+                        best = name
+                        best_size = sz
+            if best is not None:
+                print(f"{pkg}:{best}")
+                continue
+        print(f"{pkg}:*")
+    else:
+        for t in reduced:
+            print(f"{pkg}:{t}")
+' "${TYPECHECK_PACKAGE_COLLAPSE_THRESHOLD:-4}"
+}
+
+if ! raw_targets="$(target_pairs | awk 'NF && !seen[$0]++')"; then
+  echo "swift-isolation-typecheck: failed to discover changed targets" >&2
+  exit 2
 fi
-if [ ${#pairs[@]} -eq 0 ]; then
+if [ -z "$raw_targets" ]; then
   echo "the change reaches no SwiftPM source target: nothing to typecheck"
   exit 0
 fi
-# unique, in order
-uniq_pairs=()
-for p in "${pairs[@]}"; do
-  seen=0
-  for q in ${uniq_pairs[@]+"${uniq_pairs[@]}"}; do [ "$p" = "$q" ] && seen=1; done
-  [ $seen -eq 1 ] || uniq_pairs+=("$p")
-done
+
+raw_count="$(printf '%s\n' "$raw_targets" | wc -l | tr -d ' ')"
+if ! targets="$(printf '%s\n' "$raw_targets" | plan_builds)"; then
+  echo "swift-isolation-typecheck: failed to plan target builds" >&2
+  exit 2
+fi
 
 fail=0
+count=0
 start=$SECONDS
-for p in "${uniq_pairs[@]}"; do
-  pkg="${p%%:*}"
-  tgt="${p#*:}"
-  [ -f "$pkg/Package.swift" ] || { echo "skip $p: no $pkg/Package.swift"; continue; }
+while IFS= read -r pair; do
+  count=$((count + 1))
+  pkg="${pair%%:*}"
+  tgt="${pair#*:}"
+  [ -f "$pkg/Package.swift" ] || { echo "skip $pair: no $pkg/Package.swift"; continue; }
   t0=$SECONDS
-  echo "::group::swift build --target $tgt ($pkg)"
-  log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
-  if swift build --package-path "$pkg" --target "$tgt" >"$log" 2>&1; then
-    echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
+  if [ "$tgt" = "*" ]; then
+    echo "::group::swift build ($pkg)"
+    log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-all-${count}.log"
+    if swift build --package-path "$pkg" </dev/null >"$log" 2>&1; then
+      echo "typecheck ok: $pkg (all targets) in $((SECONDS - t0)) s"
+    else
+      fail=1
+      echo "::error title=Swift typecheck::$pkg does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
+      grep -E 'error:' "$log" | head -20
+    fi
   else
-    fail=1
-    echo "::error title=Swift typecheck::$tgt does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
-    grep -E 'error:' "$log" | head -20
+    echo "::group::swift build --target $tgt ($pkg)"
+    log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
+    if swift build --package-path "$pkg" --target "$tgt" </dev/null >"$log" 2>&1; then
+      echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
+    else
+      fail=1
+      echo "::error title=Swift typecheck::$tgt does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
+      grep -E 'error:' "$log" | head -20
+    fi
   fi
   echo "::endgroup::"
-done
-echo "swift-isolation-typecheck: ${#uniq_pairs[@]} target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+done < <(printf '%s\n' "$targets")
+echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
 exit $fail

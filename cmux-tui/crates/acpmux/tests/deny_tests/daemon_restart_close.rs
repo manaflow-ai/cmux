@@ -127,7 +127,7 @@ const EXIT_REPAIR: i32 = 74;
 /// debug build's `ACPMUX_TEST_FAIL_LOG_SYNC`) freezes the event journal's checkpoint, and the store
 /// asks the daemon to stop for a restart, whose replay writes the logs again. The daemon exits with
 /// [`EXIT_REPAIR`]; a WebSocket client gets the restart close (1012), and the acpmux client's
-/// request in flight ends with the CLI's typed, retryable `daemon_closed`, never a hang.
+/// request in flight ends with a typed, retryable restart or transport close, never a hang.
 #[tokio::test]
 async fn a_failed_log_sync_stops_the_daemon_for_a_restart() {
     use std::os::unix::fs::PermissionsExt;
@@ -219,9 +219,15 @@ async fn a_failed_log_sync_stops_the_daemon_for_a_restart() {
         Err(error) => Err(error),
     };
     let error = waited.expect_err("a result from a daemon that must stop");
-    // What the CLI makes of it: a typed, retryable error, never a hang.
+    // The shutdown drain answers requests still in flight. If the transport closed
+    // before the request reached the daemon, the CLI reports that distinct cause.
     let typed = acpmux::cli::errors::classify(&error);
-    assert_eq!(typed.detail, "daemon_closed", "{error:#}");
+    if error.is::<acpmux::client::DaemonError>() {
+        assert_eq!(typed.detail, "daemon.restarting", "{error:#}");
+    } else {
+        assert!(error.is::<acpmux::client::TransportClosed>(), "{error:#}");
+        assert_eq!(typed.detail, "daemon_closed", "{error:#}");
+    }
     assert!(typed.retryable, "{error:#}");
 
     let frame = tokio::time::timeout(Duration::from_secs(30), async {

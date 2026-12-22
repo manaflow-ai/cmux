@@ -73,7 +73,10 @@ jobs:
     # A title edit routes when the old or new title holds "fix" (contains() ignores case): a superset of
     # ui_proof_verdict.FIX_TITLE, which the gate then applies. startsWith missed "Area: fix ..." titles the gate
     # passes (cmux#78596, 2026-12-09); tests/test_ci_pr_router_fix_title_edit.py holds the two together.
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base || (!github.event.pull_request.draft && (github.event.changes.title && (contains(github.event.pull_request.title, 'fix') || contains(github.event.changes.title.from, 'fix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Review/CI summary bots (cubic-dev-ai[bot], blacksmith-sh[bot]) edit the PR description to append status
+    # tables; when the body already carries `Visual: none` (most PRs), those body-only edits otherwise re-fire
+    # pr-router twice per PR (cmux#84176 runs 49466187664/49466222182; cmux#84178 runs 49466470121/49466486857).
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base || (!github.event.pull_request.draft && (github.event.changes.title && (contains(github.event.pull_request.title, 'fix') || contains(github.event.changes.title.from, 'fix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')) }}
     # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof). Pull-request route
     # reads are hosted so this five-minute gate never waits behind the shared cmux-linux queue. Non-PR callers retain
     # the reserved gate labels and their existing fleet routing.
@@ -91,8 +94,10 @@ jobs:
       # The land tier's `cmux/land-tier` commit status (below).
       statuses: write
     outputs:
-      # The handoff queue's key (the callee jobs' `concurrency:`): the head on a land handoff, else this run.
-      qkey: ${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
+      # The handoff queue's key (the callee jobs' `concurrency:`): the head on every non-edited PR run (so a push and a
+      # subsequent ready_for_review or ready-to-land/full-ci handoff at the same SHA serialize instead of running
+      # duplicate pipelines concurrently, e.g. cmux#87417 runs 50723584819 & 50723869784), else this run.
+      qkey: ${{ github.event.action != 'edited' && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
       start: ${{ steps.route.outputs.start }}
       # The change's CI areas (docs/benches/relevance-map.toml, pr_router.py change_areas) as a JSON list, or `all`
       # when the router cannot tell: a callee reads them instead of a raw path filter.
@@ -167,7 +172,6 @@ jobs:
             scripts/ci/risk_tier.py
             scripts/ci/ci_steps.py
             scripts/ci/check_reusable_workflow_permissions.py
-            scripts/ci/deadline_http.py
             scripts/ci/cmux-machine-channel-pr-plan.sh
             scripts/ci/cmux_machine_channel_head_built.py
             scripts/ci/gh_http.py
@@ -209,14 +213,6 @@ jobs:
             scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
-            scripts/ci/app_ffi_pin.py
-            scripts/ci/cargo_affected.py
-            scripts/ci/cmux_next_route.py
-            scripts/ci/cmux_next_rust_inputs.py
-            scripts/ci/run_python_test_lane.py
-            scripts/ci/select_package_tests.py
-            scripts/ci/test_execution_registry.py
-            scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
@@ -238,7 +234,13 @@ jobs:
       - name: Every reusable-workflow call stays within its caller's permissions
         id: workflow-permissions-lint
         working-directory: .ci-sparse/pr-router-route
-        run: python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify -q HEAD^1 >/dev/null && changed_gh="$(git diff --name-only HEAD^1 HEAD -- .github)" && [ -z "$changed_gh" ]; then
+            echo "no .github/ file changed: reusable-workflow permissions unchanged"
+            exit 0
+          fi
+          python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
       # A workflow GitHub cannot parse starts 0 jobs, so no check of its own can catch it: cmux#75631 put timeout-minutes
       # on a job that calls a reusable workflow (invalid, actionlint syntax-check) and merged at 10:42Z 2026-12-06; every
       # push run of cmux-tui-artifacts.yml then failed instantly. The lint (scripts/ci/workflow_start_lint.py) lived only
@@ -1211,9 +1213,12 @@ jobs:
   pipeline:
     name: pr pipeline
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
+    # The Swift logic ratchet is a cheap gate too: red on about a quarter of the pull request runs that route it, while
+    # the pipeline's linux and ios jobs ran on beside it for nothing. Leo, 2026-12-15: "accelerate our checks to fail
+    # fast and loud". A skipped ratchet (a person's pull request) does not hold it.
     # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
-    needs: [route, fast-gates]
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') }}
+    needs: [route, fast-gates, swift-logic-ratchet]
+    if: ${{ !cancelled() && needs.route.result == 'success' && ((needs.fast-gates.result != 'failure' && needs.swift-logic-ratchet.result != 'failure') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') }}
     uses: ./.github/workflows/pr-pipeline.yml
     concurrency:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
@@ -1545,7 +1550,7 @@ jobs:
     if: ${{ (failure() && needs.pipeline.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     concurrency:
-      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-fail-fast-${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-fail-fast-${{ github.event.action != 'edited' && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
       cancel-in-progress: false
     with:
       workflow: pr-router.yml

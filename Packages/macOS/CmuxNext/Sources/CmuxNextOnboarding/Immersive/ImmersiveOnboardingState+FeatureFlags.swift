@@ -6,12 +6,12 @@ public import Foundation
 public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable {
     /// Shows the Pricing Wall after Make cmux yours.
     public var pricingWall: Bool
-    /// Shows the iOS QR screen (TestFlight) after Computer Use.
+    /// Shows the iOS QR screen (App Store) after Computer Use.
     public var mobileQR: Bool
-    /// Server-configurable iOS download/TestFlight link encoded in the Mobile QR screen.
+    /// Server-configurable iOS App Store download link encoded in the Mobile QR screen.
     public var mobileQRURL: String
 
-    public init(pricingWall: Bool = false, mobileQR: Bool = false, mobileQRURL: String? = nil) {
+    public init(pricingWall: Bool = false, mobileQR: Bool = true, mobileQRURL: String? = nil) {
         self.pricingWall = pricingWall
         self.mobileQR = mobileQR
         self.mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(mobileQRURL)
@@ -56,7 +56,7 @@ public extension ImmersiveStage {
         case "import", "importdata", "import_data", "browser", "browsers", "history", "4": self = .importData
         case "personalize", "makeityours", "make_it_yours", "look", "5": self = .personalize
         case "card", "welcomecard", "welcome_card", "finale", "6": self = .welcomeCard
-        case "mobileqr", "mobile_qr", "qr", "ios", "iphone", "testflight", "7": self = .mobileQR
+        case "mobileqr", "mobile_qr", "qr", "ios", "iphone", "appstore", "testflight", "7": self = .mobileQR
         case "pricing", "pricingwall", "pricing_wall", "plans", "8": self = .pricingWall
         default: return nil
         }
@@ -102,20 +102,17 @@ public extension ImmersiveOnboardingState {
 
     func isStageEnabled(_ stage: ImmersiveStage) -> Bool {
         switch stage {
-        case .mobileQR: featureFlags.mobileQR
-        case .pricingWall: featureFlags.pricingWall
-        default: true
+        case .splash, .tour, .welcomeCard: true
+        case .agents, .permissions, .mobileQR, .importData, .personalize, .pricingWall: false
         }
     }
 
-    /// Ordered onboarding stages currently enabled by runtime feature flags.
+    /// Setup runs in the workspace after the outro. Older stages keep their IDs for explicit previews.
     var activeStages: [ImmersiveStage] { ImmersiveStage.presentationOrder.filter(isStageEnabled) }
 
-    /// Updates runtime feature flags and steps off a gated stage cleanly if it was disabled live.
+    /// Runtime changes must not insert a setup page into a running tour.
     func updateFeatureFlags(_ updated: OnboardingFeatureFlags) {
         featureFlags = updated
-        guard !isStageEnabled(stage) else { return }
-        goTo(stage: nextActiveStage(after: stage) ?? .welcomeCard, playSound: false)
     }
 
     func nextActiveStage(after current: ImmersiveStage) -> ImmersiveStage? {
@@ -146,11 +143,7 @@ public extension ImmersiveOnboardingState {
         }
     }
 
-    func recordExposureIfGated(_ entered: ImmersiveStage) {
-        if entered == .mobileQR || entered == .pricingWall {
-            onRecordFeatureFlagExposure?(entered)
-        }
-    }
+    func recordExposureIfGated(_ entered: ImmersiveStage) { if entered == .mobileQR || entered == .pricingWall { onRecordFeatureFlagExposure?(entered) } }
 
     func recordStageTransition(to entered: ImmersiveStage, isStart: Bool) {
         recordExposureIfGated(entered)

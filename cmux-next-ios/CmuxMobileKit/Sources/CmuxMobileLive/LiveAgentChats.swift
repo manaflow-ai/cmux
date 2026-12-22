@@ -45,6 +45,20 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         return Self.chatPage(reply)
     }
 
+    /// What the hub already holds of the list (`AcpmuxHub+ListDisk.swift` `heldChats`): the Chats
+    /// list starts from it, so it never shows a row the phone has since learned is gone or renamed.
+    public func heldAgentChats(on macID: String) -> AgentChatsHeld? {
+        guard canManage(on: macID), let held = acpmux?.heldChats(limit: Self.chatPageSize) else { return nil }
+        return AgentChatsHeld(chats: held.rows.map(Self.listing), complete: held.complete)
+    }
+
+    /// The hub's row of a chat as a listed chat, read as ``listing(_:)`` reads a page's row.
+    nonisolated static func listing(_ session: AcpmuxSession) -> AgentChatListing {
+        AgentChatListing(id: session.id, title: (session.title ?? session.lastPrompt).map { String($0.prefix(200)) },
+                         harness: session.harness, cwd: session.cwd, status: session.status, updatedAt: session.updatedAt,
+                         archived: session.archived, lastPrompt: session.lastPrompt.map { String($0.prefix(500)) })
+    }
+
     /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
     /// chat acpmux tells this phone about (`_acpmux/session_changed`, a follow, a page).
     public func agentChatsRevision(on macID: String) -> Int {
@@ -103,6 +117,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
         // A tab of this workspace already shows it: that tab, never a second one.
         if let shown = workspace.tabs.first(where: { tree.agentTabs[$0.id]?.session == chat.id }) { return shown }
+        try await confirmOnMac(chat, macID: workspace.macID)
         guard let pane = tree.panes[workspace.id] else {
             throw WorkspaceCreationError("The Mac hasn't listed this workspace's panes")
         }
@@ -118,6 +133,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     public func openAgentChatInNewWorkspace(_ chat: AgentChatListing, on macID: String) async throws -> Workspace {
         guard canManage(on: macID), let client = sync.daemon else { throw WorkspaceCreationError("Not connected") }
+        try await confirmOnMac(chat, macID: macID)
         do {
             let created = try WorkspaceSync.check(await client.request("create-workspace", params: ["name": String(chat.displayTitle.prefix(80))]))
             let data = created["data"] as? [String: Any] ?? created
@@ -142,6 +158,24 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             return workspace
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
+        }
+    }
+
+    /// Before a tab is asked for: one question to the Mac, whether it still has `chat`, while the
+    /// tapped row shows its progress. A row can outlive its chat (a removal on its way on a link
+    /// that stalled), so the Mac is asked whether or not the phone holds the row
+    /// (`AcpmuxHub+ChatPresence.swift`).
+    ///
+    /// Only the Mac's own "gone" stops the open. Anything else opens the chat as before this
+    /// check existed: no answer in time, an answer the phone cannot read, agents not reachable.
+    /// A tab opened on a chat that is gone after all ends by itself
+    /// (``AcpmuxSessionSource/goneAfterRefusals``). The first versions of this check refused the
+    /// open on "unknown", and when the question itself was one the Mac refuses for every chat,
+    /// no chat opened at all (real pair, 43a45600).
+    private func confirmOnMac(_ chat: AgentChatListing, macID: String) async throws {
+        guard acpmux != nil, let hub = try? await readyAcpmux(macID) else { return }
+        if await hub.presence(of: chat.id, timeout: .seconds(4)) == .gone {
+            throw WorkspaceCreationError("This chat is no longer on your Mac.", isForPerson: true)
         }
     }
 
@@ -267,9 +301,10 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     private func listedTab(_ id: String, workspace: String) async throws -> WorkspaceTab {
+        // Listed already (the Mac's change event came before its reply): no list round trip.
+        if let tree = sync.tree, let tab = Self.listed(id, in: workspace, tree: tree) { return tab }
         let tree = try await sync.listNow()
-        guard let tab = tree.workspaces.first(where: { $0.id == workspace })?.tabs.first(where: { $0.id == id })
-            ?? tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == id } })?.tabs.first(where: { $0.id == id }) else {
+        guard let tab = Self.listed(id, in: workspace, tree: tree) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab

@@ -11,7 +11,9 @@ so it can never mask the Swift god-type check.
 """
 from __future__ import annotations
 
+import copy
 import fnmatch
+import functools
 import importlib.util
 import json
 import os
@@ -34,8 +36,37 @@ import yaml
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_LOADER)
+@functools.lru_cache(maxsize=16)
+def _parsed_yaml(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def load_yaml(text: str):
+    # A workflow (including inlined step bodies) is read hundreds of times by
+    # independent assertions. Cache by exact content, not path or mtime, and
+    # hand each caller a fresh document so mutations and YAML aliases retain
+    # the same semantics as a new load. Bound memory on tests with variants.
+    return copy.deepcopy(_parsed_yaml(text))
+
+
+class WorkflowYamlCacheTest(unittest.TestCase):
+    def test_same_content_reuses_parse_without_sharing_mutable_objects(self):
+        source = "shared: &a [first]\nsecond: *a\n"
+        _parsed_yaml.cache_clear()
+        try:
+            first = load_yaml(source)
+            self.assertIs(first["shared"], first["second"])
+            first["shared"].append("changed")
+            second = load_yaml(source)
+            self.assertEqual(second["shared"], ["first"])
+            self.assertIs(second["shared"], second["second"])
+            self.assertIsNot(first["shared"], second["shared"])
+            self.assertEqual(_parsed_yaml.cache_info().hits, 1)
+            self.assertEqual(_parsed_yaml.cache_info().misses, 1)
+            self.assertEqual(load_yaml(source.replace("first", "new"))["second"], ["new"])
+            self.assertEqual(_parsed_yaml.cache_info().misses, 2)
+        finally:
+            _parsed_yaml.cache_clear()
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2274,7 +2305,7 @@ class MacFastTierFollowsTheRoute(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tests"))
-        from test_seed_derived_data import evaluate
+        from gha_expr_eval import evaluate
         self.evaluate = evaluate
         self.jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
 
@@ -2538,7 +2569,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         for name in ("Record this pass for the same inputs", "Save the pass"):
             with self.subTest(step=name):
                 step = steps[index_of(steps, lambda s, n=name: s.get("name") == n)]
-                self.assertIn("(!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '')", step["if"])
+                self.assertIn("(!(startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) || steps.cef.outputs.dir != '')", step["if"])
 
     def test_a_hit_skips_every_step_that_builds_or_tests(self):
         for job in self.JOBS:
@@ -2678,7 +2709,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         # The Mac pool: owned minis, Blacksmith and hosted Macs differ in Reduce Motion/Transparency.
         pool = next(line for line in self.steps("fast-tier")[index_of(
             self.steps("fast-tier"), lambda s: s.get("id") == "reuse-key")]["run"].splitlines() if '"pool=' in line)
-        for needle in ("'-glaeda'", "'blacksmith-'", "'github-hosted'"):
+        for needle in ("'self-hosted'", "'blacksmith-'", "'github-hosted'"):
             self.assertIn(needle, pool)
 
 
@@ -2713,7 +2744,7 @@ class GuiJobsStartFromTheSeed(unittest.TestCase):
                 self.assertLess(restore, replay, names)
                 self.assertLess(replay, build, names)
                 key_id, restore_id = steps[key]["id"], steps[restore]["id"]
-                self.assertIn("!contains(runner.name, '-glaeda')", steps[key]["if"], "owned Macs keep their own build")
+                self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", steps[key]["if"], "owned Macs keep their own build")
                 if REUSE_GUARD in steps[link].get("if", ""):
                     self.assertIn(REUSE_GUARD, steps[key]["if"])
                 cache = steps[restore]
@@ -2760,7 +2791,7 @@ class FastTierStartsWarm(unittest.TestCase):
                 self.assertEqual(restore["with"]["backend"], "r2")
                 self.assertEqual(restore.get("env", {}).get("CI_CACHE_R2_PUBLIC_URL"), NEXT_PUBLIC_URL)
                 self.assertIs(restore.get("continue-on-error"), True)
-        self.assertIn("!contains(runner.name, '-glaeda')", key_step.get("if", ""))
+        self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", key_step.get("if", ""))
         # Only the pass record (JobsReuseAPassOnTheSameInputs) is saved, never a build.
         self.assertEqual([s.get("name") for s in steps if is_cache_save(s)], [])
         self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -3332,7 +3363,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-std-xcode-26.6")
         context["github.event_name"] = "pull_request"
         context["github.event.pull_request.head.repo.full_name"] = "manaflow-ai/cmux"
-        self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-side-std-xcode-26.6")
+        self.assertEqual(evaluate(one_runs_on(job), context), "mac-std")
         context["github.event.pull_request.head.repo.full_name"] = "outside/cmux"
         self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         context["github.repository_owner"] = "outside"
@@ -3365,16 +3396,18 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
-                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
-                # It takes the owned pool's light slice (#78407), a literal label.
+                # path_route runs GitHub-hosted ubuntu-24.04 on pull_request (like pr-router.yml in #80333) so PRs
+                # never queue behind the shared cmux-linux pool, and keeps cmux-linux on non-PR events; it reads no
+                # vendor overflow variable.
                 own = "cmux-linux"
+                pr_own = "ubuntu-24.04" if name == "path_route" else own
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                want = own if name == "path_route" else "overflow-linux"
+                want = pr_own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), own)
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), pr_own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
@@ -5055,6 +5088,7 @@ esac
         text = text.replace("env.CMUX_FAST_TIER_FLEET", "'report'")
         text = re.sub(r"\bsteps\.[\w-]+\.outputs\.[\w-]+", "''", text)
         text = re.sub(r"\bsteps\.[\w-]+\.outcome", "'skipped'", text)
+        text = text.replace("runner.environment", "'self-hosted'")
         text = text.replace("runner.name", repr(runner))
         text = text.replace("success()", "true").replace("failure()", "False")
         self.assertNotRegex(text, r"\b(env|steps|runner|job|matrix)\.", "a context this check does not model")

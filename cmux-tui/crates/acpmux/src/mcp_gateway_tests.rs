@@ -1127,7 +1127,10 @@ async fn a_batch_is_answered_as_one_array_with_each_answer_by_its_id() {
     assert_eq!(ids, vec![json!(1), json!(2), json!(3), json!(4)], "no answer for the notification");
     for a in answers.iter().skip(1) {
         let said = text(a);
-        assert!(!said.is_empty() && said != "one after another", "the batch's calls run at once: {answer}");
+        assert!(
+            !said.is_empty() && said != "one after another",
+            "the batch's calls run at once: {answer}"
+        );
     }
     let (status, answer) = post_raw(&g, "chat-batch", "[]").await;
     assert!(status.contains("400"), "an empty batch is invalid: {status}");

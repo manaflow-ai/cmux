@@ -110,17 +110,11 @@ impl Brain {
                 let root = message
                     .thread_root
                     .clone()
-                    .or_else(|| {
-                        message
-                            .reply_to
-                            .as_ref()
-                            .map(|r| self.state.root_of(&r.message_id))
-                    })
                     .unwrap_or_else(|| message.id.clone());
                 Some((message.conversation.clone(), message.id.clone(), root))
             }
             Some(view_id) => {
-                let thread = self.thread_behind_line(view_id);
+                let thread = self.thread_behind_line(view_id)?;
                 placed = Some(match thread {
                     Some(_) => format!(
                         "line {view_id} is a report, not a message: sent in the thread of the message it answers"
@@ -140,7 +134,7 @@ impl Brain {
                     .as_deref()
                     .or(self.state.conversation.as_deref())?;
                 let last = turn.answers.last()?;
-                let in_thread = self.reply_threads.contains_key(last)
+                let in_thread = self.state.conversation.as_deref() != Some(conversation)
                     || self.state.root_of(last) != *last;
                 if !in_thread {
                     return None;
@@ -152,9 +146,7 @@ impl Brain {
         let conversation = match &thread {
             Some((c, _, _)) => c.clone(),
             None => self
-                .state
-                .conversation
-                .clone()
+                .unthreaded_destination(call.reply_to)
                 .ok_or("send: the conversation is not connected yet; try again")?,
         };
         let turn = self
@@ -173,8 +165,15 @@ impl Brain {
         if let Some(seconds) = call.delay_seconds {
             fingerprint.push_str(&format!("\u{0}delay={seconds}"));
         }
+        // Same top-level fallback as a rejected thread. Preserve that
+        // this targets a specific line, even across a delayed send/restart.
+        let suffix = if call.reply_to.is_some() && thread.is_none() {
+            ":top"
+        } else {
+            ""
+        };
         let key = format!(
-            "send-{conversation}-{turn}-{:016x}",
+            "send-{conversation}-{turn}-{:016x}{suffix}",
             super::replies::fnv(fingerprint.as_bytes())
         );
         if self.sent_keys.contains(&key)

@@ -118,6 +118,8 @@ final class MacSession {
 
     struct WeakTerminal {
         weak var session: DaemonTerminalSession?
+        /// The tab the session was made for (what the list is asked about, `terminalsListed`).
+        var tabID: String?
     }
 
     init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,
@@ -128,6 +130,7 @@ final class MacSession {
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
+        feed.macName = name
         feed.cardsOverride = feedOverride
         terminalFeed = TerminalFeed(store: feedStore)
         needsYou = MacNeedsYouFeed(store: feedStore)

@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()*+][0-9A-Za-z]|\x1b[=>78DEHM]/g;
 
-export const stripAnsi = (text: string) => text.replace(ANSI, "");
+export const stripAnsi = (text: string) => (text.includes("\x1b") ? text.replace(ANSI, "") : text);
 
 /// The end a long output shows: its last lines, and no more than this many characters of them.
 const TAIL_LINES = 400;
@@ -21,7 +21,10 @@ export function outputTail(text: string): string | undefined {
   for (let n = 0; n < TAIL_LINES && at > 0; n++) at = text.lastIndexOf("\n", at - 1);
   let start = Math.max(at > 0 ? at + 1 : 0, text.length - TAIL_CHARS);
   // A cut inside one long line must not split a surrogate pair.
-  if (start > 0 && /[\uDC00-\uDFFF]/.test(text[start] ?? "")) start++;
+  if (start > 0) {
+    const code = text.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start++;
+  }
   return start > 0 ? text.slice(start) : undefined;
 }
 

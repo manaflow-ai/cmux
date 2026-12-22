@@ -451,7 +451,7 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBro
 
 [[area]]
 name = "CI pipeline and workflows"
-paths = [".github/workflows", "ci", "scripts/ci", "scripts/release", "tests/test-execution.d"]
+paths = [".github/workflows", "ci", "scripts/ci", "tests/test-execution.d"]
 benches = ["agent-quota", "ci-vm-idle"]
 tests = ["python3 tests/test_ci_step_table.py", "python3 tests/test_ci_test_execution_registry.py"]
 # nightly.yml's build jobs: a red there (the nightly-reliability row) is this area's.
@@ -4656,6 +4656,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-stack-auth", "c
 dependents = ["acpmux", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-startup-timings"
+paths = ["cmux-tui/crates/cmux-startup-timings/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-startup-timings", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-core"]
+dependents = ["cmux-tui-core"]
+
+[[unit]]
 name = "rust:cmux-supervise-core"
 paths = ["cmux-tui/crates/cmux-supervise-core/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-supervise-core", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-host -p cmux-tui-core"]
@@ -4947,8 +4953,20 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-voice"]
 [[unit]]
 name = "rust:cmux-wallpaper"
 paths = ["cmux-tui/crates/cmux-wallpaper/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-app-manifest", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-app-ffi", "cmux-app-manifest"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest"]
+dependents = ["cmux-app-ffi", "cmux-app-manifest"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-manifest"
+paths = ["cmux-tui/crates/cmux-wallpaper-manifest/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-manifest", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest -p cmux-wallpaper"]
+dependents = ["cmux-app-manifest", "cmux-wallpaper"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-signature"
+paths = ["cmux-tui/crates/cmux-wallpaper-signature/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-signature", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-wallpaper"]
+dependents = ["acpmux", "cmux-wallpaper"]
 
 [[unit]]
 name = "rust:cmux-web-pieces"
@@ -5099,6 +5117,10 @@ tests = ["cargo test --manifest-path cmux-tui/vendor/terminput-crossterm/Cargo.t
 name = "go:daemon/remote"
 paths = ["daemon/remote/**"]
 tests = ["cd daemon/remote && go test ./..."]
+
+[[unit]]
+name = "design:AppIcon-Mono.icon"
+paths = ["design/AppIcon-Mono.icon/**"]
 
 [[unit]]
 name = "design:agent-icons"
@@ -6010,6 +6032,10 @@ paths = ["scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/**"]
 tests = ["swift test --package-path scripts/ci/pr-media-ocr-tests --filter PRMediaOCRTests"]
 
 [[unit]]
+name = "scripts:cmux-doctor"
+paths = ["scripts/cmux-doctor/**"]
+
+[[unit]]
 name = "scripts:cmux-next"
 paths = ["scripts/cmux-next/**"]
 
@@ -6022,6 +6048,11 @@ tests = ["npm test --prefix scripts/cmux-next/release"]
 name = "cargo:scripts/cmux-next/rust-change-class"
 paths = ["scripts/cmux-next/rust-change-class/**"]
 tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.toml"]
+
+[[unit]]
+name = "scripts:code-index"
+paths = ["scripts/code-index/**"]
+tests = ["python3 tests/test_code_index_module_maps.py", "python3 tests/test_code_index_swift_scip.py"]
 
 [[unit]]
 name = "scripts:dev"
@@ -6128,10 +6159,6 @@ paths = ["scripts/profanity/**"]
 [[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
-
-[[unit]]
-name = "scripts:release"
-paths = ["scripts/release/**"]
 
 [[unit]]
 name = "scripts:release-media"
@@ -6257,6 +6284,10 @@ paths = ["skills/cmux-localization/**"]
 [[unit]]
 name = "skills:cmux-markdown"
 paths = ["skills/cmux-markdown/**"]
+
+[[unit]]
+name = "skills:cmux-native-pane"
+paths = ["skills/cmux-native-pane/**"]
 
 [[unit]]
 name = "skills:cmux-next-feature"
@@ -6806,6 +6837,18 @@ name = "App:(top level)"
 paths = ["App/*"]
 
 [[unit]]
+name = "AppIcon-Debug.icon"
+paths = ["AppIcon-Debug.icon/**"]
+
+[[unit]]
+name = "AppIcon-Nightly.icon"
+paths = ["AppIcon-Nightly.icon/**"]
+
+[[unit]]
+name = "AppIcon-RC.icon"
+paths = ["AppIcon-RC.icon/**"]
+
+[[unit]]
 name = "AppIcon.icon:Assets"
 paths = ["AppIcon.icon/Assets/**"]
 
@@ -6830,12 +6873,52 @@ name = "Assets.xcassets:AppIcon.appiconset"
 paths = ["Assets.xcassets/AppIcon.appiconset/**"]
 
 [[unit]]
+name = "Assets.xcassets:AppIconClear.imageset"
+paths = ["Assets.xcassets/AppIconClear.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconClearDark.imageset"
+paths = ["Assets.xcassets/AppIconClearDark.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconComposerDark.imageset"
+paths = ["Assets.xcassets/AppIconComposerDark.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconComposerLight.imageset"
+paths = ["Assets.xcassets/AppIconComposerLight.imageset/**"]
+
+[[unit]]
 name = "Assets.xcassets:AppIconDark.imageset"
 paths = ["Assets.xcassets/AppIconDark.imageset/**"]
 
 [[unit]]
+name = "Assets.xcassets:AppIconDebug.imageset"
+paths = ["Assets.xcassets/AppIconDebug.imageset/**"]
+
+[[unit]]
 name = "Assets.xcassets:AppIconLight.imageset"
 paths = ["Assets.xcassets/AppIconLight.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconMono.imageset"
+paths = ["Assets.xcassets/AppIconMono.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconNightly.imageset"
+paths = ["Assets.xcassets/AppIconNightly.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconRC.imageset"
+paths = ["Assets.xcassets/AppIconRC.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconTinted.imageset"
+paths = ["Assets.xcassets/AppIconTinted.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconTintedDark.imageset"
+paths = ["Assets.xcassets/AppIconTintedDark.imageset/**"]
 
 [[unit]]
 name = "Assets.xcassets:(top level)"
@@ -7006,6 +7089,10 @@ name = "cmux-next-ios:App"
 paths = ["cmux-next-ios/App/**"]
 
 [[unit]]
+name = "cmux-next-ios:AppIcons"
+paths = ["cmux-next-ios/AppIcons/**"]
+
+[[unit]]
 name = "cmux-next-ios:AppStoreReview"
 paths = ["cmux-next-ios/AppStoreReview/**"]
 
@@ -7020,6 +7107,10 @@ paths = ["cmux-next-ios/NotificationContent/**"]
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:Symbols"
+paths = ["cmux-next-ios/Symbols/**"]
 
 [[unit]]
 name = "cmux-next-ios:UITests"

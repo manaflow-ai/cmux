@@ -1,5 +1,6 @@
 [package]
 name = "cmux-tui-core"
+autotests = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -49,7 +50,7 @@ cmux-bookmarks-ops = { workspace = true }
 cmux-unix-socket.workspace = true
 cmux-url-input.workspace = true
 cmux-pty.workspace = true
-cmux-terminal-host-protocol.workspace = true
+cmux-terminal-host-protocol = { workspace = true, features = ["snapshot"] }
 cmux-holder.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
@@ -57,7 +58,7 @@ cmux-scope.workspace = true
 cmux-supervise-core.workspace = true
 cmux-flow-trace.workspace = true
 cmux-interactivity.workspace = true
-cmux-remote-protocol.workspace = true
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
 cmux-conversation.workspace = true
 cmux-git.workspace = true
 cmux-tag-cache.workspace = true
@@ -179,6 +180,7 @@ futures-util.workspace = true
 tar.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
+cmux-fault.workspace = true
 # The SDK's raw client drives the cloud.* operations in server/cloud_api_tests.rs.
 cmux-sdk = { path = "../../bindings/rust", default-features = false }
 # An agent service in the test's process that serves the v2 list (acpmux's `test-support`
@@ -213,3 +215,132 @@ windows-sys = { workspace = true, features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
 ] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "activity"
+path = "tests/activity.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "attach_mode_bench"
+path = "tests/attach_mode_bench.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "browser_event_lanes"
+path = "tests/browser_event_lanes.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "browser_runtime"
+path = "tests/browser_runtime.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "chief_tools_socket_env"
+path = "tests/chief_tools_socket_env.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "daemon_socket_rtt"
+path = "tests/daemon_socket_rtt.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "diff_comments"
+path = "tests/diff_comments.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "flow_trace_bind"
+path = "tests/flow_trace_bind.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "frontend_hello"
+path = "tests/frontend_hello.rs"
+
+# crate-level inner attribute; custom main
+[[test]]
+name = "git_diff_context"
+path = "tests/git_diff_context.rs"
+
+# crate-level inner attribute; custom main
+[[test]]
+name = "git_files_list"
+path = "tests/git_files_list.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "git_fingerprint"
+path = "tests/git_fingerprint.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "git_home_repo"
+path = "tests/git_home_repo.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "git_lane"
+path = "tests/git_lane.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "git_opens_own_work_tree"
+path = "tests/git_opens_own_work_tree.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "git_reads_real_folders"
+path = "tests/git_reads_real_folders.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "git_status"
+path = "tests/git_status.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "kitty_file_media"
+path = "tests/kitty_file_media.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "launch_credential"
+path = "tests/launch_credential.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "native_hosted_browser_provider"
+path = "tests/native_hosted_browser_provider.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "phone_link"
+path = "tests/phone_link.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "pty"
+path = "tests/pty.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "terminal_ports"
+path = "tests/terminal_ports.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "terminal_resources"
+path = "tests/terminal_resources.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "url_open"
+path = "tests/url_open.rs"

@@ -52,6 +52,8 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
         ManagedPolicyKey("DisableTelemetry", type: .boolean, help: "Turn off anonymous telemetry, crash reports included, whatever the user chose (also honored in the legacy com.cmuxterm.app domain)."),
         ManagedPolicyKey("ComputerUseActsAsPerson", type: .boolean,
                          help: "Computer use can act as me: clicks and key presses computer use makes in a chat count as the person's for Send, Retry and Approve, and nothing else. Off by default. Honored only as a forced value from an installed profile; the person can still turn it off until cmux restarts, and every action it lets through is logged."),
+        ManagedPolicyKey("HelpersAllowedSources", type: .choice(["any", "developerID"]),
+                         help: "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code."),
     ]
 
     /// Whether `key` names a cmux.json setting (as opposed to a policy key).

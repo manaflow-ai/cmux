@@ -17,7 +17,7 @@ import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironm
 import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
-import { mockDevicesState, mockDomains, mockGitHub, withGitHubIdentities } from "./mockProvider";
+import { mockDevicesState, mockDomains, mockGitHub, withGitHubIdentities, mockWebKitSites } from "./mockProvider";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import MARTIN_PANDEMONIUM from "../../gallery/fixtures/art/martin-pandemonium.jpg?inline";
 import FRIEDRICH_FOREST_MOONLIGHT from "../../gallery/fixtures/art/friedrich-forest-moonlight.jpg?inline";
@@ -181,6 +181,22 @@ const host: Partial<HostLists> = {
         state: "ready",
         primary: { action: "start", title: "Import" },
         secondary: [{ action: "dismiss", title: "Not Now" }],
+        dismissed: false,
+      },
+      {
+        // Another cmux build on this Mac (`cmux import --from KEY` dry run): Import adds, Replace asks first.
+        id: "cmux.install.com.cmuxterm.app.nightly",
+        kind: "cmuxInstall",
+        title: "cmux NIGHTLY",
+        facts: "12 new · 3 different",
+        benefit:
+          "Your settings, keybindings, themes and setup from cmux NIGHTLY come over. Values you already set here are kept.",
+        state: "ready",
+        primary: { action: "start", title: "Import" },
+        secondary: [
+          { action: "replace", title: "Replace Differing…" },
+          { action: "dismiss", title: "Not Now" },
+        ],
         dismissed: false,
       },
       {
@@ -362,6 +378,11 @@ export const heightChangingVariants: Record<string, SettingsPageVariant> = {
 };
 
 const variants: Record<string, SettingsPageVariant> = {
+  "work-style-terminals": variant("general", {
+    focus: "tabs.newTabTemplate",
+    options: { values: { "tabs.newTabTemplate": "terminal" } },
+    note: "Workflow > Work style set to Terminals: Cmd-T and Cmd-N open a terminal, not the New Tab page.",
+  }),
   "model-picker-placement-inherited": variant("chat", {
     focus: "agentPane.display.harnessPlacement",
     host: { ...host, harness_placement: "left" },
@@ -788,6 +809,11 @@ Object.assign(variants, {
     steps: [wait('[data-card="backdrop"]')],
     note: "Change Background… opens Appearance on its background picker: the art, Material and Opacity, for a workspace.",
   }),
+  "appearance-app-icon": variant("appearance", {
+    focus: "app.appIcon",
+    options: { values: { "appearance.mode": "light", "app.appIcon": "dark" } },
+    note: "Keep a dark Dock icon with a light interface.",
+  }),
   "appearance-density": variant("appearance", {
     focus: "card.density",
     options: { values: { "appearance.density": "cozy" } },
@@ -1123,6 +1149,13 @@ Object.assign(variants, {
   }),
   "not-found": variant("general", { options: { failing: { "cmux.settings.snapshot": "cmux.settings.not_found" } } }),
   "managed-controls": variant("browser", { focus: "browser.remoteLocalhost" }),
+  // Sites Moved to WebKit: the built-in browser.siteEngines sites (Spotify, Netflix, ...) above one learned site.
+  "webkit-sites": variant("browser", {
+    focus: "browser.learnedWebKitSites",
+    host: { ...host, browser_webkit_sites: mockWebKitSites(undefined) },
+    options: { values: { "browser.learnedWebKitSites": ["listen.tidal.com"] } },
+    note: "The built-in WebKit sites, read-only and labeled Built-in, above the person's own site and the Add field.",
+  }),
   "empty-rooms": variant("rooms", { host: { ...host, rooms: [], browser_profiles: [] } }),
   "unsupported-rooms": variant("rooms", { host: { ...host, rooms: null } }),
   "empty-machines": variant("machines", { host: { ...host, machines: [] } }),

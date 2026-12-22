@@ -114,6 +114,14 @@ public actor StressCodexMac {
     /// `CMUX_MOBILE_STRESS_FIRST_PAGE_MS=N`: a read from the chat's start (an `afterSeq` and no `beforeSeq`:
     /// the chat's first page, and the reads forward from it) is answered N ms late.
     private let firstPageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_FIRST_PAGE_MS"].flatMap(Int.init) ?? 0
+    /// `CMUX_MOBILE_STRESS_LONG_TURN=N`: each chat's second-newest history turn repeats its recorded records N
+    /// times (each repeat with ids of its own), as one Codex turn of 107,000 records did (Aziz, 2026-12-18):
+    /// far longer than an older page. Its prompt starts "Long turn:" and it ends on the answer "End of the
+    /// long turn.", which UI tests look for (`ChatLongTurnOlderPageUITests`).
+    private let longTurnRepeats = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_LONG_TURN"]
+        .flatMap(Int.init).map { min(max($0, 1), 5000) }
+    /// Called, once, in place of answering the next older read (`CMUX_MOBILE_STRESS_DROP_AT_OLDER`).
+    private var onOlderRead: (@Sendable () -> Void)?
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -193,7 +201,33 @@ public actor StressCodexMac {
                 order.append(id)
             }
         }
+        // A fixed-seed run (the chat bench) writes every chat's history now, as a Mac's acpmux has its
+        // journal before the phone asks: opening a chat measures the phone, not this mock writing it.
+        if fixed {
+            let began = Date()
+            for id in order { writeHistory(id) }
+            #if os(iOS)
+            ChatBenchClock.mockSetupMs = Date().timeIntervalSince(began) * 1000
+            #endif
+        }
     }
+
+    /// A record's JSON size, near enough for a page's `maxBytes` (its strings and keys and a little for
+    /// the rest), without encoding it: the history of a long chat is tens of thousands of records.
+    static func approxBytes(_ value: JSONValue) -> Int {
+        switch value {
+        case .string(let text): return text.utf8.count + 2
+        case .number: return 8
+        case .bool: return 5
+        case .null: return 4
+        case .array(let items): return items.reduce(2) { $0 + approxBytes($1) + 1 }
+        case .object(let fields): return fields.reduce(2) { $0 + $1.key.utf8.count + 4 + approxBytes($1.value) }
+        }
+    }
+
+    /// The next older read (an `_acpmux/events` with a `beforeSeq`) goes unanswered and calls `drop`
+    /// instead: the link goes down while the reader waits for the page.
+    func dropOnNextOlderRead(_ drop: @escaping @Sendable () -> Void) { onOlderRead = drop }
 
     /// A new channel to this Mac (a hub binds it); the last one stops getting notices.
     public nonisolated func channel() -> StressCodexChannel { StressCodexChannel(mac: self) }
@@ -233,6 +267,10 @@ public actor StressCodexMac {
             ]))
             await opened(sessionID)
         case "_acpmux/events":
+            if params["beforeSeq"]?.numberValue != nil, let drop = onOlderRead {
+                onOlderRead = nil
+                return drop()
+            }
             // `CMUX_MOBILE_STRESS_PAGE_DELAY_MS=N`: an older page takes that long to come, as it does
             // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
             if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
@@ -650,12 +688,39 @@ public actor StressCodexMac {
             let turn = fixed ? finished[pick.below(finished.count)] : finished[rng.below(finished.count)]
             let turnID = fixed ? Self.fixedTurnID(chat: chat, group: 0x8000, index: index) : UUID().uuidString.lowercased()
             let tag = fixed ? "h\(index)" : "t\(turnCount)"
-            let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
-            append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
+            var text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
+            // `CMUX_MOBILE_STRESS_LONG_TURN`: this turn is the long one.
+            let repeats = count >= 2 && index == count - 2 ? longTurnRepeats : nil
+            // `CMUX_MOBILE_STRESS_PROFILE=acpmux`: acpmux's notices, other agents' long messages and giant
+            // answers and tool runs between the recorded turns (``StressAcpmuxProfile``).
+            let profile = index > 0 && StressAcpmuxProfile.isOn ? StressAcpmuxProfile.slot(index) : nil
+            if let profile, let prompt = StressAcpmuxProfile.prompt(profile, turnID: turnID, index: index) {
+                text = prompt["text"]?.stringValue ?? text
+                append(sessionID, "mux", "user_message", prompt, at: at, notify: false)
+            } else {
+                if let profile { text = StressAcpmuxProfile.personPrompt(profile) }
+                if repeats != nil { text = "Long turn: \(text)" }
+                append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
+            }
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
-            for record in turn.records {
+            let records = profile.map { StressAcpmuxProfile.records($0, tag: tag) } ?? turn.records
+            for part in 0..<(repeats ?? 1) {
+                // A repeat's tool calls and messages are its own, as two turns' are.
+                let partTag = repeats == nil ? tag : "\(tag)r\(part)"
+                for record in records {
+                    at += 400
+                    append(sessionID, localize(record, tag: partTag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+                }
+            }
+            if repeats != nil {
                 at += 400
-                append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+                append(sessionID, "in", "agent_message_chunk", .object([
+                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                    "params": .object(["sessionId": .string(sessionID), "update": .object([
+                        "content": .object(["text": .string("End of the long turn."), "type": .string("text")]),
+                        "messageId": .string("\(tag)-long-turn-end"), "sessionUpdate": .string("agent_message_chunk"),
+                    ])]),
+                ]), at: at, notify: false)
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000
@@ -678,7 +743,7 @@ public actor StressCodexMac {
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
         // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
-        session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
+        session.sizes.append(Self.approxBytes(stamped) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
         sessions[sessionID] = session
         guard notify else { return }
@@ -842,6 +907,33 @@ public enum StressCodexLink {
         }
         let hub = AcpmuxHub()
         self.hub = hub
+        await hub.bind(mac.channel())
+        // `CMUX_MOBILE_STRESS_DROP_AFTER_S=N` (DEBUG): the stress Mac goes out of reach N seconds after it
+        // bound, as a Mac that sleeps or loses its network does: an open chat shows the app's own
+        // disconnected state, and its older history the "needs the Mac" line (the chat bench's error state).
+        // `CMUX_MOBILE_STRESS_DROP_AT_OLDER=1`: it goes out of reach instead when the next older page is
+        // asked for, that read unanswered. `CMUX_MOBILE_STRESS_DROP_FOR_S=M`: either way it comes back M
+        // seconds later, as the Mac waking or its network returning (unset: it stays away).
+        let environment = ProcessInfo.processInfo.environment
+        let downFor = environment["CMUX_MOBILE_STRESS_DROP_FOR_S"].flatMap(Double.init)
+        if let seconds = environment["CMUX_MOBILE_STRESS_DROP_AFTER_S"].flatMap(Double.init), seconds >= 0 {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(seconds))
+                await drop(hub, mac: mac, for: downFor)
+            }
+        }
+        if environment["CMUX_MOBILE_STRESS_DROP_AT_OLDER"] == "1" {
+            await mac.dropOnNextOlderRead { Task { @MainActor in await drop(hub, mac: mac, for: downFor) } }
+        }
+    }
+
+    /// The stress Mac out of reach of `hub`, and back after `seconds` (nil: never).
+    private static func drop(_ hub: AcpmuxHub, mac: StressCodexMac, for seconds: Double?) async {
+        guard StressCodexLink.hub === hub else { return }
+        await hub.bind(nil)
+        guard let seconds, seconds >= 0 else { return }
+        try? await Task.sleep(for: .seconds(seconds))
+        guard StressCodexLink.hub === hub else { return }
         await hub.bind(mac.channel())
     }
 }

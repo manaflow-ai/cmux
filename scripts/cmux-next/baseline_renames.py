@@ -17,6 +17,9 @@ import subprocess
 
 # new path -> old path, for a move git does not see as a rename. A new path inherits only from its named old path.
 MOVED_BASELINE_PATHS = {
+    # #85428 moved main.rs's run modes (1 spawn: the local owner event loop) into run_modes.rs.
+    "cmux-tui/crates/cmux-tui/src/run_modes.rs":
+        "cmux-tui/crates/cmux-tui/src/main.rs",
     "cmux-tui/crates/cmux-remote/src/identity/auth_database.rs":
         "cmux-tui/crates/cmux-remote/src/identity.rs",
     "cmux-tui/crates/acpmux/src/hub/permissions/inbound.rs":

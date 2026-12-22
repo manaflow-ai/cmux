@@ -108,6 +108,7 @@ mod cold_segments;
 mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
+mod claude_keep;
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;
@@ -180,6 +181,7 @@ mod harness_sandbox;
 mod harness_view;
 mod harness_watch;
 mod health_view;
+mod new_chat_trio;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
 mod held_append_bench;
@@ -278,6 +280,7 @@ mod message_key;
 mod meta_effort;
 mod meta_fast;
 mod meta_save;
+pub mod migration_fence;
 mod model_alias;
 pub(crate) mod model_availability;
 mod model_hint;
@@ -314,6 +317,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
+mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -375,7 +379,7 @@ pub(crate) mod prefetch;
 pub mod presence;
 /// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
 pub(crate) mod presence_setting;
-mod processes;
+pub(crate) mod processes;
 mod profile_respawn;
 #[cfg(test)]
 mod prompt_accept_tests;
@@ -445,8 +449,10 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod shared_session_id;
 mod turns_file;
 pub use shared::Shared;
+pub use shared_session_id::SharedSessionId;
 mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
@@ -515,6 +521,7 @@ pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
 mod chunk_join;
+mod lean;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -678,6 +685,7 @@ pub(crate) use seen::{Look, reader_of};
 pub use session::{Session, live_tags};
 pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
+pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
 pub(crate) use transfer_out::TOOL_IN_FLIGHT;
@@ -776,10 +784,8 @@ use crate::store::{
 };
 use anyhow::Result;
 use cmux_json::JsonSet as _;
-use serde_json::{Value, json};
-
 pub(crate) use not_waiting::NotWaiting;
-
+use serde_json::{Value, json};
 impl WaitReason {
     /// What a chat asked `request` (a permission request) waits for: a question when it carries
     /// one, else a permission.
@@ -797,9 +803,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
-
 pub use idle::IDLE_CHILD;
-
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.
 pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
@@ -808,7 +812,7 @@ pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
 /// `remote` carries the peer name and the peer's summary when the session lives elsewhere.
 #[derive(Debug, Clone)]
 pub struct HubEvent {
-    pub session_id: String,
+    pub session_id: SharedSessionId,
     pub record: Arc<EventRecord>,
     pub remote: Option<RemoteRef>,
     /// The record's `session/update` line as attached connections that read it raw get it (every
@@ -1021,6 +1025,12 @@ pub struct PromptOptions {
     /// first): its room is not checked again (`queue_admission.rs`), so a prompt it accepted is
     /// never refused for room.
     pub admitted: bool,
+    /// The echo already logged when an accepted steer falls back to the
+    /// normal queue. Editing that queue row retires just this echo.
+    pub fallback_steer_seq: Option<u64>,
+    /// The exact queue row that Send now took. A successful readmission
+    /// replaces its original echo even when this steer is queued again.
+    pub from_queue_turn: Option<String>,
     /// A queued prompt sent now (`queue.rs` `steer_queued`): it steers in even past the running
     /// turn's cap (`turn_cap.rs`).
     pub send_now: bool,
@@ -1082,6 +1092,8 @@ pub struct Hub {
     pub(super) mailbox: Mailbox,
     /// The forum log (`forum.rs`, `hub/forum.rs`).
     pub(super) forum: std::sync::OnceLock<crate::forum::Forum>,
+    /// Persistent session-scoped artifacts (`artifact_store.rs`).
+    pub(super) artifacts: std::sync::OnceLock<crate::artifact_store::ArtifactStore>,
     /// The team's hosted forum, set up from the env on first use (`hub/forum_hosted.rs`).
     pub(super) forum_hosted: std::sync::OnceLock<forum_hosted::Slot>,
     pub(super) sessions: StdMutex<HashMap<String, Arc<Session>>>,
@@ -1298,7 +1310,7 @@ pub struct Hub {
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// What each ACP probe last ran and saw, for a harness it left with no list (`probe_stamps.rs`).
-    pub(super) probe_stamps: model_probe::probe_stamps::ProbeStamps,
+    pub(in crate::hub) probe_stamps: model_probe::probe_stamps::ProbeStamps,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1457,6 +1469,7 @@ pub struct Hub {
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
+    pub(crate) migration_fence: migration_fence::OwnershipEpochFence,
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,
@@ -1711,3 +1724,16 @@ pub(super) struct SummaryStamp {
 // Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
 // Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
+
+impl Hub {
+    /// Persistent session-scoped artifact store (in-memory until [`Self::open_artifacts`] is called).
+    pub fn artifacts(&self) -> &crate::artifact_store::ArtifactStore {
+        self.artifacts.get_or_init(crate::artifact_store::ArtifactStore::memory)
+    }
+
+    /// Open the persistent artifact store under `root` (`<ACPMUX_HOME>/artifacts`). Call once before serving.
+    pub fn open_artifacts(&self, root: &std::path::Path) -> anyhow::Result<()> {
+        let store = crate::artifact_store::ArtifactStore::open(root)?;
+        self.artifacts.set(store).map_err(|_| anyhow::anyhow!("the artifact store is already open"))
+    }
+}

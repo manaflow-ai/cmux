@@ -17,8 +17,17 @@ import sys
 import tempfile
 import textwrap
 import time
+import contextlib
+import functools
+import traceback
 import unittest
 import zipfile
+
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/webviews_test_history.py"
@@ -26,6 +35,30 @@ WORKFLOW = ROOT / ".github/workflows/ci-web.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import webviews_test_history as history  # noqa: E402
 import one_linux_label  # noqa: E402
+
+
+@functools.lru_cache(maxsize=1)
+def _workflow_doc() -> dict:
+    return _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def _run_history_cli(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = history.main(list(args))
+            if rc is None:
+                rc = 0
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+        except Exception:
+            err.write(traceback.format_exc())
+            rc = 1
+    res = subprocess.CompletedProcess([sys.executable, str(SCRIPT), *args], rc, out.getvalue(), err.getvalue())
+    if check and rc != 0:
+        raise subprocess.CalledProcessError(rc, res.args, output=res.stdout, stderr=res.stderr)
+    return res
 # Leo, 2026-12-06: Linux CI is owned first and overflows through vars.CI_OVERFLOW_LINUX (#75392, #76204). cmux-infra#3491
 # put the switch in CANONICAL; this repository's pinned copy follows at the next ci-infra pin bump, so the routed
 # form is built from the copy's own parts and holds before and after it.
@@ -98,8 +131,7 @@ class ShardSize(unittest.TestCase):
     SETUP = 8 * 60
 
     def setUp(self):
-        import yaml
-        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = _workflow_doc()["jobs"]
         self.shard = self.jobs["react-apps-check-shard"]
         self.test_step = next(s for s in self.shard["steps"] if s["name"] == "Test webviews")
 
@@ -298,9 +330,8 @@ class HeldRedFiles(unittest.TestCase):
             path, out, changed = Path(tmp) / "h.json", Path(tmp) / "held", Path(tmp) / "changed"
             path.write_text(json.dumps({"runs": self.pushes(True, False, False, False, False, False)}), encoding="utf-8")
             changed.write_text("src/other.ts\n", encoding="utf-8")
-            done = subprocess.run([sys.executable, str(SCRIPT), "held-red-files", str(path), "--before", str(30 * 3600),
-                                   "--hours", "24", "--changed", str(changed), "--out", str(out)],
-                                  capture_output=True, text=True, check=False)
+            done = _run_history_cli("held-red-files", str(path), "--before", str(30 * 3600),
+                                    "--hours", "24", "--changed", str(changed), "--out", str(out))
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(out.read_text(encoding="utf-8"), FILE + "\n")
             self.assertIn(f"HELD RED {FILE} since sha1", done.stdout)
@@ -383,24 +414,20 @@ class KnownReds(unittest.TestCase):
             saved = tmp / "history.json"
             saved.write_text(json.dumps({"runs": runs(True, False, keys=["k", "k"])}))
             out = tmp / "base-reds.json"
-            done = subprocess.run([sys.executable, str(SCRIPT), "known-reds", str(saved), "--before", "1001", "--out", str(out)],
-                                  capture_output=True, text=True, check=True)
+            done = _run_history_cli("known-reds", str(saved), "--before", "1001", "--out", str(out), check=True)
             self.assertIn("1 names red on the base's push sha1", done.stdout)
             self.assertEqual(json.loads(out.read_text()), {"sha": "sha1", "inputs": "k", "red": [TEST]})
             head = tmp / "head.json"
             head.write_text(json.dumps({TEST: False, "test/new.test.ts > x": False}))
-            done = subprocess.run([sys.executable, str(SCRIPT), "base-red-files", str(out), "--names", str(head)],
-                                  capture_output=True, text=True, check=True)
+            done = _run_history_cli("base-red-files", str(out), "--names", str(head), check=True)
             self.assertEqual(done.stdout, f"{FILE}\n")
             # No push at or before the base: no file at all.
             none = tmp / "none.json"
-            subprocess.run([sys.executable, str(SCRIPT), "known-reds", str(saved), "--before", "1", "--out", str(none)],
-                           capture_output=True, text=True, check=True)
+            _run_history_cli("known-reds", str(saved), "--before", "1", "--out", str(none), check=True)
             self.assertFalse(none.exists())
             for bad in ["{not json", json.dumps({"red": [TEST]}), json.dumps({"inputs": "k", "red": "x"}), ""]:
                 (tmp / "bad.json").write_text(bad)
-                done = subprocess.run([sys.executable, str(SCRIPT), "base-red-files", str(tmp / "bad.json"), "--names",
-                                       str(head)], capture_output=True, text=True, check=True)
+                done = _run_history_cli("base-red-files", str(tmp / "bad.json"), "--names", str(head), check=True)
                 self.assertEqual(done.stdout, "", bad)
 
 
@@ -460,9 +487,8 @@ class EarlyBase(unittest.TestCase):
             manifest.write_text(json.dumps({"test/hang.test.ts": 600, FILE: 30, "bad": "x"}))
 
             def pick(shard, *extra, path=reds):
-                return subprocess.run([sys.executable, str(SCRIPT), "early-files", str(path), "--shard", str(shard),
-                                       "--shard-count", "2", "--durations", str(manifest), *extra],
-                                      capture_output=True, text=True, check=True).stdout
+                return _run_history_cli("early-files", str(path), "--shard", str(shard),
+                                        "--shard-count", "2", "--durations", str(manifest), *extra, check=True).stdout
 
             self.assertEqual((pick(1), pick(2)), ("test/hang.test.ts\n", f"{FILE}\n"))
             (tmp / "affected").write_text(f"{FILE}\n")
@@ -480,8 +506,8 @@ class EarlyBase(unittest.TestCase):
             known.write_text("{}")
 
             def fold(directory, sha=self.SHA):
-                return subprocess.run([sys.executable, str(SCRIPT), "early-known", str(directory), "--sha", sha,
-                                       "--replay", str(replay), "--known", str(known)], capture_output=True, text=True)
+                return _run_history_cli("early-known", str(directory), "--sha", sha,
+                                        "--replay", str(replay), "--known", str(known))
 
             done = fold(tmp / "missing")
             self.assertEqual((done.returncode, replay.read_text(), known.read_text()), (0, f"{FILE}\ntest/other.test.ts\n", "{}\n"))
@@ -513,8 +539,8 @@ class FlakyOnly(unittest.TestCase):
             replay.write_text(f"{FILE}\ntest/other.test.ts\n")
 
             def run(path=flaky):
-                return subprocess.run([sys.executable, str(SCRIPT), "flaky-only", str(path), "--replay", str(replay),
-                                       "--names", str(head)], capture_output=True, text=True)
+                return _run_history_cli("flaky-only", str(path), "--replay", str(replay),
+                                        "--names", str(head))
 
             done = run(tmp / "missing")
             self.assertNotEqual(done.returncode, 0)
@@ -563,8 +589,8 @@ class OneBaseCheck(unittest.TestCase):
             tmp = Path(tmp)
             self.shard(tmp / "in", 1, {TEST: False})
             self.assertIn("shard2", history.join_heads(tmp / "in", 2, tmp / "out"))
-            done = subprocess.run([sys.executable, str(SCRIPT), "heads", str(tmp / "in"), "--count", "2", "--out",
-                                   str(tmp / "out2")], capture_output=True, text=True)
+            done = _run_history_cli("heads", str(tmp / "in"), "--count", "2", "--out",
+                                    str(tmp / "out2"))
             self.assertEqual(done.returncode, 1)
             self.assertIn("::error", done.stdout)
             self.shard(tmp / "in", 2, "{not json")
@@ -590,8 +616,8 @@ class OneBaseCheck(unittest.TestCase):
             (flat / "raw-logs").mkdir()
             (flat / "raw-logs/summary").write_text("FAIL x /r/test_agent.log\n")
             matrix = json.dumps([{"shard": 1, "shard_count": 8}])
-            done = subprocess.run([sys.executable, str(SCRIPT), "heads", str(flat), "--matrix", matrix, "--out",
-                                   str(tmp / "out")], capture_output=True, text=True)
+            done = _run_history_cli("heads", str(flat), "--matrix", matrix, "--out",
+                                    str(tmp / "out"))
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(json.loads((tmp / "out" / history.HEAD_RESULTS).read_text()), {TEST: False})
             self.assertEqual(json.loads((tmp / "out/shards.json").read_text()), {FILE: 1})
@@ -610,13 +636,13 @@ class OneBaseCheck(unittest.TestCase):
             self.shard(tmp / "in", 1, {TEST: False})
             self.shard(tmp / "in", 4, {"test/b.test.ts > y": False})
             matrix = json.dumps([{"shard": 1, "shard_count": 12}, {"shard": 4, "shard_count": 12}])
-            done = subprocess.run([sys.executable, str(SCRIPT), "heads", str(tmp / "in"), "--matrix", matrix, "--out",
-                                   str(tmp / "out")], capture_output=True, text=True)
+            done = _run_history_cli("heads", str(tmp / "in"), "--matrix", matrix, "--out",
+                                    str(tmp / "out"))
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(json.loads((tmp / "out/shards.json").read_text()), {FILE: 1, "test/b.test.ts": 4})
             for bad in ("[]", "{not json", '[{"no": 1}]'):
-                done = subprocess.run([sys.executable, str(SCRIPT), "heads", str(tmp / "in"), "--matrix", bad, "--out",
-                                       str(tmp / "out2")], capture_output=True, text=True)
+                done = _run_history_cli("heads", str(tmp / "in"), "--matrix", bad, "--out",
+                                        str(tmp / "out2"))
                 self.assertEqual(done.returncode, 1, bad)
 
     def test_the_rerun_cap_holds_per_head_shard(self):
@@ -632,8 +658,8 @@ class OneBaseCheck(unittest.TestCase):
             files = Path(tmp, "files")
             files.write_text("".join(f"{f}\n" for f in one))
             def fits(*shards):
-                return subprocess.run([sys.executable, str(SCRIPT), "rerun-fits", str(files), "--shards",
-                                       *shards, "--cap", "25"]).returncode
+                return _run_history_cli("rerun-fits", str(files), "--shards",
+                                        *shards, "--cap", "25").returncode
             Path(tmp, "shards.json").write_text(json.dumps(where))
             self.assertEqual(fits(str(Path(tmp, "shards.json"))), 0)
             self.assertEqual(fits(str(Path(tmp, "missing.json"))), 0)
@@ -641,8 +667,7 @@ class OneBaseCheck(unittest.TestCase):
             self.assertEqual(fits(str(Path(tmp, "shards.json"))), 1)
 
     def test_the_one_job_joins_every_head_shard_before_it_reads_them(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _workflow_doc()["jobs"]
         check = jobs["react-apps-base-check"]
         self.assertNotIn("strategy", check)
         self.assertEqual(check["name"], "react-apps-base-check")
@@ -806,18 +831,15 @@ class Command(unittest.TestCase):
             for i, found in enumerate(({FILE: True}, {TEST: False}, {FILE: True})):
                 shard = tmp / f"shard{i}.json"
                 shard.write_text(json.dumps(found))
-                done = subprocess.run([sys.executable, str(SCRIPT), "record", str(saved), str(tmp / "new.json"),
-                                       "--sha", f"sha{i}", "--time", str(100 + i), "--inputs", "k", str(shard)],
-                                      capture_output=True, text=True, check=True)
+                done = _run_history_cli("record", str(saved), str(tmp / "new.json"),
+                                        "--sha", f"sha{i}", "--time", str(100 + i), "--inputs", "k", str(shard), check=True)
                 (tmp / "new.json").replace(saved)
             self.assertIn("3 push runs", done.stdout)
             head = tmp / "head.json"
             head.write_text(json.dumps({TEST: False, "test/b.test.ts > broke": False, "test/c.test.ts": True}))
-            done = subprocess.run([sys.executable, str(SCRIPT), "flaky", str(saved), "--names", str(head)],
-                                  capture_output=True, text=True, check=True)
+            done = _run_history_cli("flaky", str(saved), "--names", str(head), check=True)
             self.assertEqual(done.stdout, f"{TEST}\n")
-            done = subprocess.run([sys.executable, str(SCRIPT), "flaky", str(tmp / "missing.json"), "--names", str(head)],
-                                  capture_output=True, text=True, check=True)
+            done = _run_history_cli("flaky", str(tmp / "missing.json"), "--names", str(head), check=True)
             self.assertEqual(done.stdout, "")
 
 
@@ -895,9 +917,8 @@ class Stuck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             saved, summary = Path(tmp, "history.json"), Path(tmp, "summary.md")
             saved.write_text(json.dumps({"runs": file_runs(True, False, False)}))
-            run = lambda *extra: subprocess.run([sys.executable, str(SCRIPT), "stuck", str(saved), "--runs", "2",
-                                                 "--repo", "o/r", "--summary", str(summary), *extra],
-                                                capture_output=True, text=True)
+            run = lambda *extra: _run_history_cli("stuck", str(saved), "--runs", "2",
+                                                  "--repo", "o/r", "--summary", str(summary), *extra)
             done = run("--fail")
             self.assertEqual(done.returncode, 1, done.stderr)
             self.assertIn("::error title=Webview base red for 2 pushes::", done.stdout)
@@ -907,8 +928,7 @@ class Stuck(unittest.TestCase):
             done = run("--fail")
             self.assertEqual(done.returncode, 0, done.stdout)
             self.assertNotIn("::error", done.stdout)
-            missing = subprocess.run([sys.executable, str(SCRIPT), "stuck", str(Path(tmp, "none.json")), "--fail"],
-                                     capture_output=True, text=True)
+            missing = _run_history_cli("stuck", str(Path(tmp, "none.json")), "--fail")
             self.assertEqual(missing.returncode, 0)
 
 
@@ -1030,6 +1050,89 @@ class Fetch(unittest.TestCase):
         self.assertIn("--need-read", restore)
         record = upkeep[upkeep.index("      - name: Add this push to the history"):]
         self.assertIn("steps.history-restore.outcome == 'success'", record[:record.index("run: |")])
+
+
+SHA = "a1" * 20
+
+
+def verdict_zip(*shards, sha=SHA) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for shard, files in shards:
+            archive.writestr(f"early-verdict-{shard}.json", json.dumps({"sha": sha, "files": files, "results": {}}))
+        archive.writestr("notes.txt", "ignored")
+    return out.getvalue()
+
+
+class FetchVerdict(unittest.TestCase):
+    """react-apps-base-check reads the base's verdict (webviews-base-verdict.yml) instead of replaying a red base."""
+
+    def serve(self, listings, zips, runs=()):
+        calls = []
+        listings = list(listings)
+        runs = list(runs)
+
+        def get(url, token):
+            calls.append(url)
+            if "/actions/artifacts?" in url:
+                return 200, {}, listings.pop(0) if len(listings) > 1 else listings[0]
+            if "/actions/workflows/webviews-base-verdict.yml/runs?" in url:
+                status = runs.pop(0) if runs else "completed"
+                return 200, {}, json.dumps({"workflow_runs": [{"status": status}]}).encode()
+            for id, body in zips.items():
+                if url == f"https://api.example/artifacts/{id}/zip":
+                    return 302, {"Location": f"https://blob.example/{id}"}, b""
+                if url == f"https://blob.example/{id}":
+                    return 200, {}, body
+            return 404, {}, b""
+        return get, calls
+
+    def verdict(self, id, created="2026-12-09T10:00:00Z", **kw):
+        return item(id, created, name=history.verdict_name(SHA), **kw)
+
+    def test_the_shards_land_where_early_known_reads(self):
+        get, calls = self.serve([listed(self.verdict(1))], {1: verdict_zip((1, ["a.test.ts"]), (2, ["b.test.ts"]))})
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), "tok", get=get)
+            self.assertEqual(written, 2, said)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["early-verdict-1.json", "early-verdict-2.json"])
+            early = [json.loads(p.read_text()) for p in sorted(Path(tmp).glob("early-*.json"))]
+        self.assertEqual([e["files"] for e in early], [["a.test.ts"], ["b.test.ts"]])
+        self.assertIn(f"name={history.verdict_name(SHA)}", calls[0])
+
+    def test_another_commits_shards_and_forks_are_not_read(self):
+        get, _ = self.serve([listed(self.verdict(1, head_repo=9))], {})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, get=get)[0], 0)
+        get, _ = self.serve([listed(self.verdict(2))], {2: verdict_zip((1, ["a.test.ts"]), sha="b2" * 20)})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, get=get)[0], 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertEqual(history.fetch_verdict("o/r", "HEAD", Path("/nonexistent"), None, get=get)[0], 0)
+
+    def test_an_unfinished_verdict_run_is_waited_on(self):
+        get, calls = self.serve([listed(), listed(self.verdict(3))], {3: verdict_zip((1, ["a.test.ts"]))},
+                                runs=["in_progress"])
+        slept = []
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get,
+                                                  sleep=slept.append, clock=lambda: 0.0)
+        self.assertEqual(written, 1, said)
+        self.assertEqual(slept, [history.VERDICT_POLL_S])
+
+    def test_no_run_or_no_wait_answers_at_once(self):
+        get, calls = self.serve([listed()], {}, runs=["completed"])
+        slept = []
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get, sleep=slept.append)
+        self.assertEqual((written, slept), (0, []))
+        self.assertIn("no webviews-base-verdict-", said)
+        clock = iter([0.0, 601.0, 601.0])
+        get, _ = self.serve([listed()], {}, runs=["in_progress"] * 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get, sleep=slept.append,
+                                                   clock=lambda: next(clock))[0], 0)
+        self.assertEqual(slept, [])
 
 
 class PassedBefore(unittest.TestCase):
@@ -1156,6 +1259,80 @@ class SharedBaseReplay(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_base_materializes_only_for_replay_or_unreadable_results(self):
+        steps = _workflow_doc()["jobs"]["react-apps-base-check"]["steps"]
+        by_name = {s["name"]: s for s in steps}
+        sparse = by_name["Checkout the sparse merge commit"]
+        full = by_name["Checkout the full merge commit"]
+        self.assertEqual(sparse["if"], "${{ steps.plan.outputs.paths != '' }}")
+        self.assertEqual(full["if"], "${{ !(steps.plan.outputs.paths != '') }}")
+        self.assertEqual(sparse["with"]["sparse-checkout"], (
+            "/.github/actions/\n"
+            "/.node-version\n"
+            "/scripts/ci/\n"
+            "/scripts/cmux-next/private-bun.sh\n"
+            "/scripts/cmux-next/web-bundle-key.py\n"
+            "/scripts/cmux-next/build-web-bundles.sh\n"
+            "/webviews/package.json\n"
+        ))
+        self.assertIs(sparse["with"]["sparse-checkout-cone-mode"], False)
+        self.assertNotIn("sparse-checkout", full["with"])
+        self.assertEqual(by_name["Download the early base results"]["if"], "${{ steps.head.outputs.reds != '0' }}")
+        # Preserve the planner's fail-safe full checkout when a shard map cannot be decoded.
+        for data, count in [("{}", "0"), ('{"a.ts": true}', "0"), ('{"a.ts": false}', "1"), ("{", "unknown")]:
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                root = git_fixture_env.init_repo(Path(tmp) / "repo")
+                env = git_fixture_env.fixture_env(dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=tmp + "/outputs"))
+
+                def git(*args):
+                    return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                                    *args], cwd=root, env=env, text=True).strip()
+
+                for path in (".node-version", ".github/actions/ci-infra-lay/action.yml", "webviews/package.json",
+                             "webviews/a.ts", "scripts/ci/pin-browser-test-font.sh", "scripts/ci/apt-no-service-restarts.sh",
+                             "scripts/ci/playwright-install.sh", "scripts/ci/compile_preflight.py", "scripts/ci/ci_process_tree.py"):
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("base")
+                (root / "scripts/ci/webviews_test_results.py").write_bytes(SCRIPT.with_name("webviews_test_results.py").read_bytes())
+                (root / "scripts/ci/pin-browser-test-font.sh").chmod(0o755)
+                (root / "scripts/ci/result-link.py").symlink_to("webviews_test_results.py")
+                git("add", ".")
+                git("commit", "-qm", "base")
+                base = git("rev-parse", "HEAD")
+                (root / "webviews/a.ts").write_text("head")
+                git("commit", "-qam", "head")
+                env["GITHUB_SHA"] = git("rev-parse", "HEAD")
+                raw = Path(tmp) / "head-shards"
+                raw.mkdir()
+                (raw / "webviews-head-results.json").write_text(data)
+                subprocess.run(["bash", "-e", "-c", by_name["Plan the replay checkout"]["run"]], cwd=root, env=env,
+                               capture_output=True, check=True)
+                lines = Path(env["GITHUB_OUTPUT"]).read_text().splitlines()
+                self.assertEqual(bool(lines), count == "0")
+                if lines:
+                    git("sparse-checkout", "set", "--no-cone", *lines[1:-1])
+                self.assertTrue((root / ".github/actions/ci-infra-lay/action.yml").exists())
+                results = Path(tmp) / "head-results"
+                results.mkdir()
+                (results / "webviews-head-results.json").write_text(data)
+
+                def run(name):
+                    subprocess.run(["bash", "-e", "-c", by_name[name]["run"]], cwd=root, env=env,
+                                   capture_output=True, check=True)
+
+                run("Use the merge parent as the base")
+                self.assertIn("reds=" + count, Path(env["GITHUB_OUTPUT"]).read_text().splitlines())
+                self.assertEqual(git("rev-parse", "HEAD"), base)
+                self.assertEqual(git("write-tree"), git("rev-parse", "HEAD^{tree}"))
+                self.assertTrue((root / "webviews/package.json").exists())
+                self.assertEqual((root / "webviews/a.ts").exists(), count != "0")
+                self.assertTrue(os.access(root / "scripts/ci/pin-browser-test-font.sh", os.X_OK))
+                self.assertEqual(os.readlink(root / "scripts/ci/result-link.py"), "webviews_test_results.py")
+                run("Check out the head again")
+                self.assertEqual((root / "webviews/a.ts").read_text(), "head")
+                self.assertTrue(os.access(root / "scripts/ci/pin-browser-test-font.sh", os.X_OK))
+                self.assertEqual(os.readlink(root / "scripts/ci/result-link.py"), "webviews_test_results.py")
+
     def job(self, name):
         text = WORKFLOW.read_text(encoding="utf-8")
         start = text.index(f"\n  {name}:\n") + 1
@@ -1164,8 +1341,7 @@ class Workflow(unittest.TestCase):
 
     def test_bundle_consumers_install_once_built_outputs_and_reject_bad_manifests(self):
         """Execute each consumer with instrumented builders: shards/replays never silently recompile artifacts."""
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _workflow_doc()["jobs"]
         cases = [("react-apps-check-shard", "Build the web bundles", "head", "head", "", False),
                  ("react-apps-base-early", "Build base web bundles", "base", "head", "base", False),
                  ("react-apps-base-check", "Build head web bundles", "head", "head", "", False),
@@ -1210,8 +1386,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(source.count("build-webviews-app.sh"), 1)
 
     def test_non_pr_historical_sources_keep_their_old_build_path_when_producer_skips(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _workflow_doc()["jobs"]
         shard = jobs["react-apps-check-shard"]
         steps = {s.get("id"): s for s in shard["steps"]}
         def enabled(expression, event_name):
@@ -1242,8 +1417,7 @@ class Workflow(unittest.TestCase):
                 self.assertEqual((root / "builds").read_text().splitlines(), ["--check --skip-typecheck", "--force"])
 
     def test_early_bundle_plan_builds_only_for_known_red_files_and_distinct_sources(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _workflow_doc()["jobs"]
         plan = next(s["run"] for s in jobs["web-subarea-scope"]["steps"] if s.get("id") == "base-bundle-plan")
         producer = jobs["react-apps-base-bundles"]
         self.assertIn("base_bundle_ref != ''", producer["if"])
@@ -1310,8 +1484,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(run("pull_request", "failure"), 0)
 
     def test_cache_only_history_stays_out_of_the_artifact_across_pushes(self):
-        import yaml
-        steps = {s["name"]: s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["webviews-test-history"]["steps"]}
+        steps = {s["name"]: s for s in _workflow_doc()["jobs"]["webviews-test-history"]["steps"]}
         restore = steps["Restore the history"]["run"]
         stage = steps["Stage the history for the cache"]
         self.assertIn("steps.history-restore.outputs.fresh", stage["env"]["CACHE_ONLY"])
@@ -1574,9 +1747,61 @@ class Workflow(unittest.TestCase):
             self.assertEqual(output.read_text(encoding="utf-8"), "replay=1\nreplay=3\n")
             self.assertEqual(json.loads(Path(temp, "base-known.json").read_text(encoding="utf-8")), {})
 
+    def test_only_full_ci_enumerates_the_early_replay_files(self):
+        steps = _workflow_doc()["jobs"]["web-subarea-scope"]["steps"]
+        pick = next(step for step in steps if step.get("id") == "react-shards")
+        plan = next(step for step in steps if step.get("id") == "base-bundle-plan")
+        self.assertEqual(plan["if"], "${{ steps.react-shards.outputs.early_base == 'true' }}")
+        for full in ("false", "true"):
+            with self.subTest(full=full), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                durations = root / "webviews-durations"
+                durations.mkdir()
+                files = durations / "pr-shard-files"
+                files.write_text("stale\n")
+                scripts = root / "scripts/ci"
+                scripts.mkdir(parents=True)
+                (scripts / "webviews_pr_shards.py").write_text(
+                    'import sys\nif "--files-of" in sys.argv: print("picked.ts")\n'
+                    'else: print(\'[ {"shard": 1} ]\')\n')
+                (scripts / "react_apps_fleet.py").write_text('print("actions")\n')
+                output = root / "output"
+                subprocess.run(["bash", "-eo", "pipefail", "-c", 'timeout() { shift; "$@"; }\n' + pick["run"]],
+                               check=True, cwd=root, capture_output=True, env={**os.environ, "RUNNER_TEMP": temp,
+                               "GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "pull_request", "FULL_CI": full,
+                               "CI_WEBVIEWS_PR_BASE": "feat-cmux-next", "CI_WEBVIEWS_FULL_TO_BATCH": "1",
+                               "REACT_APPS_SHARDS": "24"})
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(json.loads(outputs["matrix"]), [{"shard": 1}])
+                self.assertEqual(outputs["fleet"], "false")
+                self.assertEqual(outputs.get("early_base", "false"), full)
+                self.assertEqual(files.read_text() if files.exists() else None, "picked.ts\n" if full == "true" else None)
+
+    def test_direct_shard_uses_the_graph_only_without_a_plan(self):
+        steps = _workflow_doc()["jobs"]["react-apps-check-shard"]["steps"]
+        run = next(step["run"] for step in steps if step["name"] == "Test webviews")
+        start = run.index('affected_files="$RUNNER_TEMP/webviews-affected-files"')
+        select = run[start:run.index('\nfi\n', start)].replace("${{ matrix.shard }}", "1")
+        for direct, expected in ((["own file.ts"], "own file.ts\n"), ([], "{}\n"), (None, "closure.ts\n")):
+            with self.subTest(direct=direct), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / "webviews").mkdir()
+                (root / "scripts/ci").mkdir(parents=True)
+                (root / "scripts/ci/webviews_affected.py").write_text(
+                    'from pathlib import Path\nPath("graph").touch()\nprint("closure.ts")\n')
+                if direct is not None:
+                    (root / "webviews-durations").mkdir()
+                    (root / "webviews-durations/pr-shard-direct.json").write_text(json.dumps({"1": direct}))
+                result = root / "results"
+                subprocess.run(["bash", "-eo", "pipefail", "-c", select + '\ncat "$CMUX_WEB_TEST_FILES_FROM" > "$CMUX_WEB_TEST_RESULTS"'],
+                               check=True, cwd=root / "webviews", capture_output=True, env={**os.environ,
+                               "RUNNER_TEMP": temp, "CMUX_WEB_TEST_RESULTS": str(result), "CMUX_WEB_TEST_SHARD": "1",
+                               "REACT_APPS_CLASS": "sampled", "BASE_REF": "HEAD^1"})
+                self.assertEqual(result.read_text(), expected)
+                self.assertEqual((root / "webviews/graph").exists(), direct is None)
+
     def test_the_early_base_job_runs_the_replay_its_way_and_never_blocks_the_check(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _workflow_doc()["jobs"]
         early, check = jobs["react-apps-base-early"], jobs["react-apps-base-check"]
         self.assertIn("web-subarea-scope", early["needs"])
         self.assertIn("react-apps-base-bundles", early["needs"])
@@ -1615,12 +1840,10 @@ class Workflow(unittest.TestCase):
         self.assertLess(pick.index("cp scripts/ci/run-webviews-tests.sh"), pick.index("git checkout -q --detach HEAD^1"))
         self.assertLess(pick.index("webviews_affected.py --base HEAD^1 --head HEAD"), pick.index("git checkout -q --detach HEAD^1"))
         self.assertIn("early-files", pick)
-        # A narrowed pick hands the early job its shards' files (RFD 0023 item 3); they replace the affected list.
-        # The manifest path is a file name, not a timing; its index is read once for both order checks.
-        shard_files_at = pick.index("webviews-durations/pr-shard-files")
-        self.assertLess(pick.index("webviews_affected.py --base HEAD^1 --head HEAD"), shard_files_at)
-        self.assertLess(shard_files_at, pick.index('only=(--only'))
         scope = {s["name"]: s for s in jobs["web-subarea-scope"]["steps"]}
+        for script in (pick, scope["Plan the early base bundle"]["run"]):
+            self.assertLess(script.index("webviews-durations/pr-shard-files"), script.index("webviews_affected.py --base"))
+            self.assertLess(script.index("webviews_affected.py --base"), script.index('only=(--only'))
         self.assertIn("--files-of", scope["Pick the react-apps-check shards"]["run"])
         self.assertIn("webviews-durations/pr-shard-files", scope["Upload the duration manifest"]["with"]["path"])
         self.assertEqual(steps["Upload the early base results"]["with"]["name"], "react-apps-base-early-shard${{ matrix.shard }}")
@@ -1643,8 +1866,7 @@ class Workflow(unittest.TestCase):
             lambda line: line.startswith(" " * 10) or not line.strip(), body))
 
     def compare_env(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]["steps"]
+        steps = _workflow_doc()["jobs"]["react-apps-base-check"]["steps"]
         return {k: str(v) for k, v in next(s for s in steps if s["name"] == "Run base reds and compare")["env"].items()}
 
     def replay(self, head, results, rerun=None, elapsed=0, source="test\n"):
@@ -1734,8 +1956,7 @@ class Workflow(unittest.TestCase):
         # and a job cut at its timeout gives the required check no verdict. The replays after the first share one
         # budget, what is left of timeout-minutes less REPLAY_RESERVE for the head re-run and the verdict; this sums
         # that worst case against timeout-minutes, as cmuxterm-hq#9496's test_skills_workflow_budget does.
-        import yaml
-        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]
+        job = _workflow_doc()["jobs"]["react-apps-base-check"]
         env = self.compare_env()
         timeout = int(job["timeout-minutes"]) * 60
         self.assertEqual(int(env["JOB_TIMEOUT_MINUTES"]) * 60, timeout, "the budget must read this job's timeout-minutes")
@@ -1792,8 +2013,7 @@ class Workflow(unittest.TestCase):
         self.assertIn(f"webview test red step (new): {broken}", again)
 
     def test_only_the_install_build_and_browsers_wait_on_the_replay(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]["steps"]
+        steps = _workflow_doc()["jobs"]["react-apps-base-check"]["steps"]
         gated = {s["name"] for s in steps if "steps.history.outputs.replay != '0'" in str(s.get("if", ""))}
         # The caches restore either way: a head re-run after an all-answered replay installs from them.
         self.assertEqual(gated, {"Use the base's bun", "Install webview dependencies", "Build base web bundles",
@@ -1808,8 +2028,7 @@ class Workflow(unittest.TestCase):
     def test_every_run_the_history_job_records_writes_the_inputs_key(self):
         # Keyed on push alone, batch ticks wrote no key and their history job failed "no single inputs key"
         # (run 44980099868), so the base reds froze and pull request shards alone-retried base reds to the deadline.
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _workflow_doc()["jobs"]
         steps = jobs["react-apps-check-shard"]["steps"]
         test = next(s for s in steps if s.get("id") == "webview-tests")
         upload = next(s for s in steps if s.get("id") == "history-upload")
@@ -1860,8 +2079,8 @@ class Workflow(unittest.TestCase):
             self.assertEqual(record("k1", "k1"), (0, ["k1"]))
             self.assertNotEqual(record(None, None)[0], 0)
             self.assertNotEqual(record("k1", "k2")[0], 0)
-        self.assertNotEqual(subprocess.run([sys.executable, str(SCRIPT), "record", "/nonexistent", "/tmp/x", "--sha", "a",
-                                            "--time", "1", "--inputs", "", "/nonexistent"]).returncode, 0)
+        self.assertNotEqual(_run_history_cli("record", "/nonexistent", "/tmp/x", "--sha", "a",
+                                             "--time", "1", "--inputs", "", "/nonexistent").returncode, 0)
 
 
 class NoDataIsNoGreen(unittest.TestCase):
@@ -1872,8 +2091,7 @@ class NoDataIsNoGreen(unittest.TestCase):
     def outcome_of_job(self, record_outcome: str) -> tuple[bool, list[str]]:
         """Whether the job ends red when the record step's outcome is `record_outcome` (the steps before it read
         success), and the names of the steps that ran and failed it. A step with continue-on-error never fails it."""
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
+        steps = _workflow_doc()["jobs"]["webviews-test-history"]["steps"]
         ids = [s.get("id") for s in steps]
         record = ids.index("history-record")
         outcomes = {i: "success" for i in ids[:record] if i}
@@ -1903,8 +2121,7 @@ class NoDataIsNoGreen(unittest.TestCase):
         return bool(failed), failed
 
     def test_the_record_step_says_no_results_and_fails_when_no_shard_recorded(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
+        steps = _workflow_doc()["jobs"]["webviews-test-history"]["steps"]
         record = next(s for s in steps if s.get("id") == "history-record")
         with tempfile.TemporaryDirectory() as tmp:
             done = subprocess.run(["bash", "-e", "-c", record["run"]], cwd=tmp, capture_output=True, text=True,

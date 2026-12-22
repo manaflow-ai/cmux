@@ -162,14 +162,17 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect([...root.querySelectorAll("button")].some((el) => el.textContent?.trim() === "Dev")).toBe(false);
     await done();
 
-    // Live Tour has no Back button. Permissions can go back to Agents.
+    // Live Tour and Permissions (first post-tour stage) have no Back button. Import can go back to Permissions.
     const tour = await mount(payload({ surface: "tourTop", stageIndex: 1, beat: 2 }));
     expect(tour.root.querySelector(".imm-back-btn")).toBeNull();
     expect(tour.root.querySelector(".imm-dev-bar")).toBeNull();
     await tour.done();
     const perms = await mount(payload({ stageIndex: 3 }));
-    expect(perms.root.querySelector(".imm-back-btn") !== null).toBe(true);
+    expect(perms.root.querySelector(".imm-back-btn")).toBeNull();
     await perms.done();
+    const imp = await mount(payload({ stageIndex: 4 }));
+    expect(imp.root.querySelector(".imm-back-btn") !== null).toBe(true);
+    await imp.done();
   });
 
   test("step dots", async () => {
@@ -185,15 +188,14 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     const { root, sent, done } = await mount(payload({ stageIndex: 3 }));
     const dots = [...root.querySelectorAll<HTMLButtonElement>("button.imm-dot-btn")];
     expect(dots.map((dot) => dot.getAttribute("aria-label"))).toEqual([
-      "Step 1: Agents",
-      "Step 2: Permissions",
-      "Step 3: Import",
-      "Step 4: Make Yours",
-      "Step 5: Card",
+      "Step 1: Permissions",
+      "Step 2: Import",
+      "Step 3: Make Yours",
+      "Step 4: Card",
     ]);
-    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual([null, "step", null, null, null]);
-    expectKeyboardActivation(dots[2]!);
-    await expectSends(sent, dots[2]!, "goTo", { stageIndex: 4 });
+    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual(["step", null, null, null]);
+    expectKeyboardActivation(dots[1]!);
+    await expectSends(sent, dots[1]!, "goTo", { stageIndex: 4 });
     await done();
   });
 
@@ -329,6 +331,18 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(bottom.tabIndex).toBe(-1);
     expect(bottom.getAttribute("aria-hidden")).toBe("true");
     await done();
+  });
+
+  test("the window controls minimize or skip the tour", async () => {
+    const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
+    try {
+      await expectSends(sent, root.querySelector<HTMLButtonElement>(".imm-theater-light-min")!, "minimizeTheater");
+      await expectSends(sent, root.querySelector<HTMLButtonElement>(".imm-theater-light-close")!, "finish", {
+        completed: false,
+      });
+    } finally {
+      await done();
+    }
   });
 
   test("splash: Get Started renders without any scrubber or Dev controls", async () => {

@@ -264,6 +264,11 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
+    // A one-shot call is scheduled as the daemon is, not as the agent that called it
+    // (`daemon_priority.rs`): before the runtime starts, so its threads start there too.
+    if parsed.cli.command.as_ref().and_then(one_shot_kind).is_some() {
+        crate::daemon_priority::cli_join_daemon();
+    }
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
 }
@@ -582,36 +587,22 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             let client = connect(true).await?;
             crate::tui_entry::run(client, None).await
         }
-        Some(Command::DaemonRun {
-            args:
-                DaemonRunArgs {
-                    listen,
-                    token,
-                    insecure_network_listen,
-                    memory,
-                    log,
-                    ready_fd,
-                    person_key_fd,
-                    allow_dev_origin,
-                    dev,
-                    take_over,
-                    handoff_lock_fd,
-                    handoff_unix_fd,
-                    handoff_ws_fd,
-                    handoff_count,
-                },
-        }) => {
-            // Any of them: this start is a restart's exec in place (`daemon/handoff.rs`).
-            let handoff = (handoff_lock_fd.is_some()
-                || handoff_unix_fd.is_some()
-                || handoff_ws_fd.is_some()
-                || handoff_count.is_some())
-            .then(|| crate::daemon::HandoffOptions {
-                lock_fd: handoff_lock_fd,
-                unix_fd: handoff_unix_fd,
-                ws_fd: handoff_ws_fd,
-                count: handoff_count.unwrap_or(0),
-            });
+        Some(Command::DaemonRun { args }) => {
+            args.configure_vsock()?;
+            let handoff = args.handoff();
+            let DaemonRunArgs {
+                listen,
+                token,
+                insecure_network_listen,
+                memory,
+                log,
+                ready_fd,
+                person_key_fd,
+                allow_dev_origin,
+                dev,
+                take_over,
+                ..
+            } = args;
             let logs = tracing_subscriber::fmt()
                 .with_env_filter(
                     tracing_subscriber::EnvFilter::try_new(&log).unwrap_or_else(|_| "info".into()),

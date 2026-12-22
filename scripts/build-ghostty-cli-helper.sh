@@ -64,13 +64,27 @@ ghostty_cache_is_safe() {
   return 0
 }
 
+_CACHED_ZIG_SHA_PATH=""
+_CACHED_ZIG_SHA_VAL=""
+ensure_zig_fingerprint() {
+  local zig_bin="$1"
+  if [[ "$_CACHED_ZIG_SHA_PATH" != "$zig_bin" || -z "$_CACHED_ZIG_SHA_VAL" ]]; then
+    _CACHED_ZIG_SHA_PATH="$zig_bin"
+    _CACHED_ZIG_SHA_VAL="$(shasum -a 256 "$zig_bin" 2>/dev/null | awk '{print $1}')"
+  fi
+}
+
 ghostty_cache_metadata() {
   local zig_bin="$1"
   local target="$2"
   local effective_target="$3"
   local zig_version zig_fingerprint ghostty_sha script_sha sdk_version host_version host_arch
   zig_version="$($zig_bin version 2>/dev/null || true)"
-  zig_fingerprint="$(shasum -a 256 "$zig_bin" 2>/dev/null | awk '{print $1}')"
+  if [[ "$_CACHED_ZIG_SHA_PATH" == "$zig_bin" && -n "$_CACHED_ZIG_SHA_VAL" ]]; then
+    zig_fingerprint="$_CACHED_ZIG_SHA_VAL"
+  else
+    zig_fingerprint="$(shasum -a 256 "$zig_bin" 2>/dev/null | awk '{print $1}')"
+  fi
   ghostty_sha="$(git -C "$GHOSTTY_DIR" rev-parse HEAD)"
   script_sha="$(shasum -a 256 "$SCRIPT_DIR/build-ghostty-cli-helper.sh" | awk '{print $1}')"
   sdk_version="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo unknown)"
@@ -347,6 +361,20 @@ if [[ ! -f "$GHOSTTY_DIR/build.zig" ]]; then
   exit 1
 fi
 
+# On an upstream RC push the private seed is the only reusable release input.
+# A capable host builds both slices afresh on drift. Other nightlies, old hosts
+# and local builds retain the original helper cache and its contents.
+if [[ "$UNIVERSAL" == true && "$CACHE_ONLY" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && "${GITHUB_EVENT_NAME:-}" == push &&
+      "${GITHUB_REPOSITORY:-}" == manaflow-ai/cmux && "${GITHUB_REF:-}" == refs/heads/rc/* ]]; then
+  if python3 -I "$SCRIPT_DIR/cmux-next/release_ghostty_stage.py" nightly; then
+    chmod +x "$OUTPUT_PATH"
+    exit 0
+  elif [[ "$?" == 1 ]]; then
+    CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1
+  fi
+fi
+
 # Every Ghostty package comes from our mirror before Zig builds, under
 # zig-fetch-all.sh's bounded retries, never from a live fetch inside the build.
 # The nightly-next run 45594076083 built the helper on a cold package cache
@@ -372,9 +400,24 @@ prefetch_ghostty_packages() {
   echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
 }
 
-build_helper() {
+USED_CACHED_SLICE=false
+_PREP_NEED_BUILD=0
+_PREP_ZIG_BIN=""
+_PREP_EFFECTIVE_TARGET=""
+_PREP_CACHE_ENABLED=0
+_PREP_CACHE_DIR=""
+_PREP_CACHE_METADATA=""
+
+prepare_helper_slice() {
   local prefix="$1"
   local target="${2:-}"
+  _PREP_NEED_BUILD=0
+  _PREP_ZIG_BIN=""
+  _PREP_EFFECTIVE_TARGET=""
+  _PREP_CACHE_ENABLED=0
+  _PREP_CACHE_DIR=""
+  _PREP_CACHE_METADATA=""
+
   local zig_bin
   if ! zig_bin="$(select_zig_for_target "$target")"; then
     exit 1
@@ -395,16 +438,36 @@ build_helper() {
   local cache_metadata=""
   if ghostty_cache_is_safe; then
     cache_enabled=1
+    ensure_zig_fingerprint "$zig_bin"
     cache_metadata="$(ghostty_cache_metadata "$zig_bin" "$target" "$effective_target")"
     local cache_key
     cache_key="$(printf '%s' "$cache_metadata" | shasum -a 256 | awk '{print $1}')"
     cache_dir="$CACHE_ROOT/$cache_key"
     if ghostty_cache_install_if_valid \
       "$cache_dir/ghostty" "$cache_dir/manifest" "$cache_metadata" "$prefix"; then
+      USED_CACHED_SLICE=true
       return 0
     fi
   fi
   [[ "$CACHE_ONLY" == "false" ]] || return 2
+
+  _PREP_NEED_BUILD=1
+  _PREP_ZIG_BIN="$zig_bin"
+  _PREP_EFFECTIVE_TARGET="$effective_target"
+  _PREP_CACHE_ENABLED="$cache_enabled"
+  _PREP_CACHE_DIR="$cache_dir"
+  _PREP_CACHE_METADATA="$cache_metadata"
+}
+
+run_helper_zig_build() {
+  local prefix="$1"
+  local target="$2"
+  local zig_bin="$3"
+  local effective_target="$4"
+  local cache_enabled="$5"
+  local cache_dir="$6"
+  local cache_metadata="$7"
+  local zig_local_cache="${8:-}"
 
   local args=(
     "$zig_bin"
@@ -431,14 +494,18 @@ build_helper() {
     args+=("-Dtarget=$effective_target")
   fi
 
-  prefetch_ghostty_packages "$zig_bin"
   echo "Building Ghostty CLI helper with $zig_bin${target:+ for $target}"
   (
     cd "$GHOSTTY_DIR"
     # Zig 0.15.x treats SDKROOT as a sysroot override. Xcode exports SDKROOT to
     # the macOS SDK, which makes Zig look for SDK paths under that SDK again and
     # leaves build-runner binaries unlinked against libSystem on a cold cache.
-    env -u SDKROOT "${args[@]}"
+    if [[ -n "$zig_local_cache" ]]; then
+      mkdir -p "$zig_local_cache"
+      env -u SDKROOT ZIG_LOCAL_CACHE_DIR="$zig_local_cache" "${args[@]}"
+    else
+      env -u SDKROOT "${args[@]}"
+    fi
   )
 
   [[ -x "$prefix/bin/ghostty" ]] || {
@@ -452,10 +519,33 @@ build_helper() {
   fi
 }
 
+build_helper() {
+  local prefix="$1"
+  local target="${2:-}"
+  prepare_helper_slice "$prefix" "$target"
+  if [[ "$_PREP_NEED_BUILD" -eq 0 ]]; then
+    return 0
+  fi
+  prefetch_ghostty_packages "$_PREP_ZIG_BIN"
+  run_helper_zig_build "$prefix" "$target" "$_PREP_ZIG_BIN" "$_PREP_EFFECTIVE_TARGET" \
+    "$_PREP_CACHE_ENABLED" "$_PREP_CACHE_DIR" "$_PREP_CACHE_METADATA"
+}
+
+deliver_ghostty_output() {
+  local staged="$1" dst="$2"
+  if [[ -f "$dst" && ! -L "$dst" && -x "$dst" ]] && cmp -s "$staged" "$dst"; then
+    return 0
+  fi
+  local tmp_dst="$dst.tmp.$$"
+  install -m 755 "$staged" "$tmp_dst"
+  mv -f "$tmp_dst" "$dst"
+}
+
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-ghostty-helper.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 mkdir -p "$(dirname "$OUTPUT_PATH")"
+STAGED_OUT="$TMP_DIR/out"
 
 if [[ "$UNIVERSAL" == "true" ]]; then
   ARM64_PREFIX="$TMP_DIR/arm64"
@@ -463,23 +553,86 @@ if [[ "$UNIVERSAL" == "true" ]]; then
   NATIVE_ZIG="$(select_zig_for_target "")"
   ZIG_ARCH="$(zig_binary_arch "$NATIVE_ZIG")"
   if [[ "$ZIG_ARCH" == "arm64" ]]; then
-    build_helper "$ARM64_PREFIX" ""
-    build_helper "$X86_PREFIX" "x86_64-macos"
+    ARM64_TARGET=""
+    X86_TARGET="x86_64-macos"
   elif [[ "$ZIG_ARCH" == "x86_64" ]]; then
-    build_helper "$ARM64_PREFIX" "aarch64-macos"
-    build_helper "$X86_PREFIX" ""
+    ARM64_TARGET="aarch64-macos"
+    X86_TARGET=""
   else
-    build_helper "$ARM64_PREFIX" "aarch64-macos"
-    build_helper "$X86_PREFIX" "x86_64-macos"
+    ARM64_TARGET="aarch64-macos"
+    X86_TARGET="x86_64-macos"
   fi
+
+  prepare_helper_slice "$ARM64_PREFIX" "$ARM64_TARGET"
+  arm64_need="$_PREP_NEED_BUILD"
+  arm64_zig="$_PREP_ZIG_BIN"
+  arm64_eff="$_PREP_EFFECTIVE_TARGET"
+  arm64_ce="$_PREP_CACHE_ENABLED"
+  arm64_cd="$_PREP_CACHE_DIR"
+  arm64_cm="$_PREP_CACHE_METADATA"
+
+  prepare_helper_slice "$X86_PREFIX" "$X86_TARGET"
+  x86_need="$_PREP_NEED_BUILD"
+  x86_zig="$_PREP_ZIG_BIN"
+  x86_eff="$_PREP_EFFECTIVE_TARGET"
+  x86_ce="$_PREP_CACHE_ENABLED"
+  x86_cd="$_PREP_CACHE_DIR"
+  x86_cm="$_PREP_CACHE_METADATA"
+
+  if [[ "$arm64_need" -eq 1 && "$x86_need" -eq 1 ]]; then
+    prefetch_ghostty_packages "$arm64_zig"
+    if [[ "$x86_zig" != "$arm64_zig" ]]; then
+      GHOSTTY_PACKAGES_PREFETCHED=0
+      prefetch_ghostty_packages "$x86_zig"
+    fi
+    (
+      rc=0
+      run_helper_zig_build "$ARM64_PREFIX" "$ARM64_TARGET" "$arm64_zig" "$arm64_eff" \
+        "$arm64_ce" "$arm64_cd" "$arm64_cm" "$ARM64_PREFIX/.zig-cache" \
+        > "$TMP_DIR/arm64.log" 2>&1 || rc=$?
+      printf '%s\n' "$rc" > "$TMP_DIR/arm64.rc"
+    ) &
+    arm64_pid=$!
+    (
+      rc=0
+      run_helper_zig_build "$X86_PREFIX" "$X86_TARGET" "$x86_zig" "$x86_eff" \
+        "$x86_ce" "$x86_cd" "$x86_cm" "$X86_PREFIX/.zig-cache" \
+        > "$TMP_DIR/x86_64.log" 2>&1 || rc=$?
+      printf '%s\n' "$rc" > "$TMP_DIR/x86_64.rc"
+    ) &
+    x86_pid=$!
+    wait "$arm64_pid" || true
+    wait "$x86_pid" || true
+    arm64_rc=1; [[ -s "$TMP_DIR/arm64.rc" ]] && read -r arm64_rc < "$TMP_DIR/arm64.rc"
+    x86_rc=1; [[ -s "$TMP_DIR/x86_64.rc" ]] && read -r x86_rc < "$TMP_DIR/x86_64.rc"
+    [[ ! -s "$TMP_DIR/arm64.log" ]] || cat "$TMP_DIR/arm64.log"
+    [[ ! -s "$TMP_DIR/x86_64.log" ]] || cat "$TMP_DIR/x86_64.log"
+    if [[ "$arm64_rc" -ne 0 ]]; then exit "$arm64_rc"; fi
+    if [[ "$x86_rc" -ne 0 ]]; then exit "$x86_rc"; fi
+  elif [[ "$arm64_need" -eq 1 ]]; then
+    prefetch_ghostty_packages "$arm64_zig"
+    run_helper_zig_build "$ARM64_PREFIX" "$ARM64_TARGET" "$arm64_zig" "$arm64_eff" \
+      "$arm64_ce" "$arm64_cd" "$arm64_cm"
+  elif [[ "$x86_need" -eq 1 ]]; then
+    prefetch_ghostty_packages "$x86_zig"
+    run_helper_zig_build "$X86_PREFIX" "$X86_TARGET" "$x86_zig" "$x86_eff" \
+      "$x86_ce" "$x86_cd" "$x86_cm"
+  fi
+
   /usr/bin/lipo -create \
     "$ARM64_PREFIX/bin/ghostty" \
     "$X86_PREFIX/bin/ghostty" \
-    -output "$OUTPUT_PATH"
+    -output "$STAGED_OUT"
+  deliver_ghostty_output "$STAGED_OUT" "$OUTPUT_PATH"
 else
   SINGLE_PREFIX="$TMP_DIR/single"
   build_helper "$SINGLE_PREFIX" "$TARGET_TRIPLE"
-  install -m 755 "$SINGLE_PREFIX/bin/ghostty" "$OUTPUT_PATH"
+  deliver_ghostty_output "$SINGLE_PREFIX/bin/ghostty" "$OUTPUT_PATH"
 fi
 
-chmod +x "$OUTPUT_PATH"
+# A local cache manifest is not provenance for a stable release. Only the exact
+# fresh universal build may be attested by the RC job before its strip step.
+if [[ "$UNIVERSAL" == true && "$USED_CACHED_SLICE" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "fresh_universal=true" >> "$GITHUB_OUTPUT"
+fi

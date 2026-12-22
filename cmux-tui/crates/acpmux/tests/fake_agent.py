@@ -29,6 +29,7 @@ Behaviour per prompt text:
   "work-gate: <p>" -> a plan step in progress and a running tool call, then as "gate:"
   "plan-json: <entries>" -> a plan update with the JSON list of entries, then "planned" and end_turn
   "wrap-up: <json>" -> a reply, then a completed mcp__acpmux__wrap_up call with <json> as its input
+  "env-sha256: NAME" -> "NAME=<sha256 of its value>", or "NAME=" when unset
   "steps"      -> a finished tool call every 150 ms until session/cancel (see FAKE_STEPS_IN)
   "work-for: S" -> a finished tool call each second for S seconds of wall clock, titled "tick N at
                  <unix ms>", then "worked S s" and end_turn; a session/cancel ends it cancelled
@@ -167,6 +168,7 @@ import hashlib
 import json
 import sys
 import os
+import json
 import threading
 import time
 
@@ -468,7 +470,55 @@ def prompt_text(params):
     # Who wrote it (hub/prompt_attribution.rs): fixtures match the prompt, opt in to the marks.
     if os.environ.get("FAKE_ECHO_ATTRIBUTION") != "1":
         blocks = [unwrapped(b) for b in blocks if not is_attribution(b)]
-    return "".join(b.get("text", "") for b in blocks)
+    text = "".join(b.get("text", "") for b in blocks)
+    # A test of the delivery envelope itself must see it on the wire.
+    if os.environ.get("FAKE_ECHO_WRAPPERS") == "1":
+        return text
+    return unwrap_product_wrappers(text)
+
+
+def product_wrapper_markers():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_wrappers.json")
+    try:
+        with open(path) as f:
+            return tuple(json.load(f))
+    except (OSError, ValueError):
+        return ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
+                "[notice from ", "From another agent (")
+
+
+def unwrap_product_wrappers(text):
+    """Return fixture words after removing the product's delivery envelopes."""
+    markers = product_wrapper_markers()
+    starts = lambda marker: any(stripped.startswith(marker) for marker in markers if marker == marker)
+    for _ in range(8):
+        stripped = text.strip()
+        if starts("[cmux agent message"):
+            start = stripped.find("\n---\n")
+            end = stripped.find("\n--- end of message", start + 5)
+            if start >= 0 and end >= 0:
+                text = stripped[start + len("\n---\n"):end]
+                continue
+        if starts("<cross-session-message"):
+            start = stripped.find(">")
+            end = stripped.find("</cross-session-message>", start + 1)
+            if start >= 0 and end >= 0:
+                text = stripped[start + 1:end]
+                continue
+        if starts("From another agent ("):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[notice from ") or starts("[inbox]"):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[inbox digest]"):
+            lines = stripped.splitlines()
+            nested = next((i for i, line in enumerate(lines[1:], 1)
+                           if any(line.startswith(marker) for marker in markers)), None)
+            text = "\n".join(lines[nested:] if nested is not None else lines[1:])
+            continue
+        return text
+    return text
 
 
 def unwrapped(block):
@@ -568,6 +618,7 @@ def update(sid, upd):
 
 # FAKE_CODEX_STEER: the running turn's prompt ids per session.
 codex_turns = {}
+held_steering = {}
 
 
 def codex_prompt(rid, params):
@@ -582,6 +633,27 @@ def codex_prompt(rid, params):
             return
         codex_turns[sid] = [rid]
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn: " + text}})
+    if text in ("ordinary follow-up", "reject after stop"):
+        with lock:
+            codex_turns.pop(sid)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text == "external codex":
+        # An ordinary overlapping prompt cancels the original. Only the
+        # steering extension can add input without replacing the turn.
+        for _ in range(600):
+            with lock:
+                if rid not in codex_turns.get(sid, []):
+                    return
+                joined = len(codex_turns[sid]) > 1
+            if joined or sid in cancelled:
+                break
+            time.sleep(0.01)
+        with lock:
+            ids = codex_turns.pop(sid)
+        for request in ids:
+            send({"jsonrpc": "2.0", "id": request, "result": {"stopReason": "cancelled"}})
+        return
     # "codex-502-once: X" reports a terminal Codex stream failure with the HTTP
     # status nested in codexErrorInfo, then succeeds when acpmux resumes the turn.
     # The generic text is intentional: continuation must preserve the structured
@@ -1021,13 +1093,19 @@ def handle_prompt(rid, params):
         return
     # "net-fail-on-cancel" runs until session/cancel, then fails with that transport error, as
     # an agent stopped mid-stream may.
-    if text == "net-fail-on-cancel":
+    if text == "auth-fail-on-cancel" and os.environ.get("FAKE_FALLBACK") == "1":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text in ("net-fail-on-cancel", "auth-fail-on-cancel"):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
         for _ in range(600):
             if sid in cancelled:
                 cancelled.discard(sid)
                 break
             time.sleep(0.05)
+        if text == "auth-fail-on-cancel":
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Not logged in"}})
+            return
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "stream disconnected before completion: error sending request for url (https://relay.invalid/responses)"}})
         return
     # "net-flaky: X" streams a moment, then fails with that transport error; the session's next
@@ -1272,6 +1350,17 @@ def handle_prompt(rid, params):
     # tool call (TITLE, else "Run cargo test"), then blocks on the FIFO at PATH
     # (as "gate:") and ends: "worked" and end_turn, or cancelled when a
     # session/cancel came while it was blocked.
+    if text.startswith("hidden-call:"):
+        # This call and its updates are intentionally filtered before
+        # journal append. The text after it still advances hostSeq.
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "hidden-id",
+                     "title": "write_todos", "status": "in_progress"})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after-hidden"}})
+        with open(text[len("hidden-call:"):].split("<", 1)[0].strip()) as gate:
+            gate.read()
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "hidden-id", "status": "completed"})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     if text.startswith("tool-then-cancel:"):
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "Run the build",
                      "kind": "execute", "status": "in_progress"})
@@ -1370,8 +1459,19 @@ def handle_prompt(rid, params):
         return
     # "gate: PATH" streams "before-gate", blocks until the test writes to
     # the FIFO at PATH (no timers), then streams "after-gate" and ends.
-    if text.startswith("gate:"):
+    if text.startswith(("gate:", "plan-gate:")):
+        skip_plan = text.startswith("plan-gate:")
+        if skip_plan:
+            text = text[len("plan-"):]
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "before-gate"}})
+        if skip_plan:
+            # Only the fixture controller, after shutdown, receives this plan.
+            with open(text[5:].split("<", 1)[0].strip() + ".plan") as plan:
+                plan.read()
+            update(sid, {"sessionUpdate": "plan", "entries": []})
+            with open(text[5:].split("<", 1)[0].strip() + ".resume") as resume:
+                resume.read()
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after-plan"}})
         # The path ends where a hidden context block (`<cmux-rules-context>`) starts.
         with open(text[5:].split("<", 1)[0].strip()) as gate:
             gate.read()
@@ -1856,12 +1956,19 @@ def handle_prompt(rid, params):
         return
     # "class-wait: <path>": as "class-probe", then the turn says nothing until the test writes to
     # the FIFO <path>.gate: a turn the person waits on, before its first token.
-    if text.startswith("class-wait:"):
+    if text.startswith(("class-wait:", "orphan-wait:")):
         import subprocess
-        sleeper = subprocess.Popen(["sleep", "120"], stdin=subprocess.DEVNULL)
-        out = text[len("class-wait:"):].split("<", 1)[0].strip()
+        if text.startswith("orphan-wait:"):
+            # Keep the harness group, but the direct parent has exited.
+            child_pid = int(subprocess.check_output(
+                [sys.executable, "-c", "import subprocess;print(subprocess.Popen(['sleep','120'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).pid)"],
+                stdin=subprocess.DEVNULL))
+        else:
+            sleeper = subprocess.Popen(["sleep", "120"], stdin=subprocess.DEVNULL)
+            child_pid = sleeper.pid
+        out = text.split(":", 1)[1].split("<", 1)[0].strip()
         with open(f"{out}.tmp", "w") as f:
-            f.write(json.dumps({"sleeper": sleeper.pid, "diskio": own_disk_io()}))
+            f.write(json.dumps({"sleeper": child_pid, "diskio": own_disk_io()}))
         os.replace(f"{out}.tmp", out)
         with open(f"{out}.gate") as gate:
             gate.read()
@@ -1878,6 +1985,15 @@ def handle_prompt(rid, params):
         with open(f"{out}.tmp", "w") as f:
             f.write(json.dumps({"sleeper": sleeper.pid, "diskio": own_disk_io()}))
         os.replace(f"{out}.tmp", out)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "env-sha256: NAME" replies with the SHA-256 of that variable (empty when unset): a launch
+    # credential, whose value acpmux replaces with "[redacted]" in the agent's output.
+    if text.startswith("env-sha256:"):
+        name = text[len("env-sha256:"):].strip()
+        value = os.environ.get(name)
+        digest = hashlib.sha256(value.encode()).hexdigest() if value is not None else ""
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{name}={digest}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "env: NAME" replies with that environment variable, for spawn-time checks.
@@ -2399,12 +2515,48 @@ def handle_prompt(rid, params):
                      "content": {"type": "text", "text": f"worked {seconds:g} s"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
-    # "until-cancel" streams "running" and ends only on session/cancel (bounded at 30 s).
-    if text == "until-cancel" or (os.environ.get("FAKE_UNTIL_CANCEL_IN") or "\0") in text:
+    # Hold an acknowledged interrupt across controller replacement, until the test opens its gate.
+    if text.startswith("hold-yield:"):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
         for _ in range(600):
             if sid in cancelled:
                 cancelled.discard(sid)
+                update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "received-yield"}})
+                with open(text[len("hold-yield:"):].strip()) as gate:
+                    action = gate.read()
+                if action == "disconnect":
+                    send({"jsonrpc":"2.0","id":rid,"error":{"code":-32603,"message":"stream disconnected before completion: error sending request for url (https://relay.invalid/responses)"}})
+                else:
+                    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "until-cancel" streams "running" and ends only on session/cancel (bounded at 30 s).
+    if text == "write-while-detached":
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
+        for _ in range(600):
+            if os.path.exists("offline"):
+                break
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "method": "fs/write_text_file", "id": "offline-write",
+              "params": {"sessionId": sid, "path": os.path.abspath("offline.txt"), "content": "late"}})
+        # Replay ends with these messages. The earlier request reaches
+        # the inbound loop before the open turn has been installed.
+        for n in range(300):
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "."}})
+        open("emitted", "w").close()
+        time.sleep(30)
+        return
+    if text in ("until-cancel", "write-at-cancel") or (os.environ.get("FAKE_UNTIL_CANCEL_IN") or "\0") in text:
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
+        for _ in range(600):
+            if sid in cancelled:
+                cancelled.discard(sid)
+                if text == "write-at-cancel":
+                    update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "queued-final"}})
+                    send({"jsonrpc": "2.0", "method": "fs/write_text_file", "id": "last-write",
+                          "params": {"sessionId": sid, "path": os.path.abspath("late.txt"), "content": "late"}})
                 send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
             time.sleep(0.05)
@@ -2954,7 +3106,7 @@ def main():
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": 1,
                 "_meta": {"steering": {"supported": "1" in (os.environ.get("FAKE_CODEX_STEER"), os.environ.get("FAKE_CLAUDE_STEER"))}},
-                "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": "0"},
+                "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": os.environ.get("FAKE_AGENT_VERSION", "0")},
                 "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {**({} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}}), **({"resume": {}} if os.environ.get("FAKE_SUPPORTS_RESUME") == "1" else {})},
                                       # FAKE_MCP_HTTP=1: it takes HTTP MCP servers, as Codex
                                       # (cmux-codex-acp) and Claude Code do.
@@ -3287,6 +3439,29 @@ def main():
                 import time as clock  # main() binds `time` locally
                 while not os.path.exists(hold):
                     clock.sleep(0.02)
+        elif m == "_session/steering" and os.environ.get("FAKE_CODEX_STEER") == "1":
+            meta = params.get("_meta", {})
+            if meta.get("steering") != {"idleBehavior": "promptRequired"} or not meta.get("promptId") or not meta.get("steer"):
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsafe idle fallback"}})
+            else:
+                if prompt_text(params) == "reject after stop":
+                    held_steering[params["sessionId"]] = rid
+                    update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "waiting for stop"}})
+                    continue
+                if prompt_text(params) == "late injection":
+                    # OpenCode can go idle while preparing the steer and acknowledge
+                    # insertion into the idle session without resuming it.
+                    with lock:
+                        original = codex_turns.pop(params["sessionId"])[0]
+                    send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+                    send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": "injected"}})
+                    continue
+                if prompt_text(params) == "ordinary follow-up":
+                    with lock:
+                        original = codex_turns.pop(params["sessionId"])[0]
+                    send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+                outcome = "injected" if prompt_text(params) == "adjust" else "promptRequired"
+                send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": outcome}})
         elif m == "_session/goal":
             # codex-acp's goal control. FAKE_GOAL_LOG=<path>: append its params as one JSON line.
             # Unanswered, as codex-acp answers a `set` only once the goal's turns are over.
@@ -3294,7 +3469,17 @@ def main():
             if path:
                 with open(path, "a") as f:
                     f.write(json.dumps(params) + "\n")
+        elif m == "_test/finish_before_refusal" and os.environ.get("FAKE_CODEX_STEER") == "1":
+            sid = params["sessionId"]
+            with lock:
+                original = codex_turns.pop(sid)[0]
+                held = held_steering.pop(sid)
+            send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+            send({"jsonrpc": "2.0", "id": held, "result": {"outcome": "promptRequired"}})
         elif m == "session/cancel":
+            held = held_steering.pop(params.get("sessionId"), None)
+            if held is not None:
+                send({"jsonrpc": "2.0", "id": held, "result": {"outcome": "promptRequired"}})
             cancelled.add(params.get("sessionId"))
         elif m == "_acpmux/steer_withdraw" and os.environ.get("FAKE_CLAUDE_STEER") == "1":
             # A steer still unread is dropped; one read already (or none) stays.

@@ -33,5 +33,16 @@ import Testing
         #expect(SetupFlow.step(after: .pairMac, in: [.team]) == nil)
         #expect(SetupFlow.step(after: .pairMac, in: []) == nil)
     }
+
+    /// The diagnostics page comes after the last question and before the plans page; a plan that dropped an earlier
+    /// page still reaches it.
+    @Test func theDiagnosticsPageLeadsOnInOrder() {
+        let plan: [SetupFlow.Step] = [.intro, .team, .pairMac, .notifications, .diagnostics, .plan]
+        #expect(SetupFlow.step(after: .notifications, in: plan) == .diagnostics)
+        #expect(SetupFlow.step(after: .diagnostics, in: plan) == .plan)
+        #expect(SetupFlow.step(after: .diagnostics, in: [.intro, .notifications, .diagnostics]) == nil)
+        #expect(SetupFlow.step(after: .pairMac, in: [.intro, .team, .diagnostics]) == .diagnostics)
+        #expect(SetupFlow.progress(of: .diagnostics, in: plan)?.index == 4)
+    }
 }
 #endif

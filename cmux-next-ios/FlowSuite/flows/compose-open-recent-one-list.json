@@ -1,0 +1,18 @@
+{
+  "id": "compose-open-recent-one-list",
+  "title": "The Workspaces compose panel's Open Recent row opens and closes its folders in one list of options: the panel grows and shrinks around one copy, never two overlapping halves with one sliding up",
+  "source": [
+    "regression:compose-open-recent-one-list",
+    "aziz:2026-12-17"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceComposeOpenRecentTests"
+  ],
+  "ui": [
+    "WorkspaceComposeOpenRecentUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+    "cmux-next-ios/UITests/WorkspaceComposeOpenRecentUITests.swift"
+  ]
+}

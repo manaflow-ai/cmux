@@ -7,214 +7,21 @@ use crate::claude_cloud_auth::cloud_without_route as no_route;
 mod legacy_harness_state;
 
 use crate::config::check_preset_args;
-use cmux_json::JsonSet as _;
 
-pub(super) fn launch_requires_claude_machine_login(meta: &SessionMeta) -> bool {
-    !launch_requires_claude_team(meta)
-        && (super::credentials::uses_claude_machine_login(meta)
-            || meta.session_env.get("CMUX_CLAUDE_AUTH").is_some_and(|auth| auth == "own"))
-}
-
-pub(super) fn launch_requires_claude_team(meta: &SessionMeta) -> bool {
-    meta.session_env.contains_key(crate::claude_cloud_auth::REQUIRED_TEAM)
-}
-
-/// `gate`: which check refused, so a failed start names it; every site once shared the bare
-/// `route.unavailable` (production probe, 2026-11-29 00:52Z, could not say which).
-pub(super) fn claude_route_unavailable(gate: &'static str) -> RpcError {
-    RpcError::invalid_params("The selected Claude model route is unavailable.")
-        .with_data(json!({"reason": "route.unavailable", "gate": gate}))
-}
-
-fn require_launch_credential(
-    meta: &SessionMeta,
-    credential: Option<&crate::agent_credentials::AgentCredential>,
-) -> Result<(), RpcError> {
-    if meta.credential_withdrawn || (meta.credential_connection.is_some() && credential.is_none()) {
-        return Err(super::credentials::credential_needed());
-    }
-    Ok(())
-}
+mod profile;
+mod requirements;
+pub(super) use requirements::{
+    claude_route_unavailable, launch_requires_claude_machine_login, launch_requires_claude_team,
+};
 
 impl Hub {
-    /// `session/new` or `session/load` params for acpmux session `id`'s ACP
-    /// harness: its folder and cmux's MCP servers (agent_tools.rs), none for
-    /// a remote origin or an isolated profile. `init` is this child's own `initialize` answer:
-    /// whether it takes HTTP servers (the daemon's gateway, `mcp_gateway.rs`) comes from it,
-    /// never from `meta`, a copy taken before the answer was recorded (a fresh chat's has no
-    /// capabilities, so a Codex chat got five stdio `acpmux *-mcp` processes, bench 2026-11-25).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn acp_params(
-        &self,
-        id: &str,
-        meta: &SessionMeta,
-        profile: &HarnessProfile,
-        session_id: Option<&str>,
-        child: &crate::agent::ChildAgent,
-        answer: &crate::agent_tools::CodexAnswer,
-        init: &Value,
-    ) -> Value {
-        // Read from the session's manifest when one holds for its folder (`session_manifest.rs`).
-        let all = crate::session_manifest::all_tools(meta.manifest.as_ref(), &meta.cwd, || {
-            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd)
-        });
-        // A fork through this child asks for the same list (`fork.rs`).
-        child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
-        // Codex's answer for the person's own `cmux` entry, asked once for this start (its tool
-        // rows', `record_spawn_inputs`, or its pool spec's) off the runtime.
-        let codex = crate::agent_tools::is_codex(meta, Some(profile)).then_some(
-            crate::agent_tools::CodexLaunch {
-                cwd: &meta.cwd,
-                argv: &profile.argv,
-                answer: Some(answer),
-            },
-        );
-        let http = crate::agent_tools::takes_http(init.get("agentCapabilities"));
-        let servers = crate::agent_tools::acp_servers_for(
-            meta.remote_origin,
-            &profile.env,
-            id,
-            all,
-            http,
-            &meta.cwd,
-            codex,
-        );
-        // A harness whose ACP server refuses per-session servers (OpenClaw's bridge) gets none:
-        // its `session/new` would fail whole.
-        let servers = if crate::agent_tools::takes_session_mcp(&meta.harness, profile) {
-            // A harness that scrubs its MCP children's env (Hermes) gets the routing env inline.
-            crate::agent_tools::with_routing_env(servers, &meta.harness, profile, &profile.env)
-        } else {
-            json!([])
-        };
-        *child.given_servers.lock().unwrap_or_else(|e| e.into_inner()) = Some(servers.clone());
-        // The person's own stdio `cmux` entry learns which chat starts it, where cmux gives none.
-        let entry_env = codex.and_then(|launch| {
-            crate::agent_tools::person_entry_env(&servers, launch, &profile.env, id)
-        });
-        let mut params = json!({"cwd": meta.cwd, "mcpServers": servers});
-        crate::agent_tools::send_person_entry_env(&mut params, entry_env);
-        if let Some(dirs) = super::additional_dirs::acp_value(meta) {
-            params.set(super::additional_dirs::FIELD, dirs);
-        }
-        if let Some(id) = session_id {
-            params.set("sessionId", json!(id));
-        } else if let Some(rules) = crate::context_inventory::new_session_rules(meta, profile) {
-            crate::context_inventory::send_session_rules(&mut params, rules);
-        }
-        params
-    }
-
-    /// The profile as it is spawned for this session: family and profile
-    /// default env underneath the profile's own, the preset's env on top,
-    /// then `${cwd}`, `${home}`, `${model}` and a leading `~/` expanded in
-    /// every env value and argv word. The preset's args (checked against the
-    /// allowlist again) and its system prompt file (checked against its
-    /// recorded sha256) are appended here, at every spawn; a remote-origin
-    /// session never gets either. The approval digest of the preset contents
-    /// read here goes with the profile, and only a cold start records it
-    /// (`Hub::ensure_child`, `hub/start_gate/preset_bind.rs`): a request that
-    /// finds the agent running spawns nothing and records nothing.
-    /// `launch_digest`: the launch of the entry `profile` comes from, as the entry is written
-    /// (`Resolved::launch_digest`; `profile.launch_digest()` when `profile` is the entry itself).
-    pub(super) async fn spawn_profile(
-        &self,
-        session: &Session,
-        profile: &HarnessProfile,
-        launch_digest: String,
-        defaults_env: &std::collections::BTreeMap<String, String>,
-    ) -> Result<Spawn, RpcError> {
-        // A fork resumes its parent's conversation: it runs in the parent's folder.
-        let forking = session.fork_from.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-        self.refresh_card(session).await;
-        let meta = session.meta();
-        let opencode = super::policy_mode::is_opencode(&meta, profile);
-        // The owner's Cloud credential, held for this session only (`agent_credentials.rs`).
-        let credential = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        require_launch_credential(&meta, credential.as_ref())?;
-        let (profile, preset_digest, account_home) = self
-            .spawn_profile_read(&meta, forking, profile, defaults_env, credential.as_ref())
-            .await?;
-        Ok(Spawn { profile, preset_digest, account_home, opencode, launch_digest })
-    }
-
-    /// The "where you are" card ([`crate::agent_card`]) with this machine's numbers now: a
-    /// resize or a move to another machine changed them since the chat was made. Before the
-    /// launch reads the rules, so its arguments and the recorded context agree.
-    async fn refresh_card(&self, session: &Session) {
-        let Some((harness, cwd, auto)) = session.read_meta(|m| {
-            let has = m
-                .cmux_context
-                .as_deref()
-                .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
-            (has && !m.remote_origin).then(|| (m.harness.clone(), m.cwd.clone(), false))
-        }) else {
-            return;
-        };
-        let env = {
-            let cfg = self.config.read().await;
-            cfg.harnesses.get(&harness).map(|p| p.env.clone()).unwrap_or_default()
-        };
-        let Some(mut parts) = session.read_meta(|m| m.cmux_context.clone()) else { return };
-        if crate::agent_card::refresh(&mut parts, &env, std::path::Path::new(&cwd), auto) {
-            session.meta.lock().unwrap_or_else(|e| e.into_inner()).cmux_context = Some(parts);
-        }
-    }
-
-    /// `spawn_profile` for a session's meta, also before the session exists
-    /// (the session pool keys and starts hidden sessions with it).
-    pub(super) async fn spawn_profile_for(
-        &self,
-        meta: &SessionMeta,
-        profile: &HarnessProfile,
-        defaults_env: &std::collections::BTreeMap<String, String>,
-    ) -> Result<HarnessProfile, RpcError> {
-        self.spawn_profile_read(meta, false, profile, defaults_env, None).await.map(|(p, ..)| p)
-    }
-
-    /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::spawn_profile_for`]:
-    /// the family defaults, the cmux Settings home, the preset, the chat store, the machine
-    /// sign-in's `HOME`/`CLAUDE_CONFIG_DIR`, the route), and whether it runs Claude Code. A reader
-    /// of the agent's own files (its transcript's usage, its subagents' transcripts) looks where
-    /// the agent writes only with this env: one rebuilt apart from the spawn drifted from it (the
-    /// usage pass left out the Settings home, the machine sign-in and the defaults, so such a chat
-    /// read as unmeasured, NOW `no_counters`, 2026-11-28). `None` when its spawn would refuse now.
-    pub(super) async fn launch_env(
-        &self,
-        meta: &SessionMeta,
-    ) -> Option<(bool, std::collections::BTreeMap<String, String>)> {
-        let (profile, defaults) = {
-            let cfg = self.config.read().await;
-            let profile =
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .ok()?;
-            (profile, cfg.defaults_for(&meta.harness))
-        };
-        let p = self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()?;
-        Some((p.kind == crate::config::HarnessKind::ClaudeStdio, p.env))
-    }
-
-    /// `spawn_profile_for` on the owner's Cloud credential a chat launches with (the session
-    /// pool's key and start for a hinted Cloud chat, `PrewarmShape`, cmux#45953).
-    pub(super) async fn spawn_profile_with(
-        &self,
-        meta: &SessionMeta,
-        profile: &HarnessProfile,
-        defaults_env: &std::collections::BTreeMap<String, String>,
-        credential: Option<&crate::agent_credentials::AgentCredential>,
-    ) -> Result<HarnessProfile, RpcError> {
-        require_launch_credential(meta, credential)?;
-        self.spawn_profile_read(meta, false, profile, defaults_env, credential)
-            .await
-            .map(|(p, ..)| p)
-    }
-
     /// `spawn_profile_for`, and the approval digest of the preset contents
     /// it read (under the one config lock it read them with).
     async fn spawn_profile_read(
         &self,
         meta: &SessionMeta,
         forking: bool,
+        preparing_launch: bool,
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
@@ -227,8 +34,16 @@ impl Hub {
             p.env.entry(k.clone()).or_insert_with(|| v.clone());
         }
         let mut prompt_file = None;
+        #[cfg(unix)]
+        let discovered;
+        #[cfg(unix)]
+        let mut trusted = std::borrow::Cow::Borrowed(profile);
         {
             let cfg = self.config.read().await;
+            #[cfg(unix)]
+            {
+                discovered = cfg.discovered.contains(&meta.harness);
+            }
             // The built-in Claude Code's or Codex's program, home, args and env from cmux
             // Settings (`agents.providers.*`, provider_settings.rs), read at each start; a
             // person's own profile keeps its own. Before the preset and the remote checks, so
@@ -238,6 +53,25 @@ impl Hub {
                 cfg.discovered.contains(&meta.harness),
             ) {
                 crate::provider_settings::Launch::current(provider).apply(&mut p, provider);
+                // The provider path is trusted, preset arguments are not.
+                #[cfg(unix)]
+                if meta.harness == crate::config::CMUX_MODELS_PROFILE
+                    && let Some(program) = p.argv.first()
+                    && let Some(exe) = trusted.to_mut().argv.first_mut()
+                {
+                    exe.clone_from(program);
+                }
+            }
+            // A local saved Chief can outlive its preset. Never launch
+            // it without the approved homes, tool scope and arguments.
+            if let Some(name) = &meta.preset
+                && !meta.remote_origin
+                && !cfg.presets.contains_key(name)
+                && crate::config::chief_builtins::parse(name).is_some()
+            {
+                return Err(RpcError::invalid_params(format!(
+                    "the acpmux preset {name} is not installed"
+                )));
             }
             if let Some(name) = &meta.preset
                 && let Some(preset) = cfg.presets.get(name)
@@ -299,6 +133,12 @@ impl Hub {
         for a in p.argv.iter_mut() {
             *a = expand_env_value(a, &meta.cwd, &home, &model);
         }
+        #[cfg(unix)]
+        if let std::borrow::Cow::Owned(expected) = &mut trusted
+            && let Some(program) = expected.argv.first_mut()
+        {
+            *program = expand_env_value(program, &meta.cwd, &home, &model);
+        }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its
@@ -316,6 +156,18 @@ impl Hub {
             }
             p.env.insert(k.clone(), v.clone());
         }
+        #[cfg(unix)]
+        if preparing_launch {
+            requirements::restore_chief(meta, &mut p, profile, discovered, |path| {
+                expand_env_value(path, &meta.cwd, &home, &model)
+            })?;
+        } else {
+            p.env.remove(crate::config::chief_builtins::APP_ROUTE);
+            p.env.remove(crate::config::chief_builtins::COMPACTOR);
+            p.env.remove(crate::config::chief_builtins::cloud::OWNER_MODEL);
+        }
+        #[cfg(not(unix))]
+        p.env.remove(crate::config::chief_builtins::APP_ROUTE);
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
@@ -879,9 +731,28 @@ impl Hub {
         // Antigravity with no key in its launch: the person's own one from `~/.gemini/.env`, where
         // the Cloud sign-in card saves it; `agy` reads only its environment (acp_key_auth.rs).
         let family = crate::config::derive_family(&meta.harness, &p);
-        crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
-            std::env::var(k).ok()
-        });
+        if family == "antigravity"
+            && let Some(store) = p.env.get("GEMINI_HOME")
+            && (account_home.is_some() || meta.chat_store.as_deref() == Some(Path::new(store)))
+        {
+            let store = store.clone();
+            p.argv.extend(["--gemini-dir".to_owned(), store.clone()]);
+            // agy reads a Google sign-in from the person's keychain before `--gemini-dir`: the
+            // account's private home has none, so agy runs on this account's own token
+            // (agent_login/antigravity_home.rs), never the default login's.
+            let env = crate::agent_login::antigravity_home::account_env(Path::new(&store))
+                .map_err(|e| {
+                    RpcError::internal(format!("Antigravity account home {store}: {e}"))
+                })?;
+            p.env.extend(env.map(|(k, v)| (k.to_owned(), v)));
+            // Never let a machine-wide key take precedence over the selected OAuth account.
+            p.env.insert("GEMINI_API_KEY".into(), String::new());
+            p.env.insert("GOOGLE_API_KEY".into(), String::new());
+        } else {
+            crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
+                std::env::var(k).ok()
+            });
+        }
         if meta.remote_origin {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
@@ -979,11 +850,8 @@ impl Hub {
         // `agents.sandbox.mode` `workspaceWrite` (agent_sandbox.rs): Claude Code starts with its
         // sandbox on. A remote chain refuses a profile `--settings` and keeps its own sandbox.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
-            crate::agent_sandbox::claude_argv(
-                crate::agent_sandbox::Sandbox::current(),
-                &mut p.argv,
-                Path::new(&meta.cwd),
-            );
+            let cwd = Path::new(&meta.cwd);
+            crate::agent_sandbox::claude_argv_for_session(&mut p.argv, cwd, &meta.id);
         }
         // Hook entries of Claude Code's user settings a registered hook provider owns
         // (hook_owned_settings.rs): the chat loads the user settings without them, so a settings
@@ -1032,6 +900,19 @@ impl Hub {
         if super::policy_mode::asks_opencode(meta, profile, default_policy) {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
+        #[cfg(unix)]
+        if preparing_launch {
+            requirements::prepare_chief_route(
+                meta,
+                &mut p,
+                &trusted,
+                discovered,
+                &self.vm_marker_root(),
+            )
+            .await?;
+        }
+        #[cfg(not(unix))]
+        let _ = preparing_launch;
         Ok((p, digest, account_home))
     }
 

@@ -55,7 +55,7 @@ pub(super) fn tool() -> Value {
                 "to": {"type": "string", "description": "Session name, id, or host/name (as ls lists them)."},
                 "text": {"type": "string", "description": "The message, self-contained."},
                 "steer": {"type": "boolean", "description": "true (default): into a running turn at its next tool step; false: after it."},
-                "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker: you are stuck until it acts; question: you wait on its answer (both wake it). result/action (default): wakes it only if you started it or gave it work. fyi: wakes no one."},
+                "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker means you are stuck. question asks for an answer. Both wake an idle chat now. For an unrelated idle chat, result/action (default) waits for the next turn or a 15-minute deadline, fyi for up to 60 minutes. The chat's starter or delegator sends a prompt directly."},
                 "pr": {"type": "integer", "description": "The PR it is about; the receiver's inbox threads by it."},
                 "thread": {"type": "string", "description": "A topic or an inbox_read threadId (default: the PR its first line names, else all yours)."},
                 "file": {"type": "string", "description": "Instead of text: a file with it, any size."},
@@ -491,7 +491,8 @@ async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Va
         Ok(item) => item,
         Err(e) => return error_result(e),
     };
-    let (text, file) = match prepare_before(call_end, "message preparation", body(&mut item)).await {
+    let (text, file) = match prepare_before(call_end, "message preparation", body(&mut item)).await
+    {
         Ok(body) => body,
         Err(e) => return error_result(e),
     };
@@ -567,20 +568,25 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             }
         };
         let (to, tag) = (item.to.clone().unwrap_or_default(), item.tag.clone());
-        let (text, file) = match prepare_before(call_end, "message preparation", body(&mut item)).await {
-            Ok(body) => body,
-            Err(e) => {
-                rows.insert((index, 0), failed(&to, tag.as_deref(), e));
-                continue;
-            }
-        };
+        let (text, file) =
+            match prepare_before(call_end, "message preparation", body(&mut item)).await {
+                Ok(body) => body,
+                Err(e) => {
+                    rows.insert((index, 0), failed(&to, tag.as_deref(), e));
+                    continue;
+                }
+            };
         let recipients = match &tag {
             None => crate::cli::orchestrate::expand_session_key(&to)
                 .map(|key| vec![(key, to.clone())])
                 .map_err(|e| format!("{e:#}")),
             Some(tag) => {
-                prepare_before(call_end, "tag expansion", tag_recipients(daemon, &mut sessions, tag))
-                    .await
+                prepare_before(
+                    call_end,
+                    "tag expansion",
+                    tag_recipients(daemon, &mut sessions, tag),
+                )
+                .await
             }
         };
         match recipients {
@@ -810,7 +816,9 @@ where
         // A refused middle send does not settle the earlier delivery it was waiting behind.
         if !matches!(status, "failed" | "held") {
             before = (status != "delivered")
-                .then(|| row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned())
+                .then(|| {
+                    row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned()
+                })
                 .filter(|id| !id.is_empty());
         }
         rows.push((seat, row));
@@ -1009,11 +1017,7 @@ where
     let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
     let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default();
     let ask = json!({"deliveryId": delivery, "waitMs": wait_ms});
-    tokio::time::timeout_at(deadline, read(ask))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or(queued)
+    tokio::time::timeout_at(deadline, read(ask)).await.ok().and_then(Result::ok).unwrap_or(queued)
 }
 
 /// Read a queued message's delivery progress within the shared deadline; its row.

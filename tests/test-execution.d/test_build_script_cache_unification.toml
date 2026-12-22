@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_build_script_cache_unification.py"
+lane = "manual"
+reason = "Guards cross-channel compiler cache and build-flag unification across scripts/; run python3 tests/test_build_script_cache_unification.py after editing build or cache helper scripts."

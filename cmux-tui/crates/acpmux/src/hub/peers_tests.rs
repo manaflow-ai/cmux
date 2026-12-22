@@ -631,7 +631,11 @@ fn a_chat_attached_again_without_history_tells_only_its_clients_they_lagged() {
     let mut lagged = Vec::new();
     while let Ok(ev) = events.try_recv() {
         if ev.record.kind == PEER_LAGGED {
-            lagged.push((ev.session_id.clone(), ev.record.msg.clone(), ev.remote.map(|r| r.peer)));
+            lagged.push((
+                ev.session_id.as_str().to_owned(),
+                ev.record.msg.clone(),
+                ev.remote.map(|r| r.peer),
+            ));
         }
     }
     assert_eq!(
