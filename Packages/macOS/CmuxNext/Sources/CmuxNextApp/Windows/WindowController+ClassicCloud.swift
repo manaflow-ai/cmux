@@ -9,7 +9,7 @@ extension WindowController {
         sidebarView.classicCloudAvailable = services.machines.classicInventory.isClassicEntitled
         sidebarView.onClassicCloudToggle = { [weak services] in
             guard let services else { return }
-            try? CloudPageService(services: services).open(focus: true)
+            try? CloudPageService(services: services, classicOnly: true).open(focus: true)
         }
         Task { [weak sidebarView, weak services] in
             guard let services else { return }

@@ -106,9 +106,9 @@ struct PageFactory {
     /// The Cloud app page (cmux.cloud) with the machine list layout from Debug Settings. Its
     /// namespace runs on the Cloud app server through the local daemon (``CloudPageProvider``);
     /// sign-in and sign-out run the app's own account flow after the native sheet.
-    func cloudWebPage() -> PageWebView? {
+    func cloudWebPage(classicOnly: Bool = false) -> PageWebView? {
         let native = AppPageNativeProvider(services: services, page: .cloud)
-        let cloud = Self.cloudProvider(cloud: services.cloud)
+        let cloud = Self.cloudProvider(cloud: services.cloud, classicOnly: classicOnly ? services : nil)
         native.forward = { op, params, context in try await cloud.call(op, params: params, context: context) }
         let routes = [PageRoute(prefix: "cmux.cloud.", provider: cloud), PageRoute(prefix: "cmux.app.", provider: native), PageRoute(prefix: BillingStatusPageProvider.op, provider: BillingStatusPageProvider { [weak services] in services?.cloud.isSignedIn == true ? services?.accounts.billingClient : nil })]
         let attributes = ["cloud-machines-layout": PageTunables.cloudMachinesLayout.value.rawValue]
@@ -122,14 +122,46 @@ struct PageFactory {
     }
 
     /// The Cloud page's provider for `cloud`: the Cloud app server's ops through the credential relay.
-    static func cloudProvider(cloud account: CloudService) -> CloudPageProvider {
+    static func cloudProvider(cloud account: CloudService, classicOnly services: AppServices? = nil) -> CloudPageProvider {
+        let classicMachineList: (@MainActor () async throws -> CmuxNextSettings.JSONValue)?
+        if let classicServices = services {
+            classicMachineList = { @MainActor [weak classicServices] in
+                guard let services = classicServices, services.cloud.isSignedIn, services.machines.classicInventory.isClassicEntitled else {
+                    return ["machines": .array([]), "revision": .string("classic-v1-empty")]
+                }
+                let vms = try await CloudClassicVMs(auth: services.cloud.auth, configuration: account.configuration).list()
+                let team = services.cloud.auth.teamID ?? "classic"
+                let creator = services.cloud.auth.user?.id ?? "classic"
+                let machines: [CmuxNextSettings.JSONValue] = vms.map { vm in
+                    let status: String
+                    switch vm.stage.lowercased() {
+                    case "paused", "stopped": status = "paused"
+                    case "ready", "running", "busy": status = "running"
+                    case "starting", "resuming", "creating", "provisioning": status = "starting"
+                    default: status = vm.status.lowercased() == "failed" ? "failed" : "unknown"
+                    }
+                    return [
+                        "id": .string(vm.id), "team": .string(team), "creator": .string(creator),
+                        "name": .string(vm.name), "size": ["memory_mb": .number(16_384), "disk_gb": .number(64), "vcpu": .number(8)],
+                        "status": .string(status), "image": ["id": .string("classic"), "daemon_version": .null],
+                        "host": .null, "classic": .bool(true), "created_at": .number(0), "last_active_at": .null,
+                        "idle_policy": ["idle_seconds": .number(1_800)], "error": .null,
+                        "hourly_rate_usd": .null, "paused_hourly_rate_usd": .null, "running_since": .null,
+                        "provider": .string("classic"), "revision": .string("classic-v1-\(vm.id)")
+                    ]
+                }
+                return ["machines": .array(machines), "revision": .string("classic-v1")]
+            }
+        } else {
+            classicMachineList = nil
+        }
         CloudPageProvider(op: account.appOps,
                           signIn: { [weak account] in await account?.auth.signIn() ?? false },
                           signOut: { [weak account] in await account?.signOut() },
                           account: { [weak account] in
                               CloudPageProvider.accountValue(signedIn: account?.isSignedIn ?? false, user: account?.auth.user?.id,
                                                              team: account?.auth.teamID, signInBackend: account?.configuration.signInBackendLine)
-                          })
+                          }, classicMachineList: classicMachineList)
     }
 
     /// Settings' engine options: WebKit, so an open claims the pool's painted spare (``PageWebKitReason/pooledInstantOpen``).
