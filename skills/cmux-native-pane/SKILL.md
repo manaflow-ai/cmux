@@ -40,16 +40,16 @@ nodes). Lay it out for any size:
 ## Glass and other materials
 
 Liquid Glass (`.glassEffect`, `.buttonStyle(.glass)`, `GlassEffectContainer`),
-`NSGlassEffectView` and in-window `NSVisualEffectView` work in a pane with no
-code of your own: the SDK's canvas is clear, so glass refracts your content
-and what cmux draws under the pane (the theme background, or the window's
-glass or picture in a see-through window), as in a window. Keep your root
-view's background clear where glass should show through; an opaque fill under
-it makes the glass a flat grey card. `helper shot` puts the theme background
-under your view's picture, but draws glass flat (AppKit's drawing, not the
-screen's): judge glass on screen. A glass button's label draws in its inactive
-tint unless you set `.environment(\.controlActiveState, ...)` from `onFocus`
-(PROTOCOL.md, "The pane's background").
+`NSGlassEffectView` and in-window `NSVisualEffectView` render in a pane: the
+SDK's canvas is clear, so glass refracts your content and what cmux draws
+under the pane (the theme background, or the window's glass or picture in a
+see-through window). Keep your root view's background clear where glass should
+show through. Glass in a pane always draws its inactive look (darker surfaces,
+no accent tint on `.glassProminent`), as in a window that is not key: the
+helper's window never is, and nothing in the view changes that. `helper shot`
+puts the theme background under your view's picture but draws glass flat
+(AppKit's drawing, not the screen's): judge glass on screen. PROTOCOL.md, "The
+pane's background", has the detail.
 
 ## 1. Make the project
 

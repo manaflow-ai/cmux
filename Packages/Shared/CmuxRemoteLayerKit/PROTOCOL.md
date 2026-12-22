@@ -212,20 +212,21 @@ What this means for a helper:
 
 The hosted layer is composited over what cmux draws under the pane, as its other panes are: the theme's background in
 an opaque window, and the window's glass or background picture in a see-through one. The SDK's canvas is clear, so
-backdrop materials in your view sample that, as in a window of cmux: SwiftUI's Liquid Glass (`.glassEffect`,
-`.buttonStyle(.glass)`, `GlassEffectContainer`), `NSGlassEffectView` and an `NSVisualEffectView` with `.withinWindow`
-blending refract and blur your own content and the pane's background, with no code of your own. Checked on macOS 27:
-glass in the hosted context samples the layers beneath cmux's `CALayerHost`; with an opaque canvas (the SDK before
-this) every glass surface was a flat fill of the theme color.
+backdrop materials in your view (SwiftUI's Liquid Glass, `NSGlassEffectView`, an `NSVisualEffectView` with
+`.withinWindow` blending) refract and blur your own content and what is beneath the pane, with no code of your own:
+glass in the hosted context samples the layers beneath cmux's `CALayerHost`. Before, the canvas was painted with the
+theme's background, so glass over a see-through window sampled one flat color.
 
-- Leave your root view's background clear where glass should show through: an opaque fill under it makes the glass a
-  flat card again. Setting ``RemoteLayerSurface/backgroundColor`` (or the helper's) paints the canvas.
-- SwiftUI controls read `controlActiveState` from the real window, which is never key, so a glass button's label draws
-  in its inactive tint. To match cmux's activation, set `.environment(\.controlActiveState, ...)` from
-  ``RemoteLayerSurface/onFocus`` in your own root view; the SDK takes any `NSView` and cannot set it for you.
+- Leave your root view's background clear where glass should show through; an opaque fill under it makes the glass a
+  flat card. Setting ``RemoteLayerSurface/backgroundColor`` (or the helper's) paints the canvas.
+- Glass draws its inactive look (darker, flatter surfaces; a `.glassProminent` button without its accent tint) in every
+  pane, focused or not: the material follows the activity of the window the view is really in, and the helper's window
+  is never key, so the person's keys stay with cmux. Checked on macOS 27.2: SwiftUI's `controlActiveState`, overriding
+  `isKeyWindow` and `NSApplication.isActive`, and AppKit's private active-appearance overrides do not change it. The same
+  view in an inactive window of its own looks the same.
 - `picture` may be transparent where your view draws nothing. `cmux helper shot` draws the pane's background (the
-  theme's, opaque) under it; cmux's window screenshots put it over the window's own drawing, as on screen. Glass in a
-  picture is AppKit's drawing of it (`cacheDisplay`), not the window server's: it does not refract.
+  theme's, opaque) under it; cmux's window screenshots put it over the window's own drawing. Glass in a picture is
+  AppKit's drawing of it (`cacheDisplay`), not the window server's: judge glass on screen.
 
 ## Showing each frame
 

@@ -4,17 +4,11 @@ import SwiftUI
 
 // `--glass`: Liquid Glass in a pane instead of the input sample (PROTOCOL.md, "The pane's background"). The top band
 // puts glass over the helper's own stripes; the rest puts the same glass over nothing of the helper's, where it samples
-// what cmux draws under the pane. The root is clear, and the pane's focus drives `controlActiveState`, which SwiftUI
-// otherwise reads from the helper's window (never key), so glass buttons draw their active look.
-
-@MainActor
-final class SampleGlassState: ObservableObject {
-    @Published var focused = false
-}
+// what cmux draws under the pane. The root is clear. Glass draws its inactive look here, as in any window that is not
+// key (PROTOCOL.md, "The pane's background").
 
 @available(macOS 26, *)
 struct SampleGlassView: View {
-    @ObservedObject var state: SampleGlassState
     @State private var query = ""
 
     var body: some View {
@@ -53,7 +47,6 @@ struct SampleGlassView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .environment(\.controlActiveState, state.focused ? .key : .active)
     }
 }
 
@@ -64,9 +57,7 @@ enum SampleGlass {
     @MainActor
     static func surface(opaqueCanvas: Bool = false) -> RemoteLayerSurface? {
         guard #available(macOS 26, *) else { return nil }
-        let state = SampleGlassState()
-        let surface = RemoteLayerSurface(view: NSHostingView(rootView: SampleGlassView(state: state)))
-        surface.onFocus = { state.focused = $0 }
+        let surface = RemoteLayerSurface(view: NSHostingView(rootView: SampleGlassView()))
         if opaqueCanvas { surface.onTheme = { [weak surface] in surface?.backgroundColor = $0.background } }
         surface.setTitle("Glass")
         return surface
