@@ -159,6 +159,28 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(pane.focusAsked == 1)
     }
 
+    /// As SwiftUI's elements are: the methods, without declaring `NSAccessibilityProtocol`.
+    @MainActor final class Undeclared: NSObject {
+        weak var above: NSView?
+        var focused = false
+        @objc func accessibilityRole() -> String { "AXButton" }
+        @objc func accessibilityParent() -> Any? { above }
+        @objc func setAccessibilityFocused(_ focused: Bool) { self.focused = focused }
+    }
+
+    @Test func aFocusedSwiftUIElementAsksForCmuxsKeyboardToo() async throws {
+        let content = NSView(), element = Undeclared()
+        element.above = content
+        let pane = try Pane(content)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        try set("AXFocused", #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)), to: true, on: element)
+        #expect(element.focused)
+        try await pane.until { pane.focusAsked == 1 }
+    }
+
     @Test func aSetTextReachesTheAppAsTypingDoes() async throws {
         let field = NSTextField(string: "old"), typed = Typed()
         field.delegate = typed

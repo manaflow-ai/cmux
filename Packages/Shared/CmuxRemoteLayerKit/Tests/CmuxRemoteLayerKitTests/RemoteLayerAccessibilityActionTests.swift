@@ -15,7 +15,8 @@ struct RemoteLayerAccessibilityActionTests {
     @MainActor final class Target: NSObject, NSTextFieldDelegate {
         var fired: [String] = []
         var typed: [String] = []
-        @objc func act(_ sender: NSControl) { fired.append(sender.accessibilityIdentifier()) }
+        var then: () -> Void = {}
+        @objc func act(_ sender: NSControl) { fired.append(sender.accessibilityIdentifier()); then() }
         func controlTextDidChange(_ notification: Notification) { typed.append((notification.object as? NSTextField)?.stringValue ?? "") }
     }
 
@@ -122,6 +123,22 @@ struct RemoteLayerAccessibilityActionTests {
         accessibility.perform(.init(seq: 3, id: second, verb: .press))
         try await Task.sleep(for: .milliseconds(100)) // test: proves nothing fires
         #expect(target.fired == ["b"])
+    }
+
+    @Test("a press that came with the one that removed its control does nothing")
+    func pressOfARemovedControl() async throws {
+        let target = Target()
+        let a = button("a", target), b = button("b", target), c = button("c", target)
+        let window = window([a, b, c])
+        defer { window.close() }
+        target.then = { a.removeFromSuperview(); b.isEnabled = false }
+        let accessibility = RemoteLayerAccessibility(window: window)
+        let tree = accessibility.snapshot()
+        for (index, name) in ["a", "a", "b", "c"].enumerated() {
+            accessibility.perform(.init(seq: UInt64(index), id: try #require(tree.first { $0.identifier == name }).id, verb: .press))
+        }
+        for _ in 0..<100 where !target.fired.contains("c") { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(target.fired == ["a", "c"])
     }
 
     @MainActor final class Rows300: NSObject, NSTableViewDataSource, NSTableViewDelegate {

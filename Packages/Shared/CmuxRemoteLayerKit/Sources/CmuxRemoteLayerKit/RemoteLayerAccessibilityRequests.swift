@@ -1,5 +1,5 @@
 @preconcurrency import AppKit // its elements predate Sendable; these are used on the main thread, where they come
-import ObjectiveC
+@preconcurrency import ObjectiveC
 
 /// AppKit's private accessor for one accessibility attribute, which carries out an assistive app's request to set it.
 /// Nothing conforms: the methods are looked up first (``RemoteLayerAccessibilityRequests``).
@@ -28,7 +28,8 @@ enum RemoteLayerAccessibilityRequests {
         // AppKit makes these requests on the main thread; one made anywhere else goes on as if nobody listened.
         let listener: @convention(block) (NSObject, AnyObject?, AnyObject?) -> Bool = { accessor, object, value in
             let attribute = accessor.perform(named)?.takeUnretainedValue() as? String
-            guard Thread.isMainThread, let element = object as? any NSAccessibilityProtocol else { return original(accessor, selector, object, value) }
+            // Any object: SwiftUI's elements take these requests without declaring `NSAccessibilityProtocol`.
+            guard Thread.isMainThread, let element = object as? NSObject else { return original(accessor, selector, object, value) }
             if attribute == "AXValue", let text = (value as? String) ?? (value as? NSAttributedString)?.string,
                // main-proof: checked above
                MainActor.assumeIsolated({ setText(text, of: element) }) { return true }
@@ -55,14 +56,14 @@ enum RemoteLayerAccessibilityRequests {
         return nil
     }
 
-    private static func setText(_ text: String, of element: any NSAccessibilityProtocol) -> Bool {
-        guard let element = element as? NSObject, let content = content(of: element), content.host != nil, let window = content.window,
+    private static func setText(_ text: String, of element: NSObject) -> Bool {
+        guard let content = content(of: element), content.host != nil, let window = content.window,
               let field = RemoteLayerAXElement(element) else { return false }
         return field.typeOver(with: text, in: window)
     }
 
-    private static func focused(_ element: any NSAccessibilityProtocol) {
-        guard let element = element as? NSObject, let content = content(of: element), content.host != nil else { return }
+    private static func focused(_ element: NSObject) {
+        guard let content = content(of: element), content.host != nil else { return }
         content.onClientFocus?()
     }
 }
