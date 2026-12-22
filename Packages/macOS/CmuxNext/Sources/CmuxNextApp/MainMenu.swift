@@ -74,7 +74,7 @@ enum MainMenu {
         let helpMenu = submenu(Strings.menuHelp, items: helpPlacements(registry))
         mainMenu.addItem(helpMenu)
         NSApp.helpMenu = helpMenu.submenu
-        return mainMenu
+        return MenuShortcutSync.following(mainMenu, registry: registry)
     }
 
     /// The compact Release menu keeps the common path visible while every catalog action
