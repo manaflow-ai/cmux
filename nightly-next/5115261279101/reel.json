@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5115261279101",
+  "notes": "notes/5115261279101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87890,
+      "title": "perf(cmux-next,acpmux): add missing shadowPaths and bound lifetime caches",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87890/hv-ee4b1fbf370e-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    }
+  ]
+}
