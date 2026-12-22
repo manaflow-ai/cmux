@@ -225,6 +225,38 @@ struct RemoteLayerAccessibilityHostTests {
         }
     }
 
+    /// A press by an assistive app, in a run loop of its own. AppKit stops the main run loop after a press; the test
+    /// runner's `main` then exits with 0, so the tests after it never run and nothing says so. The main run loop
+    /// starts it, not the main queue: work queued during a press runs before the answer, as in a helper.
+    @MainActor final class Press: NSObject {
+        private let element: AXUIElement
+        private var code: AXError?
+        private var done: CheckedContinuation<AXError, Never>?
+        private var queueRan = false
+        private(set) var queueRanBeforeAnswer = false
+
+        init(_ element: AXUIElement) { self.element = element }
+
+        func answer() async -> AXError {
+            await withCheckedContinuation {
+                done = $0
+                perform(#selector(loop), with: nil, afterDelay: 0)
+            }
+        }
+
+        @objc private func loop() {
+            perform(#selector(press), with: nil, afterDelay: 0)
+            while code == nil { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1)) }
+            done?.resume(returning: code ?? .failure)
+        }
+
+        @objc private func press() {
+            Task { queueRan = true }
+            code = AXUIElementPerformAction(element, "AXPress" as CFString)
+            queueRanBeforeAnswer = queueRan
+        }
+    }
+
     /// The element of this process with `identifier`, as an assistive app holds it. A process may ask itself without
     /// the accessibility permission, and from the main thread it gets the codes another process gets. AppKit serves an
     /// app's elements only once it has launched, which a test's process otherwise never does.
@@ -262,8 +294,10 @@ struct RemoteLayerAccessibilityHostTests {
         for press in 1...3 {
             surface.accessibilitySent = nil  // the tree may go at once: nothing but the press holds it back
             let element = try #require(client("pressed.\(kind)")), before = trees()
-            #expect(AXUIElementPerformAction(element, "AXPress" as CFString).rawValue == AXError.success.rawValue)
+            let pressing = Press(element)
+            #expect(await pressing.answer().rawValue == AXError.success.rawValue)
             #expect(presses.count == press)
+            #expect(pressing.queueRanBeforeAnswer, "else the tree could not have been read during the press")
             try await pane.until { trees() > before }  // the change still reaches cmux, after the answer
         }
     }
