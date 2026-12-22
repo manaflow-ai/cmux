@@ -4,7 +4,7 @@ import CmuxNextDesign
 
 /// `debug.server_card {card, state}` (DEBUG builds): captures of the native server cards from fixtures, with no
 /// account, network, tailnet or machine. `card`: `addServer` (state enter, review, refused, added), `pairInvite`
-/// (showing, arrived), `addMachine` (pick, running, failed). Any other card takes them away. Each card's panel keeps
+/// (introduction, showing, arrived), `addMachine` (pick, running, failed). Any other card takes them away. Each card's panel keeps
 /// its fixture until it hides (no state is kept here).
 @MainActor
 public struct ServerCardsDebug {
@@ -68,6 +68,7 @@ public struct ServerCardsDebug {
                                                            qr: qr))
         card.open(over: window)
         keep(card.panel, [card])
+        if state == "showing" || state == "arrived" { card.model.newCode() }
     }
 
     private static func showAddMachine(_ state: String, over window: NSWindow?) {

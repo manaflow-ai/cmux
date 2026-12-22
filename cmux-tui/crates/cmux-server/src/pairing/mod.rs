@@ -198,6 +198,11 @@ pub fn enroll_with_invite(
     let thumbprint = enrollment::jwk_thumbprint(&identity.public_jwk)
         .map_err(|_| Error::verification("server.pair.invalid_identity"))?;
     if identity.paired.is_some() {
+        // Only a new begin can redeem an invite. Finishing the saved enrollment
+        // would leave the inviter waiting while reporting success here.
+        if invite.is_some() {
+            return Err(Error::rejected("server.pair.already_paired"));
+        }
         return native::finish(&mut identity, &store, transport);
     }
     if let Some(attempt) = &identity.attempt {

@@ -40,12 +40,11 @@ public final class PairInviteDialog {
 
     public var isShown: Bool { isOpen && panel.isVisible }
 
-    /// Opens the card over `window` with the keys and mints a new invite; a card still showing a live one keeps it.
+    /// Opens the card over `window` with the keys, keeping any live invite.
     public func open(over window: NSWindow?) {
-        let again = isOpen
         isOpen = true
         panel.anchor = { [weak window] in window }
-        model.opened(again: again)
+        model.opened()
         draw()
     }
 
@@ -129,6 +128,9 @@ enum PairInviteCard {
                            identifier: "cmux.pairInvite.card", error: error)
         }
         switch step {
+        case .introduction:
+            let create = CmuxDialogButton(id: ID.newCode, title: PairInviteStrings.createCode, role: .default)
+            return card(title, lines: [PairInviteStrings.reuse, PairInviteStrings.network], buttons: [cancel, create])
         case .minting:
             return card(title, fields: [.progress(PairInviteStrings.minting)], buttons: [cancel])
         case let .showing(invite):
