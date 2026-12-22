@@ -360,6 +360,10 @@ daemon the file stays the store. The file keeps what is this Mac's: engine
 data of deleted profiles (`pending_cleanup`, removed at once when no engine
 opened the profile in this process, else at the next launch), the import
 migration flag, and workspace defaults while `profiles-v1` is missing.
+Classic's custom profiles (`browserProfiles.v1` in the app's defaults) join the
+file at launch with their ids, each id once ever (`classic_merged`), so a
+deleted one stays deleted; `classic_to_copy` names those a file already copied
+still owes the daemon.
 Space defaults need `profiles-v1`. A deleted profile's tabs reopen in
 `default`. Duplicate Workspace copies each browser tab's profile. New
 Workspace with a profile starts with a terminal (coordinator decision).
