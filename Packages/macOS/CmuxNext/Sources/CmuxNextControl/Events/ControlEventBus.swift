@@ -19,6 +19,8 @@ public final class ControlEventBus: Sendable {
     let retainLimit: Int
     let subscriberBuffer: Int
     private let state = Mutex(State())
+    /// What `workspace.changed`'s followers were last told.
+    let workspaces = Mutex(ControlWorkspaceEvents())
 
     struct State {
         var nextSequence: Int64 = 1

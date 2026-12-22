@@ -37,15 +37,15 @@ struct ControlWorkspaceEvents {
     }
 }
 
-extension ControlRouter {
-    /// Publishes what the App built from main-actor state now, and tells `workspace.changed`'s followers when a list of
-    /// workspaces shows something else.
-    public func publishRebuilt(topology: ControlTopology, settings: JSONValue?, tabSearch: ControlTabSearchFacts) {
-        snapshots.publish(rebuilt: true) { snapshot in
+extension ControlSnapshotStore {
+    /// Publishes what the App built from main-actor state now, and tells `workspace.changed`'s followers on `events` when
+    /// a list of workspaces shows something else.
+    public func publishRebuilt(topology: ControlTopology, settings: JSONValue?, tabSearch: ControlTabSearchFacts, events: ControlEventBus) {
+        publish(rebuilt: true) { snapshot in
             snapshot.topology = topology
             snapshot.settings = settings
             snapshot.tabSearch = tabSearch
         }
-        workspaceEvents.withLock { $0.published(topology, on: events) }
+        events.workspaces.withLock { $0.published(topology, on: events) }
     }
 }
