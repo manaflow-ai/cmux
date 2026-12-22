@@ -1092,7 +1092,7 @@ jobs:
           # hands back a never-started check after one hold). Cap total wall time below timeout-minutes.
           rc=0
           word="$(timeout 420s python3 -I "$tmp/fleet_compile_result.py" --sha "$HEAD_SHA" --base "$BASE_SHA" \
-            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 0 --queued-max 30 --down-after 30)" || rc=$?
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 0 --queued-max 30)" || rc=$?
           if [[ "$rc" -ne 0 ]]; then
             word=none
           fi

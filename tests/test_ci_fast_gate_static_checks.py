@@ -205,7 +205,7 @@ class ControllerBeforeCheckout(unittest.TestCase):
                 "import os, sys\n"
                 "assert sys.argv[1:] == ['--sha', 'a'*40, '--base', 'b'*40, "
                 "'--repo', 'manaflow-ai/cmux', '--pr', '42', '--phase', 'fast-static-checks', "
-                "'--wait', '360', '--no-record', '0', '--queued-max', '30', '--down-after', '30'], sys.argv\n"
+                "'--wait', '360', '--no-record', '0', '--queued-max', '30'], sys.argv\n"
                 "print(os.environ['VERDICT'])\n"
                 "sys.exit(int(os.environ['READER_RC']))\n"
             )
