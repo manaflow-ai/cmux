@@ -146,7 +146,7 @@ The v2 additions use these shapes:
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional), `links` (optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. `links: true`: cmux opens your web links (`link.open`, see [Links](#links)); without it, open them yourself. |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -183,7 +183,27 @@ The v2 additions use these shapes:
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
 | `accessRequest` | `id`, `access` | Asks cmux to show the person its card for `access` (`see` or `control`). cmux answers with an `access` message whose `request` is `id` (see [Using cmux from a helper](#using-cmux-from-a-helper)). It asks and nothing more: no message of yours sets a level. |
+| `link.open` | `url`, `background` (optional) | Open `url` as a link clicked in your pane opens (see [Links](#links)). Only `http` and `https` links with a host; cmux skips any other. `background: true` opens a cmux browser tab without selecting it, as a Command-click does. No answer. |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
+
+## Links
+
+A link in a helper opens in cmux, as a link clicked in a cmux terminal does: the person's link settings decide
+(`browser.openLinksInCmuxBrowser`, the hosts to open in cmux and the URLs to always open outside), and a cmux browser
+tab opens beside the helper's pane. Send `link.open` with the URL; cmux opens it and answers nothing. cmux takes only
+`http` and `https` links with a host; a file, `mailto:` or app link is yours to open with the system (`NSWorkspace`).
+No card asks first: the helper is one the person added. A build in Preview opens none: cmux drops its `link.open`
+without an answer, and the SDK does not open it elsewhere. A cmux that sends no `hello.links` does not know the message
+and skips it, so open links yourself there.
+
+```json
+{"t":"link.open","url":"https://github.com/manaflow-ai/cmux/pulls"}
+```
+
+With the Swift SDK, use SwiftUI's `Link` and `openURL` in a view given to `RemoteLayerHelper(name:rootView:)` (or, for a
+helper serving several panes, `RemoteLayerSurface(rootView:)`), or `helper.open(url)` / `surface.open(url)` from AppKit
+code, never `NSWorkspace.shared.open` for a web link: both send `link.open` when cmux
+opens links, and fall back to the system otherwise (see [Using the Swift SDK](#using-the-swift-sdk)).
 
 ## The context
 
@@ -676,6 +696,15 @@ MainActor.assumeIsolated {
 }
 ```
 
+A SwiftUI app gives its root view instead, and the SDK hosts it in an `NSHostingView` sized by the pane, with
+`openURL` set so `Link` and `openURL` open in cmux (see [Links](#links)):
+
+```swift
+MainActor.assumeIsolated {
+    RemoteLayerHelper(name: "Dashboard", rootView: ContentView()).run()
+}
+```
+
 `run()` connects through `CMUX_REMOTE_LAYER_FD`, or listens at `CMUX_REMOTE_LAYER_LISTEN` or `--listen PATH`. With
 neither, it prints a usage line and exits with status 64.
 
@@ -713,6 +742,7 @@ Hooks and calls:
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
+| `open(_:background:)` | Opens a link as one clicked in the pane: an `http` or `https` link in cmux (`link.open`), by the person's link settings; any other link, or any link with a cmux that does not open links or while disconnected, with the system. Use it instead of `NSWorkspace.shared.open` (see [Links](#links)). |
 | `cmux.access`, `cmux.blocked`, `cmux.isAvailable` | Your access to cmux itself: the level in effect, why a granted level is not, and whether this cmux offers any (see [Using cmux from a helper](#using-cmux-from-a-helper)). |
 | `cmux.onAccess: (Access) -> Void` | The level or the blocked reason changed. |
 | `cmux.call(_:_:)` | Calls one of cmux's control methods and returns its result. |

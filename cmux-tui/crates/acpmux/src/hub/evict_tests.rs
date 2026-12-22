@@ -444,3 +444,25 @@ async fn a_count_or_a_new_name_never_holds_the_map_while_it_waits_for_the_tier()
         }
     }
 }
+
+#[tokio::test]
+async fn evicting_a_session_forgets_bridge_delivered_ids() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+    let id = "evict-bridge-delivered-ids";
+    let m = meta(id, "chat-evict-bridge", 10);
+    hub.store.save(&m).unwrap();
+    drop(hub.insert_test_session(m));
+    hub.warm_list_order_for_test();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    super::super::bridge::delivered_ids()
+        .entry(id.to_owned())
+        .or_default()
+        .insert("p-evict".to_owned());
+
+    assert_eq!(hub.evict_now_for_test(id), None, "evictable session leaves memory");
+    assert!(
+        !super::super::bridge::delivered_ids().contains_key(id),
+        "evicting an idle session must drop its cached bridge delivered ids"
+    );
+}

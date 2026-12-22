@@ -34,10 +34,8 @@ enum SampleMain {
             let own = SampleArguments(open.args)
             if own.sidebar { return SidebarSample.surface(options: own, cmux: cmux, access: access) }
             panes += 1
-            // An open's own arguments; the process's only for its first pane (the one it was launched for): one
-            // process serves every pane, so a flag the first open launched it with must not reach a later one.
-            let launched = panes == 1 ? CommandLine.arguments : []
-            func has(_ flag: String) -> Bool { open.args.contains(flag) || launched.contains(flag) }
+            let flags = SamplePaneFlags(pane: panes, open: open.args, launched: CommandLine.arguments)
+            func has(_ flag: String) -> Bool { flags.has(flag) }
             if has("--glass"), let glass = SampleGlass.surface(opaqueCanvas: has("--opaque-canvas")) { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
             view.showPane(open.id, number: panes)

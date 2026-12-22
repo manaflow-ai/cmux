@@ -13,6 +13,10 @@ struct SampleGlassView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            // A link opens as one clicked in a cmux terminal does (PROTOCOL.md, "Links").
+            if let url = URL(string: "https://github.com/manaflow-ai/cmux/blob/feat-cmux-next/Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md#links") {
+                Link("Pane protocol", destination: url)
+            }
             Text("Glass over the helper's own content").font(.caption).foregroundStyle(.secondary)
             ZStack {
                 HStack(spacing: 0) {
@@ -78,7 +82,7 @@ enum SampleGlass {
     @MainActor
     static func surface(opaqueCanvas: Bool = false) -> RemoteLayerSurface? {
         guard #available(macOS 26, *) else { return nil }
-        let surface = RemoteLayerSurface(view: NSHostingView(rootView: SampleGlassView()))
+        let surface = RemoteLayerSurface(rootView: SampleGlassView())
         if opaqueCanvas { surface.onTheme = { [weak surface] in surface?.backgroundColor = $0.background } }
         surface.setTitle("Glass")
         return surface
