@@ -373,6 +373,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-first-open-rows` | TE-07 | `TerminalSizeDeviceTest#firstOpenRowsFillBothTerminalTabsAndBack` |
 | `terminal-key-armed-no-spill` | TE-05 | `TerminalKeysDeviceTest#armedTintStaysInsideCap` |
 | `terminal-key-row-edges` | TE-05 | `TerminalKeysDeviceTest#pinnedKeysSurviveScroll` |
+| `hardware-command-delete` | TE-03 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty` |
 | `terminal-key-row-layout` | TE-05 | `TerminalKeysDeviceTest#keyRowStaysBetweenGridAndComposer` |
 | `terminal-keybar-customize` | TE-05 | `TerminalKeysDeviceTest#customKeysCanBeAddedAndRemoved SettingsCatalogTest#keyBarRecoversFromMissingOrStalePreferencesAndPreservesOrder` |
 | `terminal-keyboard-fullscreen-app` | TE-07 | `TerminalSizeDeviceTest#keyboardFitsTheFullscreenAppAndPreservesTheShellGrid` |
