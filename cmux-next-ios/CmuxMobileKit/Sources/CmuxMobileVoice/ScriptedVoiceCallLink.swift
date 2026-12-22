@@ -112,7 +112,8 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
         } else if let note = lastNote, note.hasPrefix("You called") {
             lastNote = nil
             step = 0
-            text = note.contains("Why you called") ? "Hi, it's Chief. Claude needs you. Want me to open it?" : "Hi, it's Chief."
+            text = note.contains("to try it out") ? "Hi, it's Chief. This is how I'll call you."
+                : "Hi, it's Chief. An agent has a question for you. Want me to open it?"
             then = { [weak self] in await self?.userTurn() }
         } else if let note = lastNote {
             lastNote = nil

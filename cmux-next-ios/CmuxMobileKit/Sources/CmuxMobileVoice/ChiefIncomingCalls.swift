@@ -88,7 +88,7 @@ public final class ChiefIncomingCalls {
         // task-owner: one bounded wait the person asked for
         Task { [call] in
             try? await Task.sleep(for: .seconds(seconds))
-            await call.ring(about: nil)
+            await call.ring(about: "they asked you to call, to try it out")
             UIApplication.shared.endBackgroundTask(background)
         }
     }

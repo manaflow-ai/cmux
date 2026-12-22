@@ -11,7 +11,7 @@ extension ShellModel {
     var callNavigator: ChiefCallNavigator {
         ChiefCallNavigator(openWorkspace: { [weak self] workspace, tabID in
             ChiefLiveCall.shared.isMinimized = true
-            self?.open(target: .workspace(workspace.id, tabID: tabID))
+            self?.open(target: .workspace(id: workspace.id, tabID: tabID))
         }, openScreen: { [weak self] screen in
             ChiefLiveCall.shared.isMinimized = true
             switch screen {

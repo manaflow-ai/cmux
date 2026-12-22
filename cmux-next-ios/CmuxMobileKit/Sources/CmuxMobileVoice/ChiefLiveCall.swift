@@ -48,7 +48,14 @@ public final class ChiefLiveCall {
     #if DEBUG
     /// The call in the phone's own call system (CallKit).
     @ObservationIgnored private lazy var provider = CallKitCallProvider()
-    @ObservationIgnored private lazy var phone = makePhone()
+    /// Made by the first call or ring: an app with calls off never meets the call system.
+    @ObservationIgnored private var madePhone: SystemCallCoordinator?
+    private var phone: SystemCallCoordinator {
+        if let madePhone { return madePhone }
+        let phone = makePhone()
+        madePhone = phone
+        return phone
+    }
     /// The Chief being called, from the tap to the system's go-ahead.
     @ObservationIgnored private var dialing: ChiefSession?
     /// What an incoming call is about, told to Chief's voice when it is answered.
@@ -140,11 +147,11 @@ public final class ChiefLiveCall {
         let config = VoiceCallSessionConfig(model: preferences.modelID, voice: preferences.voiceID,
                                             instructions: toolbox.briefing().instructions(now: Date()), opening: opening)
         let session = VoiceCallSession(link: makeLink(apiKey: key, systemCall: system != nil), toolbox: toolbox, config: config)
-        session.onLive = { [weak self] in self?.phone.connected() }
+        session.onLive = { [weak self] in self?.madePhone?.connected() }
         session.onEnd = { [weak self, weak session] failure in
             ChiefCallAudio.shared.finish()
             guard let self, let session, self.session === session else { return }
-            self.phone.ended(failed: failure != nil)
+            self.madePhone?.ended(failed: failure != nil)
             guard self.isMinimized else { return }
             // Ended while minimized: a failure comes back on screen (what happened, Try Again);
             // a goodbye just closes, and the pill goes away.
@@ -191,7 +198,7 @@ public final class ChiefLiveCall {
     /// Chief calls the person about `reason`. False when it can't: no key, no microphone (neither
     /// can be asked for on a Lock Screen), a call already up, or the system won't ring (a Focus).
     @discardableResult
-    public func ring(about reason: String?, id: UUID = UUID()) async -> Bool {
+    public func ring(about reason: String, id: UUID = UUID()) async -> Bool {
         guard canRing, phone.call == nil else { return false }
         ringingAbout = reason
         let rang = await phone.ring(name: ChiefCallToolbox.name(of: sources.primary), id: id)
@@ -202,7 +209,7 @@ public final class ChiefLiveCall {
     /// A VoIP push arrived: iOS requires a call for each one. One that can't be answered (signed
     /// out, no key, a call already up) rings nobody: it is reported and ended at once.
     func ringForPush(_ push: ChiefRingPush?) async {
-        let reason = push.map { $0.kind == .question ? "an agent has a question" : "an agent needs permission to go on" }
+        let reason = push?.kind == .permission ? "an agent needs permission to go on" : "an agent has a question"
         if canRing, await ring(about: reason) { return }
         let refused = UUID()
         try? await provider.ring(refused, name: chiefName)
@@ -216,17 +223,17 @@ public final class ChiefLiveCall {
     }
 
     /// A call is ringing, starting or running.
-    public var isOnCall: Bool { phone.call != nil || dialing != nil || session.map { !$0.hasEnded } == true }
+    public var isOnCall: Bool { madePhone?.call != nil || dialing != nil || session.map { !$0.hasEnded } == true }
 
     /// What it was ringing about was answered on the Mac or in the app.
-    public func stopRinging() { phone.stopRinging(.answeredElsewhere) }
+    public func stopRinging() { madePhone?.stopRinging(.answeredElsewhere) }
     #endif
 
     /// Hangs up, as the End button on the Lock Screen does.
     public func hangUp() {
         #if DEBUG
-        if phone.call != nil {
-            Task { [phone] in await phone.hangUp() }
+        if let madePhone, madePhone.call != nil {
+            Task { await madePhone.hangUp() }
             return
         }
         #endif
@@ -236,8 +243,8 @@ public final class ChiefLiveCall {
     /// Mutes here and on the system's call screen together.
     public func setMuted(_ muted: Bool) {
         #if DEBUG
-        if phone.call != nil {
-            Task { [phone] in await phone.setMuted(muted) }
+        if let madePhone, madePhone.call != nil {
+            Task { await madePhone.setMuted(muted) }
             return
         }
         #endif
