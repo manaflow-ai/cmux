@@ -180,8 +180,12 @@ pub fn from_selection(inputs: &Inputs) -> Configuration {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
     let bundle_id = inputs.bundle_id.clone().unwrap_or_else(|| selection.bundle_id.clone());
+    // Callback schemes are launchable metadata. Accept them only for Debug
+    // builds, where tagged local apps intentionally coexist. A Release, RC,
+    // or nightly artifact must derive its channel scheme and ignore inherited
+    // or bundled overrides.
     let callback_scheme = callback_scheme(
-        value("CMUX_AUTH_CALLBACK_SCHEME").as_deref(),
+        inputs.is_debug_build.then(|| value("CMUX_AUTH_CALLBACK_SCHEME")).flatten().as_deref(),
         &bundle_id,
         value("CMUX_TAG").as_deref(),
         inputs.is_debug_build,
