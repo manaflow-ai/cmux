@@ -58,6 +58,7 @@ final class VoiceControlWindow {
 
     func show(_ shown: Bool, control: VoiceControl) {
         guard shown else {
+            (window?.rootViewController as? VoiceControlBarController)?.makeRoom(false)
             window?.isHidden = true
             window = nil
             return
@@ -116,6 +117,23 @@ private final class VoiceControlBarController: UIViewController {
             bar.view.widthAnchor.constraint(lessThanOrEqualToConstant: 544),
         ])
         bar.didMove(toParent: self)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.makeRoom(true) }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        makeRoom(true)
+    }
+
+    /// Moves the app's own bars below this one, so Back and the page's title stay in reach.
+    func makeRoom(_ made: Bool) {
+        guard let app = under else { return }
+        let top = made ? VoiceControlBar.room(for: traitCollection) : 0
+        guard app.additionalSafeAreaInsets.top != top else { return }
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {
+            app.additionalSafeAreaInsets.top = top
+            app.view.layoutIfNeeded()
+        }
     }
 }
 

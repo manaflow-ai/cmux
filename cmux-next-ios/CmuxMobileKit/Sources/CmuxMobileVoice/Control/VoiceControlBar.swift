@@ -38,13 +38,22 @@ public struct VoiceControlBar: View {
                 closeButton
             }
             if case .choosing(let requests) = control.phase { choices(requests) }
-            if control.showsHelp { help }
+            if control.showsHelp {
+                // As tall as its lines, or a list to scroll.
+                ViewThatFits(in: .vertical) {
+                    help
+                    ScrollView { help.frame(maxWidth: .infinity, alignment: .leading) }
+                }
+                .frame(maxHeight: 280)
+            }
         }
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
         .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
         .frame(maxWidth: 520)
+        // As system bars do: past this it would cover the screen it moves around.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 12)
         .animation(CmuxMobileTheme.standard.motion.snappy.animation.unlessReduceMotion, value: control.phase)
         .accessibilityElement(children: .contain)
@@ -59,6 +68,16 @@ public struct VoiceControlBar: View {
             }
         }
         .tracksFeatureUsage(.voice)
+    }
+
+    /// How far the app's own bars move down for this one: its two lines at this text size. The same whatever it
+    /// says, so the page holds still.
+    public static func room(for traits: UITraitCollection) -> CGFloat {
+        let wanted = traits.preferredContentSizeCategory
+        let size: UIContentSizeCategory = wanted.isAccessibilityCategory ? .accessibilityMedium : wanted
+        let traits = UITraitCollection(preferredContentSizeCategory: size)
+        let lines = [UIFont.TextStyle.subheadline, .footnote].map { UIFont.preferredFont(forTextStyle: $0, compatibleWith: traits).lineHeight }
+        return max(36, lines.reduce(2, +)).rounded(.up) + 16 + 6
     }
 
     private var title: String {
