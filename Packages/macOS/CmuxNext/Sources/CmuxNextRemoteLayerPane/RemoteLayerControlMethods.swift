@@ -82,7 +82,7 @@ public struct RemoteLayerControlMethods {
                 // deletes a person's data.
                 let deletes = call.params["data"]?.stringValue == "delete"
                 guard !deletes || deletesData(call) else { return try answer(onlyPersonDeletesData) }
-                return try answer(await panes.removeHelper(query, deletingData: deletes))
+                return try await remove(panes, query, deletingData: deletes)
             }.withDeadline(.fixed(.seconds(30))), // the daemon is asked again while it restarts
             // Reads, or sets, what an added helper may use of cmux itself. Lowering asks nothing; raising asks the
             // person on the card and waits for their click, whoever calls (a helper with access too).
@@ -243,6 +243,11 @@ public struct RemoteLayerControlMethods {
         guard let process else { return .outsideCmux("an unknown program") }
         guard let name = process.name else { return process.insideCmux ? .cmuxTerminal : .outsideCmux("an unknown program") }
         return process.insideCmux ? .insideCmux(name) : .outsideCmux(name)
+    }
+
+    @MainActor
+    private static func remove(_ panes: RemoteLayerPanes, _ helper: String, deletingData: Bool) async throws -> JSONValue {
+        try answer(await panes.removeHelper(helper, deletingData: deletingData))
     }
 
     /// The refusal of an open with no pane for its tab: the one `key` names (no workspace has it), or none at all.
