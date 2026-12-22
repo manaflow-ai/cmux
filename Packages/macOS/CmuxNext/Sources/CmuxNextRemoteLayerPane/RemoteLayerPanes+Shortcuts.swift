@@ -122,6 +122,7 @@ extension RemoteLayerControlMethods {
             case .added, .declined: "the person declined to let \(helper.path) use cmux's shortcuts"
             case .declinedRecently: "the person declined this for \(helper.path) less than 2 minutes ago; cmux did not ask again"
             case .timedOut: "the person did not answer; \(helper.path) does not get cmux's shortcuts"
+            case .withdrawn: "the request ended before the person answered; \(helper.path) does not get cmux's shortcuts"
             }
             return ["error": message, "code": said.code, "allowed": false]
         case .changed(let helper):

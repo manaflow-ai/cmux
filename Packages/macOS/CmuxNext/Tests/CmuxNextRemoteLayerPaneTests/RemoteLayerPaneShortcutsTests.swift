@@ -184,6 +184,9 @@ struct RemoteLayerPaneShortcutsTests {
         #expect(card.shown.isEmpty)
         #expect(RemoteLayerControlMethods.shortcutsReply(.notSealed(unsealed, why: "why"), query: "q")["code"] as? String == "not_sealed")
         #expect(RemoteLayerControlMethods.shortcutsReply(.notAdded, query: "q")["code"] as? String == "not_found")
+        // A card withdrawn before the person answered (its asker went away) grants nothing and says so.
+        let withdrawn = RemoteLayerControlMethods.shortcutsReply(.refused(unsealed, .withdrawn), query: "q")
+        #expect(withdrawn["code"] as? String == "withdrawn" && withdrawn["allowed"] as? Bool == false)
     }
 
     /// With the person's word kept for the helper, a pane running other code (not sealed: no helper read at its launch;
