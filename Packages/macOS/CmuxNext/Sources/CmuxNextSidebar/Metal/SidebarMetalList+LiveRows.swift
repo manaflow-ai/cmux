@@ -165,8 +165,12 @@ extension SidebarMetalList {
     /// turn's rows were drawn (a marquee waits for the title's layout): on the next turn, a kept row whose view moves
     /// draws again, and hands itself to its view. It draws from its template, not its kept look (`redrawsFresh`): a look
     /// replayed says nothing of whether the row moves, and the row would be looked at again on every turn.
+    /// A kept row that leaves its slot (the row a drag carries, the stuck header, a block, a hidden row) is not looked
+    /// at: its own view draws it whatever moves, and the Metal list never draws it, so it never says it is live and was
+    /// looked at again on every turn its view moved: n50 drag on cmux19, 4,753 flushes in 436 frames, main thread
+    /// p95 one whole frame (8.3 ms, old 4.6); n500 stream 7,020 flushes in 1,237 frames (8.3 ms, old 4.7) (r19).
     func recheckKeptViews(_ list: SidebarListView) {
-        let keys = keptKeys(list).filter { !liveRows.contains($0) && list.rowViews[$0] != nil }
+        let keys = keptKeys(list).filter { !liveRows.contains($0) && list.rowViews[$0] != nil && !leavesSlot($0, in: list) }
         guard !keys.isEmpty else { return }
         DispatchQueue.main.async { [weak self, weak list] in
             guard let self, let list else { return }

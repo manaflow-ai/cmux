@@ -150,6 +150,56 @@ struct SidebarMetalLiveRowsTests {
         inner.removeAnimation(forKey: "test.slide")
     }
 
+    /// A kept row that leaves its slot (here the selection, hidden as a drag hides the row it carries) is drawn by its
+    /// own view alone, however that view moves: the Metal list does not look at it on every turn.
+    ///
+    /// Regression: the recheck looked at every kept row whose view moved, and a row the Metal list never draws never
+    /// said it was live, so each turn looked again: n50 drag on cmux19, 4,753 flushes in 436 frames, main thread p95 a
+    /// whole frame (8.3 ms, old 4.6); n500 stream 7,020 flushes in 1,237 frames (r19).
+    @Test func aKeptRowThatLeavesItsSlotIsNotLookedAtEveryTurn() async throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        await settle(metal, subject)
+
+        let list = subject.list
+        let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
+        let key = SidebarRowKey.workspace(WorkspaceID(id))
+        subject.apply([.status(id: id, .idle)])
+        list.hoveredKey = nil
+        subject.model.click(WorkspaceID(id))
+        list.reload(animated: false)
+        await settle(metal, subject)
+        try #require(list.selectedRowKey == key, "the row is not selected")
+        list.suppressed = [key]
+        await settle(metal, subject)
+        try #require(metal.leavesSlot(key, in: list), "the hidden row does not leave its slot")
+        let layer = try #require(list.rowViews[key]?.layer, "the selected row has no view of its own")
+
+        // The card's lift: a scale on the row's own layer, which is not the list's row motion.
+        let lift = CABasicAnimation(keyPath: "transform.scale")
+        lift.duration = 5
+        layer.add(lift, forKey: "test.lift")
+        let before = metal.counters.flushes
+        metal.rowsChanged([key])
+        for _ in 0..<6 { await settle(metal, subject) }
+        let flushes = metal.counters.flushes - before
+        print("METALLIVELEAVES flushes=\(flushes) live=\(metal.liveRows.contains(key))")
+        #expect(flushes <= 16, "\(flushes) flushes in 6 turns while a row that leaves its slot moved")
+        layer.removeAnimation(forKey: "test.lift")
+        list.suppressed = []
+    }
+
     @Test func aPressedMoreButtonShowsTheRowsOwnViewUntilItIsReleased() async throws {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
