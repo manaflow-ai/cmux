@@ -18,10 +18,11 @@ public final class ListSurface {
     public var onFrame: ((ListFrame) -> Void)?
     public private(set) var scale: CGFloat
 
-    /// Nil when the device has no Metal.
+    /// Nil when the device has no Metal. `pipelines`: the host's shader cache, shared by its lists (one compile
+    /// per device); by default the list compiles its own.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default, scale: CGFloat,
-                 fonts: ListFontRegistry = ListFontRegistry()) {
-        guard let renderer = ListRenderer(fonts: fonts, scale: scale) else { return nil }
+                 fonts: ListFontRegistry = ListFontRegistry(), pipelines: ListPipelineCache = ListPipelineCache()) {
+        guard let renderer = ListRenderer(fonts: fonts, scale: scale, pipelines: pipelines) else { return nil }
         self.renderer = renderer
         self.scale = scale
         engine = ListLayoutEngine(presenter: presenter, motion: motion, fonts: fonts)

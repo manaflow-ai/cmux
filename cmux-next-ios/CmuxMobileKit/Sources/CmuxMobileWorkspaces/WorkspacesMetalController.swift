@@ -16,12 +16,6 @@ public enum WorkspacesMetalList {
         if ProcessInfo.processInfo.environment["CMUX_METAL_LIST"] == "1" { return true }
         return DevSwitch.workspacesMetalList.current() == "on"
     }
-
-    /// At launch: with the switch on, compiles the list's shaders off the main thread (`ListPipeline.prewarm`),
-    /// so the list's first frame does not wait on them.
-    public static func prewarmIfOn() {
-        if isOn { ListPipeline.prewarm() }
-    }
 }
 
 /// What the Metal list asks of its owner besides `WorkspacesCollectionActions`: the SwiftUI cells did these
@@ -49,7 +43,9 @@ struct WorkspacesMetalCollection: UIViewRepresentable {
 
     func makeCoordinator() -> WorkspacesMetalController { WorkspacesMetalController(control: control) }
 
-    func makeUIView(context: Context) -> WorkspacesMetalContainerView { context.coordinator.makeView() }
+    func makeUIView(context: Context) -> WorkspacesMetalContainerView {
+        context.coordinator.makeView(shaders: context.environment.workspacesListShaders)
+    }
 
     func updateUIView(_ view: WorkspacesMetalContainerView, context: Context) {
         let animated = context.transaction.animation != nil && !context.transaction.disablesAnimations
@@ -178,11 +174,13 @@ final class WorkspacesMetalController: NSObject {
         return motion
     }
 
-    func makeView() -> WorkspacesMetalContainerView {
+    /// `shaders`: the launch's compiled shaders (`WorkspacesListShaders`); nil: the list compiles its own.
+    func makeView(shaders: WorkspacesListShaders? = nil) -> WorkspacesMetalContainerView {
         let container = WorkspacesMetalContainerView()
         self.container = container
         container.accessibilityIdentifier = "workspaces.metal"
-        guard let list = MetalListView(presenter: presenter, motion: Self.motion) else {
+        guard let list = MetalListView(presenter: presenter, motion: Self.motion,
+                                       pipelines: shaders?.pipelines ?? ListPipelineCache()) else {
             metalListLog.error("no Metal device: the Metal Workspaces list draws nothing")
             return container
         }

@@ -23,6 +23,8 @@ struct CmuxMobileApp: App {
     @State private var auth: CmuxMobileAuthModel
     /// Unclean-exit sentinel, MetricKit and the foreground resource sampler (docs/OBSERVABILITY.md, "Resources").
     @State private var resources: ResourceObservability
+    /// The Metal Workspaces list's shaders, compiled once at launch (a developer switch).
+    @State private var listShaders: ListRendererPrewarm
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -45,7 +47,7 @@ struct CmuxMobileApp: App {
         // Latency, launch and usage windows follow the app in front (docs/OBSERVABILITY.md).
         ConnectTimeline.followApplicationState()
         // The Metal Workspaces list (a developer switch) compiles its shaders now, off the main thread.
-        ListRendererPrewarm.start()
+        _listShaders = State(initialValue: ListRendererPrewarm.start())
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.
@@ -181,6 +183,7 @@ struct CmuxMobileApp: App {
             // `CMUX_MOBILE_ANNOUNCEMENT_PROBE=1`: what the toasts told VoiceOver (UpdatingToastUITests).
             .overlay(alignment: .topTrailing) { ToastAnnouncementsProbe() }
             #endif
+            .listRendererPrewarm(listShaders)
             .modifier(ChiefCallCover(
                 controller: ChiefVoice.controller,
                 scenePhase: scenePhase,

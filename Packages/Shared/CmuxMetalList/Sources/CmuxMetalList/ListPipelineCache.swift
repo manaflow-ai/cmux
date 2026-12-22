@@ -1,34 +1,44 @@
 import Foundation
 import Metal
 
-/// The list's shader pipeline, compiled once per device and shared by every renderer.
+/// The list's shader pipeline, compiled once per device for every list given this cache.
 ///
 /// The shaders ship as source (`ListShaders`), and a compile from source runs tens of milliseconds. Done in each
-/// renderer's init, it ran on the main thread while the first list frame waited. `prewarm()` compiles it off the
-/// main thread as soon as a host knows it will draw a list; a renderer made while that compile runs waits for it
-/// rather than compiling again.
-public enum ListPipeline {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var built: [(device: MTLDevice, state: MTLRenderPipelineState)] = []
-    nonisolated(unsafe) private static var warming = false
-    /// Compiles done (tests: two renderers on one device compile once).
-    nonisolated(unsafe) public private(set) static var compiles = 0
+/// renderer's init, it ran on the main thread while the first list frame waited. A host makes one cache when it
+/// starts, calls `prewarm()` as soon as it knows it will draw a list, and passes the cache to each list it makes
+/// (`MetalListView(presenter:motion:pipelines:)`). A renderer made while the prewarm runs waits for it rather
+/// than compiling again. A list made without one gets its own cache and compiles for itself.
+public final class ListPipelineCache: @unchecked Sendable {
+    // @unchecked: every stored var below is read and written only under `lock`.
+    private let lock = NSLock()
+    private var built: [(device: MTLDevice, state: MTLRenderPipelineState)] = []
+    private var warming = false
+    private var compileCount = 0
+
+    public init() {}
+
+    /// Compiles done (tests: two lists given one cache compile once).
+    public var compiles: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return compileCount
+    }
 
     /// Starts the compile on a background queue for the system device. Cheap to call again.
-    public static func prewarm() {
+    public func prewarm() {
         lock.lock()
         let start = !warming && built.isEmpty
         warming = true
         lock.unlock()
         guard start else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             guard let device = MTLCreateSystemDefaultDevice() else { return }
             _ = try? state(for: device)
         }
     }
 
     /// The pipeline for `device`, compiled now unless a compile already finished or is running (then this waits).
-    static func state(for device: MTLDevice) throws -> MTLRenderPipelineState {
+    func state(for device: MTLDevice) throws -> MTLRenderPipelineState {
         lock.lock()
         defer { lock.unlock() }
         if let hit = built.first(where: { $0.device === device }) { return hit.state }
@@ -46,7 +56,7 @@ public enum ListPipeline {
         attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         let state = try device.makeRenderPipelineState(descriptor: descriptor)
-        compiles += 1
+        compileCount += 1
         built.append((device, state))
         return state
     }

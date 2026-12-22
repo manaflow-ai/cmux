@@ -55,10 +55,13 @@ public final class MetalListView: NSView {
     /// What VoiceOver calls the list ("Sidebar", "Workspaces").
     public var accessibilityListLabel = "List"
 
-    /// Nil when the Mac has no Metal device.
-    public init?(presenter: ListRowPresenter, motion: ListMotion = .default) {
+    /// Nil when the Mac has no Metal device. `pipelines`: the host's shader cache (`ListPipelineCache`), made once
+    /// at launch and shared by its lists.
+    public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
+                 pipelines: ListPipelineCache = ListPipelineCache()) {
         guard let surface = ListSurface(presenter: presenter, motion: motion,
-                                        scale: NSScreen.main?.backingScaleFactor ?? 2) else { return nil }
+                                        scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                        pipelines: pipelines) else { return nil }
         self.surface = surface
         super.init(frame: .zero)
         wantsLayer = true

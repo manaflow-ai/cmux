@@ -82,11 +82,12 @@ final class ListRenderer {
 
     private static func isTimed(_ item: ListDrawItem) -> Bool { item.kind == .dots || (item.kind == .glyphs && item.period > 0) }
 
-    init?(fonts: ListFontRegistry, scale: CGFloat, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+    init?(fonts: ListFontRegistry, scale: CGFloat, pipelines: ListPipelineCache,
+          device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.queue = queue
-        guard let pipeline = try? ListPipeline.state(for: device) else { return nil }
+        guard let pipeline = try? pipelines.state(for: device) else { return nil }
         self.pipeline = pipeline
         guard let atlas = ListGlyphAtlas(device: device, fonts: fonts, scale: scale) else { return nil }
         self.atlas = atlas
