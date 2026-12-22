@@ -142,13 +142,12 @@ extension SidebarMetalList {
         }
         // Off screen: past the rows the list would realize (`realizationRect`'s reach), and no row a person touches.
         let reach = (list.enclosingScrollView?.contentView.bounds ?? .null).insetBy(dx: 0, dy: -SidebarStyle.overscan)
-        let kept = Set(keptKeys(list))
-        let free = { (other: SidebarRowKey) -> Bool in
-            if kept.contains(other) { return false }
+        let touched = Set(keptKeys(list))
+        return templates.view(for: key, of: rowClass, free: { other in
+            if touched.contains(other) { return false }
             guard let row = list.displayed.row(for: other) else { return true }
             return !list.frame(for: row).intersects(reach)
-        }
-        return templates.view(for: key, of: rowClass, free: free, make: {
+        }, make: {
             let view = rowClass.init(key: key)
             shelf.addSubview(view)
             list.wire(view, key: key)
