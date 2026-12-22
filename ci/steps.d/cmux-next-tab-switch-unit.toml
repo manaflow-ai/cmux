@@ -1,0 +1,29 @@
+# cmux-next-tab-switch.yml scope-job unit suite: runs the pure-Python tab-switch gate
+# and workflow-expression tests directly in the step-table linux job and land gates so
+# PRs validate tab_switch_gate.py and cmux-next-tab-switch.yml before merge.
+[step.cmux-next-tab-switch-unit]
+job = "linux"
+# reads_diff = false: pure-tree unittest suite over tab_switch_gate.py and its workflow; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "cmux-next tab-switch gate unit tests"
+about = "run test_cmux_next_tab_switch_gate.py from cmux-next-tab-switch.yml"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-next-tab-switch-unit.toml",
+  ".github/workflows/cmux-next-tab-switch.yml",
+  "scripts/cmux-next/tab_switch_gate.py",
+  "scripts/ci/gh_expressions.py",
+  "tests/test_cmux_next_tab_switch_gate.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_cmux_next_tab_switch_gate.py
+'''

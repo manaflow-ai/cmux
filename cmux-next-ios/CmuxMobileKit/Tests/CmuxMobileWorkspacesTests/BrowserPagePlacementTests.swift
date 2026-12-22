@@ -7,6 +7,7 @@ import Foundation
 import Testing
 import UIKit
 import WebKit
+import CmuxMobileArtifacts
 @testable import CmuxMobileWorkspaces
 
 /// Settings → Browser → Open New Pages: each choice against each kind of page, and the
@@ -26,7 +27,7 @@ import WebKit
     func native(_ preference: BrowserOpenDefault, readsFiles: Bool = true, saved: URL? = nil) -> NativeBrowserTabs {
         let native = saved.map { NativeBrowserTabs(disk: .database($0)) } ?? NativeBrowserTabs.unsaved()
         native.preference = { preference }
-        if readsFiles { native.readMacHTML = { _, _ in "<html><title>Report</title><h1>Report</h1></html>" } }
+        if readsFiles { native.macFiles = ClosureMacFileReader { _ in Data("<html><title>Report</title><h1>Report</h1></html>".utf8) } }
         return native
     }
 
@@ -52,7 +53,10 @@ import WebKit
         ("http://localhost:3000/", .automatic, false, .stream, .localhostNotForwarded),
         ("http://studio.local:5000", .automatic, true, .stream, .privateNetwork),
         ("http://mac-mini.tail137216.ts.net:3000", .automatic, true, .stream, .privateNetwork),
-        ("file:///Users/me/shot.png", .automatic, true, .stream, .macOnly),
+        // A picture, movie or PDF on the Mac opens here with its page reader; a folder stays the Mac's.
+        ("file:///Users/me/shot.png", .automatic, true, .phone, .htmlFile),
+        ("file:///Users/me/clip.mov", .automatic, true, .phone, .htmlFile),
+        ("file:///Users/me/Desktop/", .automatic, true, .stream, .macOnly),
         ("view-source:https://example.com", .automatic, true, .stream, .macOnly),
         ("about:blank", .automatic, true, .stream, .blank),
         // Always on iPhone
@@ -62,7 +66,8 @@ import WebKit
         ("http://localhost:3000/", .phone, true, .phone, .forwardedLocalhost),
         ("http://localhost:3000/", .phone, false, .stream, .localhostNotForwarded),
         ("http://studio.local:5000", .phone, true, .phone, .alwaysPhone),
-        ("file:///Users/me/shot.png", .phone, true, .stream, .macOnly),
+        ("file:///Users/me/shot.png", .phone, true, .phone, .htmlFile),
+        ("file:///Users/me/Desktop/", .phone, true, .stream, .macOnly),
         ("about:blank", .phone, true, .phone, .alwaysPhone),
         // Always stream
         ("https://example.com/docs", .stream, true, .stream, .alwaysStream),
@@ -141,7 +146,8 @@ import WebKit
         let native = native(BrowserOpenDefault.fallback)
         #expect(native.placement(for: URL(string: "https://example.com/docs"), macID: "mac") == Placement(.phone, .publicPage))
         #expect(native.placement(for: URL(string: "https://github.com/manaflow-ai/cmux/pull/1"), macID: "mac") == Placement(.stream, .signInSite))
-        #expect(native.placement(for: URL(string: "file:///Users/me/shot.png"), macID: "mac") == Placement(.stream, .macOnly))
+        #expect(native.placement(for: URL(string: "file:///Users/me/Desktop/"), macID: "mac") == Placement(.stream, .macOnly))
+        #expect(native.placement(for: URL(string: "file:///Users/me/shot.png"), macID: "mac") == Placement(.phone, .htmlFile))
         #expect(native.placement(for: URL(string: "http://localhost:3000/"), macID: "mac") == Placement(.stream, .localhostNotForwarded))
     }
 
@@ -194,7 +200,7 @@ import WebKit
     @Test func alwaysOnIPhoneOpensSignedInSitesHereToo() {
         let native = native(.phone)
         native.listed(macID: "mac", browserTabs: [])
-        let onPhone = native.listed(macID: "mac", browserTabs: [("pr", URL(string: "https://github.com/x")), ("img", URL(string: "file:///a.png"))])
+        let onPhone = native.listed(macID: "mac", browserTabs: [("pr", URL(string: "https://github.com/x")), ("dir", URL(string: "file:///a/"))])
         #expect(onPhone == ["pr"], "a Mac-only file still streams")
     }
 
@@ -436,7 +442,7 @@ import WebKit
 
     @Test func aFileTheMacWontReadSaysWhyAndOffersTheMirror() async throws {
         let native = native(.automatic)
-        native.readMacHTML = { _, _ in throw ProbeError() }
+        native.macFiles = ClosureMacFileReader { _ in throw ProbeError() }
         let file = try #require(URL(string: "file:///private/tmp/report.html"))
         let model = native.open(tab: "report", macID: "mac", at: file)
         await until { model.problem != nil }

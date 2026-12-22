@@ -284,7 +284,7 @@ struct RemoteLayerFramingTests {
         #expect(try jsonObject(.ready(M.Ready(pid: 7, name: "Picker")))["fenceInbox"] == nil)
         // An earlier draft's inbox, for fences without deadlines, is no inbox: cmux sends it nothing.
         let draft = try framing.feed(Data(#"{"t":"ready","version":1,"pid":7,"name":"Picker","fenceService":"com.cmuxterm.remote-layer.fence.7.1"}"#.utf8 + [0x0A]))
-        #expect(draft == [.ready(M.Ready(pid: 7, name: "Picker"))])
+        #expect(draft == [.ready(M.Ready(version: 1, pid: 7, name: "Picker"))])
         // A cmux that places a canvas says so in hello; an older one's hello reads as no canvas.
         let geometry = M.Geometry(width: 1, height: 2, screenX: 3, screenY: 4, scale: 2)
         let appearance = M.Appearance(dark: true, background: "#000000", foreground: "#ffffff", accent: "#0000ff")
@@ -303,6 +303,6 @@ struct RemoteLayerFramingTests {
         let appearance = M.Appearance(dark: false, background: "#000000", foreground: "#ffffff", accent: "#ff0000")
         #expect(M.Hello(geometry: geometry, appearance: appearance, focused: false, active: false).version == remoteLayerProtocolVersion)
         #expect(M.Ready(pid: 1, name: "x").version == remoteLayerProtocolVersion)
-        #expect(remoteLayerProtocolVersion == 1)
+        #expect(remoteLayerProtocolVersion == 2)
     }
 }

@@ -188,7 +188,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 let message = || {
                     hub.session_update_encodes.fetch_add(1, Ordering::Relaxed);
                     let mut params = rec.msg.get("params").cloned().unwrap_or(json!({}));
-                    params.set("sessionId", Value::String(ev.session_id.clone()));
+                    params.set("sessionId", Value::String(ev.session_id.as_str().to_owned()));
                     crate::hub::merge_mux_meta(
                         &mut params,
                         json!({"seq": rec.seq, "at": rec.at, "kind": rec.kind}),

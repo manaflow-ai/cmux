@@ -20,9 +20,18 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 # Base comparisons may use the intact pre-extraction layout.
 if [ ! -f crates/cmux-startup-timings/Cargo.toml ]; then

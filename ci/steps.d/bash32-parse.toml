@@ -17,6 +17,7 @@ inputs = [
   "**/*.sh",
   "scripts/ci/build-bash32.sh",
   "scripts/ci/check-bash32-parse.sh",
+  "scripts/ci/bash32_comsub_check.py",
   "tests/test_bash32_parse_guard.sh",
   ".github/workflows/signing-keychain-macos.yml",
 ]

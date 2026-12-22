@@ -25,13 +25,13 @@ public final class RemoteLayerCmux {
     /// ``RemoteLayerMessage/AccessLevel``: `.none`, `.see` or `.control`, in that order.
     public typealias Access = RemoteLayerMessage.AccessLevel
 
-    /// The level in effect now. `.none` until cmux says otherwise, and again once the pane closes.
+    /// The level in effect now. `.none` until cmux says otherwise, and again once the helper disconnects.
     public private(set) var access: Access = .none
     /// Why a level the person granted is not in effect: `preview` (a new local build the person has not accepted yet),
     /// `not_sealed` (the app's code is not sealed), or nil.
     public private(set) var blocked: String?
     /// Whether this cmux offers itself to helpers at all. False with an older cmux (its `hello` has no `cmux`) and
-    /// while no pane is connected: every call then fails with `unavailable`.
+    /// while the helper is disconnected: every call then fails with `unavailable`.
     public private(set) var isAvailable = false
     /// ``access`` or ``blocked`` changed. Called on the main actor.
     public var onAccess: ((Access) -> Void)?
@@ -41,7 +41,7 @@ public final class RemoteLayerCmux {
     private var cli: String?
     private var env: [String: String] = [:]
     private var nextCall = 0
-    /// Sends a message to cmux on the pane's connection; nil while no pane is connected.
+    /// Sends a message to cmux on the helper's connection; nil while the helper is disconnected.
     var send: ((RemoteLayerMessage) -> Void)?
     /// ``requestAccess(_:)`` calls waiting for cmux, by request id (RemoteLayerCmuxRequest.swift).
     var requests: [Int: Request] = [:]
@@ -60,7 +60,7 @@ public final class RemoteLayerCmux {
     /// The methods are the ones `cmux app call METHOD` reaches, and are as stable as that is. cmux checks the app's
     /// level for each: a `see` app reads, a `control` app also changes.
     ///
-    /// - Throws: ``CmuxError``. `unavailable`: an older cmux, no pane connected, or cmux cannot be reached.
+    /// - Throws: ``CmuxError``. `unavailable`: an older cmux, helper disconnected, or cmux cannot be reached.
     ///   `helper_access`: the app has no access (thrown at once, nothing is sent), or the method needs a higher level.
     ///   `person_only`: only the person may do this. Any other code is the method's own.
     public func call(_ method: String, _ params: [String: CmuxJSON] = [:]) async throws -> CmuxJSON {
@@ -118,7 +118,7 @@ public final class RemoteLayerCmux {
     /// saves the trip and gives a clear message.
     func checkAccess() throws {
         guard isAvailable else {
-            throw CmuxError(code: "unavailable", message: "this cmux does not offer itself to helper apps, or no pane is connected")
+            throw CmuxError(code: "unavailable", message: "this cmux does not offer itself to helper apps, or the helper is disconnected")
         }
         guard access != Access.none else {
             let reason = blocked.map { " (blocked: \($0))" } ?? ""
@@ -126,7 +126,7 @@ public final class RemoteLayerCmux {
         }
     }
 
-    // MARK: What cmux says (the pane's connection, RemoteLayerHelper)
+    // MARK: What cmux says (the helper's connection, RemoteLayerHelper)
 
     /// A pane connected: `send` reaches cmux on its connection.
     func connected(_ send: @escaping (RemoteLayerMessage) -> Void) {
@@ -152,7 +152,7 @@ public final class RemoteLayerCmux {
         finishRequests(answered: message.request)
     }
 
-    /// The pane closed: nothing is known until the next one connects.
+    /// The helper disconnected. A surface closing does not reset its access.
     func disconnected() {
         send = nil
         reset()

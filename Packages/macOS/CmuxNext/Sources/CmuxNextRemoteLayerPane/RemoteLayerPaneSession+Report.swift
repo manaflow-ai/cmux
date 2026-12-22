@@ -24,6 +24,7 @@ extension RemoteLayerPaneSession {
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                 "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
+                "frames_unseen": view.frameNudge.unseen,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
                 "preview": previewing]
         return state.merging(resizing.report) { mine, _ in mine }.merging(access.report) { mine, _ in mine }
@@ -66,6 +67,10 @@ extension RemoteLayerPaneSession {
     /// ``refreshAccess()``, done when it returns. `request`, `answer`: the helper's `accessRequest` this answers
     /// (`granted`, `declined`, `timed_out` or `refused`); the helper is then told even when nothing changed.
     func readAccess(answering request: Int? = nil, _ answer: String? = nil) async {
+        if let runtime {
+            await runtime.refreshAccess(answering: request, answer)
+            return
+        }
         let pid = pid
         if pid > 0 {
             let (standing, facts) = await launcher.standing(of: pid)

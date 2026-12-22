@@ -331,6 +331,23 @@ struct RemoteLayerControlMethodsTests {
         #expect(await program.value == .declined)
     }
 
+    /// `remoteLayer.helpers.check` hashes a whole signed bundle: it has its own deadline, not the control plane's
+    /// 2 seconds (`cmux helper check --json` failed with "did not finish within 1904 ms"), and it ends before the 45
+    /// seconds the CLI waits, so the caller hears cmux's answer.
+    @Test func aHelperCheckOutlastsTheControlPlaneDeadline() throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let methods = RemoteLayerControlMethods.make(panes, appBundle: URL(filePath: "/nonexistent.app"), caller: { _ in nil },
+                                                     open: { _, _ in [:] })
+        let check = try #require(methods.first { $0.name == "remoteLayer.helpers.check" })
+        guard case .fixed(let limit) = check.deadline else {
+            Issue.record("remoteLayer.helpers.check runs under the control plane's 2 s deadline")
+            return
+        }
+        #expect(limit == RemoteLayerControlMethods.checkWait)
+        #expect(limit >= .seconds(30))
+        #expect(limit < .seconds(45))
+    }
+
     /// The card gives up before the request's deadline, so the caller always hears the answer.
     @Test func theCardEndsBeforeTheCallersDeadline() {
         #expect(RemoteLayerApprovalPrompt().lifetime < RemoteLayerControlMethods.personWait)

@@ -4,6 +4,10 @@
 use super::*;
 
 pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
+    helper_doctor_help: "doctor は署名、要求する権限、描画、応答性、アイドル時のリソース使用量を確認します。追加済みまたは同梱のヘルパーだけを、cmux へのアクセス権なしで実行します。--json で失敗時も完全なレポートを表示できます。",
+    helper_doctor_passed: "ヘルパーの診断に合格しました。",
+    helper_doctor_failed: "ヘルパーの診断に失敗しました。",
+    helper_doctor_fix: "対処法",
     action_describe_usage: "使い方: cmux action describe <アクション ID または CLI 名>",
     action_run_usage: "使い方: cmux action run <アクション ID または CLI 名> [--target ID] [--<引数> 値]... [--wait]\n       cmux action run - [--no-wait] [--no-atomic] < ops\n         (標準入力: action.run のパラメーターの JSON 配列、または 1 行に 1 つの JSON オブジェクト:\n         {\"action\": ID, \"target\": ID, \"args\": {...}}。1 つのトランザクションとして順に実行します。\n         実行前にすべての操作を検査し、アプリは 1 フレームで適用します。\n         1 トランザクションは最大 64 操作です。--no-atomic はそれを超える分を連続したトランザクションで適用します)",
     action_batch_stdin: "action run -: 標準入力を読めません: {error}",

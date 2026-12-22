@@ -546,8 +546,9 @@ jobs:
     needs: [changes]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
-    # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'inventory') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # into feat-cmux-next runs ci/steps.d/cmux-tui-installers-unit.toml + spec-checks + sdk-bindings-codegen instead;
+    # the post-merge batch (workflow_call), pushes, dispatches, and non-feat-cmux-next PRs still run here.
+    if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'inventory') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-tui-spec/inventory'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10 # the machine join test runs its suite under three shells (about 4 min on a lane VM)
     steps:
@@ -599,8 +600,9 @@ jobs:
     needs: [changes]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
-    # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'api-compat') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # into feat-cmux-next runs [step.api-compat-surface] in ci/steps.toml instead; the post-merge batch
+    # (workflow_call), pushes, dispatches, and non-feat-cmux-next PRs still run here.
+    if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'api-compat') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     steps:
@@ -774,7 +776,7 @@ jobs:
         with:
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-acpmux-lib-test-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: cmux-tui-acpmux-lib-test-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
           # Save even when the tip's tests are red: a red tip saved nothing, so every pull request built cold.
           cache-on-failure: true
@@ -799,7 +801,7 @@ jobs:
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
           # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
+          prefix="cmux-tui-spec-acpmux-tests-cargo-v2-$workspace-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -849,10 +851,20 @@ jobs:
           # caller's count, cargo-mem-env.sh also compiles the giant crates one at a time, which keeps memory safe.
           unset CARGO_BUILD_JOBS
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+            && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+            has_linker=0
+            while IFS= read -r v; do
+              [[ -n "$v" ]] || continue
+              if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then has_linker=1; break; fi
+              if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then has_linker=1; break; fi
+            done < <(compgen -v CARGO_TARGET_ || true)
+            if (( has_linker == 0 )); then export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"; fi
+          fi
           # 38 of the job's 45 min: a build cut off here fails the step rather than having the job cancelled, so
           # rust-cache (cache-on-failure) still saves the crates it built and the next run picks up from there.
           rc=0
-          timeout -k 30 38m cargo test --locked -p acpmux --lib -- protocol:: 2>&1 | tee "$log" || rc=$?
+          timeout -k 30 38m cargo test --profile fast-test --locked -p acpmux --lib -- protocol:: 2>&1 | tee "$log" || rc=$?
           if [[ $rc -eq 124 || $rc -eq 137 ]]; then
             echo "::error title=acpmux protocol tests::the cold build ran past its 38 min budget; the crates built so far are saved for the next run (a feat-cmux-next push), so run it again"
             exit 1
@@ -1098,7 +1110,7 @@ jobs:
         with:
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-acpmux-tests-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: cmux-tui-acpmux-tests-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
           # Save even when the tip's tests are red: a red tip saved nothing, so every pull request built cold.
           cache-on-failure: true
@@ -1124,7 +1136,7 @@ jobs:
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
           # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
+          prefix="cmux-tui-spec-acpmux-tests-cargo-v2-$workspace-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -1161,6 +1173,19 @@ jobs:
           path: ${{ steps.r2-cargo-key.outputs.registry }}
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
+
+      - name: Enable lld linker when available
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        shell: bash
+        run: |
+          [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 || exit 0
+          [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]] || exit 0
+          while IFS= read -r v; do
+            [[ -n "$v" ]] || continue
+            if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then exit 0; fi
+            if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then exit 0; fi
+          done < <(compgen -v CARGO_TARGET_ || true)
+          echo "RUSTFLAGS=${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
 
       - name: cargo test -p acpmux --lib --test hub_integration
         id: test
@@ -1271,15 +1296,15 @@ jobs:
           # every -p, so cargo resolves the same features and rebuilds nothing;
           # the integration tests print as they run and the libraries' log follows them.
           run_all() {
-            bounded 60 cargo test "${suites[@]}" --no-run 2>&1 || return 1
+            bounded 60 cargo test --profile fast-test "${suites[@]}" --no-run 2>&1 || return 1
             local libs=0 tests=0
             # Each package's library binary runs at once with the others (RFD 0016, one shard per
             # workspace member group): `cargo test --lib` ran acpmux's (~431 s) and then
             # acpmux-book's (~208 s). The log reads as cargo prints it, one binary after another.
-            bounded 60 ../scripts/ci/cargo-lib-tests-at-once.sh "$RUNNER_TEMP/acpmux-tests-lib" "${pkgs[@]}" -- "${skip[@]}" \
+            bounded 60 ../scripts/ci/cargo-lib-tests-at-once.sh "$RUNNER_TEMP/acpmux-tests-lib" --profile fast-test "${pkgs[@]}" -- "${skip[@]}" \
               > "$RUNNER_TEMP/acpmux-tests-lib.log" 2>&1 &
             local lib_pid=$!
-            bounded 60 cargo test "${pkgs[@]}" "${targets[@]}" --no-fail-fast -- "${skip[@]}" 2>&1 || tests=$?
+            bounded 60 cargo test --profile fast-test "${pkgs[@]}" "${targets[@]}" --no-fail-fast -- "${skip[@]}" 2>&1 || tests=$?
             wait "$lib_pid" || libs=$?
             cat "$RUNNER_TEMP/acpmux-tests-lib.log"
             if (( libs == 124 || libs == 137 )); then
@@ -1331,7 +1356,7 @@ jobs:
           # Many failures at once are no flake: the retry runs only a few, alone.
           if (( ${#todo[@]} > 0 && ${#todo[@]} <= 30 )); then
             echo "::group::retry ${#todo[@]} failing test(s) alone on the head"
-            bounded 30 cargo test "${suites[@]}" -- --exact --test-threads=1 "${todo[@]}" > "$retry_log" 2>&1 || true
+            bounded 30 cargo test --profile fast-test "${suites[@]}" -- --exact --test-threads=1 "${todo[@]}" > "$retry_log" 2>&1 || true
             cat "$retry_log"
             echo "::endgroup::"
             # A test that passed alone is a flake already: only the rest need the merge parent.
@@ -1373,7 +1398,7 @@ jobs:
                   base_suites+=(--test "${suites[i]}")
                 fi > /dev/null
               done
-              bounded 30 cargo test "${base_suites[@]}" -- --exact "${names[@]}" > "$base_log" 2>&1 || true
+              bounded 30 cargo test --profile fast-test "${base_suites[@]}" -- --exact "${names[@]}" > "$base_log" 2>&1 || true
               # The head again before anything else reads the checkout (the verdict script, the saves below).
               git -C "$GITHUB_WORKSPACE" checkout -q -f --detach "$head_sha" ||
                 { echo "::error title=$JOB::could not check the head out again after the merge parent replay"; exit 1; }
@@ -1399,7 +1424,7 @@ jobs:
           # bought nothing, and the release build was a second full build of acpmux and every
           # dependency beside the test step's; under the test profile it reuses the test step's build.
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo bench -q --profile test --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client \
+          cargo bench -q --profile fast-test --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client \
             -p acpmux-core -p acpmux-list-types --bench v2 -- --output "$output"
           python3 - "$output" <<'PY'
           import json, sys
@@ -1429,7 +1454,7 @@ jobs:
           code=0
           log="$RUNNER_TEMP/acpmux-v2-pr08.log"
           timeout --signal=TERM --kill-after=30s 420s \
-            cargo test -q --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core \
+            cargo test -q --profile fast-test --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core \
             -p acpmux-list-types --lib -- link_v2::gates::v2_pr08_ --ignored --nocapture --test-threads=1 \
             > "$log" 2>&1 || code=$?
           grep -E '^V2_GATE |test result|panicked|FAILED|^error' "$log" || tail -40 "$log"
@@ -1632,7 +1657,7 @@ jobs:
         with:
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-acpmux-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: cmux-tui-acpmux-sim-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
           # Save even when the tip's tests are red: a red tip saved nothing, so every pull request built cold.
           cache-on-failure: true
@@ -1654,7 +1679,7 @@ jobs:
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
           # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
+          prefix="cmux-tui-spec-acpmux-tests-cargo-v2-$workspace-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -1703,7 +1728,17 @@ jobs:
         run: |
           set -o pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p acpmux --features sim --test sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
+          if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+            && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+            has_linker=0
+            while IFS= read -r v; do
+              [[ -n "$v" ]] || continue
+              if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then has_linker=1; break; fi
+              if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then has_linker=1; break; fi
+            done < <(compgen -v CARGO_TARGET_ || true)
+            if (( has_linker == 0 )); then export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"; fi
+          fi
+          cargo test --profile fast-test --locked -p acpmux --features sim --test sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
           grep -E '^sim: ' "$RUNNER_TEMP/sim.log" >> "$GITHUB_STEP_SUMMARY" || true
 
       # The clippy job builds without `--features sim`, so the simulation's code and the
@@ -1808,7 +1843,7 @@ jobs:
         with:
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-carrier-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.rust-day.outputs.day }}
+          shared-key: cmux-tui-carrier-sim-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.rust-day.outputs.day }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
           # Save even when the tip's tests are red: a red tip saved nothing, so every pull request built cold.
           cache-on-failure: true
@@ -1827,7 +1862,17 @@ jobs:
         run: |
           set -o pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p cmux-remote --test carrier_sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
+          if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+            && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+            has_linker=0
+            while IFS= read -r v; do
+              [[ -n "$v" ]] || continue
+              if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then has_linker=1; break; fi
+              if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then has_linker=1; break; fi
+            done < <(compgen -v CARGO_TARGET_ || true)
+            if (( has_linker == 0 )); then export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"; fi
+          fi
+          cargo test --profile fast-test --locked -p cmux-remote --test carrier_sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
           grep -E '^sim: ' "$RUNNER_TEMP/sim.log" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Record this green result for its input tree
@@ -2069,7 +2114,7 @@ jobs:
         with:
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-carrier-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: cmux-tui-carrier-sim-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
           add-rust-environment-hash-key: false
 
@@ -2087,7 +2132,17 @@ jobs:
         working-directory: cmux-tui
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p cmux-remote-web
+          if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+            && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+            has_linker=0
+            while IFS= read -r v; do
+              [[ -n "$v" ]] || continue
+              if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then has_linker=1; break; fi
+              if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then has_linker=1; break; fi
+            done < <(compgen -v CARGO_TARGET_ || true)
+            if (( has_linker == 0 )); then export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"; fi
+          fi
+          cargo test --profile fast-test --locked -p cmux-remote-web
 
       # The same handshake from a real browser: the release wasm, bound by wasm-bindgen at the
       # Cargo.lock version, loads in Playwright's Chromium and talks to examples/ws_daemon.rs.

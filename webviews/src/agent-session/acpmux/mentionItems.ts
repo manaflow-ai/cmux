@@ -206,19 +206,39 @@ function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], que
 /// `@id` naming one outside code (a fenced block or an inline span is literal text, never a
 /// mention). One guest per send: each guest request spends the send's one gesture. Only that
 /// token leaves the question, so a file's `@path` and the rest of the text stay as written.
+const CODE_SPAN_RE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g;
+const NON_NEWLINE_RE = /[^\n]/g;
+const AT_MENTION_RE = /(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g;
+const PATH_CHAR_RE = /[./]/;
+
+function pathBasenameEquals(path: string, lowerTarget: string): boolean {
+  const end = path.endsWith("/") ? path.length - 1 : path.length;
+  if (end === 0) return lowerTarget.length === 0;
+  const start = path.lastIndexOf("/", end - 1) + 1;
+  if (end - start > lowerTarget.length) return false;
+  return path.slice(start, end).toLowerCase() === lowerTarget;
+}
+
 export function guestMention(
   text: string,
   catalog: readonly AcpmuxSnapshot["catalog"][number][],
 ): { harnessId: string; question: string } | undefined {
+  if (!text.includes("@") || catalog.length === 0) return undefined;
   // Quoted reply text in a response annotations block never names a guest: only the person's words do.
   text = withoutAnnotationsBlock(text);
-  const outsideCode = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g, (code) => code.replace(/[^\n]/g, " "));
-  for (const match of outsideCode.matchAll(/(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g)) {
+  if (!text.includes("@")) return undefined;
+  const outsideCode =
+    text.includes("`") || text.includes("~~~")
+      ? text.replace(CODE_SPAN_RE, (code) => code.replace(NON_NEWLINE_RE, " "))
+      : text;
+  AT_MENTION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AT_MENTION_RE.exec(outsideCode)) !== null) {
     const id = match[2]!.toLowerCase();
     if (TOOL_IDS.has(id)) continue;
     const entry = catalog.find((candidate) => candidate.id.toLowerCase() === id && canBeGuest(candidate));
     if (!entry) continue;
-    const start = match.index! + match[1]!.length;
+    const start = match.index + match[1]!.length;
     const question = `${text.slice(0, start)}${text.slice(start + 1 + match[2]!.length)}`.trim();
     return { harnessId: entry.id, question };
   }
@@ -322,51 +342,94 @@ export function mentionItems({
     const indexes = named ? Array.from({ length: text.length }, (_, index) => index) : [];
     return { kind: "tool", key: `tool:${tool.id}`, toolId: tool.id, icon: tool.icon, name: textRuns(label, indexes) };
   });
-  const known = new Set(files.map((file) => file.path));
-  const matching = (entry: RecentMention) => !text || fuzzyIndices(text, entry.path) !== undefined;
-  const recentFiles = recent
-    .filter((entry) => entry.kind === "file" && !known.has(entry.path) && matching(entry))
-    .map((entry): FileMatch => ({ path: entry.path, ...(text ? { matches: fuzzyIndices(text, entry.path) } : {}) }));
+  const known = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) known.add(files[i]!.path);
+  const recentFiles: FileMatch[] = [];
+  for (let i = 0; i < recent.length; i += 1) {
+    const entry = recent[i]!;
+    if (entry.kind !== "file" || known.has(entry.path)) continue;
+    if (!text) {
+      recentFiles.push({ path: entry.path });
+      continue;
+    }
+    const matches = fuzzyIndices(text, entry.path);
+    if (matches !== undefined) recentFiles.push({ path: entry.path, matches });
+  }
   // A bare @ leads with recent picks; once there is a query, the host's own results come first.
-  const allFiles = text ? [...files, ...recentFiles] : [...recentFiles, ...files];
+  const allFiles = recentFiles.length === 0 ? files : text ? [...files, ...recentFiles] : [...recentFiles, ...files];
   const searchedFolders = folderItems(allFiles, text);
-  const shownFolders = new Set(searchedFolders.flatMap((item) => (item.kind === "folder" ? [item.path] : [])));
-  const recentFolders = recent
-    .filter((entry) => entry.kind === "folder" && !shownFolders.has(entry.path) && matching(entry))
-    .map((entry): MentionItem => {
-      const indexes = text ? fuzzyIndices(text, entry.path) : undefined;
-      return { kind: "folder", key: `folder:${entry.path}`, path: entry.path, ...matchRuns(entry.path, indexes) };
-    });
+  const shownFolders = new Set<string>();
+  for (let i = 0; i < searchedFolders.length; i += 1) {
+    const item = searchedFolders[i]!;
+    if (item.kind === "folder") shownFolders.add(item.path);
+  }
+  const recentFolders: MentionItem[] = [];
+  for (let i = 0; i < recent.length; i += 1) {
+    const entry = recent[i]!;
+    if (entry.kind !== "folder" || shownFolders.has(entry.path)) continue;
+    if (!text) {
+      recentFolders.push({
+        kind: "folder",
+        key: `folder:${entry.path}`,
+        path: entry.path,
+        ...matchRuns(entry.path, undefined),
+      });
+      continue;
+    }
+    const indexes = fuzzyIndices(text, entry.path);
+    if (indexes !== undefined) {
+      recentFolders.push({
+        kind: "folder",
+        key: `folder:${entry.path}`,
+        path: entry.path,
+        ...matchRuns(entry.path, indexes),
+      });
+    }
+  }
   // A short word lists only a file or folder it names exactly (`@go`, a root file `go`): specific
   // enough, while a short word's partial matches would bury the plugins.
-  const exactly = (path: string) =>
-    (path.replace(/\/$/, "").split("/").pop() ?? "").toLowerCase() === text.toLowerCase();
-  const paths = !wantsFiles
-    ? text
-      ? [
-          ...[...searchedFolders, ...recentFolders].filter((item) => item.kind === "folder" && exactly(item.path)),
-          ...allFiles
-            .filter((file) => exactly(file.path))
-            .map((file): MentionItem => ({
-              kind: "file",
-              key: `file:${file.path}`,
-              path: file.path,
-              ...matchRuns(file.path, file.matches),
-            })),
-        ]
-      : []
-    : [
-        ...(text ? [...searchedFolders, ...recentFolders] : [...recentFolders, ...searchedFolders]),
-        ...allFiles.map((file): MentionItem => ({
-          kind: "file",
-          key: `file:${file.path}`,
-          path: file.path,
-          ...matchRuns(file.path, file.matches),
-        })),
-      ];
+  const paths: MentionItem[] = [];
+  if (!wantsFiles) {
+    if (text) {
+      const lowerText = text.toLowerCase();
+      for (let i = 0; i < searchedFolders.length; i += 1) {
+        const item = searchedFolders[i]!;
+        if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
+      }
+      for (let i = 0; i < recentFolders.length; i += 1) {
+        const item = recentFolders[i]!;
+        if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
+      }
+      for (let i = 0; i < allFiles.length; i += 1) {
+        const file = allFiles[i]!;
+        if (pathBasenameEquals(file.path, lowerText)) {
+          paths.push({
+            kind: "file",
+            key: `file:${file.path}`,
+            path: file.path,
+            ...matchRuns(file.path, file.matches),
+          });
+        }
+      }
+    }
+  } else {
+    const firstFolders = text ? searchedFolders : recentFolders;
+    const secondFolders = text ? recentFolders : searchedFolders;
+    for (let i = 0; i < firstFolders.length; i += 1) paths.push(firstFolders[i]!);
+    for (let i = 0; i < secondFolders.length; i += 1) paths.push(secondFolders[i]!);
+    for (let i = 0; i < allFiles.length; i += 1) {
+      const file = allFiles[i]!;
+      paths.push({
+        kind: "file",
+        key: `file:${file.path}`,
+        path: file.path,
+        ...matchRuns(file.path, file.matches),
+      });
+    }
+  }
   const extensionRows = extensionItems(extension, text);
   if (extensionFirst) return [...extensionRows, ...toolRows, ...harnessRows, ...paths];
-  if (/[./]/.test(text)) return [...paths, ...toolRows, ...harnessRows, ...extensionRows];
+  if (PATH_CHAR_RE.test(text)) return [...paths, ...toolRows, ...harnessRows, ...extensionRows];
   // The plugins lead, typed word or not, as Codex's @ lists them first (Lucas 2026-11-21): `@c` is
   // Computer Use before a guest harness; files follow, and a word that names no plugin lists only them.
   return [...toolRows, ...harnessRows, ...extensionRows, ...paths];

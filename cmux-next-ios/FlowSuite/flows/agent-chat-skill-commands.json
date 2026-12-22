@@ -1,0 +1,16 @@
+{
+  "id": "agent-chat-skill-commands",
+  "title": "Type / in an agent chat: the agent's own commands and skills are listed beside cmux's, on attach and live.",
+  "source": [
+    "regression:agent-chat-skill-commands"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/SessionStateTests",
+    "CmuxMobileLiveTests/ElevationTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/SessionStateTests.swift"
+  ]
+}
