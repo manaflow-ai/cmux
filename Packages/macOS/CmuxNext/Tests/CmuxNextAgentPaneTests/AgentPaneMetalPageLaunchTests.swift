@@ -79,7 +79,8 @@ struct AgentPaneMetalPageLaunchTests {
         let chat = try Replay("stopped")
         try await chat.play("streaming")
         let lines = chat.lines
-        var late = try #require(try JSONSerialization.jsonObject(with: Data(try #require(chat.step("stopped").posts.first).utf8)) as? [String: Any])
+        let last = try #require(try chat.step("stopped").posts.first)
+        var late = try #require(try JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
         late["n"] = 5
         #expect(await chat.post(try AgentPaneMetalStreamReplay.frame(late)) == true)
         await chat.drawn()
