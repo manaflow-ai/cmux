@@ -31,8 +31,13 @@ public struct TerminalInputRouter: Sendable {
     /// its modifiers, `unmodified` the text without any modifier.
     public mutating func pressBegan(usage: UInt16, mods: TerminalKeyMods, characters: String,
                                     unmodified: String) -> Press {
-        // App commands (Command) and input methods come first.
-        if markedText != nil || mods.contains(.command) { return .system }
+        // Input methods come first, then the Mac terminal's Command line editing (⌘⌫ ⌘← ⌘→),
+        // then app commands (every other Command key).
+        if markedText != nil { return .system }
+        if mods == .command, let letter = Self.commandLineEdit(usage: usage) {
+            return .handled(Array(chord(letter, mods: []).prefix(1)))
+        }
+        if mods.contains(.command) { return .system }
         var mods = mods
         if !optionAsMeta { mods.remove(.alternate) }
         let special = TerminalHIDUsage.isSpecial(usage)
@@ -128,6 +133,18 @@ public struct TerminalInputRouter: Sendable {
         sticky.tap(modifier, at: time)
     }
 
+    /// The Mac terminal's line editing on Command (Ghostty's macOS default keybinds, "natural text
+    /// editing"; classic cmux iOS): ⌘⌫ is ^U (delete to the line's start), ⌘← ^A (line start), ⌘→ ^E
+    /// (line end). Nil for any other key.
+    static func commandLineEdit(usage: UInt16) -> Character? {
+        switch usage {
+        case TerminalHIDUsage.backspace: "u"
+        case TerminalHIDUsage.left: "a"
+        case TerminalHIDUsage.right: "e"
+        default: nil
+        }
+    }
+
     /// Press and release of a physical key with the sticky modifiers plus `extra`.
     /// A sticky ⌘ is the Mac terminal's line editing (classic cmux iOS):
     /// ⌘← is ^A (line start), ⌘→ is ^E (line end); on any other key it is dropped.
@@ -135,8 +152,7 @@ public struct TerminalInputRouter: Sendable {
         var mods = stickyMods()
         if mods.contains(.command) {
             mods.remove(.command)
-            if usage == TerminalHIDUsage.left { return chord("a", mods: mods) }
-            if usage == TerminalHIDUsage.right { return chord("e", mods: mods) }
+            if let letter = Self.commandLineEdit(usage: usage) { return chord(letter, mods: mods) }
         }
         mods.formUnion(extra)
         let event = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(usage), mods: mods)
@@ -172,7 +188,10 @@ public struct TerminalInputRouter: Sendable {
     /// Press and release of one key with the sticky modifiers.
     private mutating func press(usage: UInt16, text: String?) -> [TerminalInputAction] {
         var mods = stickyMods()
-        mods.remove(.command)
+        if mods.contains(.command) {
+            mods.remove(.command)
+            if let letter = Self.commandLineEdit(usage: usage) { return chord(letter, mods: mods) }
+        }
         let event = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(usage), mods: mods, text: text)
         return [.key(event), .key(event.released)]
     }

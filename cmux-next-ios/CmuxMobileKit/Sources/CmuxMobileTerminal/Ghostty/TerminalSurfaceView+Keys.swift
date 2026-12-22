@@ -29,6 +29,12 @@ extension TerminalSurfaceView {
         navigationInputs.contains { $0.usage == usage }
     }
 
+    /// Command alone on a key of the Mac terminal's line editing (⌘⌫ ⌘← ⌘→).
+    static func isCommandLineEdit(_ key: UIKey) -> Bool {
+        TerminalKeyMods(key.modifierFlags) == .command
+            && TerminalInputRouter.commandLineEdit(usage: UInt16(truncatingIfNeeded: key.keyCode.rawValue)) != nil
+    }
+
     /// The navigation key commands (none while an input method composes).
     func navigationKeyCommands() -> [UIKeyCommand]? {
         guard input.markedText == nil else { return nil }
@@ -61,8 +67,9 @@ extension TerminalSurfaceView {
                 continue
             }
             let usage = UInt16(truncatingIfNeeded: key.keyCode.rawValue)
-            // Navigation keys arrive through their key commands.
-            if Self.isNavigation(usage) { continue }
+            // Navigation keys arrive through their key commands; ⌘← and ⌘→ have none (they are
+            // the router's line editing, `commandLineEdit`).
+            if Self.isNavigation(usage), !Self.isCommandLineEdit(key) { continue }
             switch input.pressBegan(usage: usage, mods: TerminalKeyMods(key.modifierFlags), characters: key.characters,
                                     unmodified: key.charactersIgnoringModifiers) {
             case .system:
@@ -81,7 +88,8 @@ extension TerminalSurfaceView {
         for press in presses {
             if let actions = handledPresses.removeValue(forKey: ObjectIdentifier(press)) {
                 perform(input.pressEnded(actions))
-            } else if let key = press.key, Self.isNavigation(UInt16(truncatingIfNeeded: key.keyCode.rawValue)) {
+            } else if let key = press.key, Self.isNavigation(UInt16(truncatingIfNeeded: key.keyCode.rawValue)),
+                      !Self.isCommandLineEdit(key) {
                 continue
             } else {
                 unhandled.insert(press)
