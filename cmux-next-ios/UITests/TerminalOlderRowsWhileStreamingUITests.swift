@@ -597,9 +597,9 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     }
 
     /// Flick after flick up through the rows held, and on at the top once the copy is full: for as
-    /// long on every host, or (`untilHeld`) until output waits for the reader there. What waits is
-    /// the agent's output of every second at the top, and past 6 MiB it goes: a slow host's flicks
-    /// alone took it over that.
+    /// long on every host, or (`untilHeld`) until output waits for the reader there and the page
+    /// rests on the oldest row itself. What waits is the agent's output of every second at the top,
+    /// and past 6 MiB it goes: a slow host's flicks alone took it over that.
     @MainActor
     private func flickToTheOldestRowsHeld(_ app: XCUIApplication, untilHeld: Bool = false, onTheWay: () -> Void = {}) {
         let phase = app.staticTexts["flood-bench.phase"]
@@ -615,16 +615,16 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
         hold(1)
         Self.withoutIdleWaits {
-            // (Held from three pages of rows below the first: one more burst goes to the first.)
-            var held = false
+            // (Held from three pages of rows below the first: one more burst goes to the first, and
+            // on a slow host one was 543 rows short.)
             for burst in 0..<14 {
                 for _ in 0..<8 {
                     top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
                 }
                 hold(1)
                 if burst == 3 { onTheWay() }
-                if held { break }
-                held = untilHeld && app.staticTexts["flood-bench.hold"].exists
+                let held = app.staticTexts["flood-bench.hold"]
+                if untilHeld, held.exists, held.label == "first row" { break }
             }
         }
     }

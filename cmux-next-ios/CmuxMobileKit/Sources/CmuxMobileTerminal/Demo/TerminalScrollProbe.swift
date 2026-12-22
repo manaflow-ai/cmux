@@ -194,6 +194,8 @@ public final class TerminalScrollProbe {
     private var counters: [String: Int] = [:]
     /// Output waited for a reader on a full copy's oldest rows (`reader-hold`) in this run.
     public private(set) var heldOutput = false
+    /// The page came to rest on the oldest row after that.
+    public private(set) var restedAtHeldFirstRow = false
     private var token: FrameClock.Token?
     private var observer: CFRunLoopObserver?
     private var lastTick: CFTimeInterval = 0
@@ -513,9 +515,14 @@ public final class TerminalScrollProbe {
         if name == "reader-hold" { heldOutput = true }
     }
 
-    /// Ghostty pruned or the screen renumbered its rows by `rows` (negative: up).
-    public func rowsShifted(by rows: Int) {
+    /// Ghostty pruned or the screen renumbered its rows by `rows` (negative: up). `exact` false:
+    /// a viewport at the end reports how much the total shrank, not the page it dropped (the rows
+    /// written meanwhile are missing from it), so no row's number is known any more. Kept, the
+    /// numbers were off by those rows after each such prune, and a page that came back to rows
+    /// seen before it counted as misplaced for as long as it stayed.
+    public func rowsShifted(by rows: Int, exact: Bool = true) {
         guard rows != 0 else { return }
+        if !exact { known.removeAll(keepingCapacity: true) }
         var moved: [Int: UInt64] = [:]
         moved.reserveCapacity(known.count)
         for (row, signature) in known where row + rows >= 0 { moved[row + rows] = signature }
@@ -603,6 +610,7 @@ public final class TerminalScrollProbe {
             firstRow.run += 1
             firstRow.restFrames += 1
             if firstRow.run == 20 { firstRow.rests += 1 }
+            if firstRow.run >= 20, heldOutput { restedAtHeldFirstRow = true }
         } else {
             firstRow.run = 0
         }

@@ -2528,7 +2528,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func historyPruned(_ rows: Int) {
         sizingLog.notice("history pruned \(rows, privacy: .public) rows at the top (total \(self.scrollbar.total, privacy: .public)): rows held move up")
         #if DEBUG
-        TerminalScrollProbe.shared?.rowsShifted(by: -rows)
+        TerminalScrollProbe.shared?.rowsShifted(by: -rows, exact: scrollbar.offset < scrollbar.total - max(1, surfaceRows))
         probeCount("history-prune")
         #endif
         // Not a reflow's shrink (the grid's columns changed since the last report).

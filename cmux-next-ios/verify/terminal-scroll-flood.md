@@ -34,7 +34,7 @@ with `+flood` while output arrives:
 | Number | Meaning | Gate |
 | --- | --- | --- |
 | `blankFrames` | the band a person reads shows a row's height or more of background where the document has rows | 0 (`cat` under the flood: reported) |
-| `misplacedFrames` | scrollback rows never change, so a row's pixels must be the ones first seen for it; a frame placed at the wrong rows, or drawn for another viewport, shows others | 0 (agent cases) |
+| `misplacedFrames` | scrollback rows never change, so a row's pixels must be the ones first seen for it; a frame placed at the wrong rows, or drawn for another viewport, shows others. (The rows seen are forgotten when a following page's copy drops its oldest page: that report has no count of the rows dropped.) | 0 (agent cases) |
 | `readerMovedFrames` | while the page rests on rows the person scrolled to, they moved on screen | 0 |
 | `followBackFrames` | a following page went back up by more than a row and a half | 0 (agent cases) |
 | `unexpectedSteps` | a gesture left the page in the wrong state (a fling up must end `reading`, Jump to bottom `following`) | 0 |
