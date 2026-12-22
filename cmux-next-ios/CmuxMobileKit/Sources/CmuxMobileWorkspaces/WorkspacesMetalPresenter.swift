@@ -215,11 +215,13 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         return ((height * pixels) - 0.001).rounded(.up) / pixels
     }
 
-    /// From one baseline of a wrapped SwiftUI `Text` to the next: the font's line height rounded up to a whole point
-    /// (AX-L's 33 pt body: 39.38 → 40). With the line height alone a wrapped name's second line sat 2 px high and a
-    /// status line's 1 px, and every row under them as much again (`WorkspacesMetalLinePitchTests` measures `Text`).
+    /// From one baseline of a wrapped SwiftUI `Text` to the next: the text style's Dynamic Type line height, which a
+    /// style's font (`preferredFont(forTextStyle:)`, never a weight of it made by size) carries as its line height
+    /// plus its leading (body 17 pt: 22, AX-L 33 pt: 40, AX5 53 pt: 62). With the line height alone a wrapped name's
+    /// second line sat 2 px high at AX-L; rounded up, it sat 1-2 pt off at the other sizes
+    /// (`WorkspacesMetalLinePitchTests` measures `Text` at each size).
     static func linePitch(_ font: UIFont) -> CGFloat {
-        font.lineHeight.rounded(.up)
+        font.lineHeight + font.leading
     }
 
     /// How far inline pieces reach past a font's line: above its ascender and below its descender. A line holding

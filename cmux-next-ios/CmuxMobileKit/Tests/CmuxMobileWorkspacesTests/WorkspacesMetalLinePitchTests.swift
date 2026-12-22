@@ -6,7 +6,7 @@ import UIKit
 
 /// A wrapped name or status line is as tall in the Metal list as the cell's SwiftUI `Text`, line for line, at every
 /// Dynamic Type size: at AX-L each wrapped line sat 2 px (name) or 1 px (status) higher, and the rows under it as
-/// much again (4% of the screen's pixels differed).
+/// much again (4% of the screen's pixels differed); with the line height rounded up, 1-2 pt off at Large and AX4-5.
 @MainActor
 @Suite struct WorkspacesMetalLinePitchTests {
     static let sizes: [DynamicTypeSize] = [.large, .xxxLarge, .accessibility1, .accessibility2, .accessibility3,
@@ -44,7 +44,9 @@ import UIKit
         var mismatches = 0
         for size in Self.sizes {
             let type = presenter.type(Self.category(size).rawValue)
-            for (name, font, uiFont) in [("title", Font.body.weight(.semibold), type.bodySemibold),
+            // The Metal side measures with the style's font, as the presenter does (`textHeight(type.body, ...)`): a
+            // weight made by size (`bodySemibold`) has no leading, and SwiftUI's semibold body keeps the style's.
+            for (name, font, uiFont) in [("title", Font.body.weight(.semibold), type.body),
                                          ("status", Font.subheadline, type.subheadline)] {
                 var row = "\(size) \(name) pt=\(uiFont.pointSize) asc=\(uiFont.ascender) desc=\(uiFont.descender) "
                     + "lead=\(uiFont.leading) lh=\(uiFont.lineHeight)"
