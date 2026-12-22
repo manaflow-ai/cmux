@@ -62,3 +62,15 @@ pane narrower than the app's layout hides part of it, so the pane is now set to 
 - A public tool that merges accessibility and OCR runs next to our own Vision script, which stays the one judged by criterion 6.
 - If the lease does not last for 12 trials of every client, the plain client, cua-driver, agent-desktop and Peekaboo come
   first, and the report gives each count.
+
+**Amended 2026-12-22, fourth time. Before any result on fdf551db, and before any scored result at all.** An unscored round on
+a8552584 (`shakeH`: all five clients, once each, stopped after 35 tasks) and separate press probes found that Peekaboo presses
+a tab of cmux itself when asked for a checkbox in the pane, and says it worked. The pull request answered with fdf551db, where the elements report
+cmux's process and window. `direct` is now fdf551db. The rounds on cb1d7be8 and a8552584 stay in the raw data and in the
+report, and decide nothing. No task, check or limit changed.
+
+- A press that lands on cmux's own tabs counts as a wrong target (this check was added after that finding).
+- `copy` and `standalone` do not depend on the head, so their first session may run while the new build is made. After
+  that the sessions alternate as planned.
+- Each session runs the plain client, cua-driver, agent-desktop and Peekaboo first; mcp-server-macos-use, which takes longer than
+  the other four together, runs in sessions of its own afterwards.
