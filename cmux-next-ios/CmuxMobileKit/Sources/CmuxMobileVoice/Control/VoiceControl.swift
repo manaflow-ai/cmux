@@ -11,6 +11,7 @@ import Observation
 /// - It listens only while it is on screen: in the background, behind the app lock or during a phone call
 ///   the microphone is off, and it comes back by itself.
 /// - After ``quiet`` with nothing said it turns itself off.
+/// - Being offline, or a model or microphone that did not start, is tried again by itself.
 @MainActor
 @Observable
 public final class VoiceControl {
@@ -55,6 +56,8 @@ public final class VoiceControl {
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var settling: Task<Void, Never>?
     @ObservationIgnored private var silence: Task<Void, Never>?
+    @ObservationIgnored private var retrying: Task<Void, Never>?
+    @ObservationIgnored private var retried = 0
     @ObservationIgnored private var choices: [VoiceRequest] = []
     /// Why the microphone is off for now (in the background, the app lock).
     @ObservationIgnored private var holds: Set<Hold> = []
@@ -65,6 +68,8 @@ public final class VoiceControl {
     static let resultShown: Duration = .seconds(3)
     /// How long it listens with nothing said.
     nonisolated static let quiet: Duration = .seconds(300)
+    /// How often it tries again by itself after a failure: about five minutes of waits.
+    nonisolated static let retries = 14
     /// How many commands one breath may hold.
     static let stepsPerBreath = 6
 
@@ -90,6 +95,7 @@ public final class VoiceControl {
         guard navigator != nil, !isOn else { return }
         endOtherAudio?()
         heard = ""
+        retried = 0
         phase = .preparing(nil)
         listen()
     }
@@ -106,11 +112,17 @@ public final class VoiceControl {
         phase = .off
     }
 
-    /// Tries again after a failure.
-    public func retry() {
-        guard case .failed = phase else { return }
-        phase = .preparing(nil)
-        listen()
+    /// Tries again after `failure`, waiting longer each time. The reason stays on the bar until listening works. A
+    /// denied microphone is the person's to allow, in iOS Settings.
+    private func retry(after failure: VoiceFailure) {
+        guard failure != .microphoneDenied, retried < Self.retries else { return }
+        let wait = min(30, pow(2, Double(retried))) * Double.random(in: 0.8...1.2)
+        retried += 1
+        retrying = Task { [weak self, sleep] in
+            try? await sleep(.seconds(wait))
+            guard !Task.isCancelled, let self, self.phase == .failed(failure) else { return }
+            self.listen()
+        }
     }
 
     /// Turns the microphone off while `hold` lasts, and on again after the last one.
@@ -127,6 +139,9 @@ public final class VoiceControl {
             phase = .paused
         } else if phase == .paused {
             phase = .preparing(nil)
+            listen()
+        } else if case .failed(let failure) = phase, failure != .microphoneDenied {
+            retried = 0
             listen()
         }
     }
@@ -159,6 +174,7 @@ public final class VoiceControl {
 
     private func silenceMicrophone() {
         silence?.cancel()
+        retrying?.cancel()
         listening?.cancel()
         listening = nil
         listener?.stop()
@@ -168,10 +184,14 @@ public final class VoiceControl {
     private func hear(_ event: VoiceHeard) {
         guard holds.isEmpty else { return }
         switch event {
-        case .preparing(let fraction): phase = .preparing(fraction)
+        case .preparing(let fraction):
+            // Trying again keeps the reason up until there is something new to show.
+            if case .failed = phase, fraction == nil { return }
+            phase = .preparing(fraction)
         case .ready:
+            retried = 0
             switch phase {
-            case .preparing, .paused: phase = .listening
+            case .preparing, .paused, .failed: phase = .listening
             default: break
             }
             // Counted from here: the permission question and the model's download take the time they take.
@@ -198,6 +218,7 @@ public final class VoiceControl {
             silenceMicrophone()
             choices = []
             phase = .failed(failure)
+            retry(after: failure)
         }
     }
 

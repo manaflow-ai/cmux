@@ -21,7 +21,6 @@ public enum VoiceControlText {
     static var unsure: String { String(localized: "voiceControl.unsure", defaultValue: "Didn’t catch that", bundle: .module) }
     static var end: String { String(localized: "voiceControl.end", defaultValue: "End Voice", bundle: .module) }
     public static var start: String { String(localized: "voiceControl.start", defaultValue: "Control with Voice", bundle: .module) }
-    static var tryAgain: String { String(localized: "voiceControl.tryAgain", defaultValue: "Try Again", bundle: .module) }
     static var openSettings: String { String(localized: "voiceControl.openSettings", defaultValue: "Settings", bundle: .module) }
 
     static func failure(_ failure: VoiceFailure) -> (title: String, detail: String) {

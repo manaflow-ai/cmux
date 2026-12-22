@@ -17,6 +17,10 @@ microphone use in this app is (`VoiceBuild`).
 4. `VoiceControl` checks the answer against the allowlist again and hands it to `ShellVoiceNavigator`, which calls
    the app's own navigation.
 
+When it is offline, or the model or the microphone does not start, the bar says why and `VoiceControl` tries again by
+itself, waiting longer each time, for about five minutes. There is no button for it. Only a denied microphone waits
+for the person, with a button to iOS Settings.
+
 New speech cuts off whatever is being said or done. The background, the app lock, a phone call and Chief's own
 calls hold it.
 

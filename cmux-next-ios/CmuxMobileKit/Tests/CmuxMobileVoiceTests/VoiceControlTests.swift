@@ -173,19 +173,46 @@ struct VoiceControlTests {
         #expect(listener.starts == 2)
     }
 
-    @Test(arguments: [VoiceFailure.microphoneDenied, .modelNeedsNetwork, .modelFailed, .microphoneFailed])
-    func aFailureSaysWhyAndCanBeRetried(_ failure: VoiceFailure) async {
-        let control = await started()
-        listener.hears(.failed(failure))
-        await until { control.phase == .failed(failure) }
+    /// Nothing to press: it tries again by itself, waits longer each time, and gives up in the end. Only a denied
+    /// microphone waits for the person.
+    @Test(arguments: [VoiceFailure.modelNeedsNetwork, .modelFailed, .microphoneFailed])
+    func aFailureSaysWhyAndIsTriedAgain(_ failure: VoiceFailure) async {
+        let control = await started(sleep: { if $0 >= VoiceControl.quiet { try await Task.sleep(for: .seconds(600)) } })
         #expect(!VoiceControlText.failure(failure).title.isEmpty)
-        control.set(.background, true)
-        #expect(control.phase == .failed(failure), "the reason stays up")
-        control.set(.background, false)
-        control.retry()
-        #expect(listener.starts == 2)
+        listener.hears(.failed(failure))
+        await until { listener.starts == 2 }
+        #expect(control.phase == .failed(failure), "the reason stays up while it tries")
+        listener.hears(.preparing(nil))
         listener.hears(.ready)
         await until { control.phase == .listening }
+        for start in 3...(2 + VoiceControl.retries) {
+            listener.hears(.failed(failure))
+            await until { listener.starts == start }
+        }
+        listener.hears(.failed(failure))
+        for _ in 0..<200 { await Task.yield() }
+        #expect(listener.starts == 2 + VoiceControl.retries, "no trying without end")
+        #expect(control.phase == .failed(failure))
+    }
+
+    @Test func aFailureWaitsInTheBackgroundAndIsTriedOnReturn() async {
+        let control = await started()
+        listener.hears(.failed(.modelNeedsNetwork))
+        await until { control.phase == .failed(.modelNeedsNetwork) }
+        control.set(.background, true)
+        #expect(control.phase == .failed(.modelNeedsNetwork), "the reason stays up")
+        #expect(listener.starts == 1)
+        control.set(.background, false)
+        #expect(listener.starts == 2)
+    }
+
+    @Test func aDeniedMicrophoneWaitsForThePerson() async {
+        let control = await started(sleep: { if $0 >= VoiceControl.quiet { try await Task.sleep(for: .seconds(600)) } })
+        listener.hears(.failed(.microphoneDenied))
+        await until { control.phase == .failed(.microphoneDenied) }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(listener.starts == 1)
+        #expect(control.phase == .failed(.microphoneDenied))
     }
 
     /// The quiet is counted while it listens. A person reading the microphone question, or a slow download of

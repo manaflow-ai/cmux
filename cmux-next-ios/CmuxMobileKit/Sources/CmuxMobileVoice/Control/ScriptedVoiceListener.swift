@@ -49,6 +49,8 @@ final class ScriptedVoiceListener: VoiceListening {
                                                 "!microphone": .microphoneFailed]
         if let failure = failures[line] {
             sink.yield(.failed(failure))
+            // Still broken when voice tries again.
+            next -= 1
             return false
         }
         switch line {

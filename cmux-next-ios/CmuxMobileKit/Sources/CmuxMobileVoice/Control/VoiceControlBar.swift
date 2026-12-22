@@ -70,7 +70,7 @@ public struct VoiceControlBar: View {
         .tracksFeatureUsage(.voice)
     }
 
-    /// A failure shares its lines with a button, and stays until it is read.
+    /// A failure stays up until listening works, however many lines it takes.
     private var isFailed: Bool { if case .failed = control.phase { true } else { false } }
 
     /// How far the app's own bars move down for this one: its two lines at this text size. The same whatever it
@@ -135,16 +135,10 @@ public struct VoiceControlBar: View {
     }
 
     @ViewBuilder private var failureButton: some View {
-        if case .failed(let failure) = control.phase {
-            if failure == .microphoneDenied {
-                Button(VoiceControlText.openSettings) { control.openMicrophoneSettings?() }
-                    .cmuxMobileGlassButtonStyle()
-                    .accessibilityIdentifier("voiceControl.openSettings")
-            } else {
-                Button(VoiceControlText.tryAgain) { control.retry() }
-                    .cmuxMobileGlassButtonStyle()
-                    .accessibilityIdentifier("voiceControl.tryAgain")
-            }
+        if control.phase == .failed(.microphoneDenied) {
+            Button(VoiceControlText.openSettings) { control.openMicrophoneSettings?() }
+                .cmuxMobileGlassButtonStyle()
+                .accessibilityIdentifier("voiceControl.openSettings")
         }
     }
 
