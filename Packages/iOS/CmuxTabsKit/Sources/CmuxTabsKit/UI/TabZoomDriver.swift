@@ -161,9 +161,14 @@ final class TabZoomDriver {
         let retargets = renderRetargets
         renderRetargets = []
         let windowStart = frameLog.windowStart
+        // Every main-thread interval, not only the first eight: a row read on the main thread's
+        // clock over any window (`firstMs` below becomes the display's when the render server ran it).
+        let mainIntervals = frameLog.intervals.map { ($0 * 10000).rounded() / 10 }
         guard var summary = frameLog.end(maxFPS: maxFPS, longTurns: turns, endPhase: phase) else { return }
         var extra: [String: Any] = ["renderServer": rendered, "mainMissed": summary.missed, "mainMissedWorstMs": summary.missedWorstMs,
                                     "mainInputMs": summary.inputMs, "mainFrames": summary.frames,
+                                    "mainFirstMs": summary.firstMs, "mainNominalMs": summary.nominalMs,
+                                    "mainIntervalsMs": mainIntervals,
                                     // The window's start (the input) on the media clock, beside the row's
                                     // `mediaEnd`/`wallEnd`: where it is in a screen recording of the run.
                                     "inputMedia": (windowStart * 1000).rounded() / 1000]
