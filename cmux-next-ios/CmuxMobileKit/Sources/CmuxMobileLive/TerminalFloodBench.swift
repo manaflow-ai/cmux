@@ -94,6 +94,9 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchThumb 1` (with `-CmuxMobileFloodBenchScroll touch`): the scroll
 ///   indicator's thumb, as `x y width height` in screen points, in the label `flood-bench.thumb`,
 ///   for a UI test that drags it.
+/// - `-CmuxMobileFloodBenchHold 1` (with `-CmuxMobileFloodBenchScroll touch`): the label
+///   `flood-bench.hold` shows once output waited for a reader on the oldest rows of a full copy:
+///   a UI test that flicks up to them is there.
 /// - `-CmuxMobileFloodBenchButtons 1` (agent, with a history): three buttons above the page, for a
 ///   UI test: `flood-bench.key` types one letter as the software keyboard does, `flood-bench.send`
 ///   is the composer's Send of a draft (the fake Mac says it pastes drafts itself, as the daemon
@@ -148,6 +151,14 @@ public struct TerminalFloodBenchRoot: View {
                 Text(bench.thumb)
                     .accessibilityIdentifier("flood-bench.thumb")
                     .accessibilityLabel(bench.thumb)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if bench.heldOutput {
+                Text("held")
+                    .accessibilityIdentifier("flood-bench.hold")
                     .opacity(0.01)
                     .allowsHitTesting(false)
             }
@@ -212,6 +223,8 @@ final class TerminalFloodBench {
     private(set) var phase = "idle"
     /// The scroll indicator's thumb, `x y width height` in screen points (`-CmuxMobileFloodBenchThumb`).
     private(set) var thumb = ""
+    /// Output waited for a reader in this run (`-CmuxMobileFloodBenchHold`).
+    private(set) var heldOutput = false
     let model: TerminalModel
     private let daemon: FloodDaemon
     private let probe = TerminalBenchProbe()
@@ -350,6 +363,13 @@ final class TerminalFloodBench {
             }
         } : nil
         defer { thumbs?.cancel() }
+        let holds = scrollMode != nil && UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchHold") ? Task { [weak self] in
+            while !Task.isCancelled, let self, !self.heldOutput {
+                if self.scrollProbe.heldOutput { self.heldOutput = true }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        } : nil
+        defer { holds?.cancel() }
         var rows: [[String: Any]] = []
         var phases: [String: [[String: Any]]] = [:]
         _ = probe.take()

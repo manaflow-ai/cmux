@@ -506,7 +506,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThan(sum("reader-hold-ended.following"), 0, "the held output did not go on when the Jump to bottom's glide ended at the prompt: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
         XCTAssertGreaterThan(sum("reader-drained."), 0, "no held output was fed to its end: \(counters.filter { $0.key.hasPrefix("reader-") })")
         XCTAssertEqual(sum("reader-drain-late."), 0, "the held output was not on screen in time after Jump to bottom: \(timeline.filter { $0.contains("after it was due") })")
-        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 3.6 MB in 63 s; a host that runs the gestures at half speed goes over it)")
+        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 2 MB in 35 s)")
     }
 
     /// What a person does at the oldest rows held reaches the terminal behind the output held for
@@ -519,7 +519,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     @MainActor
     func testAKeyASendAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams() throws {
         let app = XCUIApplication()
-        app.launchArguments += Self.fullCopyArguments(seconds: 190) + ["-CmuxMobileFloodBenchButtons", "1"]
+        app.launchArguments += Self.fullCopyArguments(seconds: 170) + ["-CmuxMobileFloodBenchButtons", "1", "-CmuxMobileFloodBenchHold", "1"]
         app.launch()
         defer { app.terminate() }
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
@@ -529,7 +529,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
         }
-        flickToTheOldestRowsHeld(app)
+        flickToTheOldestRowsHeld(app, untilHeld: true)
         let jump = app.buttons["terminal.jumpToBottom"]
         XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom at the oldest row held")
         hold(20)
@@ -591,9 +591,12 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         ]
     }
 
-    /// Flick after flick up through the rows held, and on at the top once the copy is full.
+    /// Flick after flick up through the rows held, and on at the top once the copy is full: for as
+    /// long on every host, or (`untilHeld`) until output waits for the reader there. What waits is
+    /// the agent's output of every second at the top, and past 6 MiB it goes: a slow host's flicks
+    /// alone took it over that.
     @MainActor
-    private func flickToTheOldestRowsHeld(_ app: XCUIApplication, onTheWay: () -> Void = {}) {
+    private func flickToTheOldestRowsHeld(_ app: XCUIApplication, untilHeld: Bool = false, onTheWay: () -> Void = {}) {
         let phase = app.staticTexts["flood-bench.phase"]
         XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
@@ -607,12 +610,16 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
         hold(1)
         Self.withoutIdleWaits {
+            // (Held from three pages of rows below the first: one more burst goes to the first.)
+            var held = false
             for burst in 0..<14 {
                 for _ in 0..<8 {
                     top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
                 }
                 hold(1)
                 if burst == 3 { onTheWay() }
+                if held { break }
+                held = untilHeld && app.staticTexts["flood-bench.hold"].exists
             }
         }
     }
@@ -621,7 +628,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     @MainActor
     private func mirrorLimit(rest: TimeInterval, seconds: Int) throws -> [String: Any] {
         let app = XCUIApplication()
-        app.launchArguments += Self.fullCopyArguments(seconds: seconds)
+        app.launchArguments += Self.fullCopyArguments(seconds: seconds) + (rest > 3 ? ["-CmuxMobileFloodBenchHold", "1"] : [])
         app.launch()
         defer { app.terminate() }
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
@@ -633,7 +640,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         }
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
-        flickToTheOldestRowsHeld(app) { keep("1-on-the-way-up") }
+        flickToTheOldestRowsHeld(app, untilHeld: rest > 3) { keep("1-on-the-way-up") }
         hold(3)
         keep("2-at-rest-at-the-oldest-row-held")
         if rest > 3 {

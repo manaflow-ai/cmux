@@ -192,6 +192,8 @@ public final class TerminalScrollProbe {
     /// Frames while a finger or a fling owned the page, by the bench's step.
     private var gestures: [String: Bucket] = [:]
     private var counters: [String: Int] = [:]
+    /// Output waited for a reader on a full copy's oldest rows (`reader-hold`) in this run.
+    public private(set) var heldOutput = false
     private var token: FrameClock.Token?
     private var observer: CFRunLoopObserver?
     private var lastTick: CFTimeInterval = 0
@@ -508,6 +510,7 @@ public final class TerminalScrollProbe {
     /// Something the screen did (a pixel read, a lock taken on the main thread), by name and phase.
     public func count(_ name: String, phase: Phase, _ n: Int = 1) {
         counters["\(name).\(phase.rawValue)\(flooding ? "+flood" : "")", default: 0] += n
+        if name == "reader-hold" { heldOutput = true }
     }
 
     /// Ghostty pruned or the screen renumbered its rows by `rows` (negative: up).
