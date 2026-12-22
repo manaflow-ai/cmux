@@ -96,7 +96,9 @@ jobs:
           base=$(git --git-dir=.git rev-parse --verify -q 'HEAD^{commit}') || exit 0
           git -c core.hooksPath=/dev/null --git-dir=.git update-ref --no-deref refs/cmux/nightly-golden-checkout-base "$base"
       # Use the runner's mirror for the exact release commit, with a network checkout when the mirror misses.
-      - name: Bring the mirror-checkout action from the host's git mirror
+      # A manual dispatch may compile a BUILD_SHA older than either local action. Preserve both
+      # from the workflow revision before replacing the workspace with the requested product tree.
+      - name: Bring the checkout actions from the workflow revision
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -104,7 +106,8 @@ jobs:
         run: |
           for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             [ -d "$c" ] || continue
-            if git -c safe.directory="$c" --git-dir="$c" archive "$GITHUB_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+            if git -c safe.directory="$c" --git-dir="$c" archive "$GITHUB_SHA" -- \
+              .github/actions/mirror-checkout/action.yml .github/actions/ci-infra-lay/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
               break
             fi
