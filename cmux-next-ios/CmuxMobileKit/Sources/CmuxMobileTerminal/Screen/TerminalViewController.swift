@@ -2237,7 +2237,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // main thread for 300 to 1000 ms per pull, ComposerPullDownFramesUITests).
             : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || composerPull?.isPulling == true)
                                          && !Self.legacyInteraction && !replayGate.isReplaying)
-        while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: max(budget, drain ?? 0), lineFeeds: lineFeeds, least: drain ?? 0) {
+        while !feedInFlight, !holdsAtGrid(),
+              let step = output.next(budget: max(budget, drain ?? 0), lineFeeds: lineFeeds, least: drain ?? 0,
+                                     wholeChunks: guarded || readerDraining) {
             switch step {
             case .alternateScreen(let on):
                 model.ingest(.alternateScreen(on))

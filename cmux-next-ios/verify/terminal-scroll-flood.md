@@ -295,7 +295,8 @@ copy full, for at most 6 MiB of output (105 s of this bench's agent, ten minutes
 second). The session is never paused for it. Over the limit the output goes on, and those rows
 with it. Jump to bottom glides over the rows as they are, and what waited is then spread over
 the frames of 2.5 s (48 rows a frame, or its share of the time left when that is more: 48 alone
-took up to 30 s, and an agent that writes more never caught up). A status bar tap asks for the
+took up to 30 s, and an agent that writes more never caught up), in the pieces the Mac sent it
+(cut by size alone, a frame shows an agent's screen half drawn). A status bar tap asks for the
 first rows as its glide starts, so the output waits from there. A typed key, the composer's Send,
 a Clear (the phone's or the Mac's: `ESC[3J` in the output), a `reset` and a full-screen app's
 start end the wait at once: what they print comes after the output held. (A draft the Mac pastes

@@ -118,8 +118,10 @@ public struct TerminalOutputQueue: Sendable {
     /// piece, or the alternate screen switch at the front. `lineFeeds` ends the
     /// piece after that many line feeds too (a piece that appends a bounded
     /// number of rows, for a mirror that drops its oldest rows as it takes new ones),
-    /// but not before `least` bytes.
-    public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil, least: Int = 0) -> Step? {
+    /// but not before `least` bytes. `wholeChunks` ends it with the last chunk that fits, when one
+    /// does: a program's write mostly comes as one chunk, and a piece cut inside one shows a frame
+    /// of a screen half drawn.
+    public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil, least: Int = 0, wholeChunks: Bool = false) -> Step? {
         guard let first = items.first else { return nil }
         defer { if items.isEmpty { clearsScrollback = false } }
         var budget = budget
@@ -149,6 +151,8 @@ public struct TerminalOutputQueue: Sendable {
                     room -= available
                     headOffset = 0
                     taken += 1
+                } else if wholeChunks, taken > 0 {
+                    break
                 } else {
                     out.append(chunk[start..<start + room])
                     headOffset += room
