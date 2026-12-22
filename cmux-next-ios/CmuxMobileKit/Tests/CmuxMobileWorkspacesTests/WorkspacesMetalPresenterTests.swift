@@ -13,9 +13,11 @@ import UIKit
 struct WorkspacesMetalPresenterTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    static func height(title: String, category: UIContentSizeCategory, width: CGFloat = 402, scale: CGFloat = 3) -> CGFloat {
-        let ws = Workspace(id: "a", macID: "mac-1", title: title, directory: "~/a", branch: "main", tabs: [],
+    static func height(title: String, category: UIContentSizeCategory, width: CGFloat = 402, scale: CGFloat = 3,
+                       icon: String? = nil) -> CGFloat {
+        var ws = Workspace(id: "a", macID: "mac-1", title: title, directory: "~/a", branch: "main", tabs: [],
                            lastActivityAt: now.addingTimeInterval(-360))
+        ws.icon = icon
         let model = WorkspaceRowModel(workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true,
                                       canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false)
         let content = WorkspacesMetalSnapshotBuilder.rowContent(model, spacing: 0, now: now)
@@ -23,6 +25,18 @@ struct WorkspacesMetalPresenterTests {
                                         appearance: ListAppearance(contentSizeCategory: category.rawValue), fonts: ListFontRegistry())
         var builder = ListDisplayBuilder(context: context)
         return WorkspacesMetalPresenter().layout(ListRow(id: "ws.a", content: content), into: &builder)
+    }
+
+    /// Line 2 under an icon taller than the name's line sat 1 to 5 px high on a 3x screen (the doc, sparkles and
+    /// hammer symbols at Large, from the stills): the cell centres its name in the icon's height and line 1's extra
+    /// height around it, so line 2 alone moves, half the difference down, and the row keeps its height.
+    @Test func aTallIconMovesLineTwoHalfItsExtraHeightDown() {
+        #expect(WorkspacesMetalPresenter.lineTwoDrop(images: [20.33 + 10.0 / 3], line: 20.33, scale: 3) == 5.0 / 3)
+        #expect(WorkspacesMetalPresenter.lineTwoDrop(images: [20.33 + 2.0 / 3], line: 20.33, scale: 3) == 1.0 / 3)
+        #expect(WorkspacesMetalPresenter.lineTwoDrop(images: [18, 20], line: 20.33, scale: 3) == 0)
+        #expect(WorkspacesMetalPresenter.lineTwoDrop(images: [], line: 20.33, scale: 3) == 0)
+        #expect(Self.height(title: "pins context release", category: .large, icon: "hammer")
+            == Self.height(title: "pins context release", category: .large))
     }
 
     /// SwiftUI sizes a `Text` to whole pixels (17 pt body: 20.29 → 20.33 at 3x), so a row is a whole number of pixels.

@@ -209,6 +209,17 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         return (above, below)
     }
 
+    /// How far line 2 sits lower when line 1 holds an image taller than the name's line. Below accessibility sizes
+    /// the pin and icon are images beside the name (`WorkspaceRow.name`, an `HStack` centring them): line 1 takes
+    /// the tallest one's height with the name centred in it, and the cell, whose height is its rule's, centres the
+    /// taller content, so the name stays where it was and line 2 moves down half the difference, in whole pixels
+    /// (SF's hammer at Large: 5 px on a 3x screen).
+    static func lineTwoDrop(images: [CGFloat], line: CGFloat, scale: CGFloat) -> CGFloat {
+        let excess = max(0, (images.max() ?? 0) - line)
+        let pixels = max(scale, 1)
+        return (excess / 2 * pixels).rounded() / pixels
+    }
+
     /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
     /// (3 pt apart), at least 40 pt with line 2 and 32 without (`WorkspaceRow`'s `minHeight` frame).
     static func rowHeight(_ type: Typography, showsLine: Bool, scale: CGFloat) -> CGFloat {
@@ -282,6 +293,9 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             if let iconLine { inline.append((iconLine.ascent, iconLine.descent)) }
         }
         let overhang = Self.overhang(of: inline, font: type.bodySemibold)
+        let lineTwoDrop = type.isAccessibility ? 0 : Self.lineTwoDrop(
+            images: [pin, iconSymbol].compactMap { $0 }.map { symbolMetrics($0).size.height },
+            line: Self.textHeight(type.body, scale: scale), scale: scale)
         let nameTextHeight = Self.textHeight(type.body, lines: nameLines.count, scale: scale, extra: overhang.above + overhang.below)
         let nameHeight = nameTextHeight + (timeBelow ? 3 + Self.textHeight(type.footnote, scale: scale) : 0)
         let statusHeight = statusLines.isEmpty ? 0 : 3 + Self.textHeight(type.subheadline, lines: statusLines.count, scale: scale)
@@ -359,7 +373,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
         // Line 2.
         if !statusLines.isEmpty {
-            let first = contentTop + nameHeight + 3 + type.subheadline.ascender
+            let first = contentTop + nameHeight + 3 + type.subheadline.ascender + lineTwoDrop
             for (index, line) in statusLines.enumerated() {
                 let origin = CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index))
                 builder.text(line, at: origin, color: palette.label2, opacity: CGFloat(row.lineOpacity) * alpha,

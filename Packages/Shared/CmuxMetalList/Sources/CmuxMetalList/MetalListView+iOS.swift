@@ -67,8 +67,11 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private let longPress = UILongPressGestureRecognizer()
     private var longPressStart: (rowID: String, point: CGPoint)?
 
-    public init?(presenter: ListRowPresenter, motion: ListMotion = .default) {
-        guard let surface = ListSurface(presenter: presenter, motion: motion, scale: UIScreen.main.scale) else {
+    /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
+    public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
+                 pipelines: ListPipelineCache = ListPipelineCache()) {
+        guard let surface = ListSurface(presenter: presenter, motion: motion, scale: UIScreen.main.scale,
+                                        pipelines: pipelines) else {
             return nil
         }
         self.surface = surface
@@ -79,6 +82,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         surface.configure(metalView.metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
         engine.onNeedsDisplay = { [weak self] in self?.startLink() }
+        engine.onGeometryChanged = { [weak self] in
+            self?.syncScrollView()
+            self?.accessibilityCache = nil
+        }
         scrollView.delegate = self
         scrollView.backgroundColor = .clear
         scrollView.contentInsetAdjustmentBehavior = .never

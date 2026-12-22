@@ -11,7 +11,7 @@ private let theme = CmuxMobileTheme.standard
 let metalListLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-metal")
 
 /// Whether the Workspaces list draws with Metal (`devswitch.workspaces.metal`, or `CMUX_METAL_LIST=1` at launch).
-enum WorkspacesMetalList {
+public enum WorkspacesMetalList {
     static var isOn: Bool {
         if ProcessInfo.processInfo.environment["CMUX_METAL_LIST"] == "1" { return true }
         return DevSwitch.workspacesMetalList.current() == "on"
@@ -43,7 +43,9 @@ struct WorkspacesMetalCollection: UIViewRepresentable {
 
     func makeCoordinator() -> WorkspacesMetalController { WorkspacesMetalController(control: control) }
 
-    func makeUIView(context: Context) -> WorkspacesMetalContainerView { context.coordinator.makeView() }
+    func makeUIView(context: Context) -> WorkspacesMetalContainerView {
+        context.coordinator.makeView(shaders: context.environment.workspacesListShaders)
+    }
 
     func updateUIView(_ view: WorkspacesMetalContainerView, context: Context) {
         let animated = context.transaction.animation != nil && !context.transaction.disablesAnimations
@@ -132,6 +134,11 @@ final class WorkspacesMetalController: NSObject {
     private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
     private var hosted: [String: UIHostingController<AnyView>] = [:]
+    /// The item each hosted view was measured for, and the list's width then.
+    private var hostedItems: [String: WorkspacesListItem] = [:]
+    private var hostedWidth: CGFloat = 0
+    /// SwiftUI items measured (tests).
+    private(set) var hostedMeasures = 0
     private var bottomRoom: CGFloat = 0
     private var bannerInset: CGFloat = 0
     private var keyboardEnd: CGRect?
@@ -167,11 +174,13 @@ final class WorkspacesMetalController: NSObject {
         return motion
     }
 
-    func makeView() -> WorkspacesMetalContainerView {
+    /// `shaders`: the launch's compiled shaders (`WorkspacesListShaders`); nil: the list compiles its own.
+    func makeView(shaders: WorkspacesListShaders? = nil) -> WorkspacesMetalContainerView {
         let container = WorkspacesMetalContainerView()
         self.container = container
         container.accessibilityIdentifier = "workspaces.metal"
-        guard let list = MetalListView(presenter: presenter, motion: Self.motion) else {
+        guard let list = MetalListView(presenter: presenter, motion: Self.motion,
+                                       pipelines: shaders?.pipelines ?? ListPipelineCache()) else {
             metalListLog.error("no Metal device: the Metal Workspaces list draws nothing")
             return container
         }
@@ -417,6 +426,9 @@ final class WorkspacesMetalController: NSObject {
     /// inset, `usesSystemInsets`) and the banner, and end above the tab bar and the New Task button (or the keyboard).
     func applyInsets() {
         guard let container, let list else { return }
+        // The list's first width (or a new one): the SwiftUI items over it are measured in this layout pass, so the
+        // rows under them have their heights before the first frame, not a frame later.
+        if list.bounds.width > 0, list.bounds.width != hostedWidth, !hosted.isEmpty { updateHosted() }
         let bottom = Double(container.safeAreaInsets.bottom + max(bottomRoom, keyboardOverlap()))
         let engine = list.engine
         if abs(list.extraTopInset - Double(bannerInset)) > 0.25 { list.extraTopInset = Double(bannerInset) }
@@ -523,6 +535,9 @@ final class WorkspacesMetalController: NSObject {
         let width = list.bounds.width
         for (id, item) in items where WorkspacesMetalSnapshotBuilder.isHosted(item) {
             keep.insert(id)
+            // The same item at the same width: its view and height stand (as the UIKit list reconfigures only the
+            // cells whose items changed). Measuring a SwiftUI view again is most of a whole update's time.
+            if hosted[id] != nil, hostedItems[id] == item, hostedWidth == width, width > 0 { continue }
             let view = actions.content(id, item)
             let host: UIHostingController<AnyView>
             if let known = hosted[id] {
@@ -536,6 +551,8 @@ final class WorkspacesMetalController: NSObject {
                 hosted[id] = host
             }
             guard width > 0 else { continue }
+            hostedItems[id] = item
+            hostedMeasures += 1
             let margins = WorkspacesListController.margins(item)
             let fitted = host.sizeThatFits(in: CGSize(width: width - margins.leading - margins.trailing, height: .greatestFiniteMagnitude))
             let height = Double(ceil(fitted.height + margins.top + margins.bottom))
@@ -547,8 +564,10 @@ final class WorkspacesMetalController: NSObject {
         for (id, host) in hosted where !keep.contains(id) {
             host.view.removeFromSuperview()
             hosted[id] = nil
+            hostedItems[id] = nil
             snapshots.hostedHeights[id] = nil
         }
+        if width > 0 { hostedWidth = width }
         if changed {
             list.apply(snapshots.snapshot(shownSections, items: items, now: SurfaceMinuteClock.workspaces.now), animated: false)
         }

@@ -13,7 +13,7 @@ import simd
 final class ListRenderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
+    let pipeline: MTLRenderPipelineState
     let atlas: ListGlyphAtlas
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
@@ -27,28 +27,68 @@ final class ListRenderer {
     /// The frame's Reduce Motion: dots hold still and breathe, shimmers do not draw.
     private var reducedMotion = false
 
-    init?(fonts: ListFontRegistry, scale: CGFloat, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+    /// A frame where nothing but time moved (rows, highlights and the atlas as the last one's; no motion) differs
+    /// from the last only in its time-driven items, a working row's dots and its shimmer: their quads are made again
+    /// and the rest kept. A visible working row redraws the list every frame, and making every glyph's quad again
+    /// cost the iPhone list about 1 ms of main thread a frame (2026-12-22).
+    private struct Still: Equatable {
+        struct Row: Equatable {
+            var id: String
+            var display: ObjectIdentifier
+            var origin: CGPoint
+            var opacity: CGFloat
+            var scale: CGFloat
+        }
+        struct Highlight: Equatable {
+            var rowID: String
+            var kind: ListHighlightKind
+            var highlight: ListHighlight
+            var opacity: CGFloat
+        }
+        var rows: [Row]
+        var highlights: [Highlight]
+        var scale: Float
+        var reducedMotion: Bool
+        var generation: Int
+    }
+    private struct Timed {
+        var item: ListDrawItem
+        var display: ListRowDisplay
+        var place: Placement
+        var override: ListPrimitiveOverride?
+    }
+    private var still: Still?
+    private var stillQuads: [ListQuad] = []
+    private var timed: [Timed] = []
+    /// Frames whose static quads were kept (tests).
+    private(set) var framesKeptStill = 0
+
+    /// The frame's still key, or nil when something in it moves (a spring, a fade, a lifted row, a debug overlay).
+    private func stillKey(_ frame: ListFrame, scale: Float) -> Still? {
+        guard !debugOverlay else { return nil }
+        var rows: [Still.Row] = []
+        rows.reserveCapacity(frame.rows.count)
+        for row in frame.rows {
+            guard row.overrides.isEmpty, row.fadingOut.isEmpty, row.under.isEmpty, !row.isLifted else { return nil }
+            rows.append(Still.Row(id: row.id, display: ObjectIdentifier(row.display), origin: row.origin,
+                                  opacity: row.opacity, scale: row.scale))
+        }
+        let highlights = frame.highlights.map {
+            Still.Highlight(rowID: $0.rowID, kind: $0.kind, highlight: $0.highlight, opacity: $0.opacity)
+        }
+        return Still(rows: rows, highlights: highlights, scale: scale, reducedMotion: frame.reducedMotion,
+                     generation: atlas.generation)
+    }
+
+    private static func isTimed(_ item: ListDrawItem) -> Bool { item.kind == .dots || (item.kind == .glyphs && item.period > 0) }
+
+    init?(fonts: ListFontRegistry, scale: CGFloat, pipelines: ListPipelineCache,
+          device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.queue = queue
-        do {
-            let library = try device.makeLibrary(source: ListShaders.source, options: nil)
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "list_vertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "list_fragment")
-            guard let attachment = descriptor.colorAttachments[0] else { return nil }
-            attachment.pixelFormat = .bgra8Unorm
-            attachment.isBlendingEnabled = true
-            attachment.rgbBlendOperation = .add
-            attachment.alphaBlendOperation = .add
-            attachment.sourceRGBBlendFactor = .one
-            attachment.sourceAlphaBlendFactor = .one
-            attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        } catch {
-            return nil
-        }
+        guard let pipeline = try? pipelines.state(for: device) else { return nil }
+        self.pipeline = pipeline
         guard let atlas = ListGlyphAtlas(device: device, fonts: fonts, scale: scale) else { return nil }
         self.atlas = atlas
     }
@@ -191,8 +231,18 @@ final class ListRenderer {
     }
 
     private func buildOnce(_ frame: ListFrame, scale: Float) {
-        quads.removeAll(keepingCapacity: true)
+        let key = stillKey(frame, scale: scale)
         reducedMotion = frame.reducedMotion
+        if let key, key == still {
+            framesKeptStill += 1
+            quads.removeAll(keepingCapacity: true)
+            quads.append(contentsOf: stillQuads)
+            emitTimed(time: frame.time)
+            return
+        }
+        still = nil
+        timed.removeAll(keepingCapacity: true)
+        quads.removeAll(keepingCapacity: true)
         for placed in frame.highlights {
             let h = placed.highlight
             var quad = ListQuad(origin: SIMD2(Float(h.frame.minX), Float(h.frame.minY)) * scale,
@@ -215,6 +265,11 @@ final class ListRenderer {
             for item in row.display.items {
                 if item.tag != .none, row.hidden.contains(item.tag) { continue }
                 let override = item.tag == .none ? nil : row.overrides[item.tag]
+                // A still frame keeps its time-driven items apart, drawn last: nothing overlaps in a still frame.
+                if key != nil, Self.isTimed(item) {
+                    timed.append(Timed(item: item, display: row.display, place: place, override: override))
+                    continue
+                }
                 emit(item, display: row.display, place: &place, override: override, opacity: 1, time: frame.time)
             }
             if debugOverlay {
@@ -226,6 +281,19 @@ final class ListRenderer {
                     : SIMD4(1, 0, 0.6, 0.5)
                 quads.append(quad)
             }
+        }
+        if let key, !timed.isEmpty {
+            still = key
+            stillQuads = quads
+            emitTimed(time: frame.time)
+        }
+    }
+
+    private func emitTimed(time: Double) {
+        for index in timed.indices {
+            var place = timed[index].place
+            emit(timed[index].item, display: timed[index].display, place: &place, override: timed[index].override, opacity: 1,
+                 time: time)
         }
     }
 
