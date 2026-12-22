@@ -124,6 +124,18 @@ import Testing
         #expect(creator.phases[placeholder.id] == .created(placeholder.id))
     }
 
+    /// The inline bar waits on `phases` and opens what it names (Aziz, 2026-12-21: open the
+    /// workspace as soon as it's available): pending first, then a workspace the list holds.
+    @Test func aStartedTaskNamesTheWorkspaceToOpenOnceMade() async throws {
+        let (_, creator, _) = make()
+        let made = creator.startTask(Self.chat(TaskDraft(prompt: "go", directory: "~/web")))
+        let placeholder = try #require(made.first)
+        #expect(creator.phases[placeholder.id] == .pending)
+        await creator.settle()
+        guard case .created(let id) = creator.phases[placeholder.id] else { Issue.record("not made"); return }
+        #expect(creator.workspace(id: id)?.title == "go")
+    }
+
     @Test func noPickStartsTheMacsDefaultAgent() async throws {
         let (_, creator, backend) = make()
         creator.startTask(Self.chat(TaskDraft(prompt: "go")))

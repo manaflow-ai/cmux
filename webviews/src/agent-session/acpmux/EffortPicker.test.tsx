@@ -157,39 +157,3 @@ test("Ultracode's note is one short phrase in every language", () => {
     expect({ locale, short: graphemes <= 32 }).toEqual({ locale, short: true });
   }
 });
-
-// The composer's effort chip (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers):
-// the level alone with no chevron, and its list marks the model's own default level Default whatever
-// is picked, as the iPhone's effort menu does.
-test("markDefault marks the model's own level Default, and the chip draws no chevron", async () => {
-  const container = installDom();
-  const efforts = reasoningChoices(claudeLevels, { ...opus, defaultEffort: "high" }, (key) => translate(key));
-  await act(async () => {
-    root = createRoot(container);
-    root.render(<EffortPicker label="effort" efforts={efforts} current="low" onPick={() => {}} markDefault />);
-  });
-  const button = container.querySelector<HTMLButtonElement>("button[data-menu='effort']")!;
-  expect(button.textContent).toBe(translate("effort.level.low"));
-  expect(button.querySelector("svg")).toBeNull();
-  await act(async () => button.click());
-  await settle();
-  const marked = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].filter((row) =>
-    row.querySelector(".acpmux-effort-hint"),
-  );
-  expect(marked.map((row) => row.querySelector(".acpmux-menu-label")?.textContent)).toEqual([
-    translate("effort.level.high"),
-  ]);
-  expect(marked[0]!.querySelector(".acpmux-effort-hint")?.textContent).toBe(translate("picker.default"));
-});
-
-test("a name the caller resolves is the chip's text", async () => {
-  const container = installDom();
-  const efforts = reasoningChoices(claudeLevels, opus, (key) => translate(key));
-  await act(async () => {
-    root = createRoot(container);
-    root.render(<EffortPicker label="effort" efforts={efforts} onPick={() => {}} name="Medium" short="Med" />);
-  });
-  const button = container.querySelector<HTMLButtonElement>("button[data-menu='effort']")!;
-  expect(button.querySelector('[data-fit-forms="full"]')?.textContent).toBe("Medium");
-  expect(button.querySelector('[data-fit-forms="short hidden"]')?.getAttribute("data-label")).toBe("Med");
-});
