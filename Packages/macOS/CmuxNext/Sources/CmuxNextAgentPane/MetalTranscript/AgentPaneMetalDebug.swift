@@ -13,8 +13,9 @@ public import CmuxNextSettings
 /// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
 /// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
-/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those, `table-tool` a Shell call with a wide table; `text`: one Markdown reply; `session`: a fixture's items as acpmux records into
-/// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
+/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those, `table-tool` a Shell call with a wide table; `text`: one Markdown reply; `stream`: that reply, or the stream fixture's, streamed; `session`: a fixture's items as acpmux records into
+/// a live pane's chat, so the page and the Metal side draw the same records), `replay` (`records`: a session page's JSON,
+/// sent into a live pane's chat one record each `gap` ms, default 60; `session`), `scroll` (`kind`, `nth` or `offset`),
 /// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `press` (`x`, `y`: points from the
 /// Metal side's top-left; the control there runs as a click's would, for a window that is not key, which takes no
 /// first click), `page_click` (`selector`, `nth`, default the last: a click on the React page's element); both take
@@ -88,6 +89,14 @@ public final class AgentPaneMetalDebug {
         case "close":
             screen?.window.close()
             return state()
+        case "inject" where params["stream"]?.boolValue == true:
+            // A prompt, then a reply streamed a few words at a time (`text`, else 6 KB of the stream fixture's Markdown).
+            let fixture = TranscriptFixtures.items(.stream(bytes: 6_000)).first.map { String(decoding: $0.text, as: UTF8.self) }
+            guard let session = AgentPaneMetalStream.start(params["text"]?.stringValue ?? fixture ?? "",
+                                                           session: params["session"]?.stringValue) else {
+                return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
+            }
+            return .object(["session": .string(session), "streaming": .bool(true)])
         case "inject":
             let fixture = params["fixture"]?.stringValue ?? "mixed-40"
             var items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
@@ -106,6 +115,12 @@ public final class AgentPaneMetalDebug {
             }
             return .object(["session": .string(sent.session), "frames": .number(Double(sent.frames)),
                             "items": .number(Double(items.count))])
+        case "replay":
+            guard let sent = AgentPaneMetalSide.replay(params["records"]?.stringValue ?? "[]", gap: params["gap"]?.intValue ?? 60,
+                                                       session: params["session"]?.stringValue) else {
+                return .object(["error": .string("no agent chat pane with the Metal side, or `records` is not JSON")])
+            }
+            return .object(["session": .string(sent.session), "frames": .number(Double(sent.frames))])
         case "scroll":
             guard let screen else { return .object(["error": .string("no debug window")]) }
             Self.scroll(screen.view, to: params["kind"]?.stringValue, nth: params["nth"]?.intValue ?? 0,
@@ -257,9 +272,18 @@ public final class AgentPaneMetalDebug {
         }
     }
 
+    private static func rect(_ rect: NSRect) -> JSONValue {
+        .array([rect.minX, rect.minY, rect.width, rect.height].map { .number(Double($0)) })
+    }
+
     private func state() -> JSONValue {
         var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSwitch.atLaunch || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
+        // Metal only or side by side (``AgentPaneMetalLayout``), and each live pane's Metal and page frames, pane points.
+        out["layout"] = .string(AgentPaneMetalLayout.current.rawValue)
+        out["frames"] = .array(AgentPaneMetalSolo.frames.map { pair in
+            .object(["metal": Self.rect(pair.metal), "page": Self.rect(pair.page)])
+        })
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
             .object(["after_window_shown": .number(Double($0.shown)), "after_launch": .number(Double($0.launched))])
         })
@@ -278,6 +302,11 @@ public final class AgentPaneMetalDebug {
             guard document.blockCount > 0 else { return .string("") }
             let item = document.items[Int(document.blocks[viewport.anchorBlock].item)].id
             return .string("\(item) at \(Int(viewport.offset)) of \(Int(document.totalHeight)), bottom \(viewport.isAtBottom)")
+        })
+        // Each live half's blocks laid out with text past their height (DEBUG; drawn over the next block), and the last.
+        out["unfit_blocks"] = .array(AgentPaneMetalSide.views.map { view in
+            let stats = view.surface.document.stats
+            return .string(stats.unfitBlocks == 0 ? "" : "\(stats.unfitBlocks): \(stats.lastUnfit ?? "")")
         })
         if let screen, screen.window.isVisible {
             let frame = screen.window.frame

@@ -104,6 +104,9 @@ enum AppActions {
         AgentChatMenuHandlers.bindEditors(into: registry, context: context); laps.lap("AgentChatMenuHandlers.bindEditors")
         AgentConfigurationHandlers.bind(into: registry, context: context); laps.lap("AgentConfigurationHandlers.bind")
         AgentChatKeyHandlers.bind(into: registry, context: context); laps.lap("AgentChatKeyHandlers.bind")
+        #if DEBUG || CMUX_BENCH_HOOKS
+        AgentPaneMetalLayoutAction().bind(into: registry); laps.lap("AgentPaneMetalLayoutAction") // the Metal transcript prototype's layout (DEBUG)
+        #endif
         CloudHandlers.bind(into: registry, context: context); laps.lap("CloudHandlers.bind")
         DaemonStartupWait(daemon: services.daemon).bind(into: registry); laps.lap("DaemonStartupWait")
         RemoteHandlers.bind(into: registry, context: context); laps.lap("RemoteHandlers.bind")

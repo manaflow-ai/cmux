@@ -143,12 +143,14 @@ final class AgentPaneMetalSide {
         return NSApp.windows.compactMap(\.contentView).flatMap { panes(in: $0) }
     }
 
-    /// The page's frame in `frame`: its left half while the pane's switch is on, the Metal transcript on the right.
+    /// The page's frame in `frame` while the pane's switch is on: its left half with the Metal transcript on the right, or
+    /// all of it with Metal over its transcript (``AgentPaneMetalLayout``).
     static func split(_ pane: AgentPaneView, _ frame: NSRect) -> NSRect {
         guard let side = side(of: pane, create: AgentPaneMetalSwitch.atLaunch), side.on else {
             let off = side(of: pane, create: false)
             off?.view.removeFromSuperview()
             off?.cover.removeFromSuperview()
+            if off != nil { AgentPaneMetalSolo.left(pane) }
             return frame
         }
         if side.view.superview !== pane { pane.addSubview(side.view) }
@@ -157,7 +159,8 @@ final class AgentPaneMetalSide {
         side.pane = pane
         side.seed(pane)
         if side.matchSelection(pane) { side.view.refreshPalette() }
-        if let half = AgentPaneMetalResize.half(of: frame, current: side.view.frame) {
+        // Side by side the right half; Metal only the page's frame above its composer (``AgentPaneMetalSolo``).
+        if let half = AgentPaneMetalSolo.metalFrame(pane, frame, current: side.view.frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }
             side.step("half \(Int(half.width))x\(Int(half.height))")
         }
@@ -165,8 +168,7 @@ final class AgentPaneMetalSide {
         if side.view.frame.width >= AgentPaneMetalResize.minimum, side.applyLaunchChanges(), let layer = side.view.layer as? CAMetalLayer, side.view.window?.isVisible == true {
             side.view.surface.drawIfNeeded(layer: layer, showsIndicator: false)
         }
-        let half = (frame.width / 2).rounded(.down)
-        return NSRect(x: frame.minX, y: frame.minY, width: half, height: frame.height)
+        return AgentPaneMetalSolo.pageFrame(pane, frame, side: side)
     }
 
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {

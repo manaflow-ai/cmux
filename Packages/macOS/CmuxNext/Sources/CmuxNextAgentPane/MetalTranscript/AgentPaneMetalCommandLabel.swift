@@ -19,14 +19,15 @@ nonisolated enum AgentPaneMetalCommandLabel {
         let words = line.map { $0.split(separator: " ").map(unquote) }
         if let words, let read = reads(words) { return read }
         if succeeded, let words, let action = Self.action(words) { return action }
-        return "Ran " + (line ?? command).trimmingCharacters(in: .whitespaces)
+        return "Ran " + (line?.trimmingCharacters(in: .whitespaces) ?? wholeLine(command))
     }
 
     /// A shell call's (`kind: execute`) marked title (``MacAgentPaneMarks/shell(_:)``): its command, then its words.
     static func title(_ call: [String: Any], status: TranscriptItem.Status) -> String? {
         let input = call["rawInput"] as? [String: Any]
         guard call["kind"] as? String == "execute", let command = Self.command(input?["command"]) else { return nil }
-        let words = status == .running ? command
+        // A live command is its line (commandActions.ts `commandLine`): more than one step reads as its first line.
+        let words = status == .running ? (main(command) == nil ? wholeLine(command) : command)
             : said(command: command, description: input?["description"] as? String, succeeded: status == .completed)
         return "Run `\(command)`" + MacAgentPaneMarks.field + words
     }
@@ -45,7 +46,9 @@ nonisolated enum AgentPaneMetalCommandLabel {
     /// The step that names the command: after setup steps (`cd`, `export`, `source`), its first pipe stage when the
     /// later ones only trim; nil when there is no one step (`;`, `||`, a later `&&` that is not setup).
     private static func main(_ command: String) -> String? {
-        let steps = command.components(separatedBy: "&&").map { $0.trimmingCharacters(in: .whitespaces) }
+        // A line break ends a step as `&&` does (a backslash before it continues the line).
+        let steps = command.replacingOccurrences(of: "\\\n", with: " ").split(separator: "\n")
+            .flatMap { $0.components(separatedBy: "&&") }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard let last = steps.last, !command.contains(";"), !command.contains("||"),
               steps.dropLast().allSatisfy({ ["cd", "export", "source", "."].contains($0.split(separator: " ").first ?? "") })
         else { return nil }
@@ -57,6 +60,36 @@ nonisolated enum AgentPaneMetalCommandLabel {
         }) else { return nil }
         // Env assignments before the program (`RUST_LOG=debug cargo test`).
         return first.split(separator: " ").drop { $0.contains("=") && !$0.hasPrefix("-") }.joined(separator: " ")
+    }
+
+    /// A multi-step line as a row draws it (commandActions.ts `wholeLine`): its first line only, without leading
+    /// `cd <folder> &&` steps, cut where a heredoc's marker starts (its body never shows), whitespace one space, and
+    /// "…" when lines or a heredoc follow. The row's one line takes an ellipsis where it overflows.
+    static func wholeLine(_ command: String) -> String {
+        let lines = withoutFolder(command).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+        let first = lines.first ?? ""
+        let marker = first.range(of: #"(?<!<)<<-?(?!<)\s*['"]?[A-Za-z_]+"#, options: .regularExpression)
+        let line = (marker.map { String(first[..<$0.lowerBound]) } ?? first)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let more = marker != nil || lines.dropFirst().contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return more ? line + "\u{2026}" : line
+    }
+
+    /// `command` without its leading `cd <plain folder> &&` steps (commandFolder.ts), unless nothing else is left or
+    /// the folder is `~`, `.`, `..` or `-`.
+    private static func withoutFolder(_ command: String) -> String {
+        let cd = #"^\s*cd\s+("[^"$`\\]+"|'[^']+'|[\w./~@+:,-]+)\s*&&\s*"#
+        var rest = Substring(command), folder: String?
+        while let match = rest.range(of: cd, options: .regularExpression) {
+            let step = rest[match].trimmingCharacters(in: .whitespaces).dropFirst(2).trimmingCharacters(in: .whitespaces)
+            let dir = String(step.dropLast(2)).trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            folder = dir.split(separator: "/").last.map(String.init)
+            rest = rest[match.upperBound...]
+        }
+        guard let folder, !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !["~", ".", "..", "-"].contains(folder) else { return command }
+        return String(rest)
     }
 
     private static func unquote(_ word: Substring) -> String {

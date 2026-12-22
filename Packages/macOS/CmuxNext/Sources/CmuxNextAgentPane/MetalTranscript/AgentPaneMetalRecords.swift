@@ -22,12 +22,14 @@ import Foundation
 ///   error card (``AgentPaneMetalFailure``: sentence, actions, Details, ×) and the failed turn's footer (Retry, its
 ///   model menu, Fork), as the turn stands: the next prompt draws them again as an older turn's |
 /// | `turn_result` `status: cancelled`/`interrupted` | the fold reads `Stopped after Ns` |
+/// | `user_message` with `steer: true` (mux) | the person's message into the running turn: the stretch it ends gets
+///   its footer over the bubble, and at the turn's end folds alone (``AgentPaneMetalSteer``) |
 ///
 /// A fold, a tool row or an edit card the reader opens (`toggle`) opens in place: a closed fold's rows stay in the
 /// list as empty stubs (``MacAgentPaneMarks``), so opening it replaces each row and the reader keeps their place.
 ///
 /// Skipped: plans (acpmux drops them), mode and command updates, permission and question cards, next-step cards,
-/// compaction notes, subagent trees, attachment chips other than images, hidden rows and steers.
+/// compaction notes, subagent trees, attachment chips other than images and hidden rows.
 nonisolated struct AgentPaneMetalRecords {
     enum Op: Sendable {
         case append(TranscriptItem)
@@ -51,8 +53,10 @@ nonisolated struct AgentPaneMetalRecords {
     /// The newest item takes text chunks of this kind and segment.
     private var streaming: (kind: TranscriptItem.Kind, segment: String?)?
     /// The running turn: its first item and its start (ms); another agent's message that starts the next turn.
-    private var turn: (start: Int, at: Double)?
+    private(set) var turn: (start: Int, at: Double)?
     private var received: Int?
+    /// The person's messages into the running turn (steers): each one's bubble id and time (ms).
+    var steers: [(id: String, at: Double)] = []
     /// Folds that draw open until the reader closes them (`closed:<fold>` in `opened`): a turn that only took a message.
     var opensOpen: Set<String> = []
     /// The newest prompt's seq (a failed turn's Retry resends it) and the chat's harness id, when a record names it.
@@ -92,12 +96,18 @@ nonisolated struct AgentPaneMetalRecords {
             return []
         case "user_message" where record["dir"] as? String == "mux":
             streaming = nil
-            promptSeq = record["seq"] as? Int
-            var ops: [Op] = endFooter().map { [$0] } ?? []
             let delivered = AgentPaneMetalReceived.rows(msg, id: "u\(seq)", at: record["at"] as? Double)
-            opener = delivered.map { $0.notice ? .notice : .message } ?? .person
-            ops += placeCards(after: AgentPaneMetalFailure.demote(&liveFailures, opener: opener, in: &items))
-            let date = AgentPaneMetalDates.line(promptAt: record["at"] as? Double, first: !prompted, fromStart: fromStart,
+            // The person's message into the running turn goes on in it, under its stretch's footer (``steered``).
+            let steer = delivered == nil && msg["steer"] as? Bool == true && turn != nil
+            var ops = steer ? steered(id: "u\(seq)", key: msg["promptId"] as? String ?? seq, seq: seq,
+                                      at: record["at"] as? Double) : []
+            if !steer {
+                promptSeq = record["seq"] as? Int
+                ops = endFooter().map { [$0] } ?? []
+                opener = delivered.map { $0.notice ? .notice : .message } ?? .person
+                ops += placeCards(after: AgentPaneMetalFailure.demote(&liveFailures, opener: opener, in: &items))
+            }
+            let date = steer ? nil : AgentPaneMetalDates.line(promptAt: record["at"] as? Double, first: !prompted, fromStart: fromStart,
                                                 previousAnswerAt: answerAt).map { at in
                 let words = dayWords ?? AgentPaneMetalDates.dayWords()
                 dayWords = words
@@ -143,6 +153,7 @@ nonisolated struct AgentPaneMetalRecords {
             streaming = nil
             turn = (received ?? items.count, record["at"] as? Double ?? 0)
             received = nil
+            steers = []
             return []
         case "turn_result" where record["dir"] as? String == "mux":
             streaming = nil
@@ -160,16 +171,18 @@ nonisolated struct AgentPaneMetalRecords {
         guard let running = turn, running.start <= items.count else { return [] }
         turn = nil
         let shownCount = items.count
+        // A turn the person's messages came into: the stretches they ended fold apart, the turn's fold takes the last.
+        let last = foldStretches(running)
         // The rows as drawn shown (a closed message's words are stubs in `items`).
-        let work = items[running.start...].map { parts[$0.id] ?? $0 }
+        let work = items[last.start...].map { parts[$0.id] ?? $0 }
         let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text && !AgentPaneMetalReceived.isPart($0) ? $0 : nil }
         answerAt = reply == nil ? nil : replyAt
         replyAt = nil
         let folded = reply == nil ? work : Array(work.dropLast())
-        let duration = (result["durationMs"] as? Double).map { $0 / 1000 } ?? (end - running.at) / 1000
-        // formatDuration (turns.ts): whole seconds, floored.
-        let seconds = max(0, Int(duration.rounded(.down)))
-        let label = seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
+        // A stretch after the person's message: from the message to the end (turns.ts `foldSegments`).
+        let duration = last.at != running.at ? (end - last.at) / 1000
+            : (result["durationMs"] as? Double).map { $0 / 1000 } ?? (end - running.at) / 1000
+        let label = Self.durationLabel(duration)
         let status = result["status"] as? String
         let verb = switch status {
         case "failed": "Failed after"
@@ -184,8 +197,8 @@ nonisolated struct AgentPaneMetalRecords {
         if reply == nil, !hides, status != "failed", status != "cancelled", status != "interrupted" {
             tools = [:]
             let room = TranscriptItem(id: "end-\(seq)", role: .assistant, kind: .tool, title: MacAgentPaneMarks.card + "end", text: [])
-            let ops: [Op] = (endFooter().map { [$0] } ?? []) + [add(room)]
-            return ops
+            let redrawn: [Op] = (running.start..<min(shownCount, items.count)).map { .replace($0, items[$0]) }
+            return redrawn + (endFooter().map { [$0] } ?? []) + [add(room)]
         }
         // A turn with no reply: its closed fold draws no rule; one another agent's message started keeps a turn's
         // room over it (``MacAgentPaneMarks``).
@@ -199,11 +212,11 @@ nonisolated struct AgentPaneMetalRecords {
         if promptOnly { opensOpen.insert(rowID) }
         let open = opened.contains(rowID) || (promptOnly && !opened.contains("closed:" + rowID))
         if open { row.title += MacAgentPaneMarks.open }
-        items.removeSubrange(running.start...)
+        items.removeSubrange(last.start...)
         items.append(row)
         for row in folded where parents[row.id] == nil { nest(row.id, under: rowID) }
         for row in folded { parts[row.id] = row }
-        folds[rowID] = (running.start, folded.map(mark))
+        folds[rowID] = (last.start, folded.map(mark))
         items += folded.map { shows($0.id) ? mark($0) : Self.stub($0) }
         if let reply { items.append(reply) }
         // The files the turn edited stay out of the fold, under the reply: one `Edited <file>` card each.
@@ -234,10 +247,7 @@ nonisolated struct AgentPaneMetalRecords {
             // Under an edit card, `card` (React's icons 30 under the card).
             let room = items.last?.id.hasPrefix("edit-") == true ? ["card"] : reply == nil ? [open ? "pad" : "fold"] : pad ? ["pad"] : []
             // Such a turn with no reply has no footer in React (TurnFooter `promptOnly`): its room alone.
-            let buttons = promptOnly && reply == nil ? [""]
-                : [reply.map { "copy:\($0.id)=action.copy" } ?? "copy-turn=action.copy", "fork:\(seq)=agent.fork"]
-                    + (folded.contains { $0.kind == .tool || $0.kind == .diff } ? ["timeline=time.waiting"] : [])
-                    + (reply.map { ["speak:\($0.id)=media.audio", "more:\($0.id)=action.more"] } ?? ["more=action.more"])
+            let buttons = promptOnly && reply == nil ? [""] : Self.footerButtons(reply: reply, work: folded, seq: seq)
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
                                         title: cardMark + (["footer"] + room + buttons)
                                             .joined(separator: field),
@@ -307,7 +317,7 @@ nonisolated struct AgentPaneMetalRecords {
         TranscriptItem(id: item.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
     }
 
-    private mutating func add(_ item: TranscriptItem) -> Op {
+    mutating func add(_ item: TranscriptItem) -> Op {
         var item = item
         if item.kind == .text, !item.title.hasPrefix(MacAgentPaneMarks.message), opened.contains("wrap:" + item.id) {
             item.title = MacAgentPaneMarks.wrapped
