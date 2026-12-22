@@ -51,4 +51,26 @@ class WorkspaceDialogsFoldersTest {
         assertEquals(home, workspaceFolderLabel(home, ""))
         assertEquals("/", workspaceFolderLabel("/", home))
     }
+
+    @Test fun folderSearchMatchesNamesCaseAndDiacriticsInsensitively() {
+        val entries = listOf(
+            WorkspaceFolderEntry("cmux", "folder"),
+            WorkspaceFolderEntry("Café", "folder"),
+            WorkspaceFolderEntry("CMUX-next", "folder"),
+            WorkspaceFolderEntry("notes.md", "file"),
+        )
+        val search = WorkspaceFolderSearch(entries, showHidden = false)
+        assertEquals(listOf("cmux", "CMUX-next"), search.matching("cmux").map { it.name })
+        assertEquals(listOf("Café"), search.matching(" cafe ").map { it.name })
+        assertEquals(4, search.matching("  ").size)
+        assertTrue(search.matching("zzz").isEmpty())
+    }
+
+    @Test fun folderSearchRespectsHiddenFilterAndKeepsLockedEntries() {
+        val hidden = WorkspaceFolderEntry(".ssh", "folder", hidden = true, locked = true)
+        val visible = WorkspaceFolderEntry("Documents", "folder", locked = true)
+        assertEquals(listOf("Documents"), WorkspaceFolderSearch(listOf(hidden, visible), false).matching("").map { it.name })
+        assertEquals(listOf(".ssh"), WorkspaceFolderSearch(listOf(hidden), true).matching("ssh").map { it.name })
+        assertTrue(WorkspaceFolderSearch(emptyList(), false).emptyFolder)
+    }
 }
