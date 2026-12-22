@@ -130,6 +130,45 @@ async fn a_mode_set_on_the_chat_ends_its_hold() {
     assert_eq!(s.read_meta(|m| m.mode_held.clone()), None);
 }
 
+/// A turn on the running agent: every report it sent before is read by the time it answers.
+async fn a_turn(hub: &Arc<Hub>, s: &Arc<Session>) {
+    hub.prompt(s, vec![json!({"type": "text", "text": "go on"})], "test", false).await.unwrap();
+}
+
+/// cmux#75252: an Antigravity chat in Full access came back in Auto after an update. A start
+/// takes the chat's mark until its replay gives it back; a start that failed first (an `agy` that
+/// never answered its load, a daemon restarted during it) lost it, the next start replayed Full
+/// access as nobody's, and the `current_mode_update("auto")` that `agy` sends after answering
+/// was saved as the chat's mode. Every harness: the mode and its mark come back exactly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_access_and_its_mark_survive_a_start_that_fails() {
+    let hub = agy_hub();
+    set_env(&hub, &[("FAKE_SET_MODE_ECHO", Some("1"))]).await;
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    hub.set_mode(&s, "full-access").await.unwrap();
+    assert_eq!(s.read_meta(|m| m.mode_set_by_cmux.clone()).as_deref(), Some("full-access"));
+
+    hub.kill(&s, false).await.unwrap();
+    set_env(&hub, &[("FAKE_DIE_AT_START", Some("not now"))]).await;
+    assert!(hub.child_for(&s).await.is_err(), "this start fails");
+    // The chat keeps its mode and mark for the next start, saved with it (a restart reads them).
+    assert_eq!(mode(&s).as_deref(), Some("full-access"));
+    assert_eq!(
+        s.read_meta(|m| m.mode_held.clone()),
+        Some(crate::store::HeldMode { mode: "full-access".into(), set_by_cmux: true })
+    );
+
+    set_env(&hub, &[("FAKE_DIE_AT_START", None)]).await;
+    hub.child_for(&s).await.unwrap();
+    a_turn(&hub, &s).await;
+    assert_eq!(mode(&s).as_deref(), Some("full-access"), "not the agent's Auto");
+    assert_eq!(s.read_meta(|m| m.mode_set_by_cmux.clone()).as_deref(), Some("full-access"));
+    assert_eq!(s.read_meta(|m| m.mode_held.clone()), None);
+    let last = sent(&hub, &s, "session/set_mode").last().cloned().unwrap();
+    assert_eq!(last["modeId"], "auto", "Full access runs on Auto");
+}
+
 fn meta(v: Value) -> SessionMeta {
     let mut base = json!({"schema": crate::store::META_SCHEMA, "id": "s", "name": "s",
         "harness": "agy", "family": "antigravity", "cwd": "/tmp", "status": "idle",
