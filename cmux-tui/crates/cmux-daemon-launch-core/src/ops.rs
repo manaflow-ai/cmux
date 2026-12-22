@@ -5,6 +5,7 @@
 
 use crate::failure::{self, ErrorInput, Outcome, StartFailure};
 use crate::fs::{FakeFs, Fs};
+use crate::ghostty_launch::Launch;
 use crate::launch_gate::{self, FailureClass, FileIdentity, Gate};
 use crate::shell_integration::{BundledCli, Integration, shell_arguments};
 use crate::{
@@ -216,6 +217,9 @@ struct SpawnRequest {
     integration: Option<Integration>,
     #[serde(default)]
     cli: Option<BundledCli>,
+    /// The user's Ghostty `command` and `env` (`ghostty_launch::Launch`).
+    #[serde(default)]
+    launch: Option<Launch>,
     #[serde(default)]
     fs: Option<FakeFs>,
 }
@@ -576,6 +580,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
                 term,
                 r.integration.as_ref(),
                 r.cli.as_ref(),
+                r.launch.as_ref(),
                 &r.home,
                 &fs,
             ))
