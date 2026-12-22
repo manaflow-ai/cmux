@@ -414,6 +414,7 @@ fn care_a_pass_reclaims_idle_work_and_keeps_an_open_session_s() {
         uses: nothing(),
         open: closed(),
         guarded: unguarded(),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Critical),
         only: Vec::new(),
@@ -562,6 +563,7 @@ fn care_a_worktree_whose_folder_is_missing_keeps_its_git_state() {
         uses: nothing(),
         open: closed(),
         guarded: unguarded(),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Critical),
         only: Vec::new(),
@@ -608,6 +610,7 @@ fn care_a_claude_session_registered_in_a_worktree_keeps_it() {
         }),
         open: closed(),
         guarded: unguarded(),
+        made: None,
         settings: Settings {
             recent_hours: zero,
             idle_pushed_hours: zero,
@@ -657,6 +660,7 @@ fn pr_archive_preserves_late_writes_and_restores_the_linked_checkout() {
             Ok(None)
         }),
         guarded: unguarded(),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Normal),
         only: vec![wt.clone()],
@@ -757,6 +761,7 @@ fn high_pressure(base: &Path, apply: bool) -> Options {
         only: Vec::new(),
         measure: false,
         guarded: unguarded(),
+        made: None,
     }
 }
 
@@ -921,6 +926,7 @@ fn care_a_linked_worktree_in_a_guarded_location_is_left_alone() {
         uses: nothing(),
         open: closed(),
         guarded: guarded_under(&desk),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Critical),
         only: Vec::new(),
@@ -930,4 +936,107 @@ fn care_a_linked_worktree_in_a_guarded_location_is_left_alone() {
     let report = pass::run(&options, &store).unwrap();
     assert!(report.items.iter().all(|i| i.path != wt));
     assert!(wt.join("README").exists(), "the pass removed a guarded worktree");
+}
+
+/// cmux#85944: right after an update, automatic passes on a 97% full disk
+/// removed 58 worktrees their owner had made by hand or with Claude Code. A
+/// pass nobody asked for acts only on those cmux made, at any pressure.
+#[cfg(unix)]
+#[test]
+fn care_an_automatic_pass_removes_only_worktrees_cmux_made() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("made");
+    let add = |path: PathBuf, branch: &str, recorded: bool| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let at = path.to_str().unwrap();
+        git_ago(&main, 25, &["worktree", "add", "-q", "-b", branch, at, "origin/main"]);
+        if recorded {
+            git(&main, &["config", &format!("branch.{branch}.cmuxBase"), "main"]);
+        }
+        path
+    };
+    let own = base.join(".cmux/worktrees");
+    let projects = base.join("Projects");
+    let in_repo = main.join(".claude/worktrees");
+    let theirs = [
+        add(projects.join("app-wt"), "topic", false),
+        // Claude Code's own, beside one cmux made for a chat.
+        add(in_repo.join("theirs"), "worktree-theirs", false),
+        // Where cmux makes some, but not one of them.
+        add(projects.join("main/by-hand"), "by-hand", false),
+        // On a branch cmux made, in a folder it did not.
+        add(projects.join("ours-too"), "cmux/ours-too", true),
+        // Made by something else inside one of cmux's.
+        add(own.join("main/kept/.claude/worktrees/deep"), "worktree-deep", false),
+    ];
+    let ours = [
+        // On whatever branch its agent switched to.
+        add(own.join("main/lane"), "fix/other-name", false),
+        add(in_repo.join("ours"), "cmux/ours", true),
+        add(projects.join("main/named"), "cmux/named", true),
+    ];
+    age(&base, 25);
+    let store = Store::open(base.join("store")).unwrap();
+    let mut options = Options {
+        roots: vec![base.clone()],
+        apply: false,
+        pressure: Some(Pressure::Critical),
+        ..high_pressure(&base, false)
+    };
+
+    // Asked for, a pass considers every one: they are all finished and idle.
+    let asked = pass::run(&options, &store).unwrap();
+    for path in theirs.iter().chain(&ours) {
+        let verdict = verdict_of(&asked, path);
+        assert_eq!(verdict.action, Action::Reclaim, "{}: {}", path.display(), verdict.reason);
+    }
+
+    options.apply = true;
+    options.made = Some(cmux_worktree_care::made::MadeIn { own, location: Some(projects) });
+    let report = pass::run(&options, &store).unwrap();
+    for path in &theirs {
+        let verdict = verdict_of(&report, path);
+        assert_eq!(verdict.action, Action::Keep, "{}: {}", path.display(), verdict.reason);
+        assert!(verdict.reason.starts_with("not known to be made by cmux"), "{}", verdict.reason);
+        assert!(path.join("README").exists(), "{} was removed", path.display());
+    }
+    for path in &ours {
+        let item = report.items.iter().find(|i| &i.path == path).unwrap();
+        assert!(!path.exists(), "{} stayed: {item:?}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The build output of a worktree cmux did not make stays too, and so does one
+/// with work only in it.
+#[cfg(unix)]
+#[test]
+fn care_an_automatic_pass_neither_trims_nor_archives_a_worktree_made_by_hand() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("made-trim");
+    let wt = base.join("wt-hand");
+    git_ago(&main, 25, &["worktree", "add", "-q", "-b", "topic", wt.to_str().unwrap()]);
+    write(&wt.join("node_modules/pkg/index.js"), "x");
+    write(&wt.join("wip.txt"), "wip\n");
+    let store = Store::open(base.join("store")).unwrap();
+    // Idle long enough to trim, then long enough to archive.
+    for (hours, action) in [(12, Action::Trim), (30, Action::Archive)] {
+        age(&base, hours);
+        let mut options = Options {
+            roots: vec![base.clone()],
+            pressure: Some(Pressure::Critical),
+            ..high_pressure(&base, false)
+        };
+        let asked = verdict_of(&pass::run(&options, &store).unwrap(), &wt);
+        assert_eq!(asked.action, action, "{}", asked.reason);
+        options.apply = true;
+        options.made = Some(cmux_worktree_care::made::MadeIn {
+            own: base.join(".cmux/worktrees"),
+            location: None,
+        });
+        let kept = verdict_of(&pass::run(&options, &store).unwrap(), &wt);
+        assert_eq!(kept.action, Action::Keep, "{}", kept.reason);
+        assert!(wt.join("node_modules/pkg/index.js").exists() && wt.join("wip.txt").exists());
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }
