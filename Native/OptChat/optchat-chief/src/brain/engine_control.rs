@@ -151,32 +151,6 @@ impl Brain {
             {
                 return error("invalid_speed", reason);
             }
-            if let Some(v) = speed.as_deref() {
-                let family = self.family_of(turn_harness);
-                let selected = match &model {
-                    Some(_) => set(&model),
-                    None => choice.model.clone(),
-                };
-                let available = if crate::engine::is_fast(Some(v)) {
-                    self.agents
-                        .model_catalog(turn_harness, &[])
-                        .ok()
-                        .and_then(|catalog| {
-                            let id = selected
-                                .clone()
-                                .or_else(|| catalog.default_model(turn_harness));
-                            model_fast(catalog.models(turn_harness), id.as_deref())
-                        })
-                } else {
-                    None
-                };
-                if !available.unwrap_or_else(|| crate::engine::check_speed(v, family).is_ok()) {
-                    return error(
-                        "invalid_speed",
-                        "The selected model does not offer this speed.",
-                    );
-                }
-            }
             for h in [
                 set(&harness),
                 set(&compactor_harness),
@@ -212,7 +186,42 @@ impl Brain {
             probe.extend(set(&harness));
             let summary = set(&compactor_harness);
             let editing_summary = compactor_harness.is_some() || compactor_model.is_some();
+            let switching_model = model.is_some();
             apply(&mut choice.model, model);
+            // A model-only edit can inherit Fast from the previous model. Clear it
+            // when the new model rules it out. Refuse an explicit unsupported pick.
+            let requested = speed
+                .as_deref()
+                .or_else(|| switching_model.then_some(choice.speed.as_deref()).flatten());
+            if let Some(v) = requested {
+                let family = self.family_of(turn_harness);
+                let available = if crate::engine::is_fast(Some(v)) {
+                    self.agents
+                        .model_catalog(turn_harness, &[])
+                        .ok()
+                        .and_then(|catalog| {
+                            let id = choice
+                                .model
+                                .clone()
+                                .or_else(|| catalog.default_model(turn_harness));
+                            model_fast(catalog.models(turn_harness), id.as_deref())
+                        })
+                } else {
+                    None
+                };
+                if speed.is_none() {
+                    if available == Some(false) {
+                        choice.speed = None;
+                    }
+                } else if !available
+                    .unwrap_or_else(|| crate::engine::check_speed(v, family).is_ok())
+                {
+                    return error(
+                        "invalid_speed",
+                        "The selected model does not offer this speed.",
+                    );
+                }
+            }
             apply(&mut choice.effort, effort);
             apply(&mut choice.speed, speed);
             apply(&mut choice.compactor_speed, compactor_speed);

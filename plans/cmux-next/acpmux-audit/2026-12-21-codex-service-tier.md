@@ -1,3 +1,3 @@
-# Codex service tier on new chats (#87741)
+# Chat speed on new and running sessions (#87741)
 
-The start resolver shares the Codex config read with model and effort. When a tier is set, warm and cold chats apply it after model selection through the existing session config setter. The bridge waits for the last catalog page and checks the plain Fast aliases in process. The CLI can set the speed alias. Web and peer callers cannot request a tier at creation.
+New chats share the model and effort config read for Codex service tiers and Claude Code fastMode. Warm and cold starts apply speed after model selection through the live config setter. It translates the requested speed to a known option ID and value on the running model. Codex can defer validation until the final catalog page. No permission, sandbox or unknown config IDs are accepted as speed controls. Web and peer callers cannot request a tier at creation.
