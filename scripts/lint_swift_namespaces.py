@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Check Swift namespace declarations without interpreting literal/comment braces."""
 
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import threading
 from swift_source_mask import mask_swift_source
 
 import argparse
+import bisect
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -29,6 +32,10 @@ baseline_path = args.baseline
 general_baseline_path = args.general_baseline
 roots = args.type_roots
 enum_roots = [Path(root) for root in args.enum_roots]
+enum_root_prefixes = tuple(
+    os.path.abspath(root).rstrip(os.sep) + os.sep for root in args.enum_roots
+)
+enum_root_exact = frozenset(os.path.abspath(root) for root in args.enum_roots)
 requested_files = None
 if args.files_from:
     requested_files = {
@@ -189,30 +196,66 @@ def write_fixes():
     rewrite_kind_imports()
 
 
+_BRACE_RE = re.compile(r"[{}]")
+_PRIV_INIT_RE = re.compile(r"\b(private|fileprivate)\b")
+_STATIC_CLASS_RE = re.compile(r"\b(static|class)\b")
+_ENUM_RE = re.compile(r"\benum\s+(\w+)[^{]*\{")
+_CASE_LINE_RE = re.compile(r"(^|\n)\s*(indirect\s+)?case\s")
+_CLASS_MEMBER_B = re.compile(rb"\bclass\b[^\n]*\b(?:func|var|let|subscript)\b")
+
+
 def body_and_end(src, brace):
-    depth, i = 1, brace + 1
-    while i < len(src) and depth:
-        if src[i] == "{":
+    depth = 1
+    for m in _BRACE_RE.finditer(src, brace + 1):
+        if m.group(0) == "{":
             depth += 1
-        elif src[i] == "}":
+        else:
             depth -= 1
-        i += 1
-    return src[brace + 1:i - 1]
+            if depth == 0:
+                return src[brace + 1:m.start()]
+    return src[brace + 1:max(brace + 1, len(src) - 1)]
 
 
-def depth_prefix(s):
-    d, out = 0, []
-    for ch in s:
-        out.append(d)
-        d += (ch == "{") - (ch == "}")
-    return out
+def _top_level_spaces(body):
+    if "{" not in body and "}" not in body:
+        return body
+    out = []
+    depth = 0
+    pos = 0
+    for m in _BRACE_RE.finditer(body):
+        s = m.start()
+        if depth == 0:
+            out.append(body[pos:s])
+        else:
+            out.append(" " * (s - pos))
+        ch = m.group(0)
+        if depth == 0:
+            out.append(ch)
+        else:
+            out.append(" ")
+        depth += 1 if ch == "{" else -1
+        pos = m.end()
+    if depth == 0:
+        out.append(body[pos:])
+    else:
+        out.append(" " * (len(body) - pos))
+    return "".join(out)
 
 
 def tally(body, counts):
-    dp = depth_prefix(body)
+    brace_pos = []
+    depths_after = []
+    if "{" in body or "}" in body:
+        d = 0
+        for m in _BRACE_RE.finditer(body):
+            d += 1 if m.group(0) == "{" else -1
+            brace_pos.append(m.start())
+            depths_after.append(d)
     for mm in MEMBER.finditer(body):
-        if dp[mm.start()] != 0:
-            continue
+        if brace_pos:
+            idx = bisect.bisect_left(brace_pos, mm.start())
+            if idx > 0 and depths_after[idx - 1] != 0:
+                continue
         kw = mm.group(0)
         line_start = body.rfind("\n", 0, mm.start()) + 1
         prefix = body[line_start:mm.start()]
@@ -225,122 +268,191 @@ def tally(body, counts):
         if kw == "case":
             counts["cases"] += 1
         elif kw == "init":
-            if re.search(r"\b(private|fileprivate)\b", prefix):
+            if _PRIV_INIT_RE.search(prefix):
                 counts["private_inits"] += 1
             else:
                 counts["open_inits"] += 1
-        elif re.search(r"\b(static|class)\b", prefix):
+        elif _STATIC_CLASS_RE.search(prefix):
             counts["statics"] += 1
         else:
             counts["instances"] += 1
 
 
-fail = False
+_seed_ratchet = bool(args.update_ratchet and not os.path.exists(args.ratchet))
+
+
+def _scan_namespace_file(path):
+    with open(path, "rb") as handle:
+        raw_b = handle.read()
+    if b"static" not in raw_b and (b"class" not in raw_b or _CLASS_MEMBER_B.search(raw_b) is None):
+        return None
+    if b"struct" not in raw_b and b"class" not in raw_b and b"enum" not in raw_b and b"actor" not in raw_b:
+        return None
+    abs_path = os.path.abspath(path)
+    in_enum_root = abs_path in enum_root_exact or abs_path.startswith(enum_root_prefixes)
+    if not in_enum_root and b"public" not in raw_b and b"package" not in raw_b:
+        return None
+    original = raw_b.decode("utf-8", errors="replace")
+    if "\r" in original:
+        original = original.replace("\r\n", "\n").replace("\r", "\n")
+    src = mask_swift_source(original)
+    lines = original.split("\n")
+
+    out_lines = []
+    seen_keys = []
+    new_keys = []
+    file_fail = False
+
+    ext_counts = {}
+    if "extension" in src:
+        for em in EXT.finditer(src):
+            brace = src.find("{", em.end())
+            if brace < 0:
+                continue
+            name = em.group("name").split(".")[-1]
+            counts = ext_counts.setdefault(
+                name,
+                {"cases": 0, "private_inits": 0, "open_inits": 0,
+                 "statics": 0, "instances": 0},
+            )
+            tally(body_and_end(src, brace), counts)
+
+    if in_enum_root and "enum" in src and "static" in src:
+        for enum in _ENUM_RE.finditer(src):
+            name = enum.group(1)
+            body = body_and_end(src, enum.end() - 1)
+            if "static" not in body:
+                continue
+            top = _top_level_spaces(body)
+            if _CASE_LINE_RE.search(top):
+                continue
+            line = src.count('\n', 0, enum.start()) + 1
+            context = '\n'.join(lines[max(0, line - 3):line])
+            if 'lint:allow' in context or f'namespace-enum\t{path}\t{name}' in general_baseline:
+                continue
+            out_lines.append(
+                f'ERROR   namespace-enum               {path}:{line}  enum {name} (caseless, static members) -> scope onto the owning type'
+            )
+            if args.fix:
+                # The matching namespace-type finding adds the same
+                # initializer; this schedules the enum conversion once.
+                m = re.search(
+                    rf"(?m)^(?P<indent>[ \t]*)(?P<head>(?:(?:@\w+(?:\([^)]*\))?|public|package|internal|open|final|private|fileprivate|nonisolated|indirect)[ \t]+)*)(?P<kind>enum)[ \t]+(?P<name>{re.escape(name)})\b",
+                    src,
+                )
+                if m:
+                    inits = {"cases": 0, "private_inits": 0, "open_inits": 0,
+                             "statics": 0, "instances": 0}
+                    tally(body, inits)
+                    ext = ext_counts.get(name, {})
+                    declared = inits["private_inits"] + inits["open_inits"]
+                    declared += ext.get("private_inits", 0) + ext.get("open_inits", 0)
+                    schedule_fix(path, original, src, m, declares_init=declared > 0)
+            file_fail = True
+
+    for m in DECL.finditer(src):
+        head = m.group("head")
+        if "public" not in head and "package" not in head:
+            continue
+        brace = src.find("{", m.end())
+        if brace < 0:
+            continue
+        conformances = src[m.end():brace]
+        if STATIC_KEY_PROTOCOLS.search(conformances):
+            continue
+        counts = {"cases": 0, "private_inits": 0, "open_inits": 0,
+                  "statics": 0, "instances": 0}
+        tally(body_and_end(src, brace), counts)
+        ext = ext_counts.get(m.group("name"))
+        if ext:
+            for key in counts:
+                counts[key] += ext[key]
+        if counts["statics"] == 0 or counts["instances"] > 0:
+            continue
+        if m.group("kind") == "enum":
+            if counts["cases"] > 0:
+                continue
+        else:
+            if counts["open_inits"] > 0:
+                continue
+        line = src.count("\n", 0, m.start()) + 1
+        ctx = "\n".join(lines[max(0, line - 4):line])
+        if MARKER.search(ctx):
+            continue
+        if f"{path}:{m.group('name')}" in baseline:
+            continue
+        if f"namespace-type\t{path}\t{m.group('name')}" in general_baseline:
+            continue
+        key = f"{path}:{m.group('name')}"
+        if key in ratchet:
+            seen_keys.append(key)
+            continue
+        if _seed_ratchet:
+            new_keys.append(key)
+            continue
+        out_lines.append(
+            f"ERROR   namespace-type               {path}:{line}  "
+            f"{m.group('kind')} {m.group('name')} (all-static public "
+            "surface, not instantiable) -> extension on the receiver "
+            "type or an instantiated value with injected dependencies"
+        )
+        if args.fix:
+            schedule_fix(path, original, src, m, declares_init=counts["private_inits"] > 0)
+        file_fail = True
+
+    if not out_lines and not seen_keys and not new_keys and not file_fail:
+        return None
+    return (out_lines, seen_keys, new_keys, file_fail)
+
+
+candidate_paths = []
 for root in roots:
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in (".build", "Tests")]
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in (".build", "Tests") and not d.endswith(".xcstrings.d")
+        ]
         for fn in sorted(filenames):
             if not fn.endswith(".swift") or fn.endswith("Tests.swift"):
                 continue
             path = os.path.join(dirpath, fn)
             if requested_files is not None and os.path.normpath(path) not in requested_files:
                 continue
-            original = open(path, encoding="utf-8", errors="replace").read()
-            src = mask_swift_source(original)
-            lines = original.split("\n")
+            candidate_paths.append(path)
 
-            ext_counts = {}
-            for em in EXT.finditer(src):
-                brace = src.find("{", em.end())
-                if brace < 0:
-                    continue
-                name = em.group("name").split(".")[-1]
-                counts = ext_counts.setdefault(
-                    name,
-                    {"cases": 0, "private_inits": 0, "open_inits": 0,
-                     "statics": 0, "instances": 0},
-                )
-                tally(body_and_end(src, brace), counts)
+fail = False
+results = None
+if (
+    not args.fix
+    and len(candidate_paths) >= 128
+    and sys.modules.get(__name__) is not None
+    and len(threading.enumerate()) == 1
+):
+    workers = min(os.cpu_count() or 1, 8)
+    if workers > 1:
+        try:
+            ctx = multiprocessing.get_context("fork")
+            chunk = max(16, min(128, len(candidate_paths) // (workers * 8)))
+            with ctx.Pool(processes=workers) as pool:
+                results = pool.map(_scan_namespace_file, candidate_paths, chunksize=chunk)
+        except Exception:
+            results = None
 
-            if any(Path(path).is_relative_to(root) for root in enum_roots):
-                for enum in re.finditer(r'\benum\s+(\w+)[^{]*\{', src):
-                    name = enum.group(1)
-                    body = body_and_end(src, enum.end() - 1)
-                    depths = depth_prefix(body)
-                    top = ''.join(ch if depths[i] == 0 else ' ' for i, ch in enumerate(body))
-                    if re.search(r'(^|\n)\s*(indirect\s+)?case\s', top) or 'static' not in body:
-                        continue
-                    line = src.count('\n', 0, enum.start()) + 1
-                    context = '\n'.join(lines[max(0, line - 3):line])
-                    if 'lint:allow' in context or f'namespace-enum\t{path}\t{name}' in general_baseline:
-                        continue
-                    print(f'ERROR   namespace-enum               {path}:{line}  enum {name} (caseless, static members) -> scope onto the owning type')
-                    if args.fix:
-                        # The matching namespace-type finding adds the same
-                        # initializer; this schedules the enum conversion once.
-                        m = re.search(
-                            rf"(?m)^(?P<indent>[ \t]*)(?P<head>(?:(?:@\w+(?:\([^)]*\))?|public|package|internal|open|final|private|fileprivate|nonisolated|indirect)[ \t]+)*)(?P<kind>enum)[ \t]+(?P<name>{re.escape(name)})\b",
-                            src,
-                        )
-                        if m:
-                            inits = {"cases": 0, "private_inits": 0, "open_inits": 0,
-                                     "statics": 0, "instances": 0}
-                            tally(body, inits)
-                            ext = ext_counts.get(name, {})
-                            declared = inits["private_inits"] + inits["open_inits"]
-                            declared += ext.get("private_inits", 0) + ext.get("open_inits", 0)
-                            schedule_fix(path, original, src, m, declares_init=declared > 0)
-                    fail = True
+if results is None:
+    results = [_scan_namespace_file(p) for p in candidate_paths]
 
-            for m in DECL.finditer(src):
-                head = m.group("head")
-                if "public" not in head and "package" not in head:
-                    continue
-                brace = src.find("{", m.end())
-                if brace < 0:
-                    continue
-                conformances = src[m.end():brace]
-                if STATIC_KEY_PROTOCOLS.search(conformances):
-                    continue
-                counts = {"cases": 0, "private_inits": 0, "open_inits": 0,
-                          "statics": 0, "instances": 0}
-                tally(body_and_end(src, brace), counts)
-                ext = ext_counts.get(m.group("name"))
-                if ext:
-                    for key in counts:
-                        counts[key] += ext[key]
-                if counts["statics"] == 0 or counts["instances"] > 0:
-                    continue
-                if m.group("kind") == "enum":
-                    if counts["cases"] > 0:
-                        continue
-                else:
-                    if counts["open_inits"] > 0:
-                        continue
-                line = src.count("\n", 0, m.start()) + 1
-                ctx = "\n".join(lines[max(0, line - 4):line])
-                if MARKER.search(ctx):
-                    continue
-                if f"{path}:{m.group('name')}" in baseline:
-                    continue
-                if f"namespace-type\t{path}\t{m.group('name')}" in general_baseline:
-                    continue
-                key = f"{path}:{m.group('name')}"
-                if key in ratchet:
-                    ratchet_seen.add(key)
-                    continue
-                if args.update_ratchet and not os.path.exists(args.ratchet):
-                    ratchet_new.add(key)
-                    continue
-                print(
-                    f"ERROR   namespace-type               {path}:{line}  "
-                    f"{m.group('kind')} {m.group('name')} (all-static public "
-                    "surface, not instantiable) -> extension on the receiver "
-                    "type or an instantiated value with injected dependencies"
-                )
-                if args.fix:
-                    schedule_fix(path, original, src, m, declares_init=counts["private_inits"] > 0)
-                fail = True
+for res in results:
+    if res is None:
+        continue
+    out_lines, seen_keys, new_keys, file_fail = res
+    for msg in out_lines:
+        print(msg)
+    if seen_keys:
+        ratchet_seen.update(seen_keys)
+    if new_keys:
+        ratchet_new.update(new_keys)
+    if file_fail:
+        fail = True
 
 RATCHET_HEADER = """\
 # Generated by `NAMESPACE_RATCHET_UPDATE=1 scripts/lint-ios-package-conventions.sh`.

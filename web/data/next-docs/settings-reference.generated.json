@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 897,
+  "count": 900,
   "sections": [
     {
       "id": "general",
@@ -2623,6 +2623,14 @@
           "help": "Empty uses the Markdown viewer's code font.",
           "kind": "font_family",
           "default": null,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.display.code.harmonizedColor",
+          "title": "Harmonized Code Color",
+          "help": "Tint inline code and prose hierarchy from the active theme's accent and terminal palette.",
+          "kind": "toggle",
+          "default": false,
           "group": "Agent Chat"
         },
         {
@@ -8040,6 +8048,19 @@
           ]
         },
         {
+          "key": "home.chiefZoom",
+          "title": "Chief Chat Zoom",
+          "help": "The display size for the Chief chat. Cmd-0 resets it.",
+          "kind": "number",
+          "default": 1,
+          "group": "Chief Chat",
+          "range": {
+            "min": 0.5,
+            "max": 2,
+            "unit": "fraction"
+          }
+        },
+        {
           "key": "home.clipboardHistory",
           "title": "Clipboard History in the + Menu",
           "help": "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
@@ -9075,6 +9096,14 @@
           "key": "experiments.feed",
           "title": "Feed",
           "help": "Read every update in one feed: agents that finished or wait on you, approvals, pull requests, CI and notifications, newest first.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
+          "key": "experiments.fileLanguageIcons",
+          "title": "File Language Icons",
+          "help": "Show crisp brand-colored language icons on inline file links in chat.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"

@@ -10,7 +10,7 @@
   ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalBottomGlide.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalEdgeGlide.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalScrollModel.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalOutputQueue.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalOutputBurst.swift",

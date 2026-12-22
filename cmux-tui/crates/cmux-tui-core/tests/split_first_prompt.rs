@@ -4,10 +4,10 @@
 //! pins its own grid right after the split (the app's first resize). Every
 //! new pane, and the pane it split from, keeps its prompt on screen.
 
+use crate::support;
 use cmux_tui_core::{Actor, Mux, SplitDir, Surface, SurfaceOptions};
 use std::sync::Arc;
 use std::time::Duration;
-mod support;
 use support::{DaemonMuxOps, wait_for};
 
 const SPLITS: u16 = 60;

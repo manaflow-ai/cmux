@@ -81,15 +81,37 @@ const catalogOf = (commands: readonly SlashCommand[] | SkillCatalog | undefined)
 // The CommonMark reading of code shared by a prompt's send mapping, display mapping and skill highlights. The transcript renderer uses these same functions (Markdown.tsx `commonmark`), so a word is code in all or none.
 
 /// A fenced code block's opening line: up to three spaces, then three or more backticks (info string without backtick) or tildes (any info). Undefined otherwise.
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
 export function fenceOpening(line: string): { mark: string; info: string } | undefined {
-  const found = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-  if (!found || (found[1]![0] === "`" && found[2]!.includes("`"))) return undefined;
+  const len = line.length;
+  if (len < 3) return undefined;
+  let i = 0;
+  while (i < 3 && i < len && line.charCodeAt(i) === 32) i += 1;
+  const ch = line.charCodeAt(i);
+  if (ch !== 96 && ch !== 126) return undefined;
+  const found = FENCE_OPEN_RE.exec(line);
+  if (!found || (ch === 96 && found[2]!.indexOf("`") >= 0)) return undefined;
   return { mark: found[1]!, info: found[2]! };
 }
 
 /// Whether `line` closes a fence opened by `mark`: up to three spaces, at least as many of the same character, then only spaces or tabs.
 export function closesFence(line: string, mark: string): boolean {
-  return new RegExp(`^ {0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}[ \\t]*$`).test(line);
+  const len = line.length;
+  const needed = mark.length;
+  if (len < needed) return false;
+  let i = 0;
+  while (i < 3 && i < len && line.charCodeAt(i) === 32) i += 1;
+  const target = mark.charCodeAt(0) === 96 ? 96 : 126;
+  const start = i;
+  while (i < len && line.charCodeAt(i) === target) i += 1;
+  if (i - start < needed) return false;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c !== 32 && c !== 9) return false;
+    i += 1;
+  }
+  return true;
 }
 
 /// An inline code span (CommonMark): a backtick run, its content, and the next run of exactly as many backticks. `inner` is the content's start and end.

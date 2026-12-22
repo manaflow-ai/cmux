@@ -10,10 +10,18 @@ description = "Shared PTY allocation and process spawning for cmux"
 [lints]
 workspace = true
 
+[features]
+default = ["pty"]
+# Full PTY allocation and command spawning (`portable-pty`). Callers that only
+# need `open_files` (Unix `RLIMIT_NOFILE` restore) or `windows_jobs::contains`
+# (such as `cmux-tui-platform`) disable this so they do not pull `portable-pty`,
+# `nix 0.28`, `thiserror 1.0`, or `thiserror-impl 1.0` into non-PTY crates.
+pty = ["dep:anyhow", "dep:portable-pty"]
+
 [dependencies]
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 libc.workspace = true
-portable-pty.workspace = true
+portable-pty = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_JobObjects"] }

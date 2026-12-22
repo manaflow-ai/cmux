@@ -268,7 +268,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// `body` runs the waits are skipped (XCTest's own switch, `XCUIApplicationProcess`), so a flick
     /// catches the last one's fling.
     @MainActor
-    private static func withoutIdleWaits(_ body: () -> Void) {
+    static func withoutIdleWaits(_ body: () -> Void) {
         var swapped: [(Method, IMP)] = []
         if let process = NSClassFromString("XCUIApplicationProcess") {
             for name in ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"] {
@@ -489,7 +489,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// fails on (the page must end following the prompt on the last row written).
     @MainActor
     func testTheOldestRowsHeldStayUnderAReaderAtRestWhileAnAgentStreams() throws {
-        let scroll = try mirrorLimit(rest: 24, seconds: 160)
+        let scroll = try mirrorLimit(rest: 24, seconds: 185)
         let counters = scroll["counters"] as? [String: Int] ?? [:]
         let timeline = scroll["timeline"] as? [String] ?? []
         let renumbered = counters.filter { $0.key.hasPrefix("rows-renumbered.") }
@@ -501,7 +501,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         said.lifetime = .keepAlways
         add(said)
         XCTAssertEqual(renumbered.values.reduce(0, +), 0, "the rows under the page were dropped for newer ones: \(renumbered)")
-        XCTAssertGreaterThan(sum("reader-hold."), 0, "no output was held for the reader at the oldest rows: \(counters)")
+        XCTAssertGreaterThan(sum("reader-hold."), 1, "output was not held for the reader at the oldest rows both times (flicks, then the status bar): \(counters)")
         XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "output held for the reader did not go on: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
         XCTAssertGreaterThan(sum("reader-hold-ended.following"), 0, "the held output did not go on when the Jump to bottom's glide ended at the prompt: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
         XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 3.6 MB in 63 s; a host that runs the gestures at half speed goes over it)")
@@ -562,6 +562,17 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         hold(3)
         keep("4-following-again")
         XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap")
+        if rest > 3 {
+            // The status bar's tap goes to the same rows with no gesture: they stay for more than a page of output.
+            let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
+            if bar.exists { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+            hold(10)
+            keep("5-at-the-oldest-row-held-after-a-status-bar-tap")
+            XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after the status bar's tap")
+            jump.tap()
+            hold(3)
+            keep("6-following-again")
+        }
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 240), "no bench result")
         print("MIRROR_LIMIT_BENCH \(result.label)")

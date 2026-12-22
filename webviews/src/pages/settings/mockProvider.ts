@@ -100,8 +100,11 @@ import {
   type ConnectionsState,
   type ArchivedRun,
   type ArchivedState,
+  type HelperAppsRun,
+  type HelperAppsState,
   type ChecklistFact,
   type PreviousBuild,
+  type ClassicSwitch,
   type HistoryMutationResult,
   type DeveloperTokensRun,
   type DeveloperTokensState,
@@ -171,6 +174,10 @@ export type MockOptions = {
   previousBuild?: PreviousBuild | null;
   /** The host's refusal of that row's Go Back; default none (it runs). */
   previousBuildRefusal?: string;
+  /** Updates > App Update's Switch to cmux Classic (null: this app did not replace Classic); default none. */
+  classicSwitch?: ClassicSwitch | null;
+  /** The answer to that row's Switch: "cancelled" (the dialog's Cancel), a refusal's text, or default the quit. */
+  classicSwitchAnswer?: "cancelled" | string;
   /** Settings > Appearance > Looks (`cmux setup gallery`); default the catalog, nothing installed. */
   looks?: LooksGallery;
   /** The CLI refuses every Looks change with this message. */
@@ -528,6 +535,8 @@ export class MockSettingsProvider {
     this.tryOn = options.tryOn ?? null;
     this.previousBuild = options.previousBuild ?? null;
     this.previousBuildRefusal = options.previousBuildRefusal ?? null;
+    this.classicSwitch = options.classicSwitch ?? null;
+    this.classicSwitchAnswer = options.classicSwitchAnswer ?? null;
     // The app reads these from the browser.siteEngines rules the router uses; the mock from the row's value or default.
     this.host = { ...this.host, browser_webkit_sites: mockWebKitSites(this.values.get("browser.siteEngines")) };
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
@@ -606,6 +615,22 @@ export class MockSettingsProvider {
       "cmux.settings.mobile.allow_again": () => {
         const iphone = this.host.iphone;
         if (iphone) this.setHost({ ...this.host, iphone: { ...iphone, phase: "connecting" } });
+        return {};
+      },
+      "cmux.settings.phone_access.grant": (params) => {
+        const access = this.host.phone_access;
+        if (access)
+          this.setHost({
+            ...this.host,
+            phone_access: {
+              ...access,
+              rows: access.rows.map((r) =>
+                r.kind === params.kind
+                  ? { ...r, status: "granted", status_text: "Allowed", action: null, action_title: null }
+                  : r,
+              ),
+            },
+          });
         return {};
       },
       "cmux.settings.mobile.answer_pair": (params) => {
@@ -922,6 +947,12 @@ export class MockSettingsProvider {
         if (this.previousBuildRefusal) throw new ProtocolError("cmux.page.refused", this.previousBuildRefusal);
         return {};
       },
+      "cmux.settings.app_update.classic": () => this.classicSwitch,
+      "cmux.settings.app_update.switch_classic": () => {
+        if (this.classicSwitchAnswer === "cancelled") return { cancelled: true };
+        if (this.classicSwitchAnswer) throw new ProtocolError("cmux.page.refused", this.classicSwitchAnswer);
+        return {};
+      },
       "cmux.settings.web_updates.check": () => ({}),
       "cmux.settings.web_updates.rollback": () => ({}),
       "cmux.settings.language.relaunch": () => ({}),
@@ -1013,6 +1044,8 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list": () => this.shares,
       "cmux.settings.archived.list": () => this.archived,
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
+      "cmux.settings.helpers.list": () => this.helperApps,
+      "cmux.settings.helpers.run": (params) => this.runHelperApp(params as HelperAppsRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
       "cmux.settings.account.delete": (params) => {
@@ -1540,6 +1573,8 @@ export class MockSettingsProvider {
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
       "cmux.settings.archived.run",
+      "cmux.settings.helpers.list",
+      "cmux.settings.helpers.run",
       "cmux.settings.keys.list",
       "cmux.settings.keys.answer",
       "cmux.settings.keys.decline",
@@ -1594,6 +1629,8 @@ export class MockSettingsProvider {
       "cmux.settings.app_update.run",
       "cmux.settings.app_update.previous",
       "cmux.settings.app_update.rollback",
+      "cmux.settings.app_update.classic",
+      "cmux.settings.app_update.switch_classic",
       "cmux.settings.web_updates.check",
       "cmux.settings.web_updates.rollback",
       "cmux.settings.language.relaunch",
@@ -1840,6 +1877,23 @@ export class MockSettingsProvider {
     this.archivedRuns.push(run);
     if (run.action !== "open")
       this.archived = { ...this.archived, rows: rows.filter((row) => !(row.kind === run.kind && row.id === run.id)) };
+    return {};
+  }
+
+  /** Settings > Extensions > Helper Apps: the sample helper and one added helper. */
+  helperApps: HelperAppsState = mockHelperApps();
+  /** Every helper action the page ran, in order (tests). */
+  helperAppRuns: HelperAppsRun[] = [];
+
+  /** Open leaves the list as it is; Remove takes an added helper out of it. The sample is not removed. */
+  private runHelperApp(run: HelperAppsRun): { error?: string } {
+    const helpers = this.helperApps.helpers ?? [];
+    const helper = helpers.find((row) => row.id === run.id);
+    if (!helper || (run.action === "remove" && helper.bundled))
+      throw new ProtocolError(ProtocolErrorCode.invalidParams, "helpers.not_found");
+    this.helperAppRuns.push(run);
+    if (run.action === "remove")
+      this.helperApps = { ...this.helperApps, helpers: helpers.filter((row) => row.id !== run.id) };
     return {};
   }
 
@@ -2299,6 +2353,10 @@ export class MockSettingsProvider {
   previousBuild: PreviousBuild | null = null;
   /** Why the host refuses that row's Go Back; null: it runs. */
   previousBuildRefusal: string | null = null;
+  /** Updates > App Update's Switch to cmux Classic; null: this app did not replace Classic. */
+  classicSwitch: ClassicSwitch | null = null;
+  /** "cancelled", a refusal, or null: the switch runs (the app quits). */
+  classicSwitchAnswer: string | null = null;
 
   /** What `cmux setup gallery` lists (Settings > Appearance > Looks). */
   looks: LooksGallery = mockLooks();
@@ -3792,6 +3850,22 @@ export function mockShares(now: number): SharesState {
         guests: [],
         invitees: [],
       },
+    ],
+  };
+}
+
+/** The helpers the app lists to open: the sample first, then the added ones. */
+export function mockHelperApps(): HelperAppsState {
+  return {
+    available: true,
+    helpers: [
+      {
+        id: "cmux.sample",
+        name: "Sample Helper",
+        path: "/Applications/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample",
+        bundled: true,
+      },
+      { id: "7WLXT3NR37.dev.example.clock", name: "Clock", path: "/Applications/Clock.app", bundled: false },
     ],
   };
 }

@@ -21,6 +21,8 @@ import { MarkdownFindBar } from "./MarkdownFindBar";
 import type { Outline } from "./outline";
 import { OutlineRail } from "./OutlineRail";
 import type { LinkOverlays } from "./overlays";
+import type { DiagramLightboxStore } from "./diagramLightboxStore";
+import { DiagramLightboxHost } from "./DiagramLightbox";
 import { L } from "./strings";
 import type { MarkdownReadOnlyReason } from "./host";
 import type { MarkdownMode, MarkdownStore } from "./store";
@@ -79,6 +81,8 @@ export interface MarkdownPageProps {
   outline?: Outline;
   /** Print or Save as PDF: the rendered document through the system print panel (no button without it). */
   onPrint?(): void;
+  /** Zoom/pan lightbox for rendered Mermaid and Vega diagrams. */
+  diagramLightbox?: DiagramLightboxStore;
 }
 
 export function MarkdownPage({
@@ -94,6 +98,7 @@ export function MarkdownPage({
   find,
   outline,
   onPrint,
+  diagramLightbox,
 }: MarkdownPageProps) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [readingOpen, setReadingOpen] = useState(false);
@@ -296,6 +301,7 @@ export function MarkdownPage({
           <LinkOverlayHost overlays={overlays} />
         </Suspense>
       ) : null}
+      {diagramLightbox ? <DiagramLightboxHost store={diagramLightbox} strings={strings} /> : null}
     </div>
   );
 }

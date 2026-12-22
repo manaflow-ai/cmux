@@ -35,7 +35,7 @@ pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
 mod write_if_changed;
-pub use superseded::{Superseded, starts_prompt};
+pub use superseded::{Superseded, SupersededVerdict, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;
@@ -944,7 +944,9 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub(crate) use log_line::{Needle, SPAWN_AGENT, SUBAGENT_OBJECT};
+pub(crate) use log_line::{
+    Needle, SPAWN_AGENT, SUBAGENT_OBJECT, SUBAGENTS_ARRAY, line_names_subagent,
+};
 pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at

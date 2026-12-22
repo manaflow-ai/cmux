@@ -468,7 +468,7 @@ impl Hub {
 
     /// Asks for each recap when it is due, and follows turn ends.
     pub(super) fn watch_recaps(self: &Arc<Self>) {
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("recap-events", async move {
             loop {

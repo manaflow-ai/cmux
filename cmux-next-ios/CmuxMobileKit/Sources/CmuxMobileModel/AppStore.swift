@@ -364,6 +364,8 @@ public final class AppStore {
                 row.isPinned = held.isPinned
                 row.pinIndex = held.pinIndex
                 row.pinItemID = held.pinItemID
+                row.isArchived = held.isArchived
+                row.isPinnedInGroup = held.isPinnedInGroup
                 row.sidebarIndex = held.sidebarIndex
                 row.group = held.group
             }
@@ -534,6 +536,19 @@ public final class AppStore {
 
     public func markSeen(_ workspaceID: String, at date: Date = Date()) {
         seenAt[resolvedWorkspaceID(workspaceID)] = date
+    }
+
+    /// Forgets this device's open of a workspace (Mark as Unread): its row shows the Mac's
+    /// unread flag again.
+    public func clearSeen(_ workspaceID: String) {
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        guard seenAt[workspaceID] != nil else { return }
+        seenAt[workspaceID] = nil
+    }
+
+    /// Whether the workspace's row shows it unread on this device (`Workspace.showsUnread`).
+    public func showsUnread(_ workspace: Workspace) -> Bool {
+        workspace.showsUnread(seenAt: seenAt[resolvedWorkspaceID(workspace.id)])
     }
 
     /// Records the tab on screen in a workspace (every activation).

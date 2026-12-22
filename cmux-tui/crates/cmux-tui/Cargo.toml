@@ -99,6 +99,8 @@ cmux-git.workspace = true
 # The three-tree sync rule and the synced-revision store (link sync pull, base.rs).
 cmux-sync.workspace = true
 cmux-migrate.workspace = true
+# `cmux import`: settings and setup from another cmux install on this Mac (cli/install_import.rs).
+cmux-install-import.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
@@ -119,7 +121,7 @@ cmux-action-catalog.workspace = true
 # `cmux app web-pieces` (cli/app/web_pieces.rs): the signed per-piece switch file of web updates.
 cmux-web-pieces.workspace = true
 # `cmux app web-cas fetch` (cli/app/web_cas.rs): a web update by cas/1 Range GETs (RFD 0166).
-cmux-cas.workspace = true
+cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"] }
 cmux-usage-patterns.workspace = true
 # `cmux ext dev`: the manifest validator the daemon runs, and the folder watch.
 cmux-app-manifest.workspace = true
@@ -258,7 +260,7 @@ cmux-signed-bundle.workspace = true
 plist = "1.10"
 cmux-host-budget.workspace = true
 cmux-proxy.workspace = true
-cmux-remote.workspace = true
+cmux-remote = { workspace = true, features = ["workspace", "ssh-artifacts"] }
 cmux-braid-path.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-wg.workspace = true
@@ -279,9 +281,9 @@ async-trait.workspace = true
 # The cloud conversations proxy (`cloud-conversations-v1`): cmux.wire/1
 # sockets to the cmux Cloud API. Both are already in the graph via acpmux.
 tokio-tungstenite.workspace = true
-futures-util.workspace = true
-# `cmux machine add|list`: the platform's RFC 3339 times; already in the graph via acpmux.
-cmux-chat-index.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# `cmux machine add|list`: the platform's RFC 3339 times only (skip adapters and rusqlite).
+cmux-chat-index = { path = "../cmux-chat-index", default-features = false }
 # `cmux repro` (cmuxterm-hq#23808): repro capsules, replayed on a Cloud machine by the journey.
 cmux-repro = { path = "../cmux-repro" }
 
@@ -350,7 +352,7 @@ cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
 cmux-app-host = { workspace = true, features = ["engine"] }
 # tests/carrier_dial.rs: a real relay for `cmux carrier dial`.
-axum.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 cmux-pty.workspace = true
 cmux-relay = { path = "../cmux-relay" }
 # Paused-clock tests of the Cloud dial's handshake wait.

@@ -55,7 +55,7 @@ label in B.1).
    - Full manual undo: System Settings > General > Login Items & Extensions > Allow in the
      Background > turn the cmux entry **off**.
 
-## B. Lane live check (after Lawrence says "approved")
+## B. Lane live check (after the Login Items approval in step A)
 
 Run on the server Mac as Lawrence's user, through SSH from the lane (no GUI automation needed for
 the checks below). Replace `<bundle id>` with the build's bundle id

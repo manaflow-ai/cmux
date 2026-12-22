@@ -741,18 +741,53 @@ export function buildPickerCatalog({
     return { ...row, models, topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id) };
   });
   const layered = applyUserLayer(catalog, user);
+  const overrides = userOverrides(user);
+  const { names: releaseNameList, keys: releaseNameKeys } = buildReleaseNames(catalog);
   const join: Join = {
     catalog: layered,
     sourceCatalog: catalog,
     session,
     worked,
-    overrides: userOverrides(user),
-    releaseNames: releaseNames(catalog),
+    harnessSettings: isRecord(user) && isRecord(user.harnesses) ? user.harnesses : {},
+    overrides,
+    hasOverrides: Object.keys(overrides).length > 0,
+    releaseNames: releaseNameList,
+    releaseNameKeys,
+    sourceHarnesses: indexCatalogHarnesses(catalog),
+    sourceCatalogModels: indexCatalogModels(catalog),
+    bundledCatalogModels: bundledCatalogFallback ? indexCatalogModels(bundledCatalogFallback) : undefined,
+    feedModelsByProvider: undefined,
   };
   const hidden = hiddenHarnesses(user);
+  const acpmuxByFamily = new Map<string, Array<{ entry: AcpmuxHarness; index: number }>>();
+  for (let index = 0; index < acpmux.length; index += 1) {
+    const entry = acpmux[index]!;
+    if (entry.endpoint) continue;
+    const fam = familyOf(entry);
+    const list = acpmuxByFamily.get(fam);
+    if (list) list.push({ entry, index });
+    else acpmuxByFamily.set(fam, [{ entry, index }]);
+  }
+  const membersForFamilies = (families: readonly string[]): AcpmuxHarness[] => {
+    if (families.length === 0) return [];
+    if (families.length === 1) {
+      const list = acpmuxByFamily.get(families[0]!);
+      return list ? list.map((item) => item.entry) : [];
+    }
+    const seenFamilies = new Set<string>();
+    const collected: Array<{ entry: AcpmuxHarness; index: number }> = [];
+    for (const fam of families) {
+      if (seenFamilies.has(fam)) continue;
+      seenFamilies.add(fam);
+      const list = acpmuxByFamily.get(fam);
+      if (list) for (const item of list) collected.push(item);
+    }
+    if (collected.length > 1) collected.sort((a, b) => a.index - b.index);
+    return collected.map((item) => item.entry);
+  };
   const covered = new Set<string>();
   const harnesses = layered.harnesses.flatMap((harness) => {
-    const members = acpmux.filter((entry) => !entry.endpoint && harness.families.includes(familyOf(entry)));
+    const members = membersForFamilies(harness.families);
     for (const member of members) covered.add(member.id);
     // The remote feed's `cmux` entry is the model router's list, never a CLI a person installs on this Mac:
     // drop it unless acpmux actually serves an installed, pickable `cmux` harness (avoids "Cmux not installed").
@@ -760,10 +795,15 @@ export function buildPickerCatalog({
     return [catalogHarness(harness, members, join)];
   });
   // A profile whose family a hidden catalog harness covers stays hidden with it.
-  for (const harness of catalog.harnesses)
-    if (hidden.has(harness.id))
-      for (const entry of acpmux)
-        if (!entry.endpoint && harness.families.includes(familyOf(entry))) covered.add(entry.id);
+  if (hidden.size > 0) {
+    for (const harness of catalog.harnesses) {
+      if (!hidden.has(harness.id)) continue;
+      for (const fam of harness.families) {
+        const list = acpmuxByFamily.get(fam);
+        if (list) for (const item of list) covered.add(item.entry.id);
+      }
+    }
+  }
   for (const entry of acpmux) {
     if (!covered.has(entry.id) && !hidden.has(entry.id)) harnesses.push(uncataloguedHarness(entry, join));
   }
@@ -777,18 +817,81 @@ type Join = {
   sourceCatalog: ModelCatalog;
   session: PickerInputs["session"];
   worked: string[];
+  harnessSettings: Record<string, unknown>;
   overrides: Record<string, Record<string, unknown>>;
+  hasOverrides: boolean;
   /** Each catalog release's own names, before the user layer renames it: what a harness alias's
    *  reported name is matched against (`foldAliases`). */
   releaseNames: Map<string, string[]>;
+  releaseNameKeys: Map<string, Set<string>>;
+  sourceHarnesses: Map<string, CatalogHarness>;
+  sourceCatalogModels: Map<string, Map<string, HarnessModel>>;
+  bundledCatalogModels: Map<string, Map<string, HarnessModel>> | undefined;
+  feedModelsByProvider: Map<string, Array<{ model: AcpmuxModel; order: number }>> | undefined;
 };
 
-function releaseNames(catalog: ModelCatalog): Join["releaseNames"] {
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function buildReleaseNames(catalog: ModelCatalog): {
+  names: Map<string, string[]>;
+  keys: Map<string, Set<string>>;
+} {
   const names = new Map<string, string[]>();
-  for (const harness of catalog.harnesses)
-    for (const model of harness.models)
-      names.set(model.id, [...(names.get(model.id) ?? []), model.name, model.shortName].filter(Boolean));
-  return names;
+  const keys = new Map<string, Set<string>>();
+  for (const harness of catalog.harnesses) {
+    for (const model of harness.models) {
+      let list = names.get(model.id);
+      if (!list) {
+        list = [];
+        names.set(model.id, list);
+      }
+      let keySet = keys.get(model.id);
+      if (!keySet) {
+        keySet = new Set();
+        keys.set(model.id, keySet);
+      }
+      if (model.name) {
+        list.push(model.name);
+        const k = nameKey(model.name);
+        if (k) keySet.add(k);
+      }
+      if (model.shortName) {
+        list.push(model.shortName);
+        const k = nameKey(model.shortName);
+        if (k) keySet.add(k);
+      }
+    }
+  }
+  return { names, keys };
+}
+
+function indexCatalogHarnesses(catalog: ModelCatalog): Map<string, CatalogHarness> {
+  const map = new Map<string, CatalogHarness>();
+  for (const harness of catalog.harnesses) {
+    if (!map.has(harness.id)) map.set(harness.id, harness);
+  }
+  return map;
+}
+
+function indexCatalogModels(catalog: ModelCatalog): Map<string, Map<string, HarnessModel>> {
+  const byHarness = new Map<string, Map<string, HarnessModel>>();
+  for (const harness of catalog.harnesses) {
+    if (byHarness.has(harness.id)) continue;
+    const byModel = new Map<string, HarnessModel>();
+    for (const model of harness.models) {
+      if (!byModel.has(model.id)) byModel.set(model.id, model);
+    }
+    byHarness.set(harness.id, byModel);
+  }
+  return byHarness;
+}
+
+function indexProbedById(probed: readonly AcpmuxModel[]): Map<string, AcpmuxModel> {
+  const map = new Map<string, AcpmuxModel>();
+  for (const probe of probed) {
+    if (!map.has(probe.id)) map.set(probe.id, probe);
+  }
+  return map;
 }
 
 function userOverrides(user: unknown): Join["overrides"] {
@@ -814,21 +917,32 @@ function layeredModel(
   probe: AcpmuxModel | undefined,
   join: Join,
 ): HarnessModel & { own?: Own } {
+  if (!probe && !join.hasOverrides) return model;
   // A profile declares metadata, not the model's identity: its name and provider stay the catalog's.
   const {
     name: _name,
     provider: _provider,
     ...declared
   } = probe ? modelFields(probe as unknown as Record<string, unknown>) : {};
-  // An override of a catalog alias ("<harness>/opus") is one of its release, as applyUserLayer has it.
-  const user = Object.assign(
-    {},
-    ...[...(model.aliases ?? []), model.id].flatMap((id) => [
-      join.overrides[`*/${id}`],
-      join.overrides[`${harnessId}/${id}`],
-    ]),
-  ) as Record<string, unknown>;
-  const fields = modelFields(user);
+  if (probe?.serviceTiers) declared.serviceTiers = probe.serviceTiers;
+  let fields: Partial<HarnessModel> = {};
+  if (join.hasOverrides) {
+    // An override of a catalog alias ("<harness>/opus") is one of its release, as applyUserLayer has it.
+    const user: Record<string, unknown> = {};
+    if (model.aliases) {
+      for (const alias of model.aliases) {
+        const star = join.overrides[`*/${alias}`];
+        if (star) Object.assign(user, star);
+        const scoped = join.overrides[`${harnessId}/${alias}`];
+        if (scoped) Object.assign(user, scoped);
+      }
+    }
+    const starId = join.overrides[`*/${model.id}`];
+    if (starId) Object.assign(user, starId);
+    const scopedId = join.overrides[`${harnessId}/${model.id}`];
+    if (scopedId) Object.assign(user, scopedId);
+    fields = modelFields(user);
+  }
   const own: Own = {
     ...(model as { own?: Own }).own,
     ...(declared.efforts || fields.efforts ? { efforts: true } : {}),
@@ -848,7 +962,9 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
       .find((entry) => entry !== undefined) ??
     members.find((entry) => entry.id === harness.id) ??
     members[0];
-  const probed = chosen?.models ?? (harness.modelSource === "probe" ? feedModels(harness.id, join.catalog) : []);
+  const probed = chosen?.models ?? (harness.modelSource === "probe" ? feedModels(harness.id, join) : []);
+  const probedById = indexProbedById(probed);
+  const topModelSet = chosen?.topModels ? new Set(chosen.topModels) : undefined;
   const live = session?.harness !== undefined && chosen?.id === session.harness ? session.configOptions : undefined;
   const runs = chosen?.id === session?.harness ? runningModel(session, live) : undefined;
   // An ACP harness that reported its own menu lists only the catalog models it reported, as acpmux
@@ -859,34 +975,58 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     chosen?.topModels !== undefined &&
     chosen.kind !== CLAUDE_STDIO_KIND &&
     (harness as CatalogHarness & { runsAnyModel?: boolean }).runsAnyModel !== true
-      ? new Set(probed.map((probe) => probe.id))
+      ? new Set(probedById.keys())
       : undefined;
   const reportedHere = (model: HarnessModel) =>
     !ownMenu ||
-    [model.id, ...(model.aliases ?? [])].some((id) => ownMenu.has(id)) ||
+    ownMenu.has(model.id) ||
+    model.aliases?.some((id) => ownMenu.has(id)) === true ||
     model.id === runs ||
     userDeclaresModel(model.id, chosen?.id, harness.id, join);
   const listed =
     harness.modelSource === "catalog"
       ? harness.models.filter(
-          (model) => includeCatalogIdentity(model, chosen, runs, harness.id, join) && reportedHere(model),
+          (model) => includeCatalogIdentity(model, chosen, runs, harness.id, join, topModelSet) && reportedHere(model),
         )
       : [];
+  const listedById = new Map<string, HarnessModel>();
+  for (const model of listed) if (!listedById.has(model.id)) listedById.set(model.id, model);
   const reported = reportedNames(probed, live);
   const hiddenReleases = hiddenReleaseIds(harness.id, harness.id, reported, join);
-  const models: PickerModel[] = listed.map((model) => listedModel(model, harness.id, probed, join));
+  const models: PickerModel[] = listed.map((model) => listedModel(model, harness.id, probedById, join));
   for (const probe of probed) {
-    if (!includeReportedIdentity(probe, chosen, harness.id, runs, join)) continue;
-    if (listed.some((model) => model.id === probe.id)) continue;
+    if (!includeReportedIdentity(probe, chosen, harness.id, runs, join, topModelSet)) continue;
+    if (listedById.has(probe.id)) continue;
     if (isHiddenByUser(harness.id, probe.id, join)) continue;
     if (hiddenReleases.has(probe.id)) continue;
     models.push(probedModel(probe, harness.id, join));
   }
-  addSessionModels(sessionMenu(live, chosen, runs), harness.id, listed, join, probed, runs, hiddenReleases, models);
-  const releases = models.filter((model) => listed.some((pinned) => pinned.id === model.id));
-  const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
-    aliasRow(listed, release, alias, harness.id, probed, join),
+  addSessionModels(
+    sessionMenu(live, chosen, runs),
+    harness.id,
+    listedById,
+    join,
+    probedById,
+    runs,
+    hiddenReleases,
+    models,
   );
+  const releases = listedById.size > 0 ? models.filter((model) => listedById.has(model.id)) : [];
+  const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
+    aliasRow(listedById, release, alias, harness.id, probedById, join),
+  );
+  // A signed-in menu can replace the catalog default or omit an install-time fallback.
+  // Keep the account's choice inside the models this picker can actually offer.
+  const settings = join.harnessSettings[harness.id];
+  const preferred = isRecord(settings) && typeof settings.defaultModel === "string" ? settings.defaultModel : undefined;
+  const available = (id: string | undefined) =>
+    id ? offered.find((model) => !model.unavailable && (model.id === id || model.release === id))?.id : undefined;
+  const defaultModel =
+    available(preferred) ??
+    available(probed.find((model) => model.isDefault)?.id) ??
+    (ownMenu && harness.defaultModel
+      ? (available(harness.defaultModel) ?? offered.find((model) => !model.unavailable && !isDefaultChoice(model))?.id)
+      : harness.defaultModel);
   return {
     id: harness.id,
     name: harness.name,
@@ -904,7 +1044,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     ...(chosen?.probeFailed ? { probeFailed: true } : {}),
     ...(chosen?.signInRefusal ? { signInRefusal: true as const } : {}),
     ...(chosen?.checking && !chosen.signInRefusal ? { checking: true as const } : {}),
-    ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
+    ...(defaultModel ? { defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
     topModels: menuModels(chosen?.topModels, live, offered, reported, join),
     models: live
@@ -921,12 +1061,38 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
  * download the relevant harness"). Deprecated models stay out; once acpmux lists the harness, its
  * own probe replaces these.
  */
-function feedModels(harnessId: string, catalog: ModelCatalog): AcpmuxModel[] {
+function feedModels(harnessId: string, join: Join): AcpmuxModel[] {
   const providers = FEED_PROVIDERS[harnessId];
-  if (!providers) return [];
-  return Object.entries(catalog.models)
-    .filter(([id, info]) => providers.includes(id.slice(0, id.indexOf("/"))) && info.status !== "deprecated")
-    .map(([id, info]) => ({ id, name: info.name }));
+  if (!providers || providers.length === 0) return [];
+  let byProvider = join.feedModelsByProvider;
+  if (!byProvider) {
+    byProvider = new Map();
+    let order = 0;
+    for (const [id, info] of Object.entries(join.catalog.models)) {
+      if (info.status === "deprecated") continue;
+      const slash = id.indexOf("/");
+      const provider = slash >= 0 ? id.slice(0, slash) : "";
+      const entry = { model: { id, name: info.name }, order: order++ };
+      const list = byProvider.get(provider);
+      if (list) list.push(entry);
+      else byProvider.set(provider, [entry]);
+    }
+    join.feedModelsByProvider = byProvider;
+  }
+  if (providers.length === 1) {
+    const list = byProvider.get(providers[0]!);
+    return list ? list.map((entry) => entry.model) : [];
+  }
+  const seen = new Set<string>();
+  const collected: Array<{ model: AcpmuxModel; order: number }> = [];
+  for (const provider of providers) {
+    if (seen.has(provider)) continue;
+    seen.add(provider);
+    const list = byProvider.get(provider);
+    if (list) for (const entry of list) collected.push(entry);
+  }
+  if (collected.length > 1) collected.sort((a, b) => a.order - b.order);
+  return collected.map((entry) => entry.model);
 }
 
 function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
@@ -939,40 +1105,54 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     (harness) =>
       !entry.endpoint && harness.modelSource === "catalog" && key !== undefined && harness.families.includes(key),
   );
+  const probedById = indexProbedById(entry.models);
+  const topModelSet = entry.topModels ? new Set(entry.topModels) : undefined;
   const reported = reportedNames(entry.models, live);
   const hiddenReleases = hiddenReleaseIds(entry.id, kin?.id, reported, join);
+  const hiddenReportedKeys = collectHiddenReportedKeys(entry.id, reported, join);
   // A release the user hid here, by its id, a catalog alias or an alias the harness reports as it,
   // is not one of this profile's releases (applyUserLayer drops it so from its own harness).
   const listed = (kin?.models ?? []).filter(
     (model) =>
-      includeCatalogIdentity(model, entry, runs, kin?.id ?? entry.id, join) &&
-      ![...(model.aliases ?? []), model.id].some((id) => isHiddenByUser(entry.id, id, join)) &&
-      ![...reported].some(([id, name]) => isHiddenByUser(entry.id, id, join) && namesRelease(name, model, join)),
+      includeCatalogIdentity(model, entry, runs, kin?.id ?? entry.id, join, topModelSet) &&
+      !isModelHiddenById(entry.id, model, join) &&
+      !matchesAnyReleaseKey(hiddenReportedKeys, model, join),
   );
+  const listedById = new Map<string, HarnessModel>();
+  for (const model of listed) if (!listedById.has(model.id)) listedById.set(model.id, model);
   const models = entry.models
-    .filter((probe) => includeReportedIdentity(probe, entry, kin?.id ?? entry.id, runs, join))
+    .filter((probe) => includeReportedIdentity(probe, entry, kin?.id ?? entry.id, runs, join, topModelSet))
     .filter((probe) => !isHiddenByUser(entry.id, probe.id, join) && !hiddenReleases.has(probe.id))
     .map((probe) => probedModel(probe, entry.id, join, kin?.id));
-  for (const model of listed) {
-    if (![model.id, ...(model.aliases ?? [])].some((id) => userDeclaresModel(id, entry.id, kin?.id ?? entry.id, join)))
-      continue;
-    if (!models.some((row) => row.id === model.id)) models.push(listedModel(model, entry.id, entry.models, join));
+  if (join.hasOverrides) {
+    const modelIds = new Set(models.map((row) => row.id));
+    for (const model of listed) {
+      if (
+        !userDeclaresModel(model.id, entry.id, kin?.id ?? entry.id, join) &&
+        !model.aliases?.some((id) => userDeclaresModel(id, entry.id, kin?.id ?? entry.id, join))
+      )
+        continue;
+      if (!modelIds.has(model.id)) {
+        modelIds.add(model.id);
+        models.push(listedModel(model, entry.id, probedById, join));
+      }
+    }
   }
   addSessionModels(
     sessionMenu(live, entry, runs),
     entry.id,
-    listed,
+    listedById,
     join,
-    entry.models,
+    probedById,
     runs,
     hiddenReleases,
     models,
     kin?.id,
   );
-  const releases = listed.map((model) => listedModel(model, entry.id, entry.models, join));
+  const releases = listed.map((model) => listedModel(model, entry.id, probedById, join));
   const offered = kin
     ? foldAliases(models, releases, runs, reported, join, (release, alias) =>
-        aliasRow(listed, release, alias, entry.id, entry.models, join),
+        aliasRow(listedById, release, alias, entry.id, probedById, join),
       )
     : models;
   const declaredBrand = entry.icon ? agentBrand(entry.icon) : undefined;
@@ -1012,22 +1192,46 @@ function menuModels(
   const option = options?.find((choice) => choice.category === "model" || choice.id === "model");
   const ids = top ?? option?.options?.map((choice) => choice.value);
   if (!ids) return undefined;
-  return [
-    ...new Set(
-      ids.flatMap((id) => {
-        // A 1M option of a release whose own context is 1M (Fable 5.2) is that release's row once
-        // `foldAliases` folds it into the release a session runs.
-        const wide = id.endsWith("[1m]") ? id.slice(0, -4) : undefined;
-        const model =
-          models.find((choice) => choice.id === id || choice.release === id) ??
-          models.find((choice) =>
-            namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join),
-          ) ??
-          models.find((choice) => wide !== undefined && choice.id === wide && choice.contextWindow === 1_000_000);
-        return model && !isDefaultChoice(model) ? [model.id] : [];
-      }),
-    ),
-  ];
+  if (ids.length === 0 || models.length === 0) return [];
+
+  const byIdOrRelease = new Map<string, PickerModel>();
+  const byNameKey = new Map<string, PickerModel>();
+  const wideById = new Map<string, PickerModel>();
+  for (const choice of models) {
+    if (!byIdOrRelease.has(choice.id)) byIdOrRelease.set(choice.id, choice);
+    if (choice.release !== undefined && !byIdOrRelease.has(choice.release)) byIdOrRelease.set(choice.release, choice);
+    const releaseId = choice.release ?? choice.id;
+    const knownKeys = join.releaseNameKeys.get(releaseId);
+    if (knownKeys) {
+      for (const k of knownKeys) if (!byNameKey.has(k)) byNameKey.set(k, choice);
+    } else {
+      const k1 = nameKey(choice.name);
+      if (k1 && !byNameKey.has(k1)) byNameKey.set(k1, choice);
+      const k2 = nameKey(choice.shortName);
+      if (k2 && !byNameKey.has(k2)) byNameKey.set(k2, choice);
+    }
+    if (choice.contextWindow === 1_000_000 && !wideById.has(choice.id)) wideById.set(choice.id, choice);
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    // A 1M option of a release whose own context is 1M (Fable 5.2) is that release's row once
+    // `foldAliases` folds it into the release a session runs.
+    let model = byIdOrRelease.get(id);
+    if (!model) {
+      const key = nameKey(reported.get(id));
+      if (key) model = byNameKey.get(key);
+    }
+    if (!model && id.endsWith("[1m]")) {
+      model = wideById.get(id.slice(0, -4));
+    }
+    if (model && !isDefaultChoice(model) && !seen.has(model.id)) {
+      seen.add(model.id);
+      out.push(model.id);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1035,8 +1239,13 @@ function menuModels(
  * runs: that depends on the installed harness (Claude Code 2.1.287's `haiku` is Haiku 4.5,
  * 2.1.295's is Haiku 5.5), so only the harness's own report names an alias (`foldAliases`).
  */
-function listedModel(model: HarnessModel, harnessId: string, probed: AcpmuxModel[], join: Join): PickerModel {
-  const probe = probed.find((candidate) => candidate.id === model.id);
+function listedModel(
+  model: HarnessModel,
+  harnessId: string,
+  probedById: ReadonlyMap<string, AcpmuxModel>,
+  join: Join,
+): PickerModel {
+  const probe = probedById.get(model.id);
   return pickerModel(
     layeredModel(model, harnessId, probe, join),
     join.catalog,
@@ -1072,19 +1281,6 @@ function reportedNames(probes: readonly AcpmuxModel[], options: ConfigOptions | 
   return names;
 }
 
-/** The harness's name for a model is the catalog's name for this release (a model the user added
- *  has only the names the user gave it). */
-function namesRelease(
-  name: string | undefined,
-  release: { id: string; name: string; shortName: string },
-  join: Join,
-): boolean {
-  const key = nameKey(name);
-  if (!key) return false;
-  const own = join.releaseNames.get(release.id) ?? [release.name, release.shortName];
-  return own.some((candidate) => nameKey(candidate) === key);
-}
-
 /**
  * One row per model. A model the harness reports under an alias and names as a catalog release
  * ("opus" named "Opus 5.5", from Claude Code's initialize reply) is that release: one row, the
@@ -1101,52 +1297,105 @@ function foldAliases(
   join: Join,
   asAlias: (release: PickerModel, alias: PickerModel) => PickerModel,
 ): PickerModel[] {
-  const releaseIds = new Set(releases.map((model) => model.id));
+  if (releases.length === 0) return models;
+  const releaseById = new Map<string, PickerModel>();
+  const byNameKey = new Map<string, Array<{ release: PickerModel; index: number }>>();
+  const wideById = new Map<string, Array<{ release: PickerModel; index: number }>>();
+  for (let index = 0; index < releases.length; index += 1) {
+    const candidate = releases[index]!;
+    if (!releaseById.has(candidate.id)) releaseById.set(candidate.id, candidate);
+    const knownKeys = join.releaseNameKeys.get(candidate.id);
+    const entry = { release: candidate, index };
+    if (knownKeys) {
+      for (const k of knownKeys) {
+        const list = byNameKey.get(k);
+        if (list) list.push(entry);
+        else byNameKey.set(k, [entry]);
+      }
+    } else {
+      const k1 = nameKey(candidate.name);
+      if (k1) {
+        const list = byNameKey.get(k1);
+        if (list) list.push(entry);
+        else byNameKey.set(k1, [entry]);
+      }
+      const k2 = nameKey(candidate.shortName);
+      if (k2 && k2 !== k1) {
+        const list = byNameKey.get(k2);
+        if (list) list.push(entry);
+        else byNameKey.set(k2, [entry]);
+      }
+    }
+    if (candidate.contextWindow === 1_000_000) {
+      const list = wideById.get(candidate.id);
+      if (list) list.push(entry);
+      else wideById.set(candidate.id, [entry]);
+    }
+  }
   // release id -> the alias that is it (the first alias the harness names as it)
   const takenBy = new Map<string, PickerModel>();
   for (const model of models) {
-    if (releaseIds.has(model.id)) continue;
-    const name = reported.get(model.id) ?? model.name;
-    const release = releases.find(
-      (candidate) =>
-        !takenBy.has(candidate.id) &&
-        (namesRelease(name, candidate, join) ||
-          // A 1M option for a release whose normal context is already 1M (Fable 5.1) is the
-          // same model. Keep the harness's launch ID and use the release's plain name.
-          (model.id.endsWith("[1m]") &&
-            model.id.slice(0, -4) === candidate.id &&
-            candidate.contextWindow === 1_000_000)),
-    );
-    if (release) takenBy.set(release.id, model);
+    if (releaseById.has(model.id)) continue;
+    const key = nameKey(reported.get(model.id) ?? model.name);
+    let best: { release: PickerModel; index: number } | undefined;
+    if (key) {
+      const list = byNameKey.get(key);
+      if (list) {
+        for (const candidate of list) {
+          if (!takenBy.has(candidate.release.id)) {
+            best = candidate;
+            break;
+          }
+        }
+      }
+    }
+    // A 1M option for a release whose normal context is already 1M (Fable 5.1) is the
+    // same model. Keep the harness's launch ID and use the release's plain name.
+    if (model.id.endsWith("[1m]")) {
+      const list = wideById.get(model.id.slice(0, -4));
+      if (list) {
+        for (const candidate of list) {
+          if (!takenBy.has(candidate.release.id)) {
+            if (!best || candidate.index < best.index) best = candidate;
+            break;
+          }
+        }
+      }
+    }
+    if (best) takenBy.set(best.release.id, model);
   }
-  const aliasFor = new Map([...takenBy].map(([release, alias]) => [alias.id, release]));
-  const rowOf = new Map(models.map((model) => [model.id, model]));
+  const aliasFor = new Map<string, string>();
+  for (const [release, alias] of takenBy) aliasFor.set(alias.id, release);
+  const rowIds = new Set<string>();
+  for (const model of models) rowIds.add(model.id);
   // The running release keeps its own id (so it stays the checked row), with what is declared and
   // overridden for the alias it stands for: the same model, the same limits.
   const asRunning = (row: PickerModel, id: string): PickerModel => {
     const { release: _release, ...running } = row;
     return { ...running, id };
   };
-  const folded = models.flatMap((model): PickerModel[] => {
+  const folded: PickerModel[] = [];
+  for (const model of models) {
     const releaseId = aliasFor.get(model.id);
     if (releaseId !== undefined) {
       // Where the release has a row, that row stands for both (below); else the alias takes the
       // release's catalog row here, under the release's id when the session runs the release (a
       // direct session reports `summary.model` with no model option, and the probe lists the alias).
-      if (rowOf.has(releaseId)) return [];
-      const row = asAlias(
-        releases.find((release) => release.id === releaseId)!,
-        model,
-      );
-      return [releaseId === current ? asRunning(row, releaseId) : row];
+      if (rowIds.has(releaseId)) continue;
+      const row = asAlias(releaseById.get(releaseId)!, model);
+      folded.push(releaseId === current ? asRunning(row, releaseId) : row);
+      continue;
     }
     const alias = takenBy.get(model.id);
-    if (!alias) return [model];
+    if (!alias) {
+      folded.push(model);
+      continue;
+    }
     const row = asAlias(model, alias);
-    return [model.id === current ? asRunning(row, model.id) : row];
-  });
+    folded.push(model.id === current ? asRunning(row, model.id) : row);
+  }
   // A release the session runs that nothing lists still gets its row, so the running model is shown.
-  const running = releases.find((release) => release.id === current);
+  const running = current !== undefined ? releaseById.get(current) : undefined;
   return running && !folded.some((model) => model.id === running.id) ? [...folded, running] : folded;
 }
 
@@ -1157,14 +1406,14 @@ function foldAliases(
  * effort) stays limited once it takes the release's row.
  */
 function aliasRow(
-  listed: HarnessModel[],
+  listedById: ReadonlyMap<string, HarnessModel>,
   release: PickerModel,
   alias: PickerModel,
   harnessId: string,
-  probed: AcpmuxModel[],
+  probedById: ReadonlyMap<string, AcpmuxModel>,
   join: Join,
 ): PickerModel {
-  const pinned = listed.find((model) => model.id === release.id);
+  const pinned = listedById.get(release.id);
   if (!pinned)
     return {
       ...release,
@@ -1173,18 +1422,8 @@ function aliasRow(
       ...(alias.unavailable ? { unavailable: alias.unavailable } : {}),
       searchText: `${alias.id} ${release.searchText}`,
     };
-  const asRelease = layeredModel(
-    pinned,
-    harnessId,
-    probed.find((probe) => probe.id === pinned.id),
-    join,
-  );
-  const asAlias = layeredModel(
-    { ...asRelease, id: alias.id },
-    harnessId,
-    probed.find((probe) => probe.id === alias.id),
-    join,
-  );
+  const asRelease = layeredModel(pinned, harnessId, probedById.get(pinned.id), join);
+  const asAlias = layeredModel({ ...asRelease, id: alias.id }, harnessId, probedById.get(alias.id), join);
   const row = pickerModel(asAlias, join.catalog, alias.unavailable);
   return { ...row, release: release.id, searchText: `${alias.id} ${row.searchText}` };
 }
@@ -1222,20 +1461,27 @@ function sessionMenu(
 function addSessionModels(
   options: ConfigOptions | undefined,
   harnessId: string,
-  listed: HarnessModel[],
+  listedById: ReadonlyMap<string, HarnessModel>,
   join: Join,
-  probed: AcpmuxModel[],
+  probedById: ReadonlyMap<string, AcpmuxModel>,
   current: string | undefined,
-  hiddenReleases: Set<string>,
+  hiddenReleases: ReadonlySet<string>,
   models: PickerModel[],
   identityHarnessId = harnessId,
 ): void {
   const option = options?.find((candidate) => candidate.category === "model" || candidate.id === "model");
-  const choices: { id: string; name?: string }[] = (option?.options ?? []).map((choice) => ({
+  const optionChoices = option?.options;
+  if (!optionChoices?.length && !current) return;
+  const choices: { id: string; name?: string }[] = (optionChoices ?? []).map((choice) => ({
     id: choice.value,
     name: choice.name || undefined,
   }));
   if (current) choices.push({ id: current });
+  const modelIndexById = new Map<string, number>();
+  for (let i = 0; i < models.length; i += 1) {
+    const id = models[i]!.id;
+    if (!modelIndexById.has(id)) modelIndexById.set(id, i);
+  }
   for (const choice of choices) {
     if (!choice.id) continue;
     if (
@@ -1244,29 +1490,27 @@ function addSessionModels(
       !choice.id.startsWith(harnessId + "/")
     )
       continue;
-    const existing = models.find((model) => model.id === choice.id);
-    if (existing) {
+    const existingAt = modelIndexById.get(choice.id);
+    if (existingAt !== undefined) {
+      const existing = models[existingAt]!;
       // The running session can receive its provider's new list before the background probe.
       if (existing.codexUpdateVersion) {
-        delete existing.codexUpdateVersion;
-        delete existing.unavailable;
+        const next = { ...existing };
+        delete next.codexUpdateVersion;
+        delete next.unavailable;
+        models[existingAt] = next;
       }
       continue;
     }
     if (isHiddenByUser(harnessId, choice.id, join)) continue;
     if (hiddenReleases.has(choice.id)) continue;
-    const pinned = listed.find((model) => model.id === choice.id);
-    const probe = probed.find((model) => model.id === choice.id);
-    models.push(
-      pinned
-        ? pickerModel(layeredModel(pinned, harnessId, probe, join), join.catalog, probe?.unavailable)
-        : probedModel(
-            { ...probe, id: choice.id, name: choice.name ?? probe?.name },
-            harnessId,
-            join,
-            identityHarnessId,
-          ),
-    );
+    const pinned = listedById.get(choice.id);
+    const probe = probedById.get(choice.id);
+    const added = pinned
+      ? pickerModel(layeredModel(pinned, harnessId, probe, join), join.catalog, probe?.unavailable)
+      : probedModel({ ...probe, id: choice.id, name: choice.name ?? probe?.name }, harnessId, join, identityHarnessId);
+    modelIndexById.set(added.id, models.length);
+    models.push(added);
   }
 }
 
@@ -1337,6 +1581,7 @@ function includeCatalogIdentity(
   runs: string | undefined,
   harnessId: string,
   join: Join,
+  topModelSet?: ReadonlySet<string>,
 ): boolean {
   if (model.id === runs) return true;
   if (userDeclaresModel(model.id, profile?.id, harnessId, join)) return true;
@@ -1344,7 +1589,7 @@ function includeCatalogIdentity(
     return profile.models.some(
       (row) =>
         (row.id === model.id || model.aliases?.includes(row.id)) &&
-        includeReportedIdentity(row, profile, harnessId, runs, join),
+        includeReportedIdentity(row, profile, harnessId, runs, join, topModelSet),
     );
   }
   return !isIdentityOnlyCurrentModel(model) || profile === undefined;
@@ -1352,22 +1597,22 @@ function includeCatalogIdentity(
 
 /** User overrides also add models; their explicit entries outrank fallback availability. */
 function userDeclaresModel(id: string, profileId: string | undefined, harnessId: string, join: Join): boolean {
-  const scopes = ["*", harnessId, ...(profileId ? [profileId] : [])];
-  return scopes.some((scope) => {
-    const override = join.overrides[`${scope}/${id}`];
-    return override !== undefined && override.hidden !== true;
-  });
+  if (!join.hasOverrides) return false;
+  const star = join.overrides[`*/${id}`];
+  if (star !== undefined && star.hidden !== true) return true;
+  const scoped = join.overrides[`${harnessId}/${id}`];
+  if (scoped !== undefined && scoped.hidden !== true) return true;
+  if (profileId) {
+    const prof = join.overrides[`${profileId}/${id}`];
+    if (prof !== undefined && prof.hidden !== true) return true;
+  }
+  return false;
 }
 
 /** Recover identity metadata even when the host's catalog predates the daemon's bundle.
  * A newer catalog's real metadata wins; missing metadata never verifies account availability. */
 function catalogIdentity(id: string, harnessId: string, join: Join): HarnessModel | undefined {
-  const catalogs = bundledCatalogFallback ? [join.sourceCatalog, bundledCatalogFallback] : [join.sourceCatalog];
-  const model = catalogs
-    .map((catalog) =>
-      catalog.harnesses.find((harness) => harness.id === harnessId)?.models.find((row) => row.id === id),
-    )
-    .find((row) => row !== undefined);
+  const model = join.sourceCatalogModels.get(harnessId)?.get(id) ?? join.bundledCatalogModels?.get(harnessId)?.get(id);
   return model && isIdentityOnlyCurrentModel(model) ? model : undefined;
 }
 
@@ -1379,19 +1624,61 @@ function includeReportedIdentity(
   harnessId: string,
   runs: string | undefined,
   join: Join,
+  topModelSet?: ReadonlySet<string>,
 ): boolean {
   return (
     !probe.curated ||
     probe.declared === true ||
     userDeclaresModel(probe.id, profile?.id, harnessId, join) ||
     probe.id === runs ||
-    profile?.topModels?.includes(probe.id) === true ||
+    (topModelSet ? topModelSet.has(probe.id) : profile?.topModels?.includes(probe.id) === true) ||
     catalogIdentity(probe.id, harnessId, join) === undefined
   );
 }
 
 function isHiddenByUser(harnessId: string, modelId: string, join: Join): boolean {
+  if (!join.hasOverrides) return false;
   return join.overrides[`${harnessId}/${modelId}`]?.hidden === true || join.overrides[`*/${modelId}`]?.hidden === true;
+}
+
+function isModelHiddenById(harnessId: string, model: HarnessModel, join: Join): boolean {
+  if (!join.hasOverrides) return false;
+  if (isHiddenByUser(harnessId, model.id, join)) return true;
+  return model.aliases?.some((id) => isHiddenByUser(harnessId, id, join)) === true;
+}
+
+function collectHiddenReportedKeys(
+  harnessId: string,
+  reported: Map<string, string>,
+  join: Join,
+): Set<string> | undefined {
+  if (!join.hasOverrides || reported.size === 0) return undefined;
+  let keys: Set<string> | undefined;
+  for (const [id, name] of reported) {
+    if (!isHiddenByUser(harnessId, id, join)) continue;
+    const key = nameKey(name);
+    if (!key) continue;
+    keys ??= new Set();
+    keys.add(key);
+  }
+  return keys;
+}
+
+function matchesAnyReleaseKey(
+  hiddenKeys: ReadonlySet<string> | undefined,
+  model: { id: string; name: string; shortName: string },
+  join: Join,
+): boolean {
+  if (!hiddenKeys || hiddenKeys.size === 0) return false;
+  const known = join.releaseNameKeys.get(model.id);
+  if (known) {
+    for (const k of known) if (hiddenKeys.has(k)) return true;
+    return false;
+  }
+  const k1 = nameKey(model.name);
+  if (k1 && hiddenKeys.has(k1)) return true;
+  const k2 = nameKey(model.shortName);
+  return Boolean(k2 && hiddenKeys.has(k2));
 }
 
 /**
@@ -1404,15 +1691,16 @@ function hiddenReleaseIds(
   sourceHarnessId: string | undefined,
   reported: Map<string, string>,
   join: Join,
-): Set<string> {
-  const source = join.sourceCatalog.harnesses.find((harness) => harness.id === sourceHarnessId);
+): ReadonlySet<string> {
+  if (!join.hasOverrides || !sourceHarnessId) return EMPTY_STRING_SET;
+  const source = join.sourceHarnesses.get(sourceHarnessId);
+  if (!source || source.models.length === 0) return EMPTY_STRING_SET;
+  const hiddenReportedKeys = collectHiddenReportedKeys(harnessId, reported, join);
   const hidden = new Set<string>();
-  for (const model of source?.models ?? []) {
-    const hiddenById = [...(model.aliases ?? []), model.id].some((id) => isHiddenByUser(harnessId, id, join));
-    const hiddenByReportedAlias = [...reported].some(
-      ([id, name]) => isHiddenByUser(harnessId, id, join) && namesRelease(name, model, join),
-    );
-    if (hiddenById || hiddenByReportedAlias) hidden.add(model.id);
+  for (const model of source.models) {
+    if (isModelHiddenById(harnessId, model, join) || matchesAnyReleaseKey(hiddenReportedKeys, model, join)) {
+      hidden.add(model.id);
+    }
   }
   return hidden;
 }

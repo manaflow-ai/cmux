@@ -8,7 +8,10 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { ForkPendingLine } from "./ForkPendingLine";
 import { HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
+import { ForkButton } from "./conversation/MessageActions";
+import { TurnActionsContext } from "./conversation/turnActions";
 import { settleReact } from "../../../test/support/domTeardown";
 import {
   cssRules,
@@ -41,7 +44,10 @@ function installDom(): HTMLElement {
   });
   loadStyles(
     dom,
-    cssRules(readFileSync(new URL("./styles.css", import.meta.url), "utf8"), /acpmux-host-(slot|chip|line)/),
+    cssRules(
+      readFileSync(new URL("./styles.css", import.meta.url), "utf8"),
+      /acpmux-(host-(slot|chip|line)|fork-pending)/,
+    ),
   );
   return dom.window.document.getElementById("root")!;
 }
@@ -140,4 +146,66 @@ test("control: the line drawn as a row in flow is caught", async () => {
   });
   expect(() => expectSameFlow(signature)).toThrow(/layout shift: state "reconnecting"/);
   expect(flowSignature(container).length).toBeGreaterThan(3);
+});
+
+test("ForkPendingLine inside HostLineSlot moves nothing across idle, forking, counting and switching states", async () => {
+  const container = installDom();
+  const draw = draws(container);
+  const signature = await drawStates(container, {
+    idle: () => draw(null),
+    forking: () => draw(<ForkPendingLine since={10_000} now={10_500} />),
+    counting: () => draw(<ForkPendingLine since={10_000} now={13_000} />),
+    switching: () => draw(<ForkPendingLine since={10_000} now={13_000} switching={{ model: "Gemini" }} />),
+    "cleared again": () => draw(null),
+  });
+  expectSameFlow(signature);
+
+  await draw(<ForkPendingLine since={10_000} now={13_000} />);
+  const line = container.querySelector("[data-fork-pending]")!;
+  expect(line.textContent).toContain("Forking…");
+  expect(line.textContent).toContain("0:03");
+  expectOutOfFlow(line);
+});
+
+test("control: ForkPendingLine drawn in flow is caught as a layout shift", async () => {
+  const container = installDom();
+  const draw = draws(container);
+  const signature = await drawStates(container, {
+    idle: () => draw(null, false),
+    forking: () => draw(<ForkPendingLine since={10_000} now={13_000} />, false),
+  });
+  expect(() => expectSameFlow(signature)).toThrow(/layout shift: state "forking"/);
+});
+
+test("ForkButton suppresses its duplicate spinner while ForkPendingLine is active", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const never = () => new Promise<never>(() => {});
+
+  // When ForkPendingLine is already active (forkPending: true), clicking ForkButton keeps the
+  // static icon disabled without rendering a second WaitSpinner.
+  await act(async () =>
+    root!.render(
+      <TurnActionsContext.Provider value={{ forkPending: true }}>
+        <ForkButton throughSeq={1} onFork={never} />
+      </TurnActionsContext.Provider>,
+    ),
+  );
+  const btn = container.querySelector<HTMLButtonElement>(".cv-fork-button")!;
+  await act(async () => {
+    btn.click();
+  });
+  expect(btn.dataset.forkState).toBe("pending");
+  expect(btn.disabled).toBe(true);
+  expect(btn.querySelector(".cv-spinner")).toBeNull();
+
+  // Standalone (forkPending absent): ForkButton renders its own Spinner while pending.
+  await act(async () =>
+    root!.render(
+      <TurnActionsContext.Provider value={{}}>
+        <ForkButton throughSeq={1} onFork={never} />
+      </TurnActionsContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-fork-button .cv-spinner")).not.toBeNull();
 });

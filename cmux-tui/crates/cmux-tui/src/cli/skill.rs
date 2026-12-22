@@ -240,6 +240,30 @@ pub(super) const RECIPES: &[Recipe] = &[
                uncommitted or unpushed work, unless `--discard`.",
     },
     Recipe {
+        ask: "Build a macOS app (SwiftUI or AppKit) and show it in a pane.",
+        commands: &[
+            "cmux helper check ./Counter.app",
+            "cmux helper open ./Counter.app --focus",
+            "cmux helper reload ./Counter.app",
+            "cmux --json helper state",
+            "cmux helper shot <tab> --out pane.png",
+        ],
+        read: "A helper is a native macOS app (an executable or .app) built with cmux's pane SDK, \
+               the Swift package `CmuxRemoteLayerKit`, which hosts an `NSView` (a SwiftUI view in an \
+               `NSHostingView`). The cmux-native-pane skill has every step: the SDK from the commit \
+               of the running app (`cmux --version`, its `app` line), the view, the build, an ad hoc \
+               signature (`codesign --sign -`). check says whether cmux would show it (`signed`, \
+               `added`, `next`). open asks the person on cmux's approval card and waits up to 3 \
+               minutes for their click on Add: tell them first; an agent cannot click it and must \
+               not try. `declined` opens no tab, and asking again within 2 minutes gets no card. \
+               reload restarts its tabs on a new build, which shows in Preview until the person \
+               clicks Use This Build. state prints each helper tab's `phase` (`running`, \
+               `crashed: why`, `blocked: not_signed`), `preview` and `size`. The pane sizes the \
+               view, narrow or tall, and resizes it at any time: never set a minimum frame larger \
+               than the pane. shot saves the pane's picture, as the helper draws it, as a PNG (only \
+               from inside cmux): look at it after every build.",
+    },
+    Recipe {
         ask: "Clean up what you opened.",
         commands: &["cmux pane <pane> close", "cmux tab <tab> close"],
         read: "Close only the panes and tabs you made (their ids came from your split, run \
@@ -451,6 +475,10 @@ command), 3 cannot reach the session, 124 a wait timed out (`timed_out: true`).
 A change that failed with `retryable: true` prints an idempotency key: run it again with \
 `--idempotency-key <key>`, which never applies it twice. Before you retry a timed-out \
 create, list first: it may have run.
+A pane, tab or workspace you closed is gone from its list, but its terminal keeps its shell \
+for a short grace: input to it fails `terminal.closed` and `screen read` answers \
+`\"closed\": true`. `cmux closed list` shows what was closed; `cmux closed <id> reopen` \
+brings it back with the same terminal.
 ";
 
 /// The curated scopes with the root help's one-line description of each.

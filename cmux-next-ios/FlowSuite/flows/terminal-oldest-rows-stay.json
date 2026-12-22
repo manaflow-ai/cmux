@@ -1,0 +1,19 @@
+{
+  "id": "terminal-oldest-rows-stay",
+  "title": "A reader at rest on the oldest rows of a full scrollback copy while an agent streams: the rows stay under them, and the output that waited goes on at Jump to bottom",
+  "source": [
+    "regression:terminal-oldest-rows-stay",
+    "aziz:2026-12-17"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalOlderRowsWhileStreamingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalOutputQueue.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalReplayGate.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/UITests/TerminalOlderRowsWhileStreamingUITests.swift"
+  ]
+}

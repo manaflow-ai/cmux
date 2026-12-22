@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 
@@ -43,13 +46,28 @@ def internal_name_errors(path: Path, strings: dict[str, object]) -> list[str]:
         if not isinstance(localizations, dict):
             continue
         for locale, localization in localizations.items():
+            if isinstance(localization, dict) and len(localization) == 1 and "stringUnit" in localization:
+                unit = localization["stringUnit"]
+                value = unit.get("value") if isinstance(unit, dict) else None
+                if isinstance(value, str):
+                    low = value.lower()
+                    if "acpmux" in low or "optchat" in low:
+                        found = INTERNAL_NAMES.search(value)
+                        if found:
+                            errors.append(
+                                f"{path}: {key} [{locale}] shows the internal name '{found.group(0).lower()}' "
+                                "to the user; say cmux, or say what it does"
+                            )
+                continue
             for value in _string_values(localization):
-                found = INTERNAL_NAMES.search(value)
-                if found:
-                    errors.append(
-                        f"{path}: {key} [{locale}] shows the internal name '{found.group(0).lower()}' "
-                        "to the user; say cmux, or say what it does"
-                    )
+                low = value.lower()
+                if "acpmux" in low or "optchat" in low:
+                    found = INTERNAL_NAMES.search(value)
+                    if found:
+                        errors.append(
+                            f"{path}: {key} [{locale}] shows the internal name '{found.group(0).lower()}' "
+                            "to the user; say cmux, or say what it does"
+                        )
     return errors
 
 
@@ -66,7 +84,8 @@ def _tracked_catalogs() -> list[Path]:
 def check_catalog(path: Path) -> list[str]:
     """Return diagnostics for an unreadable or structurally invalid catalog."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw_text = path.read_text(encoding="utf-8")
+        data = json.loads(raw_text)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [f"{path}: invalid JSON: {exc}"]
 
@@ -83,7 +102,8 @@ def check_catalog(path: Path) -> list[str]:
     if not isinstance(data.get("strings"), dict):
         errors.append(f"{path}: missing top-level 'strings' object")
     else:
-        errors.extend(internal_name_errors(path, data["strings"]))
+        if "\\u" in raw_text or INTERNAL_NAMES.search(raw_text) is not None:
+            errors.extend(internal_name_errors(path, data["strings"]))
     if data.get("version") != "1.0":
         errors.append(f"{path}: missing top-level 'version' key with value '1.0'")
     return errors
@@ -101,7 +121,25 @@ def main() -> int:
         print(f"unable to enumerate tracked catalogs: {exc}", file=sys.stderr)
         return 2
 
-    errors = [error for path in paths for error in check_catalog(path)]
+    errors: list[str]
+    if (
+        len(paths) >= 64
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(16, min(128, len(paths) // (workers * 8)))
+                with ctx.Pool(processes=workers) as pool:
+                    errors = [e for group in pool.map(check_catalog, paths, chunksize=chunk) for e in group]
+            except Exception:
+                errors = [error for path in paths for error in check_catalog(path)]
+        else:
+            errors = [error for path in paths for error in check_catalog(path)]
+    else:
+        errors = [error for path in paths for error in check_catalog(path)]
     if errors:
         print("\n".join(errors), file=sys.stderr)
         print(f"XCStrings lint failed: {len(errors)} error(s)", file=sys.stderr)

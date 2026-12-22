@@ -3,7 +3,7 @@ import UIKit
 
 /// Text selection over the terminal's rows, scrollback included (G-14,
 /// T-SEL-01/02), with iOS conventions: a long press selects the word under the
-/// finger (moving the finger then extends it), two handles move either end,
+/// finger, or all of a link under it (moving the finger past it extends it), two handles move either end,
 /// and the edit menu offers Copy and Select All, and Open Link and Copy Link when
 /// the selection touches a link (any part of it). A tap clears it. The
 /// highlight lives in the scroll view's content, so it scrolls with the rows.
@@ -33,6 +33,9 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     /// rows or an OSC 8 link included (``TerminalSelectionLink``); nil for none or several.
     /// Read when the edit menu opens: the selection's own cells, wherever its handles went.
     var linkIn: (TerminalTextSelection) -> URL? = { _ in nil }
+    /// The link that covers a cell, a URL a program broke over rows included
+    /// (``TerminalLinkFinder/link(row:column:)``): a long press on it selects all of it.
+    var linkAt: (TerminalCellPoint) -> TerminalLink? = { _ in nil }
     /// The menu's rows for that link (``TerminalLinkRoute/menu(for:reach:)``).
     var linkMenu: (URL) -> [TerminalLinkMenuItem] = { _ in [] }
     /// Opens a link the way the menu row says (``TerminalLinkRoute``).
@@ -63,6 +66,15 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     /// The view the selection lives in: the scroll view (shell), or the TUI
     /// host (alternate screen: no scrollback, so no edge autoscroll).
     private weak var host: UIView?
+    /// How far above its place in the host the content is drawn (a bounce drawn short of UIKit's
+    /// offset, `TerminalTopBounce`): a touch is on the content that far below it.
+    var drawnOffset: () -> CGFloat = { 0 }
+
+    /// The cell drawn under a finger at `point` of the host. The finger's own place (the edge
+    /// autoscroll's) is `point`; only the cell is looked up where the content is drawn.
+    private func cellUnder(_ point: CGPoint) -> TerminalCellPoint? {
+        cellAt(CGPoint(x: point.x, y: point.y + drawnOffset()))
+    }
     private var scrollView: UIScrollView? { host as? UIScrollView }
     private let highlight = SelectionHighlightView()
     private let startHandle = SelectionHandleView(isStart: true)
@@ -70,6 +82,8 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     private var menu: UIEditMenuInteraction?
     private(set) var longPress: UILongPressGestureRecognizer?
     private var dragging: TerminalTextSelection.Handle?
+    /// What the running long press selected when it began (the word or link under the finger).
+    private var pressedSelection: TerminalTextSelection?
     /// Edge autoscroll (G-14): the finger in the scroll view's frame, the
     /// part being moved (a handle, or the long press's head), the display link.
     private let autoscroll = TerminalSelectionAutoscroll()
@@ -109,6 +123,7 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
 
     func clear() {
         stopAutoscroll()
+        pressedSelection = nil
         guard selection != nil else { return }
         selection = nil
         menu?.dismissMenu()
@@ -121,6 +136,12 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         guard current.start.row + delta >= 0 else { return clear() }
         current.anchor.row += delta
         current.head.row += delta
+        // A press still held keeps what it took on the same text.
+        if var pressed = pressedSelection {
+            pressed.anchor.row += delta
+            pressed.head.row += delta
+            pressedSelection = pressed
+        }
         selection = current
     }
 
@@ -157,15 +178,17 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         let point = press.location(in: host)
         switch press.state {
         case .began:
-            guard let cell = cellAt(point) else { return }
+            guard let cell = cellUnder(point) else { return }
             showsHandles = true
-            selection = TerminalTextSelection.word(at: cell, line: rowText(cell.row) ?? "", columns: columns())
+            let pressed = TerminalTextSelection.pressed(at: cell, line: rowText, columns: columns(), link: linkAt)
+            pressedSelection = pressed
+            selection = pressed
             UISelectionFeedbackGenerator().selectionChanged()
         case .changed:
-            // Moving after the press extends the selection, like a drag-select.
-            guard var current = selection, let cell = cellAt(point) else { return }
-            current.head = cell
-            selection = current
+            // Moving past what the press took extends it, like a drag-select; a finger that
+            // trembles inside it keeps the whole word or link.
+            guard let pressed = pressedSelection, let cell = cellUnder(point) else { return }
+            selection = pressed.extended(to: cell)
             trackAutoscroll(finger: point, movesHead: true)
         case .ended:
             stopAutoscroll()
@@ -189,7 +212,7 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
             // The finger sits on the handle's knob: aim at the row beside it.
             var point = pan.location(in: host)
             point.y += handle == .start ? 10 : -10
-            if let cell = cellAt(point) {
+            if let cell = cellUnder(point) {
                 current.move(handle, to: cell)
                 dragging = current.headHandle
                 selection = current
@@ -248,9 +271,10 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         // The finger stays still while the rows move under it.
         var point = CGPoint(x: finger.x, y: finger.y + y)
         if !autoscrollMovesHead, let handle = dragging { point.y += handle == .start ? 10 : -10 }
-        guard let cell = cellAt(point) else { return }
+        guard let cell = cellUnder(point) else { return }
         if autoscrollMovesHead {
-            current.head = cell
+            // The press's word or link stays whole; the selection grows from it to the finger.
+            if let pressed = pressedSelection { current = pressed.extended(to: cell) } else { current.head = cell }
         } else if let handle = dragging {
             current.move(handle, to: cell)
             dragging = current.headHandle

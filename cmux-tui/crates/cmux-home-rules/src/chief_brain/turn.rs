@@ -78,7 +78,8 @@ pub fn from_line(line: &str) -> Option<EngineTurn> {
     );
     Some(EngineTurn {
         harness: string(o, "harness").unwrap_or_else(|| "?".into()),
-        model: string(o, "model"),
+        // What answered (the harness's own report), else what was asked for (an older trace).
+        model: string(o, "served_model").or_else(|| string(o, "model")),
         effort: string(o, "effort"),
         status: string(o, "status"),
         ended_secs: number(o, "ts").map(|ms| ms / 1000.0),

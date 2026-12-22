@@ -55,7 +55,15 @@ export type HunkRef = {
   deletions: number;
 };
 
-const stripEol = (line: string | undefined) => (line ?? "").replace(/\r?\n$/, "");
+function stripEol(line: string | undefined): string {
+  if (!line) return "";
+  let end = line.length;
+  if (line.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && line.charCodeAt(end - 1) === 13) end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
 
 /** Hunk `hunk`'s unified patch text, as `git diff` writes it. */
 export function hunkPatch(fileDiff: SummaryFileDiff, hunk: SummaryHunk): string {
@@ -80,13 +88,20 @@ export function hunkPatch(fileDiff: SummaryFileDiff, hunk: SummaryHunk): string 
 export function contentKey(path: string, patch: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
-  const text = `${path}\u0000${patch}`;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
+  for (let i = 0; i < path.length; i++) {
+    const c = path.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 0x01000193);
     h2 = Math.imul(h2 ^ c, 0x5bd1e995);
   }
-  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${((h2 >>> 0) & 0x1fffff).toString(16).padStart(6, "0")}:${text.length}`;
+  h1 = Math.imul(h1, 0x01000193);
+  h2 = Math.imul(h2, 0x5bd1e995);
+  for (let i = 0; i < patch.length; i++) {
+    const c = patch.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995);
+  }
+  const totalLen = path.length + 1 + patch.length;
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${((h2 >>> 0) & 0x1fffff).toString(16).padStart(6, "0")}:${totalLen}`;
 }
 
 /** The hunks of one diff item, in order; none for an item without a parsed diff. */

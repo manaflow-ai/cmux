@@ -73,11 +73,11 @@ right state.
 Two causes, both the same fact: while output streams, the page knows rows a display frame or
 more before the frame that draws them is on screen.
 
-1. **The glide aimed at the document's end.** `BottomGlide` eased the offset to
+1. **The glide aimed at the document's end.** `EdgeGlide` (then `BottomGlide`) eased the offset to
    `maxOffsetY`, which the output path grows as bytes are parsed. The frame that draws those
    rows comes a frame later, so the last steps of the glide ran past the surface's last row.
    Now a step goes no lower than the frame on screen reaches (`frameReach`,
-   `BottomGlide.stepOffset`), and the glide's end follows the bottom the way output does: the
+   `EdgeGlide.stepOffset`), and the glide's end follows the bottom the way output does: the
    page moves with the frame that draws the rows. From far up, the glide also enters in the
    transaction of the frame it waited for (`framePlaced`), not a display tick later.
 
@@ -277,13 +277,126 @@ at the top for 100 s.
 | the page at rest above the prompt | its rows moved in 34 frames (up to 251 pt); 1,088 of 1,803 frames counted as other rows than it was on (the rebuilds, and the probe's own count, below) | 0 moved; 0 of 2,632 counted as other rows |
 | the first row at the top, 6 s and one pull apart | 1,749 lines on (three rebuilds) | 888 lines on (one prune) |
 
-What a reader at the top of a full copy sees is what any terminal at its scrollback limit
-shows: the rows under them are dropped for newer ones, 886 rows on every 6.5 s here (a page
-of the copy's rows at 120 rows a second), every 15 s on a pair that was measured. The probe
-used to count every frame after such a prune as misplaced (1,662 of 2,187 frames at rest in
-a run with no fetch for 32 s of them): Ghostty reports no count for a prune of the rows the
-viewport stands in, so the probe's rows kept their old numbers. It is told now
+A full copy drops its oldest page of rows for each page of new ones: 886 rows every 6.5 s here
+(120 rows a second), every 15 s on a pair that was measured. A reader at the top stands on that
+page, so with no touch every row on screen became one 888 rows further on (the next section).
+The probe used to count every frame after such a prune as misplaced (1,662 of 2,187 frames at
+rest in a run with no fetch for 32 s of them): Ghostty reports no count for a prune of the rows
+the viewport stands in, so the probe's rows kept their old numbers. It is told now
 (`rows-renumbered`).
+
+### The oldest rows held were replaced under a reader at rest
+
+Aziz, 2026-12-17, of the recording of the test above: "isn't there a viewport jump in the
+terminal?" The first try left it as what a terminal at its scrollback limit does. Rows the copy
+dropped cannot be shown again, so the output that would drop them waits instead
+(`holdsForReader`): while a reader is within three of those pages of the oldest row, with the
+copy full, for at most 6 MiB of output (105 s of this bench's agent, ten minutes at 10 KB a
+second). The session is never paused for it. Over the limit the output goes on, and those rows
+with it. Jump to bottom glides over the rows as they are, and what waited is then fed 48 rows a
+frame. A status bar tap asks for the first rows as its glide starts, so the output waits from
+there.
+
+`testTheOldestRowsHeldStayUnderAReaderAtRestWhileAnAgentStreams`: 24 s at rest at the oldest row
+(three pages of output), a pull, Jump to bottom, then a status bar tap and 10 s more. Without
+the hold the rows under the page at rest were replaced 9 times.
+
+### A hard fling into the first row left the page empty
+
+Aziz, 2026-12-17, a recording of an idle Codex session on a phone (the session at the Mac's
+grid, 136 columns): after quick repeated flicks up, the page was background from top to
+bottom for 1.33 s (80 frames with no pixel changed), then the rows slid back in. The same
+on a smaller scale at 16 s and 64 s of the recording.
+
+It is the scroll view's bounce past the first row, where there are no rows to draw, not a
+rebuild and not a missing frame. Measured with the flight recorder
+(`-CmuxMobileTerminalLiveProbe rows`, below) on a simulator phone paired with a Mac app, a
+real Codex session streaming in its terminal, flicks sent as touches:
+
+| The page arrives at the first row at | UIKit's bounce past it | of a 608 pt band |
+| --- | --- | --- |
+| 4,600 pt/s | 357 to 364 pt | 59 to 60% |
+| 6,700 to 7,000 pt/s | 330 to 342 pt | 54 to 56% |
+| 8,800 to 11,200 pt/s | 298 to 459 pt | 49 to 76% |
+
+The bounce lasts 0.38 to 0.45 s whatever the speed, and its size does not follow the speed
+alone: of two flicks a second apart the second went further (388 to 459 pt against 298 to
+326 pt). Every frame of every bounce held the right rows.
+
+Not reproduced: the recording's whole page. Its flicks peak over 19,000 pt/s (the limit of
+what its frames can show), its first row leaves the page, and the page then stands still for
+1.33 s, which a bounce alone does not do. A finger that lands during a bounce holds the page
+where it is; the touches sent here landed after the bounce had ended, so that is read from
+UIKit's behaviour, not seen.
+
+`TerminalTopBounce` bounds how far the rows are drawn from the edge. UIKit keeps the offset,
+the bounce and its timing; past a quarter of the band everything in the scroll view is drawn
+closer to the edge than UIKit has it, approaching 45% of the band and never reaching it. The
+same flicks after it: UIKit's bounce 309 to 459 pt, rows drawn 221 to 239 pt (36 to 39%),
+whatever the offset and whoever holds it. `TerminalTopBounceUITests` flicks a 400-row session
+into its first row and fails when the rows are drawn past 45% (before: as far as UIKit's
+bounce).
+
+What goes with the rows: a touch on the lifted page (a long press, a link) is read where the
+rows are drawn, the Mac grid's note follows them, and older rows that come under a lifted page
+take the offset that draws every row where it was (the offset alone would drop them by the
+lift in one frame). The scroll indicator is in the scroll view too: its track is set lower by
+the lift, so the thumb stays between the bar and the composer (left alone, it rode up over the
+bar for the bounce's 0.2 s). The bounce past the last row is as it was.
+
+### A tap on the status bar left the page empty, then showed other rows
+
+Aziz, 2026-12-21, a recording of a phone (iPhone 17 Pro Max, a Codex session of about 3,100
+rows): from the last rows, a tap on the status bar. The page was its background from top to
+bottom for 6 frames (100 ms), then about 12 frames of rows that were not where they belong,
+and only then the first rows gliding in. Read from the recording: the scroll indicator
+crosses its whole track in 0.4 s, 90 pt of a 614 pt track in the first frame, which is about
+7,000 pt of the session.
+
+It is UIKit's own scroll to the top. The terminal never took the tap, so the scroll view
+animated its offset across the whole document. No frame of rows can be asked for, drawn and
+placed at that pace, and the move is neither a finger nor a deceleration, so the frame on
+screen did not go with the page (`surfaceTop`) either. No simulator run had tapped the status
+bar: every check that reached the first row did it with flicks.
+
+The fix: the screen answers `scrollViewShouldScrollToTop` and takes the page to the first row
+the phone holds itself, the way Jump to bottom takes it to the last. `BottomGlide` became
+`EdgeGlide`, with an edge. It asks for the frame of the first rows' page, waits for it to be
+drawn (the page stays on the rows it shows meanwhile), moves the page to the lowest offset
+that frame covers, and glides the rest (0.32 s, ease-out), no higher than the frame on
+screen reaches. At its end the page reads at the first row and rows older than the phone
+holds are asked for, as at the end of a fling into it. Reduce Motion takes the menu's Scroll
+to Top (no glide). A full-screen app's page keeps UIKit's answer.
+
+One frame serves the whole glide. The first version entered on a frame centred on the
+glide's start and asked for the next one in the middle of the glide: the page came within
+half a margin of that frame's edge, as a scroll does, in the glide's fastest part. One glide
+in three then drew the new frame before it was placed (one frame of 2,540 with its rows
+448 pt off, `fadb0d7`). `updateViewport` now asks for nothing while a glide to the first row
+runs on a frame that covers the first rows' page.
+
+A frame that does not come in 8 display frames (a replay, a busy renderer) ends the glide
+where the page is; the landing then reads at the first row by name, and the page goes there
+when its frame is drawn, as after the menu's Scroll to Top. A reset that lands inside the
+glide's 0.4 s leaves the page reading where the glide was (`markReadingPosition`); the next
+tap takes it up.
+
+`TerminalStatusBarTapUITests`: a 3,000-row session following an agent's redraws, the status
+bar tapped and Jump to bottom tapped, three times; no frame blank, none of other rows, and
+the page at rest at the first row after each tap.
+
+### The flight recorder for a real session
+
+`-CmuxMobileTerminalLiveProbe rows` (DEBUG) turns `TerminalScrollProbe` on for the terminal on
+screen, whatever it is attached to, and writes one line of JSON per display frame, stall of
+the main queue (12 ms and over, with the timed steps that ran in it), timed step (2 ms and
+over on the main thread, 6 ms off it), note and rebuild to `Documents/live-probe.ndjson`, a
+new file at each launch, at most 256 MiB. `frames` leaves the frame's pixels unread; any other
+value reads them. It keeps geometry and timings, no terminal text. The lines' `legTop` and
+`surfY` are UIKit's page; `lift` is how much closer to the edge the rows were drawn. With it, 120 s of flicks at up to 22,000 pt/s through a streaming Codex
+session: 0 display frames missed while a finger or a fling moved the page, at the phone's
+grid (53 columns) and at the Mac's (108); the main thread 15% busy (a third of it the
+recorder's own pixel read), Ghostty's renderer thread 0.5%.
 
 ### Not found on the simulator
 
@@ -296,6 +409,20 @@ viewport stands in, so the probe's rows kept their old numbers. It is told now
   frame, 1.1 ms p95). Output batches are coalesced to one per display frame.
 
 ## Open
+
+- **Dropped frames in the slow part of a coast, on a phone.** Two things look alike in a phone
+  recording: a finger that lands on a coasting page stops it and goes on at another speed, and
+  a dropped frame lets the page land back on the curve UIKit coasts along (0.998 per ms),
+  17 to 42 ms later. Sorted by that, the recording above has 13 drops, 19 catches and 5 that
+  could be either; the one of 2026-12-21 (58 columns, output streaming) has 1, 10 and 2. No
+  simulator run shows a drop (above). Where the page coasts undisturbed, over three
+  recordings, about 13 drops are in 20 s below 1,800 pt/s and 1 is in 12 s above it. A fast
+  coast draws the most rows, which speaks against the first suspect here, the size of a frame
+  (17.8 megapixels at 108 columns). The counts are small, and the two recordings above also
+  differ in columns, build type and output. What fits and is not proven: iOS lowers a ProMotion screen's rate as a scroll
+  slows. While output streams, `scheduleOutput`'s link asks for the full rate; an idle session
+  has nothing that does, and the idle recording has most of the drops. A recording of the same
+  flicks in another app says whether they are the terminal's at all.
 
 - **Older rows still come as one replay of everything held, and stop at what the copy holds.**
   A fetch is a new attach that writes every row again, so it takes longer the more the phone

@@ -108,6 +108,8 @@ fn agent_app_control_agents_are_terminals_and_agent_chats() {
     assert!(is_agent(&crate::Actor::Terminal { id: "term_1".into() }));
     assert!(!is_agent(&crate::Actor::local_user()));
     assert!(!is_agent(&crate::Actor::Frontend { install_id: "install".into() }));
+    // A helper app has its own grant (server/origin_gate/helper_control.rs).
+    assert!(!is_agent(&crate::Actor::Helper { id: "hk-1".into() }));
 }
 
 #[test]

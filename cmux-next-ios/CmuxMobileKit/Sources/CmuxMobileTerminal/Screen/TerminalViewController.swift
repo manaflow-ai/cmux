@@ -102,7 +102,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Holds the key row; Hide Toolbar folds it to 0 and hides it. The row
     /// keeps its 28 pt layout pinned to the top.
     private let keyBarClip = UIView()
-    private let scrollToBottomButton = UIButton(configuration: .glass())
+    private lazy var scrollToBottomButton: UIButton = {
+        if #available(iOS 26, *) {
+            return UIButton(configuration: .glass())
+        }
+        let button = UIButton(type: .system)
+        button.backgroundColor = .secondarySystemBackground
+        button.layer.cornerRadius = 18
+        button.layer.cornerCurve = .continuous
+        return button
+    }()
     private var scrollButtonVisibility = JumpToBottomVisibility()
     private var keyBarHost: UIHostingController<TerminalKeyBar>!
     private var composerHost: UIHostingController<TerminalComposer>!
@@ -248,9 +257,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private(set) var started = false
     private var fling: FlingAnimator?
     /// Jump to bottom's animated scroll, while it runs (CMUX-10).
-    private var glide: BottomGlide?
+    private var glide: EdgeGlide?
     /// What the dock shows (key row, composer) and the soft keyboard's state.
     private var dock = TerminalDockVisibility()
+    /// The dock while the tab zoom has the page (`TerminalZoomDock`).
+    private var zoomDock = TerminalZoomDock()
+    /// The dock came back while the page was in no window: it fades in when the page is shown.
+    private var dockReturnsWhenShown = false
     /// The old grid's rows, kept on the composer until the Mac's replay at
     /// the page's new rows is in (`TerminalTUIGridHold`): the soft keyboard
     /// or a chrome change.
@@ -354,6 +367,31 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
     private var measureDepth = 0
 
+    #if DEBUG
+    /// `-CmuxMobileTerminalLiveProbe rows|frames`: the scroll probe on a real session, every frame and
+    /// stall to `Documents/live-probe.ndjson`, a new file at each launch (`frames`: no pixel read per
+    /// frame; anything else reads them). The screen shown last is the one measured. Geometry and
+    /// timings only: no terminal text.
+    private func startLiveProbeIfAsked() {
+        guard let mode = UserDefaults.standard.string(forKey: "CmuxMobileTerminalLiveProbe"), !mode.isEmpty else { return }
+        let readRows = mode != "frames"
+        if let probe = TerminalScrollProbe.shared {
+            guard probe.live != nil else { return }
+            probe.sample = { [weak self] in self?.scrollProbeSample(readRows: readRows) }
+            probe.note("screen shown")
+            return
+        }
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let probe = TerminalScrollProbe()
+        probe.live = TerminalScrollProbe.LiveLog(url: documents.appendingPathComponent("live-probe.ndjson"))
+        probe.flooding = true
+        probe.sample = { [weak self] in self?.scrollProbeSample(readRows: readRows) }
+        TerminalScrollProbe.shared = probe
+        probe.start()
+        probe.note("live probe on (\(mode)), wall \(Date().timeIntervalSince1970)")
+    }
+    #endif
+
     /// Counts something the screen did, by the page's phase (`TerminalScrollProbe`; nothing without one).
     private func probeCount(_ name: String) {
         guard let probe = TerminalScrollProbe.shared else { return }
@@ -377,6 +415,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var probeTopRow: String {
         guard !model.isTUI, cell.height > 0, document != nil else { return "-" }
         let row = originRow + Int(ceil(max(0, scrollView.contentOffset.y + scrollView.contentInset.top) / cell.height))
+        // A real session's recorder keeps no terminal text: the row's number only.
+        guard TerminalScrollProbe.shared?.live == nil else { return "top row \(row)" }
         let text = probeRows(near: row)(row) ?? "?"
         return "top row \(row) '\(text.trimmingCharacters(in: .whitespaces).prefix(24))'"
     }
@@ -508,6 +548,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             && scrollView.contentSize.height - surface.frame.maxY <= CGFloat(sample.spareRows) * cell.height
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
         sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
+        sample.topLift = topBounceLift
+        if let thumb = scrollProbeThumb, thumb.alpha > 0.01, !thumb.isHidden {
+            sample.thumbOverBar = chromeTop - (scrollView.convert(thumb.frame.origin, to: view).y - topBounceLift)
+        }
         sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
         sample.contentMoved = probeContentMoved
         if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {
@@ -529,9 +573,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// puts a finger on it (UIKit moves the page with the thumb then, however fast); nil
     /// before UIKit has laid one out.
     func scrollProbeThumbFrame() -> CGRect? {
+        scrollProbeThumb.map { $0.convert($0.bounds, to: nil) }
+    }
+
+    /// The view UIKit draws the vertical scroll indicator's thumb in; nil before it has laid one out.
+    private var scrollProbeThumb: UIView? {
         let thumbs = scrollView.subviews.filter { String(describing: type(of: $0)).contains("ScrollIndicator") }
-        guard let thumb = thumbs.last(where: { $0.frame.height > $0.frame.width }) else { return nil }
-        return thumb.convert(thumb.bounds, to: nil)
+        return thumbs.last(where: { $0.frame.height > $0.frame.width })
     }
     #else
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
@@ -668,8 +716,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scrollView.indicatorStyle = .white
         scrollView.backgroundColor = .clear
         // Under TabsKit's bar (`.embedded`) on iOS 27, `topShelf` makes the top one `.automatic`.
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
+        if #available(iOS 26, *) {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+        }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
         scrollView.addSubview(surface)
@@ -787,6 +837,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomFade.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomFade)
         view.addSubview(bottomStack)
+        // Made while the tab zoom has the page: the dock comes in as a fade (`zoomDock(_:)`).
+        if zoomDock.away || dockReturnsWhenShown { bottomStack.alpha = 0 }
         #if DEBUG
         // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
         TerminalDockProbe.register(self)
@@ -796,7 +848,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // edge container takes the edge's own glass style, which there drew a draft taller than about
         // 70 pt lighter with a bright rim (ComposerTallRimUITests). On iOS 27 the dock is the
         // container (BottomEdgeShelf.isNeeded).
-        if let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
+        if #available(iOS 26, *), let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
             edgeShelf.translatesAutoresizingMaskIntoConstraints = false
             bottomStack.insertSubview(edgeShelf, at: 0)
             NSLayoutConstraint.activate([
@@ -872,6 +924,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // (after a rotation the keyboard covered the dock). Away from the
         // bottom the stack rests at the chrome's line instead.
         keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: false, keyboard: keyboardTracker)
+        // A back swipe carried the page away with its keyboard and the hold ended with the keyboard
+        // gone (the pop finished, or the keyboard did not come back): as after a hide UIKit never posted.
+        keyboardDock.onPopHoldReleased = { [weak self] in
+            guard let self, !self.keyboardTracker.isShown else { return }
+            self.keyboardDropped()
+        }
         keyboardDock.trackInteractiveDismissal(of: scrollView)
         // A pull down on the composer takes the keyboard with the finger, as a pull on the terminal
         // does (`MobileComposerPull`); before, it moved nothing. Not the key bar: its joystick takes
@@ -1127,7 +1185,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        #if DEBUG
+        startLiveProbeIfAsked()
+        #endif
         registerEdgeEffectScrollView()
+        // The first still of a launch finds its image context made (`TerminalPresentedCopy.warm`).
+        TerminalPresentedCopy.warm()
+        if dockReturnsWhenShown { fadeDock() }
         #if DEBUG
         frameLog.start()
         TerminalDockProbe.install(in: view.window)
@@ -1250,6 +1314,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The cover ends where the page's chrome begins, as the page's overlay did.
         coverBottom?.constant = -insets.bottom
         view.setNeedsLayout()
+    }
+
+    /// The tab grid's card shape (its height over its width): the card's text held over the page
+    /// shows the rows the card showed (`TerminalCardTextHold`).
+    func setCardAspect(_ aspect: CGFloat) {
+        if coverLayout.cardAspect != aspect { coverLayout.cardAspect = aspect }
     }
 
     /// Top of the content area (under the navigation bar or the status bar).
@@ -1556,6 +1626,35 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// A still of the page for the tab grid (the render server's copy of
     /// what is on screen, so the Metal surface is included). Cheap: no
     /// second Ghostty surface; taken when the grid opens or the page leaves.
+    /// The tab zoom took the page or gave it back (`TerminalZoomDock`): the dock fades out as
+    /// the page starts to shrink into its card, whose still has no dock, and in as it starts to
+    /// grow. A fade on the render server: no frame of the zoom waits for it. A page in no window
+    /// (its card's still zooms in its place, or it is kept unseen) loses its dock at once and
+    /// gets it back as a fade when it is shown (`viewIsAppearing`), not whole in the frame the
+    /// page takes its card's place.
+    func zoomDock(_ event: TerminalZoomDock.Event) {
+        if zoomDock.take(event) {
+            guard isViewLoaded, view.window != nil else {
+                dockReturnsWhenShown = !zoomDock.away
+                if isViewLoaded { bottomStack.alpha = 0 }
+                return
+            }
+            fadeDock()
+        } else if event == .takesInput, dockReturnsWhenShown, isViewLoaded, view.window != nil {
+            // A settled page has its dock, whatever became of its appearance.
+            fadeDock()
+        }
+    }
+
+    private func fadeDock() {
+        dockReturnsWhenShown = false
+        let alpha: CGFloat = zoomDock.away ? 0 : 1
+        UIView.animate(withDuration: TerminalZoomDock.fade(away: zoomDock.away), delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            self.bottomStack.alpha = alpha
+        }
+    }
+
     func snapshot(hidingCursor: Bool = false) -> UIImage? {
         capture(hidingCursor: hidingCursor)?.render()
     }
@@ -1588,6 +1687,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                                           surfaceClip: rows.isNull ? .zero : rows, surfaceFrame: .null, cursor: cursor,
                                           background: terminalBackground)
         guard !rows.isNull, !rows.isEmpty, surface.isDescendant(of: host) else { return capture }
+        // Where a page puts its rows with the keyboard down: a frame drawn without a page is
+        // composed the same way (`TerminalPreviewCapture`).
+        if !model.keyboardVisible {
+            TerminalPageGeometry.last = TerminalPageGeometry(bounds: view.bounds, rows: rows,
+                                                             surfaceMinX: surface.convert(surface.bounds, to: view).minX,
+                                                             surfaceWidth: surface.bounds.width)
+        }
         let clip = view.convert(rows, to: surface)
         if let copy = surface.presentedCopy(clip: clip) {
             // The surface drawn from the frame Ghostty presented: the render
@@ -1606,7 +1712,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return capture
     }
 
-    private static let snapshotScale: CGFloat = 2
+    static let snapshotScale: CGFloat = 2
 
     // MARK: Files and links (embedded)
 
@@ -1704,6 +1810,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if coverLayout.topInset != chromeTop { coverLayout.topInset = chromeTop }
+        // The page's side insets as its grid card has them (leading and trailing).
+        let mirrored = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let sides = mirrored ? (embeddedInsets.right, embeddedInsets.left) : (embeddedInsets.left, embeddedInsets.right)
+        if coverLayout.leading != sides.0 { coverLayout.leading = sides.0 }
+        if coverLayout.trailing != sides.1 { coverLayout.trailing = sides.1 }
         keyboardDock.refresh()
         measured("layout-terminal") { layoutTerminal() }
         startSession()
@@ -1716,6 +1827,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func startSession() {
         guard !started, surface.surface != nil, cell.height > 0, resizeSettle.pending == nil else { return }
         started = true
+        model.pageSessionStarts()
         model.session.start { [weak self] event in
             guard let self else { return }
             self.measured("session-event") { self.sessionEvent(event) }
@@ -2207,7 +2319,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Past the limit the output goes, the rows with it, and the hold starts again once the
     /// queue is empty. Following, a reset or a full-screen app's start end it. A Jump to bottom from held
     /// rows glides over the rows as they are (what waited would drop a page of them every other
-    /// frame of the glide) and the output goes on when it ends at the prompt.
+    /// frame of the glide) and the output goes on when it ends at the prompt. A tap on the status bar asks
+    /// for the first rows as its glide starts, so the output waits from there.
     /// (Under the queue's high water, 8 MiB, where the session is asked to pause. The bench's agent
     /// redraws 57 KB a second: 105 s of it. An agent at 10 KB a second: ten minutes.)
     static let readerHoldLimit = 6 << 20
@@ -2702,7 +2815,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if scroll.isInteracting {
             // From the offset before the measure: a shorter document clamps it first.
             settingOffset = true
-            scrollView.moveContent(by: offsetBefore + moved - scrollView.contentOffset.y)
+            scrollView.moveContent(by: offsetKeepingTopBounce(from: offsetBefore, moved: moved) - scrollView.contentOffset.y)
             settingOffset = false
             fling?.contentMoved(maxY: maxOffsetY)
         }
@@ -3044,10 +3157,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard !model.isTUI, readingMark == nil, pendingRestore == nil, cell.height > 0 else { return }
         // Mid Jump to bottom: the reader asked for the bottom, not the row
         // the glide was passing.
-        if glide != nil {
+        if glide?.edge == .bottom {
             stopGlide(thenFollow: true)
             restoredMark = nil
             return
+        }
+        // Mid jump to the first row: the rows it was passing are where the reader is now.
+        if glide != nil {
+            stopGlide()
+            scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
         }
         guard let anchor = readingAnchor() else {
             restoredMark = nil
@@ -3509,7 +3627,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The soft scroll edge blurs what is under the composer. At the
         // bottom the last row rests on the card and nothing is under it: no
         // edge effect over the last row (user report 2026-10-14).
-        if scrollView.bottomEdgeEffect.isHidden == under { scrollView.bottomEdgeEffect.isHidden = !under }
+        if #available(iOS 26, *), scrollView.bottomEdgeEffect.isHidden == under {
+            scrollView.bottomEdgeEffect.isHidden = !under
+        }
     }
 
     // MARK: Layout
@@ -3602,7 +3722,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         // The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge
         // (`ScrollIndicatorEdges`, T28): a pinned grid's letterbox is the content's own. Every pass.
-        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
+        runScrollIndicator()
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
@@ -3858,6 +3978,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // entry's rows the same way (a report in between asked again for the
         // reader's rows, and the entry was never drawn).
         let entry = glide?.pendingEntry
+        // A glide to the first row runs on the first rows' frame from its first step to its
+        // last. Half a margin from a frame's edge the page asks for the next one as a scroll
+        // does; in the fastest part of the glide, one frame in three glides was drawn before
+        // it was placed (rows 448 pt from where they belong).
+        if !force, let glide, glide.edge == .top, entry == nil, targetCovered(-scrollView.contentInset.top) { return }
         let visibleMinY = TerminalScrollGate.requestOffset(awaiting: followAwaitsPresent || entry != nil, current: requested,
                                                            target: entry ?? (followAwaitsPresent ? pendingTarget : nil))
         let maxTop = max(0, scrollbar.total - surfaceRows)
@@ -3896,7 +4021,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // moving the surface back up under the page (verify/terminal-scroll-flood.md: one
         // blank frame per Jump to bottom). A reader resting near the end keeps the row: those
         // are the rows they look at, whatever arrived since.
-        let wantsEnd = top >= maxTop && maxTop > 0 && (scroll.isFollowing || glide != nil)
+        let wantsEnd = top >= maxTop && maxTop > 0 && (scroll.isFollowing || glide?.edge == .bottom)
         measured("viewport-request") {
             if wantsEnd { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
         }
@@ -3914,6 +4039,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // perf-hot: 3ms ios-terminal-scroll (every presented frame: one per display frame while output streams)
     private func surfacePresented() {
         latencyMeter.framePresented()
+        // The card's text held over the page goes with the first frame of the Mac's rows.
+        model.framePresented()
         #if DEBUG
         if TerminalLatencyTrace.shared.isTraced(model.session) { TerminalLatencyTrace.hit(.present) }
         #endif
@@ -4227,6 +4354,59 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the page has been placed since.
     private var pageOutranFrame = false
 
+    /// How far a bounce past the oldest row is drawn.
+    private let topBounce = TerminalTopBounce()
+    /// How far up the scroll view's content is drawn from where UIKit has it (`topBounce`).
+    private var topBounceLift: CGFloat = 0
+
+    /// A bounce past the oldest row is drawn no further than `TerminalTopBounce` lets it: everything in
+    /// the scroll view moves up by the rest. UIKit keeps the offset and its bounce.
+    private func applyTopBounce() {
+        let overshoot = -(scrollView.contentOffset.y + scrollView.contentInset.top)
+        let lift = model.isTUI ? 0 : topBounce.lift(overshoot, band: topBounceBand)
+        // (The way back to none is never skipped: a rest is drawn where UIKit has the page.)
+        guard lift != topBounceLift, abs(lift - topBounceLift) > 0.01 || lift == 0 else { return }
+        topBounceLift = lift
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scrollView.layer.sublayerTransform = lift > 0 ? CATransform3DMakeTranslation(0, -lift, 0) : CATransform3DIdentity
+        CATransaction.commit()
+        // The scroll indicator is in the scroll view and stays between the bar and the composer.
+        runScrollIndicator()
+        // The grid's note is not in the scroll view: it goes where the rows are drawn.
+        positionHostGridNote()
+    }
+
+    /// The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge as
+    /// drawn. A bounce draws everything in the scroll view higher than UIKit has it
+    /// (`applyTopBounce`), the indicator too: its track is set lower by as much, or the thumb rode
+    /// up over the bar for as long as the bounce lasted.
+    private func runScrollIndicator() {
+        scrollView.runVerticalIndicator(chromeBottom: chromeTop + topBounceLift, composerTop: bottomStack.frame.minY + topBounceLift)
+    }
+
+    /// The band a person reads, for `TerminalTopBounce`: from under the bar to the dock.
+    private var topBounceBand: CGFloat {
+        min(scrollView.bounds.height, bottomStack.frame.minY) - scrollView.contentInset.top
+    }
+
+    /// The offset for a document whose rows moved down by `moved` under a page at `offset`, every
+    /// row drawn where it was. With the page bounced past the oldest row and drawn short of UIKit's
+    /// offset (`applyTopBounce`), the rows that came are counted from where the page was drawn: the
+    /// offset alone would let go of the lift in one frame, and every row would drop by it.
+    private func offsetKeepingTopBounce(from offset: CGFloat, moved: CGFloat) -> CGFloat {
+        let top = scrollView.contentInset.top
+        let overshoot = -(offset + top)
+        guard topBounceLift > 0, overshoot > 0 else { return offset + moved }
+        let shown = topBounce.shown(overshoot, band: topBounceBand) - moved
+        return -top - topBounce.overshoot(shown: shown, band: topBounceBand)
+    }
+
+    /// A point of the scroll view (a touch) as the point of its content drawn there.
+    private func drawnPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x, y: point.y + topBounceLift)
+    }
+
     /// The rows a frame holds beyond the page, on each side.
     private var frameSpareRows: Int {
         cell.height > 0 ? max(0, (surfaceRows - Int(ceil(view.bounds.height / cell.height))) / 2) : 0
@@ -4296,7 +4476,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.isScrollEnabled = false
             // A full-screen app owns its screen: under the top bar only the terminal's background,
             // no edge effect over it (Aziz, 2026-12-03).
-            scrollView.topEdgeEffect.isHidden = true
+            if #available(iOS 26, *) { scrollView.topEdgeEffect.isHidden = true }
             placesFromReport = false
             tuiClip.isHidden = false
             tuiHost.addSubview(surface)
@@ -4315,7 +4495,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             endGridHold(layout: false)
             apply(replayHold.cancel(), pageWide: true)
             scrollView.isScrollEnabled = true
-            scrollView.topEdgeEffect.isHidden = false
+            if #available(iOS 26, *) { scrollView.topEdgeEffect.isHidden = false }
             tuiClip.isHidden = true
             scrollView.addSubview(surface)
             viewportTop = -1
@@ -4364,6 +4544,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         updateBottomFade()
         defer { readerHoldMayEnd() }
+        applyTopBounce()
         guard !model.isTUI else { return }
         // The letterbox note moves with the rows above it (O(1), no text built).
         positionHostGridNote()
@@ -4590,7 +4771,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Following (a Jump to bottom tap, typing) hides the row at once,
         // while the page may still wait for the end's frame: the composer
         // shrinks before the page lands, not in the frames after (qa11 wt-fling-b).
-        let visible = requested && !following && glide == nil
+        let visible = requested && !following && glide?.edge != .bottom
         guard model.isScrolledUp != visible else { return }
         model.isScrolledUp = visible
         probeNote("jump to bottom \(visible ? "shown" : "hidden") (state=\(scroll.state))")
@@ -4648,20 +4829,33 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// autoscroll, a reset or a full-screen app stops it (a tap does not, and
     /// opens no link while it runs); its end follows the bottom, as the
     /// direct jump did.
-    private func startGlide() {
+    private func startGlide(to edge: EdgeGlide.Edge = .bottom) {
         // The page is owned by the glide: no settle, no placement (applyScroll).
         scroll.began()
         let viewport = max(scrollView.bounds.height, 1)
-        let animator = BottomGlide(
-            scrollView: scrollView,
-            bottom: { [weak self] in self?.maxOffsetY ?? 0 },
-            reach: { [weak self] in self?.frameReach ?? .greatestFiniteMagnitude },
-            maxDistance: viewport * BottomGlide.maxViewports,
+        let distance = viewport * EdgeGlide.maxViewports
+        let animator = EdgeGlide(
+            scrollView: scrollView, edge: edge,
+            end: { [weak self] in
+                guard let self else { return 0 }
+                return edge == .bottom ? maxOffsetY : -scrollView.contentInset.top
+            },
+            reach: { [weak self] in
+                guard let self else { return edge == .bottom ? .greatestFiniteMagnitude : -.greatestFiniteMagnitude }
+                return edge == .bottom ? frameReach : frameReachTop
+            },
+            maxDistance: distance,
             covered: { [weak self] y in self?.targetCovered(y) ?? true },
-            prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) })
+            prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) },
+            // To the first row, from no lower than the first rows' frame shows down to the composer.
+            farthest: { [weak self] in self?.frameReach ?? .greatestFiniteMagnitude })
         animator.onEnd = { [weak self] in
             guard let self, glide === animator else { return }
             glide = nil
+            if edge == .top {
+                landedAtFirstRow()
+                return
+            }
             scroll.jumpToBottom()
             // Output during the glide only grew the end (updateDocument);
             // measure it now, as a gesture's end does (settleScroll).
@@ -4679,16 +4873,72 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         glide = animator
         // The pill goes at once: the stack is laid out before the first step,
         // so the glide aims at the bottom without it.
-        setScrollButton(visible: false)
+        if edge == .bottom { setScrollButton(visible: false) }
         animator.start()
         #if DEBUG
-        sizingLog.notice("scroll: jump to bottom, glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(self.maxOffsetY), privacy: .public)")
+        sizingLog.notice("scroll: jump to \(edge == .bottom ? "bottom" : "the first row", privacy: .public), glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(edge == .bottom ? self.maxOffsetY : -self.scrollView.contentInset.top), privacy: .public)")
+        probeNote(String(format: "jump to %@: glide from %.0f", edge == .bottom ? "bottom" : "the first row", scrollView.contentOffset.y))
         #endif
+    }
+
+    /// The status bar's tap. UIKit's own scroll to the top crosses the whole session in 0.4 s
+    /// (7,000 pt in its first frame on a phone with 3,100 rows): the page was its background for
+    /// 6 frames and then 12 frames of rows that were not where they belong (Aziz, 2026-12-21).
+    /// The screen takes the page to the first row the phone holds itself, as Jump to bottom takes
+    /// it to the last: the frame of those rows first, then a short glide onto them. A
+    /// full-screen app's page has no rows above it and stays UIKit's.
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard !model.isTUI, document != nil, cell.height > 0 else { return true }
+        jumpToFirstRow()
+        return false
+    }
+
+    private func jumpToFirstRow() {
+        guard scrollView.contentOffset.y > -scrollView.contentInset.top + 0.5 else { return }
+        dropPendingRestore()
+        fling?.stop()
+        fling = nil
+        stopGlide()
+        settingOffset = true
+        scrollView.haltScrollMomentum()
+        settingOffset = false
+        // Reduce Motion: no glide. The deceleration or glide the tap ended reads where it
+        // stopped first: a page mid-gesture takes no reveal, and UIKit was told not to scroll.
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
+            return scrollToTop()
+        }
+        startGlide(to: .top)
+    }
+
+    /// The glide to the first row ended: the page reads there, and rows older than the phone
+    /// holds are asked for as at the end of a fling into it.
+    private func landedAtFirstRow() {
+        // The glide's own `interacting` ends as a gesture's does, and the page then reads at the
+        // first row by name. A glide that ended short of it (its frame never came), or one a
+        // reset set following meanwhile, gets there as the menu's Scroll to Top does.
+        scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
+        if let document { scroll.reveal(row: document.originRow, delta: -scrollView.contentInset.top) }
+        placesFromReport = false
+        if measureAfterGesture {
+            measureAfterGesture = false
+            outputSinceProbe = true
+            updateDocument()
+        }
+        if olderRowsExist { askForOlderRows("as the jump to the first row ended") }
+        placeScrollButton()
+        applyScroll()
+    }
+
+    /// The highest offset whose page the frame on screen covers from under the bar (content y):
+    /// a glide to the first row goes no higher (`EdgeGlide`).
+    private var frameReachTop: CGFloat {
+        surface.frame.minY - scrollView.contentInset.top
     }
 
     /// The lowest offset whose rows the frame on screen shows down to the composer (content y).
     /// While output streams, rows are parsed a display frame or more before the frame that draws
-    /// them is presented, so the document's end is below it (`BottomGlide`).
+    /// them is presented, so the document's end is below it (`EdgeGlide`).
     private var frameReach: CGFloat {
         surface.frame.maxY - legibleHeight
     }
@@ -4765,7 +5015,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// this iPhone, a dev server on the Mac); anywhere else the terminal takes the keyboard.
     @objc private func shellTapped(_ tap: UITapGestureRecognizer) {
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
-           let url = shellLink(at: tap.location(in: scrollView)) {
+           let url = shellLink(at: drawnPoint(tap.location(in: scrollView))) {
             model.session.noteInteraction()
             model.openLink(url)
             return
@@ -4776,26 +5026,38 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The web link under `point` (scroll view content) on the shell's rows: the tapped
     /// cell's row and the rows a program may have broken the link across.
     private func shellLink(at point: CGPoint) -> URL? {
-        guard let document, let cell = selection.cellAt(point),
+        guard let cell = selection.cellAt(point),
               selection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind (a page, a file) that covers `cell` on the shell's rows: the cell's
+    /// row and the rows a program may have broken the link across.
+    private func shellTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
+        guard let document else { return nil }
         let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
         let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let reader = rowReader
         let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+            .link(row: cell.row, column: cell.column)
     }
 
     /// The web link under `point` (TUI host) on a full-screen app's screen.
     private func tuiLink(at point: CGPoint) -> URL? {
         guard let cell = tuiSelection.cellAt(point), tuiSelection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        return tuiTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind that covers `cell` (a viewport row) on a full-screen app's screen.
+    private func tuiTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
         let first = max(0, cell.row - TerminalLinkFinder.reach)
         let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let rows = (first...last).map { tuiSelection.rowText($0) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+            .link(row: cell.row, column: cell.column)
     }
 
     /// The one link `selection` touches (``TerminalSelectionLink``): a link in the text of
@@ -5160,8 +5422,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                         rowText: { reader.text(TerminalAbsoluteRow($0)) },
                         viewportRow: { reader.space.viewport(TerminalAbsoluteRow($0))?.index })
         }
+        selection.linkAt = { [weak self] cell in self?.shellTextLink(at: cell) }
         selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
+        selection.drawnOffset = { [weak self] in self?.topBounceLift ?? 0 }
         selection.install(in: scrollView)
         if let press = selection.longPress {
             press.addTarget(self, action: #selector(selectionPressChanged(_:)))
@@ -5199,6 +5463,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return selectionLink(in: current, rows: 0..<max(0, surface.grid.rows), rowText: { self.tuiSelection.rowText($0) },
                         viewportRow: { $0 })
         }
+        tuiSelection.linkAt = { [weak self] cell in self?.tuiTextLink(at: cell) }
         tuiSelection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         tuiSelection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
         tuiSelection.install(in: tuiHost)
@@ -5254,6 +5519,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardWillShow(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willShow t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5265,6 +5532,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5274,6 +5543,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardDidHide(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd didHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5286,6 +5557,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardDidShow(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         // A show a newer hide interrupted (the keyboard key pressed twice).
         guard !isStale(note), !endsOnScreen(note, onScreen: false) else { return }
         keyboardStopped()
@@ -5781,7 +6054,7 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
             } else if let document, cell.height > 0, scrollbar.total > 0 {
                 // The Mac's screen is the mirror's last rows: its bottom is
                 // the scrollback's end, wherever the document was last measured.
-                gridBottom = scrollView.frame.minY + document.contentY(ofRow: scrollbar.total, cellHeight: cell.height) - scrollView.contentOffset.y
+                gridBottom = scrollView.frame.minY + document.contentY(ofRow: scrollbar.total, cellHeight: cell.height) - scrollView.contentOffset.y - topBounceLift
             } else {
                 gridBottom = nil
             }

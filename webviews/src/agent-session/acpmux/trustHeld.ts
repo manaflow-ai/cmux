@@ -61,10 +61,13 @@ export function whereHeldGoes(
   const composer: TrustHeldPrompt[] = [];
   const drafts = new Map<string, TrustHeldPrompt[]>();
   const later: TrustHeldPrompt[] = [];
-  for (const entry of entries) {
-    if (entry.chat !== undefined && (entry.chat !== shownChat || !composerShows))
-      drafts.set(entry.chat, [...(drafts.get(entry.chat) ?? []), entry]);
-    else if (composerShows && entry.chat === shownChat) composer.push(entry);
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.chat !== undefined && (entry.chat !== shownChat || !composerShows)) {
+      const list = drafts.get(entry.chat);
+      if (list) list.push(entry);
+      else drafts.set(entry.chat, [entry]);
+    } else if (composerShows && entry.chat === shownChat) composer.push(entry);
     else later.push(entry);
   }
   return { composer, drafts, later };

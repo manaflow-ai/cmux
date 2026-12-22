@@ -93,21 +93,35 @@ const INBOX_HEAD = /^(?:\[inbox\]\s+)?New messages from other agents(?:\s+in\s+\
 const THREAD = /\(thread\s+([^)\n]*[^)\s])\s*\)/gi;
 const FOOTER = /^\s*\(?acpmux sends this[^\n]*\)?\s*$/i;
 
+const FIRST_SENTENCE_RE = /^(.+?[.!?])(?:\s|$)/;
+const MULTI_SPACE_RE = /\s+/g;
+const LAST_WORD_RE = /\s+\S*$/;
+const LEADING_TAG_RE = /^\s*\[[^\]\n]+\]\s*/;
+const HEADER_SIG_RE = /^\[([^\]\n]+)\]\s*/;
+const LAST_MSG_RE = /^\s*Last message:\s*/i;
+const META_LINE_RE = /^(?:Session:|Commits named:)/i;
+const SKIP_BODY_RE = /^Session:|^Commits named:|^\(?(?:acpmux sends this)/i;
+const IDLE_RE = /^idle$/i;
+
 function firstSentence(text: string): string {
-  const line =
-    text
-      .split("\n")
-      .map((part) => part.trim())
-      .find(Boolean) ?? "";
-  const sentence = line.match(/^(.+?[.!?])(?:\s|$)/)?.[1] ?? line;
-  const compact = sentence.trim().replace(/\s+/g, " ");
+  let line = "";
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const part = text.slice(start, end).trim();
+    if (part) {
+      line = part;
+      break;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  const sentence = FIRST_SENTENCE_RE.exec(line)?.[1] ?? line;
+  const compact = sentence.trim().replace(MULTI_SPACE_RE, " ");
   if (compact.length <= 120) return compact;
-  return (
-    compact
-      .slice(0, 120)
-      .replace(/\s+\S*$/, "")
-      .trim() || compact.slice(0, 120)
-  );
+  return compact.slice(0, 120).replace(LAST_WORD_RE, "").trim() || compact.slice(0, 120);
 }
 
 /// What a report's Details hold that its card does not already show, as plain lines (never JSON):
@@ -140,61 +154,79 @@ function detailsText(value: unknown, legacy: string[], sessionId: string | undef
 // l10n-allow: the daemon's protocol field names, as its older text named them, not translated UI labels.
 const DETAIL_LABEL: Record<string, string> = { session: "Session", sessionId: "Session", commits: "Commits" };
 
-/// The same sentence however it is spaced, so a body line that only repeats the line reads as it.
-const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
-
 function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
-  const lines = message.text.split("\n");
-  const verdictText = message.text.replace(/^\s*\[[^\]\n]+\]\s*/, "");
-  const review = REVIEW.exec(message.text) ?? NEW_VERDICT.exec(verdictText);
+  const text = message.text;
+  const lines = text.split("\n");
+  const review = REVIEW.exec(text) ?? NEW_VERDICT.exec(text.replace(LEADING_TAG_RE, ""));
   const verdict = review?.[1]?.toUpperCase() as LaneNotice["verdict"] | undefined;
   const sha = review?.[2]?.slice(0, 12);
-  const findings = lines.filter((line) => FINDING.test(line));
-  const counts = (["P1", "P2", "P3"] as const).map(
-    (level) => findings.filter((line) => line.trim().toUpperCase().startsWith(`[${level}]`)).length,
-  );
-  const countText = counts
-    .map((count, index) => (count ? `${count} P${index + 1}` : ""))
-    .filter(Boolean)
-    .join(", ");
+  let p1 = 0;
+  let p2 = 0;
+  let p3 = 0;
+  let lastMessage: string | undefined;
+  let firstBody: string | undefined;
+  const legacyDetails: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (legacy && verdict && line.includes("[")) {
+      const m = FINDING.exec(line);
+      if (m) {
+        const level = m[1];
+        if (level === "1") p1 += 1;
+        else if (level === "2") p2 += 1;
+        else if (level === "3") p3 += 1;
+      }
+    }
+    if (legacy && !verdict) {
+      if (lastMessage === undefined && LAST_MSG_RE.test(line)) {
+        lastMessage = line.replace(LAST_MSG_RE, "");
+      }
+      if (i > 0 && firstBody === undefined) {
+        const trimmed = line.trim();
+        if (trimmed && !SKIP_BODY_RE.test(trimmed) && !FOOTER.test(trimmed)) firstBody = line;
+      }
+    }
+    if (META_LINE_RE.test(line) || FOOTER.test(line)) legacyDetails.push(line);
+  }
+  let countText = "";
+  if (p1) countText = `${p1} P1`;
+  if (p2) countText = countText ? `${countText}, ${p2} P2` : `${p2} P2`;
+  if (p3) countText = countText ? `${countText}, ${p3} P3` : `${p3} P3`;
+
   const header = lines[0] ?? "";
-  const signature = /^\[([^\]\n]+)\]\s*/.exec(header);
+  const signature = HEADER_SIG_RE.exec(header);
   const title = signature?.[1] === message.name ? header.slice(signature[0].length) : header;
-  const lastMessage = lines.find((line) => /^\s*Last message:\s*/i.test(line))?.replace(/^\s*Last message:\s*/i, "");
-  const firstBody = lines.slice(1).find((line) => {
-    const trimmed = line.trim();
-    return trimmed && !/^Session:|^Commits named:|^\(?(?:acpmux sends this)/i.test(trimmed) && !FOOTER.test(trimmed);
-  });
-  const first = firstSentence(lastMessage ?? firstBody ?? title);
   // These are the daemon's protocol tokens, not translated UI labels.
   const preview =
     legacy && verdict
       ? `${verdict} at ${sha}${countText ? ` · ${countText}` : ""}`
       : legacy
-        ? first
+        ? firstSentence(lastMessage ?? firstBody ?? title)
         : title.replace(NEW_TURN_TAIL, "").trim();
   // acpmux's report (hub/lane_reports.rs `Report::text`): its first line is the line's preview and
   // its turn and state, its next the reply's excerpt. Opened, the card says each once: no header
   // again, no excerpt that only repeats the headline, and the state only when it is news (a lane
   // that is not just idle).
   const state = legacy ? undefined : NEW_TURN_STATE.exec(title)?.[1]?.trim();
-  const bodyLines = lines
-    .map((line, index) =>
-      index === 0
+  const normalizedPreview = legacy ? "" : preview.replace(MULTI_SPACE_RE, " ").trim();
+  const bodyLines: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const mapped =
+      i === 0
         ? legacy
           ? ""
           : state === undefined
             ? title
-            : /^idle$/i.test(state)
+            : IDLE_RE.test(state)
               ? ""
               : `${state.charAt(0).toUpperCase()}${state.slice(1)}.`
-        : line.replace(/^\s*Last message:\s*/i, ""),
-    )
-    .filter((line, index) => legacy || index === 0 || !same(line, preview))
-    .filter((line) => !/^(?:Session:|Commits named:)/i.test(line) && !FOOTER.test(line));
+        : lines[i]!.replace(LAST_MSG_RE, "");
+    if (!legacy && i > 0 && mapped.replace(MULTI_SPACE_RE, " ").trim() === normalizedPreview) continue;
+    if (META_LINE_RE.test(mapped) || FOOTER.test(mapped)) continue;
+    bodyLines.push(mapped);
+  }
   // A report of its headline alone says it once in its card too.
   const body = bodyLines.join("\n").trim() || (legacy ? "" : preview);
-  const legacyDetails = lines.filter((line) => /^(?:Session:|Commits named:)/i.test(line) || FOOTER.test(line));
   const details = detailsText(message.details, legacyDetails, message.sessionId);
   return {
     kind: "report",
@@ -205,32 +237,53 @@ function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
   };
 }
 
+const INBOX_LINE_RE =
+  /^-\s+(?:\[blocker\]\s+)?(\d+)\s+new\s+in\s+(.+?)\s+from\s+(.+?)(?:\s*:\s*(.*?))?\s*\(thread\s+([^)\n]*[^)\s])\s*\)/i;
+const COMMA_OUTSIDE_PARENS_RE = /,\s*(?![^()]*\))/;
+const NEXT_BULLET_RE = /^\s*-\s+/;
+const QUOTE_BODY_RE = /^\s*>\s?(.*)$/;
+const SIGNED_LINE_RE = /^([^:]+):\s+(.+)$/;
+const THREAD_ID_PREFIX_RE = /^(?:from|declared):/;
+
 function inboxNotice(message: LaneNoticePayload): LaneNotice {
   const threads: LaneNoticeThread[] = [...(message.noticeThreads ?? [])];
+  const threadIndex = new Map<string, number>();
+  const structuredIds = new Set<string>();
+  for (let i = 0; i < threads.length; i += 1) {
+    const id = threads[i]!.id;
+    if (!threadIndex.has(id)) threadIndex.set(id, i);
+    structuredIds.add(id);
+  }
   // Structured thread ids are authoritative; the text repeats them for older clients.
   const lines = message.text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!.trim();
-    const match =
-      /^-\s+(?:\[blocker\]\s+)?(\d+)\s+new\s+in\s+(.+?)\s+from\s+(.+?)(?:\s*:\s*(.*?))?\s*\(thread\s+([^)\n]*[^)\s])\s*\)/i.exec(
-        line,
-      );
+    if (!line.startsWith("-")) continue;
+    const match = INBOX_LINE_RE.exec(line);
     if (!match) continue;
-    const [, countText, , fromText, inlinePreview, id] = match;
+    const [, countText, , fromText, inlinePreview, rawId] = match;
+    const id = rawId!;
     // An older acpmux wrote what it could not verify into the name ("lane (self-declared,
     // unauthenticated)"): the line names it bare and marks it (senderIdentity.ts). That suffix
     // holds a comma, so the senders split only on a comma outside parentheses.
-    const named = fromText!
-      .split(/,\s*(?![^()]*\))/)
-      .map((name) => bareSender(name))
-      .filter((sender) => sender.name);
-    const senderNames = named.map((sender) => sender.name);
-    const unverified = named.at(-1)?.declared ? ({ unverified: true } as const) : {};
+    const rawNames = fromText!.split(COMMA_OUTSIDE_PARENS_RE);
+    const senderNames: string[] = [];
+    let lastDeclared = false;
+    for (let i = 0; i < rawNames.length; i += 1) {
+      const parsedSender = bareSender(rawNames[i]!);
+      if (parsedSender.name) {
+        senderNames.push(parsedSender.name);
+        lastDeclared = Boolean(parsedSender.declared);
+      }
+    }
+    const senderSet = senderNames.length > 4 ? new Set(senderNames) : undefined;
+    const unverified = lastDeclared ? ({ unverified: true } as const) : {};
     // A thread acpmux named (`noticeThreads`) keeps its sender; the line only repeats it for older
     // clients, so a name read back from it never replaces it.
-    const existing = threads.find((thread) => thread.id === id);
-    const structured = message.noticeThreads?.some((thread) => thread.id === id) ? existing?.sender : undefined;
-    const lineSender = structured ?? senderNames.at(-1) ?? "inbox";
+    const at = threadIndex.get(id);
+    const existing = at !== undefined ? threads[at] : undefined;
+    const structured = structuredIds.has(id) ? existing?.sender : undefined;
+    const lineSender = structured ?? senderNames[senderNames.length - 1] ?? "inbox";
     const deliveries: LaneNoticeDelivery[] = [];
     // A relayed message's preview holds the broker's head first, often cut inside it: the message
     // alone, or nothing when the cut left none of it (relayEnvelope.ts).
@@ -244,17 +297,17 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
         if (current) deliveries.push({ ...current, text: withoutRelayLabel(current.text) });
         current = undefined;
       };
-      for (let next = index + 1; next < lines.length && !/^\s*-\s+/.test(lines[next]!); next += 1) {
-        const body = /^\s*>\s?(.*)$/.exec(lines[next]!);
+      for (let next = index + 1; next < lines.length && !NEXT_BULLET_RE.test(lines[next]!); next += 1) {
+        const body = QUOTE_BODY_RE.exec(lines[next]!);
         if (!body) continue;
         const content = body[1]!.trimEnd();
         if (!content.trim()) {
           if (current) current = { ...current, text: `${current.text}\n` };
           continue;
         }
-        const signed = /^([^:]+):\s+(.+)$/.exec(content.trimStart());
+        const signed = SIGNED_LINE_RE.exec(content.trimStart());
         const signer = signed ? bareSender(signed[1]!) : undefined;
-        if (signed && signer && senderNames.includes(signer.name)) {
+        if (signed && signer && (senderSet ? senderSet.has(signer.name) : senderNames.includes(signer.name))) {
           flush();
           current = {
             sender: signer.name,
@@ -272,35 +325,48 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
     const messages = deliveries.length ? deliveries : existing?.messages;
     const sender =
       structured ??
-      messages?.at(-1)?.sender ??
-      senderNames.at(-1) ??
+      messages?.[messages.length - 1]?.sender ??
+      senderNames[senderNames.length - 1] ??
       existing?.sender ??
-      id!.replace(/^(?:from|declared):/, "");
-    const preview = messages?.at(-1)?.text ?? existing?.preview;
+      id.replace(THREAD_ID_PREFIX_RE, "");
+    const preview = messages?.[messages.length - 1]?.text ?? existing?.preview;
     const next: LaneNoticeThread = {
-      id: id!,
+      id,
       sender,
       ...(preview ? { preview } : {}),
       ...(messages?.length ? { messages } : {}),
       ...unverified,
     };
-    const at = threads.findIndex((thread) => thread.id === id);
-    if (at >= 0) threads[at] = { ...threads[at], ...next };
-    else threads.push(next);
+    if (at !== undefined) threads[at] = { ...threads[at], ...next };
+    else {
+      threadIndex.set(id, threads.length);
+      threads.push(next);
+    }
     // The line's count may exceed the number of preview lines when older clients only expose a
     // single preview. Keep that one delivery; the count remains in the wrapper text.
     void countText;
   }
-  if (!threads.length)
+  if (!threads.length) {
     for (const match of message.text.matchAll(THREAD)) {
       const id = match[1]!;
-      const sender = id.replace(/^(?:from|declared):/, "").split("/pr:")[0]!;
-      if (!threads.some((thread) => thread.id === id)) threads.push({ id, sender });
+      if (threadIndex.has(id)) continue;
+      const sender = id.replace(THREAD_ID_PREFIX_RE, "").split("/pr:")[0]!;
+      threadIndex.set(id, threads.length);
+      threads.push({ id, sender });
     }
+  }
   // The batch head supplies its localized count. A member previews who wrote, not the harness's instructions.
-  const preview = threads.length
-    ? [...new Set(threads.map((thread) => thread.sender).filter(Boolean))].join(", ")
-    : firstSentence(message.text);
+  let preview: string;
+  if (threads.length) {
+    const uniqueSenders = new Set<string>();
+    for (let i = 0; i < threads.length; i += 1) {
+      const s = threads[i]!.sender;
+      if (s) uniqueSenders.add(s);
+    }
+    preview = [...uniqueSenders].join(", ");
+  } else {
+    preview = firstSentence(message.text);
+  }
   return { kind: "inbox", preview, body: message.text.trim(), ...(threads.length ? { threads } : {}) };
 }
 

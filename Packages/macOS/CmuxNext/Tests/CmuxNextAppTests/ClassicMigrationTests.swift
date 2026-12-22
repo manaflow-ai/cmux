@@ -3,10 +3,12 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextDaemon
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
+import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -213,12 +215,18 @@ struct ClassicMigrationTests {
         _ = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
             await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
+            let interrupted = try mac.readLedger()
+            #expect(interrupted.state == "inProgress")
             let names = Self.read(services).names
             for name in Self.classicNames { #expect(names.filter { $0 == name }.count == 1) }
 
             services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
             let retried = try await Self.relaunch(services)
             #expect(mac.settingsImportCalls == 1 && retried.opened.isEmpty)
+            let completed = try mac.readLedger()
+            #expect(completed.state == "completed")
+            let next = try await Self.relaunch(services)
+            #expect(next.opened.isEmpty && mac.settingsImportCalls == 1)
             #expect(Self.read(services).names.sorted() == names.sorted())
         }
     }
@@ -262,28 +270,53 @@ struct ClassicMigrationTests {
         #expect(FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
     }
 
-    /// The upgrade feedback of 2026-12-16 ("landed with empty workspaces, did not know Classic import exists"): the
-    /// first migration on a NEXT tree that already holds a workspace of the person's own (a New Tab page an earlier
-    /// launch left, an agent chat; the launch then passes no `firstWorkspace`) still asks, and imports. Before, it
-    /// recorded classic's save as a baseline without asking, every later launch read it `unchanged`, and only one
-    /// toast ever said classic's workspaces were left behind.
-    @Test func aFirstContactBesideAnExistingWorkspaceStillAsksAndImports() async throws {
+    /// A person who already set NEXT up by hand (classic's workspaces never came over, so they made their own) still
+    /// gets every classic workspace at the next launch, without being asked (Aziz, 2026-12-17: "we migrate their
+    /// workspaces regardless"). Their own keep their place on top; classic's join the bottom of the sidebar, its pin
+    /// kept, classic's selected workspace shown, and the toast says where they went. Before, the upgrade feedback of
+    /// 2026-12-16 found a tree with a workspace of its own recorded classic's save as a baseline and never imported it.
+    @Test func aSettledNextSetupGetsClassicsWorkspacesBelowItsOwn() async throws {
         let mac = try Mac()
-        var asked = 0
+        var own: [String] = []
+        var shownAfter: String?
+        var order: [String] = []
+        var ids: [String: String] = [:]
         let tree = try await launch(mac, answer: .unanswered) { services in
-            // One workspace of the person's own, and a tree the migration never saw (no ledger).
-            _ = try await services.windows.createWorkspace(WorkspaceSpawn(cwd: nil, newTabPage: true), into: services.windows.active?.state.id)
-            try FileManager.default.removeItem(at: mac.ledger)
-            let first = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic, firstWorkspace: nil) { _ in
-                asked += 1
-                return .accepted
+            // Two workspaces of the person's own, and a tree the migration never saw (no ledger), as on a 2.0 Mac.
+            let window = services.windows.active?.state.id
+            for name in ["mine one", "mine two"] {
+                own.append(try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: name), into: window))
             }
+            try FileManager.default.removeItem(at: mac.ledger)
+            let first = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic, firstWorkspace: nil) { _ in .accepted }
             #expect(first.decision != .skip("in_use_before") && first.opened.count >= Self.classicNames.count, "\(first)")
+            #expect(services.onboarding.classicImportNotice?.hasPrefix(ClassicImportStrings.importedBelow) == true,
+                    "\(services.onboarding.classicImportNotice ?? "no toast")")
             let again = try await Self.relaunch(services)
             #expect(again.opened.isEmpty, "\(again)")
+            await services.placementsSettled()
+            shownAfter = services.windows.active?.state.workspaceID
+            ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
+            // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
+            if let state = services.windows.active?.state, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
+                let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
+                order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
+                    .flatMap(\.nodes).flatMap { node -> [String] in
+                        switch node {
+                        case .workspace(let workspace): [workspace.id.rawValue]
+                        case .group(let group): group.workspaces.map(\.id.rawValue)
+                        case .item: []
+                        }
+                    }
+            }
         }
-        #expect(asked == 1, "the first migration beside an existing workspace never asked about classic's workspaces")
-        for name in Self.classicNames { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
+        for name in Self.classicNames + ["mine one", "mine two"] { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
+        #expect(tree.pinned.contains("pinned one"), "\(tree.pinned)")
+        let imported = order.filter { !own.contains($0) }
+        let lastOwn = own.compactMap { order.firstIndex(of: $0) }.max()
+        #expect(lastOwn != nil && !imported.isEmpty && imported.allSatisfy { order.firstIndex(of: $0)! > lastOwn! },
+                "the person's own workspaces are not all above classic's: \(order) own \(own)")
+        #expect(shownAfter != nil && shownAfter == ids["split api"], "classic's selected workspace is not shown: \(String(describing: shownAfter))")
     }
 
     /// Relaunching makes nothing again, and Import Workspaces from Classic
