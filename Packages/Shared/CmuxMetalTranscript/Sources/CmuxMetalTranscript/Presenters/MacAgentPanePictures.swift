@@ -41,8 +41,8 @@ extension MacAgentPanePresenter {
             if picture.caption != nil { height += Thumb.captionGap + Thumb.caption }
             if place.row < heights.count { heights[place.row] = max(heights[place.row], height) } else { heights.append(height) }
         }
-        var top = pictures.count > 1 ? Thumb.over : 0, rows: [(CGFloat, CGFloat)] = []
-        for height in heights { rows.append((top, height)); top += height + Thumb.gap }
+        var top = pictures.count > 1 ? Thumb.over : 0, rows: [(top: CGFloat, height: CGFloat)] = []
+        for height in heights { rows.append((top: top, height: height)); top += height + Thumb.gap }
         return (max(0, top - Thumb.gap) + (pictures.count > 1 ? Thumb.over : 0), rows)
     }
 
@@ -99,7 +99,7 @@ extension MacAgentPanePresenter {
             glyphs += ellipsized(text, font: font, color: ink.index, left: x, top: top, width: width, line: Thumb.caption, context: context).glyphs
         }
         func icon(_ size: CGFloat, _ x: CGFloat, _ top: CGFloat) {
-            icons.append(PlacedIcon(rect: CGRect(x: x, y: top, width: size, height: size), name: MacAgentPaneMarks.icon("file.image"), color: MacColor.muted.index))
+            icons.append(PlacedIcon(rect: CGRect(x: x, y: top, width: size, height: size), name: MacAgentPaneMarks.icon("site.permission.images"), color: MacColor.muted.index))
         }
         let inner = frame.insetBy(dx: 4, dy: 4)
         guard picture.state == .card || picture.state == .load else {
