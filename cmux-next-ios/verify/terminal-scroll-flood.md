@@ -394,14 +394,18 @@ recorder's own pixel read), Ghostty's renderer thread 0.5%.
 
 ## Open
 
-- **Missed frames mid-fling on a phone, in a session at the Mac's grid.** The recording above
-  also has about 17 stalls of 33 to 66 ms and one of 130 ms while the page moves, in an idle
-  session. No simulator run shows one (above). What a phone does that a simulator does not is
-  draw the frame on its own GPU: a frame is the rows on screen and 56 more on each side, as
-  wide as the grid: 151 rows of 108 columns are 2,460 by 7,248 px at 3x, 17.8 megapixels, five
-  to seven screens' worth, and a new one is drawn for every 56 rows the page travels (about 20
-  a second at the recording's speed). Its cost on a phone is not measured: it needs a run on
-  one (the recorder with `frames`, and Instruments' Animation Hitches).
+- **Dropped frames in the slow part of a coast, on a phone.** Two things look alike in a phone
+  recording: a finger that lands on a coasting page stops it and goes on at another speed, and
+  a dropped frame lets the page land back on the curve UIKit coasts along (0.998 per ms),
+  17 to 42 ms later. Sorted by that, the recording above has 13 drops, 19 catches and 5 that
+  could be either; the one of 2026-12-21 (58 columns, output streaming) has 1, 10 and 2. No
+  simulator run shows a drop (above). Over three recordings about 14 drops are in 18 s of
+  coasting below 1,800 pt/s and 1 is in 12 s above it. A fast coast draws the most frames, so
+  the size of a frame (17.8 megapixels at 108 columns), the first suspect here, does not
+  explain them. What fits and is not proven: iOS lowers a ProMotion screen's rate as a scroll
+  slows. While output streams, `scheduleOutput`'s link asks for the full rate; an idle session
+  has nothing that does, and the idle recording has most of the drops. A recording of the same
+  flicks in another app says whether they are the terminal's at all.
 
 - **Older rows still come as one replay of everything held, and stop at what the copy holds.**
   A fetch is a new attach that writes every row again, so it takes longer the more the phone
