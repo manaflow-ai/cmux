@@ -305,6 +305,30 @@ class AndroidBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing"):
             check.verify_tour_images(apk)
 
+    def test_release_tour_checks_the_image_bound_to_each_drawable_after_path_shortening(self):
+        android = ROOT / "cmux-next-android/app/src/main/res/drawable-nodpi"
+        apk = self.directory / "app-release-unsigned.apk"
+        table = ""
+        with ZipFile(apk, "w") as archive:
+            for index, source in enumerate(sorted(android.glob("onboarding_*.jpg"))):
+                path = f"res/{index}N.jpg"
+                archive.write(source, path)
+                table += (f"    resource 0x7f0600{index:02x} drawable/{source.stem}\n"
+                          f"      (nodpi) (file) {path}\n")
+        with patch.dict(os.environ, ANDROID_HOME=str(self.directory)), patch.object(subprocess, "run") as run:
+            run.return_value.stdout = table
+            check.verify_tour_images(apk, release=True)
+            run.return_value.stdout = table.replace("(nodpi)", "(nodpi-v4)")
+            check.verify_tour_images(apk, release=True)
+            # Both captures are still present, but light and dark point to each other's files.
+            run.return_value.stdout = (table.replace("0N.jpg", "X.jpg").replace("1N.jpg", "0N.jpg")
+                                       .replace("X.jpg", "1N.jpg"))
+            with self.assertRaisesRegex(ValueError, "differs from the Android capture"):
+                check.verify_tour_images(apk, release=True)
+            run.return_value.stdout = table + "      (night-nodpi) (file) res/extra.jpg\n"
+            with self.assertRaisesRegex(ValueError, "Unexpected Android screenshot configurations"):
+                check.verify_tour_images(apk, release=True)
+
     def test_instrumentation_apk_needs_executable_code(self):
         with self.assertRaisesRegex(ValueError, "classes.dex"):
             check.verify_apk(self.write_apk(omit="classes.dex"), instrumentation=True)

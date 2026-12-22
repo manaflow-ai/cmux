@@ -70,21 +70,40 @@ def verify_apk(apk: Path, *, instrumentation: bool = False) -> None:
                     raise ValueError(f"{apk} has a wrong or invalid ABI for {path}")
 
 
-def verify_tour_images(apk: Path) -> None:
+def release_tour_paths(apk: Path) -> list[tuple[str, str]]:
+    """AAPT2 shortens release paths to e.g. res/1N.jpg. Resolve the actual drawables."""
+    aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt2"
+    table = subprocess.run([aapt, "dump", "resources", apk], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=90, check=True).stdout
+    paths = []
+    for resource in re.split(r"(?m)^ *resource ", table)[1:]:
+        header, _, values = resource.partition("\n")
+        name = re.fullmatch(r"\S+ drawable/(onboarding_\w+)", header)
+        if not name:
+            continue
+        # A second configuration could override the verified shot on some devices.
+        file = re.fullmatch(r"\(nodpi(?:-v4)?\) \(file\) (res/\S+).*", values.strip())
+        if not file:
+            raise ValueError(f"Unexpected Android screenshot configurations for {name[1]}")
+        paths.append((name[1] + Path(file[1]).suffix, file[1]))
+    return paths
+
+
+def verify_tour_images(apk: Path, *, release: bool = False) -> None:
     """Verify both appearances in the built APK, including resource overlays."""
     drawables = Path(__file__).resolve().parents[1] / "cmux-next-android/app/src/main/res/drawable-nodpi"
     expected = {f"onboarding_{scene}_{theme}.jpg"
                 for scene in ("terminal", "agent", "chief", "browser", "pushes")
                 for theme in ("dark", "light")}
     with ZipFile(apk) as archive:
-        shots = [f for f in archive.infolist()
-                 if re.fullmatch(r"res/drawable[^/]*/onboarding_[^/]+", f.filename)]
-        if len(shots) != len(expected) or {Path(f.filename).name for f in shots} != expected:
+        shots = release_tour_paths(apk) if release else [
+            (Path(path).name, path) for path in archive.namelist()
+            if re.fullmatch(r"res/drawable[^/]*/onboarding_[^/]+", path)]
+        if len(shots) != len(expected) or {name for name, _ in shots} != expected:
             raise ValueError("Missing or unexpected Android onboarding screenshots")
-        for shot in shots:
-            source = drawables / Path(shot.filename).name
-            if archive.read(shot) != source.read_bytes():
-                raise ValueError(f"{shot.filename} differs from the Android capture")
+        for name, path in shots:
+            if archive.read(path) != (drawables / name).read_bytes():
+                raise ValueError(f"{name} ({path}) differs from the Android capture")
 
 
 def verify_variant(apk: Path, *, release: bool) -> None:
@@ -158,7 +177,7 @@ def main() -> None:
     if args.require_release:
         release = apks / "release/app-release-unsigned.apk"
         verify_apk(release)
-        verify_tour_images(release)
+        verify_tour_images(release, release=True)
         verify_isolation(build, app, release)
         artifacts.append(release)
         print("Debug and unsigned release APKs passed the manifest, build space and DEX isolation checks.")
