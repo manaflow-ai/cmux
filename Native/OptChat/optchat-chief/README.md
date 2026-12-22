@@ -289,10 +289,10 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
   refused, and starts when a slot frees or the machine has room (checked every
   60 s). `OPTCHAT_MACHINE_HELPERS=N` sets the ceiling, `0` lifts the machine
   limit; an explicit cap below wins over it.
-- Otherwise any number of subagents work at once; `OPTCHAT_MAX_LIVE_SUBAGENTS=N`
-  caps it (one spawn takes at most 24 tasks; call spawn again for more). A spawn
-  over the cap answers `a<N>: queued`, naming the cap's source (`control cap N`
-  or the env) and that `control cap 0` removes it; a queued subagent starts, with the view
+- Otherwise at most four subagents work at once by default; `OPTCHAT_MAX_LIVE_SUBAGENTS=N`
+  changes that (one spawn takes at most 8 tasks, and one Chief turn may start at most 8 across its calls). A spawn
+  over the cap answers `a<N>: queued`, naming the cap's source (`control cap N`,
+  the env or the default) and that `control cap 0` removes it; a queued subagent starts, with the view
   of that moment and its task, when another finishes. Its record keeps its
   task, directory, effort and floor, so a host that restarts still starts it
   (a record from before launches were saved takes its task from the spawn
