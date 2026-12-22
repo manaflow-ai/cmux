@@ -33,6 +33,9 @@ struct SidebarModelCaches {
 /// that row content never reads.
 @MainActor
 enum SidebarRowPatchOptions {
+    /// The time relative row times count from (tests cross a minute without waiting for one).
+    static var clock: () -> Date = { Date() }
+
     static func applyPresentation(from model: SidebarModel, to o: inout SidebarLayoutOptions) {
         o.workspaceRow = model.workspaceRow
         o.expanded = model.expanded
@@ -50,7 +53,7 @@ enum SidebarRowPatchOptions {
             for at in machines.markedAt where listed.indices.contains(at) { o.machines[listed[at].id] = listed[at] }
         }
         o.relativeTimes = model.showsTimestamps && model.relativeTimestamps
-        o.now = o.relativeTimes ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 60).rounded(.down) * 60)
+        o.now = o.relativeTimes ? Date(timeIntervalSince1970: (clock().timeIntervalSince1970 / 60).rounded(.down) * 60)
             : model.modelCaches.startOfToday()
     }
 
