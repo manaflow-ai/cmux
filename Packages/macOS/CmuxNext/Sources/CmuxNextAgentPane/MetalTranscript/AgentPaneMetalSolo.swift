@@ -147,8 +147,8 @@ extension AgentPaneMetalSide {
         view.openings = pane.model.sessionInfo.overlays.compactMap { overlay in
             let zoom = pane.pageBoxZoom(overlay.zoom)
             let box = AgentPaneView.sessionInfoOverlayRect(overlay.rect, page: page, zoom: zoom, flipped: pane.isFlipped)
-            let rect = view.convert(box, from: pane).intersection(view.bounds)
-            return rect.isEmpty ? nil : .init(rect: rect, radius: overlay.radius * zoom)
+            let rect = view.convert(box, from: pane)
+            return rect.intersects(view.bounds) ? .init(rect: rect, radius: overlay.radius * zoom) : nil
         }
     }
 

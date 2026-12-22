@@ -100,6 +100,41 @@ struct AgentPaneMetalSoloTests {
         #expect(freshSide.view.frame == NSRect(x: 0, y: 200, width: 800, height: 400))
     }
 
+    /// The page's own menus and bars over the transcript are the page's: Metal draws nothing there, its page's window keeps
+    /// those rects, and a click there is the page's (verify 768eb1fe: the find bar was all under Metal, and the first 9 px of
+    /// the slash menu). They follow the page's reports, and none is left out once they close or side by side.
+    @Test func whatThePageDrawsOverTheTranscriptShows() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let (pane, side, _) = try Self.pane(Self.picks(Self.store(file: file)))
+        pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
+        pane.pageContent.frame = AgentPaneMetalSide.split(pane, Self.frame)
+        let page = pane.pageContent
+        /// Whose page point (`x`, `y` from its top) is: the page's window keeps it, or Metal takes a click there.
+        func owner(_ x: CGFloat, _ y: CGFloat) -> String {
+            let point = NSPoint(x: x, y: Self.frame.height - y)
+            let left = pane.metalNativeRects(in: page).contains { $0.contains(page.convert(point, from: pane)) }
+            return (left ? "" : "page") + (side.view.hitTest(point) == nil ? "" : "metal")
+        }
+        #expect(owner(650, 27) == "metal")
+
+        // The find bar at the top, and a menu that starts in the transcript and ends under the composer's top (y 480).
+        pane.model.sessionInfo.updateOverlays([
+            AgentPaneSessionInfoOverlay(rect: CGRect(x: 500, y: 10, width: 290, height: 34), radius: 17, zoom: 1),
+            AgentPaneSessionInfoOverlay(rect: CGRect(x: 20, y: 300, width: 240, height: 240), radius: 12, zoom: 1),
+        ])
+        pane.applySessionInfoOverlays()
+        #expect(owner(650, 27) == "page", "the find bar is under Metal")
+        #expect([301, 479].map { owner(100, $0) } == ["page", "page"], "the menu is cut")
+        #expect([owner(490, 27), owner(650, 50), owner(300, 400)] == ["metal", "metal", "metal"])
+        #expect(side.view.layer?.mask != nil)
+
+        pane.model.sessionInfo.updateOverlays([])
+        pane.applySessionInfoOverlays()
+        #expect([owner(650, 27), owner(100, 400)] == ["metal", "metal"])
+        #expect(side.view.layer?.mask == nil)
+    }
+
     /// A page that waits out of the window for its first frame leaves Metal's rect uncovered already, where it will be once
     /// the page is back: its window came back whole and showed its empty view over the transcript for a frame (verify on
     /// 26550e7, at every relaunch).

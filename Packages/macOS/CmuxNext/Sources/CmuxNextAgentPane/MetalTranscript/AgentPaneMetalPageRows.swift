@@ -43,6 +43,8 @@ final class AgentPaneMetalPageRows {
     private let patienceEnds = DemandTimer(owner: "agent-pane.metal.page-rows")
     /// The page's list that waits for that row, and the last one that was drawn without it.
     private var waiting: Int?, waited: Int?
+    /// The last answer to the feed about that list, on its way.
+    private(set) var settling: Task<Void, Never>?
 
     init(side: AgentPaneMetalSide) { self.side = side }
 
@@ -190,7 +192,7 @@ final class AgentPaneMetalPageRows {
             side?.step("rows wait")
             patienceEnds.schedule(after: Self.patience) { @MainActor [weak self] in self?.takeAsItIs() }
         }
-        Task { await feed.hold(place, list: number) } // task-owner: one answer to the feed; the list comes again as an update
+        settling = Task { await feed.hold(place, list: number) } // task-owner: one answer to the feed; the list comes again as an update
     }
 
     private func takeAsItIs() {
@@ -198,7 +200,7 @@ final class AgentPaneMetalPageRows {
         waiting = nil
         waited = number
         patienceEnds.cancel()
-        Task { await feed.release() } // task-owner: one answer to the feed; the list comes as an update
+        settling = Task { await feed.release() } // task-owner: one answer to the feed; the list comes as an update
     }
 
     /// After a frame: tells the page which of the rows that wait for it are within a screen of the view, once each. It then

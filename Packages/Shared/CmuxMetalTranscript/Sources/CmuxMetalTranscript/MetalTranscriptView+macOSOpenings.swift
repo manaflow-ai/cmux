@@ -33,10 +33,10 @@ extension MetalTranscriptNSView {
         mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
         mask.frame = bounds
         mask.fillRule = .evenOdd
-        let path = CGMutablePath()
-        path.addRect(bounds)
-        for opening in cut { path.addPath(opening.path(upright: layer.contentsAreFlipped() ? nil : bounds.height)) }
-        mask.path = path
+        // One can lie over another (a menu and its submenu).
+        mask.path = cut.reduce(CGPath(rect: bounds, transform: nil)) {
+            $0.subtracting($1.path(upright: layer.contentsAreFlipped() ? nil : bounds.height))
+        }
         if layer.mask !== mask { layer.mask = mask }
     }
 

@@ -79,6 +79,86 @@ struct AgentPaneMetalPageReaderTests {
         #expect(loaded.text == left.text && abs(loaded.y - left.y) < 0.5, "the page moved it to \(loaded) from \(left)")
     }
 
+    /// A chat of three opened turns opened again at its first prompt, where its last pane left it, with the rows kept then.
+    /// Its page loads it from its end: list 2 has only the last turn so far.
+    private func reopenedAtItsTop() async throws -> (chat: Replay, older: [[String: Any]], state: URL) {
+        let state = FileManager.default.temporaryDirectory.appending(path: "metal-page-top-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let picks = AgentPaneMetalSoloTests.store(file: state.appending(path: "tunables.json"))
+        let session = "page-top-\(UUID().uuidString)"
+        let older = Self.turn(1, reply: "Reply 1.") + Self.turn(6, reply: "Reply 6."), last = Self.turn(11, reply: Kept.guide) + [Self.end]
+        let first = try Replay(nil, session: session, solo: picks)
+        try await first.takes(Self.whole(older + last, session: session, list: 1))
+        let wake = AgentPaneWakeState(scrollAnchor: AgentPaneScrollAnchor(rowId: "user-1", offset: 0, seq: 1))
+        let again = try Replay(nil, session: session, wake: wake, solo: picks)
+        await again.side.rows.opening?.value
+        await again.drawn()
+        #expect(again.side.placeHow == "row")
+        #expect(again.side.view.surface.viewport.offset < 1)
+        try await again.takes(Self.whole(last, session: session, list: 2))
+        await again.side.rows.settling?.value
+        await again.drawn()
+        return (again, older, state)
+    }
+
+    /// The page's posts after its first one in list 2: `rows` put over what it has, `sent` with a prompt the reader sent.
+    private static func more(_ rows: [[String: Any]], count: Int, session: String, sent: Bool = false) throws -> String {
+        let ops: [[String: Any]] = rows.isEmpty ? [] : [["op": "splice", "at": 0, "remove": 0, "rows": rows]]
+        var post: [String: Any] = ["s": session, "g": 2, "n": 1, "count": count, "ops": ops]
+        if sent { post["sent"] = true }
+        return try AgentPaneMetalStreamReplay.frame(post)
+    }
+
+    /// The page's first rows are a chat's last ones. A reader at the chat's top stays there, on the rows kept from the last
+    /// opening, until the page's list has the row they are on, and then draws the page's with nothing moving (verify
+    /// 768eb1fe: every relaunch at the top went near the end about 5 s in).
+    @Test(.timeLimit(.minutes(1)))
+    func aReaderAtTheTopStaysThereWhileThePageLoadsTheChatFromItsEnd() async throws {
+        let (chat, older, state) = try await reopenedAtItsTop()
+        defer { try? FileManager.default.removeItem(at: state) }
+        let top = try Kept.top(chat.side), lines = chat.lines
+        #expect(top.text.hasPrefix("Prompt 1") && !chat.side.view.surface.viewport.followsBottom, "it went to \(top)")
+        #expect(chat.side.rows.drawn == 0)
+        try await chat.takes(Self.more(older, count: older.count + 8, session: chat.session))
+        #expect(chat.side.rows.drawn == 2, "the page's whole list is not drawn")
+        let loaded = try Kept.top(chat.side)
+        #expect(loaded.text == top.text && abs(loaded.y - top.y) < 0.5, "the page moved it to \(loaded) from \(top)")
+        #expect(chat.lines == lines)
+    }
+
+    /// Going to the end is not waiting for a row above: the page's rows are drawn there at once.
+    @Test(.timeLimit(.minutes(1)))
+    func aReaderWhoGoesToTheEndGetsThePagesRowsAtOnce() async throws {
+        let (chat, _, state) = try await reopenedAtItsTop()
+        defer { try? FileManager.default.removeItem(at: state) }
+        let viewport = chat.side.view.surface.viewport
+        chat.side.view.surface.setOffset(chat.document.totalHeight, byReader: true)
+        chat.side.view.surface.onFrame?()
+        await chat.side.rows.settling?.value
+        await chat.drawn()
+        #expect(chat.side.rows.drawn == 2)
+        #expect(viewport.followsBottom && viewport.isAtBottom)
+        #expect(chat.lines.first == "Prompt 11", "\(chat.lines.prefix(2))")
+    }
+
+    /// A prompt sent from the composer while scrolled up goes to the chat's end, before its row is there and with the page
+    /// still loading (verify 768eb1fe: Metal stayed where it was and React went to the new turn).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aPromptSentWhileScrolledUpGoesToTheEnd(_ loading: Bool) async throws {
+        let (chat, older, state) = try await reopenedAtItsTop()
+        defer { try? FileManager.default.removeItem(at: state) }
+        if !loading { try await chat.takes(Self.more(older, count: older.count + 8, session: chat.session)) }
+        let viewport = chat.side.view.surface.viewport
+        #expect(!viewport.followsBottom)
+        let count = loading ? 8 : older.count + 8
+        var post = try #require(try JSONSerialization.jsonObject(with: Data(Self.more([], count: count, session: chat.session, sent: true).utf8))
+            as? [String: Any])
+        post["n"] = loading ? 1 : 2
+        try await chat.takes(AgentPaneMetalStreamReplay.frame(post))
+        #expect(viewport.followsBottom && viewport.isAtBottom)
+        #expect(chat.side.rows.drawn == 2)
+    }
+
     /// Whether each code card, then each output, of the chat scrolls sideways.
     static func scrolls(_ chat: Replay) -> [Bool] {
         let document = chat.document
