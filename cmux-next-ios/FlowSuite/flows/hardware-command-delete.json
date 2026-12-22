@@ -1,0 +1,15 @@
+{
+  "id": "hardware-command-delete",
+  "title": "Command-Delete on a hardware keyboard deletes to the line's start: ^U in the terminal (the Mac's default), the system's delete in every text field; Option-Delete deletes a word",
+  "source": ["regression:hardware-command-delete"],
+  "kit": ["CmuxMobileTerminalTests/TerminalCommandLineEditTests", "CmuxMobileTerminalTests/TerminalHardwareKeyOrderTests"],
+  "ui": ["HardwareDeleteKeysUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Input/TerminalInputRouter.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView+Keys.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerReturnTextView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalCommandLineEditTests.swift",
+    "cmux-next-ios/UITests/HardwareDeleteKeysUITests.swift"
+  ]
+}

@@ -62,6 +62,36 @@ final class HardwareDeleteKeysUITests: XCTestCase {
         check(app, field: field, "palette field")
     }
 
+    /// Control: the system's Settings app search field, which none of our code touches.
+    @MainActor
+    func testProbeSystemSettingsSearch() throws {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        defer { settings.terminate() }
+        let field = settings.searchFields.firstMatch
+        if !field.waitForExistence(timeout: 10) { settings.swipeDown() }
+        check(settings, field: field, "Settings search (control)")
+    }
+
+    /// Probe: an unmodified hardware Delete through typeKey reaches the terminal composer.
+    @MainActor
+    func testProbePlainHardwareDelete() throws {
+        let app = launch(["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"])
+        defer { app.terminate() }
+        let field = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        pause(0.8)
+        field.typeText("abc")
+        app.typeKey(XCUIKeyboardKey.delete, modifierFlags: [])
+        pause(0.5)
+        XCTAssertEqual(text(field), "ab", "plain hardware Delete")
+        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: .command)
+        pause(0.5)
+        field.typeText("X")
+        XCTAssertEqual(text(field), "Xab", "Command-Left moves to the line's start")
+    }
+
     // MARK: Flow
 
     @MainActor
