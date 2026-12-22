@@ -98,7 +98,11 @@ nonisolated struct SidebarMetalLineSlice: Hashable, Sendable {
     }
 
     func hash(into hasher: inout Hasher) {
-        hasher.combine(drawn)
+        // CGRect is Hashable only from macOS 15: its parts, which `==` compares.
+        hasher.combine(drawn.minX)
+        hasher.combine(drawn.minY)
+        hasher.combine(drawn.width)
+        hasher.combine(drawn.height)
         hasher.combine(group)
         hasher.combine(color)
         hasher.combine(background)
