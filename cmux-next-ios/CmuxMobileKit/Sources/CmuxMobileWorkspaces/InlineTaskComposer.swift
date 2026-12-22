@@ -207,7 +207,7 @@ struct InlineTaskComposer: View {
             HStack(alignment: expanded ? .top : .center, spacing: 10) {
                 if !expanded { leadingMark }
                 if !expanded, let starting {
-                    ShimmerText(text: starting)
+                    ShimmerText(text: starting, style: .body)
                         .font(theme.type.body)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
