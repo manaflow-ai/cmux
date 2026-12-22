@@ -504,6 +504,9 @@ pub(super) fn bundle_path_kind(path: &str) -> Option<bool> {
         ["native", "opencode-export", f] if f.len() > ".json".len() && f.ends_with(".json") => {
             Some(true)
         }
+        ["native", label, rest @ ..] if crate::native::antigravity::is_bundle_path(label, rest) => {
+            Some(true)
+        }
         ["native", "codex-rollout", ".codex", "sessions", rest @ ..]
             if (1..=5).contains(&rest.len())
                 && rest.iter().all(|p| !p.is_empty())
@@ -735,6 +738,7 @@ impl Hub {
             self.web_guard_modes(&meta)?;
         }
         meta.preset = None;
+        meta.chat_store = None;
         meta.session_env.clear();
         meta.workspace_id = None;
         meta.harness_roots.clear();
@@ -779,16 +783,20 @@ impl Hub {
         }
         let plan =
             crate::native::guarded_plan(bundle, &meta).map_err(|e| guard_error("native", e))?;
+        let agy_store = self.antigravity_target_store(&meta).await;
+        let agy_plan = crate::native::antigravity::guarded_plan(bundle, &meta, &agy_store)
+            .map_err(|e| guard_error("native", e))?;
         // The chat resumes only an agent session it brings: with no file of it, its agent starts
         // fresh (with its acpmux history), never on a session that happens to be here. That
         // history still names the old root, so it stays retired, not a worker.
-        if plan.is_empty() && meta.harness != "cmux-harness" {
+        if plan.is_empty() && agy_plan.is_empty() && meta.harness != "cmux-harness" {
             meta.retire_agent_session_id();
         }
         // One that is here already is another chat's, or this chat's from before it moved away:
         // only the latter gives way.
         let home = dirs::home_dir().unwrap_or_default();
-        let taken = plan.iter().any(|(_, rel)| std::fs::symlink_metadata(home.join(rel)).is_ok());
+        let taken = plan.iter().any(|(_, rel)| std::fs::symlink_metadata(home.join(rel)).is_ok())
+            || agy_plan.iter().any(|(_, dst, _)| std::fs::symlink_metadata(dst).is_ok());
         let own = replaceable.is_some() && replaceable == meta.agent_session_id.as_deref();
         if taken && !own {
             return Err(guard_error(
