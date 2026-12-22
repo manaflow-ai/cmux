@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "build": "5109757981701",
+  "notes": "notes/5109757981701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87877,
+      "title": "perf(appkit-checks): prefilter via git grep, lazy class map, parallel hits, and fast comment stripping",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87886,
+      "title": "build(bundle): strip Screen Sharing helper, sample helper, and standalone Rust helpers (-2.48 MiB)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87872,
+      "title": "perf(crash-ratchet): batch git ls-files, overlap git grep prefilters, share fork pool, and fast-path collection_kinds",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87846,
+      "title": "acpmux: transfer non-secret Antigravity conversation DB and brain artifacts on session move",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87846/hv-f9e101aa065b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87871,
+      "title": "feat(cmux-next): wire acpmux defaultMachine into webview New Tab start machine",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87871/hv-13464fcc69a1-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
