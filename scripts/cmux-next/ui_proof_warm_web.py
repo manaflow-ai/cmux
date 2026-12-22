@@ -1321,8 +1321,15 @@ def build_warm_web_record(
             + ")"
         )
         summary_md = summary_md + extra
-    if isinstance(record.get("math_proof"), dict) and "| Assertion |" not in summary_md and "| invariant |" not in summary_md:
-        math_table = ui_proof_math.render_assertion_table(record["math_proof"])
+    if (
+        isinstance(record.get("math_proof"), dict)
+        and "| invariant | actual | expected | result |" not in summary_md
+        and "| Assertion | Actual | Bound | Status |" not in summary_md
+    ):
+        math_table = ui_proof_math.render_assertion_table(
+            record["math_proof"],
+            header="| invariant | actual | expected | result |",
+        )
         if math_table:
             summary_md = f"{summary_md}\n\n{math_table}"
 

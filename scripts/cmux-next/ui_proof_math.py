@@ -678,12 +678,16 @@ def _md_escape(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ").strip()
 
 
-def render_assertion_table(math_proof: dict[str, Any] | None) -> str:
+def render_assertion_table(
+    math_proof: dict[str, Any] | None,
+    *,
+    header: str = "| Assertion | Actual | Bound | Status |",
+) -> str:
     """Render a clean Markdown assertion table from a `math_proof` payload."""
     mp = math_proof if isinstance(math_proof, dict) else {}
     assertions = mp.get("assertions") if isinstance(mp.get("assertions"), list) else []
     lines = [
-        "| Assertion | Actual | Bound | Status |",
+        header,
         "|---|---|---|---|",
     ]
     if assertions:

@@ -626,7 +626,9 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
                 "max_pixel_diff_pct",
                 "changed_shots",
             }.issubset(mp_names), mp_names)
-            self.assertIn("| Assertion | Actual | Bound | Status |", rendered)
+            self.assertIn("| invariant | actual | expected | result |", rendered)
+            self.assertEqual(rendered.count("| invariant | actual | expected | result |"), 1)
+            self.assertIn("`shots_ok`", rendered)
 
             # Verify proof_record.parse round-trip from rendered markdown comment.
             parsed = proof_record.parse(rendered)
