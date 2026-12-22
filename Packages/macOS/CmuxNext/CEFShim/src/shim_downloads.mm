@@ -20,6 +20,27 @@ bool SameContext(const CefRefPtr<CefRequestContext>& a, const CefRefPtr<CefReque
   return a->IsSame(b);
 }
 
+// Keep the token alive only for interruptions Chromium documents as resumable.
+// These values mirror cef_download_interrupt_reason_t. Terminal file, policy,
+// authentication, and user-cancel reasons must release the token immediately.
+bool IsResumableInterrupt(int64_t reason) {
+  switch (reason) {
+    case 10:  // FILE_TRANSIENT_ERROR
+    case 20:  // NETWORK_FAILED
+    case 21:  // NETWORK_TIMEOUT
+    case 22:  // NETWORK_DISCONNECTED
+    case 23:  // NETWORK_SERVER_DOWN
+    case 30:  // SERVER_FAILED
+    case 33:  // SERVER_BAD_CONTENT
+    case 38:  // SERVER_CONTENT_LENGTH_MISMATCH
+    case 41:  // USER_SHUTDOWN
+    case 50:  // CRASH
+      return true;
+    default:
+      return false;
+  }
+}
+
 using Table = DownloadTable<CefRefPtr<CefRequestContext>, CefRefPtr<CefBeforeDownloadCallback>,
                             CefRefPtr<CefDownloadItemCallback>>;
 
@@ -72,12 +93,12 @@ class Handler : public CefDownloadHandler {
            std::to_string(item->GetCurrentSpeed()), item->IsPaused() ? "paused" : "");
       return;
     }
-    // Chromium retries transient download interruptions by calling
+    // Chromium retries resumable download interruptions by calling
     // OnBeforeDownload again with the same request-context/id. Keep the
     // token and its latest callback so the host can answer that retry with
-    // the existing temporary path. Finishing here would make the retry look
-    // like a new download and the host would discard the partial file.
-    if (state != 3) downloads().Finish(token);
+    // the existing temporary path. Terminal interruptions release the token
+    // here so a failed row cannot remain running forever.
+    if (state != 3 || !IsResumableInterrupt(item->GetInterruptReason())) downloads().Finish(token);
     Emit(CMUX_SHIM_DOWNLOAD_DONE, browser_id, token, state, item->GetInterruptReason(), item->GetFullPath().ToString());
   }
 
