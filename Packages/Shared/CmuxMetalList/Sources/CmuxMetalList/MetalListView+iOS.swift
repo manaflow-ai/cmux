@@ -322,18 +322,6 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !settingOffset else { return }
-        // An offset someone set past the content (a search drawer's tuck over a list too short to hide it) goes
-        // back inside it, as a UICollectionView's does on its next layout: the drawer then stays open.
-        if usesSystemInsets, !scrollView.isTracking, !scrollView.isDecelerating {
-            let inset = scrollView.adjustedContentInset
-            let top = -inset.top
-            let bottom = max(top, scrollView.contentSize.height + inset.bottom - scrollView.bounds.height)
-            let clamped = min(max(scrollView.contentOffset.y, top), bottom)
-            if abs(clamped - scrollView.contentOffset.y) > 0.5 {
-                scrollView.contentOffset.y = clamped
-                return
-            }
-        }
         engine.setOffset(Double(scrollView.contentOffset.y) + systemTop)
         startLink()
     }

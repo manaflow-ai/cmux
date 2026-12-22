@@ -14,6 +14,14 @@ public enum PullDownSearchLists {
     }
 
     static func contains(_ scroll: UIScrollView) -> Bool { lists.contains(scroll) }
+
+    /// Whether the tuck can hide the field over `scroll`: its content fills the screen with the field hidden. A
+    /// UICollectionView too short for that puts its offset back on its next layout and the drawer stays open (the
+    /// empty Workspaces list shows Search); a registered list skips the tuck instead, to the same end.
+    static func canHide(_ field: CGFloat, over scroll: UIScrollView) -> Bool {
+        let inset = scroll.adjustedContentInset
+        return scroll.contentSize.height + inset.top - field + inset.bottom >= scroll.bounds.height
+    }
 }
 
 public extension View {
@@ -86,6 +94,7 @@ struct PullDownSearch: UIViewRepresentable {
             SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else { return }
+            if !(scroll is UICollectionView), !PullDownSearchLists.canHide(height, over: scroll) { return }
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)
             // The collapsed drawer shrinks the top inset; settle on the new top
             // so the first row sits right under the bar.
