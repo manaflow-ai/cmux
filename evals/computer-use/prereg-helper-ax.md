@@ -82,3 +82,7 @@ copy gives the same text as a description), and the window's handle was dropped 
 resize or minimize. Both are fixed, that part-session is kept as `aborted2` and not scored, and every session starts over. The
 `shakeS`, `shakeD` and `shakeH` rounds had the same fault: their results right after a move or resize were on a window that stood still. An
 earlier part-session, `aborted1`, stopped after six trials because agent-desktop had been given a longer time limit than its own.
+
+**Amended 2026-12-22, fifth time. Before any result on fdf551db or later.** `direct` is now 5425f229: fdf551db with its base
+merged in, which keeps a hidden helper's keyboard focus (#87873). A build of fdf551db may be used for an early press
+probe, reported and not scored. No task, check or limit changed.
