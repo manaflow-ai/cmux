@@ -3,6 +3,7 @@
 import CmuxMetalListCore
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileWorkspaces
 import Darwin
 import OSLog
 import QuartzCore
@@ -122,6 +123,9 @@ final class WorkspacesListBench: NSObject {
         shell.tab = .chief
         try? await Task.sleep(for: .milliseconds(600))
         store.workspaces = []
+        // A still of the list's middle or end shows the same rows in both lists: the old list holds its whole model
+        // (as the Metal list does), not the pages it has loaded, whose end is another row.
+        WorkspacesListPages.benchShowsAll = settings.still == "middle" || settings.still == "bottom"
         // This phone's fold of each group as the fixture says (a launch keeps the last run's folds).
         for group in ListBenchRows.groups(fixture).values {
             store.setGroupCollapsed(group.id, on: ListBenchRows.macID, group.isCollapsed)
