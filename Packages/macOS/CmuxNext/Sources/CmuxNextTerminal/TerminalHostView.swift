@@ -421,10 +421,8 @@ public final class TerminalHostView: NSView {
     public override func layout() { // perf-hot: 4ms motion-frame (each frame of a key resize the host follows, FRAME OWNER S3)
         super.layout()
         placeSurface()
-        if let scroller {
-            let strip = scroller.strip(in: terminalBounds)
-            if scroller.frame != strip { scroller.frame = strip }
-        }
+        current?.gridReports.revealLayoutEnded() // a reveal's grid no layout replaced goes now
+        if let scroller, case let strip = scroller.strip(in: terminalBounds), scroller.frame != strip { scroller.frame = strip }
         if let bottomAccessory, !bottomAccessory.isHidden {
             let frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: accessoryHeight)
             if bottomAccessory.frame != frame { bottomAccessory.frame = frame }
