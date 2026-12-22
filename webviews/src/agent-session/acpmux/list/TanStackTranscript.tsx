@@ -2694,24 +2694,20 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (Math.abs(landed - desired) <= 2) pendingClampRetryRef.current = null;
         return;
       }
-      if (
-        releasedRef.current ||
-        pendingScrollRef.current ||
-        activeGlideRef.current ||
-        el.clientHeight <= 0 ||
-        rowsRef.current.length === 0
-      )
+      if (releasedRef.current || pendingScrollRef.current || activeGlideRef.current || rowsRef.current.length === 0)
         return;
       if (!followingRef.current) {
         if (
+          (resizeRestorePendingRef.current || performance.now() < resizingUntilRef.current) &&
           !draggingThumbRef.current &&
           !userScrollIntent(el).isScrollbarDragging() &&
-          (resizeRestorePendingRef.current || performance.now() < resizingUntilRef.current)
+          el.clientHeight > 0
         ) {
           restoreReadingAnchor(el);
         }
         return;
       }
+      if (el.clientHeight <= 0) return;
       if (canLoadNewer) return;
       const activeAnchor = disclosureAnchorRef.current;
       if (

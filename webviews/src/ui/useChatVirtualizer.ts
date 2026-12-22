@@ -331,17 +331,7 @@ export function readOffsetIn(
   if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
 }
 
-const skipResizeAdjustmentDuringScroll = (
-  item: VirtualItem,
-  _delta: number,
-  instance: Virtualizer<HTMLDivElement, Element>,
-): boolean => {
-  // Only suppress re-measurements of already-measured rows (e.g. a growing tool row) during a
-  // forward scroll so they never fight a wheel gesture; first-time estimate->actual measurements
-  // above the viewport still anchor cleanly.
-  if (instance.itemSizeCache.has(item.key)) return false;
-  return item.start < (instance.scrollOffset ?? 0);
-};
+const skipResizeAdjustmentDuringScroll = (): false => false;
 
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
@@ -479,14 +469,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const reportOffset = (offset: number, scrolling: boolean) => {
         const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
         if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
-          // During backward scroll, TanStack Virtual's built-in rule (`undefined`) already skips
-          // re-measures while keeping its O(1) `canShiftFromPendingResizes` fast path and WebKit
-          // holdOffset batching. During forward scroll, suppress re-measures so a growing row
-          // above the viewport does not fight the wheel gesture.
-          const prevOffset = instance.scrollOffset;
-          const movingBackward = prevOffset !== null ? offset < prevOffset : instance.scrollDirection === "backward";
-          instance.shouldAdjustScrollPositionOnItemSizeChange =
-            scrolling && !movingBackward ? skipResizeAdjustmentDuringScroll : undefined;
+          // A growing row must not compete with a wheel gesture. At rest, let TanStack
+          // decide which rows are above the viewport and need to move the scroll position.
+          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling
+            ? skipResizeAdjustmentDuringScroll
+            : undefined;
         }
         cb(offset, scrolling);
       };
