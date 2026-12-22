@@ -55,8 +55,7 @@ let everyCase: [RemoteLayerMessage] = {
         .accessRequest(M.AccessRequest(id: 3, access: .control)),
         .badge(M.Badge(count: 7)),
         .notify(M.Notify(title: "Build finished", body: "3 warnings")),
-        .accessibilityHost(M.AccessibilityHost(parent: Data([1, 2, 0xFF]), window: Data([3]))),
-        .accessibilityHost(M.AccessibilityHost(parent: Data([1]), window: Data([3]), windowNumber: 91_006)),
+        .accessibilityHost(M.AccessibilityHost(parent: Data([1, 2, 0xFF]), window: Data([3]), windowNumber: 91_006)),
         .accessibilityElement(M.AccessibilityElement(token: Data([4, 0, 0xFE]))),
         .accessibilityFocus,
     ]

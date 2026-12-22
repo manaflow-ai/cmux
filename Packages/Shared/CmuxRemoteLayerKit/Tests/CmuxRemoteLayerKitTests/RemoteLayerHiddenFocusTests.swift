@@ -13,7 +13,7 @@ struct RemoteLayerHiddenFocusTests {
     }
 
     @Test func aHiddenPaneKeepsTheFieldAndItsSelection() throws {
-        _ = NSApplication.shared
+        RemoteLayerApplication.adopt(.shared)
         let content = NSView(), field = NSTextField(string: "hello world"), other = NSTextField(string: "other")
         content.addSubview(field)
         content.addSubview(other)
@@ -42,7 +42,7 @@ struct RemoteLayerHiddenFocusTests {
     }
 
     @Test func aHiddenPaneKeepsATextViewsCaret() {
-        _ = NSApplication.shared
+        RemoteLayerApplication.adopt(.shared)
         let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         text.string = "hello world"
         let surface = RemoteLayerSurface(view: text)
