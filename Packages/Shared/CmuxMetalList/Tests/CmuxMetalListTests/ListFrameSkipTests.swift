@@ -13,7 +13,14 @@ import Testing
         let surface = try #require(ListSurface(presenter: ListFixturePresenter(), motion: .none, scale: 2))
         surface.engine.backgroundLayout = false
         surface.engine.setViewport(width: 240, height: 200, scale: 2)
-        surface.engine.apply(ListFixture.make(count: 50).snapshot(), animated: false)
+        // No working rows: their spinners turn each frame (a host's Core Animation spinner does not).
+        var fixture = ListFixture.make(count: 50)
+        fixture.workspaces = fixture.workspaces.map { workspace in
+            var still = workspace
+            if still.status == .working { still.status = .idle }
+            return still
+        }
+        surface.engine.apply(fixture.snapshot(), animated: false)
         let layer = CAMetalLayer()
         layer.device = surface.renderer.device
         layer.pixelFormat = .bgra8Unorm
@@ -25,6 +32,7 @@ import Testing
     @MainActor @Test func aFrameLikeTheOneShownIsNotDrawn() throws {
         let (surface, layer) = try surface()
         #expect(surface.drawIfNeeded(layer: layer, now: 1))
+        #expect(!surface.engine.lastFrame.hasSpinner)
         #expect(surface.stats.framesSkipped == 0)
         #expect(surface.stats.lastCpuMs > 0)
         // Something nobody sees: the bottom inset (the content's height) changes.
