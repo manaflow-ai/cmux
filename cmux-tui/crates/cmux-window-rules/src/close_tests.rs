@@ -274,7 +274,10 @@ fn end_ends_and_confirms_only_a_working_agent_with_its_warning_on() {
 fn chats_without_a_session_never_ask_or_end() {
     let new_chat = ClosingChat::default();
     for setting in [ChatSessionClose::Keep, ChatSessionClose::End, ChatSessionClose::Ask] {
-        assert_eq!(chat_close(&[new_chat.clone()], setting, true, true), ChatClose::Keep);
+        assert_eq!(
+            chat_close(std::slice::from_ref(&new_chat), setting, true, true),
+            ChatClose::Keep
+        );
         assert_eq!(chat_close(&[], setting, true, true), ChatClose::Keep);
     }
 }
