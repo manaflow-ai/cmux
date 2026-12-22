@@ -1,5 +1,5 @@
-public import CmuxNextActions
 #if DEBUG || CMUX_BENCH_HOOKS
+public import CmuxNextActions
 import CmuxNextDesign
 
 /// Switch Metal Transcript Layout (`cmux debug metal-transcript-layout`, the palette): flips every agent chat pane

@@ -179,13 +179,13 @@ extension AgentPaneMetalSolo {
     /// (side by side, or the bookmarked prompts, which only the page knows).
     static func step(_ pane: AgentPaneView, _ step: AgentTranscriptStep) -> Bool {
         guard isOn, let side = AgentPaneMetalSide.side(of: pane, create: false), side.on else { return false }
-        let document = side.view.surface.document, viewport = side.view.surface.viewport
+        let surface = side.view.surface, document = surface.document
         let prompts = document.items.indices.filter { document.items[$0].role == .user }
             .map { document.top(of: document.firstBlock(ofItem: $0)) }
-        guard let target = stepTarget(prompts: prompts, offset: viewport.offset, step: step) else {
+        guard let target = stepTarget(prompts: prompts, offset: surface.viewport.offset, step: step) else {
             return step == .previousTurn || step == .nextTurn
         }
-        viewport.setOffset(max(0, target - promptInset), byReader: true)
+        surface.setOffset(max(0, target - promptInset), byReader: true)
         side.view.setNeedsRedraw()
         return true
     }
