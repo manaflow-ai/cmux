@@ -44,8 +44,7 @@ struct AgentPaneMetalPageLaunchTests {
         // The page loads: an empty list, then the chat.
         chat.now = base + 13_200
         let empty: [String: Any] = ["s": session, "g": 90, "n": 0, "count": 0, "ops": [Any]()]
-        #expect(await chat.post(try AgentPaneMetalStreamReplay.frame(empty)) == false)
-        await chat.drawn()
+        try await chat.takes(AgentPaneMetalStreamReplay.frame(empty))
         #expect(chat.lines == kept.map(\.words), "an empty page took the kept rows away")
         try await chat.play("running")
         let rows = chat.rows
@@ -70,7 +69,8 @@ struct AgentPaneMetalPageLaunchTests {
         let hidden = try Replay("stopped", incognito: true)
         for step in hidden.steps { try await hidden.play(step.label) }
         #expect(hidden.lines == first.lines)
-        #expect(await AgentPaneTailCache.shared.metalRows.rows(for: hidden.session) == nil)
+        let kept = await AgentPaneTailCache.shared.metalRows.rows(for: hidden.session)
+        #expect(kept == nil)
     }
 
     /// A post that does not follow the last one is answered with a request for the whole list, and the list drawn stays.
@@ -82,7 +82,8 @@ struct AgentPaneMetalPageLaunchTests {
         let last = try #require(try chat.step("stopped").posts.first)
         var late = try #require(try JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
         late["n"] = 5
-        #expect(await chat.post(try AgentPaneMetalStreamReplay.frame(late)) == true)
+        let lost = await chat.post(try AgentPaneMetalStreamReplay.frame(late))
+        #expect(lost == true)
         await chat.drawn()
         #expect(chat.lines == lines)
         // The page answers with the list whole, under a new number.
@@ -91,9 +92,8 @@ struct AgentPaneMetalPageLaunchTests {
             var batch = try #require(try JSONSerialization.jsonObject(with: Data(post.utf8)) as? [String: Any])
             batch["g"] = 2
             batch["n"] = at
-            #expect(await chat.post(try AgentPaneMetalStreamReplay.frame(batch)) == false)
+            try await chat.takes(AgentPaneMetalStreamReplay.frame(batch))
         }
-        await chat.drawn()
         #expect(chat.lines == ["Write the garden guide.", "The guide has two parts. The first covers the", "[copy]"])
     }
 }

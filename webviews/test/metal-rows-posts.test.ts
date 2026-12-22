@@ -6,10 +6,7 @@ import { POSTS, recordPosts } from "./support/metalRowsPosts";
 
 /// The app's own tests replay these files (CmuxNextAgentPaneTests `AgentPaneMetalPageRowsTests`), so each is
 /// what the page sends now. `METAL_ROWS_RECORD=1 bun test test/metal-rows-posts.test.ts` writes them again.
-const folder = join(
-  import.meta.dir,
-  "../../Packages/macOS/CmuxNext/Tests/Fixtures/MetalTranscript/page-rows",
-);
+const folder = join(import.meta.dir, "../../Packages/macOS/CmuxNext/Tests/Fixtures/MetalTranscript/page-rows");
 
 for (const name of Object.keys(POSTS) as (keyof typeof POSTS)[]) {
   test(`the posts of the app's "${name}" chat are the ones the page sends`, async () => {

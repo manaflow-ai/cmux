@@ -14,6 +14,14 @@ public final class TranscriptSurface {
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
     /// The item under the pointer (``PlacedIcon/revealsOnHover``).
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
+    /// The code card under the pointer (its lines' blocks).
+    private(set) var hoveredCard: Range<Int>? { didSet { if hoveredCard != oldValue { needsDraw = true } } }
+
+    /// The pointer is at `point` now (nil: off the transcript).
+    func hover(at point: CGPoint?) {
+        hoveredItem = point.flatMap { viewport.item(at: $0) }
+        hoveredCard = point.flatMap { viewport.codeCard(at: $0) }
+    }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public private(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
@@ -53,7 +61,7 @@ public final class TranscriptSurface {
     public func setItems(_ items: [TranscriptItem]) {
         document.setItems(items)
         hoveredControl = nil
-        hoveredItem = nil
+        hover(at: nil)
         controlPressed = false
         selection = nil
         caret = nil
@@ -141,6 +149,11 @@ public final class TranscriptSurface {
         needsDraw = true
     }
 
+    /// Scrolls the box a gesture is on by `delta` (to the right: more of its end).
+    public func scrollSideways(_ hit: TranscriptViewport.SidewaysHit, by delta: CGFloat) {
+        if viewport.sideways.scroll(hit.key, hit.box, by: delta) { needsDraw = true }
+    }
+
     public func setOffset(_ offset: Double, byReader: Bool) {
         viewport.setOffset(offset, byReader: byReader)
         if byReader { lastScroll = CACurrentMediaTime() }
@@ -161,11 +174,13 @@ public final class TranscriptSurface {
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
         overlay.hoveredItem = hoveredItem
+        overlay.hoveredCard = hoveredCard
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
-        if indicatorVisible { needsDraw = true } // fade window: keep drawing until it closes
+        // Fade window: keep drawing until it closes.
+        if indicatorVisible || viewport.sideways.isMoving { needsDraw = true }
         return true
     }
 
@@ -288,15 +303,29 @@ public final class TranscriptSurface {
     @discardableResult
     public func autoscroll(pointer point: CGPoint, frameSeconds: Double) -> Bool {
         guard drag != nil else { return false }
+        let sideways = autoscrollSideways(pointer: point, frameSeconds: frameSeconds)
         let height = viewport.height
         let past = point.y < 0 ? Double(point.y) : point.y > CGFloat(height) ? Double(point.y) - height : 0
-        guard past != 0 else { return false }
+        guard past != 0 else { return sideways }
         let pointsPerSecond = min(height * 1.5, 120 + abs(past) * 18)
         let before = viewport.offset
         viewport.setOffset(before + (past < 0 ? -1 : 1) * pointsPerSecond * frameSeconds, byReader: false)
-        guard viewport.offset != before else { return false }
+        guard viewport.offset != before else { return sideways }
         autoscrolledDuringDrag = true
         lastScroll = CACurrentMediaTime()
+        extendSelection(to: point)
+        needsDraw = true
+        return true
+    }
+
+    /// The same sideways: a drag that began in a table or card wider than its box scrolls it while the pointer is
+    /// past the box's left or right edge.
+    private func autoscrollSideways(pointer point: CGPoint, frameSeconds: Double) -> Bool {
+        guard let drag, let hit = viewport.sidewaysBox(ofBlock: drag.anchorLower.block) else { return false }
+        let past = point.x < hit.box.rect.minX ? point.x - hit.box.rect.minX : max(0, point.x - hit.box.rect.maxX)
+        guard past != 0 else { return false }
+        let pointsPerSecond = min(1200, 120 + abs(past) * 18)
+        guard viewport.sideways.scroll(hit.key, hit.box, by: (past < 0 ? -pointsPerSecond : pointsPerSecond) * CGFloat(frameSeconds)) else { return false }
         extendSelection(to: point)
         needsDraw = true
         return true

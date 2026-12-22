@@ -18,7 +18,7 @@ actor AgentPaneMetalPageFeed {
         /// The pack icons in it, for the view's atlas.
         var icons: Set<String> = []
         /// What each of its rows stands for in the page's transcript.
-        var rows: [String: AgentPaneMetalPageRow.Made] = [:]
+        var rows: [String: AgentPaneMetalPlace.Row] = [:]
         /// When it was made, off the main thread.
         var made = Date()
     }
@@ -91,8 +91,8 @@ actor AgentPaneMetalPageFeed {
         apply(Update(session: list.session, number: list.number, change: change, icons: Self.icons(rows), rows: Self.made(rows)))
     }
 
-    static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPageRow.Made] {
-        Dictionary(rows.map { ($0.id, $0.made) }) { $1 }
+    static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {
+        Dictionary(rows.compactMap { row in row.made.map { (row.id, $0) } }) { $1 }
     }
 
     static func icons(_ rows: some Sequence<AgentPaneMetalPageRow>) -> Set<String> {
@@ -107,9 +107,10 @@ actor AgentPaneMetalPageFeed {
     /// The page's action for a control on row `id` (``AgentPaneMetalPageList/action(_:on:)``).
     func action(_ verb: String, on id: String) -> String? { list.action(verb, on: id) }
 
-    /// Wrap lines on row `id`: the app's own, which the page's row beside it does not follow.
-    func wrap(_ id: String) {
-        let ops = list.wrap(id)
+    /// Wrap lines on row `id`, or on its code card whose fence opens at `card`: the app's own, which the page's row beside
+    /// it does not follow.
+    func wrap(_ id: String, card: Int?) {
+        let ops = list.wrap(id, card: card)
         if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
     }
 }

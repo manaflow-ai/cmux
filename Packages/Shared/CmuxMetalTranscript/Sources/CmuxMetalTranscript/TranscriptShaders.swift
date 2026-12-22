@@ -15,6 +15,7 @@ enum TranscriptShaders {
         uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons)
         float stroke;    // pixels: a border inside the rect's edge
         float4 strokeColor;
+        float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade (below 0: an even one); right 0: none
     };
 
     struct Uniforms {
@@ -33,6 +34,7 @@ enum TranscriptShaders {
         uint kind;
         float stroke;
         float4 strokeColor;
+        float4 clip [[flat]];
     };
 
     vertex Fragment transcript_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -41,6 +43,10 @@ enum TranscriptShaders {
         Instance i = instances[iid];
         float2 corner = float2(float(vid & 1), float((vid >> 1) & 1));
         float2 pixel = i.origin + corner * i.size;
+        if (i.clip.y > 0) {
+            pixel.x = clamp(pixel.x, i.clip.x, i.clip.y);
+            corner.x = i.size.x > 0 ? (pixel.x - i.origin.x) / i.size.x : 0;
+        }
         Fragment out;
         out.position = float4(pixel.x / uniforms.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / uniforms.viewport.y * 2.0, 0, 1);
         out.local = corner * i.size;
@@ -53,6 +59,7 @@ enum TranscriptShaders {
         out.kind = i.kind;
         out.stroke = i.stroke;
         out.strokeColor = i.strokeColor;
+        out.clip = i.clip;
         return out;
     }
 
@@ -71,10 +78,17 @@ enum TranscriptShaders {
         return clamp(0.5 - rounded_distance(local, size, radius, corners), 0.0, 1.0);
     }
 
-    fragment float4 transcript_fragment(Fragment in [[stage_in]],
-                                        texture2d<float> mono [[texture(0)]],
-                                        texture2d<float> colorAtlas [[texture(1)]],
-                                        texture2d<float> image [[texture(2)]]) {
+    // How much shows `d` pixels in from an edge that fades over `fade` (conversation.css `--cv-table-mask`).
+    float edge_ink(float d, float fade) {
+        if (fade < 0) return clamp(d / -fade, 0.0, 1.0);
+        float t = fade > 0 ? d / fade : 1.0;
+        if (t >= 1.0) return 1.0;
+        if (t >= 0.6) return mix(0.8, 1.0, (t - 0.6) / 0.4);
+        if (t >= 0.3) return mix(0.45, 0.8, (t - 0.3) / 0.3);
+        return mix(0.0, 0.45, max(t, 0.0) / 0.3);
+    }
+
+    float4 quad_ink(Fragment in, texture2d<float> mono, texture2d<float> colorAtlas, texture2d<float> image) {
         constexpr sampler nearest(coord::pixel, filter::nearest);
         constexpr sampler linear(coord::normalized, filter::linear);
         float4 c = in.color;
@@ -112,6 +126,15 @@ enum TranscriptShaders {
             return texel * coverage;
         }
         }
+    }
+
+    fragment float4 transcript_fragment(Fragment in [[stage_in]],
+                                        texture2d<float> mono [[texture(0)]],
+                                        texture2d<float> colorAtlas [[texture(1)]],
+                                        texture2d<float> image [[texture(2)]]) {
+        float4 ink = quad_ink(in, mono, colorAtlas, image);
+        if (in.clip.y <= 0) return ink;
+        return ink * edge_ink(in.position.x - in.clip.x, in.clip.z) * edge_ink(in.clip.y - in.position.x, in.clip.w);
     }
     """
 }

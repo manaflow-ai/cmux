@@ -25,8 +25,9 @@ nonisolated struct AgentPaneMetalPageList {
     /// The page's number for it; 0 for the rows kept from the chat's last opening.
     private(set) var number = 0
     private(set) var rows: [Row] = []
-    /// Rows whose Wrap lines the reader flipped, across the page's lists.
-    var wrapped: Set<String> = []
+    /// The rows whose Wrap lines the reader flipped, across the page's lists: a message's with the places its flipped code
+    /// cards' fences open at.
+    var wrapped: [String: Set<Int>] = [:]
     private var next = 0
     private var parts: [AgentPaneMetalPageBatch.Op] = []
     /// The picture each row was last drawn with, by the length of its data: the same one is not decoded twice.
@@ -59,7 +60,7 @@ nonisolated struct AgentPaneMetalPageList {
         return rows.count == batch.count ? .ops(ops, rows: all.flatMap { $0.rows ?? [] }) : .lost
     }
 
-    private init(session: String, number: Int, wrapped: Set<String>) {
+    private init(session: String, number: Int, wrapped: [String: Set<Int>]) {
         self.session = session; self.number = number; self.wrapped = wrapped
     }
 
@@ -94,7 +95,7 @@ nonisolated struct AgentPaneMetalPageList {
     }
 
     private func item(_ index: Int) -> TranscriptItem {
-        AgentPaneMetalPageItem(row: rows[index], above: above(index), wrapped: wrapped.contains(rows[index].id)).item
+        AgentPaneMetalPageItem(row: rows[index], above: above(index), wrapped: wrapped[rows[index].id]).item
     }
 
     /// Every row's item, and the pictures in them.
@@ -108,10 +109,15 @@ nonisolated struct AgentPaneMetalPageList {
         return .image(id: rows[index].id, base64: data)
     }
 
-    /// The reader's Wrap lines on row `id`.
-    mutating func wrap(_ id: String) -> [Op] {
+    /// The reader's Wrap lines on row `id`, or on its code card whose fence opens at `card`.
+    mutating func wrap(_ id: String, card: Int?) -> [Op] {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return [] }
-        if wrapped.remove(id) == nil { wrapped.insert(id) }
+        if let card {
+            let cards = (wrapped[id] ?? []).symmetricDifference([card])
+            wrapped[id] = cards.isEmpty ? nil : cards
+        } else {
+            wrapped[id] = wrapped[id] == nil ? [] : nil
+        }
         return [.splice(index..<(index + 1), [item(index)])]
     }
 

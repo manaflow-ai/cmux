@@ -25,7 +25,8 @@ public enum MacAgentPaneMarks {
     public static var hidden: String { "\u{1E}" }
     public static var card: String { "\u{1C}" }
     public static var field: String { "\u{1F}" }
-    /// A message whose code the reader wraps (its code headers' Wrap lines).
+    /// A message's title ends in `wrapped` and the code cards the reader wraps (their Wrap lines), each by its fence's
+    /// place in the message: `wrapTitle(_:cards:)`.
     public static var wrapped: String { "\u{1A}" }
     /// A prompt whose title starts with `date` has a timestamp line over it (the rest of the title).
     public static var date: String { "\u{1B}" }
@@ -116,6 +117,18 @@ public enum MacAgentPaneMarks {
         let flags = (flipped ? "w" : "") + (table ? "t" : "")
         if !flags.isEmpty { parts.append(flags) }
         return parts.joined(separator: field) + (isOpenTitle(title) ? open : "")
+    }
+
+    /// A message's title with the code cards the reader wraps.
+    public static func wrapTitle(_ title: String, cards: [Int]) -> String {
+        let plain = title.prefix { $0 != Character(wrapped) }
+        return cards.isEmpty ? String(plain) : String(plain) + wrapped + cards.sorted().map(String.init).joined(separator: ",")
+    }
+
+    /// Whether the reader wraps the code card whose fence opens at `card`.
+    static func wraps(_ item: TranscriptItem, card: Int) -> Bool {
+        guard let mark = item.title.lastIndex(of: Character(wrapped)) else { return false }
+        return item.title[item.title.index(after: mark)...].split(separator: ",").contains { Int($0) == card }
     }
 
     /// A card's fields: its kind first.

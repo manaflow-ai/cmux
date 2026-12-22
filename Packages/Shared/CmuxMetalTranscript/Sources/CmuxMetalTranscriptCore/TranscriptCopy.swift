@@ -79,8 +79,8 @@ extension TranscriptSelection {
 
     /// What a browser's own copy writes between two blocks (Chromium's text iterator, seen on the web pane): one
     /// newline at a block boundary; a blank line on leaving a `<p>` or heading, whatever rows the copy leaves out
-    /// after it, and before a code card. A prompt drawn as typed (`.literal`, a span) and tool output (a `<pre>`)
-    /// end with one newline (verifier on 9fd0e4a: a Markdown prompt, then a "Worked for" row, then a reply copied
+    /// after it. A list item, a prompt drawn as typed (`.literal`, a span) and tool output (a `<pre>`) end with one
+    /// newline, before a code card too (verifier on 5f1bf72: a list, then a card, had a blank line only in Metal) (verifier on 9fd0e4a: a Markdown prompt, then a "Worked for" row, then a reply copied
     /// with a blank line; a typed prompt or a Shell card's output with one newline).
     /// A table writes two more newlines before it and one after it (verifier on 558bb23: a paragraph, a table, then a
     /// code card copied as "height.\n\n\n\nstep\tms" and "ok\nPython").
@@ -88,7 +88,6 @@ extension TranscriptSelection {
         if previous.kind == .table { return "\n" }
         let leavesParagraph = (previous.kind == .paragraph || previous.kind == .heading) && !previous.flags.contains(.literal)
         if next.kind == .table { return leavesParagraph ? "\n\n\n\n" : "\n\n\n" }
-        if next.kind == .codeLine, next.flags.contains(.firstInGroup) { return "\n\n" }
         return leavesParagraph ? "\n\n" : "\n"
     }
 

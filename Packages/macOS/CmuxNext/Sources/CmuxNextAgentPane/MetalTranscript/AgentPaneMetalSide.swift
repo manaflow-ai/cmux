@@ -59,6 +59,8 @@ final class AgentPaneMetalSide {
     private var blank = AgentPaneMetalBlankClock()
     /// The pane, for whether its page drew (``AgentPaneModel/hasPainted``): before it, nothing on either half.
     private(set) weak var pane: AgentPaneView?
+    /// Keeps the reader's place while this view is the one they read (Metal only).
+    let keeper = AgentPaneMetalPlaceKeeper()
     /// What happened since the last seed, ms after it (`place_steps`): the tail, the reset, the place, the frame.
     private(set) var seedTime = Date()
     private(set) var steps: [String] = []
@@ -189,6 +191,7 @@ final class AgentPaneMetalSide {
     /// of records would. The page's records then join them by seq (the same seqs are skipped), so nothing redraws.
     private func seed(_ pane: AgentPaneView) {
         guard let session = pane.model.sessionId, seeded != session else { return }
+        keeper.leave(self)
         seeded = session
         // Where React's page opens: the last quit's (or a release's) wake state for the tab when it knows (its place,
         // or nil at its latest message), else the chat's kept place. The page then writes the wake's place over the
@@ -258,6 +261,7 @@ final class AgentPaneMetalSide {
         noteBlank()
         // A covered frame is not seen: the marks count from the first the reader sees.
         guard cover.isHidden else { return }
+        keeper.drew(self)
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
         let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
@@ -311,7 +315,7 @@ final class AgentPaneMetalSide {
     /// the view's top `offset` into it. Decided once: later pages keep the reader by item (``setItemsKeepingPlace``).
     func restorePlace() {
         guard let wanted = place, !awaitingReset else { return }
-        switch AgentPaneMetalPlace.find(wanted, in: view.surface.document.items) {
+        switch AgentPaneMetalPlace.find(wanted, in: view.surface.document.items, rows: rows.drawnRows) {
         case .row(let index): decide(at: (index, wanted.offset), how: "row")
         case .seq(let index): decide(at: (index, wanted.offset), how: "seq")
         case .notYet: return

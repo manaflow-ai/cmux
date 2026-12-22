@@ -44,6 +44,10 @@ final class AgentPaneMetalSolo {
 
     static var isOn: Bool { AgentPaneMetalLayout.current == .metalOnly }
 
+    /// Whether `pane`'s page hides its transcript under Metal: the reader's place is Metal's then, not the page's
+    /// (``AgentPaneMetalPlaceKeeper``).
+    static func hidesTranscript(of pane: AgentPaneView) -> Bool { state(of: pane).marked == "solo" }
+
     /// The room under the chat's last row: Metal only ends at the composer's top, so the composer's band is not in it
     /// (verify on 5f1bf72: counted twice, the last row stood 90 px too high).
     static var footRoom: CGFloat { isOn ? MacAgentPanePresenter.roomOverComposer : MacAgentPanePresenter.roomOverPageFoot }

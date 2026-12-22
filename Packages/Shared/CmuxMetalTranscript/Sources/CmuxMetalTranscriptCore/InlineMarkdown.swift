@@ -52,6 +52,23 @@ public struct DisplayBuilder {
     }
 
     public var utf16Length: Int { length }
+
+    /// Tab stops every `interval` points (CSS `tab-size`).
+    public func setTabs(every interval: CGFloat) {
+        guard string.mutableString.range(of: "\t").location != NSNotFound else { return }
+        // No stops of its own (CoreText starts with 12 of them, 28 points apart): only the interval.
+        var stops = [] as CFArray, interval = interval
+        let style = withUnsafePointer(to: &stops) { stops in
+            withUnsafePointer(to: &interval) { interval in
+                CTParagraphStyleCreate([
+                    CTParagraphStyleSetting(spec: .tabStops, valueSize: MemoryLayout<CFArray>.size, value: stops),
+                    CTParagraphStyleSetting(spec: .defaultTabInterval, valueSize: MemoryLayout<CGFloat>.size, value: interval),
+                ], 2)
+            }
+        }
+        string.addAttribute(NSAttributedString.Key(kCTParagraphStyleAttributeName as String), value: style,
+                            range: NSRange(location: 0, length: string.length))
+    }
 }
 
 /// The fonts and colors inline markdown draws with: one per presenter (the Mac pane's, the phone's).
@@ -290,7 +307,7 @@ public enum SyntaxHighlighter {
     /// Token roles over `range` (absolute byte offsets).
     public static func tokens(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage)
         -> [(Range<Int>, ColorRole)] {
-        guard language != .plain else { return [] }
+        guard language != .plain, language != .other, language != .diff else { return [] }
         var out: [(Range<Int>, ColorRole)] = []
         var i = range.lowerBound
         let end = range.upperBound

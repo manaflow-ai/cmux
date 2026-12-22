@@ -10,7 +10,7 @@ import CmuxMetalTranscriptCore
 /// | --- | --- | --- |
 /// | `toggle` (a fold, a tool row, an edit card, Details) | local disclosure state | the feed opens or closes the row in place |
 /// | `copy-code:<offset>` | `copyTextResult(code)` | the body of the fence opening at `offset` on the pasteboard |
-/// | `wrap` | the block's Wrap lines (`useState`, per block) | the message's fences wrap (per message, not per block) |
+/// | `wrap`, `wrap:<fence>` | the block's Wrap lines (`useState`, per block): a Shell card's, a code card's | the card's lines wrap |
 /// | `copy:<item>` | the turn's markdown (`text/plain` and `text/html`) | the reply's markdown as plain text (no HTML flavour) |
 /// | `copy-shell` | a Shell card's Copy: its output | the row's output |
 /// | `copy-turn`, `timeline` | a reply-less turn's Copy (`turnCopy`), the Timeline toggle (its panel opens on the page) | a click on the page's newest such button |
@@ -37,7 +37,7 @@ struct AgentPaneMetalControls {
         case "toggle":
             feed?.toggle(item)
         case "wrap":
-            feed?.toggle("wrap:" + item)
+            feed?.toggle("wrap:" + item + (argument.isEmpty ? "" : MacAgentPaneMarks.field + argument))
         case "dismiss":
             feed?.toggle("dismissed:" + item)
             clickPage(".cv-turn-error__dismiss", text: nil)

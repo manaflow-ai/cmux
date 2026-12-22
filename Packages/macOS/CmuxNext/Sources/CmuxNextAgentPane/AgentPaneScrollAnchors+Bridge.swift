@@ -56,7 +56,7 @@ extension AgentPaneScrollAnchors {
             return AgentPaneReply.success(reply)
         }
         // At the latest message the page sends `rowId: null`, which forgets the place.
-        anchors.remember(AgentPaneScrollAnchor.written(params), for: session, tab: tab)
+        anchors.pageReported(AgentPaneScrollAnchor.written(params), for: session, tab: tab)
         return AgentPaneReply.success()
     }
 }

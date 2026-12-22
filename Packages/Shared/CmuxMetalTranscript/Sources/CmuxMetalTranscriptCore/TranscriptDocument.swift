@@ -23,6 +23,8 @@ public final class TranscriptDocument {
     private var prefetchToken: UInt64 = 0
     /// Bumped each time an item is replaced in place (a prefetch of its old text must not land).
     var revisions: [Int32: UInt32] = [:]
+    /// The lines that scroll sideways together, and how wide each such box's content is.
+    var lineRuns = LineRuns()
     /// The time layout reads (ms since 1970; a test sets its own).
     public var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 
@@ -59,6 +61,7 @@ public final class TranscriptDocument {
         for index in newItems.indices { scanItem(index, from: 0, fence: nil) }
         stats.scanMs = (CFAbsoluteTimeGetCurrent() - started) * 1000
         revisions = [:]
+        lineRuns.removeAll()
         resetLayout()
     }
 
@@ -97,9 +100,10 @@ public final class TranscriptDocument {
         let end = index + 1 < itemStarts.count ? itemStarts[index + 1] : blocks.count
         var scanned: [Block] = []
         BlockScanner.scan(item: item, itemIndex: Int32(index), from: 0, fence: nil,
-                          foldLines: presenter.toolFoldLines, into: &scanned)
+                          foldLines: presenter.toolFoldLines, trims: presenter.trimsFences, into: &scanned)
         markItemEdges(&scanned, item: index)
         revisions[Int32(index), default: 0] &+= 1
+        lineRuns.forget(item: index)
         blocks.replaceSubrange(start..<end, with: scanned)
         let delta = scanned.count - (end - start)
         if delta != 0 { for later in (index + 1)..<itemStarts.count { itemStarts[later] += delta } }
@@ -121,17 +125,21 @@ public final class TranscriptDocument {
             for index in start..<blocks.count { heights.append(estimate(index)); exact.append(false) }
             return
         }
-        let resume = BlockScanner.resumePoint(for: blocks[lastBlock], item: items[itemIndex])
-        blocks.removeLast()
-        heights.removeLast(1)
-        exact.removeLast()
-        cache[lastBlock] = nil
-        let firstNew = blocks.count
+        // An empty line at a fence's end goes when the fence closes after it (`trimsFences`), so it is read again too.
+        var firstNew = lastBlock
+        if presenter.trimsFences, lastBlock > start, BlockScanner.isEmptyCodeLine(blocks[lastBlock - 1]),
+           blocks[lastBlock].kind == .codeLine, blocks[lastBlock].extra == blocks[lastBlock - 1].extra { firstNew -= 1 }
+        let resume = BlockScanner.resumePoint(for: blocks[firstNew], item: items[itemIndex])
+        for index in firstNew...lastBlock { cache[index] = nil }
+        blocks.removeSubrange(firstNew...)
+        exact.removeSubrange(firstNew...)
+        heights.removeLast(lastBlock - firstNew + 1)
+        lineRuns.forget(item: itemIndex, from: max(0, firstNew - 1 - start))
         var scanned: [Block] = []
         // The scanner reads `blocks.last` to know whether a resumed fence already has lines: hand it the item's.
         if firstNew > start { scanned.append(blocks[firstNew - 1]) }
         BlockScanner.scan(item: items[itemIndex], itemIndex: Int32(itemIndex), from: resume.offset, fence: resume.fence,
-                          foldLines: presenter.toolFoldLines, into: &scanned)
+                          foldLines: presenter.toolFoldLines, trims: presenter.trimsFences, into: &scanned)
         if firstNew > start {
             // A closing fence may flag the carried block, and a continuation line may extend it: keep the change,
             // and lay it out again when it changed.
@@ -143,6 +151,7 @@ public final class TranscriptDocument {
             }
         }
         blocks.append(contentsOf: scanned)
+        markDiagram(before: firstNew, from: start)
         // Only the new tail's flags change: the blocks before it were never the item's last.
         for index in firstNew..<blocks.count { blocks[index].flags.subtract([.firstInItem, .lastInItem]) }
         if firstNew == start, start < blocks.count { blocks[start].flags.insert(.firstInItem) }
@@ -150,11 +159,25 @@ public final class TranscriptDocument {
         for index in firstNew..<blocks.count { heights.append(estimate(index)); exact.append(false) }
     }
 
+    /// A fence whose newest line made it a diagram: its lines before block `index` are its lines too, each shorter now.
+    private func markDiagram(before index: Int, from start: Int) {
+        guard index > start, index < blocks.count || blocks[index - 1].flags.contains(.diagram) else { return }
+        let newest = index < blocks.count && blocks[index].kind == .codeLine ? blocks[index] : blocks[index - 1]
+        guard newest.kind == .codeLine, newest.flags.contains(.diagram) else { return }
+        for line in stride(from: index - 1, through: start, by: -1) {
+            guard blocks[line].kind == .codeLine, blocks[line].extra == newest.extra else { return }
+            if blocks[line].flags.contains(.diagram) { if line < index - 1 { return } else { continue } }
+            blocks[line].flags.insert(.diagram)
+            markStale(line)
+            heights.set(line, estimate(line))
+        }
+    }
+
     private func scanItem(_ index: Int, from: Int, fence: BlockScanner.FenceState?, appendStart: Bool = true) {
         if appendStart { itemStarts.append(blocks.count) }
         let start = blocks.count
         BlockScanner.scan(item: items[index], itemIndex: Int32(index), from: from, fence: fence,
-                          foldLines: presenter.toolFoldLines, into: &blocks)
+                          foldLines: presenter.toolFoldLines, trims: presenter.trimsFences, into: &blocks)
         if blocks.count == start {
             // An empty item still takes a block, so it has a place (an empty streamed answer).
             blocks.append(Block(item: Int32(index), kind: .paragraph, start: 0, end: 0))
@@ -215,9 +238,7 @@ public final class TranscriptDocument {
         if let laid = cache[index] { return (laid, 0) }
         let started = CFAbsoluteTimeGetCurrent()
         let (block, item) = snapshot(index)
-        var timed = context(for: block)
-        timed.now = clock()
-        let laid = presenter.layout(block, item: item, context: timed)
+        let laid = presenter.layout(block, item: item, context: context(of: index, now: clock()))
         noteFit(laid)
         stats.syncLayouts += 1
         stats.syncLayoutMs += (CFAbsoluteTimeGetCurrent() - started) * 1000
@@ -264,9 +285,7 @@ public final class TranscriptDocument {
         let now = clock()
         let jobs = wanted.map { index -> (Int, Block, TranscriptItem, BlockLayoutContext) in
             let (block, item) = snapshot(index)
-            var timed = context(for: blocks[index])
-            timed.now = now
-            return (index, block, item, timed)
+            return (index, block, item, context(of: index, now: now))
         }
         let originals = wanted.map { blocks[$0] }
         let revisionsAtStart = wanted.map { revisions[blocks[$0].item] ?? 0 }
@@ -331,6 +350,18 @@ public final class TranscriptDocument {
         return context
     }
 
+    /// The context block `index` is laid out in at `now`.
+    private func context(of index: Int, now: Double) -> BlockLayoutContext {
+        var context = context(for: blocks[index])
+        context.now = now
+        context.fence = fence(index)
+        let block = blocks[index]
+        if block.kind == .toolLine, block.flags.contains(.lastInItem), presenter.keepsLane(items[Int(block.item)]) {
+            context.runWidth = runWidth(index)
+        }
+        return context
+    }
+
     /// The block as layout takes it: its bytes copied out (so a background layout never holds a growing item).
     private func snapshot(_ index: Int) -> (Block, TranscriptItem) {
         var block = blocks[index]
@@ -392,8 +423,6 @@ public final class TranscriptDocument {
     public func displayText(_ index: Int) -> String {
         if let laid = cache[index] { return laid.text }
         let (block, item) = snapshot(index)
-        var timed = context(for: blocks[index])
-        timed.now = clock()
-        return presenter.layout(block, item: item, context: timed).text
+        return presenter.layout(block, item: item, context: context(of: index, now: clock())).text
     }
 }

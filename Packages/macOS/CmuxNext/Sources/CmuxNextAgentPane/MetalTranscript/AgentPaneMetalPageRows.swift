@@ -30,7 +30,7 @@ final class AgentPaneMetalPageRows {
     /// The chat of the page's newest rows that were not the pane's own yet.
     private var early: String?
     /// The transcript row and record each drawn row stands for, by its id.
-    private(set) var made: [String: AgentPaneMetalPageRow.Made] = [:]
+    private var made: [String: AgentPaneMetalPlace.Row] = [:]
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -39,6 +39,9 @@ final class AgentPaneMetalPageRows {
 
     /// Whether the view draws the page's rows, so the records path's are not drawn.
     var owns: Bool { drawn != nil }
+
+    /// What each of the view's items draws, while they are the page's rows (``AgentPaneMetalPlace``).
+    var drawnRows: [String: AgentPaneMetalPlace.Row] { owns ? made : [:] }
 
     // MARK: Asking the page
 
@@ -133,7 +136,7 @@ final class AgentPaneMetalPageRows {
             if drawn != update.number { side.step("rows \(how)") }
             drawn = update.number
             side.apply(change, newest: side.newestSeq, made: update.made)
-            reader?.restore(among: items, in: side.view.surface.viewport)
+            reader?.restore(among: items, rows: made, in: side.view.surface.viewport)
         case .ops(let ops, let kept):
             guard drawn == update.number else { return }
             made.merge(update.rows) { $1 }
@@ -178,7 +181,9 @@ final class AgentPaneMetalPageRows {
             if let side { AgentPaneMetalControls(pane: pane, view: side.view, feed: nil).run(action, item: item) }
         case "wrap", "wrap-diff":
             guard let feed else { return }
-            Task { await feed.wrap(item) } // task-owner: one press; its change is an update
+            // A message's code cards each have their own, named by the place their fence opens at.
+            let card = Int(action.dropFirst(verb.count + 1))
+            Task { await feed.wrap(item, card: card) } // task-owner: one press; its change is an update
         default:
             guard let feed else { return }
             // The press is the person's now; the page runs it a moment later.

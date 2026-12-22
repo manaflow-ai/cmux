@@ -307,10 +307,11 @@ nonisolated struct AgentPaneMetalRecords {
         return AgentPaneMetalFailure.recover(liveFailures, in: &items)
     }
 
-    /// `item` with the reader's open mark when they opened it (and a Shell card's flipped Wrap lines).
+    /// `item` with the reader's open mark when they opened it (and its cards' flipped Wrap lines).
     func mark(_ item: TranscriptItem) -> TranscriptItem {
         var marked = item
         if item.kind == .tool { marked.title = shellTitle(item) }
+        if item.kind == .text { marked.title = MacAgentPaneMarks.wrapTitle(item.title, cards: wrappedCards(item.id)) }
         guard opened.contains(item.id), !MacAgentPaneMarks.isOpenTitle(marked.title) else { return marked }
         marked.title += MacAgentPaneMarks.open
         return marked
@@ -323,8 +324,8 @@ nonisolated struct AgentPaneMetalRecords {
 
     mutating func add(_ item: TranscriptItem) -> Op {
         var item = item
-        if item.kind == .text, !item.title.hasPrefix(MacAgentPaneMarks.message), opened.contains("wrap:" + item.id) {
-            item.title = MacAgentPaneMarks.wrapped
+        if item.kind == .text, item.role != .user {
+            item.title = MacAgentPaneMarks.wrapTitle(item.title, cards: wrappedCards(item.id))
         }
         items.append(item)
         return .append(item)

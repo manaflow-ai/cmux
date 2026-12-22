@@ -52,13 +52,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var tone: Int?
     var at: Double?
 
-    /// The transcript row a drawn row stands for, and the record that made it.
-    struct Made: Equatable, Sendable {
-        var row: String
-        var seq: Int?
-    }
-
-    var made: Made { Made(row: row ?? id, seq: seq) }
+    /// The transcript row it draws; nil for the room under the last one.
+    var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
 
     /// The picture's base64, from its data URL.
     var imageData: String? {

@@ -119,16 +119,17 @@ extension MacAgentPanePresenter {
             } else {
                 appendSyntax(bytes, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound, language: language, into: &builder)
             }
-            var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 14, top: 0,
-                                               width: col.right - col.left - 28, lineHeight: .fixed(hunk ? 24 : 18),
-                                               wrap: flags.contains("w"))
-            // Unwrapped, a long line stops at the card's edge (React scrolls it inside the card).
-            if !flags.contains("w") { text.glyphs.removeAll { CGFloat($0.x) > col.right - 20 } }
+            builder.setTabs(every: Self.hanging(code))
+            let wraps = flags.contains("w")
+            let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 14, top: 0,
+                                               width: col.right - col.left - 28, lineHeight: .fixed(hunk ? 24 : 18), wrap: wraps)
             let height = text.bottom
+            let box = wraps ? nil : diffBox(text, left: col.left + 14 - Self.diffPad, right: col.right - 1, last: last, scrolls: !hunk)
             var rects = editSlice(height: height + (last ? 6 : 0), col: col, last: last)
             let tint: MacColor? = mark == UInt8(ascii: "+") ? .diffAddLine : mark == UInt8(ascii: "-") ? .diffDeleteLine : nil
             if let tint {
                 rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: 0, width: col.right - col.left - 2, height: height), color: tint.index))
+                rects[rects.count - 1].fades = box != nil
             }
             if mark == UInt8(ascii: "+") {
                 rects.append(PlacedRect(rect: CGRect(x: col.left, y: 0, width: 3.5, height: height), color: MacColor.diffAddText.index))
@@ -138,17 +139,35 @@ extension MacAgentPanePresenter {
                     rects.append(PlacedRect(rect: CGRect(x: col.left, y: y, width: 3.5, height: 1), color: MacColor.diffDeleteText.index))
                 }
             }
-            return finish(text, height: height + (last ? 6 : 0), rects: rects)
+            return finish(text, height: height + (last ? 6 : 0), rects: rects, sideways: box)
         }
     }
 
-    /// A line's code in the file language's colours (the code fences' tokenizer, ``MacAgentPaneSyntax``).
-    func appendSyntax(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage, into builder: inout DisplayBuilder) {
+    /// The room on each side of an edit's line inside the box it scrolls in (Pierre's `[data-line]` padding, a character).
+    static var diffPad: CGFloat { 7 }
+
+    /// The box an edit's unwrapped lines scroll sideways in together: from the bar at the card's edge to its ring, the
+    /// thumb under the last line, the right edge fading while more lies past it (diffTheme.ts). A hunk's own line does
+    /// not scroll in it (`scrolls`).
+    func diffBox(_ text: TextLayout, left: CGFloat, right: CGFloat, last: Bool, scrolls: Bool) -> SidewaysBox {
+        let lane = last ? SidewaysBox.Thumb.code.lane : 0
+        var box = SidewaysBox(rect: CGRect(x: left, y: 0, width: right - left, height: text.bottom + lane),
+                              content: scrolls ? 2 * Self.diffPad + text.maxLineWidth : 0, key: 0, edges: .fadeRight(32),
+                              thumb: last ? .code : nil, shared: 0..<(scrolls ? text.glyphs.count : 0))
+        box.gutter = 6
+        return box
+    }
+
+    /// A line's code in the file language's colours (the code fences' tokenizer, ``MacAgentPaneSyntax``). `italics`: a
+    /// comment is italic, as a code card draws it.
+    func appendSyntax(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage, italics: Bool = false,
+                      into builder: inout DisplayBuilder) {
         if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index); return }
         var at = range.lowerBound
         for (token, role) in MacAgentPaneSyntax.tokens(bytes, range, language: language) {
             if token.lowerBound > at { builder.append(bytes: bytes, at..<token.lowerBound, font: code, color: MacColor.codeText.index) }
-            builder.append(bytes: bytes, token, font: code, color: MacAgentPanePalette.syntax(role).index)
+            builder.append(bytes: bytes, token, font: italics && role == .comment ? codeItalic : code,
+                           color: MacAgentPanePalette.syntax(role).index)
             at = token.upperBound
         }
         if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }

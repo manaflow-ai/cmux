@@ -38,7 +38,7 @@ extension MacAgentPanePresenter {
         }
         return LaidBlock(height: bottom, glyphs: laid.glyphs, rects: slice + laid.rects, icons: icons, lines: laid.lines,
                          text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: laid.imageFrame,
-                         controls: controls)
+                         controls: controls, sideways: laid.sideways)
     }
 
     /// Fields: `received-group`, the count ("Received 2 messages"), the sender's tone (0 to 4; -1: several senders,

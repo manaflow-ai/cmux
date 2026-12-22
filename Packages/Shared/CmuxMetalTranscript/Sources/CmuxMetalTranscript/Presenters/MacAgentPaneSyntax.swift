@@ -9,11 +9,12 @@ import CmuxMetalTranscriptCore
 /// Not exact: Shiki runs each language's full grammar, whose state carries across lines (a Rust snippet in a
 /// TypeScript fence reads `let` as a property and `for (` as a method there). Exact colours need the same grammars.
 enum MacAgentPaneSyntax {
-    enum Role { case comment, string, constant, keyword, function, type, list }
+    enum Role { case comment, string, constant, keyword, function, type, list, deleted }
 
     static func tokens(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage)
         -> [(Range<Int>, Role)] {
-        guard language != .plain else { return [] }
+        guard language != .plain, language != .other else { return [] }
+        if language == .diff { return patchRole(bytes, range).map { [(range, $0)] } ?? [] }
         let keywords = Self.keywords(language), constants = Self.constants(language)
         let operators = Self.operators, rustPrimitives = Self.rustPrimitives, pythonBuiltins = Self.pythonBuiltins
         let pythonTypes = Self.pythonTypes
@@ -118,6 +119,23 @@ enum MacAgentPaneSyntax {
         return out
     }
 
+    /// A patch's line, whole, by the marks it starts with (Shiki's diff grammar): added, removed or a comment. A file's
+    /// `--- name` and `+++ name` and a `---` rule are none of them.
+    private static func patchRole(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>) -> Role? {
+        guard let mark = range.first.map({ bytes[$0] }) else { return nil }
+        let line = bytes[range], run = line.prefix { $0 == mark }.count
+        let after = run < line.count ? line[line.startIndex + run] : nil
+        switch mark {
+        case ascii("#"): return .comment
+        case ascii(">"), ascii("<"):
+            guard line.count == 1 || line[line.startIndex + 1] == 32 else { return nil }
+            return mark == ascii(">") ? .string : .deleted
+        case ascii("+"): return run == 3 && after == 32 && line.count > 4 ? nil : .string
+        case ascii("-"): return run == 3 && (after == nil || after == 32 && line.count > 4) ? nil : .deleted
+        default: return nil
+        }
+    }
+
     /// A name the Rust grammar reads as a type: `_?[A-Z][A-Za-z0-9_]*`.
     private static func isRustTypeName(_ word: String) -> Bool {
         let bytes = Array(word.utf8), start = bytes.first == ascii("_") ? 1 : 0
@@ -166,7 +184,7 @@ enum MacAgentPaneSyntax {
             return ["break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern",
                     "float", "for", "if", "int", "long", "return", "short", "signed", "sizeof", "static", "struct",
                     "switch", "typedef", "union", "unsigned", "void", "volatile", "while"]
-        case .json, .plain:
+        case .json, .plain, .diff, .other:
             return []
         }
     }

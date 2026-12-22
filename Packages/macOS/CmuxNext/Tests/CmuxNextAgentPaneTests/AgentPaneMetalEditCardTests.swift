@@ -121,7 +121,7 @@ struct AgentPaneMetalEditCardTests {
             return try #require(blocks.first { $0.text.hasPrefix("let label") })
         }
         let clipped = try line()
-        #expect(clipped.glyphs.count < long.count && clipped.glyphs.allSatisfy { $0.x < 700 })
+        #expect(clipped.sideways.map { $0.rect.maxX == 700 - 16 - 1 && $0.reach > 100 } == true)
         _ = records.toggle("wrapdiff:edit-cedit-1")
         #expect(try line().lines.count > 1)
     }

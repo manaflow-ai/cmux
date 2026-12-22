@@ -28,6 +28,8 @@ public final class MetalTranscriptNSView: NSView {
     var pointerTracking: NSTrackingArea?
     /// Where the pointer last was over the view (nil once it left): hover is read again there after an edit.
     var pointer: CGPoint?
+    /// What the wheel gesture in progress scrolls, picked where it began (nil: not picked yet).
+    var wheelTarget: WheelTarget?
     private var accessibilityCache: [NSAccessibilityElement] = []
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
@@ -206,7 +208,7 @@ public final class MetalTranscriptNSView: NSView {
             // The row under it is on screen, so laid out for the next frame anyway (at or below the anchor: no jump).
             if let hit = surface.viewport.hit(pointer) { _ = surface.document.laidBlock(hit.index) }
             surface.hoveredControl = surface.viewport.control(at: pointer)
-            surface.hoveredItem = surface.viewport.item(at: pointer)
+            surface.hover(at: pointer)
         }
         setNeedsRedraw()
     }
@@ -258,7 +260,14 @@ public final class MetalTranscriptNSView: NSView {
                     guard let url = URL(string: laid.links[link]) else { continue }
                     let rects = laid.selectionRects(range.location, NSMaxRange(range), contentWidth: bounds.width)
                     guard let first = rects.first else { continue }
-                    let frame = rects.dropFirst().reduce(first) { $0.union($1) }.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    var place = rects.dropFirst().reduce(first) { $0.union($1) }
+                    // One scrolled out of its table is still a link, at the edge it lies past.
+                    if let box = laid.sideways?.rect, let look = visible.sideways {
+                        let left = min(max(place.minX - look.offset, box.minX), box.maxX - 1)
+                        let right = min(max(place.maxX - look.offset, left + 1), box.maxX)
+                        place = CGRect(x: left, y: place.minY, width: right - left, height: place.height)
+                    }
+                    let frame = place.offsetBy(dx: 0, dy: CGFloat(visible.y))
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.link)
                     element.setAccessibilityLabel((laid.text as NSString).substring(with: range))

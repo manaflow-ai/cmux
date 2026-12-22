@@ -25,6 +25,9 @@ public final class TranscriptViewport {
     /// offset).
     public var onBackgroundLayout: (() -> Void)?
 
+    /// Where the reader scrolled each table or card that runs past the column.
+    public let sideways = SidewaysScroll()
+
     public init(document: TranscriptDocument) {
         self.document = document
     }
@@ -181,6 +184,8 @@ public final class TranscriptViewport {
         public let index: Int
         public let block: LaidBlock
         public let y: Double
+        /// How its sideways box is scrolled and faded now (nil: it has none, or everything fits).
+        public let sideways: SidewaysScroll.Look?
     }
 
     /// What this frame draws. Lays out (on this thread) any visible block the background has not, keeping the
@@ -214,7 +219,8 @@ public final class TranscriptViewport {
             let laid = document.laidBlock(index).block
             // Half a pixel rounds up on both sides of the viewport's top: `rounded()` took a block above it (y < 0)
             // down and the next one up, a pixel apart for a whole-pixel height (verify 627660d 3-code-stray-line).
-            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y))
+            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y,
+                                        sideways: box(index, laid).flatMap { sideways.look(sidewaysKey(index, $0), $0) }))
             y += document.heights.height(index)
         }
         prefetchAround(range)
@@ -259,20 +265,22 @@ public final class TranscriptViewport {
 
     public func link(at point: CGPoint) -> String? {
         guard let hit = hit(point), let laid = document.cachedBlock(hit.index) else { return nil }
-        return laid.link(at: hit.local)
+        let on = onContent(hit.index, laid, hit.local)
+        return on.shows ? laid.link(at: on.point) : nil
     }
 
     /// Whether `point` is over text (hover: a block not laid out yet counts as text, and is not laid out for it).
     public func isText(at point: CGPoint) -> Bool {
         guard let hit = hit(point) else { return false }
         guard let laid = document.cachedBlock(hit.index) else { return true }
-        return laid.isText(at: hit.local)
+        let on = onContent(hit.index, laid, hit.local)
+        return on.shows && laid.isText(at: on.point)
     }
 
     public func position(at point: CGPoint) -> TranscriptPosition? {
         guard let hit = hit(point) else { return nil }
         let laid = document.laidBlock(hit.index).block
-        return TranscriptPosition(block: hit.index, index: laid.index(at: hit.local))
+        return TranscriptPosition(block: hit.index, index: laid.index(at: onContent(hit.index, laid, hit.local).point))
     }
 }
 

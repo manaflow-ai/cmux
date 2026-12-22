@@ -7,7 +7,9 @@ import Foundation
 /// centered in the column, 12.25 px text on 23 px lines; header cells 600 weight, padding 11/22/1.75/0 over a 1 px
 /// strong rule; body cells padding 8.5/22/8.5/0 over a 1 px 9 % rule, the first column 600 weight; the last column has
 /// no right padding, and its first row keeps the corner actions' 56 px. A table wider than the column shares it as the
-/// engine's auto table layout does: each column between its longest word and its text on one line.
+/// engine's auto table layout does: each column between its longest word and its text on one line; one whose words do not
+/// fit keeps them whole and scrolls sideways in the column, over a lane for its thumb (`.cv-table-wrap`). A header with no
+/// words draws no row (`TableBlock.tsx` `hasHeader`), and a column's text sits as its separator says (`:---:`, `---:`).
 ///
 /// Its text is the page's: cells joined by tabs, rows by newlines (what a browser's own copy of a table writes,
 /// verifier on 558bb23: React copied the rows as TSV), each cell laid out at its own place from that one string, so
@@ -26,13 +28,20 @@ struct MacAgentPaneTable {
         var links: [String] = []
         var linkRanges: [(NSRange, Int)] = []
         var bottom: CGFloat
+        /// The box it scrolls in, when it is wider than the column.
+        var sideways: SidewaysBox?
     }
 
     func layout(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, left: CGFloat, width: CGFloat,
                 top: CGFloat) -> Result {
         var rows = Self.rows(bytes, range)
-        let header = rows.count > 1 && rows[1].separator
+        var header = rows.count > 1 && rows[1].separator
+        let aligns = header ? rows[1].cells.map { Self.align(bytes, $0) } : []
         if header { rows.remove(at: 1) }
+        if header, rows.count > 1, rows[0].cells.allSatisfy(\.isEmpty) {
+            rows.remove(at: 0)
+            header = false
+        }
         let columns = rows.map { $0.cells.count }.max() ?? 0
         var result = Result(bottom: top)
         guard columns > 0 else { return result }
@@ -51,18 +60,21 @@ struct MacAgentPaneTable {
             }
             cells.append(ranges)
         }
-        let text = TypesetText(builder, inlineCode: inlineCode)
-        func cell(_ range: NSRange, left: CGFloat, top: CGFloat, width: CGFloat) -> TextLayout {
+        let text = TypesetText(builder, inlineCode: inlineCode), breaks = PageLineBreaks(builder.string)
+        let codeLine = Self.lineHeight(of: [regular.body, regular.code]) - Self.line
+        func cell(_ range: NSRange, left: CGFloat, top: CGFloat, width: CGFloat, align: CGFloat = 0) -> TextLayout {
             TextLayoutEngine.layout(text, range: range, fonts: fonts, left: left, top: top, width: width,
-                                    lineHeight: .fixed(23), wrap: true, inlineCode: inlineCode)
+                                    lineHeight: .fixed(Self.line), wrap: true, inlineCode: inlineCode, breaks: breaks,
+                                    align: align, codeLine: codeLine)
         }
         // A cell's right padding: 22; the last column's cells none, but its first row the corner buttons' room (Open,
         // Copy: `data-actions="corner"`, `--cv-table-tools-width` and 4).
         func pad(_ r: Int, _ c: Int) -> CGFloat { c < columns - 1 ? 22 : r == 0 ? 56 : 0 }
+        // As wide as the text to the page's 1/64 px, never to a whole one: ten columns rounded up ran 5 px wide.
         func columnWidths(_ text: (NSRange) -> CGFloat) -> [CGFloat] {
             var widths = [CGFloat](repeating: 0, count: columns)
             for (r, row) in cells.enumerated() {
-                for (c, range) in row.enumerated() { widths[c] = max(widths[c], ceil(text(range)) + pad(r, c)) }
+                for (c, range) in row.enumerated() { widths[c] = max(widths[c], ceil(text(range) * 64) / 64 + pad(r, c)) }
             }
             return widths
         }
@@ -70,22 +82,22 @@ struct MacAgentPaneTable {
         var widths = columnWidths(oneLine)
         let most = widths.reduce(0, +)
         if most > width {
-            let words = columnWidths { range in Self.words(builder.string.string, range).map(oneLine).max() ?? 0 }
+            let words = columnWidths { range in breaks.pieces(range).map(oneLine).max() ?? 0 }
             let least = words.reduce(0, +)
-            // Words that cannot fit: the page scrolls the table sideways in its box; here it is fit to the column.
-            widths = least >= width ? words.map { $0 * width / least }
+            widths = least >= width ? words
                 : zip(words, widths).map { $0 + ($1 - $0) * (width - least) / (most - least) }
         }
-        let tableWidth = min(width, widths.reduce(0, +))
+        let tableWidth = widths.reduce(0, +)
         let x0 = left + max(0, (width - tableWidth) / 2)
         var y = top
         for (r, row) in cells.enumerated() {
             let head = header && r == 0
             let padTop: CGFloat = head ? 11 : 8.5, padBottom: CGFloat = head ? 1.75 : 8.5
-            var x = x0, bottom = y + padTop + 23
+            var x = x0, bottom = y + padTop + Self.line
             for c in 0..<columns {
                 if c < row.count {
-                    let laid = cell(row[c], left: x, top: y + padTop, width: max(20, widths[c] - pad(r, c)))
+                    let laid = cell(row[c], left: x, top: y + padTop, width: max(20, widths[c] - pad(r, c) + 0.05),
+                                    align: aligns.indices.contains(c) ? aligns[c] : 0)
                     result.glyphs += laid.glyphs
                     result.rects += laid.rects
                     result.lines += laid.lines
@@ -101,20 +113,36 @@ struct MacAgentPaneTable {
         }
         result.text = builder.string.string
         result.links = builder.links
+        if tableWidth > width + 0.5 {
+            y += SidewaysBox.Thumb.page.lane
+            result.sideways = SidewaysBox(rect: CGRect(x: left, y: top, width: width, height: y - top), content: tableWidth,
+                                          key: Int32(range.lowerBound), edges: .fade(24), thumb: .page)
+        }
         result.bottom = y
         return result
     }
 
-    /// The pieces of `range` a line may break between.
-    private static func words(_ text: String, _ range: NSRange) -> [NSRange] {
-        let tokens = CFStringTokenizerCreate(nil, text as CFString, CFRange(location: range.location, length: range.length),
-                                             kCFStringTokenizerUnitLineBreak, nil)
-        var words: [NSRange] = []
-        while !CFStringTokenizerAdvanceToNextToken(tokens).isEmpty {
-            let token = CFStringTokenizerGetCurrentTokenRange(tokens)
-            words.append(NSRange(location: token.location, length: token.length))
+    /// The table's line height (`--cv-table-line-height`: the reading size's 23/14).
+    private static let line: CGFloat = 23
+
+    /// How tall the page makes a line holding text in each of `fonts`, all at ``line``: each sits by its own whole-pixel
+    /// ascent and descent with the room left split above and below it (Chromium `FontHeight::AddLeading`), so a line of
+    /// 12.25 px text with 11.375 px code in it is 24 (verify on c6a88ce: rows with code 42 px in React, 41 in Metal).
+    private static func lineHeight(of fonts: [CTFont]) -> CGFloat {
+        var above: CGFloat = 0, below: CGFloat = 0
+        for font in fonts {
+            let ascent = CTFontGetAscent(font).rounded(), descent = CTFontGetDescent(font).rounded()
+            let top = ascent + ((line - ascent - descent) / 2).rounded(.down)
+            above = max(above, top)
+            below = max(below, line - top)
         }
-        return words
+        return above + below
+    }
+
+    /// Where a separator cell puts its column's text: 0 left, 0.5 center, 1 right.
+    private static func align(_ bytes: UnsafeBufferPointer<UInt8>, _ cell: Range<Int>) -> CGFloat {
+        guard !cell.isEmpty, bytes[cell.upperBound - 1] == UInt8(ascii: ":") else { return 0 }
+        return bytes[cell.lowerBound] == UInt8(ascii: ":") && cell.count > 1 ? 0.5 : 1
     }
 
     /// The table's rows: each line's cells between its pipes (outer pipes optional), trimmed; a row of only

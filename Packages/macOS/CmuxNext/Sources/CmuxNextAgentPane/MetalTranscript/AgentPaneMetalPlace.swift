@@ -1,3 +1,4 @@
+import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import Foundation
 
@@ -14,7 +15,16 @@ import Foundation
 /// | anything else (a row React draws itself) | the newest message item at or before the anchor's `seq` |
 ///
 /// By its row the place is exact; by `seq` it can sit the drawn row's height off (verify 9fd0e4ac cold1: 115 px).
+///
+/// The table is for the records path's items. The page's own rows (``AgentPaneMetalRowSource/page``) say which row and
+/// record each stands for (``Row``), so there a place is React's as it is.
 nonisolated enum AgentPaneMetalPlace {
+    /// The transcript row an item draws, or a line of, and the record that row was made by.
+    struct Row: Equatable, Sendable {
+        var row: String
+        var seq: Int?
+    }
+
     enum Found: Equatable {
         /// The row itself, at this item index.
         case row(Int)
@@ -47,8 +57,7 @@ nonisolated enum AgentPaneMetalPlace {
             guard viewport.readerMoves == moves, let index = document.items.firstIndex(where: { $0.id == item }) else {
                 return false
             }
-            viewport.followsBottom = false
-            viewport.setOffset(document.top(of: document.firstBlock(ofItem: index)) + within, byReader: false)
+            viewport.setTop(item: index, within: within)
             return true
         }
     }
@@ -57,54 +66,87 @@ nonisolated enum AgentPaneMetalPlace {
     /// take their place (``AgentPaneMetalPageRows``): the item at the view's top and those above it, by the page's ids, each
     /// with how far its top is from the view's. nil for a reader at the bottom, who stays there.
     struct Reader {
-        private let marks: [(id: String, top: Double)]
+        private let marks: [(row: String, top: Double)]
 
         init?(_ viewport: TranscriptViewport) {
             let document = viewport.document
             guard !viewport.followsBottom, document.blockCount > 0 else { return nil }
             let top = Int(document.blocks[viewport.anchorBlock].item)
-            marks = stride(from: top, through: max(0, top - 40), by: -1).map { index in
-                (AgentPaneMetalPlace.pageRow(document.items[index].id),
-                 document.top(of: document.firstBlock(ofItem: index)) - viewport.offset)
+            marks = stride(from: top, through: max(0, top - 40), by: -1).compactMap { index in
+                AgentPaneMetalPlace.reactRow(document.items[index]).map {
+                    ($0, document.top(of: document.firstBlock(ofItem: index)) - viewport.offset)
+                }
             }
         }
 
-        func restore(among items: [TranscriptItem], in viewport: TranscriptViewport) {
-            let places = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-            guard let mark = marks.first(where: { places[$0.id] != nil }), let index = places[mark.id] else { return }
+        /// `rows`: what each of the page's `items` draws. A call is a line of its run's row there, by its own name.
+        func restore(among items: [TranscriptItem], rows: [String: Row], in viewport: TranscriptViewport) {
+            let wanted = Set(marks.map(\.row))
+            var places: [String: Int] = [:]
+            for (index, item) in items.enumerated() {
+                let call = item.id.hasPrefix("row:") ? String(item.id.dropFirst("row:".count)) : item.id
+                for name in [call, rows[item.id]?.row ?? call] where wanted.contains(name) && places[name] == nil { places[name] = index }
+            }
+            guard let mark = marks.first(where: { places[$0.row] != nil }), let index = places[mark.row] else { return }
             let document = viewport.document
             viewport.followsBottom = false
             viewport.setOffset(document.top(of: document.firstBlock(ofItem: index)) - mark.top, byReader: false)
         }
     }
 
-    /// The page's row for a records path item (the table above, the other way).
-    static func pageRow(_ item: String) -> String {
-        for (mark, prefix) in [("u", "user-"), ("a", "assistant-"), ("t", "activity-")] where item.hasPrefix(mark) {
-            let rest = item.dropFirst()
-            if rest.first?.isNumber == true { return prefix + rest }
-        }
-        return item.hasPrefix("c") ? String(item.dropFirst()) : item
-    }
-
-    static func find(_ anchor: AgentPaneScrollAnchor, in items: [TranscriptItem]) -> Found {
-        // The page's own rows (``AgentPaneMetalRowSource/page``) are by the ids React keeps places by.
-        if let index = items.firstIndex(where: { $0.id == anchor.rowId }) { return .row(index) }
-        if let index = row(anchor.rowId, in: items) { return .row(index) }
+    /// `rows`: what each of the page's own rows draws, by its id; empty for the records path's items.
+    static func find(_ anchor: AgentPaneScrollAnchor, in items: [TranscriptItem], rows: [String: Row] = [:]) -> Found {
+        let index = rows.isEmpty ? row(anchor.rowId, in: items) : items.firstIndex { rows[$0.id]?.row == anchor.rowId }
+        if let index { return .row(index) }
         guard let seq = anchor.seq else { return .notYet }
-        let seqs = items.map { item -> Int? in
-            for prefix in ["user-", "assistant-"] where item.id.hasPrefix(prefix) { return Int(item.id.dropFirst(prefix.count)) }
-            guard let first = item.id.first, "uat".contains(first) else { return nil }
-            return Int(item.id.dropFirst())
-        }
+        let seqs = items.map { rows.isEmpty ? self.seq($0) : rows[$0.id]?.seq }
         var best: (index: Int, seq: Int)?
         for (index, own) in seqs.enumerated() {
-            guard let own, own <= seq, own >= (best?.seq ?? 0) else { continue }
+            // The first line of a row that draws several: the distance is from its top.
+            guard let own, own <= seq, own > (best?.seq ?? -1) else { continue }
             best = (index, own)
         }
         // Read once a message at or after the place shows its records are in.
         guard let best, best.seq == seq || seqs.contains(where: { ($0 ?? 0) > seq }) else { return .notYet }
         return .seq(best.index)
+    }
+
+    /// Where the reader is in `viewport`, as React keeps it (the table above, the other way): the nearest row at or above
+    /// the view's top that both sides have (a message, a thought, a call), the distance from its top, and the nearest
+    /// record at or above it (React's `withRecord`). Nil in an empty chat or over its first such row. `estimated`: without
+    /// laying out what is above the view (``TranscriptViewport/depth(below:estimated:)``). `rows`: as in ``find(_:in:rows:)``.
+    static func anchor(in viewport: TranscriptViewport, rows: [String: Row] = [:], estimated: Bool = false) -> AgentPaneScrollAnchor? {
+        let document = viewport.document, items = document.items
+        guard document.blockCount > 0 else { return nil }
+        let above = stride(from: Int(document.blocks[viewport.anchorBlock].item), through: 0, by: -1)
+        for index in above {
+            guard let row = rows.isEmpty ? reactRow(items[index]) : rows[items[index].id]?.row else { continue }
+            var first = index
+            while first > 0, rows[items[first - 1].id]?.row == row { first -= 1 }
+            let seq = stride(from: first, through: 0, by: -1).lazy
+                .compactMap { rows.isEmpty ? self.seq(items[$0]) : rows[items[$0].id]?.seq }.first
+            return AgentPaneScrollAnchor(rowId: row, offset: viewport.depth(below: first, estimated: estimated), seq: seq)
+        }
+        return nil
+    }
+
+    /// The React row an item stands for; nil for a row only Metal has (a fold, an action row, a card) or one not shown.
+    private static func reactRow(_ item: TranscriptItem) -> String? {
+        guard item.title != MacAgentPaneMarks.hidden else { return nil }
+        let key = String(item.id.dropFirst())
+        switch item.id.first {
+        case "u": return item.role == .user && Int(key) != nil ? "user-" + key : nil
+        case "a": return "assistant-" + key
+        case "t": return Int(key) != nil ? "activity-" + key : nil
+        case "c": return key
+        default: return nil
+        }
+    }
+
+    /// The record an item was made by, when its id says (`u12`, `a14`, `t13`).
+    private static func seq(_ item: TranscriptItem) -> Int? {
+        guard let first = item.id.first, "uat".contains(first) else { return nil }
+        return Int(item.id.dropFirst())
     }
 
     private static func row(_ rowId: String, in items: [TranscriptItem]) -> Int? {

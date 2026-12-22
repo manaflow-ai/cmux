@@ -17,6 +17,9 @@ public protocol TranscriptPresenter: AnyObject {
     func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double
     /// Tool output lines shown before "N more lines" (Int.max: never fold).
     var toolFoldLines: Int { get }
+    /// Whether a closed fence's last line is left out when it is empty (`StreamingCode.tsx`: "a final newline as the end
+    /// of the last line, not an extra empty row").
+    var trimsFences: Bool { get }
     /// The colors `ColorIndex` values name, per appearance.
     func palette(dark: Bool) -> TranscriptPalette
     /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
@@ -31,14 +34,23 @@ public protocol TranscriptPresenter: AnyObject {
     /// The selection's fill when its ends sit in these items and blocks (a page fits its `::selection` to the
     /// surfaces under it); `ColorRole.selection` for the default.
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex
+    /// How wide `block`'s line runs unwrapped, its padding inside the box it scrolls in included: `bytes` is its text.
+    /// Asked once for each line of a box whose lines scroll sideways together (``SidewaysBox/shared``).
+    func lineWidth(_ block: Block, bytes: UnsafeBufferPointer<UInt8>) -> CGFloat
+    /// Whether an item's output lines scroll sideways in a box that grows by its thumb's lane when they run past it: its
+    /// last line is then laid out knowing how wide they run (``BlockLayoutContext/runWidth``).
+    func keepsLane(_ item: TranscriptItem) -> Bool
 }
 
 public extension TranscriptPresenter {
     var toolFoldLines: Int { 12 }
+    var trimsFences: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
     func accessibilityKind(_ item: TranscriptItem) -> String? { nil }
     func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? { nil }
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex { ColorRole.selection.rawValue }
+    func lineWidth(_ block: Block, bytes: UnsafeBufferPointer<UInt8>) -> CGFloat { 0 }
+    func keepsLane(_ item: TranscriptItem) -> Bool { false }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the
@@ -96,20 +108,25 @@ public enum TextLayoutEngine {
     /// Breaks `builder`'s string into lines of at most `width` (no wrapping: one line per newline), from `top`, and
     /// reads back the glyphs CoreText chose (fallback fonts included). The shared text path of every presenter.
     /// `hanging`: each wrapped line after the first starts that far in and is that much narrower (CSS
-    /// `padding-inline-start: 2ch; text-indent: -2ch`).
+    /// `padding-inline-start: 2ch; text-indent: -2ch`). `asPage`: lines end where the pane's page ends them
+    /// (``PageLineBreaks``), not where CoreText would.
     public static func layout(_ builder: DisplayBuilder, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
-                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0) -> TextLayout {
+                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, asPage: Bool = false) -> TextLayout {
         let text = TypesetText(builder, inlineCode: inlineCode)
         return layout(text, range: NSRange(location: 0, length: text.length), fonts: fonts, left: left, top: top,
-                      width: width, lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCode, hanging: hanging)
+                      width: width, lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCode, hanging: hanging,
+                      breaks: asPage && wrap ? PageLineBreaks(builder.string) : nil)
     }
 
     /// Lays out `range` of `text` alone at its own place (a table's cell): its lines keep their indices into the
     /// whole string, so one display text covers every piece, as a page's table is one run of text to select.
+    /// `breaks`: where its lines may end (nil: CoreText's own choice). `align`: how far across the room left on its line
+    /// each one starts (0 left, 0.5 center, 1 right). `codeLine`: how much taller a line with inline code is.
     public static func layout(_ text: TypesetText, range: NSRange, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
-                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0) -> TextLayout {
+                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, breaks: PageLineBreaks? = nil,
+                              align: CGFloat = 0, codeLine: CGFloat = 0) -> TextLayout {
         let builder = text.builder
         var result = TextLayout(bottom: top, string: builder.string, links: builder.links)
         let end = min(NSMaxRange(range), text.length)
@@ -118,8 +135,9 @@ public enum TextLayoutEngine {
         var cursorY = top
         while start < end {
             let indent = result.lines.isEmpty ? 0 : hanging
-            let suggested = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, width - indent)))
-                : BlockLayout.forcedBreak(builder.string.string as NSString, from: start)
+            let room = Double(max(20, width - indent))
+            let suggested = !wrap ? BlockLayout.forcedBreak(builder.string.string as NSString, from: start)
+                : breaks?.count(typesetter, from: start, to: end, width: room) ?? CTTypesetterSuggestLineBreak(typesetter, start, room)
             let count = max(1, min(suggested, end - start))
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
@@ -127,7 +145,8 @@ public enum TextLayoutEngine {
                 - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
             let height = lineHeight.height(ascent: ascent, descent: descent)
             let baseline = cursorY + (height - (ascent + descent)) / 2 + ascent
-            let laid = LaidLine(origin: CGPoint(x: left + indent, y: baseline), ascent: ascent, descent: descent, top: cursorY,
+            let x = left + indent + max(0, width - indent - lineWidth) * align
+            let laid = LaidLine(origin: CGPoint(x: x, y: baseline), ascent: ascent, descent: descent, top: cursorY,
                                 bottom: cursorY + height, line: line, range: NSRange(location: start, length: count))
             result.lines.append(laid)
             result.maxLineWidth = max(result.maxLineWidth, lineWidth + indent)
@@ -135,6 +154,7 @@ public enum TextLayoutEngine {
                                      rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
                                      inlineCode: inlineCode)
             cursorY += height
+            if codeLine != 0, hasInlineCode(builder.string, NSRange(location: start, length: count)) { cursorY += codeLine }
             start += count
         }
         result.bottom = cursorY
@@ -145,6 +165,14 @@ public enum TextLayoutEngine {
             }
         }
         return result
+    }
+
+    private static func hasInlineCode(_ string: NSAttributedString, _ range: NSRange) -> Bool {
+        var found = false
+        string.enumerateAttribute(TranscriptAttribute.inlineCode, in: range) { value, _, stop in
+            if value != nil { found = true; stop.pointee = true }
+        }
+        return found
     }
 
     /// Lines a block of `bytes` characters takes at `columns` characters a line, plus its hard line breaks.

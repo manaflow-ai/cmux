@@ -2,6 +2,7 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
+import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
@@ -49,15 +50,20 @@ final class AgentPaneMetalPageReplay {
     let side: AgentPaneMetalSide
     /// The scripts the app ran in the page.
     private let scripts: AsyncStream<String>
+    private let solo: TunableStore?
 
-    /// A chat of fixture `name` in a new pane of `size`, its Metal half on. `session`: an earlier replay's chat, opened again.
-    init(_ name: String, session: String? = nil, size: NSSize = NSSize(width: 800, height: 600), incognito: Bool = false) throws {
+    /// A chat of fixture `name` (none: the test posts its rows) in a new pane of `size`, its Metal half on. `session`: an
+    /// earlier replay's chat, opened again, `wake` what its pane held then. `solo`: Metal only, by the pick in this store.
+    init(_ name: String?, session: String? = nil, size: NSSize = NSSize(width: 800, height: 600), incognito: Bool = false,
+         wake: AgentPaneWakeState? = nil, solo: TunableStore? = nil) throws {
         let id = session ?? "page-rows-\(UUID().uuidString)"
         self.session = id
-        steps = try Self.steps(name, session: id)
+        self.solo = solo
+        steps = try name.map { try Self.steps($0, session: id) } ?? []
         let file = try #require(AgentPageTestRoot.page)
         let model = AgentPaneModel(host: NoHost(), sessionId: id)
         model.sendIsIncognito = { incognito }
+        model.pendingWake = wake
         pane = try #require(AgentPaneView(model: model, source: .bundled(file), pageHost: true, testRoot: true, chromium: nil))
         let (stream, sent) = AsyncStream.makeStream(of: String.self)
         scripts = stream
@@ -81,7 +87,11 @@ final class AgentPaneMetalPageReplay {
         }
     }
 
-    func layOut(_ size: NSSize) { _ = AgentPaneMetalSide.split(pane, NSRect(origin: .zero, size: size)) }
+    func layOut(_ size: NSSize) {
+        let frame = NSRect(origin: .zero, size: size)
+        guard let solo else { _ = AgentPaneMetalSide.split(pane, frame); return }
+        AgentPaneMetalSoloTests.with(solo, prototype: true) { _ = AgentPaneMetalSide.split(pane, frame) }
+    }
 
     var document: TranscriptDocument { side.view.surface.document }
 
@@ -100,7 +110,13 @@ final class AgentPaneMetalPageReplay {
             try AgentPaneMetalStreamReplay.frame(["jsonrpc": "2.0", "method": "_acpmux/event", "params": $0])
         })
         await side.feed?.settled()
-        for post in step.posts { #expect(await self.post(post) == false, "the app lost the page's list at \(label)") }
+        for post in step.posts { await takes(post) }
+    }
+
+    /// Sends the app one post that follows the last one, and waits for what it draws.
+    func takes(_ batch: String) async {
+        let lost = await post(batch)
+        #expect(lost == false, "the app lost the page's list")
         await drawn()
     }
 

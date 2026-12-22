@@ -6,6 +6,12 @@ import Foundation
 /// message's line or an inbox group. A row shown only under another (`parents`) is a stub while any row over it is
 /// closed, so each open or close is a replace of the rows it shows or hides and the reader keeps their place.
 nonisolated extension AgentPaneMetalRecords {
+    /// The code cards of message `id` the reader wraps, by where each one's fence opens.
+    func wrappedCards(_ id: String) -> [Int] {
+        let key = "wrap:" + id + MacAgentPaneMarks.field
+        return opened.compactMap { $0.hasPrefix(key) ? Int($0.dropFirst(key.count)) : nil }
+    }
+
     /// `child` shows only while `parent` (and every row over it) is open.
     mutating func nest(_ child: String, under parent: String) {
         guard parents[child] == nil else { return }
@@ -31,14 +37,14 @@ nonisolated extension AgentPaneMetalRecords {
     /// The reader pressed a fold, a tool row, an edit card or a message (`toggle`): it opens or closes in place, each
     /// changed row a replace, so the reader keeps their place.
     mutating func toggle(_ id: String) -> [Op] {
-        // A message's code Wrap lines: its fences wrap (the pane keeps it per block; here per message).
+        // Wrap lines: a Shell card's (`wrap:<item>`, a flag in the call's title), or a code card's (the item, then
+        // `field` and the place its fence opens in the message).
         if id.hasPrefix("wrap:") {
-            let itemID = String(id.dropFirst("wrap:".count))
             if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
+            let itemID = id.dropFirst("wrap:".count).prefix { $0 != Character(MacAgentPaneMarks.field) }
             guard let index = items.firstIndex(where: { $0.id == itemID }) else { return [] }
-            // A Shell card's Wrap lines flips its output (a flag in the call's title); a message's wraps its code.
             items[index].title = items[index].kind == .tool ? shellTitle(items[index])
-                : opened.contains(id) ? MacAgentPaneMarks.wrapped : ""
+                : MacAgentPaneMarks.wrapTitle(items[index].title, cards: wrappedCards(items[index].id))
             return [.replace(index, items[index])]
         }
         // An edit card's file row (fold the file to its row) and its Wrap lines: the card's flags (``editTitle``).

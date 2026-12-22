@@ -22,12 +22,13 @@ extension TranscriptDocument {
             starts.append(start + scanned.count)
             var own: [Block] = []
             BlockScanner.scan(item: item, itemIndex: Int32(range.lowerBound + offset), from: 0, fence: nil,
-                              foldLines: presenter.toolFoldLines, into: &own)
+                              foldLines: presenter.toolFoldLines, trims: presenter.trimsFences, into: &own)
             markItemEdges(&own, item: range.lowerBound + offset)
             scanned += own
         }
         let moved = new.count - range.count, delta = scanned.count - (end - start)
         items.replaceSubrange(range, with: new)
+        lineRuns.splice(range, count: new.count)
         itemStarts.replaceSubrange(range, with: starts)
         if delta != 0 { for later in (range.lowerBound + new.count)..<itemStarts.count { itemStarts[later] += delta } }
         blocks.replaceSubrange(start..<end, with: scanned)
