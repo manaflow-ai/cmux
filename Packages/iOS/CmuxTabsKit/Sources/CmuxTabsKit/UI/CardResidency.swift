@@ -177,32 +177,41 @@ final class CardResidency {
     }
 }
 
-/// A grid card, in the tree only while its slot is built (or a gesture or
-/// the zoom holds it). The card's view is made in this body, so an unbuilt
-/// card costs the grid's body nothing (a built value per card was made for
-/// all 80 cards on every zoom frame). An unbuilt card is still in the
-/// accessibility tree: a bare element in its slot, named after its tab, that
-/// opens it, so swiping through the cards with VoiceOver reaches every tab
-/// (scrolling to one builds it).
-struct ResidentCard<Content: View>: View {
-    let slot: CardSlot
-    let held: Bool
-    let standIn: CardStandIn
-    let content: () -> Content
+/// The grid as of its last run, for its cards' actions (`TabOverview.live`). Not observed: a run
+/// of the grid that changes only its flags (interactive, the hidden card) re-runs no card, and a
+/// card's tap or swipe reads them here when it happens.
+@MainActor
+final class GridCardLive<Source: TabsDataSource> {
+    var grid: TabOverview<Source>?
+}
 
-    init(slot: CardSlot, held: Bool, standIn: CardStandIn, @ViewBuilder content: @escaping () -> Content) {
-        self.slot = slot
-        self.held = held
-        self.standIn = standIn
-        self.content = content
-    }
+/// One grid card: built (`TabOverview.builtCard`) while its slot is built or something holds
+/// it, its stand-in otherwise. Equal from one run of the grid to the next unless its model
+/// changed: the grid's body runs at a zoom's start, at its arrival and at Done (its flags
+/// change), and before this every card's view had new closures, so SwiftUI ran all of them
+/// again, 150 bodies with their stand-ins' accessibility for a tap in a 150-tab workspace (the
+/// tap's turn was 100 ms there against 50 with 6 tabs). What a card observes (its slot, the
+/// swipes, the source's card) and its environment still run it on their own.
+struct GridCardView<Source: TabsDataSource>: View, Equatable {
+    let model: GridCardModel
+    let slot: CardSlot
+    let live: GridCardLive<Source>
+    /// Read so a theme change runs the card again (it draws with the grid's theme).
+    @Environment(\.tabsKitTheme) private var theme
 
     var body: some View {
-        if slot.built || held {
-            content()
-        } else {
-            standIn
+        let _ = theme
+        if let grid = live.grid {
+            if slot.built || model.held {
+                grid.builtCard(model)
+            } else {
+                grid.standIn(model)
+            }
         }
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model == rhs.model && lhs.slot === rhs.slot && lhs.live === rhs.live
     }
 }
 

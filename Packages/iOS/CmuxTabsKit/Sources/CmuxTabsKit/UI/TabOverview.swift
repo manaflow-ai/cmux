@@ -266,6 +266,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     @State private var menuActions = MenuActions<OverviewMenuAction>()
     /// Which cards are in the tree (`CardResidency`).
     @State private var residency = CardResidency()
+    /// The grid as of its last run, for its cards' actions: a card is not run again when only
+    /// the grid's flags changed (`GridCardView`), so its actions read them here when they run.
+    @State private var live = GridCardLive<Source>()
     /// The grid is on screen (opening, shown or closing).
     var isVisible = true
     /// The grid is at rest (no zoom running): cards off screen are built
@@ -280,6 +283,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     var body: some View {
         let tabs = source.tabs
         bindMenuActions()
+        live.grid = self
         return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
@@ -404,12 +408,17 @@ struct TabOverview<Source: TabsDataSource>: View {
         .onChange(of: isVisible, initial: true) { _, visible in residency.setVisible(visible) }
         .onChange(of: isSettled, initial: true) { _, settled in residency.setSettled(settled) }
         // The grid can go while selecting (a tab opened from elsewhere): the header comes back.
-        .onDisappear { endSelecting() }
+        // `live` lets its copy of the grid go (it holds the source), and takes it again on return.
+        .onDisappear { [live] in
+            endSelecting()
+            live.grid = nil
+        }
         // The grid rests (settled, still for a few frames, nothing left to build):
         // the source may draw costly cards now, never in a frame the grid
         // itself needs.
-        .onAppear { [residency, source] in
+        .onAppear { [residency, source, live] in
             residency.idleSink = { [weak source] idle in source?.overviewIdleChanged(idle) }
+            if live.grid == nil { live.grid = self }
         }
     }
 
@@ -438,17 +447,30 @@ struct TabOverview<Source: TabsDataSource>: View {
         return cards
     }
 
-    /// An unbuilt card's accessibility element, named as its built card is.
-    private func standIn(_ tab: TabsKitTab, rect: CGRect, pinned: Bool) -> CardStandIn {
-        let label = pinned ? "\(tab.title), Pinned" : "\(tab.title), tab"
+    /// What one card draws besides what it observes on its own (its slot, the swipes,
+    /// the source's card) and its environment: two runs of the grid give equal values unless this
+    /// card's own state changed (`GridCardView`).
+    private func cardModel(_ card: GridCard) -> GridCardModel {
+        GridCardModel.make(tab: card.tab, index: card.index, departedRect: card.departed?.rect, layout: layout,
+                           hiddenTabId: hiddenTabId, chrome: chrome, dragging: dragging,
+                           held: holds(card.tab.id), selecting: selecting, selection: selection,
+                           canReorder: source.supportsReordering)
+    }
+
+    /// An unbuilt card's accessibility element, named as its built card is. Its actions go
+    /// through `live`, so they act on the grid as it is when they run.
+    func standIn(_ m: GridCardModel) -> CardStandIn {
+        let id = m.tab.id
+        let label = m.pinned ? "\(m.tab.title), Pinned" : "\(m.tab.title), tab"
+        let live = live
         // Select Tabs: the element toggles the card and says its state, as a built card's does.
-        if selecting {
-            return CardStandIn(label: label, rect: rect, open: { selection.toggle(tab.id) }, close: nil,
-                               selected: selection.contains(tab.id))
+        if m.selecting {
+            return CardStandIn(label: label, rect: m.rect, open: { live.grid?.toggleSelected(id) }, close: nil,
+                               selected: m.selected)
         }
-        return CardStandIn(label: label, rect: rect,
-                           open: { [onSelect] in onSelect(tab.id) },
-                           close: pinned ? nil : { Task { _ = await closeTapped(tab.id) } })
+        return CardStandIn(label: label, rect: m.rect,
+                           open: { live.grid?.onSelect(id) },
+                           close: m.pinned ? nil : { Task { _ = await live.grid?.closeTapped(id) } })
     }
 
     /// A card kept built outside the band: a gesture or the zoom owns it.
@@ -457,18 +479,21 @@ struct TabOverview<Source: TabsDataSource>: View {
     }
 
     /// One grid card with its tap, long press and swipe; pinned tabs are
-    /// capsules in the pinned area.
+    /// capsules in the pinned area. Equal from one run of the grid to the next unless its own
+    /// state changed: a flag of the grid's (the zoom's start, its arrival) re-runs the grid's body
+    /// and none of its cards.
     // perf-hot: O(1) per card per grid body; cards off the keep band are not built tabs-grid-residency
     @ViewBuilder private func gridCardView(_ card: GridCard) -> some View {
         let id = card.tab.id
-        if card.departed == nil, card.index < layout.pinned {
-            ResidentCard(slot: residency.slot(id), held: holds(id),
-                         standIn: standIn(card.tab, rect: layout.card(card.index), pinned: true)) { pinnedCardView(card.tab, index: card.index) }
+        let model = cardModel(card)
+        if model.pinned {
+            GridCardView(model: model, slot: residency.slot(id), live: live)
+                .equatable()
                 .zIndex(Double(card.index))
                 .transition(.opacity)
         } else {
-            ResidentCard(slot: residency.slot(id), held: card.departed != nil || holds(id),
-                         standIn: standIn(card.tab, rect: card.departed?.rect ?? layout.card(card.index), pinned: false)) { tabCardView(card) }
+            GridCardView(model: model, slot: residency.slot(id), live: live)
+                .equatable()
                 // Explicit stacking in grid order: cards crossing in a reflow
                 // keep their order.
                 .zIndex(swipes.isDeparting(id) ? 20_000 : swipes.isRaised(id) ? 10_000 : Double(card.index))
@@ -487,32 +512,95 @@ struct TabOverview<Source: TabsDataSource>: View {
         return CGRect(x: card.width - inset - side, y: inset, width: side, height: side)
     }
 
-    @ViewBuilder private func tabCardView(_ card: GridCard) -> some View {
-        let tab = card.tab, index = card.index
-        let r = card.departed?.rect ?? layout.card(index)
-        let copy = { DepartingCard(id: tab.id, tab: tab, rect: r) }
-        TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
-                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
-                radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting,
-                selected: selecting ? selection.contains(tab.id) : nil, closeOpacity: chrome.closeOpacity,
-                titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
-                contentHidden: tab.id == hiddenTabId,
-                onOpen: { if selecting { selection.toggle(tab.id) } else { onSelect(tab.id) } },
-                onClose: { Task { _ = await closeTapped(tab.id) } }) {
+    // MARK: A card's actions, run on the grid as it is when they run (`live`)
+
+    func toggleSelected(_ id: String) { selection.toggle(id) }
+
+    func cardOpened(_ id: String) {
+        if selecting { selection.toggle(id) } else { onSelect(id) }
+    }
+
+    func cardTapped(_ id: String) {
+        if selecting { selection.toggle(id) }
+        else if gridInteractive { onSelect(id) } else if swipeInteractive { onQueueSelect(id) }
+    }
+
+    func pinnedTapped(_ id: String) {
+        if selecting { selection.toggle(id) } else if gridInteractive { onSelect(id) }
+    }
+
+    func cardTouchedDown(_ id: String) {
+        if !selecting { source.warmAhead(id) }
+    }
+
+    func cardMenu(_ tab: TabsKitTab) -> [[CardMenuEntry]] { selecting ? [] : menuSections(tab) }
+
+    func setDragging(_ id: String?) { dragging = id }
+
+    func cardPanned(_ tab: TabsKitTab, rect r: CGRect, _ phase: CardSwipePhase) {
+        guard gridInteractive || tab.id != hiddenTabId, !selecting else { return }
+        let rm = UIAccessibility.isReduceMotionEnabled
+        guard CardGestures.swipeAllowed(card: tab.id, pressed: nil, reordering: dragging) else {
+            if swipes.isRaised(tab.id), !swipes.isDeparting(tab.id) { swipes.cancel(tab.id, reduceMotion: rm) }
+            return
+        }
+        let swipes = swipes, source = source, onClose = onClose, onSelect = onSelect
+        switch phase {
+        case .changed(let dx):
+            swipes.track(tab.id, translation: dx, reduceMotion: rm, cardWidth: r.width,
+                         onFling: { swipes.countHold = $0 ? max(1, source.tabs.count - 1) : nil })
+        case .ended(_, let v):
+            swipes.release(tab.id, velocity: v, card: r, reduceMotion: rm,
+                           departing: { DepartingCard(id: tab.id, tab: tab, rect: r) },
+                           onCommit: { swipes.countHold = max(1, source.tabs.count - 1) }) {
+                let closed = await onClose(tab.id)
+                // Safari opens the last tab when a swipe leaves only one.
+                if closed, source.tabs.count == 1, let last = source.tabs.first { onSelect(last.id) }
+                return closed
+            }
+        case .cancelled: swipes.cancel(tab.id, reduceMotion: rm)
+        }
+    }
+
+    func cardMenuPreview(_ tab: TabsKitTab, card r: CGRect, scale: CGFloat) -> AnyView {
+        AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius,
+                                page: layout.wholePageCards ? layout.size : nil,
+                                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
             source.card(for: tab)
                 .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
         }
+            .environment(\.tabsKitTheme, theme))
+    }
+
+    /// A built card: drawn from `m` (and what the card observes), its actions through `live`.
+    @ViewBuilder func builtCard(_ m: GridCardModel) -> some View {
+        if m.pinned { pinnedCardView(m) } else { tabCardView(m) }
+    }
+
+    @ViewBuilder private func tabCardView(_ m: GridCardModel) -> some View {
+        let tab = m.tab, id = m.tab.id, r = m.rect
+        let live = live, swipes = swipes
+        TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
+                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
+                radius: layout.cardRadius, closeInset: closeInset, showsClose: !m.selecting,
+                selected: m.selecting ? m.selected : nil, closeOpacity: m.closeOpacity,
+                titleOpacity: m.titleOpacity, titleOffset: m.titleOffset,
+                contentHidden: m.contentHidden,
+                onOpen: { live.grid?.cardOpened(id) },
+                onClose: { Task { _ = await live.grid?.closeTapped(id) } }) {
+            source.card(for: tab)
+                .offset(y: -source.cardContentOffset(for: id, visibleHeight: layout.cardPageHeight))
+        }
         // Under its lifted long-press preview, and while it is dragged to
         // another slot (the dragged card is the card), the card is hidden.
-        .opacity(swipes.menuCard == tab.id || dragging == tab.id ? 0 : 1)
+        .opacity(swipes.menuCard == id || m.dragged ? 0 : 1)
         .overlay(alignment: .topLeading) {
-            if selecting {
-                let selected = selection.contains(tab.id)
+            if m.selecting {
                 if layout.adaptiveColumns {
-                    IPadSelectionMark(selected: selected, size: r.size, radius: layout.cardRadius, inset: closeInset)
+                    IPadSelectionMark(selected: m.selected, size: r.size, radius: layout.cardRadius, inset: closeInset)
                 } else {
                     // Where the close button is outside the mode, and concentric with it.
-                    SelectionMark(selected: selected, width: r.width, height: r.height, radius: layout.cardRadius,
+                    SelectionMark(selected: m.selected, width: r.width, height: r.height, radius: layout.cardRadius,
                                   inset: closeInset - (SelectionCheck.side - theme.metrics.cardClose) / 2)
                 }
             }
@@ -522,78 +610,47 @@ struct TabOverview<Source: TabsDataSource>: View {
         .overlay(alignment: .topLeading) {
             CardInteraction(
                 card: r.size, radius: layout.cardRadius,
-                passThrough: selecting ? nil : closeHitRect(card: r.size),
-                menu: { selecting ? [] : menuSections(tab) },
-                preview: { scale in
-                    AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius,
-                                            page: layout.wholePageCards ? layout.size : nil,
-                                            shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
-                        source.card(for: tab)
-                            .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
-                    }
-                        .environment(\.tabsKitTheme, theme))
-                },
-                dragKey: selecting || !source.supportsReordering ? nil : tab.id,
-                onMenu: { open in swipes.menuChanged(tab.id, open) },
-                onTouchDown: { if !selecting { source.warmAhead(tab.id) } },
-                onTap: {
-                    if selecting { selection.toggle(tab.id) }
-                    else if gridInteractive { onSelect(tab.id) } else if swipeInteractive { onQueueSelect(tab.id) }
-                },
-                onPan: { phase in
-                    guard gridInteractive || tab.id != hiddenTabId, !selecting else { return }
-                    let rm = UIAccessibility.isReduceMotionEnabled
-                    guard CardGestures.swipeAllowed(card: tab.id, pressed: nil, reordering: dragging) else {
-                        if swipes.isRaised(tab.id), !swipes.isDeparting(tab.id) { swipes.cancel(tab.id, reduceMotion: rm) }
-                        return
-                    }
-                    switch phase {
-                    case .changed(let dx):
-                        swipes.track(tab.id, translation: dx, reduceMotion: rm, cardWidth: r.width,
-                                     onFling: { swipes.countHold = $0 ? max(1, source.tabs.count - 1) : nil })
-                    case .ended(_, let v):
-                        swipes.release(tab.id, velocity: v, card: r, reduceMotion: rm, departing: copy,
-                                       onCommit: { swipes.countHold = max(1, source.tabs.count - 1) }) {
-                            let closed = await onClose(tab.id)
-                            // Safari opens the last tab when a swipe leaves only one.
-                            if closed, source.tabs.count == 1, let last = source.tabs.first { onSelect(last.id) }
-                            return closed
-                        }
-                    case .cancelled: swipes.cancel(tab.id, reduceMotion: rm)
-                    }
-                },
-                onDragStart: { dragging = tab.id },
-                onDragEnd: { dragging = nil },
+                passThrough: m.selecting ? nil : closeHitRect(card: r.size),
+                menu: { live.grid?.cardMenu(tab) ?? [] },
+                preview: { scale in live.grid?.cardMenuPreview(tab, card: r, scale: scale) ?? AnyView(EmptyView()) },
+                dragKey: m.selecting || !m.canReorder ? nil : id,
+                onMenu: { open in swipes.menuChanged(id, open) },
+                onTouchDown: { live.grid?.cardTouchedDown(id) },
+                onTap: { live.grid?.cardTapped(id) },
+                onPan: { phase in live.grid?.cardPanned(tab, rect: r, phase) },
+                onDragStart: { live.grid?.setDragging(id) },
+                onDragEnd: { live.grid?.setDragging(nil) },
                 accessibility: UIDevice.current.userInterfaceIdiom == .pad ? .init(
                     label: "\(tab.title), tab",
-                    selected: selecting ? selection.contains(tab.id) : nil,
-                    close: selecting ? nil : { Task { _ = await closeTapped(tab.id) } }
+                    selected: m.selecting ? m.selected : nil,
+                    close: m.selecting ? nil : { Task { _ = await live.grid?.closeTapped(id) } }
                 ) : nil)
             .frame(width: r.width, height: r.height + theme.metrics.titleRow)
         }
-        .opacity(swipes.opacity(tab.id))
+        .opacity(swipes.opacity(id))
         // Lifted about the card's centre while swiped (× 1.093).
-        .scaleEffect(swipes.scale(tab.id), anchor: UnitPoint(x: 0.5, y: r.height / 2 / max(1, r.height + 25)))
-        .offset(x: r.minX + swipes.offset(tab.id), y: r.minY)
+        .scaleEffect(swipes.scale(id), anchor: UnitPoint(x: 0.5, y: r.height / 2 / max(1, r.height + 25)))
+        .offset(x: r.minX + swipes.offset(id), y: r.minY)
     }
 
-    @ViewBuilder private func pinnedCardView(_ tab: TabsKitTab, index: Int) -> some View {
-        let r = layout.card(index)
+    @ViewBuilder private func pinnedCardView(_ m: GridCardModel) -> some View {
+        let tab = m.tab, id = m.tab.id, r = m.rect
+        let live = live, swipes = swipes, theme = theme
         PinnedCard(title: tab.title, systemImage: tab.systemImage, width: r.width, height: r.height,
-                   selected: selecting ? selection.contains(tab.id) : nil)
-            .opacity(swipes.menuCard == tab.id ? 0 : 1)
+                   selected: m.selecting ? m.selected : nil)
+            .opacity(swipes.menuCard == id ? 0 : 1)
             .overlay {
                 CardInteraction(
                     card: r.size, radius: r.height / 2, passThrough: nil,
-                    menu: { selecting ? [] : menuSections(tab) },
+                    menu: { live.grid?.cardMenu(tab) ?? [] },
                     preview: { scale in
                         AnyView(PinnedCard(title: tab.title, systemImage: tab.systemImage, width: r.width * scale, height: r.height * scale, selected: nil)
                             .environment(\.tabsKitTheme, theme))
                     },
                     dragKey: nil,
-                    onMenu: { open in swipes.menuChanged(tab.id, open) },
-                    onTouchDown: { if !selecting { source.warmAhead(tab.id) } },
-                    onTap: { if selecting { selection.toggle(tab.id) } else if gridInteractive { onSelect(tab.id) } },
+                    onMenu: { open in swipes.menuChanged(id, open) },
+                    onTouchDown: { live.grid?.cardTouchedDown(id) },
+                    onTap: { live.grid?.pinnedTapped(id) },
                     onPan: { _ in }, onDragStart: {}, onDragEnd: {})
             }
             .offset(x: r.minX, y: r.minY)
@@ -740,7 +797,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     }
 
     /// A card's ✕ (or the menu's Close Tab): the count waits for the reflow.
-    private func closeTapped(_ id: TabsKitTab.ID) async -> Bool {
+    func closeTapped(_ id: TabsKitTab.ID) async -> Bool {
         #if DEBUG
         GridReflowLog.shared.begin(kind: "close")
         #endif
