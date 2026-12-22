@@ -489,13 +489,18 @@ class SwiftTestCompileGateTest(unittest.TestCase):
                 self.assertNotIn("swift-test-compile", ci_steps.nightly_gate_steps(t, [path], ["linux"]))
 
     def run_step(self, verdicts: dict[str, str], plan: str = "Packages/macOS/CmuxNext CmuxNextAppTests\n",
-                 event: dict | None = None, seconds: int = 0):
+                 event: dict | None = None, seconds: int = 0, event_name: str = "",
+                 extra_env: dict[str, str] | None = None):
         """Run the step's script in a two-commit repository whose plan and fleet reader are fakes; VERDICTS maps
         'head' and 'base' to the reader's word."""
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-                   "GIT_COMMITTER_EMAIL": "t@t", "CI_TOOLS": str(root / "tools"), "GITHUB_EVENT_PATH": ""}
+                   "GIT_COMMITTER_EMAIL": "t@t", "CI_TOOLS": str(root / "tools"), "GITHUB_EVENT_PATH": "",
+                   "GITHUB_EVENT_NAME": event_name}
+            env.pop("CI_SWIFT_TEST_COMPILE_HANDOFF", None)
+            if extra_env:
+                env.update(extra_env)
             (root / "tools").mkdir()
             if event is not None:
                 (root / "tools" / "event.json").write_text(json.dumps(event))
@@ -563,6 +568,40 @@ class SwiftTestCompileGateTest(unittest.TestCase):
         self.assertEqual(late.returncode, 0, late.stdout + late.stderr)
         self.assertIn("too little to read the base", late.stdout)
         self.assertEqual(len(late.reads), 1, late.reads)
+
+    def test_pull_request_hands_off_wait_to_controller(self) -> None:
+        got = self.run_step({"head": "handed_off"}, event=self.PR_EVENT, event_name="pull_request")
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("::notice title=Swift test compile::", got.stdout)
+        self.assertNotIn("::warning", got.stdout)
+        self.assertEqual(len(got.reads), 1, got.reads)
+        self.assertIn("--handoff", got.reads[0].split())
+        self.assertIn("--pr", got.reads[0].split())
+
+    def test_push_event_and_opt_out_do_not_hand_off(self) -> None:
+        push_got = self.run_step({"head": "pass"}, event=self.PR_EVENT, event_name="push")
+        self.assertEqual(push_got.returncode, 0, push_got.stdout + push_got.stderr)
+        self.assertNotIn("--handoff", push_got.reads[0].split())
+
+        opt_out = self.run_step(
+            {"head": "pass"},
+            event=self.PR_EVENT,
+            event_name="pull_request",
+            extra_env={"CI_SWIFT_TEST_COMPILE_HANDOFF": "0"},
+        )
+        self.assertEqual(opt_out.returncode, 0, opt_out.stdout + opt_out.stderr)
+        self.assertNotIn("--handoff", opt_out.reads[0].split())
+
+        # Base comparison never passes --handoff even when head read fails on a push.
+        base_got = self.run_step({"head": "fail", "base": "pass"}, event_name="push")
+        self.assertEqual(base_got.returncode, 1, base_got.stdout + base_got.stderr)
+        self.assertEqual(len(base_got.reads), 2, base_got.reads)
+        self.assertNotIn("--handoff", base_got.reads[1].split())
+
+    def test_swift_test_compile_is_not_reusable(self) -> None:
+        # A handed_off exit 0 must never be stored in StepResults as a cached pass.
+        step = ci_steps.load().steps["swift-test-compile"]
+        self.assertFalse(ci_steps.reusable(step))
 
 
 class NightlyGateTest(unittest.TestCase):
