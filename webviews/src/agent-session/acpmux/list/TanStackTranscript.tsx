@@ -1351,6 +1351,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       origin,
     ],
   );
+  const scrollOffsetRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     placedLayoutRef.current = placedLayout;
     originRef.current = origin;
@@ -1360,6 +1361,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     boxHeightRef.current = box.height;
     topInsetRef.current = topInset;
     contentStartRef.current = contentStart;
+    scrollOffsetRef.current = virtualizer.scrollOffset;
   });
 
   // Compute mounted ranges: while positioning is pending (initial open or chat switch), project
@@ -1393,8 +1395,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   ]);
   const mountedRanges = mountedPlan.ranges;
   useLayoutEffect(() => {
-    scrollWarmTracker.commit(mountedPlan.warm, scroller.current?.scrollTop);
-  }, [scrollWarmTracker, mountedPlan.warm]);
+    scrollWarmTracker.commit(mountedPlan.warm, virtualizer.scrollOffset ?? lastScrollTopRef.current);
+  }, [scrollWarmTracker, mountedPlan.warm, virtualizer.scrollOffset]);
 
   // Refine stack room and running-turn tail room (`listStackRoom.ts` / `listTailRoom.ts`) from
   // measured geometry before callbacks capture `stackTracker` / `tailTracker` so React Compiler
@@ -2436,72 +2438,80 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const holdChanged = Math.abs(holdOffset - prevHoldOffsetRef.current) > 0.5;
     prevHoldOffsetRef.current = holdOffset;
 
-    if (canAdjust && el && el.clientHeight > 0 && !userScrollIntent(el).isScrollbarDragging()) {
-      const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
-      const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
+    if (canAdjust && el && !userScrollIntent(el).isScrollbarDragging()) {
       // Visual start of row 0 shifts by `-holdOffset` while TanStack Virtual defers a wheel-time
       // prepend adjustment; clamping against raw `olderRoomPx` snapped the viewport downward by `+holdOffset`.
       const effectiveOlderFloor = Math.max(0, olderRoomPx - holdOffset);
-      const ceiling = Math.max(effectiveOlderFloor, totalH - newerRoomRef.current - viewH);
       const pinned = pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null;
-      let nextTop: number | undefined;
-      if (pinned && olderChanged) {
-        const pinnedIdx = rowIndexOf(rows, pinned.rowId);
-        if (pinnedIdx !== undefined) {
-          const measurements = virtualApi.getMeasurements();
-          const item = pinnedIdx < measurements.length ? measurements[pinnedIdx] : undefined;
-          if (item) {
-            nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - pinned.screenY));
+      const structuralChange = edgeKeysChanged || olderChanged || holdChanged;
+      let resolvedPreCommitCandidate: ReturnType<typeof resolvePreCommitCandidate> = null;
+      if (!(pinned && olderChanged) && preCommit && preCommit.sessionId === sessionId) {
+        const measurements = virtualApi.getMeasurements();
+        resolvedPreCommitCandidate = resolvePreCommitCandidate(preCommit, rows, rowIndexOf, (idx) =>
+          idx < measurements.length ? measurements[idx]!.start - holdOffset : undefined,
+        );
+      }
+      const needsDomAdjustmentCheck =
+        (Boolean(pinned) && olderChanged) ||
+        (resolvedPreCommitCandidate !== null &&
+          (structuralChange ||
+            Math.abs(resolvedPreCommitCandidate.postCommitStart - resolvedPreCommitCandidate.preCommitStart) > 0.5)) ||
+        (resolvedPreCommitCandidate === null && olderChanged) ||
+        effectiveOlderFloor > 0.5;
+      if (needsDomAdjustmentCheck && el.clientHeight > 0) {
+        const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
+        const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
+        const ceiling = Math.max(effectiveOlderFloor, totalH - newerRoomRef.current - viewH);
+        let nextTop: number | undefined;
+        if (pinned && olderChanged) {
+          const pinnedIdx = rowIndexOf(rows, pinned.rowId);
+          if (pinnedIdx !== undefined) {
+            const measurements = virtualApi.getMeasurements();
+            const item = pinnedIdx < measurements.length ? measurements[pinnedIdx] : undefined;
+            if (item) {
+              nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - pinned.screenY));
+            }
           }
-        }
-      } else {
-        let resolvedPreCommit = false;
-        if (preCommit && preCommit.sessionId === sessionId) {
-          const measurements = virtualApi.getMeasurements();
-          const resolved = resolvePreCommitCandidate(preCommit, rows, rowIndexOf, (idx) =>
-            idx < measurements.length ? measurements[idx]!.start - holdOffset : undefined,
-          );
-          if (resolved) {
-            resolvedPreCommit = true;
+        } else {
+          if (resolvedPreCommitCandidate && preCommit) {
             nextTop = computeRelativeAnchorTarget({
               snapshot: {
                 ...preCommit,
-                rowId: resolved.rowId,
-                preCommitStart: resolved.preCommitStart,
+                rowId: resolvedPreCommitCandidate.rowId,
+                preCommitStart: resolvedPreCommitCandidate.preCommitStart,
               },
-              postCommitStart: resolved.postCommitStart,
+              postCommitStart: resolvedPreCommitCandidate.postCommitStart,
               liveScrollTop: el.scrollTop,
               olderRoomPx: effectiveOlderFloor,
               ceiling,
-              structuralChange: edgeKeysChanged || olderChanged || holdChanged,
+              structuralChange,
             });
-          }
-        }
-        if (!resolvedPreCommit && olderChanged) {
-          const anchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
-          const anchorIdx = anchor ? rowIndexOf(rows, anchor.rowId) : undefined;
-          if (anchor && anchorIdx !== undefined) {
-            const measurements = virtualApi.getMeasurements();
-            const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
-            if (item) {
-              nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - anchor.screenY));
+          } else if (olderChanged) {
+            const anchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
+            const anchorIdx = anchor ? rowIndexOf(rows, anchor.rowId) : undefined;
+            if (anchor && anchorIdx !== undefined) {
+              const measurements = virtualApi.getMeasurements();
+              const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
+              if (item) {
+                nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - anchor.screenY));
+              }
+            } else if (!edgeKeysChanged) {
+              nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
             }
-          } else if (!edgeKeysChanged) {
-            nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
+          }
+          // Even if all visible pre-commit candidates collapsed without `olderChanged`, never leave
+          // the viewport stranded inside the blank `olderRoom` spacer above `rows[0]`.
+          if (nextTop === undefined && effectiveOlderFloor > 0.5 && el.scrollTop < effectiveOlderFloor - 0.5) {
+            nextTop = Math.min(ceiling, effectiveOlderFloor);
           }
         }
-        // Even if all visible pre-commit candidates collapsed without `olderChanged`, never leave
-        // the viewport stranded inside the blank `olderRoom` spacer above `rows[0]`.
-        if (nextTop === undefined && effectiveOlderFloor > 0.5 && el.scrollTop < effectiveOlderFloor - 0.5) {
-          nextTop = Math.min(ceiling, effectiveOlderFloor);
+        if (nextTop !== undefined && Math.abs(el.scrollTop - nextTop) > 0.5) {
+          const landed = writeProgrammaticScrollTop(el, nextTop, "anchor");
+          applySubpixelLift(landed - nextTop);
+          const synced = landed > 0 || nextTop === 0 ? landed : nextTop;
+          virtualApi.syncOffset(synced);
+          minimapPlaced.current?.(nextTop);
         }
-      }
-      if (nextTop !== undefined && Math.abs(el.scrollTop - nextTop) > 0.5) {
-        const landed = writeProgrammaticScrollTop(el, nextTop, "anchor");
-        applySubpixelLift(landed - nextTop);
-        const synced = landed > 0 || nextTop === 0 ? landed : nextTop;
-        virtualApi.syncOffset(synced);
-        minimapPlaced.current?.(nextTop);
       }
     }
 
@@ -2953,11 +2963,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (!el) return;
       // Never let hidden-tab layout clamps or zero-height background frames corrupt scroll tracking
       // or disengage live-edge following (e.g., rapid Chat <-> Terminal tab switching).
-      const clientH = el.clientHeight;
+      // During React layout commits (`!fromScrollEvent`), reading `clientHeight`/`scrollTop`/`scrollHeight`
+      // right after DOM mutations forces a full synchronous style+layout pass. Reuse tracked geometry
+      // once measured; genuine scroll events still read live DOM coordinates.
+      const useTrackedGeometry =
+        !fromScrollEvent && boxMeasuredRef.current && boxHeightRef.current > 0 && lastClientSizeRef.current.h > 0;
+      const clientH = useTrackedGeometry ? boxHeightRef.current : el.clientHeight;
       if (fromScrollEvent && (releasedRef.current || clientH <= 0 || el.ownerDocument.visibilityState === "hidden")) {
         return;
       }
-      let top = el.scrollTop;
+      let top = useTrackedGeometry ? (scrollOffsetRef.current ?? lastScrollTopRef.current) : el.scrollTop;
       const prevTop = lastScrollTopRef.current;
       lastScrollTopRef.current = top;
       const delta = top - prevTop;
@@ -2974,7 +2989,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const matchedOwnWrite = matchedIdx >= 0;
       if (fromScrollEvent && matchedOwnWrite) ring.splice(0, matchedIdx + 1);
       const viewH = clientH > 0 ? clientH : box.height;
-      let scrollH = el.scrollHeight;
+      let scrollH = useTrackedGeometry
+        ? Math.max(virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight)
+        : el.scrollHeight;
       let domMaxTop = Math.max(0, scrollH - viewH);
       const isLayoutBottomClamp =
         fromScrollEvent &&
@@ -3915,7 +3932,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }
   useLayoutEffect(() => {
     stackOpenedRef.current = stackRoom.opened;
-    const viewTop = Math.max(0, (scroller.current?.scrollTop ?? 0) - contentStart);
+    const trackedTop =
+      boxMeasuredRef.current && lastClientSizeRef.current.h > 0
+        ? (virtualizer.scrollOffset ?? lastScrollTopRef.current)
+        : (scroller.current?.scrollTop ?? lastScrollTopRef.current);
+    const viewTop = Math.max(0, trackedTop - contentStart);
     const stackStale = stack.space > 0 && !tookSession && stack.chat !== sessionId;
     if (stackStale) {
       stackTracker.reset(sessionKey);
