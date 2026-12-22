@@ -88,6 +88,42 @@ struct SidebarMetalPinTests {
         #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing after the stream")
     }
 
+    /// A streamed change draws its rows before the turn's commit (`drawAhead`), and the frame after only places them.
+    /// Regression: the rows drew inside the display link's tick, a turn of its own, so AppKit committed and laid out the
+    /// window twice each frame (n500 stream on cmux19: CPU p95 old 5.2 ms, Metal 11.7; frame p95 8.3 ms, Metal 16.7).
+    @Test func aStreamedChangeDrawsBeforeTheTurnCommits() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        settle(metal)
+
+        let engine = metal.view.engine
+        let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(3).map(\.id)
+        try #require(ids.count == 3, "the n500 pose shows \(ids.count) workspaces to change")
+        // The display link idles (it pauses after a few still frames; only the flush starts it again), so no tick can
+        // draw the change before the turn's own flush does.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let ahead = metal.counters.rowsDrawnAhead
+        subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed), .unread(id: ids[2], 4)])
+        // The turn ends: the flush observer flushes and draws ahead, before any tick.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let drawnAhead = metal.counters.rowsDrawnAhead - ahead
+        _ = metal.view.surface.renderImage()
+        print("METALAHEAD drawnAhead=\(drawnAhead) frameLayouts=\(engine.lastFrame.syncLayouts)")
+        #expect(drawnAhead >= ids.count, "the turn drew \(drawnAhead) of the \(ids.count) changed rows before it committed")
+        #expect(engine.lastFrame.syncLayouts == 0, "the frame laid out \(engine.lastFrame.syncLayouts) rows itself")
+        #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing after the stream")
+    }
+
     /// One run loop turn for the list's apply, then the Metal list's flush and a frame.
     private func settle(_ metal: SidebarMetalList) {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))

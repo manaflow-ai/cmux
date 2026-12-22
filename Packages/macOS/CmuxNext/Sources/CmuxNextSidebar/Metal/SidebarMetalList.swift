@@ -43,6 +43,8 @@ final class SidebarMetalList {
         var looksReplayed = 0, looksRecorded = 0
         /// Main thread time in `flush` and in drawing rows (`draw`), milliseconds: the sum and the longest one.
         var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
+        /// Rows drawn before the turn's commit (`drawAhead`), not in the display link's tick.
+        var rowsDrawnAhead = 0
     }
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
@@ -135,7 +137,10 @@ final class SidebarMetalList {
         list.addSubview(shelf, positioned: .below, relativeTo: nil)
         // Once per run loop turn, ahead of AppKit's display pass and Core Animation's commit (order 2,000,000), so the
         // Metal rows and the list's own views (the card, the rename field) change in the same frame.
-        flushObserver = MainRunLoopObserver(activities: .beforeWaiting, order: 1_000_000) { [weak self] _ in self?.runScheduledFlush() }
+        flushObserver = MainRunLoopObserver(activities: .beforeWaiting, order: 1_000_000) { [weak self] _ in
+            self?.runScheduledFlush()
+            self?.drawAhead()
+        }
         layoutDirty = true
         contentDirty = true
         flush()

@@ -42,6 +42,16 @@ extension SidebarMetalList {
         }
     }
 
+    /// Draws the rows the next frame shows now, before the turn's commit (`flushObserver`): a row changed or scrolled in
+    /// lays its template out in the turn that changed it and commits with the list's own views, as today's row views do.
+    /// Drawn in the display link's tick, the templates changed in a turn of their own, and AppKit laid out, displayed and
+    /// walked the window's layers a second time each frame (n500 stream on cmux19: its display cycle 1,114 samples
+    /// against 465 for today's views; CPU p95 old 5.2 ms, Metal 11.7).
+    func drawAhead() {
+        guard view.surface.wantsFrame else { return }
+        counters.rowsDrawnAhead += view.engine.layOutVisible()
+    }
+
     private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) {
         let view = template(for: row.key, in: list)
         let frame = list.frame(for: row)

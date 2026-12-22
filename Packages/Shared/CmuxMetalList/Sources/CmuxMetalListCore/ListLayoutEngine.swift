@@ -699,18 +699,21 @@ public final class ListLayoutEngine {
         return first..<min(items.count, last + 1)
     }
 
-    /// Builds the frame for `time`: advances motion, lays out what is about to show (on this thread only what the
-    /// background has not done), and places every drawn row.
-    public func frame(at time: Double) -> ListFrame {
-        advance(to: time)
-        needsDisplay = false
-        counters.frames += 1
-        var frame = ListFrame()
-        frame.time = now
-        frame.viewportSize = CGSize(width: width, height: viewportHeight)
+    /// Lays out the rows the next frame shows (the overscanned range) now, so a presenter that lays a row out with its
+    /// own views does it in the turn that changed the row, ahead of the host's commit; the frame then only places them.
+    /// Laid out inside the display link's tick, the views a row was laid out with changed in a turn of their own, and
+    /// the host committed and laid out its window a second time each frame (the Mac sidebar's n500 stream on cmux19:
+    /// AppKit's display cycle 1,114 samples against 465 for its own views). Returns how many rows it laid out.
+    @discardableResult
+    public func layOutVisible() -> Int {
         var sync = 0
+        _ = layOutRange(sync: &sync)
+        counters.syncLayouts += sync
+        return sync
+    }
 
-        // Lay out the overscanned range; settle the offset if estimates above the anchor turned exact.
+    /// Lays out the overscanned range; settles the offset if estimates above the anchor turned exact.
+    private func layOutRange(sync: inout Int) -> Range<Int> {
         var range = visibleRange(offset: scroller.offset)
         for _ in 0..<3 {
             let anchor = anchorRow()
@@ -723,6 +726,20 @@ public final class ListLayoutEngine {
             if next == range { break }
             range = next
         }
+        return range
+    }
+
+    /// Builds the frame for `time`: advances motion, lays out what is about to show (on this thread only what the
+    /// background has not done), and places every drawn row.
+    public func frame(at time: Double) -> ListFrame {
+        advance(to: time)
+        needsDisplay = false
+        counters.frames += 1
+        var frame = ListFrame()
+        frame.time = now
+        frame.viewportSize = CGSize(width: width, height: viewportHeight)
+        var sync = 0
+        let range = layOutRange(sync: &sync)
         frame.offset = scroller.offset
         frame.contentHeight = contentHeight
         let offset = scroller.offset
