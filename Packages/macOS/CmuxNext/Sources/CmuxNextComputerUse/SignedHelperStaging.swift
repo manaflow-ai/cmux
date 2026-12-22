@@ -48,15 +48,12 @@ nonisolated struct SignedHelperStaging: Sendable {
         var stamp: @Sendable (URL) -> Stamp?
         /// Whether `copy` passes the signature check that `source` passed.
         var verify: @Sendable (_ copy: URL, _ source: URL) -> Bool
-        /// Pre-warms macOS Gatekeeper silently on a freshly verified copy before swap, so spawning
-        /// the helper does not pop CoreServicesUIAgent's "Verifying..." window and steal focus.
         var scan: @Sendable (URL) async -> Void = { _ in }
         /// Drops every privacy row of a helper bundle id no build uses any more (System Settings
         /// lists one row per id).
         var forget: @Sendable (_ bundleID: String) async -> Void = { _ in }
 
-        /// Copies with ditto, checks a copy against its source's own designated requirement, and
-        /// pre-warms Gatekeeper silently with gktool scan before swapping in.
+        /// Copies with ditto, checks its signature, and pre-warms Gatekeeper.
         static let system = Operations(copy: { await SignedHelperStaging.ditto($0, $1) },
                                        stamp: { SignedHelperStaging.readStamp($0) },
                                        verify: { copy, source in SignedHelperStaging.satisfiesDesignatedRequirement(copy, of: source) },
@@ -208,8 +205,6 @@ nonisolated struct SignedHelperStaging: Sendable {
             logger.error("helper copy: the copy of \(source.path, privacy: .public) did not pass its signature check")
             return nil
         }
-        // Warm Gatekeeper silently before swapping in: same-volume rename keeps syspolicyd's
-        // assessment cache hit so first spawn never pops "Verifying..." and steals focus.
         await operations.scan(copy)
         // Swap the new copy in, so a launch never sees a half-written helper;
         // the old copy then sits in the staging folder, which the defer removes.
