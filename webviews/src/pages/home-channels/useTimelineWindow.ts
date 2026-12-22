@@ -88,6 +88,10 @@ class TimelineMetrics {
 export interface WindowRow {
   key: string;
   estimate: number;
+  /** A newly appended row that represents someone else's message. */
+  unread?: boolean;
+  /** This row is the newest message row, excluding drafts and separators. */
+  latest?: boolean;
 }
 
 export interface WindowItem {
@@ -103,6 +107,12 @@ export interface TimelineWindow {
   scroller: RefObject<HTMLDivElement | null>;
   /** Each rendered row's ref (the row element carries `data-key`). */
   measure: (element: HTMLElement | null) => (() => void) | undefined;
+  /** True after the reader has left the newest content. */
+  behind: boolean;
+  /** New message rows appended while the reader was behind the newest content. */
+  unreadCount: number;
+  /** Move to the newest content and resume following it. */
+  jumpToLatest(): void;
   /** The scroller's scroll handler; true when the reader reached the top (load older). */
   onScroll(): boolean;
 }
@@ -124,6 +134,7 @@ export function useTimelineWindow(
   focus?: string,
 ): TimelineWindow {
   const [metrics] = useState(() => new TimelineMetrics());
+  const [navigation, setNavigation] = useState({ behind: false, unreadCount: 0 });
   const snapshot = useSyncExternalStore(metrics.subscribe, metrics.getSnapshot);
   const scroller = useRef<HTMLDivElement | null>(null);
   const { starts, total } = useMemo(() => layout(rows, snapshot.heights), [rows, snapshot.heights]);
@@ -144,6 +155,8 @@ export function useTimelineWindow(
     atBottom: true,
     anchor: undefined as { key: string; offset: number } | undefined,
     focused: undefined as string | undefined,
+    latestKey: undefined as string | undefined,
+    unreadCount: 0,
   });
   const anchorFor = useCallback(
     (element: HTMLElement) => {
@@ -171,8 +184,19 @@ export function useTimelineWindow(
       const first = state.conversation === undefined;
       state.conversation = conversation;
       state.atBottom = true;
+      state.latestKey = undefined;
+      state.unreadCount = 0;
+      if (!first) setNavigation({ behind: false, unreadCount: 0 });
       // The new rows re-render from estimates and re-measure; this effect runs again after that.
       if (!first) metrics.reset();
+    }
+    const latestKey = rows.find((row) => row.latest)?.key;
+    if (latestKey !== state.latestKey) {
+      const oldIndex = state.latestKey === undefined ? -1 : rows.findIndex((row) => row.key === state.latestKey);
+      const appended = rows.slice(oldIndex + 1).reduce((count, row) => count + (row.unread ? 1 : 0), 0);
+      if (state.atBottom) state.unreadCount = 0;
+      else if (oldIndex >= 0) state.unreadCount += appended;
+      state.latestKey = latestKey;
     }
     const focusIndex = focus && focus !== state.focused ? rows.findIndex((row) => row.key === focus) : -1;
     if (focusIndex >= 0) {
@@ -193,7 +217,24 @@ export function useTimelineWindow(
     state.anchor = anchorFor(element);
     // Sync, before paint: the window renders the rows at the new position in the same frame.
     metrics.readScroll(element, true);
+    setNavigation((current) =>
+      current.behind === !state.atBottom && current.unreadCount === state.unreadCount
+        ? current
+        : { behind: !state.atBottom, unreadCount: state.unreadCount },
+    );
   }, [rows, conversation, focus, starts, total, metrics, anchorFor]);
+
+  const jumpToLatest = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const state = memory.current;
+    state.atBottom = true;
+    state.anchor = undefined;
+    state.unreadCount = 0;
+    element.scrollTop = element.scrollHeight;
+    metrics.readScroll(element, true);
+    setNavigation({ behind: false, unreadCount: 0 });
+  }, [metrics]);
 
   return {
     items,
@@ -206,8 +247,17 @@ export function useTimelineWindow(
       const state = memory.current;
       state.atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
       state.anchor = anchorFor(element);
+      if (state.atBottom) state.unreadCount = 0;
       metrics.readScroll(element);
+      setNavigation((current) =>
+        current.behind === !state.atBottom && current.unreadCount === state.unreadCount
+          ? current
+          : { behind: !state.atBottom, unreadCount: state.unreadCount },
+      );
       return element.scrollTop < LOAD_OLDER_PX;
     },
+    behind: navigation.behind,
+    unreadCount: navigation.unreadCount,
+    jumpToLatest,
   };
 }
