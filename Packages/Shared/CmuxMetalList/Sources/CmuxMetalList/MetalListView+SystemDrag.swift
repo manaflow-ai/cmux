@@ -18,10 +18,13 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         scrollView.addInteraction(UIDropInteraction(delegate: self))
     }
 
-    /// The row a system drag would lift at `point` (this view's coordinates), if it may be lifted.
+    /// The row a system drag would lift at `point` (this view's coordinates), if it may be lifted. Only asks
+    /// (`listMayDrag`): the lift itself is `beginDrag`'s, as the session begins, and a host that takes the lift in
+    /// `listCanDrag` refused that second ask, so no row lifted (WorkspacesMetalParityUITests at 0351d178).
     public func systemDragRow(at point: CGPoint) -> String? {
         guard dragEnabled, !engine.isDragging, let visible = engine.row(at: point), let row = visible.row else { return nil }
-        return engine.dragDelegate?.listCanDrag(row) ?? row.isDraggable ? row.id : nil
+        let may = engine.dragDelegate.map { $0.listMayDrag(row) } ?? row.isDraggable
+        return may ? row.id : nil
     }
 
     // MARK: Drag

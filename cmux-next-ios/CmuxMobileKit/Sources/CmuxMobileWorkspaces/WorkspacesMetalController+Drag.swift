@@ -19,12 +19,11 @@ private let dragLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces
 /// where the row lands.
 extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     func listCanDrag(_ row: ListRow) -> Bool {
-        guard rowDrag.map({ $0.began || $0.dropped }) != true, let item = items[row.id], case .row = item,
-              let section = shownSections.first(where: { $0.items.contains(row.id) })?.id,
-              actions?.canDrag?(section, item) == true else {
+        guard let lift = liftable(row) else {
             dragLog.debug("lift refused \(row.id, privacy: .public)")
             return false
         }
+        let (item, section) = lift
         if renamingID != nil { endRenameField(commit: true) }
         closeSwipe(animated: false)
         var drag = RowDrag(id: row.id, item: item, section: section)
@@ -33,6 +32,17 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         rowDragBegan += 1
         dragLog.debug("lift \(row.id, privacy: .public) in \(section, privacy: .public)")
         return true
+    }
+
+    /// Whether the row would lift, nothing taken: the system drag asks as the finger rests, before the lift.
+    func listMayDrag(_ row: ListRow) -> Bool { liftable(row) != nil }
+
+    /// The row's item and section when it may lift: a workspace row, no drag under way, and the owner agrees.
+    private func liftable(_ row: ListRow) -> (WorkspacesListItem, String)? {
+        guard rowDrag.map({ $0.began || $0.dropped }) != true, let item = items[row.id], case .row = item,
+              let section = shownSections.first(where: { $0.items.contains(row.id) })?.id,
+              actions?.canDrag?(section, item) == true else { return nil }
+        return (item, section)
     }
 
     func listValidateDrop(_ proposal: ListDropProposal, dragging: ListItem, over: ListItem) -> ListDropProposal? {

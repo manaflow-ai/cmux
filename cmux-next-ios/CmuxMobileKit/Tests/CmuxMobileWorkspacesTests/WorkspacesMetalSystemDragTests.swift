@@ -30,13 +30,15 @@ import UIKit
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
-        let actions = WorkspacesCollectionActions(
+        var actions = WorkspacesCollectionActions(
             row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
             content: { _, _ in AnyView(EmptyView()) },
             menu: { _, _ in nil },
             swipe: { _, _ in nil },
             refresh: nil
         )
+        // The owner's answer, as the app gives it: rows lift, nothing else does.
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
         var model = WorkspacesApplyPerFrameTests.model(6, version: 1)
         model.items["title.recent"] = .title("Workspaces")
         model.sections[0].items.insert("title.recent", at: 0)
@@ -53,11 +55,21 @@ import UIKit
 
         let rows = list.engine.drawnRows
         let row = try #require(rows.first { $0.id == WorkspacesListModel.rowID("w2") })
-        #expect(list.systemDragRow(at: CGPoint(x: row.frame.midX, y: row.frame.midY)) == row.id)
+        let point = CGPoint(x: row.frame.midX, y: row.frame.midY)
         let title = try #require(rows.first { $0.id == "title.recent" })
         #expect(list.systemDragRow(at: CGPoint(x: title.frame.midX, y: title.frame.midY)) == nil, "a title does not lift")
         list.dragEnabled = false
-        #expect(list.systemDragRow(at: CGPoint(x: row.frame.midX, y: row.frame.midY)) == nil)
+        #expect(list.systemDragRow(at: point) == nil)
+        list.dragEnabled = true
+
+        // The system asks as the finger rests, then the session lifts the row. The ask takes nothing: when it was
+        // the owner's `listCanDrag`, which takes the lift, the lift that followed was refused and no row lifted
+        // (the parity UI test at 0351d178: no gesture moved a row).
+        #expect(list.systemDragRow(at: point) == row.id)
+        #expect(list.systemDragRow(at: point) == row.id, "asking again still finds it")
+        #expect(list.engine.beginDrag(rowID: row.id, at: point), "the lift after the ask")
+        #expect(list.engine.draggedRowID == row.id)
+        list.engine.endDrag(drop: false)
     }
 }
 #endif
