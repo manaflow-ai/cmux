@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5110075242001",
+  "notes": "notes/5110075242001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87875,
+      "title": "perf(sidebar): eliminate 500ms workspace group collapse delay while preserving double-click rename",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87875/hv-ea63a2185306-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
