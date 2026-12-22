@@ -97,6 +97,8 @@ struct RemoteLayerOwnElementTests {
         defer { window.close() }
         helper.send(try element())
         try await Session.until { isOwn(session) }
+        // One that owes an answer for 3 s is not responding: it has no element in cmux's tree, and is told no place.
+        try await answer(helper, session)
         let box = NSView(frame: window.contentView?.bounds ?? .zero)
         window.contentView?.addSubview(box)
         box.addSubview(session.view)
@@ -104,6 +106,7 @@ struct RemoteLayerOwnElementTests {
         func told() -> Bool {
             let place = helper.messages.compactMap {
                 switch $0 {
+                case .hello(let hello), .surface(_, .hello(let hello)): hello.geometry
                 case .geometry(let place), .surface(_, .geometry(let place)): place
                 default: nil
                 }
@@ -111,7 +114,7 @@ struct RemoteLayerOwnElementTests {
             let now = window.convertToScreen(session.view.convert(session.view.bounds, to: nil))
             return place.map { abs($0.screenX - now.minX) < 0.01 && abs($0.screenY - now.minY) < 0.01 } ?? false
         }
-        try await Session.until { told() }
+        try await Session.until { told() }  // from `hello`: the pane did not move
         window.setFrameOrigin(NSPoint(x: window.frame.minX + 30, y: window.frame.minY + 20))
         #expect(!told())
         try await Session.until { told() }
