@@ -24,6 +24,7 @@ const env: MetalEnv = {
   turnOpen: () => false,
   toggleTurn: () => {},
   fork: undefined,
+  recordOf: () => undefined,
   now: Date.now,
 };
 

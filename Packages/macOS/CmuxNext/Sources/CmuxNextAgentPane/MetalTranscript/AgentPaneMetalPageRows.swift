@@ -190,7 +190,7 @@ final class AgentPaneMetalPageRows {
         guard watcher == nil else { return }
         let first = AgentPaneMetalRowSource.current
         // task-owner: this side's watcher of the Metal transcript rows pick, for the side's lifetime (DEBUG)
-        watcher = Task { @MainActor [weak self] in
+        watcher = Task { [weak self] in
             var last = first
             for await pick in ObservationStream({ AgentPaneMetalRowSource.current }) where pick != last {
                 last = pick

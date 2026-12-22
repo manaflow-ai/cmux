@@ -1,11 +1,12 @@
 // The posts the page sends for a few invented chats, as the app's tests replay them
 // (CmuxNextAgentPaneTests `AgentPaneMetalPageRowsTests`): one fixture a chat, its steps in order, each
-// with the posts the page made for it and, for a press in the app, the press it answers.
+// with the chat's records up to it, the posts the page made of them and, for a press in the app, the
+// press it answers.
 import { metalRowsHarness } from "./metalRowsHarness";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
 
-type Step = { label: string; press?: { id: string; action: string }; posts: MetalBatch[] };
+type Step = { label: string; press?: { id: string; action: string }; records: SimScenario["events"]; posts: MetalBatch[] };
 export type PostsFixture = { session: string; steps: Step[] };
 
 /** What to do next: go to the last step of a longer build of the same chat, or press a row. */
@@ -87,12 +88,18 @@ export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixtur
   const pane = await metalRowsHarness(scenario);
   try {
     const steps: Step[] = [];
+    let seen = 0;
     for (const go of goes) {
       const from = pane.app.batches.length;
       const row = go.press?.(pane.app.rows);
       if (row) await pane.press(row.id, row.toggle);
       else await pane.at(go.to!);
-      steps.push({ label: go.label, ...(row && { press: { id: row.id, action: row.toggle! } }), posts: pane.app.batches.slice(from) });
+      const at = scenario.steps[go.to ?? 0];
+      const seq = at?.type === "event" ? at.seq : 0;
+      const records = row ? [] : scenario.events.filter((event) => event.seq > seen && event.seq <= seq);
+      seen = Math.max(seen, seq);
+      const press = row && { press: { id: row.id, action: row.toggle! } };
+      steps.push({ label: go.label, ...press, records, posts: pane.app.batches.slice(from) });
     }
     const first = pane.app.batches[0]!.g;
     for (const step of steps) step.posts = step.posts.map((post) => ({ ...post, g: post.g - first + 1 }));

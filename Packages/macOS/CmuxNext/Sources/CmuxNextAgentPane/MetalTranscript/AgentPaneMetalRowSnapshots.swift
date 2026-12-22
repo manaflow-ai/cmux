@@ -54,7 +54,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
     /// The app's folder for them, once it made its state files.
     @MainActor func useAppDisk() {
         guard disk == nil, let anchors = AgentPaneScrollAnchors.shared, let file = anchors.file else { return }
-        disk = anchors.files.tails(in: file.deletingLastPathComponent().appending(path: Self.directoryName))
+        disk = anchors.files.tails(in: file.deletingLastPathComponent().appending(path: Self.directoryName, directoryHint: .isDirectory))
     }
 
     // MARK: Keeping
