@@ -283,11 +283,11 @@ struct SidebarMetalDragParityTests {
         let metal = try #require(run.list.metal)
         let w2 = try run.row(Self.ws("w2"))
         try run.drag(Self.ws("w1")) { card in w2.y + w2.height / 2 + 1 - card.maxY }
-        #expect(metal.hides(Self.ws("w1"), in: run.list), "the carried row still draws in the Metal list")
+        #expect(metal.leavesSlot(Self.ws("w1"), in: run.list), "the carried row still draws in the Metal list")
         for view in run.list.rowViews.values where view.superview === run.list {
             #expect(view.layer?.isHidden == true || view.key == run.list.stuckHeader?.key, "\(view.key) still draws itself")
         }
         run.drop()
-        #expect(!metal.hides(Self.ws("w1"), in: run.list))
+        #expect(!metal.leavesSlot(Self.ws("w1"), in: run.list))
     }
 }

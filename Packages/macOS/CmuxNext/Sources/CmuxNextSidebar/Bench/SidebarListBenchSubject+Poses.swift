@@ -121,6 +121,7 @@ public extension SidebarListBenchSubject {
             "rows": topRowStates(),
             "shown_views": shownRowViews(),
             "shelf_alpha": list.metal.map { [Double($0.shelf.alphaValue), Double($0.shelf.layer?.opacity ?? -1)] } ?? [],
+            "metal_frame": metalFrameState(),
         ]
     }
 

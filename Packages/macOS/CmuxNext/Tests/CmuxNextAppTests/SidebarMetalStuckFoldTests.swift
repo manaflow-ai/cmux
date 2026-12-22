@@ -72,7 +72,7 @@ struct SidebarMetalStuckFoldTests {
             let placed = metal.view.engine.lastFrame.rows.filter { $0.id == id }
             let content = metal.view.engine.item(id).map { String(describing: $0.row.content) } ?? "-"
             print("METALSELFOLD \(moment) top=\(top.key) selected=\(String(describing: list.selectedRowKey)) "
-                  + "collapsed=\(top.isCollapsed) placed=\(placed.count) hides=\(metal.hides(top.key, in: list)) "
+                  + "collapsed=\(top.isCollapsed) placed=\(placed.count) hides=\(metal.leavesSlot(top.key, in: list)) "
                   + "view=\(list.rowViews[top.key].map { "hidden=\($0.isHidden)/\($0.layer?.isHidden ?? false) super=\($0.superview.map { "\(type(of: $0))" } ?? "-")" } ?? "none") "
                   + "content=\(content)")
             #expect(drawnTwice(list, metal).isEmpty, "rows drawn by their view and the Metal list at once (\(moment))")
@@ -116,7 +116,7 @@ struct SidebarMetalStuckFoldTests {
     /// The rows whose own view shows in the window while the Metal list draws them too.
     func drawnTwice(_ list: SidebarListView, _ metal: SidebarMetalList) -> [SidebarRowKey] {
         shownRowViews(list).compactMap { view in
-            guard list.displayed.row(for: view.key) != nil, !metal.hides(view.key, in: list) else { return nil }
+            guard list.displayed.row(for: view.key) != nil, !metal.leavesSlot(view.key, in: list) else { return nil }
             return view.key
         }
     }
@@ -137,7 +137,7 @@ struct SidebarMetalStuckFoldTests {
 
     func report(_ moment: String, _ list: SidebarListView, _ metal: SidebarMetalList, stuckBefore: SidebarRowKey?) {
         let shown = shownRowViews(list).map { view in
-            "\(view.key)@\(Int(view.frame.minY)) super=\(view.superview.map { "\(type(of: $0))" } ?? "-") metalHides=\(metal.hides(view.key, in: list))"
+            "\(view.key)@\(Int(view.frame.minY)) super=\(view.superview.map { "\(type(of: $0))" } ?? "-") metalHides=\(metal.leavesSlot(view.key, in: list))"
         }
         let groupViews = list.rowViews.filter { if case .group = $0.key { true } else { false } }.map { key, view in
             "\(key) hidden=\(view.isHidden)/\(view.layer?.isHidden ?? false) alpha=\(view.alphaValue) super=\(view.superview.map { "\(type(of: $0))" } ?? "-") pill=\(String(describing: (view as? GroupHeaderRowView)?.pill.backgroundColor))"

@@ -170,13 +170,13 @@ struct SidebarMetalRereadTests {
         #expect(metal.needsFlush, "a header that sticks scheduled no Metal flush")
         metal.flush()
         _ = metal.view.surface.renderImage()
-        #expect(metal.hides(.group(g), in: run.list), "the Metal list draws the stuck header under its view")
+        #expect(metal.leavesSlot(.group(g), in: run.list), "the Metal list draws the stuck header under its view")
         run.list.stuckHeader = nil
         #expect(metal.needsFlush, "a stuck header that let go scheduled no Metal flush")
         let before = metal.view.engine.counters.rowsLaidOut
         metal.flush()
         _ = metal.view.surface.renderImage()
-        #expect(!metal.hides(.group(g), in: run.list), "the Metal list still leaves the header that let go to its view")
+        #expect(!metal.leavesSlot(.group(g), in: run.list), "the Metal list still leaves the header that let go to its view")
         #expect(metal.view.engine.counters.rowsLaidOut > before, "the header that let go kept the empty drawing it had while stuck")
     }
 
