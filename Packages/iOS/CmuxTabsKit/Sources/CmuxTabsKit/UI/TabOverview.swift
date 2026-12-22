@@ -246,6 +246,12 @@ struct CardCloseButton: View {
         .allowsHitTesting(closeOpacity > 0.5 && !contentHidden)
         .accessibilityLabel("Close")
         .accessibilityHint(Text("Closes \(title)"))
+        // Named on the button itself, not through its glyph's symbol: the glyph's name reached the
+        // button only when the whole card ran again after the grid arrived. A card drawn during
+        // the zoom (only its close button runs as the chrome fades in, `GridCardView`) came out
+        // as a bare "Close" with the glyph a separate element, and UI tests that find a card by
+        // its close button found none (TabGridEdgesUITests, TabPreviewStillsUITests).
+        .accessibilityIdentifier("xmark")
         .accessibilityHidden(closeOpacity < 0.5)
         .accessibilitySortPriority(-1)
     }
