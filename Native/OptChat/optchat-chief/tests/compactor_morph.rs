@@ -126,8 +126,14 @@ fn run_probe(real: bool) {
                 .args([
                     "--ignored",
                     "--exact",
-                    "startup_probe_uses_the_real_daemon_after_link",
+                    "compactor_morph::startup_probe_uses_the_real_daemon_after_link",
                 ]);
+        } else {
+            // The integration binary also contains the rest of the Chief suite.
+            cmd.args([
+                "--exact",
+                "compactor_morph::a_morph_probe_does_not_open_a_pi_or_opencode_session",
+            ]);
         }
         let status = cmd
             .env("TEST_MORPH_CONFIG", "1")

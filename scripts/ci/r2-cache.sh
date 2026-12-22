@@ -391,7 +391,11 @@ PY
     sleep "$((attempt * 5))"
   done
   rm -f "$work/part.$n"
-  printf '%s %s\n' "$status" "$(header etag "$work/part.$n.headers")" > "$work/part.$n.result"
+  local etag=""
+  if [[ "$status" == 200 && -s "$work/part.$n.headers" ]]; then
+    etag="$(header etag "$work/part.$n.headers")"
+  fi
+  printf '%s %s\n' "$status" "$etag" > "$work/part.$n.result"
 }
 
 # Prints the HTTP status: 200 once the object exists, anything else when it does not. No If-None-Match
@@ -427,7 +431,11 @@ multipart_upload() { # <archive> <url> <generation> <work dir>
       status="${result%% *}" etag="${result#* }"
       [[ "$result" == *' '* ]] || etag=""
       if [[ "$status" != 200 || -z "$etag" ]]; then
-        echo "r2-cache: part $finished got HTTP $status (etag=${etag:+present}); aborting before later batches" >&2
+        if [[ "$status" == 200 ]]; then
+          echo "r2-cache: part $finished missing ETag; aborting before later batches" >&2
+        else
+          echo "r2-cache: part $finished got HTTP $status; aborting before later batches" >&2
+        fi
         request -X DELETE "$url?$query" >/dev/null 2>&1 || true
         # HTTP 200 without an ETag is an incomplete receipt, not a saved object.
         [[ "$status" != 200 ]] || status=000
