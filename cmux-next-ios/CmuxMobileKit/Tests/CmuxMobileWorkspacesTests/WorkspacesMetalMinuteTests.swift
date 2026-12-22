@@ -55,6 +55,37 @@ import Testing
         }
     }
 
+    /// The list's minute turn hands the engine only the rows whose time changed (by id), not a whole snapshot: at 5000
+    /// rows the whole snapshot took 8 ms and the apply 2 more (the list bench's open, 2026-12-22). A snapshot after
+    /// it converts nothing again.
+    @Test func aMinutesTurnPatchesOnlyTheRowsWhoseTimeChanged() throws {
+        var items: WorkspacesListItems = [:]
+        var ids: [String] = []
+        for index in 0..<1000 {
+            let ago: TimeInterval = index < 10 ? Double(90 + index * 300) : Double(7_230 + index * 5_000)
+            let id = WorkspacesListModel.rowID("w\(index)")
+            ids.append(id)
+            items[id] = Self.row(index, ago: ago)
+        }
+        let sections = [ListSectionIDs(id: "recent", items: ids)]
+        let builder = WorkspacesMetalSnapshotBuilder()
+        let first = builder.snapshot(sections, items: items, now: Self.now)
+        let later = Self.now.addingTimeInterval(60)
+        let rows = builder.minuteTurned(items: items, now: later)
+        #expect(Set(rows.map(\.id)) == Set(ids.prefix(10)), "rows handed to the engine: \(rows.count)")
+        #expect(builder.rowsConverted == 1010)
+        let before = Dictionary(uniqueKeysWithValues: first.sections[0].rows.map { ($0.id, $0.contentHash) })
+        #expect(rows.allSatisfy { before[$0.id] != $0.contentHash })
+        // Nothing turns twice: the same minute again, and a whole snapshot at it, convert nothing.
+        #expect(builder.minuteTurned(items: items, now: later).isEmpty)
+        let next = builder.snapshot(sections, items: items, now: later)
+        #expect(builder.rowsConverted == 1010)
+        let turned = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.contentHash) })
+        for row in next.sections[0].rows {
+            #expect(row.contentHash == (turned[row.id] ?? before[row.id]), "\(row.id)")
+        }
+    }
+
     @Test func removedRowsAreDroppedOnlyOnceTheyPileUp() {
         var items: WorkspacesListItems = [:]
         var ids: [String] = []

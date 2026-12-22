@@ -390,10 +390,19 @@ final class WorkspacesMetalController: NSObject {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if !self.shownSections.isEmpty, self.rowDrag == nil { self.show(animated: false) }
+                if !self.shownSections.isEmpty, self.rowDrag == nil { self.minuteTurned() }
                 self.observeClock()
             }
         }
+    }
+
+    /// The rows whose time changed draw again, by id; a list that cannot take them by id shows whole.
+    private func minuteTurned() {
+        guard let list else { return }
+        let now = SurfaceMinuteClock.workspaces.now
+        let rows = timed("ws.metal.minute") { snapshots.minuteTurned(items: items, now: now) }
+        guard !rows.isEmpty else { return }
+        if !timed("ws.metal.update", { list.update(rows: rows, animated: false) }) { show(animated: false) }
     }
 
     // MARK: Insets

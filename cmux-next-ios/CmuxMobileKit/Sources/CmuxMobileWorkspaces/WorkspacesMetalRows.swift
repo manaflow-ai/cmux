@@ -299,6 +299,22 @@ final class WorkspacesMetalSnapshotBuilder {
         return row
     }
 
+    /// A minute's turn: the converted rows whose time reads differently at `now`, converted again (for
+    /// `MetalListView.update(rows:)`); the rest only note the new minute. A whole snapshot at each turn walked every
+    /// row (8 ms at 5000, plus the engine's apply) to change the few of the last hour; `pending` rows read the time
+    /// when they convert.
+    func minuteTurned(items: WorkspacesListItems, now: Date) -> [ListRow] {
+        var rows: [ListRow] = []
+        for (id, old) in converted where old.isRow && !old.isPending && old.minute != now {
+            guard let item = items[id] else { continue }
+            let row = row(id, item: item, section: nil, spacing: old.spacing, now: now, compare: false)
+            if row.contentHash != old.row.contentHash || row.isDraggable != old.row.isDraggable { rows.append(row) }
+        }
+        // The last snapshot's rows of these ids are no longer the ones drawn.
+        patchedSince.formUnion(rows.map(\.id))
+        return rows
+    }
+
     /// The `pending` rows of `ids`, converted (for `MetalListView.update(rows:)`): they came near the screen.
     func realize(_ ids: [String], items: WorkspacesListItems, now: Date) -> [ListRow] {
         var rows: [ListRow] = []
