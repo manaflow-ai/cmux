@@ -75,3 +75,12 @@ struct WorkspacesListItems: Equatable, Sequence, ExpressibleByDictionaryLiteral 
     /// The most items one table holds: what a copy that changes one item copies (tests).
     var largestTable: Int { tables.map(\.count).max() ?? 0 }
 }
+
+extension ListApplyPlan {
+    /// The plan between two models' items (`make(old:oldItems:new:newItems:same:)` over `WorkspacesListItems`).
+    static func make(old: [ListSectionIDs], oldItems: WorkspacesListItems, new: [ListSectionIDs],
+                     newItems: WorkspacesListItems,
+                     same: (WorkspacesListItem, WorkspacesListItem) -> Bool) -> ListApplyPlan {
+        make(old: old, oldItem: { oldItems[$0] }, new: new, newItem: { newItems[$0] }, same: same)
+    }
+}
