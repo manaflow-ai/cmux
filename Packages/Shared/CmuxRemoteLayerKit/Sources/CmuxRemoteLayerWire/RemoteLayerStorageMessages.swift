@@ -2,7 +2,8 @@ import Foundation
 
 /// What one scope of storage takes (PROTOCOL.md, "Instances and storage"). cmux refuses a write past them; the SDK
 /// refuses it first, so one large value never undoes others saved with it.
-public enum RemoteLayerStorageLimits {
+public struct RemoteLayerStorageLimits {
+    public init() {}
     /// Bytes of one key (UTF-8), at least 1.
     public static let key = 256
     /// Bytes of one value, as JSON.
