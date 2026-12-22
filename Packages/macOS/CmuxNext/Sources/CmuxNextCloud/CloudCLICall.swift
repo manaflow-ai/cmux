@@ -401,10 +401,14 @@ public struct CloudDaemon: Sendable {
         if let daemonCall { run = daemonCall }
         else if let machineIO { run = { input, timeout in try await machineIO.cloudAPI(input, timeout: timeout) } }
         else { throw CloudAPIError.transport("cmux is not available") }
-        let access: String
-        do { access = try await tokens().access } catch { throw CloudAPIError.notSignedIn }
+        let session: (access: String, refresh: String)
+        do { session = try await tokens() } catch { throw CloudAPIError.notSignedIn }
+        let access = session.access
         var request: [String: any Sendable] = ["call": call, "api": baseURL.absoluteString, "auth": auth, "credential": access,
                                                "app_version": appVersion, "args": args]
+        if sendsStackSession && auth == "stack" && call == "classic.vm" {
+            request["refresh"] = session.refresh
+        }
         if let team = await teamID() { request["team"] = team }
         if let backend = Self.debugCloudBackend(cloudBackend) { request["cloud_backend"] = backend.rawValue }
         let output: Data

@@ -16,6 +16,19 @@ import Testing
         #expect(!Plan(state: .active).includesClassicCloud)
     }
 
+    @Test func legacyPaidPlanWithoutPlanStateEnablesClassicOnly() {
+        typealias Plan = AgentPaneCloudMachines.Plan
+        let legacyTeam = JSONValue.object([
+            "plan_id": .string("team"),
+            "limits": .object(["max_active": .null]),
+            "usage": .object(["active": .number(0)])
+        ])
+        #expect(Plan(classicPlanGet: legacyTeam).includesClassicCloud)
+        #expect(Plan(planGet: legacyTeam) == .unknown)
+        #expect(!Plan(classicPlanGet: .object(["plan_id": .string("free"), "limits": .object(["max_active": .number(0)])])).includesClassicCloud)
+        #expect(!Plan(classicPlanGet: .object(["plan_state": .string("none"), "plan_id": .string("team")])).includesClassicCloud)
+    }
+
     @Test func movedMachinesLeaveTheSidebarAndPausedMachinesRemain() {
         let vms = [
             CloudClassicVMs.VM(id: "a", name: "First", status: "running", stage: "ready"),

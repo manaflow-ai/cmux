@@ -48,6 +48,22 @@ extension AgentPaneCloudMachines {
             self.init(state: state, id: state == .unknown ? nil : id, maxSize: maxSize)
         }
 
+        /// Classic Cloud predates `plan_state`. Its paid entitlement is represented
+        /// by the legacy limits in the same reply. This fallback is Classic-only.
+        public init(classicPlanGet reply: JSONValue?) {
+            guard let reply else { self = .unknown; return }
+            if reply["plan_state"] != nil {
+                self.init(planGet: reply)
+                return
+            }
+            guard let limits = CloudMachineLimits(nextPlan: reply), limits.paysForCloud,
+                  let id = limits.planId else {
+                self = .unknown
+                return
+            }
+            self.init(state: .active, id: id)
+        }
+
         var reply: [String: Any] {
             ["state": state.rawValue, "id": id.map { $0 as Any } ?? NSNull(), "max_size": maxSize.map { $0 as Any } ?? NSNull()]
         }
