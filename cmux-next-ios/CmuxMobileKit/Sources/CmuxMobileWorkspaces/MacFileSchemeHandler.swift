@@ -99,6 +99,8 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
             return fail(task, id: id, isDocument: true, url: request.url, MacFileRefusal(code: "bad_request", message: "Not a Mac file address."))
         }
         let isDocument = request.mainDocumentURL == url
+        // A new read of the page: an older refusal no longer says why it fails.
+        if isDocument { documentRefusal = nil }
         // Only a Mac file's own page reads Mac files: a web page in the tab (its frames, its
         // scripts) never does, whatever address it names.
         guard MacFileScheme.isPage(request.mainDocumentURL) else {
