@@ -9,15 +9,12 @@
 #
 # This is a file, not `sh -c TEXT`: SwiftPM echoes a failed prebuild command's arguments, so inline script text
 # put its own "needs Python" line into every plugin failure's log, and a codegen error read as a missing Python.
-generator=$1 out=$2 stamp=${3:-}
+generator=$1 out=$2
 
 probe() {
     for py in "$@"; do
         [ -x "$py" ] || continue
         "$py" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null || continue
-        if [ -n "$stamp" ]; then
-            exec "$py" -I -B "$generator" --out "$out" --stamp "$stamp"
-        fi
         exec "$py" -I -B "$generator" --out "$out"
     done
 }

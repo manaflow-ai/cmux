@@ -13,7 +13,6 @@ struct StringCatalogsPlugin: BuildToolPlugin {
         let repo = context.package.directoryURL.appending(path: "../../..").standardized
         let script = repo.appending(path: "scripts/cmux-next/string_catalogs.py")
         let out = context.pluginWorkDirectoryURL.appending(path: "Tables")
-        let stamp = context.pluginWorkDirectoryURL.appending(path: "prebuild.stamp")
         return [
             .prebuildCommand(
                 displayName: "Build the string tables of \(target.name) from their one-file-per-key directories",
@@ -21,7 +20,6 @@ struct StringCatalogsPlugin: BuildToolPlugin {
                 arguments: [
                     "python3", "-I", script.path(percentEncoded: false), "build-target",
                     target.directoryURL.path(percentEncoded: false), out.path(percentEncoded: false),
-                    "--stamp", stamp.path(percentEncoded: false),
                 ],
                 outputFilesDirectory: out
             ),

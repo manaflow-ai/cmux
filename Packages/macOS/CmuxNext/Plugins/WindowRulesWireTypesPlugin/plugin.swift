@@ -19,7 +19,6 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
         }
         let bindings = repo.appending(path: "cmux-tui/bindings/codegen/swift_ffi/\(file)")
         let out = context.pluginWorkDirectoryURL.appending(path: "WireTypes")
-        let stamp = context.pluginWorkDirectoryURL.appending(path: "prebuild.stamp")
         return [
             .prebuildCommand(
                 displayName: "Generate the \(target.name) wire types from cmux-tui/bindings/codegen/swift_ffi/\(file)",
@@ -29,7 +28,7 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
                 // -B: no __pycache__ beside the generator (a plugin may write only its work directory).
                 arguments: [
                     "-c", Self.pickPython, "sh", script.path(percentEncoded: false), out.path(percentEncoded: false),
-                    bindings.path(percentEncoded: false), stamp.path(percentEncoded: false),
+                    bindings.path(percentEncoded: false),
                 ],
                 outputFilesDirectory: out
             ),
@@ -61,7 +60,7 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
         $(for name in $names; do command -v "$name"; done); do
         [ -n "$py" ] && [ -x "$py" ] || continue
         "$py" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null || continue
-        exec "$py" -I -B "$1" --out "$2" --bindings "$3" --stamp "$4"
+        exec "$py" -I -B "$1" --out "$2" --bindings "$3"
     done
     echo "error: WindowRulesWireTypesPlugin needs Python 3.10+ (brew install python)" >&2
     exit 1
