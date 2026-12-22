@@ -28,8 +28,6 @@ struct WorkspacesMetalActions {
     var pressBegan: (String, WorkspacesListItem) -> Void
     /// A VoiceOver action by its name (`WorkspacesMetalActionName`).
     var accessibility: (String, WorkspacesListItem, String) -> Void
-    /// The inline rename's new name.
-    var rename: (String, WorkspacesListItem, String) -> Void
 }
 
 /// The Workspaces list drawn by the shared Metal renderer (`CmuxMetalList`), fed the same model as
@@ -124,13 +122,13 @@ final class WorkspacesMetalController: NSObject {
     private(set) var applyCount = 0
     var rowDragBegan = 0
     var rowDropCount = 0
-    private var applyScheduled = false
+    var applyScheduled = false
     private var membershipKey: Int?
     /// The model whose rows are shown (its `version`); -1: none, or an order no model has (a drop the list made).
     private var shownVersion = -1
     /// Of the models waiting since the shown one, when each was patched from the one before (same sections): the
     /// items they changed, and those that moved within their section. Nil: the next apply compares the whole list.
-    private var pendingItems: Set<String>?
+    var pendingItems: Set<String>?
     private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
     #if DEBUG
@@ -152,11 +150,16 @@ final class WorkspacesMetalController: NSObject {
     private var pullToRefresh: ListPullToRefresh?
     private var offsetObservation: NSKeyValueObservation?
     private var sizeObservation: NSKeyValueObservation?
-    /// Inline rename: the field over the row's name.
-    var renameField: UITextField?
-    var renamingID: String?
     /// The swipe actions shown on a row (`WorkspacesMetalController+Swipe.swift`).
     var swipe: WorkspacesMetalSwipe?
+    /// When a change animates (`WorkspacesMetalController+Motion.swift`).
+    var rules = WorkspacesMetalMotionRules()
+    /// What waits for the list's own scroll to end (`WorkspacesMetalController+Reveal.swift`).
+    var scrollCompletions: [() -> Void] = []
+    /// Reveal Workspace in List's fading fill (tests).
+    weak var revealedFill: UIView?
+    /// A finger moves the list: on it, or its coast (UIKit's flags; tests stand in for a finger).
+    var fingerMoves: @MainActor (UIScrollView) -> Bool = { $0.isTracking || $0.isDragging || $0.isDecelerating }
     private var pressedID: String?
 
     init(control: WorkspacesListControl) {
@@ -165,19 +168,29 @@ final class WorkspacesMetalController: NSObject {
         control.metal = self
     }
 
+    /// The UICollectionView list's motion:
+    /// - rows that move, come and go: UIKit's own batch update (`apply(_:animatingDifferences:)`), 0.3 s ease in and
+    ///   out, coming and going rows fading where they stand;
+    /// - a row's parts: SwiftUI's `theme.motion.smooth` (a 0.35 s spring, no bounce: the chevron, dimming), the status
+    ///   mark on `theme.motion.snap` (0.25 s), the pin glyph fading in from 0.6 of its size
+    ///   (`.opacity.combined(with: .scale(scale: 0.6))`), the status line cross-fading (`.contentTransition(.opacity)`);
+    /// - no selection motion: the fill is on or off with the row, as `RowPressStyle`.
     static var motion: CmuxMetalListCore.ListMotion {
         var motion = CmuxMetalListCore.ListMotion.default
-        // `theme.motion.smooth` (0.35 s, no bounce): the list's fold, pin and reorder animation.
-        let smooth = ListCurve.spring(ListSpring(response: 0.35, dampingFraction: 1))
-        motion.move = smooth
-        motion.insert = smooth
-        motion.remove = smooth
-        motion.primitive = smooth
+        let batch = ListCurve.timing(duration: 0.3, .easeInOut)
+        motion.move = batch
+        motion.insert = batch
+        motion.remove = batch
         motion.insertOffset = 0
         motion.insertScale = 1
         motion.removeOffset = 0
-        // No selection spring: the fill is on or off with the row, as `RowPressStyle`.
+        motion.primitive = .spring(ListSpring(response: 0.35, dampingFraction: 1))
+        motion.primitiveCurves = ["mark": .spring(ListSpring(response: 0.25, dampingFraction: 1))]
+        motion.appearScales = ["pin": 0.6]
+        motion.crossfades = ["line", "line2"]
         motion.selection = .none
+        // A scroll to a row: `theme.motion.smooth`'s animator, as the UIKit list's `scrollTo` and `reveal`.
+        motion.scroll = ListSpring(response: 0.35, dampingFraction: 1)
         return motion
     }
 
@@ -207,8 +220,6 @@ final class WorkspacesMetalController: NSObject {
         list.onSelect = { [weak self] id in self?.tapped(id) }
         list.contextMenu = { [weak self] id in self?.menu(for: id) }
         list.onAccessibilityAction = { [weak self] id, name in self?.accessibilityAction(id, name) }
-        list.onRename = { [weak self] id, frame in self?.showRenameField(id, frame) }
-        list.renameFrameMoved = { [weak self] _, frame in self?.moveRenameField(frame) }
         list.scrollView.keyboardDismissMode = .onDrag
         list.scrollView.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
@@ -304,20 +315,53 @@ final class WorkspacesMetalController: NSObject {
         applyScheduled = false
         if holdsForRowDrag() { return }
         guard let next = pending else { return }
+        if holdsForFastScroll(next) {
+            watchForSlow()
+            return
+        }
+        stopWatchingForSlow()
         pending = nil
         lastModel = next
         var animated = pendingAnimated && list?.window != nil && !shownSections.isEmpty
         pendingAnimated = false
         if UIAccessibility.isReduceMotionEnabled { animated = false }
-        if animated { animatedApplyCount += 1 }
+        let scrolling = isScrolling()
+        if animated, scrolling {
+            // Never animated under a moving list: the change shows at once.
+            animated = false
+            rules.unanimatedWhileScrolling += 1
+        }
         applyCount += 1
         let changed = pendingItems
         let moved = !pendingMoves.isEmpty
         pendingItems = nil
         pendingMoves = []
         items = next.items
+        // A held order: the model has moved on from the order shown, so its whole order is the target.
+        let held = rules.deferredSections != nil
+        let reorder = next.sections != shownSections && !shownSections.isEmpty && Self.sameRows(shownSections, next.sections)
+        if reorder, scrolling {
+            // A live reorder under a moving list waits for rest; the rows' contents change in place meanwhile.
+            rules.deferredSections = next.sections
+            rules.deferredReorders += 1
+            watchForRest()
+            show(animated: false, changed: held ? nil : changed, moved: false)
+            shownVersion = next.version
+            return
+        }
+        rules.deferredSections = nil
+        if reorder, isAtRestAtTop() {
+            // At the top, at rest: a row moving to the top slides there.
+            animated = !UIAccessibility.isReduceMotionEnabled
+        }
+        if animated, rowsAboveReaderChange(to: next.sections) {
+            // Nothing of the change is on screen to animate: it shows at once, the row being read kept in place.
+            animated = false
+            rules.unanimatedAboveReader += 1
+        }
+        if animated { animatedApplyCount += 1 }
         shownSections = next.sections
-        show(animated: animated, changed: changed, moved: moved)
+        show(animated: animated, changed: held ? nil : changed, moved: held || moved)
         shownVersion = next.version
     }
 
@@ -488,6 +532,7 @@ final class WorkspacesMetalController: NSObject {
     }
 
     private func offsetChanged() {
+        noteScrollStep()
         realizeNearRows()
         pullToRefresh?.scrolled()
         if swipe != nil, list?.scrollView.isDragging == true { closeSwipe(animated: true) }
@@ -496,10 +541,6 @@ final class WorkspacesMetalController: NSObject {
     // MARK: Taps, the press fill, menus, VoiceOver
 
     private func tapped(_ id: String) {
-        if renamingID != nil {
-            endRenameField(commit: true)
-            return
-        }
         if swipe != nil {
             closeSwipe(animated: true)
             return
@@ -622,6 +663,7 @@ final class WorkspacesMetalController: NSObject {
         }
         positionHosted(frame)
         swipeFrameDrawn(frame)
+        runScrollCompletions()
     }
 
     /// Each hosted view at its row as drawn this frame (its spring included), in the scroll view's content.
@@ -644,30 +686,6 @@ final class WorkspacesMetalController: NSObject {
         for (id, host) in hosted where !placed.contains(id) { host.view.isHidden = true }
     }
 
-    // MARK: Scrolling from the owner
-
-    func scrollTo(_ itemID: String, atTop: Bool, animated: Bool, completion: (() -> Void)?) {
-        guard let list, list.engine.index(of: itemID) != nil else { completion?(); return }
-        list.scrollToRow(itemID, position: atTop ? .top : .bottom, animated: animated && !UIAccessibility.isReduceMotionEnabled)
-        completion?()
-    }
-
-    /// Reveal Workspace in List: the row in the middle, then a fill that fades on it.
-    func reveal(_ itemID: String) {
-        guard let list, list.engine.index(of: itemID) != nil else { return }
-        list.scrollToRow(itemID, position: .center, animated: !UIAccessibility.isReduceMotionEnabled)
-        list.setSelection(list.engine.selection.union([itemID]), animated: false)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(1200))
-            guard let self, let list = self.list else { return }
-            let selected = Set(self.items.compactMap { id, item -> String? in
-                if case let .row(model) = item, model.isSelected { return id }
-                return nil
-            })
-            list.setSelection(selected, animated: true)
-        }
-    }
-
     /// Where an item's content is drawn now, in `view`'s space.
     func rowFrame(_ itemID: String, in view: UIView) -> CGRect? {
         guard let list, list.window != nil, let item = items[itemID],
@@ -677,63 +695,11 @@ final class WorkspacesMetalController: NSObject {
         let frame = row.frame.inset(by: UIEdgeInsets(top: margins.top + spacing, left: margins.leading, bottom: margins.bottom, right: margins.trailing))
         return list.convert(frame, to: view)
     }
-
-    // MARK: Inline rename
-
-    /// Rename with a native text field over the row's name (the Metal list's; the UIKit list asks in an alert).
-    func beginInlineRename(_ itemID: String) -> Bool {
-        guard let list, case .row? = items[itemID] else { return false }
-        endRenameField(commit: false)
-        list.scrollToRow(itemID, position: .nearest, animated: false)
-        _ = list.engine.frame(at: max(list.engine.now, CACurrentMediaTime()))
-        return list.beginRename(itemID)
-    }
-
-    private func showRenameField(_ id: String, _ frame: CGRect) {
-        guard let list, case let .row(model)? = items[id] else { return }
-        renamingID = id
-        let type = presenter.type(list.engine.appearance.contentSizeCategory)
-        let field = UITextField()
-        field.font = type.bodySemibold
-        field.textColor = theme.colors.label.uiColor
-        field.text = model.workspace.title
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.returnKeyType = .done
-        field.clearButtonMode = .whileEditing
-        field.accessibilityIdentifier = "workspaces.rename.field"
-        field.delegate = self
-        list.addSubview(field)
-        renameField = field
-        moveRenameField(frame)
-        field.becomeFirstResponder()
-        field.selectAll(nil)
-    }
-
-    private func moveRenameField(_ frame: CGRect) {
-        guard let field = renameField, let list else { return }
-        let height = max(frame.height + 6, (field.font?.lineHeight ?? 22) + 6)
-        field.frame = CGRect(x: frame.minX, y: frame.midY - height / 2, width: max(80, list.bounds.width - 20 - frame.minX), height: height)
-    }
-
-    func endRenameField(commit: Bool) {
-        guard let id = renamingID, let field = renameField else { return }
-        renamingID = nil
-        renameField = nil
-        let name = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        field.delegate = nil
-        field.resignFirstResponder()
-        field.removeFromSuperview()
-        list?.endRename()
-        if commit, case let .row(model)? = items[id], !name.isEmpty, name != model.workspace.title, let item = items[id] {
-            metal?.rename(id, item, name)
-        }
-    }
 }
 
 extension WorkspacesMetalController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if let pan = gestureRecognizer as? UIPanGestureRecognizer, pan.name == "workspaces.metal.swipe" { return swipeShouldBegin(pan) }
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer, pan.name == RowSwipeActions.panName { return swipeShouldBegin(pan) }
         return true
     }
 
@@ -741,14 +707,4 @@ extension WorkspacesMetalController: UIGestureRecognizerDelegate {
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
-extension WorkspacesMetalController: UITextFieldDelegate {
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        endRenameField(commit: true)
-        return false
-    }
-
-    func textFieldDidEndEditing(_ textField: UITextField) {
-        endRenameField(commit: true)
-    }
-}
 #endif

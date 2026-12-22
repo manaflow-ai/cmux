@@ -7,15 +7,21 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 
 /// A row's trailing swipe actions in the Metal list: the owner's `UISwipeActionsConfiguration` (the same as the
-/// UICollectionView list's: Close, Rename, Mark Read or Unread), drawn as UIKit buttons under the row's own image,
-/// which slides left with the finger. Trailing only: a rightward swipe from the leading edge belongs to the team
-/// sidebar.
+/// UICollectionView list's: Close, Mark Read or Unread, Rename), drawn as UIKit buttons under the row's own image,
+/// which slides left with the finger. As UIKit lays trailing actions out, the first (Close) is at the trailing edge.
+/// The image is drawn again whenever the list lays the row out again (a status, a title, a badge), so an open row
+/// stays live as a collection view's cell does. Trailing only: a rightward swipe from the leading edge belongs to the
+/// team sidebar.
 @MainActor
 final class WorkspacesMetalSwipe {
     let id: String
     let configuration: UISwipeActionsConfiguration
     let container = UIView()
     let row = UIImageView()
+    /// The row's layout the image shows: a new layout draws it again.
+    var display: ListRowDisplay?
+    /// The spinner turning in the image, at a working row's mark.
+    var spinner: UIView?
     var buttons: [UIButton] = []
     var widths: [CGFloat] = []
     var offset: CGFloat = 0
@@ -39,7 +45,7 @@ extension WorkspacesMetalController {
 
     /// Whether a pan is a swipe: mostly horizontal, leftward on a row (or either way on the row open now).
     func swipeShouldBegin(_ pan: UIPanGestureRecognizer) -> Bool {
-        guard let list, !list.engine.isDragging, renamingID == nil else { return false }
+        guard let list, !list.engine.isDragging else { return false }
         let velocity = pan.velocity(in: list)
         guard abs(velocity.x) > abs(velocity.y) * 1.2 else { return false }
         if swipe != nil { return true }
@@ -118,15 +124,8 @@ extension WorkspacesMetalController {
             swipe.widths.append(width)
             container.addSubview(button)
         }
-        swipe.row.image = UIImage(cgImage: image, scale: list.surface.scale, orientation: .up)
         swipe.row.backgroundColor = theme.colors.bg.uiColor
-        // The row's image has no spinner (the list's overlay turns it): one turns in the image, at its mark.
-        if let mark = WorkspacesMetalAnimations.mark(in: drawn.display) {
-            let spinner = WorkspacesMetalAnimations.makeSpinner()
-            let side = WorkspacesMetalAnimations.side
-            spinner.frame = CGRect(x: mark.midX - side / 2, y: mark.midY - side / 2, width: side, height: side)
-            swipe.row.addSubview(spinner)
-        }
+        paintSwipeRow(swipe, image, drawn.display)
         container.addSubview(swipe.row)
         list.scrollView.addSubview(container)
         self.swipe = swipe
@@ -138,6 +137,22 @@ extension WorkspacesMetalController {
 
     /// This list's name among the shell's rows with open actions (`RowSwipeActions`).
     var swipeOwner: String { "workspaces.metal.\(ObjectIdentifier(self).hashValue)" }
+
+    /// The open row's image and, where its mark is, a spinner (the row's image has none: the list's overlay turns it).
+    private func paintSwipeRow(_ swipe: WorkspacesMetalSwipe, _ image: CGImage, _ display: ListRowDisplay) {
+        guard let list else { return }
+        swipe.display = display
+        swipe.row.image = UIImage(cgImage: image, scale: list.surface.scale, orientation: .up)
+        swipe.spinner?.removeFromSuperview()
+        swipe.spinner = nil
+        if let mark = WorkspacesMetalAnimations.mark(in: display) {
+            let spinner = WorkspacesMetalAnimations.makeSpinner()
+            let side = WorkspacesMetalAnimations.side
+            spinner.frame = CGRect(x: mark.midX - side / 2, y: mark.midY - side / 2, width: side, height: side)
+            swipe.row.addSubview(spinner)
+            swipe.spinner = spinner
+        }
+    }
 
     func closeSwipe(animated: Bool) {
         guard let swipe else { return }
@@ -151,7 +166,7 @@ extension WorkspacesMetalController {
         } completion: { _ in done() }
     }
 
-    private func setSwipeOffset(_ offset: CGFloat, animated: Bool) {
+    func setSwipeOffset(_ offset: CGFloat, animated: Bool) {
         guard let swipe else { return }
         swipe.offset = offset
         guard animated, !UIAccessibility.isReduceMotionEnabled else { return layoutSwipe(swipe) }
@@ -167,6 +182,9 @@ extension WorkspacesMetalController {
             closeSwipe(animated: false)
             return
         }
+        if drawn.display !== swipe.display, let image = list?.surface.renderRow(swipe.id) {
+            paintSwipeRow(swipe, image, drawn.display)
+        }
         placeSwipe(drawn.frame)
     }
 
@@ -179,14 +197,15 @@ extension WorkspacesMetalController {
         }
     }
 
-    /// The row at its offset and the buttons in the room it leaves, each its share of it (UIKit's reveal).
+    /// The row at its offset and the buttons in the room it leaves, each its share of it (UIKit's reveal), the
+    /// first action at the trailing edge.
     private func layoutSwipe(_ swipe: WorkspacesMetalSwipe) {
         let bounds = swipe.container.bounds
         swipe.row.frame = CGRect(x: swipe.offset, y: 0, width: bounds.width, height: bounds.height)
         let room = -swipe.offset
         let open = max(1, swipe.openWidth)
         var x = bounds.width - room
-        for (button, width) in zip(swipe.buttons, swipe.widths) {
+        for (button, width) in zip(swipe.buttons, swipe.widths).reversed() {
             let share = room * width / open
             button.frame = CGRect(x: x, y: 0, width: max(0, share), height: bounds.height)
             x += share

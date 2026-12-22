@@ -253,7 +253,7 @@ extension WorkspacesListController: WorkspacesDragSettleList {}
 extension WorkspacesMetalController: WorkspacesDragSettleList {
     func update(model: WorkspacesListModel, actions: WorkspacesCollectionActions, animated: Bool, membershipKey: Int) {
         update(model: model, actions: actions, metal: WorkspacesMetalActions(tap: { _, _ in }, pressBegan: { _, _ in },
-                                                                            accessibility: { _, _, _ in }, rename: { _, _, _ in }),
+                                                                            accessibility: { _, _, _ in }),
                animated: animated, membershipKey: membershipKey)
     }
 }

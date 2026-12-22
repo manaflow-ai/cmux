@@ -1,0 +1,102 @@
+#if os(iOS)
+@preconcurrency import CmuxMetalList
+import CmuxMobileModel
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileWorkspaces
+
+/// The Metal list's VoiceOver tree as the UICollectionView list's reads (the verifier at e24ba45d):
+/// - a section's title is a header only, a group header a header and a button, a row a button;
+/// - a group header says its state once (its value already reads "Collapsed, 3 workspaces"; the list added ", collapsed");
+/// - every row of the list is an element, not only the ones drawn, and VoiceOver moving to one off screen scrolls it in.
+@MainActor
+@Suite(.serialized) struct WorkspacesMetalVoiceOverTreeTests {
+    private func turn() { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+
+    private static func model(rows count: Int) -> WorkspacesListModel {
+        var model = WorkspacesListModel()
+        let group = MacWorkspaceGroup(id: "g", name: "Ship")
+        var ids = ["title.recent", "group.g"]
+        model.items["title.recent"] = .title("Recent")
+        model.items["group.g"] = .group(WorkspaceGroupHeaderModel(group: group, macID: "mac-1", count: count, canEdit: true))
+        for index in 0..<count {
+            let id = WorkspacesListModel.rowID("w\(index)")
+            ids.append(id)
+            let ws = Workspace(id: "w\(index)", macID: "mac-1", title: "agent \(index)", directory: "~/p\(index)",
+                               branch: "main", tabs: [], lastActivityAt: WorkspacesApplyPerFrameTests.now)
+            model.items[id] = .row(WorkspaceRowModel(
+                workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true, canArrange: true,
+                canDuplicate: true, canMoveUp: index > 0, canMoveDown: index < count - 1))
+        }
+        model.sections = [ListSectionIDs(id: "recent", items: ids)]
+        model.version = 1
+        return model
+    }
+
+    private func host(rows: Int) throws -> (WorkspacesMetalController, MetalListView, UIWindow) {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        controller.update(model: Self.model(rows: rows), actions: actions,
+                          metal: WorkspacesMetalActions(tap: { _, _ in }, pressBegan: { _, _ in }, accessibility: { _, _, _ in }),
+                          animated: false, membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<4 { turn() }
+        return (controller, try #require(controller.list), window)
+    }
+
+    private func elements(_ list: MetalListView) -> [UIAccessibilityElement] {
+        (list.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }.filter(\.isAccessibilityElement)
+    }
+
+    @Test func titlesAreHeadersGroupsAreHeaderButtonsAndSayTheirStateOnce() throws {
+        let (_, list, window) = try host(rows: 3)
+        defer { window.isHidden = true }
+        let all = elements(list)
+        let title = try #require(all.first { $0.accessibilityLabel == "Recent" })
+        #expect(title.accessibilityTraits.contains(.header))
+        #expect(!title.accessibilityTraits.contains(.button), "a section's title is no button")
+        let group = try #require(all.first { $0.accessibilityLabel?.hasPrefix("Ship") == true })
+        #expect(group.accessibilityTraits.contains(.header) && group.accessibilityTraits.contains(.button))
+        let value = group.accessibilityValue ?? ""
+        #expect(!value.lowercased().hasSuffix(", expanded") && !value.lowercased().hasSuffix(", collapsed"),
+                "the state is said once: \(value)")
+        let row = try #require(all.first { $0.accessibilityLabel?.hasPrefix("agent 0") == true })
+        #expect(row.accessibilityTraits.contains(.button) && !row.accessibilityTraits.contains(.header))
+    }
+
+    @Test func everyRowIsReachableAndFocusScrollsItIn() throws {
+        let (_, list, window) = try host(rows: 200)
+        defer { window.isHidden = true }
+        let rows = elements(list).filter { $0.accessibilityLabel?.hasPrefix("agent ") == true }
+        #expect(rows.count == 200, "every row, drawn or not: \(rows.count)")
+        #expect(list.engine.drawnRows.count < 200)
+        let last = try #require(rows.last)
+        #expect(last.accessibilityLabel?.hasPrefix("agent 199") == true)
+        #expect(last.accessibilityFrameInContainerSpace.minY > list.bounds.height, "the last row's slot is below the screen")
+        let before = list.engine.offset
+        last.accessibilityElementDidBecomeFocused()
+        #expect(list.engine.offset > before, "VoiceOver on a row off screen scrolls it in")
+        let frame = last.accessibilityFrameInContainerSpace
+        #expect(frame.minY >= 0 && frame.maxY <= list.bounds.height + 0.5, "\(frame)")
+    }
+}
+#endif

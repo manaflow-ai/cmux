@@ -1311,9 +1311,9 @@ public struct WorkspacesList: View {
 
     func confirmDeleteGroup(_ target: GroupTarget) { deletingGroup = target }
 
+    /// Rename asks in the alert over either list (`WorkspaceRenameAlert`), the Metal list's too: the same question,
+    /// Cancel and Rename.
     func startRename(_ ws: Workspace) {
-        // The Metal list renames in place.
-        if listControl.beginInlineRename(WorkspacesListModel.rowID(ws.id)) { return }
         renameText = ws.title
         renaming = ws
     }

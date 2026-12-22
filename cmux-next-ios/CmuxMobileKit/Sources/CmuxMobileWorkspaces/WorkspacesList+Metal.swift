@@ -17,11 +17,7 @@ extension WorkspacesList {
                 guard case let .row(model) = item else { return }
                 host.rowPressBegan(host.inbox.workspace(model.workspace.id) ?? model.workspace, status: model.status)
             },
-            accessibility: { _, item, name in host.metalAccessibilityAction(item, name) },
-            rename: { _, item, name in
-                guard case let .row(model) = item else { return }
-                host.creator.rename(host.inbox.workspace(model.workspace.id) ?? model.workspace, to: name)
-            }
+            accessibility: { _, item, name in host.metalAccessibilityAction(item, name) }
         )
     }
 

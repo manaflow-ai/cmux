@@ -24,7 +24,6 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
             return false
         }
         let (item, section) = lift
-        if renamingID != nil { endRenameField(commit: true) }
         closeSwipe(animated: false)
         var drag = RowDrag(id: row.id, item: item, section: section)
         drag.began = true

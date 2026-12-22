@@ -59,7 +59,8 @@ import UIKit
         let (row1, row2) = (try #require(row(1)), try #require(row(2)))
         #expect(row1 < hostedAt && hostedAt < row2, "order: \(elements)")
         #expect(!elements.contains { element in
-            guard let element = element as? UIAccessibilityElement else { return false }
+            // Room under a hosted view is in the list (a row) but no element VoiceOver lands on.
+            guard let element = element as? UIAccessibilityElement, element.isAccessibilityElement else { return false }
             return (element.accessibilityLabel ?? "").isEmpty && (element.accessibilityIdentifier ?? "").isEmpty
         }, "an element with no label and no identifier")
 

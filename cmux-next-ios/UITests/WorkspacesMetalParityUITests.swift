@@ -187,11 +187,14 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             rename.tap()
             pause(1.2)
             shot(app, "rename-\(list)")
-            if app.alerts["Rename Workspace"].exists {
-                app.alerts["Rename Workspace"].buttons["Cancel"].tap()
-            } else {
-                app.typeText("\n")
-            }
+            // Both lists ask in the same alert (the UIKit list's): its title, the name in a field, Cancel and Rename.
+            // The Metal list once renamed in a field over the row, which this refuses.
+            let alert = app.alerts["Rename Workspace"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5), "\(list): Rename asks in the alert\n\(app.debugDescription)")
+            XCTAssertTrue(alert.textFields.firstMatch.exists, "\(list): the alert's name field")
+            XCTAssertEqual(alert.buttons.allElementsBoundByIndex.map(\.label), ["Cancel", "Rename"], "\(list): the alert's buttons")
+            XCTAssertFalse(app.textFields["workspaces.rename.field"].exists, "\(list): no field over the row")
+            alert.buttons["Cancel"].tap()
             pause(1.2)
 
             mark("collapse", list, "fold")
@@ -259,7 +262,11 @@ final class WorkspacesMetalParityUITests: XCTestCase {
                 .matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row."))
                 .allElementsBoundByIndex
             var seen: Set<String> = []
-            let lines = rows.map { ($0.identifier, $0.label, $0.frame.minY) }
+            // The rows on screen: the Metal list also offers VoiceOver its rows off screen (as a collection view
+            // reaches them by scrolling; `WorkspacesMetalVoiceOverTreeTests`), which XCUITest lists too.
+            let screen = app.frame
+            let lines = rows.map { ($0.identifier, $0.label, $0.frame.minY, $0.frame) }
+                .filter { $0.3.maxY > screen.minY && $0.3.minY < screen.maxY }
                 .sorted { $0.2 < $1.2 }
                 .filter { seen.insert($0.0).inserted }
                 .map { "\($0.0) | \($0.1)" }

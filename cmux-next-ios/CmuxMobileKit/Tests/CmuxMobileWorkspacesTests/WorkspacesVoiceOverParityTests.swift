@@ -88,8 +88,7 @@ import UIKit
         var asked: [(String, String)] = []
         metal.update(model: Self.model(), actions: actions,
                      metal: WorkspacesMetalActions(tap: { _, _ in }, pressBegan: { _, _ in },
-                                                   accessibility: { id, _, name in asked.append((id, name)) },
-                                                   rename: { _, _, _ in }),
+                                                   accessibility: { id, _, name in asked.append((id, name)) }),
                      animated: false, membershipKey: 0)
         turn()
 

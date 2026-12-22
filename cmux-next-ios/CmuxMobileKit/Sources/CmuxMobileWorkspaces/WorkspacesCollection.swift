@@ -197,12 +197,6 @@ final class WorkspacesListControl {
     func rowFrame(_ itemID: String, in view: UIView) -> CGRect? {
         metal?.rowFrame(itemID, in: view) ?? controller?.rowFrame(itemID, in: view)
     }
-
-    /// Renames a row in place, with a text field over its name (the Metal list). False: the list has no inline
-    /// rename (the owner asks in an alert).
-    func beginInlineRename(_ itemID: String) -> Bool {
-        metal?.beginInlineRename(itemID) ?? false
-    }
 }
 
 /// The Workspaces list (SPEC 11.1) as a UIKit collection view: a plain list

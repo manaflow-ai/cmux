@@ -183,9 +183,12 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         var info = ListRowAccessibility(label: content.label, value: content.value, hint: content.hint, actions: content.actions,
                                         isHeading: content.isHeading)
         info.identifier = content.identifier
-        if case let .group(group) = content.body {
-            info.isExpandable = true
-            info.isExpanded = !group.isCollapsed
+        // As the UIKit list's headers read: a group header is a button whose value says its state already
+        // ("Collapsed, 3 workspaces", "Expanded"; so not expandable here, which would say it twice); a section's title
+        // and a folder's header are only headers.
+        switch content.body {
+        case .title, .folder: info.isButton = false
+        case .row, .group, .hosted, .pending: break
         }
         return info
     }
