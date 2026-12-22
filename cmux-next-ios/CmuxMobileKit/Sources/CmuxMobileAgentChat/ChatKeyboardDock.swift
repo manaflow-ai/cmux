@@ -547,6 +547,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         keyboard.subscribeToDrops(self) { [weak self] in self?.keyboardMoved(up: false, duration: 0) }
         surface.scroller = self
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
+        surface.stackMoved = { [weak self] in self?.externalMetricsChanged() }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
         if placement == .external { externalMetricsChanged() }
         #if DEBUG
@@ -653,7 +654,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// stack was drawn, and on an iPhone 16e at AX5 the overflowing stack moved with its own
     /// height, which hung the app on "/" (I35, I52).
     private func updateStackRoom(headerBottom: CGFloat) {
-        guard view.window != nil else { return }
+        // Under a finger that pulls the keyboard the room only grows: the stack keeps the one it had until
+        // the finger lets go. Handed over in every step, it measured the whole composer again each time.
+        guard view.window != nil, surface.stackRoom == nil || !keyboardDock.isPulled else { return }
         var top = headerBottom + Self.contentGap
         if let dock = dockContainer { top = max(top, dock.frame.minY) }
         let room = max(0, dockGuide.layoutFrame.maxY - top)
@@ -1621,6 +1624,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// stack's resting place is read again once the keyboard has landed (`externalStackRests`).
     private func keyboardMoved(up: Bool, duration: TimeInterval) {
         keyboardUp = up
+        // A drag that ended at the very bottom leaves the dock nothing to move: the stack's room, held
+        // through the drag, is read again all the same (`updateStackRoom`).
+        view.setNeedsLayout()
         guard placement == .external else { return }
         // The row rides at least this long after a let-go, however short UIKit's own hide is.
         let duration = max(duration, MobileKeyboardRelease.minimumRide)
@@ -2736,7 +2742,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
-        _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
+        _ = (surface.stackHeight, surface.composerFocused, surface.showJump)
         // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
         // to end (`ChatGraphUpdate`).
         ChatGraphUpdate.run {

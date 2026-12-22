@@ -324,14 +324,20 @@ public final class AgentChatSurface {
         if permissionPending { permissionDeferred = true }
         composerFocused = true
     }
-    /// Screen y of the top of the floating bottom stack (tab mode), so the
-    /// transcript's bottom margin follows the composer and the keyboard.
-    public internal(set) var bottomStackTop: CGFloat?
+    /// Screen y of the top of the floating bottom stack (tab mode). Not observed, as `stackMaxY`.
+    @ObservationIgnored public internal(set) var bottomStackTop: CGFloat?
     /// The bottom stack's height and bottom edge in screen space, so a
     /// transcript whose stack is drawn elsewhere (a workspace tab) can place
     /// it from the keyboard layout guide in the keyboard's own animation.
     public internal(set) var stackHeight: CGFloat?
-    public internal(set) var stackMaxY: CGFloat?
+    /// Not observed: it changes in every frame the keyboard or a finger moves the stack, and SwiftUI
+    /// updated the whole transcript for each one, on every live tab. The transcript hears it from
+    /// `stackMoved`, and reads it only where the stack rests.
+    @ObservationIgnored public internal(set) var stackMaxY: CGFloat? {
+        didSet { if stackMaxY != oldValue { stackMoved?() } }
+    }
+    /// The stack's bottom edge moved (`stackMaxY`); set by the transcript.
+    @ObservationIgnored var stackMoved: (() -> Void)?
     /// A workspace tab's composer stack at rest (the keyboard down), as its transcript placed it
     /// last. The tab's grid card and its page both place the newest turn from this one value
     /// (`restingTranscriptBottomInset`), so a card opens into its page without a jump.

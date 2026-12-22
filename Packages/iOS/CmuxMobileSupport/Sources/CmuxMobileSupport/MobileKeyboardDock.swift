@@ -167,6 +167,10 @@ public final class MobileKeyboardDock: NSObject {
     /// itself ignores them meanwhile, as the dock does.
     public var isHoldingForPop: Bool { popHold.isHolding }
 
+    /// A finger has the keyboard, or let go of it and UIKit has not said yet where it goes: the guide is
+    /// at or below the docked keyboard's place. Its next layout after that reads false.
+    public var isPulled: Bool { fingerDrag || holdingAfterDrag }
+
     /// The hold ended with no keyboard frame to follow: on the keyboard as it is now.
     private func popHoldReleased() {
         // A drag the pop took over: its let-go posts nothing more.
