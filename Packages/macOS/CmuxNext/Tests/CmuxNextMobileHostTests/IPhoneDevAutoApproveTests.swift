@@ -32,6 +32,20 @@ import Testing
         #expect(Self.approves(Self.request()))
         // Bundle ids compare without case.
         #expect(Self.approves(Self.request(bundleID: "dev.cmux.mobile.Pair-Fast-V1")))
+        #expect(Self.approves(Self.request(bundleID: "dev.cmux.android.tpair_fast_v1")))
+    }
+
+    @Test func androidRequestsKeepTheSameAdmissionChecks() {
+        let request = Self.request(bundleID: "dev.cmux.android.tpair_fast_v1")
+        #expect(!Self.approves(request, account: "another-user"))
+        #expect(!Self.approves(request, auto: Self.auto(debugBuild: false)))
+        #expect(!Self.approves(request, auto: Self.auto(environment: [IPhoneDevAutoApprove.approveFirstKey: "1"])))
+        #expect(!Self.approves(Self.request(bundleID: "dev.cmux.android.tpair_fast_v1", kind: "mac")))
+        for suffix in ["", "_bad", "bad_", "a__b", "a.b", "Mixed", "prod", "dev", "default", "demo",
+                       "android_parity", String(repeating: "a", count: 65)] {
+            let invalid = Self.request(bundleID: "dev.cmux.android.t" + suffix)
+            #expect(!IPhoneDevAutoApprove.asksQuietly(invalid, macDevTag: nil))
+        }
     }
 
     @Test func anotherAccountIsAsked() {
@@ -44,7 +58,9 @@ import Testing
     @Test func anotherTagOrAppIsAsked() {
         for bundleID: String? in ["dev.cmux.mobile.other-tag", "dev.cmux.mobile.pair-fast-v10", "dev.cmux.mobile.pair-fast",
                                   "dev.cmux.mobile", "dev.cmux.mobile.", "com.cmux.app", "dev.cmux.app.beta",
-                                  "com.cmux.app.pair-fast-v1", "", nil] {
+                                  "com.cmux.app.pair-fast-v1", "dev.cmux.android.tother_tag", "dev.cmux.android.tpair__fast_v1",
+                                  "dev.cmux.android.tPair_fast_v1", "dev.cmux.android.tdev", "dev.cmux.android.tandroid_parity",
+                                  "", nil] {
             #expect(!Self.approves(Self.request(bundleID: bundleID)), "\(bundleID ?? "nil")")
         }
     }
@@ -94,6 +110,9 @@ import Testing
         #expect(IPhoneDevAutoApprove.devTag(of: BuildIdentity(bundleID: "com.cmuxterm.app.debug.pair.fast.v1",
                                                               bundledTag: "pair-fast-v1")) == "pair-fast-v1")
         #expect(IPhoneDevAutoApprove.devTag(of: BuildIdentity(bundleID: "com.cmuxterm.app.nightly", bundledTag: nil)) == nil)
+        let android = Self.request(bundleID: "dev.cmux.android.tpair_fast_v1")
+        #expect(IPhoneDevAutoApprove.asksQuietly(android, macDevTag: nil))
+        #expect(!IPhoneDevAutoApprove.asksQuietly(android, macDevTag: "pair-fast-v1"))
     }
 
     /// A request that waits quietly (another build's dev phone) is never one the dev auto-approve of

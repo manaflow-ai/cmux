@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// Ties the omnibar (`AddressBarView`) to one page shown outside a browser
 /// pane: a popup window (`window.open`, OAuth, extension and sign-in windows).

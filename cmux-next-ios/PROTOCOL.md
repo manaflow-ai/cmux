@@ -1487,24 +1487,43 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   among the frames and bound its inflate (hostd `link_deflate.rs`, phone
   `DeflatedMessage.swift`). An older Mac ignores the argument and sends text.
 
-  **acpmux compression (`zstd-stream-v1`, added 2026-11-24, backward compatible).**
-  A phone that also sends `"compressions":"zstd-stream-v1,deflate"` (a JSON array
-  of names reads the same) gets every message from a Mac that lists
-  `zstd-stream-v1` (Capabilities), any size, through one zstd stream kept for
-  the channel's life: level 3, a 1 MiB window (window log 20), no checksum, no
-  dictionary, flushed after each message. Each message is one envelope:
-  `0x01`, the text length (u32 big-endian), the zstd length (u32 big-endian),
-  then the flushed zstd bytes. JSON never starts with `0x01`. The envelopes
-  decode only in order, each after every earlier one on the channel; the
-  phone's decoder refuses a window over 1 MiB, a text over 64 MiB and any
-  envelope that does not decode to exactly its text length, and a refusal
-  loses the context, so the phone closes the channel and opens a new one
-  (hostd `link_zstd.rs`, codec cmux-mobile-link `zstd_stream.rs`, phone
-  cmux-mobile-link-ffi `ZstdStreamDecoder`). A Mac before it reads only
-  `compression` and sends deflate envelopes or text; a phone that sends no
-  `compressions` gets those as before. Chat events are mostly under deflate's
-  16 KiB floor and crossed as text; through the stream they cost about 15 % of
-  their raw bytes (real acpmux session events, 2026-11-24).
+  **acpmux compression (`zstd-stream-v2`, added 2026-12-18, backward compatible).**
+  A phone that also sends `"compressions":"zstd-stream-v2,deflate"` (a JSON array
+  of names reads the same) gets every message from a Mac that knows it (its host
+  lists `zstd-stream-v2` in `version`), any size, through one zstd stream kept for
+  the channel's life: level 3, a 16 MiB window (window log 24), long-distance
+  matching, no checksum, no content size, flushed after each message. Each message
+  is one envelope: `0x01`, the text length (u32 big-endian), the zstd length (u32
+  big-endian), then the flushed zstd bytes. JSON never starts with `0x01`. The
+  envelopes decode only in order, each after every earlier one on the channel.
+  - **The answer is the first byte.** A Mac that chose the stream sends every
+    message on the channel as an envelope (its own replies and a binary passthrough
+    too), so the phone asks without waiting for `version`: a first byte `0x01` is
+    the stream, anything else is a Mac that ignored `compressions` and is read as
+    before (deflate envelopes or text). A Mac before it reads only `compression`;
+    a phone that sends no `compressions` (or the unshipped 1 MiB `zstd-stream-v1`)
+    gets deflate envelopes or text as before.
+  - **Where it is read.** Below Swift, in the phone's link (cmux-mobile-link
+    `stream_zstd.rs`, read by cmux-mobile-link-ffi `ChannelHandle.recv` and each
+    connection of `open_acpmux_split`): Swift gets each message whole. The reader
+    refuses a window over 16 MiB, a text over 64 MiB, a zstd length past zstd's
+    bound for its text, and any envelope that does not decode to exactly its text
+    length; a refusal loses the context, so the channel closes (`protocol`) and the
+    phone opens it again. The shared connection and the chat lane's ask, each
+    its own channel with its own stream; the body lane's (a prompt's image) keeps
+    deflate. So a link holds at most two 16 MiB windows on the phone, and the Mac
+    about 18 MiB per streamed channel (the window, its hash tables and the
+    long-distance table).
+  - **Measured** (a real 80 MB chat history, one JSON event per line; 2026-12-18,
+    Apple M-series, libzstd 1.5.7 through Python's `compression.zstd`,
+    `scripts/measure/acpmux-zstd-stream.py`): read as 1 MiB pages, 17.7 MB as
+    deflate envelopes, 8.3 MB through the stream (0.3 s to encode, 0.05 s to
+    decode); 4 MiB pages 17.6 MB against 8.3 MB; the same history as live events,
+    one message each, 40.4 MB against 9.6 MB. A 2 MiB window (zstd's default at
+    level 3) kept 12.3 MB. For the choice of codec: the whole history as one
+    unflushed stream is 7.2 MB with zstd (long window) in 0.13 s and 7.5 MB with
+    brotli (quality 4, 16 MiB window) in 0.8 s; zstd encodes six times faster on
+    the Mac and decodes in the phone's Rust link like the other streams.
 
   Keeping context across messages is WebSocket permessage-deflate's context
   takeover: a message that repeats something sent earlier on the channel comes
@@ -2187,7 +2206,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `phone-page-v1` | hostd `version` | (2026-11-24) The host routes agents' `browser.page.*` calls to a tab the phone shows itself (`phone-page`, the phone opens it; RFD 0089). |
 | `mailbox-send-v1` | hostd `version` | (2026-11-24) The Mac's mailbox takes `send` (a chat message) and `compose` (a queue action) items, held up to 24 hours and applied once, in each phone's order: a phone routes a send to the mailbox only to a Mac that listed it on its last link. |
 | `bundle-v1` | hostd `version` | (2026-11-24) The host serves `bundle`: an attachment upload (`put`) or file open (`get`) as sealed content-defined chunks, so a file the far end already holds costs one round trip and its manifest. |
-| `zstd-stream-v1` | hostd `version` | (2026-11-24) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v1` carries every message through one zstd stream kept for the channel's life (`0x01` envelopes, PROTOCOL.md "acpmux compression"). |
+| `zstd-stream-v2` | hostd `version` | (2026-12-18) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v2` carries every message through one zstd stream kept for the channel's life, 16 MiB window (`0x01` envelopes, PROTOCOL.md "acpmux compression"). `zstd-stream-v1` (1 MiB window, 2026-11-24) was never listed by a shipped host. |
 | `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |

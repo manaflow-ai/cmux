@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// An item's git state in the Files tree, from `git status --porcelain=v1 -z`
 /// (the letters VS Code's explorer shows).

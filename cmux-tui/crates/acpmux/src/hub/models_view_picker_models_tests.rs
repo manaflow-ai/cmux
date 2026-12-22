@@ -303,6 +303,38 @@ fn a_reported_slug_name_reads_by_the_catalogs_name_and_keeps_its_id() {
     );
 }
 
+/// Claude Code's live list names only its current releases (Opus 5.5, Fable 5.2, Sonnet 5.5,
+/// Haiku 5.5), while `--model` and `/model` take any release id. Every catalog Claude release is
+/// offered; the live ones lead `topModels`, so pickers list the rest as older models (Aziz,
+/// 2026-12-19: "is it possible to also show older models").
+#[test]
+fn claude_code_offers_older_catalog_releases_beside_its_live_list() {
+    let catalog =
+        crate::catalog::schema::parse(crate::catalog::BUNDLED.inflate().as_bytes()).unwrap();
+    let curated = catalog.harnesses.iter().find(|h| h.id == "claude").unwrap();
+    let live: Vec<(String, String)> = [
+        ("default", "Default"),
+        ("claude-opus-5-5", "Opus 5.5"),
+        ("claude-fable-5-2", "Fable 5.2"),
+        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        ("claude-haiku-5-5", "Haiku 5.5"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+    .to_vec();
+    let offered = offered(&HarnessKind::ClaudeStdio, Some(curated), &catalog, &live, true);
+    let ids: Vec<&str> = offered.iter().filter_map(|m| m["id"].as_str()).collect();
+    for model in &curated.models {
+        assert!(ids.contains(&model.id.as_str()), "{} is offered: {ids:?}", model.id);
+    }
+    assert!(ids.contains(&"claude-opus-4-8"), "an older release: {ids:?}");
+    let top = picker_models(&live, &offered);
+    assert_eq!(
+        top,
+        ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    );
+    assert!(!top.iter().any(|id| id == "claude-opus-4-8"), "older releases are not current");
+}
+
 #[test]
 fn unprobed_catalog_fallback_omits_specialized_subline_variants_and_keeps_reported_ones() {
     let catalog = crate::catalog::schema::parse(

@@ -1,5 +1,5 @@
 public import CmuxTheme
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// Renders the identity tone chosen by shared web `agentTone(id)`. Native surfaces never hash
 /// the id again; these ANSI indices and ink shares match subagents.css.

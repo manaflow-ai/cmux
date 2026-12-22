@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">浅色</string>
+    <string name="icon_dark">深色</string>
+    <string name="icon_mono">单色</string>
+    <string name="icon_tinted">着色</string>
+    <string name="icon_tinted_dark">深色着色</string>
+    <string name="icon_clear">透明</string>
+    <string name="icon_clear_dark">深色透明</string>
+    <string name="icon_note">自动模式使用系统图标。启动器可能会调整图标的形状和颜色。图标更改可能需要一点时间。</string>
+    <string name="icon_failed">无法更改应用图标。请重试。</string>
+    <string name="workspace_create_failure_title">无法创建工作区。</string>
+    <string name="action_dismiss">关闭</string>
+</resources>

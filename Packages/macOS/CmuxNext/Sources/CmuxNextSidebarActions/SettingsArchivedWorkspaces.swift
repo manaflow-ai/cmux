@@ -1,7 +1,7 @@
 public import CmuxNextPages
 public import CmuxNextSettings
 public import CmuxNextSidebar
-public import Foundation
+import Foundation
 
 /// Settings > Sidebar > Archived Workspaces (cmux#51635, like ChatGPT's Settings > Data controls > Archived chats):
 /// the sidebar draws no archived row (`SidebarLayout+ArchiveSection`), so this card is where a person finds them.

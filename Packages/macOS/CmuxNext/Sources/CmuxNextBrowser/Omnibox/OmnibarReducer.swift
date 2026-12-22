@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The result of one reducer step.
 public nonisolated struct OmnibarTransition: Equatable, Sendable {

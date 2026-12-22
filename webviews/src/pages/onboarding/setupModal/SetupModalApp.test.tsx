@@ -449,6 +449,28 @@ test("browser import keeps Back and offers Allow Access for Safari", async () =>
   }
 });
 
+test("setup shows a discovered browser before and after folder access", async () => {
+  const state = { ...fixture(false), step: "importData" as const };
+  const browser = "found.fixturefork";
+  const awaiting = { kind: "awaiting" as const, browser, browserName: "FixtureFork", icon: null };
+  const importer = { ...state.importer, rows: [awaiting] };
+  const { host, click, calls, emit, close } = await mount(false, "importData", undefined, { importer });
+  try {
+    expect(host.querySelectorAll(".sm-browser-row")).toHaveLength(1);
+    await click('[aria-label="Allow Access to FixtureFork folder"]');
+    expect(calls).toEqual([["cmux.onboarding.import.askAccess", { browser }]]);
+    const source = state.importer.rows.find((row) => row.kind === "profile")!;
+    const profile = { ...source, browser, browserName: "FixtureFork", id: browser + "/Default", profileName: "Work" };
+    await emit({ ...state, importer: { ...importer, rows: [profile] } });
+    expect(host.querySelectorAll(".sm-browser-row")).toHaveLength(1);
+    expect(host.querySelector(".sm-browser-row")?.textContent).toContain("Work");
+    await click(".sm-browser-row-btn");
+    expect(calls.at(-1)).toEqual(["cmux.onboarding.import.toggleProfile", { id: profile.id }]);
+  } finally {
+    await close();
+  }
+});
+
 test("Allow Access makes one request and keeps the browser list in place", async () => {
   const { host, click, calls, emit, close } = await mount(false, "importData");
   try {

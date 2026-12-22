@@ -11,7 +11,7 @@ import Testing
 /// again). Each prints one `LINKBENCH {json}` line: answered, errors the person would see, and
 /// the median time to the answer (or to the error).
 ///
-/// Deadlines are a tenth of the app's (a 2 s read instead of 20 s, a 0.6 s stall instead of 6 s,
+/// Deadlines are a tenth of the app's (a 2 s read instead of 20 s, a 0.6 s stall instead of 1 s,
 /// a 1 s grace instead of 10 s), so the suite stays quick; the shape is the same. The steady
 /// hub's grace and stall watch run on a ``LinkTestClock`` the scenario moves once the read waits on
 /// it, so what they assert is the same on a loaded runner (T38: the grace ran out before a busy
@@ -27,9 +27,11 @@ import Testing
     /// and the harness list, nothing else); `closing` closes when asked for the list; `loaded`
     /// sends the list as a large reply in parts, one every 100 ms over ``loadedAnswerDelay`` (a
     /// long page on a slow path); `chatty` keeps sending notifications every 100 ms and answers
-    /// nothing (its request handling wedged while its event fan-out runs).
+    /// nothing (its request handling wedged while its event fan-out runs); `thinking` answers the
+    /// harness list at once and the list after ``thinkingDelay`` with nothing between (a Mac
+    /// reading a long log for a page before it sends a byte of it).
     final class BenchMac: LinkChannel, @unchecked Sendable {
-        enum Mode { case healthy, quiet, busy, closing, loaded, chatty, restarting }
+        enum Mode { case healthy, quiet, busy, closing, loaded, chatty, restarting, thinking }
         /// A flag read from the Mac's own tasks: whether the channel closed, whether the chatty
         /// stream started.
         final class Flag: @unchecked Sendable {
@@ -47,6 +49,7 @@ import Testing
             restarted.isSet ? LinkError(code: AcpmuxConnection.restartingCode, message: "acpmux is restarting") : nil
         }
         static let loadedAnswerDelay: Duration = .milliseconds(1500)
+        static let thinkingDelay: Duration = .milliseconds(3500)
         let id: UInt32 = 1
         let mode: Mode
         private let inbox: AsyncStream<Data>
@@ -72,7 +75,15 @@ import Testing
                 case .healthy where method == "_acpmux/sessions":
                     reply(#"{"sessions":[{"sessionId":"s1","harness":"fake"}],"nextCursor":null}"#)
                 case .healthy: reply("{}")
-                case .busy where method == "_acpmux/harnesses": reply(#"{"harnesses":[]}"#)
+                case .busy where method == "_acpmux/harnesses", .thinking where method == "_acpmux/harnesses":
+                    reply(#"{"harnesses":[]}"#)
+                case .thinking where method == "_acpmux/sessions":
+                    let answer = Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{"sessions":[{"sessionId":"s1","harness":"fake"}],"nextCursor":null}}"#.utf8)
+                    let continuation = continuation
+                    Task {
+                        try? await Task.sleep(for: Self.thinkingDelay) // test: the Mac's time reading the log, not a sync
+                        continuation.yield(answer)
+                    }
                 case .loaded where method == "_acpmux/sessions":
                     let continuation = continuation
                     // As the link sends a message larger than one frame: full-size frames, then
@@ -96,7 +107,7 @@ import Testing
                             try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's event cadence, not a sync
                         }
                     }
-                case .quiet, .busy, .loaded, .chatty: break
+                case .quiet, .busy, .loaded, .chatty, .thinking: break
                 case .closing: continuation.finish()
                 case .restarting:
                     // The daemon closed its WebSocket with 1012 before it answered.
@@ -303,6 +314,21 @@ import Testing
         #expect(stalls == 0, "a channel that answers the probe is alive")
         #expect(outcome.answered == 0)
         #expect(outcome.errors == ["timeout"])
+    }
+
+    /// At the app's own stall time (1 s), a read the Mac is still working on, silent for 3.5 s
+    /// before its answer, is never rebound: the channel answers the probe each quiet second, and
+    /// the read is answered on it. A rebind would throw that work away and ask for it again.
+    @Test func aReadTheMacIsStillWorkingOnIsNotReboundAtTheAppsStallTime() async throws {
+        let hub = AcpmuxHub()
+        #expect(hub.stallAfter == AcpmuxHub.defaultStallAfter)
+        await hub.bind(BenchMac(.thinking))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        let start = ContinuousClock.now
+        _ = try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: .seconds(20))
+        #expect(stalls == 0, "a channel that answers the probe is alive")
+        #expect(ContinuousClock.now - start >= BenchMac.thinkingDelay, "answered by the thinking channel itself")
     }
 
     /// A channel whose Mac keeps sending notifications but answers nothing (its request handling

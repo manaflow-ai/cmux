@@ -12,6 +12,36 @@ fn the_timer_files_run_the_tick_every_five_minutes() {
     assert!(mac[0].1.contains("<string>care</string><string>tick</string>"));
 }
 
+/// cmux#85944: only a pass someone asked for considers worktrees cmux did not make.
+#[test]
+fn an_automatic_pass_is_limited_to_the_worktrees_cmux_made() {
+    let home = std::env::temp_dir().join(format!("care-made-{}", now_ms()));
+    let made = |automatic: bool| {
+        let ask = Ask {
+            automatic,
+            apply: false,
+            only: Vec::new(),
+            only_families: Vec::new(),
+            roots: Vec::new(),
+            pressure: Some(Pressure::Critical),
+        };
+        let store = Store::open(home.join("store")).unwrap();
+        config(&home, store, Vec::new(), None, ask).pass.made
+    };
+    assert_eq!(made(true).expect("limited").own, home.join(".cmux/worktrees"));
+    assert!(made(false).is_none());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_worktree_folder_setting_names_a_second_place_cmux_makes_worktrees_in() {
+    use crate::user_settings::Settings;
+    let home = Path::new("/h");
+    let parsed = Settings::Parsed(serde_json::json!({"worktrees": {"location": "~/trees"}}));
+    assert_eq!(made_in(home, &parsed).location, Some(home.join("trees")));
+    assert_eq!(made_in(home, &Settings::Missing).location, None);
+}
+
 #[test]
 fn a_binary_path_with_spaces_or_markup_stays_one_word() {
     let exe = Path::new("/Users/a b/100% \"x\" $HOME/<&>'/acpmux");

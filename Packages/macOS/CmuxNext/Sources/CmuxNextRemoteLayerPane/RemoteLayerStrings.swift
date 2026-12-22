@@ -6,6 +6,7 @@ nonisolated enum RemoteLayerStrings {
         String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 
+    static var openAtLaunch: String { t("remoteLayer.openAtLaunch", "Open at Launch") }
     static var forcedToQuit: String { t("remoteLayer.forcedToQuit", "forced to quit") }
     static var didNotConnect: String {
         t("remoteLayer.didNotConnect", "it never connected to cmux; it may not support cmux panes")
@@ -28,6 +29,10 @@ nonisolated enum RemoteLayerStrings {
     static func crashed(_ name: String) -> String { String(format: t("remoteLayer.crash.title", "%@ quit unexpectedly"), name) }
     static func crashedDetail(_ reason: String) -> String {
         String(format: t("remoteLayer.crash.detail", "The helper ended (%@). cmux and your other panes are unaffected."), reason)
+    }
+    /// Why a second pane of a version 1 helper ends: that helper shows one pane at a time.
+    static var legacyOneSurface: String {
+        t("remoteLayer.crash.legacyOneSurface", "this version of the helper shows one pane at a time")
     }
     static func quit(_ name: String) -> String { String(format: t("remoteLayer.quit.title", "%@ quit"), name) }
     static var quitDetail: String { t("remoteLayer.quit.detail", "The helper closed its window.") }
@@ -109,5 +114,10 @@ nonisolated enum RemoteLayerStrings {
     static var approvalShowOnce: String { t("remoteLayer.approval.showOnce", "Show Once") }
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
+    /// The same, for a build whose code is not sealed: using it does not end cmux's question at each start.
+    static var previewNoticeNotSealed: String {
+        t("remoteLayer.preview.noticeNotSealed",
+          "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks at each start.")
+    }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
 }

@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Chrome's "automatic downloads" rule, per site, for both engines (the
 /// count of `DownloadRequestLimiter`): the first download a page starts

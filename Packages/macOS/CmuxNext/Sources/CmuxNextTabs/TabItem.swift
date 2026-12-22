@@ -96,6 +96,9 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// tab that is no agent chat: it reserves no pill slot. 0: an agent chat with nothing to count, which keeps
     /// the slot so its title never moves when a count comes.
     public var agentBadgeCount: Int?
+    /// The count a page tab's own content sets, a helper app's badge (PROTOCOL.md, "Notifications and badges"): drawn
+    /// as the same count pill, experiment or not, while above 0. Nil or 0: none, and no slot.
+    public var contentBadgeCount: Int?
     /// What the hover card says beyond the title and subtitle (Leo 2026-10-14).
     public var hover = TabHoverFacts()
 

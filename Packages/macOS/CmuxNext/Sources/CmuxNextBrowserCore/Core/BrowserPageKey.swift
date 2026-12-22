@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A letter key the page did not handle while no editable field had focus
 /// (Chromium's unhandled-key report). The host may run a single-key

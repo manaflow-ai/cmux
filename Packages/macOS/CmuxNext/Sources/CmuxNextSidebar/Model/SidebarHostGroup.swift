@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// How a remote group's header draws (user 2026-10-31, Chief msg 19277: "it needs to look like a group

@@ -67,6 +67,8 @@ url = "2"
 webrtc = "0.17"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
+# The acpmux channel's zstd stream (cmux-mobile-link stream_zstd.rs); the phone decodes, the Mac encodes.
+zstd = { version = "0.13", default-features = false }
 
 [patch.crates-io]
 # The phone link's tunnel TCP gets the same RFC 6928 initial window as cmux-tui
@@ -90,6 +92,10 @@ strip = false
 # dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
 [profile.release.package."*"]
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
 
 [profile.dev.package."*"]
 codegen-units = 16
