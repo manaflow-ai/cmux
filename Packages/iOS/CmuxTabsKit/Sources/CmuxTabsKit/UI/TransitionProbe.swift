@@ -119,9 +119,14 @@ enum TransitionProbe {
     }
 
     /// Appends one summary line to `Documents/tabs-zoom-frames.jsonl` and stdout.
-    static func write(_ summary: ZoomFrameLog.Summary) {
+    static func write(_ summary: ZoomFrameLog.Summary, extra: [String: Any] = [:]) {
         guard let data = try? JSONEncoder().encode(summary),
               var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        row.merge(extra) { _, new in new }
+        // The wall and media clocks as the row ends, for lining it up with a screen recording of the
+        // run (`ui-video.mp4`, whose start the run logs on the wall clock).
+        row["wallEnd"] = (Date().timeIntervalSince1970 * 1000).rounded() / 1000
+        row["mediaEnd"] = (CACurrentMediaTime() * 1000).rounded() / 1000
         // The machine's load as the row ends (a simulator app reads its Mac's): a frame missed on a
         // Mac running hundreds of threads besides is read beside it.
         var load = [0.0, 0.0, 0.0]

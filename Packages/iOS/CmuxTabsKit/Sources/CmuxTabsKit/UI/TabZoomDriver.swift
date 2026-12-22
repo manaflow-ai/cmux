@@ -139,8 +139,10 @@ final class TabZoomDriver {
 
     private func finishFrameLog(phase: String) {
         let turns = TransitionProbe.longTurns(from: frameLog.windowStart, frame: nominalFrame)
+        let windowStart = frameLog.windowStart
         if let summary = frameLog.end(maxFPS: Int((1 / max(0.001, nominalFrame)).rounded()), longTurns: turns, endPhase: phase) {
-            TransitionProbe.write(summary)
+            // The window's start (the input) on the media clock: where the row is in a recording.
+            TransitionProbe.write(summary, extra: ["inputMedia": (windowStart * 1000).rounded() / 1000])
         }
     }
     #endif
