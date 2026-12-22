@@ -634,3 +634,69 @@ async fn an_owner_approve_all_start_without_cwd_uses_a_durable_host_folder() {
     std::fs::remove_dir_all(&cwd).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[tokio::test]
+async fn peer_start_folders_are_served_checkouts_only_and_change_no_trust() {
+    let root = scratch("peer-start-folders");
+    let outside = scratch("peer-start-outside");
+    let alias = outside.join("alias");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    std::fs::create_dir_all(root.join("atlas/.git")).unwrap();
+    std::fs::create_dir_all(root.join("linked")).unwrap();
+    std::fs::write(root.join("linked/.git"), "gitdir: ../atlas/.git/worktrees/linked").unwrap();
+    std::fs::create_dir_all(root.join("plain")).unwrap();
+    std::fs::create_dir_all(outside.join("hidden/.git")).unwrap();
+    std::os::unix::fs::symlink(outside.join("hidden"), root.join("escape")).unwrap();
+
+    let mut cfg = Config::default();
+    cfg.set("webRoots", &json!([alias, root]).to_string()).unwrap();
+    assert_eq!(cfg.web_roots, [root.to_string_lossy()]);
+    assert!(cfg.set("webRoots", "/").is_err());
+    assert!(cfg.set("webRoots", "relative").is_err());
+    assert_eq!(cfg.web_roots, [root.to_string_lossy()]);
+    cfg.set("webRoots", "none").unwrap();
+    assert!(cfg.web_roots.is_empty());
+
+    let (a, b) = pair("peer-start-folders", true, &alias).await;
+    let request = "_acpmux/start_folders";
+    b.set_trust_gate(Some(acpmux::trust::Paths {
+        claude_json: root.join("claude.json"),
+        codex_config: root.join("codex.toml"),
+        record: root.join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    }));
+    let mut app = C::open(&a, Origin::LocalApp);
+    let reply = app.call(request, json!({"peer": "b"})).await;
+    assert_eq!(
+        reply["result"]["folders"],
+        json!([root.join("atlas"), root.join("linked")]),
+        "{reply}"
+    );
+    assert!(a.sessions().is_empty() && b.sessions().is_empty());
+    let mut web = C::open(&b, Origin::Web);
+    let mut peer = C::open(&b, Origin::Peer);
+    for r in [
+        web.call(request, json!({})).await,
+        peer.call(request, json!({"peer":"a"})).await,
+        peer.call(request, json!({"_meta":{"acpmux":{"via":"web"}}})).await,
+    ] {
+        assert!(r["error"].is_object(), "{r}");
+        assert!(r.get("result").is_none());
+    }
+    let mut local = C::open(&b, Origin::Local);
+    let checkout = alias.join("atlas");
+    let start = new(json!({"peer":"b","harness":"fake"}), Some(&checkout));
+    let pending = app.call(method::SESSION_NEW, start.clone()).await;
+    assert_eq!(reason(&pending), "trust.pending", "{pending}");
+    assert!(b.sessions().is_empty());
+    let answer = local.call(method::ACP_TRUST_SET, json!({"cwd":checkout,"level":"trusted"})).await;
+    assert!(answer.get("error").is_none(), "{answer}");
+    let started = app.call(method::SESSION_NEW, start).await;
+    assert_eq!(cwd_of(&b, &started), root.join("atlas"));
+    assert!(local.call(request, json!({})).await["error"].is_object());
+    b.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+}

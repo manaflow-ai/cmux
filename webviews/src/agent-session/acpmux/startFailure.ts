@@ -122,9 +122,12 @@ export function startFailureCause(error: unknown): string | undefined {
 /// started the agent (direct.ts `rejectPending`, `interrupted`), which reads `START_CONNECTION_LOST`
 /// because `native.timed_out` is also a deadline's.
 export function startFailureCode(error: unknown): string | undefined {
-  const typed = error as { code?: unknown; interrupted?: unknown; startCode?: unknown } | undefined;
+  const typed = error as { code?: unknown; reason?: unknown; interrupted?: unknown; startCode?: unknown } | undefined;
   // A start HarnessSwitch already failed hands back its code.
   if (typeof typed?.startCode === "string") return typed.startCode;
+  const reason = typed?.reason;
+  if (reason === "remote.cwd_not_checkout" || reason === "remote.cwd_outside_roots" || reason === "remote.cwd_missing")
+    return reason;
   if (typed?.interrupted === true) return START_CONNECTION_LOST;
   return typeof typed?.code === "string" ? typed.code : undefined;
 }

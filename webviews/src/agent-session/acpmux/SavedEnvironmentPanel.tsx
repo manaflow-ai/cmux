@@ -14,6 +14,7 @@ import {
 } from "./environments";
 import { FolderPopover, type FolderChoice } from "./FolderPopover";
 import { useT } from "./i18n";
+import { usePeerStartFolders } from "./peerStartFolders";
 import { projectLabel } from "./sessionList";
 import "./savedEnvironments.css";
 
@@ -27,9 +28,8 @@ export type SavedEnvironmentPanelProps = {
   /// This computer's folders (the page's projects), and the host's folder panel (Choose folder…).
   folders: FolderChoice[];
   onBrowse?(request?: BrowseRequest): Promise<BrowseResult>;
-  /// The SSH machines (acpmux's `ssh://` peers) and each one's folders, from its chats.
+  /// The SSH machines (acpmux's `ssh://` peers).
   machines: string[];
-  machineFolders(machine: string): FolderChoice[];
   /// The host's SSH… connect flow, for a machine the list does not have yet.
   onConnectSSH?(): void;
   /// Saves through the host; rejects with its reason, which the panel shows.
@@ -47,7 +47,6 @@ export function SavedEnvironmentPanel({
   folders,
   onBrowse,
   machines,
-  machineFolders,
   onConnectSSH,
   onSave,
   onRemove,
@@ -146,7 +145,8 @@ export function SavedEnvironmentPanel({
     }
   };
   const ssh = draft.kind === "ssh";
-  const folderChoices = ssh ? (draft.host ? machineFolders(draft.host) : []) : folders;
+  const remote = usePeerStartFolders(ssh ? draft.host : undefined);
+  const folderChoices = ssh ? (remote.folders ?? []) : folders;
   const title = environment ? t("environment.edit") : t("environment.new");
   return (
     <KeyboardScope handleKeyDown={command}>

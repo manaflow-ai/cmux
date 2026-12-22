@@ -219,6 +219,7 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_PREWARM, Run(json!({"cwd": "$CWD"}))),
         (method::MUX_START_MODE, Run(json!({"harness": "fake", "cwd": "$CWD"}))),
         ("_acpmux/set_default_policy", Run(json!({"policy": "ask"}))),
+        ("_acpmux/start_folders", Run(json!({"peer": "missing"}))),
         ("_acpmux/peers", Run(json!({}))),
         (
             "_acpmux/wireguard_admit",

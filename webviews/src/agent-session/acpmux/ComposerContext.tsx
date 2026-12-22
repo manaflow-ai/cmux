@@ -1,3 +1,4 @@
+import { usePeerStartFolders } from "./peerStartFolders";
 import { acpmuxPerf } from "./perf";
 import { useLocationShortcut } from "./composerControls";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -594,6 +595,8 @@ export function ComposerContext({
     ],
   );
   const folders = useSameValue(madeFolders);
+  // An SSH peer named on this Mac is distinct from a pane routed to another host.
+  const sshDraft = !started && !ownMachine && selectedComputer !== "local" && peerKinds[selectedComputer] === "ssh";
   const summaryFolder = summary?.cwd && computerId(summary) === selectedComputer ? summary.cwd : undefined;
   // A chat in its private agent-home folder has no project yet, so the row offers a folder; so does a folderless
   // Cloud chat in its machine's fresh folder (folderlessCloud.ts). Cloud only: an SSH machine's `~/chats/api` is a project.
@@ -605,7 +608,7 @@ export function ComposerContext({
     ? normalizeCwd(savedFolderPick.folder)
     : summaryFolder
       ? normalizeCwd(shownChatFolder(summary, selectedComputer, summaryOnCloud))
-      : projectChoices
+      : projectChoices || sshDraft
         ? undefined
         : folders[0]?.id;
   const currentComputer = computers.find((computer) => computer.id === selectedComputer) ?? computers[0];
@@ -875,7 +878,8 @@ export function ComposerContext({
       // Folders are the machine's: another machine starts with none.
       if (extraFolders?.draft && extraFolders.draft.machine !== id) extraFolders.onChange(undefined);
       setSelectedComputer(id);
-      const folder = availableFolders(summary, sessions, id)[0]?.id;
+      // History includes non-checkouts, stale paths, and other chats' private scratch folders.
+      const folder = peerKinds[id] === "ssh" ? undefined : availableFolders(summary, sessions, id)[0]?.id;
       if (folder) onProject?.(folder, id === "local" ? undefined : id);
       else onComputer?.(id);
     }
@@ -1280,6 +1284,7 @@ export function ComposerContext({
               menu="Location"
               value={folderValue}
               options={folders}
+              sshPeer={sshDraft ? selectedComputer : undefined}
               selected={currentFolder}
               disabled={folderOpens.kind === "label"}
               // A GitHub repository keeps its logo while its Cloud start is out (cmux#53226).
@@ -1289,30 +1294,39 @@ export function ComposerContext({
               {...(extra ? { extra } : {})}
               onBrowse={folderOpens.addFolder ? browseNewChat : undefined}
               extras={
-                newChats && currentFolder
+                sshDraft && onComputer
                   ? [
                       {
-                        id: "newChatHere",
-                        label: t(CONTEXT_LABELS.newChatHere),
-                        onSelect: () => {
-                          browseRequest.current += 1;
-                          onNewChat?.(currentFolder);
-                        },
+                        id: "scratch",
+                        label: t("project.noFolder"),
+                        detail: t("project.peerScratch"),
+                        onSelect: () => onComputer(selectedComputer),
                       },
                     ]
-                  : // A new chat on its own Cloud or SSH machine: New Worktree as on this Mac, made there beside its repository (cmuxterm-hq#7856).
-                    !readOnly && currentFolder && onNewWorktree && selectedComputer === initialComputer
+                  : newChats && currentFolder
                     ? [
                         {
-                          id: "newWorktree",
-                          label: t("worktree.new"),
+                          id: "newChatHere",
+                          label: t(CONTEXT_LABELS.newChatHere),
                           onSelect: () => {
                             browseRequest.current += 1;
-                            onNewWorktree(currentFolder);
+                            onNewChat?.(currentFolder);
                           },
                         },
                       ]
-                    : undefined
+                    : // A new chat on its own Cloud or SSH machine: New Worktree as on this Mac, made there beside its repository (cmuxterm-hq#7856).
+                      !sshDraft && !readOnly && currentFolder && onNewWorktree && selectedComputer === initialComputer
+                      ? [
+                          {
+                            id: "newWorktree",
+                            label: t("worktree.new"),
+                            onSelect: () => {
+                              browseRequest.current += 1;
+                              onNewWorktree(currentFolder);
+                            },
+                          },
+                        ]
+                      : undefined
               }
               onPick={(cwd) => {
                 if (newChats) {
@@ -1767,7 +1781,8 @@ function LocationPicker({
   label,
   menu,
   value,
-  options,
+  options: localOptions,
+  sshPeer,
   selected,
   disabled,
   icon,
@@ -1787,6 +1802,7 @@ function LocationPicker({
   value: string;
   /// In order; a row with a `section` heads it when the row above (as shown) is in another.
   options: Location[];
+  sshPeer?: string;
   selected?: string;
   disabled: boolean;
   icon?: React.ReactNode;
@@ -1810,6 +1826,8 @@ function LocationPicker({
   const [query, setQuery] = useState("");
   const [addingExtra, setAddingExtra] = useState(false);
   const { control, anchor, open, setOpen: setPopoverOpen, side, flip } = useLocationPopover();
+  const remote = usePeerStartFolders(open ? sshPeer : undefined);
+  const options: Location[] = sshPeer ? (remote.folders ?? NO_LOCATIONS) : localOptions;
   const resize = locationMenuResize(kind);
   const setOpen = (next: boolean) => {
     if (next && closeOnTrustAsk) return;
@@ -1874,7 +1892,8 @@ function LocationPicker({
   };
   const button = <LocationFace icon={icon} value={value} chevron middle={middle} />;
   // The folder field suggests paths; a typed path matching none is offered as typed.
-  const typedPath = allowPath && /^(?:\/|~\/)/.test(query.trim()) ? query.trim() : undefined;
+  const acceptsPath = (path: string) => allowPath && (path.startsWith("/") || (!sshPeer && path.startsWith("~/")));
+  const typedPath = acceptsPath(query.trim()) ? query.trim() : undefined;
   const suggestions = shown.map((option) => option.id);
   if (typedPath && !suggestions.includes(typedPath)) suggestions.push(typedPath);
   return (
@@ -1914,7 +1933,7 @@ function LocationPicker({
           onSubmit={(id) => {
             const option = options.find((candidate) => candidate.id === id);
             if (option?.disabled) return;
-            if (option || (allowPath && /^(?:\/|~\/)/.test(id))) pick(id);
+            if (option || acceptsPath(id)) pick(id);
           }}
           onCancel={() => changeOpen(false)}
           cancelOnBlur={false}
@@ -1973,6 +1992,19 @@ function LocationPicker({
           inline
           keepHeight
         />
+        {sshPeer && suggestions.length === 0 && (
+          <output className="acpmux-menu-description px-2 py-1">
+            {t(
+              remote.loading
+                ? "project.loading"
+                : !remote.folders
+                  ? "project.unavailable"
+                  : query
+                    ? "composer.folderNone"
+                    : "project.emptyFolder",
+            )}
+          </output>
+        )}
         {extra && !addingExtra && (
           <>
             <ExtraFolderList folders={extra.folders} onRemove={extra.onRemove} />
