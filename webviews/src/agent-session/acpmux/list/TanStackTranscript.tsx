@@ -84,7 +84,7 @@ import { holdMomentum, installMomentumHold } from "../threadMinimap/momentumHold
 import { railOwnsWheel } from "../threadMinimap/railWheel";
 import { animateScroll, stopScroll } from "../threadMinimap/scrollMotion";
 import { type TranscriptMover } from "../threadMinimap/transcriptMover";
-import { drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
+import { drawnHeightFromEntry, drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
 import { type TranscriptReferences } from "../transcript/references";
 import { THREAD_TOP } from "../transcript/RowFrame";
 import { drawRowFrames, type RowFrameSources } from "../transcript/rowFrames";
@@ -1218,13 +1218,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
 
   const measureRowElement = useCallback(
-    (element: Element) => {
+    (element: Element, entry?: ResizeObserverEntry) => {
       const rawIndex = element.getAttribute("data-index");
       const index = rawIndex !== null ? Number(rawIndex) : -1;
-      // `drawnHeightOf` returns undefined when the pane is hidden (`display: none`) or skipped;
-      // preserve an already-measured height for the same row when hidden, else fall back to the
-      // current commit's estimate so hidden panes never poison `itemSizeCache` with 0px heights.
-      const drawn = drawnHeightOf(element as HTMLElement);
+      // Prefer `drawnHeightFromEntry` when ResizeObserver supplies `borderBoxSize` so measuring a
+      // row never forces a synchronous `getBoundingClientRect()` layout (e.g. after `readOffsetIn`
+      // commits new virtual rows). Both return undefined when hidden (`display: none`) or skipped,
+      // preserving an already-measured height or estimate so hidden panes never poison `itemSizeCache`.
+      const drawn = entry ? drawnHeightFromEntry(entry) : drawnHeightOf(element as HTMLElement);
       let body = drawn;
       if (body === undefined) {
         const rowId = element.getAttribute("data-row-id");
