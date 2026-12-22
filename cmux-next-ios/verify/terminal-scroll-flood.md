@@ -352,6 +352,13 @@ the first row and rows older than the phone holds are asked for, as at the end o
 into it. Reduce Motion takes the menu's Scroll to Top (no glide). A full-screen app's page
 keeps UIKit's answer.
 
+The first version asked for another frame in the middle of the glide: the page came within
+half a margin of the entry frame's edge, as a scroll does, in the glide's fastest part. One
+glide in three then drew that frame before it was placed (one frame of 2,540 with its rows
+448 pt off, `fadb0d7`). The entry's frame already holds every row down to the first, so
+`updateViewport` now leaves it for the whole glide, and the rest at the first row asks for
+its own frame with the page still.
+
 `TerminalStatusBarTapUITests`: a 3,000-row session following an agent's redraws, the status
 bar tapped and Jump to bottom tapped, three times; no frame blank, none of other rows, and
 the page at rest at the first row after each tap.

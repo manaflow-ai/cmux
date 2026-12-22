@@ -3839,6 +3839,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // entry's rows the same way (a report in between asked again for the
         // reader's rows, and the entry was never drawn).
         let entry = glide?.pendingEntry
+        // A glide to the first row runs on the frame it entered with while that frame holds
+        // every row down to the first. Half a margin from its edge the page asked for the next
+        // frame as a scroll does, in the fastest part of the glide, and one frame in three
+        // glides was drawn before it was placed (rows 448 pt from where they belong). The rest
+        // at the first row asks for its frame instead (landedAtFirstRow), with the page still.
+        if !force, let glide, glide.edge == .top, entry == nil, targetCovered(-scrollView.contentInset.top) { return }
         let visibleMinY = TerminalScrollGate.requestOffset(awaiting: followAwaitsPresent || entry != nil, current: requested,
                                                            target: entry ?? (followAwaitsPresent ? pendingTarget : nil))
         let maxTop = max(0, scrollbar.total - surfaceRows)
