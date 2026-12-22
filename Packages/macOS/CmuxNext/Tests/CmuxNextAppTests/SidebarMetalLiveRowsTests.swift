@@ -90,7 +90,7 @@ struct SidebarMetalLiveRowsTests {
     /// Regression: a kept row whose view moved was marked changed, drew from its kept look (which never says whether
     /// the row moves) and was looked at again the next turn, for as long as the view moved: n50 drag on cmux19, 2,930
     /// flushes in 352 frames (r15: 58), CPU p95 old 4.6, Metal 8.3 ms (r17).
-    @Test func aKeptRowWhoseViewMovesIsLookedAtOnce() throws {
+    @Test func aKeptRowWhoseViewMovesIsLookedAtOnce() async throws {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {
@@ -104,15 +104,15 @@ struct SidebarMetalLiveRowsTests {
         subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
         SidebarMetalPinTests.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
-        settle(metal, subject)
+        await settle(metal, subject)
 
         let list = subject.list
         let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
         let key = SidebarRowKey.workspace(WorkspaceID(id))
         subject.apply([.status(id: id, .idle)])
         list.hoveredKey = key
-        settle(metal, subject)
-        settleUntilStill(metal, subject, key)
+        await settle(metal, subject)
+        await settleUntilStill(metal, subject, key)
         let layer = try #require(list.rowViews[key]?.layer, "the hovered row has no view of its own")
         try #require(!metal.liveRows.contains(key), "the idle hovered row is live before anything moves")
 
@@ -124,7 +124,7 @@ struct SidebarMetalLiveRowsTests {
         }
         let before = metal.counters.flushes
         metal.rowsChanged([key])
-        for _ in 0..<6 { settle(metal, subject) }
+        for _ in 0..<6 { await settle(metal, subject) }
         let moved = metal.counters.flushes - before
         print("METALLIVEMOVE flushes=\(moved) live=\(metal.liveRows.contains(key))")
         #expect(!metal.liveRows.contains(key), "the list moving the row made it live")
@@ -138,7 +138,7 @@ struct SidebarMetalLiveRowsTests {
         inner.add(slide, forKey: "test.slide")
         let start = metal.counters.flushes
         metal.rowsChanged([key])
-        for _ in 0..<6 { settle(metal, subject) }
+        for _ in 0..<6 { await settle(metal, subject) }
         let slid = metal.counters.flushes - start
         print("METALLIVESLIDE flushes=\(slid) live=\(metal.liveRows.contains(key))")
         #expect(metal.liveRows.contains(key), "a row moving inside did not turn live")
@@ -146,7 +146,7 @@ struct SidebarMetalLiveRowsTests {
         inner.removeAnimation(forKey: "test.slide")
     }
 
-    @Test func aPressedMoreButtonShowsTheRowsOwnViewUntilItIsReleased() throws {
+    @Test func aPressedMoreButtonShowsTheRowsOwnViewUntilItIsReleased() async throws {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {
@@ -160,7 +160,7 @@ struct SidebarMetalLiveRowsTests {
         subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
         SidebarMetalPinTests.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
-        settle(metal, subject)
+        await settle(metal, subject)
 
         let list = subject.list
         // The app's sidebar has a context menu, which is what gives a row its more button (`onMore`); the bench has none.
@@ -169,24 +169,24 @@ struct SidebarMetalLiveRowsTests {
         let key = SidebarRowKey.workspace(WorkspaceID(id))
         subject.apply([.status(id: id, .idle)])
         list.hoveredKey = key
-        settle(metal, subject)
+        await settle(metal, subject)
         let row = try #require(list.rowViews[key] as? WorkspaceRowView, "the hovered row has no view of its own")
         list.layoutSubtreeIfNeeded()
         row.layoutSubtreeIfNeeded()
         let more = try #require(row.moreSlot.made, "the hovered row made no more button")
         func shows() -> Bool { row.layer?.isHidden == false }
-        settleUntilStill(metal, subject, key)
+        await settleUntilStill(metal, subject, key)
         #expect(!metal.liveRows.contains(key) && !shows(), "a hovered row with nothing lit is not drawn by the Metal list")
 
         more.hover.state.pressed = true
-        settle(metal, subject)
-        settle(metal, subject)
+        await settle(metal, subject)
+        await settle(metal, subject)
         print("METALLIVEPRESS lit=\(row.controlsLit) live=\(metal.liveRows.contains(key)) shows=\(shows())")
         #expect(metal.liveRows.contains(key), "a pressed more button did not make its row live")
         #expect(shows(), "the row's own view does not show while its more button is pressed")
 
         more.hover.state.pressed = false
-        settleUntilStill(metal, subject, key)
+        await settleUntilStill(metal, subject, key)
         print("METALLIVERELEASE live=\(metal.liveRows.contains(key)) shows=\(shows())")
         #expect(!metal.liveRows.contains(key), "the row stayed live after its button was released and its fill faded")
         #expect(!shows(), "the row's own view still shows over the row the Metal list draws")
@@ -194,17 +194,21 @@ struct SidebarMetalLiveRowsTests {
     }
 
     /// Settles until `key`'s row is no longer live (its animations ended and the list's timer drew it again), at most 2 s.
-    private func settleUntilStill(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject, _ key: SidebarRowKey) {
+    private func settleUntilStill(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject, _ key: SidebarRowKey) async {
         var turns = 0
         repeat {
-            settle(metal, subject)
+            await settle(metal, subject)
             turns += 1
         } while turns < 40 && metal.liveRows.contains(key)
     }
 
-    private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
+    /// One turn of the app: the run loop runs, then the test suspends so the main queue drains (the recheck's
+    /// `DispatchQueue.main.async`, the live rows' end timer, a hover state's delivery). Spinning the run loop alone runs
+    /// none of them: the test itself is a job on the main queue, which does not drain inside it.
+    private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) async {
         SidebarMetalPinTests.show(subject)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        try? await Task.sleep(for: .milliseconds(20))
         metal.flush()
         metal.view.engine.advance(to: CACurrentMediaTime())
         _ = metal.view.surface.renderImage()

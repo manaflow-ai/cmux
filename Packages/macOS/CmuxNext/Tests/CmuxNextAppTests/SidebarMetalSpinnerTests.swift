@@ -23,10 +23,12 @@ struct SidebarMetalSpinnerTests {
         }
         _ = ListBenchAppearance.settle("light", view: subject.hostView)
         try SidebarMetalStuckFoldTests.settleHost(subject)
-        guard subject.hostView.window?.screen != nil else {
-            // With no screen the row views never animate (`Motion.canAnimate`): no spinner turns to hand to its view.
-            // The bench on a GUI Mac counts the hand-offs (`metal.spinnerRows`, `metal.spinnerChanges`).
-            print("METALSPINNER skipped: the window has no screen, the row views do not animate")
+        guard Motion.canAnimate(in: subject.list) else {
+            // The row views animate only where `Motion.canAnimate` says so: a window with a screen that is awake and in
+            // sight. A fleet test host can have a screen and still not animate (its display asleep, the window out of
+            // sight): no spinner turns to hand to its view. The bench on a GUI Mac counts the hand-offs
+            // (`metal.spinnerRows`, `metal.spinnerChanges`).
+            print("METALSPINNER skipped: the list cannot animate here (screen \(subject.hostView.window?.screen != nil))")
             return
         }
         SidebarMetalList.force(subject.list, true)
