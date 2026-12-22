@@ -184,7 +184,6 @@ impl Peer {
                 return Ok(());
             }
             me.admitting.store(false, Ordering::SeqCst);
-            me.notify_ready();
             *me.person_instance.lock().unwrap_or_else(|e| e.into_inner()) = init
                 .pointer("/_meta/acpmux/personInstance")
                 .and_then(Value::as_str)
@@ -307,7 +306,6 @@ impl Peer {
             });
             if !live || me.link_epoch() != link {
                 me.connected.store(false, Ordering::SeqCst);
-                me.notify_ready();
                 return Ok(());
             }
             let (frames, text) = me.received.read();

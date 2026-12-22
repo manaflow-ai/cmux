@@ -5,6 +5,9 @@
 
 use super::*;
 
+#[path = "peer_reconnect.rs"]
+mod reconnect;
+
 impl Peer {
     pub(crate) fn cache_is_dirty(&self) -> bool {
         self.cache_dirty_seq.load(Ordering::Acquire)
@@ -245,16 +248,10 @@ impl Peer {
 
     /// Every change of the link's state goes through here, so each one sends its note
     /// (`report_states`) from the code that made it: no timer, no polling, no repeats.
-    /// Wakes callers in `await_reconnect` whenever readiness or link state changes.
-    pub(super) fn notify_ready(&self) {
-        let _ = self.ready_changed.send_replace(self.takes_requests());
-    }
-
     pub(super) fn with_link<T>(&self, f: impl FnOnce(&mut Link) -> T) -> T {
         let mut link = self.link.lock().unwrap_or_else(|e| e.into_inner());
         let out = f(&mut link);
         self.note_state(&link);
-        // Notify under `link` so `await_reconnect` cannot miss a transition after subscribing.
         self.notify_ready();
         out
     }
@@ -365,49 +362,8 @@ impl Peer {
     }
 
     /// The link is up and past its handshake: a request goes out on it.
-    fn takes_requests(&self) -> bool {
+    pub(super) fn takes_requests(&self) -> bool {
         self.connected.load(Ordering::SeqCst) && !self.admitting.load(Ordering::SeqCst)
-    }
-
-    /// A link that is coming up or went down moments ago (a network blip, a path switch, the
-    /// peer's daemon restarting) is usually back within seconds: a request waits that out
-    /// (`LinkTimings::reconnect_wait`) instead of refusing the person at once. A link that has
-    /// been down longer, or whose attempt failed while it waited, refuses now as before
-    /// (`peer_unreachable`, retryable: the request was not sent).
-    pub(crate) async fn await_reconnect(&self) -> Result<(), RpcError> {
-        let wait = self.timings.reconnect_wait;
-        if wait.is_zero() || !self.link().coming_back(crate::store::now_ms()) {
-            return Err(self.unreachable_error());
-        }
-        // Subscribe before reading state so a readiness/link transition cannot be missed.
-        let mut ready = self.ready_changed.subscribe();
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            if self.takes_requests() {
-                return Ok(());
-            }
-            let now = crate::store::now_ms();
-            let link = self.link();
-            if !link.coming_back(now) || self.stop.load(Ordering::SeqCst) {
-                return Err(self.unreachable_error());
-            }
-            let wake_at = link
-                .coming_back_remaining(now)
-                .map(|rem| tokio::time::Instant::now() + rem)
-                .map_or(deadline, |at| at.min(deadline));
-            match tokio::time::timeout_at(wake_at, ready.changed()).await {
-                Ok(Ok(())) => continue,
-                Ok(Err(_)) => return Err(self.unreachable_error()),
-                Err(_) => {
-                    if self.takes_requests() {
-                        return Ok(());
-                    }
-                    if tokio::time::Instant::now() >= deadline {
-                        return Err(self.unreachable_error());
-                    }
-                }
-            }
-        }
     }
 
     /// Receives every later settled connect attempt.

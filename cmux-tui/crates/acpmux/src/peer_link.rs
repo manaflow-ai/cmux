@@ -820,10 +820,10 @@ pub const COLD_AFTER_MS: u64 = 30 * 60 * 1_000;
 /// The link's history, in wall-clock milliseconds (`store::now_ms`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Link {
-    restarting: bool,
+    pub(crate) restarting: bool,
     /// Left undialed until something uses the peer (`peer_demand.rs`, `Link::idle`).
     pub(crate) idle: bool,
-    open: bool,
+    pub(crate) open: bool,
     ready: bool,
     overdue: bool,
     /// Last frame from the peer (or the saved value from an earlier run).
@@ -878,16 +878,6 @@ impl Link {
             || self.restarting
             || (self.attempts == 0 && self.down_since.is_none())
             || self.last_seen.is_some_and(|at| now.saturating_sub(at) < COMING_BACK_MS)
-    }
-
-    /// Remaining duration until [`Self::coming_back`] expires solely from `last_seen` age, if applicable.
-    pub fn coming_back_remaining(&self, now: u64) -> Option<Duration> {
-        if self.open || self.restarting || (self.attempts == 0 && self.down_since.is_none()) {
-            return None;
-        }
-        let at = self.last_seen?;
-        let remaining_ms = COMING_BACK_MS.saturating_sub(now.saturating_sub(at)).max(1);
-        Some(Duration::from_millis(remaining_ms))
     }
 
     /// Whether an unforced reconnect leaves this link alone (`Hub::reconnect_peer_with`): it is
