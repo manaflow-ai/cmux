@@ -264,11 +264,9 @@ class CheckoutStopsTests(unittest.TestCase):
 
 
 class PartialCloneNeverLazyFetchesACommit(unittest.TestCase):
-    """aws-m4pro-7 (2026-12): its ios-live src is a blobless clone of GitHub with no full mirror to borrow from, and
-    `rev-parse -q --verify "$sha^{commit}"` of a commit it lacked made git fetch that commit from the promisor remote
-    with no haves: every commit and tree behind it (about 869k objects), over 35 min on two `ios-live test --ref SHA`
-    runs and a `pair up SHA`, once 10h46m. host.sh asks with commit_here (GIT_NO_LAZY_FETCH=1), and a miss is fetched
-    by name, with this clone's commits as haves."""
+    """A missing commit in a partial clone must be fetched explicitly, with normal negotiation.
+
+    A plain rev-parse may lazy-fetch its entire history; commit_here must probe local objects only."""
 
     @classmethod
     def setUpClass(cls) -> None:

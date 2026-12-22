@@ -753,10 +753,8 @@ print("busy " + ",".join(busy) if busy else "age %d" % max(0, time.time() - os.l
 }
 # commit_here DIR REF: REF's commit sha in DIR from the objects DIR already has; it never fetches. In a partial clone a
 # plain `rev-parse "$sha^{commit}"` (or `cat-file -e`, or `show $sha:path`) of a commit it lacks makes git fetch it from
-# the promisor remote with no haves, so every commit and tree behind it too: aws-m4pro-7 (2026-12), whose ios-live src
-# is a blobless clone of GitHub with no full mirror to borrow from, sat in that fetch (about 869k objects) for over
-# 35 min on two `ios-live test --ref SHA` runs and a `pair up SHA`, once for 10h46m. A miss is fetched by name
-# instead (checkout below), a fetch that sends this clone's commits as haves and so brings only what is new.
+# the promisor remote with no haves, potentially transferring its entire commit and tree history. A miss is fetched
+# by name instead (checkout below), allowing git to negotiate with this clone's existing commits.
 commit_here() {
   GIT_NO_LAZY_FETCH=1 git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null
 }
