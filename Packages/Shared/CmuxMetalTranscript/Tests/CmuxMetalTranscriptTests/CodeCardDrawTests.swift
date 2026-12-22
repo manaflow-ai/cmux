@@ -89,12 +89,14 @@ struct CodeCardDrawTests {
         let ring = try #require(Self.rings(surface).first)
         // The cut lands on the pixel at or inside the ring's inner edge.
         let cut = (ring.origin.x + ring.size.x - Float(scale)).rounded(.down)
-        let glyphs = surface.renderer.instances.filter { $0.kind == 0 || $0.kind == 1 }
-        let reach = try #require(glyphs.map { $0.origin.x + $0.size.x }.max())
+        // The shader draws a quad only inside its clip.
+        let glyphs = surface.renderer.instances.filter { ($0.kind == 0 || $0.kind == 1) && $0.clip.y > 0 }
+        let reach = try #require(glyphs.map { min($0.origin.x + $0.size.x, $0.clip.y) }.max())
         #expect(reach <= cut + 0.001, "ink past the ring: \(reach) > \(cut)")
         #expect(reach >= cut - 1.5 * Float(scale), "ink stops \(cut - reach) px short of the ring")
-        // A cut glyph shows only its part inside: its atlas span is cut with it, so nothing is squeezed.
-        #expect(glyphs.allSatisfy { $0.uv.z == $0.size.x })
+        // Cut, not faded or squeezed, and nothing of the rest of the line is looked up.
+        #expect(glyphs.allSatisfy { $0.uv.z == $0.size.x && $0.clip.w == 0 })
+        #expect(glyphs.count < 60)
     }
 }
 #endif

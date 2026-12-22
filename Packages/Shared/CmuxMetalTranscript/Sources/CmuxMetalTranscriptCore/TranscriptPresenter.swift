@@ -17,6 +17,9 @@ public protocol TranscriptPresenter: AnyObject {
     func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double
     /// Tool output lines shown before "N more lines" (Int.max: never fold).
     var toolFoldLines: Int { get }
+    /// Whether a closed fence's last line is left out when it is empty (`StreamingCode.tsx`: "a final newline as the end
+    /// of the last line, not an extra empty row").
+    var trimsFences: Bool { get }
     /// The colors `ColorIndex` values name, per appearance.
     func palette(dark: Bool) -> TranscriptPalette
     /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
@@ -31,14 +34,23 @@ public protocol TranscriptPresenter: AnyObject {
     /// The selection's fill when its ends sit in these items and blocks (a page fits its `::selection` to the
     /// surfaces under it); `ColorRole.selection` for the default.
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex
+    /// How wide `block`'s line runs unwrapped, its padding inside the box it scrolls in included: `bytes` is its text.
+    /// Asked once for each line of a box whose lines scroll sideways together (``SidewaysBox/shared``).
+    func lineWidth(_ block: Block, bytes: UnsafeBufferPointer<UInt8>) -> CGFloat
+    /// Whether an item's output lines scroll sideways in a box that grows by its thumb's lane when they run past it: its
+    /// last line is then laid out knowing how wide they run (``BlockLayoutContext/runWidth``).
+    func keepsLane(_ item: TranscriptItem) -> Bool
 }
 
 public extension TranscriptPresenter {
     var toolFoldLines: Int { 12 }
+    var trimsFences: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
     func accessibilityKind(_ item: TranscriptItem) -> String? { nil }
     func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? { nil }
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex { ColorRole.selection.rawValue }
+    func lineWidth(_ block: Block, bytes: UnsafeBufferPointer<UInt8>) -> CGFloat { 0 }
+    func keepsLane(_ item: TranscriptItem) -> Bool { false }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the

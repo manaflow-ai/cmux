@@ -23,17 +23,10 @@ enum MacColor: UInt8, CaseIterable {
     /// An opened message's card ring (`.cv-agentmsg__card`: the text at 12% over the card) and its corner Copy at rest
     /// (`.cv-card-copy`: the muted ink at 45% over the card).
     case messageRing, messageCopy
-    /// A Shell card's muted output ink over the card at 1/16, 3/16, ... 15/16: an unwrapped line's fading end.
-    case fade0, fade1, fade2, fade3, fade4, fade5, fade6, fade7
     /// A picture chip's outline over the picture (`.cv-thumb--sized .cv-thumb__img`: the text at 12%, translucent).
     case mediaOutline
 
     var index: ColorIndex { rawValue }
-
-    /// The output ink at `alpha` (0 to 1) over the card, in eight steps; whole at 1.
-    static func outputFade(_ alpha: Double) -> ColorIndex {
-        alpha >= 1 ? MacColor.muted.index : MacColor.fade0.index + UInt8(min(7, max(0, Int(alpha * 8))))
-    }
 }
 
 enum MacAgentPanePalette {
@@ -79,13 +72,6 @@ enum MacAgentPanePalette {
             let mix = { (shift: UInt32) in UInt32((Double((tone >> shift) & 0xFF) * share + text * (1 - share)).rounded()) }
             colors[Int(MacColor.tone0.rawValue) + n] = RGBA(hex: mix(16) << 16 | mix(8) << 8 | mix(0))
         }
-        let muted = RGBA(hex: table[.muted] ?? 0), cardFill = RGBA(hex: table[.card] ?? 0)
-        for step in 0..<8 {
-            let a = Float(step * 2 + 1) / 16
-            colors[Int(MacColor.fade0.rawValue) + step] = RGBA(cardFill.r + (muted.r - cardFill.r) * a,
-                                                               cardFill.g + (muted.g - cardFill.g) * a,
-                                                               cardFill.b + (muted.b - cardFill.b) * a)
-        }
         colors[Int(MacColor.mediaOutline.rawValue)] = dark ? RGBA(1, 1, 1, 0.12) : RGBA(0, 0, 0, 0.12)
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
         let surfaces: [MacAgentPaneSelection.RGB] = [table[.bubble], table[.card]].map { MacAgentPaneSelection.rgb($0 ?? 0) }
@@ -106,7 +92,7 @@ enum MacAgentPanePalette {
         set <= 1 ? ColorRole.selection.rawValue : MacColor.selection2.rawValue + UInt8(set - 2)
     }
 
-    /// The pane's Shiki roles (`src/syntax-theme.ts`: ANSI slots 8, 2, 3, 5, 4, 6, 9) as palette colours.
+    /// The pane's Shiki roles (`src/syntax-theme.ts`: ANSI slots 8, 2, 3, 5, 4, 6, 9, 1) as palette colours.
     static func syntax(_ role: MacAgentPaneSyntax.Role) -> MacColor {
         switch role {
         case .comment: return .comment
@@ -116,6 +102,7 @@ enum MacAgentPanePalette {
         case .function: return .function
         case .type: return .type
         case .list: return .listMark
+        case .deleted: return .tag
         }
     }
 }

@@ -2,23 +2,61 @@ import CoreGraphics
 import Foundation
 
 /// A part of a block wider than its box, which the reader scrolls sideways there (CSS `overflow-x: auto`): a table whose
-/// words do not fit the column.
+/// words do not fit the column, or one line of a code card, a call's output or a diff, which scrolls with the card's
+/// other lines.
 public struct SidewaysBox: Sendable {
     /// The box, in block coordinates: how much of the content shows, its thumb's lane under the content included.
     public var rect: CGRect
-    /// The content's whole width, from the box's left edge.
+    /// The content's whole width, from the box's left edge (a `shared` box's own line; the widest line counts).
     public var content: CGFloat
     /// The offset's name inside the item: a block that streams longer keeps its place.
     public var key: Int32
-    /// How far in the content fades at an edge it runs past.
-    public var fade: CGFloat
+    /// How the content ends at an edge it runs past.
+    public var edges: Edges
+    /// The box's thumb, under its content (nil: another block of the box holds it).
+    public var thumb: Thumb?
+    /// The block is one line of the box, with the box's other lines in the blocks around it: they scroll together, as
+    /// far as the widest of them (``TranscriptPresenter/lineWidth(_:bytes:)``). Then only these glyphs of the block
+    /// scroll, in order from left to right; its rectangles (the card) and its other glyphs (its header) stay.
+    public var shared: Range<Int>?
+    /// How much of the box's right end its card's corner buttons cover while they show: its content ends short of them.
+    public var veil: CGFloat = 0
+    /// What stays put at the box's left and its content passes under (an edit's bar): the thumb runs under it too.
+    public var gutter: CGFloat = 0
 
-    /// The thumb's lane under the content (`--cmux-scroller-size`).
-    public static let lane: CGFloat = 8
-
-    public init(rect: CGRect, content: CGFloat, key: Int32, fade: CGFloat) {
-        self.rect = rect; self.content = content; self.key = key; self.fade = fade
+    public enum Edges: Sendable, Equatable {
+        /// Cut on the pixel.
+        case cut
+        /// The right edge fades over that many points (`mask-image: linear-gradient(to left, transparent, #000 32px)`).
+        case fadeRight(CGFloat)
+        /// Each edge fades over that many points, and the fade comes and goes (`.cv-table-wrap`).
+        case fade(CGFloat)
     }
+
+    /// A scrollbar's thumb in its lane at the box's foot.
+    public struct Thumb: Sendable, Equatable {
+        /// The lane's height, the thumb's clear border in it, and the thumb's least width with that border.
+        public var lane: CGFloat, border: CGFloat, least: CGFloat
+        /// Whether it fades in and out, or comes and goes at once.
+        public var fades: Bool
+        public init(lane: CGFloat, border: CGFloat, least: CGFloat, fades: Bool) {
+            self.lane = lane; self.border = border; self.least = least; self.fades = fades
+        }
+
+        /// The page's own sideways boxes, a table's and a Shell card's (`scrollers.ts` `SIDEWAYS_SCROLLER_CSS`).
+        public static let page = Thumb(lane: 8, border: 2, least: 24, fades: true)
+        /// A highlighted card's (`@pierre/diffs`, `PIERRE_DIFFS_SCROLLER_CSS`).
+        public static let code = Thumb(lane: 6, border: 1, least: 6, fades: false)
+    }
+
+    public init(rect: CGRect, content: CGFloat, key: Int32, edges: Edges, thumb: Thumb?, shared: Range<Int>? = nil,
+                veil: CGFloat = 0) {
+        self.rect = rect; self.content = content; self.key = key; self.edges = edges; self.thumb = thumb
+        self.shared = shared; self.veil = veil
+    }
+
+    /// Whether something of the block scrolls (an edit's hunk line only has the box: its words stay).
+    var moves: Bool { shared?.isEmpty != true }
 
     /// How far it scrolls.
     public var reach: CGFloat { max(0, content - rect.width) }
@@ -41,6 +79,8 @@ public final class SidewaysScroll {
         /// How wide each edge's fade is now.
         public var left: CGFloat = 0
         public var right: CGFloat = 0
+        /// Whether they fade evenly (a plain CSS gradient), not on the table's softer curve.
+        public var evenly = false
         /// The thumb, in block coordinates, and how much of its ink shows (0 to 1).
         public var thumb: CGRect = .zero
         public var ink: Double = 0
@@ -92,7 +132,7 @@ public final class SidewaysScroll {
         let from = min(state.offset, box.reach), now = clock()
         state.offset = min(max(0, from + delta), box.reach)
         guard state.offset != from else { return false }
-        let ink = Self.ink(state, now)
+        let ink = Self.ink(state, now, fades: true)
         // Shown anew it fades in; scrolled again while it goes, it comes back from where it is.
         if ink < 1, now >= state.scrolled + Self.thumbHold { state.shown = now - Self.thumbIn * (1 - (1 - ink).squareRoot()) }
         state.scrolled = now
@@ -105,20 +145,29 @@ public final class SidewaysScroll {
 
     public func look(_ key: Key, _ box: SidewaysBox) -> Look? {
         guard box.scrolls else { return nil }
-        guard let state = states[key] else { return Look(right: box.fade) }
-        let now = clock(), offset = min(state.offset, box.reach)
-        let width = max(24, box.rect.width * box.rect.width / box.content)
-        let x = box.rect.minX + (box.rect.width - width) * offset / box.reach
-        return Look(offset: offset, left: box.fade * CGFloat(state.left.value(now)),
-                    right: box.fade * CGFloat(state.right.value(now)),
-                    // 2 px of clear border all round (`border: 2px solid transparent`).
-                    thumb: CGRect(x: x + 2, y: box.rect.maxY - Self.thumbInset, width: width - 4, height: 4),
-                    ink: Self.ink(state, now))
+        let state = states[key] ?? State(), now = clock(), offset = min(state.offset, box.reach)
+        var look = Look(offset: offset)
+        switch box.edges {
+        case .cut: break
+        case .fadeRight(let width):
+            look.right = offset < box.reach - 0.5 ? width : 0
+            look.evenly = true
+        case .fade(let width):
+            look.left = width * CGFloat(state.left.value(now))
+            look.right = width * CGFloat(state.right.value(now))
+        }
+        guard let thumb = box.thumb else { return look }
+        let view = box.rect.width + box.gutter
+        let width = max(thumb.least, view * view / (box.content + box.gutter))
+        let x = box.rect.minX - box.gutter + (view - width) * offset / box.reach
+        look.thumb = CGRect(x: x, y: box.rect.maxY - thumb.lane, width: width, height: thumb.lane)
+            .insetBy(dx: thumb.border, dy: thumb.border)
+        look.ink = Self.ink(state, now, fades: thumb.fades)
+        return look
     }
 
-    private static let thumbInset = SidewaysBox.lane - 2
-
-    private static func ink(_ state: State, _ now: Double) -> Double {
+    private static func ink(_ state: State, _ now: Double, fades: Bool) -> Double {
+        guard fades else { return now < state.scrolled + thumbHold ? 1 : 0 }
         let out = (now - state.scrolled - thumbHold) / thumbOut
         guard out < 1 else { return 0 }
         if out > 0 { return 1 - out * out * (3 - 2 * out) }
@@ -138,22 +187,29 @@ extension TranscriptViewport {
         SidewaysScroll.Key(item: document.items[Int(document.blocks[block].item)].id, box: box.key)
     }
 
+    /// The box block `index` draws its text in, as wide as the widest line that scrolls in it.
+    func box(_ index: Int, _ laid: LaidBlock) -> SidewaysBox? {
+        guard var box = laid.sideways else { return nil }
+        if box.shared != nil { box.content = max(box.content, document.runWidth(index)) }
+        return box
+    }
+
     /// The box under a viewport point that has more to scroll to.
     public func sidewaysBox(at point: CGPoint) -> SidewaysHit? {
-        guard let hit = hit(point), let box = document.cachedBlock(hit.index)?.sideways, box.scrolls,
-              box.rect.contains(hit.local) else { return nil }
-        return SidewaysHit(key: sidewaysKey(hit.index, box), box: box)
+        guard let hit = hit(point), let found = sidewaysBox(ofBlock: hit.index), found.box.rect.contains(hit.local) else { return nil }
+        return found
     }
 
     /// The box block `index` draws its text in, if it scrolls.
     public func sidewaysBox(ofBlock index: Int) -> SidewaysHit? {
-        guard index < document.blockCount, let box = document.cachedBlock(index)?.sideways, box.scrolls else { return nil }
+        guard index < document.blockCount, let laid = document.cachedBlock(index), let box = box(index, laid), box.scrolls
+        else { return nil }
         return SidewaysHit(key: sidewaysKey(index, box), box: box)
     }
 
     /// `point` of block `index` on the content scrolled under it, and whether that part shows there.
     func onContent(_ index: Int, _ laid: LaidBlock, _ point: CGPoint) -> (point: CGPoint, shows: Bool) {
-        guard let box = laid.sideways, box.scrolls else { return (point, true) }
+        guard let box = box(index, laid), box.scrolls, box.moves else { return (point, true) }
         let x = min(max(point.x, box.rect.minX), box.rect.maxX)
         return (CGPoint(x: x + sideways.offset(sidewaysKey(index, box), box), y: point.y), x == point.x)
     }

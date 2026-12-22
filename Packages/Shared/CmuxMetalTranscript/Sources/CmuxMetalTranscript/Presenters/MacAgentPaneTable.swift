@@ -114,9 +114,9 @@ struct MacAgentPaneTable {
         result.text = builder.string.string
         result.links = builder.links
         if tableWidth > width + 0.5 {
-            y += SidewaysBox.lane
+            y += SidewaysBox.Thumb.page.lane
             result.sideways = SidewaysBox(rect: CGRect(x: left, y: top, width: width, height: y - top), content: tableWidth,
-                                          key: Int32(range.lowerBound), fade: 24)
+                                          key: Int32(range.lowerBound), edges: .fade(24), thumb: .page)
         }
         result.bottom = y
         return result

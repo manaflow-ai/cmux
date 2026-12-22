@@ -14,6 +14,14 @@ public final class TranscriptSurface {
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
     /// The item under the pointer (``PlacedIcon/revealsOnHover``).
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
+    /// The code card under the pointer (its lines' blocks).
+    private(set) var hoveredCard: Range<Int>? { didSet { if hoveredCard != oldValue { needsDraw = true } } }
+
+    /// The pointer is at `point` now (nil: off the transcript).
+    func hover(at point: CGPoint?) {
+        hoveredItem = point.flatMap { viewport.item(at: $0) }
+        hoveredCard = point.flatMap { viewport.codeCard(at: $0) }
+    }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public private(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
@@ -53,7 +61,7 @@ public final class TranscriptSurface {
     public func setItems(_ items: [TranscriptItem]) {
         document.setItems(items)
         hoveredControl = nil
-        hoveredItem = nil
+        hover(at: nil)
         controlPressed = false
         selection = nil
         caret = nil
@@ -166,6 +174,7 @@ public final class TranscriptSurface {
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
         overlay.hoveredItem = hoveredItem
+        overlay.hoveredCard = hoveredCard
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible

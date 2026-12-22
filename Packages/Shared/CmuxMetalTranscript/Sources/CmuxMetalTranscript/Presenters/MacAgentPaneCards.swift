@@ -43,9 +43,8 @@ extension MacAgentPanePresenter {
     /// copy does); a fence with no tag draws no header.
     public func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? {
         guard block.kind == .codeLine, block.flags.contains(.firstInGroup) else { return nil }
-        let language = CodeLanguage(rawValue: block.meta) ?? .plain
-        guard language != .plain else { return nil }
-        return Self.languageLabel(Self.fenceTag(item.text, at: Int(block.extra)) ?? Self.languageName(language))
+        guard CodeLanguage(rawValue: block.meta) != .plain else { return nil }
+        return Self.languageLabel(item.fenceTag(at: Int(block.extra)))
     }
 
     func cardBlock(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {

@@ -61,6 +61,13 @@ extension TranscriptViewport {
     public func item(at point: CGPoint) -> Int? {
         hit(point).map { Int(document.blocks[$0.index].item) }
     }
+
+    /// The code card under a viewport point: its lines' blocks (its corner buttons show while the pointer is on it).
+    public func codeCard(at point: CGPoint) -> Range<Int>? {
+        guard let hit = hit(point), document.blocks[hit.index].kind == .codeLine,
+              document.cachedBlock(hit.index)?.rects.last?.rect.contains(hit.local) == true else { return nil }
+        return document.lineRun(hit.index)
+    }
 }
 
 extension TranscriptDocument {

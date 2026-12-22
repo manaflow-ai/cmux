@@ -32,6 +32,8 @@ public struct PlacedRect: Sendable {
     /// A border inside the rectangle's edge (0: none). The fill may be clear (`TranscriptPalette.clear`).
     public var strokeWidth: Float
     public var strokeColor: ColorIndex
+    /// Whether it fades out with the edge of its line's sideways box, though it does not scroll (an edit's line tint).
+    public var fades = false
 
     public init(rect: CGRect, color: ColorIndex, radius: Float = 0, corners: UInt8 = 15, strokeWidth: Float = 0,
                 strokeColor: ColorIndex = 0) {
@@ -86,6 +88,10 @@ public struct BlockLayoutContext {
     /// The block's item's whole text length in bytes. A tool header is laid out without the output (snapshot), so
     /// a presenter reads this to know whether the call has output to open.
     public var itemLength = 0
+    /// The code card the block is a line of (layout only: an estimate goes by the block alone).
+    public var fence: CodeFence?
+    /// How wide the widest line of an output's sideways box runs, for its last line (``TranscriptPresenter/keepsLane(_:)``).
+    public var runWidth: CGFloat = 0
     /// The time the block is laid out at (ms since 1970, the document's ``TranscriptDocument/clock``): words that
     /// read the time (a message's age) read this one.
     public var now: Double = 0

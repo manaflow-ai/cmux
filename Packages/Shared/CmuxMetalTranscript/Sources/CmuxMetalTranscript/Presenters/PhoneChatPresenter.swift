@@ -591,18 +591,31 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         out.height = y
     }
 
-    private static func languageName(_ language: CodeLanguage) -> String {
-        switch language {
-        case .plain: "Code"
-        case .rust: "Rust"
-        case .swift: "Swift"
-        case .typescript: "TypeScript"
-        case .python: "Python"
-        case .shell: "Shell"
-        case .json: "JSON"
-        case .go: "Go"
-        case .c: "C"
+    /// UIKit's name for a fence's tag (`ChatNativeLayout.displayLanguage`).
+    private static func languageName(_ tag: String) -> String {
+        switch tag.lowercased() {
+        case "": "Code"
+        case "swift": "Swift"
+        case "py", "python": "Python"
+        case "ts", "typescript": "TypeScript"
+        case "js", "javascript": "JavaScript"
+        case "rs", "rust": "Rust"
+        case "sh", "bash": "Bash"
+        case "json": "JSON"
+        case "yaml": "YAML"
+        case "toml": "TOML"
+        case "tsx": "TSX"
+        case "md": "Markdown"
+        default: tag.capitalized
         }
+    }
+
+    /// A patch line's color (`ChatNativeLayout.codeText`): by its marker, whole.
+    private static func patchColor(_ line: ArraySlice<UInt8>) -> ColorIndex {
+        func starts(_ prefix: String) -> Bool { line.starts(with: prefix.utf8) }
+        if starts("+++") || starts("---") || starts("diff ") || starts("index ") { return Color.tertiary }
+        if starts("@@") { return Color.function }
+        return starts("+") ? Color.added : starts("-") ? Color.removed : Color.label
     }
 
     /// One line of a code fence, in its card: a 40 pt header (glyph, language, copy) over the fence's first line,
@@ -632,9 +645,11 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         var y: CGFloat = cardTop
         let x = out.left, width = out.width
         if firstLine {
-            let glyph = language == .shell ? "terminal" : "chevron.left.forwardslash.chevron.right"
+            let tag = out.context.fence?.tag ?? ""
+            let shell = ["bash", "sh", "shell", "zsh", "console"].contains(tag.lowercased())
+            let glyph = language == .diff ? "plus.forwardslash.minus" : shell ? "terminal" : "chevron.left.forwardslash.chevron.right"
             out.icons.append(PlacedIcon(rect: CGRect(x: x + 16, y: y + 13.5, width: 16, height: 13), name: glyph, color: Color.secondary))
-            let label = TextLayoutEngine.layout(builder(Self.languageName(language), footnoteMedium, Color.secondary),
+            let label = TextLayoutEngine.layout(builder(Self.languageName(tag), footnoteMedium, Color.secondary),
                                                 fonts: out.context.fonts, left: x + 38, top: y, width: width - 90,
                                                 lineHeight: .fixed(40), wrap: false)
             out.add(label, selectable: false)
@@ -649,7 +664,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
             b.append(" ", font: mono, color: Color.label)
         } else if tokens.isEmpty {
             b.append(String(decoding: UnsafeBufferPointer(rebasing: bytes[range]), as: UTF8.self)
-                .replacingOccurrences(of: "\t", with: "    "), font: mono, color: Color.label)
+                .replacingOccurrences(of: "\t", with: "    "), font: mono,
+                     color: language == .diff ? Self.patchColor(ArraySlice(UnsafeBufferPointer(rebasing: bytes[range]))) : Color.label)
         } else {
             var cursor = range.lowerBound
             for (tokenRange, role) in tokens {

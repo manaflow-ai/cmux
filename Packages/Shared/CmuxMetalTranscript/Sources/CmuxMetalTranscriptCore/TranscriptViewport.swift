@@ -220,7 +220,7 @@ public final class TranscriptViewport {
             // Half a pixel rounds up on both sides of the viewport's top: `rounded()` took a block above it (y < 0)
             // down and the next one up, a pixel apart for a whole-pixel height (verify 627660d 3-code-stray-line).
             visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y,
-                                        sideways: laid.sideways.flatMap { sideways.look(sidewaysKey(index, $0), $0) }))
+                                        sideways: box(index, laid).flatMap { sideways.look(sidewaysKey(index, $0), $0) }))
             y += document.heights.height(index)
         }
         prefetchAround(range)

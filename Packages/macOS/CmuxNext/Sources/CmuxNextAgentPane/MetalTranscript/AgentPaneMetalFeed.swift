@@ -1,3 +1,4 @@
+import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import Foundation
 
@@ -97,8 +98,9 @@ actor AgentPaneMetalFeed {
 
     private func flip(_ id: String) {
         let ops = model.toggle(id)
-        // A flag's id names its item after the colon (`wrap:<id>`, `file:<id>`).
-        let kept = model.items.contains { $0.id == id } ? id : id.split(separator: ":", maxSplits: 1).last.map(String.init)
+        // A flag's id names its item after the colon (`wrap:<id>`, `file:<id>`), before the card in it.
+        let kept = model.items.contains { $0.id == id } ? id : id.split(separator: ":", maxSplits: 1).last
+            .map { String($0.prefix { $0 != Character(MacAgentPaneMarks.field) }) }
         if !ops.isEmpty { apply(.ops(ops, kept: kept), newest) }
     }
 

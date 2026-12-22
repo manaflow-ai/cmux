@@ -201,7 +201,7 @@ public final class MetalTranscriptNSView: NSView {
             // The row under it is on screen, so laid out for the next frame anyway (at or below the anchor: no jump).
             if let hit = surface.viewport.hit(pointer) { _ = surface.document.laidBlock(hit.index) }
             surface.hoveredControl = surface.viewport.control(at: pointer)
-            surface.hoveredItem = surface.viewport.item(at: pointer)
+            surface.hover(at: pointer)
         }
         setNeedsRedraw()
     }

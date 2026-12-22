@@ -10,8 +10,8 @@ import Foundation
 /// muted, 12 above the card's bottom. The row's header block draws the card down to the output; each output line is
 /// one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits left of Copy, as on a code
 /// card, drawn only while the pointer is over the card (`.cv-shell:hover .cv-shell__wrap`): the output wraps unless
-/// it is a table (blockWrap.ts `outputWraps`), and the button flips that. Unwrapped, a line longer than the card
-/// fades out over its last 32 px (`.cv-shell__body[data-more-right]`'s mask) and stops at the padding.
+/// it is a table (blockWrap.ts `outputWraps`), and the button flips that. Unwrapped, lines longer than the card scroll
+/// sideways in it, fading out over the last 32 px (`.cv-shell__body[data-more-right]`'s mask).
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
     func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, col: Column, context: BlockLayoutContext)
@@ -50,23 +50,28 @@ extension MacAgentPanePresenter {
         return (hasOutput ? bottom : bottom + 8, title.glyphs + commandLine.glyphs, rects, icons, controls)
     }
 
+    /// Whether an opened call's output wraps: a table's does not, until the reader flips it.
+    static func wrapsOutput(_ shell: (command: String, label: String, flipped: Bool, table: Bool)) -> Bool { shell.table == shell.flipped }
+
+    public func keepsLane(_ item: TranscriptItem) -> Bool {
+        opened(item) && MacAgentPaneMarks.shell(item).map { !Self.wrapsOutput($0) } == true
+    }
+
     /// One output line of a Shell card: 12/18 mono muted, 12 in; the last closes the card 12 under it and keeps 8
-    /// below, as a row's own room.
-    func shellOutputLine(_ text: TextLayout, last: Bool, col: Column) -> LaidBlock {
-        var text = text
-        let bottom = text.bottom + (last ? 12 : 0)
-        // Wider than the body: its last 32 px fade to the card (`linear-gradient(to left, transparent, #000 32px)`),
-        // in the palette's steps of the muted ink over the card, and nothing runs past the padding.
-        let edge = Float(col.right - 12)
-        if text.maxLineWidth > col.right - col.left - 24 {
-            text.glyphs.removeAll { $0.x >= edge - 2 }
-            for index in text.glyphs.indices where text.glyphs[index].x > edge - 32 {
-                let left = (edge - text.glyphs[index].x - 3.6) / 32
-                text.glyphs[index].color = MacColor.outputFade(Double(left))
-            }
+    /// below, as a row's own room. Unwrapped, the lines scroll sideways together between the card's paddings, their right
+    /// edge fading while more lies past it, over an 8 px lane for the thumb (`.cv-shell__body[data-cmux-sideways]`).
+    func shellOutputLine(_ text: TextLayout, wraps: Bool, last: Bool, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        var box: SidewaysBox?, lane: CGFloat = 0
+        if !wraps {
+            let width = col.right - col.left - 24, thumb = SidewaysBox.Thumb.page
+            if last, max(context.runWidth, text.maxLineWidth) > width + 0.5 { lane = thumb.lane }
+            box = SidewaysBox(rect: CGRect(x: col.left + 12, y: 0, width: width, height: text.bottom + lane),
+                              content: text.maxLineWidth, key: 0, edges: .fadeRight(32), thumb: lane > 0 ? thumb : nil,
+                              shared: 0..<text.glyphs.count)
         }
+        let bottom = text.bottom + lane + (last ? 12 : 0)
         let rects = shellSlice(CGRect(x: col.left, y: 0, width: col.right - col.left, height: bottom), top: false, bottom: last)
-        return finish(text, height: bottom + (last ? 8 : 0), rects: rects)
+        return finish(text, height: bottom + (last ? 8 : 0), rects: rects, sideways: box)
     }
 
     /// Whether a Shell card's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but

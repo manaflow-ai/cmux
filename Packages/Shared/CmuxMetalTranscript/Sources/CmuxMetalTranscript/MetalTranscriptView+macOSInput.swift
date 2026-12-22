@@ -54,7 +54,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         if pressedControl == nil {
             let control = surface.viewport.control(at: point)
             if control != surface.hoveredControl { surface.hoveredControl = control }
-            surface.hoveredItem = surface.viewport.item(at: point)
+            surface.hover(at: point)
         }
         if let dragging = dragPointer { surface.extendSelection(to: dragging) }
         setNeedsRedraw()
@@ -66,7 +66,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         window?.makeFirstResponder(self)
         let point = point(event)
         pointer = point
-        surface.hoveredItem = surface.viewport.item(at: point)
+        surface.hover(at: point)
         mouseDownPoint = point
         pressedInsideSelection = false
         if event.clickCount == 1, let control = surface.viewport.control(at: point) {
@@ -274,12 +274,12 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseMoved(with event: NSEvent) {
         let point = point(event)
         pointer = point
-        let control = surface.viewport.control(at: point), item = surface.viewport.item(at: point)
-        if control != surface.hoveredControl || item != surface.hoveredItem {
+        let control = surface.viewport.control(at: point)
+        if control != surface.hoveredControl {
             surface.hoveredControl = control
-            surface.hoveredItem = item
             setNeedsRedraw()
         }
+        hover(at: point)
         updateCursor(at: point)
     }
 
@@ -289,10 +289,13 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.hoveredControl = nil
             setNeedsRedraw()
         }
-        if surface.hoveredItem != nil {
-            surface.hoveredItem = nil
-            setNeedsRedraw()
-        }
+        hover(at: nil)
+    }
+
+    private func hover(at point: CGPoint?) {
+        let (item, card) = (surface.hoveredItem, surface.hoveredCard)
+        surface.hover(at: point)
+        if surface.hoveredItem != item || surface.hoveredCard != card { setNeedsRedraw() }
     }
 
     private func updateCursor(at point: CGPoint) {

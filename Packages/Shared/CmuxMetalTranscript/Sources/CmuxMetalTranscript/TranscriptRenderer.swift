@@ -112,6 +112,8 @@ final class TranscriptRenderer {
         var controlPressed = false
         /// The item under the pointer: its icons that reveal on hover draw.
         var hoveredItem: Int?
+        /// The code card under the pointer (its lines' blocks): its corner buttons draw.
+        var hoveredCard: Range<Int>?
         var scrollIndicator: CGRect?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
@@ -238,12 +240,45 @@ final class TranscriptRenderer {
     func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
 
     /// How far left a block's sideways content draws, in pixels, and its box: the left and right edges and each one's
-    /// fade. On whole pixels, as a browser scrolls, so text keeps its shapes at every offset.
-    private func scrolled(_ block: TranscriptViewport.VisibleBlock, scale: Float) -> (by: Float, clip: SIMD4<Float>) {
-        guard let box = block.block.sideways, let look = block.sideways else { return (0, .zero) }
-        return ((Float(look.offset) * scale).rounded(),
-                SIMD4((Float(box.rect.minX) * scale).rounded(), (Float(box.rect.maxX) * scale).rounded(),
-                      Float(look.left) * scale, Float(look.right) * scale))
+    /// fade (below 0: an even one). On whole pixels, as a browser scrolls, so text keeps its shapes at every offset.
+    private struct Slide {
+        var by: Float = 0
+        var clip: SIMD4<Float> = .zero
+    }
+
+    /// `veiled`: its card's corner buttons show, and its text fades out over the 8 points before them
+    /// (`--cv-code-corner-veil-fade`).
+    private func scrolled(_ block: TranscriptViewport.VisibleBlock, scale: Float, veiled: Bool) -> Slide {
+        guard let box = block.block.sideways, let look = block.sideways else { return Slide() }
+        var right = Float(box.rect.maxX) * scale, fade = Float(look.right) * (look.evenly ? -scale : scale)
+        if veiled, box.veil > 0 { right -= Float(box.veil) * scale; fade = -8 * scale }
+        return Slide(by: (Float(look.offset) * scale).rounded(),
+                     clip: SIMD4((Float(box.rect.minX) * scale).rounded(), right.rounded(), Float(look.left) * scale, fade))
+    }
+
+    /// The glyphs of `block` in the runs they draw in, each with how it scrolls: all of them; or, of a line that scrolls
+    /// with its card's others, the part that shows (one line can run for megabytes) and what stays put beside it.
+    private func runs(of block: LaidBlock, _ slide: Slide, scale: Float) -> [(Range<Int>, Slide)] {
+        let count = block.glyphs.count
+        guard let line = block.sideways?.shared else { return [(0..<count, slide)] }
+        guard !line.isEmpty else { return [(0..<count, Slide())] }
+        var shown = line
+        if slide.clip.y > 0 {
+            // A glyph draws a little past its pen: 64 points covers the widest.
+            let from = (slide.clip.x + slide.by) / scale - 64, to = (slide.clip.y + slide.by) / scale
+            shown = Self.first(in: block.glyphs, line) { $0.x >= from }..<Self.first(in: block.glyphs, line) { $0.x > to }
+        }
+        return [(shown, slide), (0..<line.lowerBound, Slide()), (line.upperBound..<count, Slide())]
+    }
+
+    /// The first of `glyphs` in `range` that is `past`, which every one after it is too.
+    private static func first(in glyphs: [PlacedGlyph], _ range: Range<Int>, past: (PlacedGlyph) -> Bool) -> Int {
+        var low = range.lowerBound, high = range.upperBound
+        while low < high {
+            let middle = (low + high) / 2
+            if past(glyphs[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 
     func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
@@ -259,7 +294,13 @@ final class TranscriptRenderer {
             // square at its foot) meets that top exactly; it showed the page as a 1 px line through a code card
             // (verify 627660d 3-code-stray-line).
             let step = position + 1 < visible.count ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
-            let slide = scrolled(block, scale: scale)
+            // The card a line scrolls in stays: only a box of the block's own moves its rectangles.
+            let box = scrolled(block, scale: scale, veiled: false)
+            let slide = block.block.sideways?.shared == nil ? box : Slide()
+            let mask = SIMD4(0, box.clip.y, 0, box.clip.w)
+            let item = Int(document.blocks[block.index].item)
+            let over = document.blocks[block.index].kind != .codeLine ? overlay.hoveredItem
+                : overlay.hoveredCard?.contains(block.index) == true ? item : nil
             for rect in block.block.rects {
                 let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
@@ -267,7 +308,8 @@ final class TranscriptRenderer {
                     origin: SIMD2(Float(rect.rect.minX) * scale - slide.by, (top + Float(rect.rect.minY)) * scale),
                     size: SIMD2(Float(rect.rect.width) * scale, (Float(rect.rect.height) + (joins ? step : 0)) * scale),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
-                    kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor), clip: slide.clip))
+                    kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor),
+                    clip: rect.fades ? mask : slide.clip))
             }
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
                 let control = block.block.controls[active.index]
@@ -281,7 +323,7 @@ final class TranscriptRenderer {
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             for icon in block.block.icons {
-                if !icon.isDrawn(item: Int(document.blocks[block.index].item), hovered: overlay.hoveredItem) { continue }
+                if !icon.isDrawn(item: item, hovered: over) { continue }
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
                 instances.append(QuadInstance(
@@ -327,7 +369,8 @@ final class TranscriptRenderer {
                 if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block.index) { continue }
                 let length = (block.block.text as NSString).length
                 guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
-                let slide = scrolled(block, scale: scale)
+                let slide = block.block.sideways?.shared?.isEmpty == true ? Slide()
+                    : scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
                 for rect in block.block.selectionRects(lower, upper, contentWidth: CGFloat(width)) {
                     instances.append(QuadInstance(
                         origin: SIMD2(Float(rect.minX) * scale - slide.by, (Float(block.y) + shift + Float(rect.minY)) * scale),
@@ -344,32 +387,34 @@ final class TranscriptRenderer {
             let top = Float(block.y) + shift
             let item = Int(document.blocks[block.index].item)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
-            // A cut line's last glyph draws up to the cut, on the whole pixel at or before it (LaidBlock.glyphClipRight).
-            let clip = (Float(block.block.glyphClipRight) * scale).rounded(.down)
-            let slide = scrolled(block, scale: scale), box = slide.clip
-            for glyph in block.block.glyphs {
-                if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
-                let ink = hovered == nil ? nil
-                    : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
-                let penX = glyph.x * scale - slide.by
-                // Scrolled out of its box: most of a wide table's glyphs, not looked up.
-                if box.y > 0, penX > box.y || penX < box.x - 64 * scale { continue }
-                let whole = penX.rounded(.down)
-                let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
-                guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
-                let baseline = ((top + glyph.y) * scale).rounded()
-                let left = whole + Float(entry.left)
-                guard left < clip else { continue }
-                let inked = min(Float(entry.width), clip - left)
-                instances.append(QuadInstance(
-                    origin: SIMD2(left, baseline - Float(entry.top)),
-                    size: SIMD2(inked, Float(entry.height)),
-                    uv: SIMD4(Float(entry.x), Float(entry.y), inked, Float(entry.height)),
-                    color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
-                    radius: 0, corners: 0, kind: entry.color ? 1 : 0, clip: box))
+            let scrolls = scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
+            let glyphs = block.block.glyphs
+            for (run, slide) in runs(of: block.block, scrolls, scale: scale) {
+                let box = slide.clip
+                for index in run {
+                    let glyph = glyphs[index]
+                    if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
+                    let ink = hovered == nil ? nil
+                        : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
+                    let penX = glyph.x * scale - slide.by
+                    // Scrolled out of its box: most of a wide table's glyphs, not looked up.
+                    if box.y > 0, penX > box.y || penX < box.x - 64 * scale { continue }
+                    let whole = penX.rounded(.down)
+                    let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
+                    guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
+                    let baseline = ((top + glyph.y) * scale).rounded()
+                    instances.append(QuadInstance(
+                        origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
+                        size: SIMD2(Float(entry.width), Float(entry.height)),
+                        uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
+                        color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
+                        radius: 0, corners: 0, kind: entry.color ? 1 : 0, clip: box))
+                }
             }
             // The box's thumb, while it scrolls and a moment after, under the same fades (they mask the whole box).
             if let look = block.sideways, look.ink > 0 {
+                var box = scrolled(block, scale: scale, veiled: false).clip
+                box.x -= Float(block.block.sideways?.gutter ?? 0) * scale
                 var ink = color(.scrollIndicator)
                 ink.w *= Float(look.ink)
                 instances.append(QuadInstance(

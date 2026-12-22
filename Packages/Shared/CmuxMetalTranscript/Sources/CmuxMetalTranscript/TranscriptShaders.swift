@@ -15,7 +15,7 @@ enum TranscriptShaders {
         uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons)
         float stroke;    // pixels: a border inside the rect's edge
         float4 strokeColor;
-        float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade; right 0: none
+        float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade (below 0: an even one); right 0: none
     };
 
     struct Uniforms {
@@ -80,6 +80,7 @@ enum TranscriptShaders {
 
     // How much shows `d` pixels in from an edge that fades over `fade` (conversation.css `--cv-table-mask`).
     float edge_ink(float d, float fade) {
+        if (fade < 0) return clamp(d / -fade, 0.0, 1.0);
         float t = fade > 0 ? d / fade : 1.0;
         if (t >= 1.0) return 1.0;
         if (t >= 0.6) return mix(0.8, 1.0, (t - 0.6) / 0.4);
