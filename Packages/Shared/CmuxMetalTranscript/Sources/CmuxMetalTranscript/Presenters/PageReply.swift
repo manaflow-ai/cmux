@@ -100,6 +100,8 @@ private struct PageLeaves {
     private var bars: [(x: CGFloat, start: CGFloat?, first: Bool)] = []
     /// List items whose first leaf is still to come.
     private var marks: [(kind: RichLeaf.Mark.Kind, x: CGFloat, start: CGFloat)] = []
+    /// The lists and quotes the next leaf is in.
+    private var within: [RichLeaf.Box] = []
 
     private enum Parent { case item, quote }
 
@@ -141,6 +143,7 @@ private struct PageLeaves {
             bars[index].first = false
         }
         leaf.marks = marks.map { .init($0.kind, x: $0.x, rise: fixed - $0.start) }
+        leaf.within = within
         marks = []
         fixed = 0
         text.leaves.append(leaf)
@@ -193,7 +196,7 @@ private struct PageLeaves {
         case .math(let tex):
             emit(.paragraph, left: left) { leaf, text in
                 text += Array(tex.utf8)
-                leaf.runs = [RichRun(length: tex.utf8.count, style: .math)]
+                leaf.runs = [RichRun(length: tex.utf8.count, style: .math, link: RichLink(look: .words, copy: "$$\(tex)$$"))]
             }
         case .pictures(let items, _):
             emit(.paragraph, left: left) { leaf, text in
@@ -211,8 +214,10 @@ private struct PageLeaves {
     private mutating func quote(_ blocks: [PageBlock], at place: String, left: CGFloat, depth: Int) {
         let made = text.leaves.count
         bars.append((left, nil, true))
+        within.append(.quote(place: place))
         let own = bars.count - 1
         flow(blocks, at: place, left: left + 21, depth: depth, in: .quote)
+        within.removeLast()
         bars.removeLast()
         guard text.leaves.count > made else { return }
         if fixed != 0 { text.leaves[text.leaves.count - 1].tail += fixed; fixed = 0 }
@@ -233,10 +238,17 @@ private struct PageLeaves {
             else if item.task == nil { marks.append((.bullet(depth), left, fixed)) }
             if let done = item.task { marks.append((.task(done: done), left, fixed)) }
             let inner = left + (item.task == nil ? indent : 22), waiting = marks.count
-            if !item.i.isEmpty { emit(.paragraph, left: inner) { $0.runs = PageLeaves.runs(item.i, into: &$1) } }
+            within.append(.item(place: place, first: first, index: index))
+            if !item.i.isEmpty {
+                emit(.paragraph, left: inner) {
+                    $0.runs = PageLeaves.runs(item.i, into: &$1)
+                    $0.own = true
+                }
+            }
             flow(item.c ?? [], at: "\(place).\(index)", left: inner, depth: depth + 1, in: .item)
             // An item with nothing in it still has its mark.
-            if marks.count >= waiting, waiting > 0 { emit(.paragraph, left: inner) }
+            if marks.count >= waiting, waiting > 0 { emit(.paragraph, left: inner) { leaf, _ in leaf.own = true } }
+            within.removeLast()
             settle()
         }
     }
@@ -260,7 +272,12 @@ private struct PageLeaves {
         for (index, note) in notes.enumerated() {
             room(index == 0 ? 11 : 4)
             marks.append((.note("\(note.n ?? index + 1)."), left, fixed))
-            emit(.note(first: index == 0), left: left + 20) { $0.runs = PageLeaves.runs(note.i, into: &$1) }
+            within.append(.item(place: "notes", first: 1, index: index))
+            emit(.note(first: index == 0), left: left + 20) {
+                $0.runs = PageLeaves.runs(note.i, into: &$1)
+                $0.own = true
+            }
+            within.removeLast()
         }
     }
 
@@ -269,7 +286,10 @@ private struct PageLeaves {
     /// A picture by its name, until it is drawn itself.
     private static func name(_ picture: PagePicture) -> PageSpan {
         let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") ? "Image" : (picture.src as NSString).lastPathComponent)
-        return PageSpan(name, href: picture.src.hasPrefix("http") ? picture.src : nil, chip: "image", press: picture.press)
+        var span = PageSpan(name, href: picture.src.hasPrefix("http") ? picture.src : nil, chip: "image", press: picture.press)
+        // A copy has no words for a picture that shows.
+        if picture.as == nil || picture.as == "wait" { span.copy = "" }
+        return span
     }
 
     /// The runs of `words`, whose bytes go on the end of `text`.
@@ -287,8 +307,10 @@ private struct PageLeaves {
             if let picture = span.pic {
                 let name = name(picture)
                 add(name.t, style.subtracting([.bold, .code]).union(.regular), PageChip.link(name))
-            } else if span.tex != nil {
-                add(span.t, .math)
+            } else if let tex = span.tex {
+                // A copy writes an equation by its TeX, however it was marked.
+                let mark = span.block == true ? "$$" : "$"
+                add(span.t, .math, RichLink(look: .words, copy: mark + tex + mark))
             } else if let link = PageChip.link(span) {
                 for (words, style) in PageChip.words(span, style) { add(words, style, link) }
                 if let after = span.after { add(after, .quiet, link) }
@@ -328,12 +350,12 @@ private enum PageChip {
     }
 
     /// The label's words by style. A chip's own label is regular text whatever is around it or written in it
-    /// (`.cv-chip__label :is(.cv-code, strong) { font: inherit }`).
+    /// (`.cv-chip__label :is(.cv-code, strong) { font: inherit }`). `bold` stays with it for a copy: the words around it are.
     static func words(_ span: PageSpan, _ style: RichRun.Style) -> [(String, RichRun.Style)] {
         switch span.chip {
-        case "path", "outside", "elsewhere", "web", "ref": return [(span.t, style.subtracting([.bold, .code]).union(.regular))]
-        case "note": return [(span.t, [.raised, .regular])]
-        case "sha", "foreign": return [(span.t, [.mono, .regular])]
+        case "path", "outside", "elsewhere", "web", "ref": return [(span.t, style.subtracting(.code).union(.regular))]
+        case "note": return [(span.t, style.subtracting([.code, .struck]).union([.raised, .regular]))]
+        case "sha", "foreign": return [(span.t, style.subtracting([.code, .struck]).union([.mono, .regular]))]
         default: return (span.l ?? []).isEmpty ? [(span.t, style)] : (span.l ?? []).map { ($0.t, style.union(.init($0.f))) }
         }
     }

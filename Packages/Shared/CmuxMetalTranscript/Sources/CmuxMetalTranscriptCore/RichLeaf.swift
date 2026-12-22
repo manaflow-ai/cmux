@@ -44,6 +44,23 @@ public struct RichLeaf: Sendable, Equatable {
         public init(_ kind: Kind, x: CGFloat, rise: CGFloat) { self.kind = kind; self.x = x; self.rise = rise }
     }
 
+    /// A list item or a quote a leaf is in, for a copy, which writes them again. `place`: where the list or the quote is in
+    /// the message.
+    public enum Box: Sendable, Equatable {
+        case quote(place: String)
+        /// `first`: the list's first number; nil: bullets. `index`: which of its items.
+        case item(place: String, first: Int?, index: Int)
+
+        /// Whether both are of one list, or are one quote.
+        func shares(_ other: Box) -> Bool {
+            switch (self, other) {
+            case (.quote(let a), .quote(let b)): a == b
+            case (.item(let a, _, _), .item(let b, _, _)): a == b
+            default: false
+            }
+        }
+    }
+
     public var kind: Kind
     /// Its bytes in the item's text.
     public var start = 0, end = 0
@@ -55,13 +72,15 @@ public struct RichLeaf: Sendable, Equatable {
     public var marks: [Mark] = []
     /// Its words by how they are drawn, in order; a table's are in its cells.
     public var runs: [RichRun] = []
+    /// The lists and quotes it is in, the outermost first, and whether its words are a list item's own, in no paragraph.
+    public var within: [Box] = [], own = false
 
     public init(_ kind: Kind) { self.kind = kind }
 
     /// Whether `other` is drawn the same, its own words aside.
     func frames(as other: RichLeaf) -> Bool {
         kind == other.kind && left == other.left && above == other.above && tail == other.tail
-            && bars == other.bars && marks == other.marks && runs == other.runs
+            && bars == other.bars && marks == other.marks && runs == other.runs && within == other.within && own == other.own
     }
 }
 

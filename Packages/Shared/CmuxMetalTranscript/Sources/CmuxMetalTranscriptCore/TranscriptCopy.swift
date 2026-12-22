@@ -35,8 +35,12 @@ extension TranscriptSelection {
                 block += 1
                 continue
             }
-            if CopyWriter.family(kind) != nil {
+            if CopyWriter.family(kind) != nil, document.items[Int(blocks[block].item)].leaves == nil {
                 block = writer.group(from: block, through: last)
+                continue
+            }
+            if let end = writer.leaves(from: block, through: last, lower: lower, upper: upper) {
+                block = end
                 continue
             }
             let length = (document.displayText(block) as NSString).length
@@ -62,10 +66,10 @@ extension TranscriptSelection {
         let first = blocks[lowerBlock], end = blocks[lastBlock]
         let firstItem = Int(first.item), lastItem = Int(end.item)
         if firstItem == lastItem {
-            // One message: only a reply's Markdown body, never a prompt; no code card or tool output in it; not
-            // wholly inside one table.
+            // One message: only a Markdown body (a reply's, a prompt's the page read), never a typed prompt; no code card
+            // or tool output in it; not wholly inside one table.
             let item = items[firstItem]
-            guard item.kind == .text, item.role != .user else { return false }
+            guard item.kind == .text, item.role != .user || item.leaves != nil else { return false }
             if (lowerBlock...lastBlock).contains(where: { CopyWriter.family(blocks[$0].kind) != nil }) { return false }
             return !(lowerBlock == lastBlock && first.kind == .table)
         }
@@ -109,7 +113,9 @@ extension TranscriptSelection {
             let item = document.blocks[block].item
             if let previous { plain += Self.pageBreak(after: previous, before: document.blocks[block]) }
             previous = document.blocks[block]
-            var piece = to > from ? InlineRoom.words(text.substring(with: NSRange(location: from, length: to - from))) : ""
+            // A page's own copy writes a chip of an app link as the link too (chipCopy.ts).
+            let rich = kind == .codeLine ? nil : document.richCopy(block..<(block + 1), lower: lower, upper: upper, last: last)
+            var piece = to > from ? rich?.words ?? InlineRoom.words(text.substring(with: NSRange(location: from, length: to - from))) : ""
             if block != lower.block, let prefix = document.presenter.pageCopyPrefix(document.blocks[block],
                                                                          item: document.items[Int(item)]) {
                 // The card's header row, then the code (verifier on cfda91f: React's page copy writes
@@ -121,6 +127,8 @@ extension TranscriptSelection {
                 html += CopyWriter.tableHTML(piece)
             } else if CopyWriter.family(kind) != nil {
                 html += "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">\(CopyWriter.escape(piece))</pre>"
+            } else if let rich {
+                html += rich.html
             } else if richHTML {
                 // As a browser's own copy does: the plain text is as drawn, the HTML keeps links, bold, italics and
                 // inline code (verifier on 9916570: a copy across a "Worked for" row lost them).
@@ -135,7 +143,23 @@ extension TranscriptSelection {
     }
 }
 
-private struct CopyWriter {
+extension TranscriptDocument {
+    /// The copy of the leaves of `blocks`, all of one item, cut where the selection starts and ends; nil when it has none.
+    fileprivate func richCopy(_ range: Range<Int>, lower: TranscriptPosition, upper: TranscriptPosition, last: Int) -> RichCopy? {
+        guard let first = range.first, let end = range.last, items[Int(blocks[first].item)].leaves != nil else { return nil }
+        /// A place in a block's display text by the characters of its leaf's words: the room for icons and padding is none.
+        func scalars(_ block: Int, _ index: Int) -> Int? {
+            let text = displayText(block) as NSString
+            guard blocks[block].kind != .codeLine, index < text.length else { return nil }
+            return InlineRoom.words(text.substring(to: max(0, index))).unicodeScalars.count
+        }
+        let from = first == lower.block ? scalars(first, lower.index) ?? .max : 0, to = end == last ? scalars(end, upper.index) : nil
+        return RichCopy(items[Int(blocks[first].item)], Int(blocks[first].extra)...Int(blocks[end].extra), from: from, to: to,
+                        alone: first == lower.block && end == last)
+    }
+}
+
+struct CopyWriter {
     let document: TranscriptDocument
     var wantsHTML = true
     private var markdown = ""
@@ -157,6 +181,20 @@ private struct CopyWriter {
         }
         previous = (item, kind)
         if kind != .listItem { closeList() }
+    }
+
+    /// Leaves (``TranscriptItem/leaves``) from block `start` on, as far as the selection goes in their message; nil when it has
+    /// none. Returns the block after them.
+    mutating func leaves(from start: Int, through last: Int, lower: TranscriptPosition, upper: TranscriptPosition) -> Int? {
+        let index = Int(document.blocks[start].item)
+        guard document.items[index].leaves != nil else { return nil }
+        let end = min(last + 1, document.itemRange(ofItem: index).upperBound)
+        guard let copy = document.richCopy(start..<end, lower: lower, upper: upper, last: last) else { return end }
+        let alone = start == lower.block && end == last + 1, text = alone ? copy.plain : copy.markdown
+        if !text.isEmpty { separate(Int32(index), .paragraph) }
+        markdown += text
+        if wantsHTML { html += copy.html }
+        return end
     }
 
     private mutating func closeList() {
