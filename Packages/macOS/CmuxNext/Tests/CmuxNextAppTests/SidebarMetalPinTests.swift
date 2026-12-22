@@ -124,6 +124,49 @@ struct SidebarMetalPinTests {
         #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing after the stream")
     }
 
+    /// A streamed change to a row past the rows the list would realize (`SidebarStyle.overscan`) lays nothing out: it
+    /// lays out when it scrolls near, as a row view is made then. Regression: the Metal rows laid out half a viewport
+    /// past each edge of the clip, 1.45 times the rows a streamed change touched (n500 stream on cmux19, CPU p95 old
+    /// 3.6 ms, Metal 7.2).
+    @Test func aChangePastTheListsOverscanLaysOutNothing() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        settle(metal)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+
+        let engine = metal.view.engine
+        let clip = try #require(subject.list.enclosingScrollView?.contentView, "the list has no clip")
+        let edge = clip.bounds.maxY + SidebarStyle.overscan, formerEdge = clip.bounds.maxY + clip.bounds.height / 2
+        let far = subject.list.displayed.rows.first { row in
+            guard case .workspace = row.key else { return false }
+            let y = subject.list.frame(for: row).minY
+            return y > edge + 4 && y < formerEdge - 4
+        }
+        guard case let .workspace(id)? = far?.key else {
+            Issue.record("no workspace row between \(edge) and \(formerEdge)")
+            return
+        }
+        #expect(abs(engine.overscan * Double(clip.bounds.height) - Double(SidebarStyle.overscan)) < 0.5,
+                "the Metal rows lay out \(engine.overscan * Double(clip.bounds.height)) pt past the clip, the list \(SidebarStyle.overscan)")
+        let laid = engine.counters.rowsLaidOut
+        subject.apply([.title(id: id.rawValue, "streamed title past the edge")])
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        _ = metal.view.surface.renderImage()
+        #expect(engine.counters.rowsLaidOut == laid,
+                "a change \(Int(edge)) pt and more below the clip laid out \(engine.counters.rowsLaidOut - laid) rows")
+        #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing")
+    }
+
     /// One run loop turn for the list's apply, then the Metal list's flush and a frame.
     private func settle(_ metal: SidebarMetalList) {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))

@@ -49,7 +49,18 @@ extension SidebarMetalList {
     /// against 465 for today's views; CPU p95 old 5.2 ms, Metal 11.7).
     func drawAhead() {
         guard view.surface.wantsFrame else { return }
+        matchOverscan()
         counters.rowsDrawnAhead += view.engine.layOutVisible()
+    }
+
+    /// The Metal rows lay out as far past the clip as the list realizes its row views (`SidebarStyle.overscan`, three
+    /// rows), not the engine's half a viewport: a row changed past that lays out when it scrolls near, as a row view is
+    /// made then. Half a viewport each side laid out 1.45 times the rows a streamed change touched (n500 stream on
+    /// cmux19, CPU p95 old 3.6 ms, Metal 7.2). No frame draws a row blank for it: a frame lays out any visible row it lacks.
+    func matchOverscan() {
+        guard let height = list?.enclosingScrollView?.contentView.bounds.height, height > 0 else { return }
+        let fraction = Double(SidebarStyle.overscan / height)
+        if view.engine.overscan != fraction { view.engine.overscan = fraction }
     }
 
     private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) {
