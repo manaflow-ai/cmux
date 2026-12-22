@@ -69,7 +69,7 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     }
 
     /// A row held at the screen's bottom edge: the list scrolls under it (autoscroll), then the row drops there.
-    @MainActor func testDragToTheBottomEdgeScrolls() {
+    @MainActor func testDragToTheBottomEdgeScrolls() throws {
         for list in Self.lists {
             let app = launch(list, env: ["CMUX_LIST_BENCH": "open", "CMUX_LIST_BENCH_FIXTURES": "n50",
                                          "CMUX_LIST_BENCH_STILL": "top", "CMUX_LIST_BENCH_RENDERER": list])
@@ -81,8 +81,8 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             let before = order(app)
             // The first draggable row: the top row of the list's own section (after Needs You and Pinned).
             let first = rows.allElementsBoundByIndex.filter { $0.isHittable }.sorted { $0.frame.minY < $1.frame.minY }
-            let from = try? XCTUnwrap(first.dropFirst(first.count / 3).first, "\(list): a row to lift")
-            guard let from else { return }
+            // No row to lift fails the test (it returned early before, and passed with nothing dragged).
+            let from = try XCTUnwrap(first.dropFirst(first.count / 3).first, "\(list): a row to lift")
             mark("autoscroll", list, "lift \(from.identifier)")
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
             let gesture = Self.found[list] ?? Self.found["old"] ?? Self.gestures[0]
@@ -95,6 +95,11 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             pause(2)
             let after = order(app)
             XCTAssertNotEqual(before, after, "\(list): the list scrolled and the row moved")
+            // The row itself moved: the row above it is another one (a scroll alone keeps its neighbours).
+            let lifted = String(from.identifier.dropFirst("workspace.row.".count))
+            let above = { (rows: [String]) -> String? in rows.firstIndex(of: lifted).flatMap { $0 > 0 ? rows[$0 - 1] : nil } }
+            XCTAssertNotNil(after.firstIndex(of: lifted), "\(list): the lifted row \(lifted) is on screen where it dropped")
+            XCTAssertNotEqual(above(after), above(before), "\(list): \(lifted) has another row above it after the drop")
             shot(app, "autoscroll-\(list)")
             note("CMUX_UI_ORDER autoscroll \(list) before=\(before) after=\(after)")
         }
