@@ -392,3 +392,36 @@ fn symlinked_store_root_and_fifo_are_rejected_without_hanging() {
     symlink(&real_escape, &link_store).unwrap();
     assert!(restore_into(&bundle, &meta, &link_store, false, true).is_err());
 }
+
+#[test]
+fn copy_private_bounded_cleans_dest_on_copy_error_and_preserves_existing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src.txt");
+    std::fs::write(&src, b"fresh-bytes").unwrap();
+
+    // Existing dest must never be unlinked or overwritten on AlreadyExists.
+    let existing = tmp.path().join("existing.txt");
+    std::fs::write(&existing, b"keep-me").unwrap();
+    let err = copy_private_bounded(&src, &existing, 64).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+        Some(std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep-me");
+
+    // Oversize file must be rejected without leaving dest behind.
+    let oversize_dst = tmp.path().join("oversize.txt");
+    assert!(copy_private_bounded(&src, &oversize_dst, 4).is_err());
+    assert!(!oversize_dst.exists());
+
+    // Mid-copy read error after create_new(true) must unlink the newly created dest.
+    #[cfg(target_os = "linux")]
+    {
+        let proc_mem = std::path::Path::new("/proc/self/mem");
+        if open_nofollow_read(proc_mem).is_ok() {
+            let partial = tmp.path().join("partial.bin");
+            assert!(copy_private_bounded(proc_mem, &partial, 64).is_err());
+            assert!(!partial.exists(), "partial file must be removed on mid-copy failure");
+        }
+    }
+}

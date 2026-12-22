@@ -1,6 +1,5 @@
-//! Non-secret native state transfer for Antigravity (`agy`) conversations:
-//! `<store>/conversations/<sid>.db` (WAL-safe SQLite backup) and allowlisted,
-//! size-bounded files under `<store>/brain/<sid>/`. Credentials are never bundled or restored.
+//! Non-secret native state transfer for Antigravity (`agy`): `<store>/conversations/<sid>.db`
+//! and allowlisted, size-bounded `<store>/brain/<sid>/` files (never credentials).
 
 use crate::{adopt_antigravity as agy, home_fs, store::SessionMeta};
 use anyhow::Result;
@@ -123,7 +122,8 @@ fn copy_private_bounded(src: &Path, dest: &Path, max: u64) -> Result<u64> {
     opts.write(true).create_new(true).mode(0o600);
     #[cfg(unix)]
     opts.custom_flags(libc::O_NOFOLLOW);
-    let n = std::io::copy(&mut r.take(max.saturating_add(1)), &mut opts.open(dest)?)?;
+    let mut w = opts.open(dest)?;
+    let n = std::io::copy(&mut r.take(max.saturating_add(1)), &mut w).inspect_err(|_| rm(dest))?;
     if n > max {
         rm(dest);
         anyhow::bail!("grew past size bound");
@@ -305,7 +305,7 @@ fn stage_one(
     }
     let max = if *is_db { MAX_DB_BYTES } else { MAX_BRAIN_FILE_BYTES };
     let part = parent.join(format!(".{}.part", uuid::Uuid::now_v7()));
-    copy_private_bounded(src, &part, max).inspect_err(|_| rm(&part))?;
+    copy_private_bounded(src, &part, max)?;
     Ok(Some(part))
 }
 
