@@ -145,7 +145,14 @@ class Peekaboo(Listing):
             data = json.loads(text)
         except ValueError:
             data = {"success": False, "error": {"message": text[:300]}}
+        if "registry is at capacity" in text:  # its daemon refuses everything from then on; the trial never began
+            raise Invalid("Peekaboo's daemon holds too many sessions: " + text[:200])
         return data, text, (time.monotonic() - t) * 1000
+
+    def new_round(self) -> None:
+        """Its daemon takes no new session after some hundred commands (not even `daemon stop`), so each round starts a new one."""
+        subprocess.run(["pkill", "-f", re.escape(self.binary) + " daemon run"])
+        time.sleep(1)
 
     def target(self) -> list[str]:
         return ["--pid", str(self.app.pid), "--window-id", str(self.app.window_number())]

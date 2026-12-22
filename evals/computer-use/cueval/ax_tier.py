@@ -902,6 +902,8 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds
         chosen = [c for c in chosen if not clients or c.name in clients.split(",")]
         with open(path, "a") as f:
             for r in range(rounds):
+                for c in chosen:
+                    getattr(c, "new_round", lambda: None)()
                 for task in tasks():
                     if only and not re.search(only, task.name):
                         continue

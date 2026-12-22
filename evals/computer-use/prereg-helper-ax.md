@@ -86,3 +86,7 @@ earlier part-session, `aborted1`, stopped after six trials because agent-desktop
 **Amended 2026-12-22, fifth time. Before any result on fdf551db or later.** `direct` is now 5425f229: fdf551db with its base
 merged in, which keeps a hidden helper's keyboard focus (#87873). A build of fdf551db may be used for an early press
 probe, reported and not scored. No task, check or limit changed.
+
+**Changed 2026-12-22 after the first copy session, before any scored direct result.** Peekaboo's own daemon stopped taking commands
+("operation session registry is at capacity") halfway through that session, so 75 of its 152 trials never began. They are invalid for that reason and stay in
+the raw data; two more Peekaboo rounds replace them. The harness now starts a new daemon every round.

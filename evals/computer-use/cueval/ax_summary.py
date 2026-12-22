@@ -23,8 +23,13 @@ def newcombe(k1: int, n1: int, k2: int, n2: int) -> tuple[float, float, float]:
     return p1 - p2, p1 - p2 - math.hypot(p1 - l1, u2 - p2), p1 - p2 + math.hypot(u1 - p1, p2 - l2)
 
 
+def invalid(r: dict) -> bool:
+    """The first copy session ran before the harness knew a full Peekaboo daemon, which refuses every command."""
+    return bool(r.get("invalid")) or "registry is at capacity" in json.dumps(r.get("look")) + json.dumps(r.get("reply"))
+
+
 def cell(rows: list[dict]) -> dict:
-    good = [r for r in rows if not r.get("invalid")]
+    good = [r for r in rows if not invalid(r)]
     n = len(good)
     return {"n": n, "ok": sum(r["ok"] for r in good), "invalid": len(rows) - n,
             "wrong": sum(bool(r.get("wrong")) for r in good), "double": sum(bool(r.get("double")) for r in good),
