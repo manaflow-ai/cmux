@@ -119,7 +119,27 @@ public extension SidebarListBenchSubject {
             "appearance": window.effectiveAppearance.name.rawValue,
             "scroll": scrollOffset, "content_height": contentHeight,
             "rows": topRowStates(),
+            "shown_views": shownRowViews(),
+            "shelf_alpha": list.metal.map { [Double($0.shelf.alphaValue), Double($0.shelf.layer?.opacity ?? -1)] } ?? [],
         ]
+    }
+
+    /// Every row view under the list that shows in the window (its view and layer not hidden, not transparent), listed
+    /// or not in `rowViews`, and the layer it stands in: a still that differs between the lists names what draws.
+    private func shownRowViews() -> [[String: Any]] {
+        var found: [[String: Any]] = []
+        var pending: [NSView] = list.subviews
+        while let next = pending.popLast() {
+            if next === list.metal?.shelf { continue } // the templates, at alpha 0 (`shelf_alpha`)
+            guard let row = next as? SidebarRowView else {
+                pending.append(contentsOf: next.subviews)
+                continue
+            }
+            guard !row.isHiddenOrHasHiddenAncestor, row.layer?.isHidden != true, row.alphaValue > 0 else { continue }
+            found.append(["key": String(describing: row.key), "y": row.frame.minY, "listed": list.rowViews[row.key] === row,
+                          "super": row.superview.map { "\(type(of: $0))" } ?? "-", "z": row.layer?.zPosition ?? 0])
+        }
+        return found
     }
 
     /// The first rows' drawing state, for a still that differs between the lists: which row is stuck, hovered or
@@ -138,8 +158,13 @@ public extension SidebarListBenchSubject {
             }
             if let metal = list.metal {
                 let placed = frame?.rows.first { $0.id == SidebarMetalRow.id(row.key) }
+                let drawn = (placed?.display.items ?? []).map { item in
+                    "\(item.kind) \(Int(item.frame.width))x\(Int(item.frame.height)) "
+                        + String(format: "%.3f,%.3f,%.3f,%.3f", item.color.r, item.color.g, item.color.b, item.color.a)
+                }
                 state["metal"] = ["hides": metal.hides(row.key, in: list), "placed": placed != nil,
-                                  "items": placed?.display.items.count ?? -1, "y": placed.map { Double($0.origin.y) } ?? -1]
+                                  "items": placed?.display.items.count ?? -1, "y": placed.map { Double($0.origin.y) } ?? -1,
+                                  "drawn": drawn, "offset": frame?.offset ?? -1]
             }
             return state
         }
