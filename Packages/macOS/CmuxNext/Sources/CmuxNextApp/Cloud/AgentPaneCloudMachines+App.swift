@@ -12,23 +12,12 @@ extension AgentPaneCloudMachines {
     /// signed-in account's `team`, `teams`, `plan`, and `defaultSize`, and notifies panes on team switches.
     func wire(_ services: AppServices) {
         let classic = CloudClassicVMs(auth: services.cloud.auth, configuration: services.cloud.configuration)
-        // Keep classic VMs as real registry machines once a person opens one. This gives the VM its own daemon
-        // tree, so the terminal opened by the row is backed by the VM rather than the local pane.
-        let ensureClassicSession: @MainActor (CloudClassicVMs.VM) -> ClassicCloudMachineSession? = { vm in
-            guard let binary = services.cloud.binary else { return nil }
-            if let existing = services.machines.classicSession(vm.id) {
-                existing.update(vm)
-                return existing
-            }
-            let session = ClassicCloudMachineSession(
-                vm: vm, vms: classic, binary: binary, paths: services.cloud.paths,
-                deviceFingerprint: { try await services.cloud.installID() },
-                deviceName: CloudService.deviceName, mainWork: services.mainWork)
-            services.machines.add(session)
-            return session
-        }
-        self.classic = CloudClassicActions(
-            vms: { classic },
+        let session = CloudClassicAppWiring.sessionFactory(
+            vms: classic, binary: services.cloud.binary, paths: services.cloud.paths,
+            deviceFingerprint: { try await services.cloud.installID() }, deviceName: CloudService.deviceName,
+            mainWork: services.mainWork, existing: { services.machines.classicSession($0) }, add: { services.machines.add($0) })
+        self.classic = CloudClassicAppWiring.actions(
+            vms: classic, session: session,
             op: { [weak services] method, params, requestID, auth in
                 guard let services else { throw CancellationError() }
                 return try await services.cloud.appOps(method, params, requestID, auth)
@@ -38,22 +27,7 @@ extension AgentPaneCloudMachines {
                     CloudPresenter.confirm(title, body, button: button, identifier: "cloud.classic.move", in: services.windows.active?.window) { done.resume(returning: $0) }
                 }
             },
-            open: { id in
-                let vm = try await classic.list().first { $0.id == id }
-                guard let vm, let session = ensureClassicSession(vm) else {
-                    throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message: "This classic machine cannot be opened in this build.")
-                }
-                session.connect()
-                let connected = await ObservationDeadline(owner: "classic-cloud.open").until({ session.daemon.connection != nil }, limit: .seconds(90))
-                guard connected else {
-                    throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message: "The classic machine did not connect in time.")
-                }
-                do {
-                    _ = try await services.windows.createWorkspace(on: session.daemon, into: services.windows.active?.state.id)
-                } catch {
-                    throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message: error.localizedDescription)
-                }
-            }
+            createWorkspace: { daemon in _ = try await services.windows.createWorkspace(on: daemon, into: services.windows.active?.state.id) }
         ).run
         let inventory: @MainActor () async -> Inventory = { [weak self, weak services] in
             guard let services, AgentPaneCloudEnvironmentsFlag.cloudReleased else { return Inventory(signedIn: false, loaded: false, machines: []) } // Cloud's release gate closed: no account, plan or machine
@@ -76,7 +50,7 @@ extension AgentPaneCloudMachines {
             let classicInventory: (machines: [Machine], move: AgentPaneCloudMachines.ClassicMove?)
             if plan.includesClassicCloud {
                 if let classicListed {
-                    for vm in classicListed { _ = ensureClassicSession(vm) }
+                    for vm in classicListed { _ = session(vm) }
                 }
                 classicInventory = CloudClassicMigrationStatus.inventory(classicListed ?? [], status: await migration)
             } else {
