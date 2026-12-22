@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "build": "5101938540601",
+  "notes": "notes/5101938540601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87827,
+      "title": "perf(transcript): eliminate scroll-frame forced layouts and ThoughtRow thrash (11x fewer long tasks)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87827/hv-6c1d387fb7e5-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86280,
+      "title": "Any-content panes: polish from review (card lifetime, decline memory, Preview disclosure, parked opens)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87791,
+      "title": "Helper panes: the pane's background shows through, and glass samples it",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87791/hv-a4237fcc3236-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
