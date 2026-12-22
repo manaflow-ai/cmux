@@ -192,9 +192,21 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     /// A SwiftUI `Text`'s height: its lines' height rounded up to the screen's pixels, as SwiftUI sizes a text's frame
     /// (17 pt body: 20.29 → 20.33 at 3x). Unrounded, every row came out a sixth of a point short of the UIKit list's.
-    static func textHeight(_ font: UIFont, lines: Int = 1, scale: CGFloat) -> CGFloat {
+    /// `extra`: what an inline icon adds to its line, past the font's ascender and descender.
+    static func textHeight(_ font: UIFont, lines: Int = 1, scale: CGFloat, extra: CGFloat = 0) -> CGFloat {
         let pixels = max(scale, 1)
-        return ((font.lineHeight * CGFloat(max(1, lines)) * pixels) - 0.001).rounded(.up) / pixels
+        return (((font.lineHeight * CGFloat(max(1, lines)) + extra) * pixels) - 0.001).rounded(.up) / pixels
+    }
+
+    /// How far inline pieces reach past a font's line: above its ascender and below its descender. A line holding
+    /// them is that much taller (its ascent and descent are its tallest run's).
+    static func overhang(of pieces: [(ascent: CGFloat, descent: CGFloat)], font: UIFont) -> (above: CGFloat, below: CGFloat) {
+        var above: CGFloat = 0, below: CGFloat = 0
+        for piece in pieces {
+            above = max(above, piece.ascent - font.ascender)
+            below = max(below, piece.descent + font.descender)
+        }
+        return (above, below)
     }
 
     /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
@@ -259,15 +271,28 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         }
         let scale = context.scale
         let bodyLine = type.body.lineHeight
-        let nameHeight = Self.textHeight(type.body, lines: nameLines.count, scale: scale)
-            + (timeBelow ? 3 + Self.textHeight(type.footnote, scale: scale) : 0)
+        // At accessibility sizes the pin and icon are inline in the name's text (`nameText(holdingIcon:)`): a symbol
+        // reaching past the title font's line makes line 1 taller (SF's speech bubble at AX-L: 2 pt more, below).
+        var inline: [(ascent: CGFloat, descent: CGFloat)] = []
+        if type.isAccessibility {
+            for symbol in [pin, iconSymbol].compactMap({ $0 }) {
+                let metrics = symbolMetrics(symbol)
+                inline.append((metrics.size.height - metrics.baseline, metrics.baseline))
+            }
+            if let iconLine { inline.append((iconLine.ascent, iconLine.descent)) }
+        }
+        let overhang = Self.overhang(of: inline, font: type.bodySemibold)
+        let nameTextHeight = Self.textHeight(type.body, lines: nameLines.count, scale: scale, extra: overhang.above + overhang.below)
+        let nameHeight = nameTextHeight + (timeBelow ? 3 + Self.textHeight(type.footnote, scale: scale) : 0)
         let statusHeight = statusLines.isEmpty ? 0 : 3 + Self.textHeight(type.subheadline, lines: statusLines.count, scale: scale)
         let contentHeight = nameHeight + statusHeight
         let inner = max(contentHeight, statusLines.isEmpty ? 32 : 40)
         let height = 20 + inner
-        // A row held at its minimum height centres its content on a whole pixel, as SwiftUI places a view.
-        let contentTop = top + 10 + ((inner - contentHeight) / 2 * scale).rounded() / scale
-        let baseline = contentTop + type.bodySemibold.ascender
+        // A row held at its minimum height centres its content on a whole pixel, as SwiftUI places a view: half the
+        // room in whole pixels, a half rounded down the screen. In points, XS's 17/6 pt (8.5 px) came out 8.4999999 px
+        // and sat a pixel high.
+        let contentTop = top + 10 + Self.centred(room: inner - contentHeight, scale: scale)
+        let baseline = contentTop + type.bodySemibold.ascender + overhang.above
 
         // The cell's background, then the press or selection fill over the whole cell (`RowPressStyle`).
         builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.bg)
@@ -319,13 +344,13 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             x += iconLine.width + 5
         }
         for (index, line) in nameLines.enumerated() {
-            builder.text(line, at: CGPoint(x: index == 0 ? x : gutter, y: baseline + bodyLine * CGFloat(index)), color: titleColor,
+            builder.text(line, at: CGPoint(x: index == 0 ? x : gutter, y: baseline + (index == 0 ? 0 : bodyLine * CGFloat(index) + overhang.below)), color: titleColor,
                          opacity: alpha, name: index == 0 ? "title" : nil)
         }
         if let time {
             let timeColor = row.timeStrong ? palette.label : palette.label2
             if timeBelow {
-                let y = contentTop + Self.textHeight(type.body, lines: nameLines.count, scale: scale) + 3 + type.footnoteDigits.ascender
+                let y = contentTop + nameTextHeight + 3 + type.footnoteDigits.ascender
                 builder.text(time, at: CGPoint(x: gutter, y: y), color: timeColor, opacity: glyph, tag: "time")
             } else {
                 builder.text(time, at: CGPoint(x: trailing - time.width, y: baseline), color: timeColor, opacity: glyph, tag: "time")
@@ -405,6 +430,12 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     /// Where `wrapAttributed` breaks: greedy lines, then the push-out of a lone last word, then the lines past
     /// `maxLines` joined into the last (which truncates).
+    /// The offset that centres content in `room` points of slack on whole pixels, a half pixel rounded down the screen.
+    static func centred(room: CGFloat, scale: CGFloat) -> CGFloat {
+        let pixels = Int((room * scale).rounded())
+        return CGFloat((pixels + (pixels >= 0 ? 1 : 0)) / 2) / scale
+    }
+
     static func lineRanges(_ attributed: NSAttributedString, widths: [CGFloat], maxLines: Int) -> [NSRange] {
         let typesetter = CTTypesetterCreateWithAttributedString(attributed as CFAttributedString)
         let length = attributed.length

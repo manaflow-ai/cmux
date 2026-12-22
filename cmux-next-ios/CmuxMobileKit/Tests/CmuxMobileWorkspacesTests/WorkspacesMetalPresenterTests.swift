@@ -40,6 +40,17 @@ struct WorkspacesMetalPresenterTests {
         #expect(cut == twoLines)
     }
 
+    /// A row held at its 40 pt minimum centres its content as SwiftUI does: in whole pixels, a half pixel down the
+    /// screen. At XS (a 17 pt name and a 14⅓ pt status line, 17/6 pt of room above) it sat a pixel high: 8.5 px
+    /// computed in points was 8.4999999 and rounded down.
+    @Test func aHalfPixelOfRoomCentresDownTheScreen() {
+        #expect(WorkspacesMetalPresenter.centred(room: 40 - (17 + 3 + 43.0 / 3), scale: 3) == 3)
+        #expect(WorkspacesMetalPresenter.centred(room: 2, scale: 3) == 1)
+        #expect(WorkspacesMetalPresenter.centred(room: 1.0 / 3, scale: 3) == 1.0 / 3)
+        #expect(WorkspacesMetalPresenter.centred(room: 0.5, scale: 2) == 0.5)
+        #expect(WorkspacesMetalPresenter.centred(room: 0, scale: 3) == 0)
+    }
+
     /// SwiftUI's `Text` breaks with the standard strategy's push-out: a paragraph that fits never ends on one word
     /// when the line before can give it another (the cell's "Metal / workspace badge", not "Metal workspace / badge").
     @Test func aWrappedNameNeverEndsOnALoneWord() {
