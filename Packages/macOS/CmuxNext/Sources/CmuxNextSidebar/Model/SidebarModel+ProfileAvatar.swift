@@ -1,6 +1,15 @@
 import Foundation
 
 extension SidebarModel {
+    /// Next (+1) or previous (-1) profile, clamped at the ends. Returns
+    /// false when there is none that way.
+    @discardableResult
+    public func stepProfile(by delta: Int) -> Bool {
+        guard let target = ProfileBarLogic.step(from: activeProfileID, by: delta, in: profiles.map(\.id)) else { return false }
+        send(.switchProfile(target))
+        return true
+    }
+
     /// `itemInfo` with the profile control applied, cached per `itemInfoRevision`.
     public var resolvedItemInfo: [LayoutItemID: SidebarItemInfo] {
         access(keyPath: \.itemInfo); access(keyPath: \.profileAvatar)

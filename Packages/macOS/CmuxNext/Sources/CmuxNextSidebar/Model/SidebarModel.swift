@@ -333,6 +333,9 @@ public final class SidebarModel {
     /// The widths the sidebar may take: from ``minimumWidth`` to the `sidebarMaxWidth` tunable.
     public var widthRange: ClosedRange<CGFloat> { minimumWidth...max(minimumWidth, Metrics.sidebarMaxWidth) }
 
+    /// The two creation actions for machines with a workspace provider.
+    package enum WorkspaceStart { case terminal, chat }
+    @ObservationIgnored package var onWorkspaceStart: ((MachineID, WorkspaceStart) -> Void)?
     /// Receives every intent. When nil, `send` applies intents locally.
     @ObservationIgnored public var onIntent: ((SidebarIntent) -> Void)?
     /// The machines a workspace row's chat can move to (its Move to… targets; none for a row that is no lone chat),
@@ -845,15 +848,6 @@ public final class SidebarModel {
     }
 
     // MARK: Presentation
-
-    /// Next (+1) or previous (-1) profile, clamped at the ends. Returns
-    /// false when there is none that way.
-    @discardableResult
-    public func stepProfile(by delta: Int) -> Bool {
-        guard let target = ProfileBarLogic.step(from: activeProfileID, by: delta, in: profiles.map(\.id)) else { return false }
-        send(.switchProfile(target))
-        return true
-    }
 
     /// Toggle Sidebar: fully shown at `width`, or fully hidden. A floating sidebar is hidden, so
     /// the toggle shows it where it is (it stops floating and takes its place beside the content).

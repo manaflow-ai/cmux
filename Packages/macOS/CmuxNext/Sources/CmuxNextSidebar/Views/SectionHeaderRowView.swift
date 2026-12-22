@@ -19,6 +19,10 @@ final class SectionHeaderRowView: SidebarRowView {
     private(set) var badgeText: String?
     private let chevron = DecorativeImageView()
     let addButton = SidebarIconButton(plus: Strings.newWorkspace)
+    private var showsWorkspaceShortcuts = false
+    private var terminalButton: SidebarIconButton?
+    private var chatButton: SidebarIconButton?
+    var onWorkspaceStart: ((SidebarModel.WorkspaceStart) -> Void)?
     /// Screen Sharing from the machine header (Leo: "if theres no easy path to use it then theres no point"):
     /// Share on This Mac, View screen on a Cloud machine; no button on SSH and server machines.
     let screenButton = SidebarIconButton(icon: .remoteDisplay, pointSize: { Metrics.smallIconSize - Metrics.space1 }, label: Strings.viewScreen)
@@ -48,7 +52,30 @@ final class SectionHeaderRowView: SidebarRowView {
         addButton.onPress = { [weak self] in self?.onAdd?() }
     }
 
-    override var interactiveSubviews: [NSView] { [addButton, screenButton] }
+    override var interactiveSubviews: [NSView] {
+        if showsWorkspaceShortcuts, let terminalButton, let chatButton { return [terminalButton, chatButton] }
+        return [addButton, screenButton]
+    }
+
+    private func configureWorkspaceShortcuts(_ visible: Bool) {
+        showsWorkspaceShortcuts = visible
+        if visible, terminalButton == nil {
+            let terminal = SidebarIconButton(icon: .terminal, pointSize: { Metrics.smallIconSize }, label: Strings.newCloudTerminal)
+            let chat = SidebarIconButton(icon: .agentChat, pointSize: { Metrics.smallIconSize }, label: Strings.newCloudChat)
+            terminal.themedToolTip = terminal.label
+            chat.themedToolTip = chat.label
+            terminal.setAccessibilityIdentifier("cmux.sidebar.cloud.newTerminal")
+            chat.setAccessibilityIdentifier("cmux.sidebar.cloud.newChat")
+            terminal.onPress = { [weak self] in self?.onWorkspaceStart?(.terminal) }
+            chat.onPress = { [weak self] in self?.onWorkspaceStart?(.chat) }
+            addSubview(terminal)
+            addSubview(chat)
+            terminalButton = terminal
+            chatButton = chat
+        }
+        terminalButton?.isHidden = !visible
+        chatButton?.isHidden = !visible
+    }
 
     private struct Content: Hashable {
         // The section's kind, not its nodes: comparing 1,000 children per
@@ -62,108 +89,17 @@ final class SectionHeaderRowView: SidebarRowView {
         var iconSize: CGFloat
     }
 
-    /// The header's mark for `machine` (``MachineLinkState``, the composer strip's same word):
-    /// green once its daemon finished the handshake, a spinner on its way, red when down, grey
-    /// when paused. This Mac and a Cloud machine draw nothing while connected: a Cloud header is a name, a chevron
-    /// and a +, like a group's (Leo 2026-10-30: "JUST DEPICT IT SIMILARLY TO EVERYTHING ELSE").
-    static func tone(_ machine: SidebarMachine, hostGroup: Bool) -> StatusTone? {
-        switch (machine.kind, machine.status) {
-        case (.local, .connected), (.local, .updateAvailable), (.cloud, .connected), (.cloud, .updateAvailable): return nil
-        // An optional update is not the sidebar's to say (Lawrence 2026-10-21: "what is chief
-        // update available"): the header reads as connected, its green dot as the composer
-        // strip's, and the tooltip says it.
-        default: break
-        }
-        return switch machine.status.linkState {
-        case .connected: .success
-        case .connecting: .working
-        case .offline: .danger
-        case .paused: .quiet
-        case .attention: .attention
-        }
-    }
-
-    /// The machine as its header draws it: automatic recovery (`holdsStatusLabel`)
-    /// keeps the cached connected look, with no spinner or connection label, since it redials on its own
-    /// (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"). Presentation
-    /// words follow the drawn state; diagnostic fields remain on the source machine.
-    static func drawn(_ machine: SidebarMachine) -> SidebarMachine {
-        guard machine.holdsStatusLabel else { return machine }
-        var held = machine
-        held.status = .connected
-        return held
-    }
-
-    /// A machine's state in words, for the header's label and the dot's tooltip.
-    static func statusWords(_ status: SidebarMachine.Status) -> String {
-        switch status {
-        case .connected: Strings.statusConnected
-        case .connecting: Strings.statusConnecting
-        case .reconnecting: Strings.statusReconnecting
-        case .offline: Strings.statusOffline
-        case .updateAvailable: Strings.statusUpdateAvailable
-        case .updateRequired: Strings.statusUpdateRequired
-        case .installRequired: Strings.statusInstallRequired
-        case .installing: Strings.statusInstalling
-        case .authFailed: Strings.statusAuthFailed
-        case .unreachable: Strings.statusUnreachable
-        case .failed: Strings.statusFailed
-        case .disconnected: Strings.statusDisconnected
-        case .paused: Strings.statusPaused
-        case .pausedIdle: Strings.statusPausedIdle
-        case .pausing: Strings.statusPausing
-        case .resuming: Strings.statusResuming
-        case .deleting: Strings.statusDeleting
-        }
-    }
-
-    /// The header's tooltip: what a bare status dot means in words ("Offline"). Where the words
-    /// already show beside the dot (a remote group, an update state) or no dot draws (This Mac),
-    /// only the detail an update state carries.
-    static func statusToolTip(words: String, detail: String?, bareDot: Bool) -> String? {
-        guard bareDot else { return detail }
-        guard let detail, !detail.isEmpty else { return words }
-        return words + " — " + detail
-    }
-
-    /// The status text beside a machine header's dot. A remote group (remote-groups-DESIGN.md slice 5)
-    /// names every state, Connected and Offline included; another machine only what needs attention.
-    static func statusText(_ status: SidebarMachine.Status, hostGroup: Bool) -> String? {
-        switch status {
-        case .connected: hostGroup ? Strings.statusConnected : nil
-        case .connecting: hostGroup ? Strings.statusConnecting : nil
-        case .offline: hostGroup ? Strings.statusOffline : nil
-        // Never on the header: an optional update reads as connected (the tooltip says it).
-        case .updateAvailable: hostGroup ? Strings.statusConnected : nil
-        case .reconnecting: Strings.statusReconnecting
-        case .updateRequired: Strings.statusUpdateRequired
-        case .installRequired: Strings.statusInstallRequired
-        case .installing: Strings.statusInstalling
-        case .authFailed: Strings.statusAuthFailed
-        case .unreachable: Strings.statusUnreachable
-        case .failed: Strings.statusFailed
-        case .disconnected: Strings.statusDisconnected
-        case .paused: Strings.statusPaused
-        case .pausedIdle: Strings.statusPausedIdle
-        case .pausing: Strings.statusPausing
-        case .resuming: Strings.statusResuming
-        case .deleting: Strings.statusDeleting
-        }
-    }
-
-    /// The header's tooltip, one line: the status words or detail, then a Cloud
-    /// machine's cost and the account's cap (`SidebarMachine.Cost.lines`) as of `now`.
-    static func machineToolTip(status: String?, cost: SidebarMachine.Cost?, now: Date) -> String? {
-        let parts = [status].compactMap { $0?.isEmpty == false ? $0 : nil } + (cost?.lines(now: now) ?? [])
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
     func configure(_ section: SidebarSection, row: SidebarRow) {
         let content = Content(
             kind: section.kind, isHostGroup: section.isHostGroup, titlesProjects: row.titlesProjects, collapsed: row.isCollapsed, isEmpty: section.nodes.isEmpty,
             fontSize: SidebarStyle.headerFont.pointSize, iconSize: SidebarStyle.leadingGlyphSide
         )
         guard needsConfigure(content) else { return }
+        if case .machine(let machine) = section.kind {
+            configureWorkspaceShortcuts(machine.showsWorkspaceShortcuts)
+        } else {
+            configureWorkspaceShortcuts(false)
+        }
         statusTip = nil
         cost = nil
         screenAction = nil
@@ -316,9 +252,12 @@ final class SectionHeaderRowView: SidebarRowView {
         // The add button keeps its slot, so the name never re-truncates on hover.
         // Section actions stay available at rest. Hiding them until hover made
         // the bottom of the sidebar flash as the pointer crossed a header.
-        addButton.isHidden = !allowsAdd
+        addButton.isHidden = !allowsAdd || showsWorkspaceShortcuts
         let control = SidebarStyle.controlSize
-        if allowsAdd {
+        if showsWorkspaceShortcuts {
+            terminalButton?.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: control, slot: 1)
+            chatButton?.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: control, slot: 0)
+        } else if allowsAdd {
             addButton.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: control, slot: 0)
         }
         // From the trailing edge: +, the screen button, the chevron, each on its own pitch, at rest too. The screen
@@ -326,7 +265,7 @@ final class SectionHeaderRowView: SidebarRowView {
         // every row at rest); VoiceOver reaches it through the header's custom action.
         let hasScreen = screenAction != nil
         screenButton.isHidden = !(hasScreen && (isHovered || screenShared))
-        let screenSlot = allowsAdd ? 1 : 0
+        let screenSlot = showsWorkspaceShortcuts ? 2 : (allowsAdd ? 1 : 0)
         if hasScreen {
             screenButton.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: control, slot: screenSlot)
         }
@@ -383,6 +322,16 @@ final class SectionHeaderRowView: SidebarRowView {
 
     /// The screen button while it hides at rest: VoiceOver's way to Share or View.
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        if showsWorkspaceShortcuts, let terminalButton, let chatButton {
+            let commands = [terminalButton, chatButton].map { button in
+                NSAccessibilityCustomAction(name: button.label) { [weak button] in
+                    guard let button, !button.isHidden, button.isEnabled, let press = button.onPress else { return false }
+                    press()
+                    return true
+                }
+            }
+            return (super.accessibilityCustomActions() ?? []) + commands
+        }
         guard screenAction != nil, screenButton.isEnabled else { return super.accessibilityCustomActions() }
         let action = NSAccessibilityCustomAction(name: screenButton.label) { [weak self] in
             guard let self, self.screenAction != nil, self.screenButton.isEnabled else { return false }

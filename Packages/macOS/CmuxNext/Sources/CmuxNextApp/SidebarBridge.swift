@@ -66,6 +66,11 @@ final class SidebarBridge {
         rowFeed = SidebarRowFeed(schedule: { frames.scheduleFrame($0) }, keeps: { [weak services, weak state] id in state.map { services?.windows.registry.value.lists(id.rawValue, in: $0.id) == true } ?? false })
         container = SidebarContainerView(model: model)
         model.onIntent = { [weak self] intent in self?.handle(intent) }
+        model.onWorkspaceStart = { [weak services, weak state] machine, kind in
+            guard let services, let state, let device = services.machines.studio,
+                  machine.rawValue == device.machineID, services.workspaceDeviceEnabled else { return }
+            device.create(in: state.id, mode: kind == .terminal ? .terminal : .chat)
+        }
         model.chatMoveTargets = { [weak self] id in self.map { ChatMoveDrop(host: $0.services).targets(of: id) } ?? [] }
         // Link rows draw the favicon at their item's icon address, from this app's favicons.
         model.itemFavicon = { [weak services] in services?.favicons.image(for: $0, profile: .default).map { SidebarFavicon($0.cgImage) } }
@@ -411,7 +416,10 @@ final class SidebarBridge {
                                                tabTitle: tabTitle, notificationText: machines.local.store.notificationText(for:),
                                                iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
                                                harnessIcons: harnessIcons, faces: faces)
-        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
+        var remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
+        if let (device, owner) = machines.workspaceDevice, !machines.isFeatureDisabled(.cloud) {
+            remotes.insert((owner, device.sidebarMachine, true, nil), at: 0)
+        }
         for (daemon, header, unread, terminalTitle) in remotes {
             sections += SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
                                                 machine: header, showsUnread: unread, muted: mutedCells == nil ? NotificationWorkspaceKey.workspaceIDs(muted, machine: daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds) : [], isMuted: mutedCells?.reader(machine: daemon.machineID, localMachine: localMachine, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
@@ -429,22 +437,6 @@ final class SidebarBridge {
                                                 rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, faces: faces)
         }
         return machines.withMachineIcons(sections)
-    }
-
-    static func machine(for daemon: DaemonService, name: String, kind: SidebarMachine.Kind, live: Bool = true,
-                        compatibility: DaemonCompatibility? = nil) -> SidebarMachine {
-        // Connected, else connecting while live; a remote machine's cmux-tui too old to connect (or limited) says Update
-        // Required (Available) instead (`SidebarBridgeRules.machineStatus`).
-        let connection = switch daemon.store.connectionState {
-        case .connected: "connected"
-        case .connecting: "connecting"
-        case .disconnected: "disconnected"
-        case .failed: "failed"
-        }
-        let compat = compatibility ?? daemon.compatibility, header = SidebarBridgeRules().machineStatus(
-            kind: kind, connection: connection, live: live, compatibility: compat?.level.rawValue, startupUnavailable: daemon.startup.isUnavailable)
-        return SidebarMachine(id: MachineID(daemon.machineID), name: name, kind: kind, status: header?.status ?? (live ? .connecting : .offline),
-                              detail: header?.compatibilityDetail == true ? compat.map(CloudStrings.compatibility) : nil)
     }
 
     func contextMenu(for target: SidebarContextTarget) -> NSMenu? {

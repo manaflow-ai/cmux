@@ -278,7 +278,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             // their own in one list too.
             let flat = o.flattensMachines && section.machine != nil && !Self.keepsHeaderInOneList(section)
             // Projects and Recents: a computer whose rows all went to Recents lists nothing here.
-            if recents != nil && section.machine != nil && nodes.isEmpty && !gapHere { continue }
+            if recents != nil, let machine = section.machine, !machine.showsWorkspaceShortcuts, nodes.isEmpty, !gapHere { continue }
             if flat && nodes.isEmpty && !gapHere && (listsAnyMachineRow || shownEmptyMachine) { continue }
             if flat && nodes.isEmpty { shownEmptyMachine = true }
             // A Cloud machine with no workspace (paused, or still connecting) lists nothing in one list, as before it had a header;

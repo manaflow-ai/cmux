@@ -111,6 +111,11 @@ extension SidebarListViewComponents {
         case let (.section(sectionID), view as SectionHeaderRowView):
             if case let .machine(machine) = sectionID {
                 view.allowsAdd = true
+                view.onWorkspaceStart = { [weak self] kind in
+                    guard let self, !model.isOnboardingLocked else { return }
+                    model.noteUserIntent()
+                    model.onWorkspaceStart?(machine, kind)
+                }
                 view.onAdd = { [weak self] in self?.model.send(.newWorkspace(machine: machine, group: nil)) }
                 // The header's own action at press time: a reused header may now head another kind of machine.
                 view.screenButton.onPress = { [weak self, weak view] in
@@ -119,6 +124,7 @@ extension SidebarListViewComponents {
                 }
             } else {
                 view.allowsAdd = false
+                view.onWorkspaceStart = nil
                 view.onAdd = nil
                 view.screenButton.onPress = nil
             }

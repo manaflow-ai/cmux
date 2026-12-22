@@ -39,10 +39,14 @@ enum SidebarRowPatchOptions {
         o.detailedStatus = model.detailedStatus
         o.showsTimestamps = model.showsTimestamps
         (o.showsColors, o.colorIndicator) = (model.showsColors, model.colorIndicator)
-        o.flattensMachines = !model.groupsByComputer
         let listed = model.sections.compactMap(\.machine)
+        // A workspace provider needs its creation header before it has any rows.
+        // Keep saved grouping preferences intact when that device leaves the list.
+        let offersWorkspaces = listed.contains(where: \.showsWorkspaceShortcuts)
+        o.flattensMachines = !(offersWorkspaces || model.groupsByComputer)
+        if offersWorkspaces { o.showsSoleMachineHeader = true }
         if let machines = RustSidebarModel.listMachines(listed, cache: model.machineMarks, attention: { Strings.attentionStatus($0) != nil },
-                                                        groupsByComputer: model.groupsByComputer, showsLocalMachine: model.showsLocalMachine) {
+                                                        groupsByComputer: !o.flattensMachines, showsLocalMachine: offersWorkspaces || model.showsLocalMachine) {
             for at in machines.statusLabelsAt where listed.indices.contains(at) {
                 o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
             }
