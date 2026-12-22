@@ -1067,9 +1067,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// (Edit queued prompt, Move up / down, a held queue) that an older Mac's
     /// `transcript` leaves out, so the queue rows follow the Mac's queue; and Claude Code's API
     /// retries (a harness record, never `transcript`), so a retrying turn says so; and its
-    /// `bookmarks` record, so a bookmark or pin made on the Mac shows here.
+    /// `bookmarks` record, so a bookmark or pin made on the Mac shows here; and the agent's
+    /// slash commands (`available_commands_update`, not `transcript` in acpmux `hub/paging.rs`),
+    /// as the Mac's pane asks for them (webviews `attachParams.ts` `COMMANDS_KIND`): a list the
+    /// agent sends after the chat opened (Claude Code's skills with its first turn, Codex's
+    /// `$skill`s once its thread knows its folder, a skill added on disk) reaches the composer.
+    /// Eight names: an older Mac refuses more.
     static let chatKinds: JSONValue = .array(
-        ["transcript", "queue_updated", "queue_order", "queue_paused", "queue_resumed", "claude.system.api_retry", "bookmarks"]
+        ["transcript", "queue_updated", "queue_order", "queue_paused", "queue_resumed", "claude.system.api_retry", "bookmarks",
+         "available_commands_update"]
             .map { .string($0) })
     /// The sudo card's records (acpmux `hub/elevation.rs`), asked for only from a Mac whose acpmux
     /// serves `elevation-cards-v1`: an older one refuses an attach with more than 8 kinds.
@@ -3266,10 +3272,29 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if !modes.isEmpty { events.append(.modesAvailable(modes, current: detail["modes"]?["currentModeId"]?.stringValue)) }
         if !options.isEmpty { events.append(.update(.configOptions(options))) }
+        // The agent's newest slash commands, as acpmux keeps them (`availableCommands`, its last
+        // `available_commands_update`, hub/views.rs): an agent lists them once, when the chat
+        // starts, long before the page the phone opens on, so without this the composer's `/`
+        // menu held only cmux's own commands (a Codex chat full of skills listed three).
+        if let commands = commandsUpdate(detail["availableCommands"]) { events.append(.update(commands)) }
         // Whether a failed turn holds the queue now (its `queue_paused` record may be older
         // than the history the chat opened on).
         if case .bool(let paused)? = detail["queuePaused"] { events.append(.queuePaused(paused, reason: nil)) }
         return events
+    }
+
+    /// The slash commands of a session detail's `availableCommands`: the whole update acpmux
+    /// kept (`{sessionUpdate: "available_commands_update", availableCommands: [...]}`), or a bare
+    /// list. Nil when it names none.
+    static func commandsUpdate(_ value: JSONValue?) -> ACPSessionUpdate? {
+        guard let value, value != .null else { return nil }
+        let update: JSONValue = value.arrayValue != nil
+            ? .object(["sessionUpdate": .string("available_commands_update"), "availableCommands": value])
+            : value
+        guard update["sessionUpdate"]?.stringValue == "available_commands_update",
+              let decoded = try? AcpmuxRecords.decode(ACPSessionUpdate.self, update),
+              case .availableCommands = decoded else { return nil }
+        return decoded
     }
 
     // MARK: Older history (scrolling up)
