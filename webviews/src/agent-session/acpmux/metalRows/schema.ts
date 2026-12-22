@@ -33,7 +33,19 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `end`: the room under the last row.
  */
 export type MetalRowKind =
-  "prompt" | "text" | "line" | "diff" | "head" | "live" | "edit" | "error" | "received" | "body" | "footer" | "note" | "end";
+  | "prompt"
+  | "text"
+  | "line"
+  | "diff"
+  | "head"
+  | "live"
+  | "edit"
+  | "error"
+  | "received"
+  | "body"
+  | "footer"
+  | "note"
+  | "end";
 
 export type MetalRow = {
   /** Stable while the row is: the transcript row's id, or the call, group or run key of a line in it. */

@@ -30,14 +30,22 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
 }
 
 const counts = (node: Element) =>
-  [...node.querySelectorAll(".acpmux-diff-add, .acpmux-diff-del, .cv-edit-diff__add, .cv-edit-diff__del")].map((count) => count.textContent?.trim() ?? "");
+  [...node.querySelectorAll(".acpmux-diff-add, .acpmux-diff-del, .cv-edit-diff__add, .cv-edit-diff__del")].map(
+    (count) => count.textContent?.trim() ?? "",
+  );
 
-const icon = (node: Element | null | undefined) => node?.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? undefined;
-const isOpen = (node: Element) => node.getAttribute("aria-expanded") === "true" || (node.tagName === "SUMMARY" && node.closest("details")?.open === true);
+const icon = (node: Element | null | undefined) =>
+  node?.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? undefined;
+const isOpen = (node: Element) =>
+  node.getAttribute("aria-expanded") === "true" ||
+  (node.tagName === "SUMMARY" && node.closest("details")?.open === true);
 
 const TIME = /(?:\d+h ?)?(?:\d+m ?)?\d+s$|\d+m$|\d+h(?: \d+m)?$/;
 const seconds = (time: string) =>
-  [...time.matchAll(/(\d+)([hms])/g)].reduce((sum, [, n, unit]) => sum + Number(n) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1), 0);
+  [...time.matchAll(/(\d+)([hms])/g)].reduce(
+    (sum, [, n, unit]) => sum + Number(n) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1),
+    0,
+  );
 
 /** The clock the shown time came from; `last` is kept while the time it gives reads the same. */
 function clockOf(label: string, last: MetalClock | undefined, now: number): { label?: string; clock?: MetalClock } {
@@ -106,7 +114,12 @@ class Reader {
     const label = words(node);
     if (!label) return;
     const press = node.matches(PRESSABLE) ? this.action(node) : undefined;
-    this.add({ k: "note", label, ...(press && { toggle: press }), ...(press && isOpen(node) && { open: true as const }) });
+    this.add({
+      k: "note",
+      label,
+      ...(press && { toggle: press }),
+      ...(press && isOpen(node) && { open: true as const }),
+    });
   }
 
   private line(node: Element): void {
@@ -145,7 +158,9 @@ class Reader {
     const header = node.matches(".has-divider");
     const id = this.rows.length ? undefined : this.from.id;
     const live = node.matches(".cv-worked--live, .is-below") || this.from.row.turnPhase === "running";
-    const pressed = node.matches(".is-toggle[aria-expanded]") ? node : node.querySelector(".cv-worked__toggle[aria-expanded]");
+    const pressed = node.matches(".is-toggle[aria-expanded]")
+      ? node
+      : node.querySelector(".cv-worked__toggle[aria-expanded]");
     const toggle = this.action(pressed);
     this.add({
       id,
@@ -208,7 +223,9 @@ class Reader {
         ...((!toggle || isOpen(toggle)) && { open: true as const }),
         ...(file && { text: file.edits.map((edit) => editPatch(file, edit)).join("") }),
         ...(changes && {
-          buttons: [{ id: this.action(changes)!, label: changes.getAttribute("aria-label") ?? "", icon: "link.external" }],
+          buttons: [
+            { id: this.action(changes)!, label: changes.getAttribute("aria-label") ?? "", icon: "link.external" },
+          ],
         }),
         joins: true,
         ...(at < sections.length - 1 && { more: true as const }),

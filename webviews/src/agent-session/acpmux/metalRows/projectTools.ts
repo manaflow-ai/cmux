@@ -328,7 +328,13 @@ class ToolProjection {
   private stepThought(item: AcpmuxActivity, id: string, lead: boolean, opens = lead && this.env.view !== "normal") {
     if (isQuietThought(item)) return;
     const head = thoughtHead(item.text.trim());
-    const row: MetalRow = { id, v: 0, k: "line", icon: "tool.thought", label: head.line || this.env.t("tools.thought") };
+    const row: MetalRow = {
+      id,
+      v: 0,
+      k: "line",
+      icon: "tool.thought",
+      label: head.line || this.env.t("tools.thought"),
+    };
     if (head.rest) {
       const key = this.env.view === "normal" ? id : `${this.env.view}:${id}`;
       const open = thoughtChoices.get(key) ?? opens;
@@ -415,7 +421,8 @@ export function projectTools(row: AcpmuxRow, env: MetalEnv): Drawn {
         const line = groupDisclosureKey(group, at, row.id)!;
         out.group(group.kind, group.items, line, start.groupsClosed, links, [], thoughts[at] ?? 0);
       } else if (group.type === "item") {
-        const id = group.item.tool || group.item.kind === "note" ? `${row.id}:${at}` : `${row.id}:thought:${thoughts[at]}`;
+        const id =
+          group.item.tool || group.item.kind === "note" ? `${row.id}:${at}` : `${row.id}:thought:${thoughts[at]}`;
         out.one(group.item, id, [], row.live === true && at === groups.length - 1);
       } else {
         const own = "items" in group ? group.items : [group.item];

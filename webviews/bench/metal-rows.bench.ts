@@ -20,7 +20,14 @@ const env: MetalEnv = {
   clockOffset: 0,
   readOnly: false,
   countsWork: false,
-  turn: { forks: "any", messages: false, sendsAgain: true, interrupted: false, capacityTurn: undefined, workingLabels: "" },
+  turn: {
+    forks: "any",
+    messages: false,
+    sendsAgain: true,
+    interrupted: false,
+    capacityTurn: undefined,
+    workingLabels: "",
+  },
   turnOpen: () => false,
   toggleTurn: () => {},
   fork: undefined,
@@ -48,7 +55,11 @@ async function run(turns: number, open: boolean) {
         method: "session/update",
         params: {
           sessionId: "agent-1",
-          update: { sessionUpdate: "agent_message_chunk", messageId: "m-last", content: { type: "text", text: `word ${chunk}, and ` } },
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "m-last",
+            content: { type: "text", text: `word ${chunk}, and ` },
+          },
         },
       }),
     );
@@ -81,13 +92,16 @@ async function run(turns: number, open: boolean) {
       },
       later: (work) => waiting.push(work),
       clock: () => performance.now(),
-      capture: (wanted) => waiting.push(() => wanted.forEach((one) => source.captured(one, [{ id: one.row.id, v: 0, k: "note", label: "card" }]))),
+      capture: (wanted) =>
+        waiting.push(() =>
+          wanted.forEach((one) => source.captured(one, [{ id: one.row.id, v: 0, k: "note", label: "card" }])),
+        ),
     },
     1,
   );
   const settle = async () => {
     for (;;) {
-      await new Promise((done) => setImmediate(done));
+      await new Promise((done) => setTimeout(done, 0));
       const work = waiting.shift();
       if (!work) break;
       timed(work);
@@ -96,7 +110,17 @@ async function run(turns: number, open: boolean) {
   const rows = view();
   timed(() => source.update(rows, env));
   await settle();
-  const first = { slices: slices.length, longest: Math.max(...slices), worst: slices.map((ms, n) => `#${n} ${ms.toFixed(1)}`).filter((one) => Number(one.split(" ")[1]) > 3.2).join(", "), total: slices.reduce((a, b) => a + b, 0), posts, bytes };
+  const first = {
+    slices: slices.length,
+    longest: Math.max(...slices),
+    worst: slices
+      .map((ms, n) => `#${n} ${ms.toFixed(1)}`)
+      .filter((one) => Number(one.split(" ")[1]) > 3.2)
+      .join(", "),
+    total: slices.reduce((a, b) => a + b, 0),
+    posts,
+    bytes,
+  };
   slices.length = 0;
   posts = 0;
   bytes = 0;
@@ -127,4 +151,4 @@ async function run(turns: number, open: boolean) {
   );
 }
 
-for (const turns of [90, 900]) for (const open of [false, true]) await run(turns, open);
+for (const turns of [160, 1600]) for (const open of [false, true]) await run(turns, open);

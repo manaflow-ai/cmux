@@ -65,7 +65,12 @@ export default function Source(props: SourceProps) {
   const { rows, expanded, sessionId, registry, onToggleActivity, onLoadFold, onOpenDiff, githubRepository } = props;
   const [wanted, setWanted] = useState<readonly Capture[]>([]);
   const [source] = useState(
-    () => new RowSource(sessionId ?? "", { post, later: laterPort(), clock: () => performance.now(), capture: setWanted }, Date.now()),
+    () =>
+      new RowSource(
+        sessionId ?? "",
+        { post, later: laterPort(), clock: () => performance.now(), capture: setWanted },
+        Date.now(),
+      ),
   );
   const env = useMetalEnv(props);
   useLayoutEffect(() => {
@@ -149,7 +154,21 @@ function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOp
     [forks, messages, sendsAgain, interrupted, workingLabels, capacityWait],
   );
   return useMemo(
-    () => ({ t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, recordOf: (id: string) => client?.current?.rowSeq(id), now: Date.now }),
+    () => ({
+      t,
+      language,
+      sessionId,
+      view,
+      keepThoughts,
+      cwd,
+      clockOffset,
+      readOnly,
+      countsWork,
+      turn,
+      fork,
+      recordOf: (id: string) => client?.current?.rowSeq(id),
+      now: Date.now,
+    }),
     [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, client],
   );
 }

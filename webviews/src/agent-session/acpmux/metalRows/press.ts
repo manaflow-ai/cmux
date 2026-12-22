@@ -4,7 +4,8 @@ import type { Capture } from "./drawn";
 
 const isToggle = (node: Element) => node.hasAttribute("aria-expanded") || node.tagName === "SUMMARY";
 const opened = (node: Element | undefined) =>
-  node?.getAttribute("aria-expanded") === "true" || (node?.tagName === "SUMMARY" && node.closest("details")?.open === true);
+  node?.getAttribute("aria-expanded") === "true" ||
+  (node?.tagName === "SUMMARY" && node.closest("details")?.open === true);
 
 /** The row React has on screen, when it is mounted: `n` counts the same buttons in it. */
 const onScreen = (capture: Capture) =>

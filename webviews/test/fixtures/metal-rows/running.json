@@ -1,0 +1,665 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "running",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Tidy the garden shed list.",
+      "promptId": "prompt-1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201700,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "I'll look "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237201780,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "at the "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237201860,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "list first."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237202160,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-1",
+        "title": "cat shed.txt",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+         "command": "cat shed.txt",
+         "description": "cat shed.txt"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237202560,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "ok"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237202860,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-2",
+        "title": "sort shed.txt",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+         "command": "sort shed.txt",
+         "description": "sort shed.txt"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 10,
+     "at": 1795237203260,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-2",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "ok"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 11,
+     "at": 1795237203560,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-3",
+        "title": "uniq shed.txt",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+         "command": "uniq shed.txt",
+         "description": "uniq shed.txt"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 12,
+     "at": 1795237203960,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-3",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "ok"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 13,
+     "at": 1795237204260,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call-4",
+        "title": "wc -l shed.txt",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+         "command": "wc -l shed.txt",
+         "description": "wc -l shed.txt"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 5,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "text": "Tidy the garden shed list.",
+         "seq": 1
+        },
+        {
+         "id": "worked-user-1",
+         "v": 0,
+         "k": "head",
+         "state": "running",
+         "clock": {
+          "before": "Working for ",
+          "after": "",
+          "base": 1795237201300
+         },
+         "toggle": "toggle"
+        },
+        {
+         "id": "assistant-4",
+         "v": 0,
+         "k": "text",
+         "text": "I'll look at the list first.",
+         "seq": 4
+        },
+        {
+         "id": "thinking-live",
+         "k": "live",
+         "state": "running",
+         "clock": {
+          "before": "wc -l shed.txt ",
+          "after": "",
+          "base": 1795237205000
+         },
+         "v": 0
+        },
+        {
+         "id": "end",
+         "v": 0,
+         "k": "end"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened",
+   "press": {
+    "id": "worked-user-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 9,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 1,
+         "k": "head",
+         "state": "running",
+         "clock": {
+          "before": "Working for ",
+          "after": "",
+          "base": 1795237201300
+         },
+         "toggle": "toggle",
+         "open": true
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "row:call-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "cat shed.txt",
+         "toggle": "toggle",
+         "row": "activity-7",
+         "seq": 7
+        },
+        {
+         "id": "group:commands:call-2",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran 2 commands",
+         "toggle": "toggle",
+         "open": true,
+         "row": "activity-7",
+         "seq": 7
+        },
+        {
+         "id": "row:call-2",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "sort shed.txt",
+         "toggle": "toggle",
+         "row": "activity-7",
+         "seq": 7
+        },
+        {
+         "id": "row:call-3",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "uniq shed.txt",
+         "toggle": "toggle",
+         "row": "activity-7",
+         "seq": 7
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "closed",
+   "press": {
+    "id": "worked-user-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 2,
+     "count": 5,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 2,
+         "k": "head",
+         "state": "running",
+         "clock": {
+          "before": "Working for ",
+          "after": "",
+          "base": 1795237201300
+         },
+         "toggle": "toggle"
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 4,
+       "rows": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "ended",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 14,
+     "at": 1795237205160,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-4",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "ok"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 15,
+     "at": 1795237205560,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "Twelve "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 16,
+     "at": 1795237205640,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "things, "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 17,
+     "at": 1795237205720,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "sorted."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 18,
+     "at": 1795237206220,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-1",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 19,
+     "at": 1795237206240,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-1",
+      "promptId": "prompt-1",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 20,
+     "at": 1795237206250,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 3,
+     "count": 5,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 3,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 3,
+         "k": "head",
+         "label": "Worked for 5s",
+         "toggle": "toggle"
+        },
+        {
+         "id": "assistant-15",
+         "v": 0,
+         "k": "text",
+         "text": "Twelve things, sorted.",
+         "seq": 15
+        },
+        {
+         "id": "summary-turn-1",
+         "v": 0,
+         "k": "footer",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "timeline",
+           "icon": "time.waiting",
+           "label": "Show timeline"
+          }
+         ],
+         "seq": 18,
+         "shown": true
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

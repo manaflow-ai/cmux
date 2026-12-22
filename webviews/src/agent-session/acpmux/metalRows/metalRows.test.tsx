@@ -84,7 +84,11 @@ test("a streamed chunk sends what it added, never the list again", async () => {
   b.prompt("And the last one?").say("One word after another, for as long as it takes to say it all.", { chunks: 12 });
   const scenario = b.build();
   const pane = await chat(scenario);
-  const first = stepOf(scenario, "text delta", scenario.steps.filter((step) => step.label === "text delta").length - 10);
+  const first = stepOf(
+    scenario,
+    "text delta",
+    scenario.steps.filter((step) => step.label === "text delta").length - 10,
+  );
   await pane.at(first > 0 ? first : lastStep(scenario) - 9);
   expect(pane.app.rows.length).toBeGreaterThan(200);
   const before = pane.app.batches.length;
@@ -127,7 +131,12 @@ test("a failed turn's card comes with its words, and its Details opens from the 
 const spoken = (lines: string[]) =>
   lines.map((line) => {
     if (line.startsWith("live")) return "live";
-    return /^(text|prompt|body)/.test(line) ? line.replace(/[^\p{L}\p{N}:]+/gu, " ").trim().slice(0, 160) : line;
+    return /^(text|prompt|body)/.test(line)
+      ? line
+          .replace(/[^\p{L}\p{N}:]+/gu, " ")
+          .trim()
+          .slice(0, 160)
+      : line;
   });
 
 /** The rows of a chat by kind, a reply's or bubble's by its words: the order on screen. */
@@ -189,7 +198,10 @@ test("a turn stopped while its text streams keeps its words and adds no header",
 
 test("a reply the agent sends on its own has a footer of its own", async () => {
   const b = new SimBuilder("alone", "a background command ends after the turn and the agent says so on its own");
-  b.prompt("Count the seeds in the shed.").background("count seeds", { ms: 4_000 }).say("Counting them in the background.").turnEnd();
+  b.prompt("Count the seeds in the shed.")
+    .background("count seeds", { ms: 4_000 })
+    .say("Counting them in the background.")
+    .turnEnd();
   answersAlone(b.backgroundEnds(), "There are forty seeds.");
   const scenario = b.build();
   const pane = await chat(scenario);
@@ -229,16 +241,28 @@ const diff = (path: string, oldText: string | null, newText: string) => ({ type:
 /** A turn of every common kind of call: read, written, edited, searched, fetched, failed, an MCP server's. */
 const workshop = (ends = true) => {
   const b = new SimBuilder("workshop", "every common kind of call in one turn").prompt("Put up the bird boxes.");
-  const file = (name: string) => ({ rawInput: { file_path: `/garden/${name}` }, locations: [{ path: `/garden/${name}` }] });
+  const file = (name: string) => ({
+    rawInput: { file_path: `/garden/${name}` },
+    locations: [{ path: `/garden/${name}` }],
+  });
   b.say("Reading the plans first.");
   call(b, "read-1", { title: "Read plans.md", kind: "read", ...file("plans.md") }, says("# Boxes\n\nFour of them."));
   call(b, "find-1", { title: 'grep "oak"', kind: "search", rawInput: { pattern: "oak" } }, says("plans.md:3: oak"));
-  call(b, "run-1", { title: "ls -la boxes", kind: "execute", rawInput: { command: "ls -la boxes" } }, says("box-1\nbox-2"));
+  call(
+    b,
+    "run-1",
+    { title: "ls -la boxes", kind: "execute", rawInput: { command: "ls -la boxes" } },
+    says("box-1\nbox-2"),
+  );
   b.think("The south wall is too warm. I'll use the oak.\n\nThe oak has two forks at the right height.");
   call(
     b,
     "run-2",
-    { title: "measure", kind: "execute", rawInput: { command: "measure oak | tail -3", description: "Measure the oak" } },
+    {
+      title: "measure",
+      kind: "execute",
+      rawInput: { command: "measure oak | tail -3", description: "Measure the oak" },
+    },
     says("4.2 m"),
   );
   call(
@@ -260,11 +284,21 @@ const workshop = (ends = true) => {
     { title: "Write map.md", kind: "edit", ...file("map.md") },
     { content: [diff("/garden/map.md", null, "oak: box-1, box-2\n")] },
   );
-  call(b, "web-1", { title: "Fetch https://example.com/birds", kind: "fetch", rawInput: { url: "https://example.com/birds" } }, says("Blue tits nest in April."));
+  call(
+    b,
+    "web-1",
+    { title: "Fetch https://example.com/birds", kind: "fetch", rawInput: { url: "https://example.com/birds" } },
+    says("Blue tits nest in April."),
+  );
   call(
     b,
     "mcp-1",
-    { title: "mcp__weather__forecast", kind: "other", rawInput: { place: "garden" }, _meta: { claude: { tool: "mcp__weather__forecast" } } },
+    {
+      title: "mcp__weather__forecast",
+      kind: "other",
+      rawInput: { place: "garden" },
+      _meta: { claude: { tool: "mcp__weather__forecast" } },
+    },
     says("Dry until Friday"),
   );
   if (!ends) return b.build();
@@ -294,7 +328,11 @@ test("the app's rows say what the transcript's own components draw, in their ord
     const components = spoken(await pane.drawn());
     const app = spoken(drawnWords(rows));
     if (app.join("\n") !== components.join("\n"))
-      wrong.push(`== ${where}`, ...app.filter((line) => !components.includes(line)).map((line) => `+ ${line.slice(0, 300)}`), ...components.filter((line) => !app.includes(line)).map((line) => `- ${line.slice(0, 300)}`));
+      wrong.push(
+        `== ${where}`,
+        ...app.filter((line) => !components.includes(line)).map((line) => `+ ${line.slice(0, 300)}`),
+        ...components.filter((line) => !app.includes(line)).map((line) => `- ${line.slice(0, 300)}`),
+      );
   });
   expect(wrong.join("\n")).toBe("");
 }, 120_000);
@@ -304,13 +342,18 @@ test("an opened call, run or thought opens in the app as it does in the transcri
   for (const scenario of [workshop(), workshop(false), SCENARIOS.churn!(), SCENARIOS["background-task"]!()]) {
     const pane = await chat(scenario);
     await pane.at(lastStep(scenario));
-    const lines = (rows: string[]) => rows.filter((line) => /^(line|head)/.test(line)).map((line) => line.split("\n")[0]);
+    const lines = (rows: string[]) =>
+      rows.filter((line) => /^(line|head)/.test(line)).map((line) => line.split("\n")[0]);
     for (let round = 0; round < 40; round += 1) {
       const shut = pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
       const app = lines(drawnWords(pane.app.rows.map((row) => ({ ...row, text: undefined }))));
       const components = lines(await pane.drawn());
       if (app.join("\n") !== components.join("\n"))
-        wrong.push(`== ${scenario.name} ${round}`, ...app.map((line) => `+ ${line}`), ...components.map((line) => `- ${line}`));
+        wrong.push(
+          `== ${scenario.name} ${round}`,
+          ...app.map((line) => `+ ${line}`),
+          ...components.map((line) => `- ${line}`),
+        );
       if (!shut) break;
       await pane.press(shut.id, shut.toggle);
     }

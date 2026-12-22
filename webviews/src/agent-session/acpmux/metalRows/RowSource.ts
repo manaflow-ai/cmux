@@ -115,8 +115,7 @@ export class RowSource {
     else
       for (const piece of this.pieces) {
         const { row } = piece;
-        if (changed.has(row.id) || row.items?.some((item) => item.tool && changed.has(item.tool.id)))
-          piece.epoch = -1;
+        if (changed.has(row.id) || row.items?.some((item) => item.tool && changed.has(item.tool.id))) piece.epoch = -1;
       }
     this.work();
   }
@@ -171,7 +170,8 @@ export class RowSource {
   private piece(at: number): Piece | undefined {
     const row = this.rows[at]!;
     const found = this.held(at);
-    if (!found || found.epoch !== this.epoch || (row.kind === "user" && found.date !== this.dateAt(at))) return undefined;
+    if (!found || found.epoch !== this.epoch || (row.kind === "user" && found.date !== this.dateAt(at)))
+      return undefined;
     if (!TURN_KINDS.has(row.kind)) return found;
     return found.turn === this.env!.turn && found.open === this.env!.turnOpen(row.id) ? found : undefined;
   }
@@ -191,7 +191,17 @@ export class RowSource {
       : (projectRow(row, env, date) ?? { parts: [{ capture: row.id, row, whole: true }], press: new Map() });
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
-    const piece: Piece = { row, date, open, turn: turn ? env.turn : undefined, drawn, rows: [], waits: false, epoch: this.epoch, laid: false };
+    const piece: Piece = {
+      row,
+      date,
+      open,
+      turn: turn ? env.turn : undefined,
+      drawn,
+      rows: [],
+      waits: false,
+      epoch: this.epoch,
+      laid: false,
+    };
     for (const part of drawn.parts) {
       if (!isCapture(part)) continue;
       this.byCapture.set(part.capture, piece);

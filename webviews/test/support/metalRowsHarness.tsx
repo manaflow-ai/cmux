@@ -77,7 +77,8 @@ export async function metalRowsHarness(scenario: SimScenario) {
     if (batch.part) return Promise.resolve({});
     app.rows = applyOps(app.rows, app.held);
     app.held = [];
-    if (app.rows.length !== batch.count) throw new Error(`the app has ${app.rows.length} rows, the page ${batch.count}`);
+    if (app.rows.length !== batch.count)
+      throw new Error(`the app has ${app.rows.length} rows, the page ${batch.count}`);
     return Promise.resolve({});
   });
 
@@ -135,7 +136,7 @@ export async function metalRowsHarness(scenario: SimScenario) {
       });
   };
   const seek = (to: number) => {
-    for (; step < to; ) {
+    for (; step < to;) {
       step += 1;
       const at = scenario.steps[step]!;
       if (at.type !== "event") continue;
@@ -202,7 +203,8 @@ export async function metalRowsHarness(scenario: SimScenario) {
       );
       const out = rows.flatMap((row, at): MetalRow[] => {
         const node = page.children[at]!;
-        if (row.kind === "date") return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
+        if (row.kind === "date")
+          return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
         const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() });
         const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
         const text = node.querySelector(".cv-reply, .cv-user__text")?.textContent ?? "";

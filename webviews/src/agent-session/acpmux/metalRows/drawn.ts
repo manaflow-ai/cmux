@@ -42,7 +42,17 @@ export type MetalEnv = {
   now: () => number;
 };
 
-const BASE = ["t", "language", "sessionId", "view", "keepThoughts", "cwd", "clockOffset", "readOnly", "countsWork"] as const;
+const BASE = [
+  "t",
+  "language",
+  "sessionId",
+  "view",
+  "keepThoughts",
+  "cwd",
+  "clockOffset",
+  "readOnly",
+  "countsWork",
+] as const;
 
 /** Whether rows drawn with `a` read the same with `b`, but for the headers and footers `turn` is for. */
 export const sameBase = (a: MetalEnv | undefined, b: MetalEnv): boolean =>

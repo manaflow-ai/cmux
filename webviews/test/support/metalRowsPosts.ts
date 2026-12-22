@@ -6,7 +6,12 @@ import { metalRowsHarness } from "./metalRowsHarness";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
 
-type Step = { label: string; press?: { id: string; action: string }; records: SimScenario["events"]; posts: MetalBatch[] };
+type Step = {
+  label: string;
+  press?: { id: string; action: string };
+  records: SimScenario["events"];
+  posts: MetalBatch[];
+};
 export type PostsFixture = { session: string; steps: Step[] };
 
 /** What to do next: go to the last step of a longer build of the same chat, or press a row. */
@@ -42,7 +47,9 @@ const running = (): [SimScenario, Go[]] => {
 };
 
 const midText = (): [SimScenario, Go[]] => {
-  const b = new SimBuilder("mid-text", "a message sent while the reply's text streams").prompt("Write the garden guide.");
+  const b = new SimBuilder("mid-text", "a message sent while the reply's text streams").prompt(
+    "Write the garden guide.",
+  );
   b.say("The guide has two parts. The first covers the ", { chunks: 1, messageId: "m-1", segment: "s-1" });
   const before = last(b.build());
   b.steer("Also add the pond", { readMs: false });
@@ -68,7 +75,13 @@ const stopped = (): [SimScenario, Go[]] => {
   b.say("The guide has two parts. The first covers the", { chunks: 3, messageId: "m-1" });
   const before = last(b.build());
   b.stop();
-  return [b.build(), [{ label: "streaming", to: before }, { label: "stopped", to: last(b.build()) }]];
+  return [
+    b.build(),
+    [
+      { label: "streaming", to: before },
+      { label: "stopped", to: last(b.build()) },
+    ],
+  ];
 };
 
 const alone = (): [SimScenario, Go[]] => {
@@ -77,7 +90,13 @@ const alone = (): [SimScenario, Go[]] => {
   b.say("Counting them in the background.").turnEnd();
   const first = last(b.build());
   answersAlone(b.backgroundEnds(), "There are forty seeds.");
-  return [b.build(), [{ label: "ended", to: first }, { label: "answered", to: last(b.build()) }]];
+  return [
+    b.build(),
+    [
+      { label: "ended", to: first },
+      { label: "answered", to: last(b.build()) },
+    ],
+  ];
 };
 
 export const POSTS = { running, "mid-text": midText, stopped, alone };
