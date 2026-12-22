@@ -74,6 +74,37 @@ import Testing
         #expect(secondary.withAlpha(1) == selection.withAlpha(1), "\(name): one hue")
     }
 
+    /// `sidebar.selectedWorkspaceOutline` is opt-in: unset, no row draws a border (the shipped look);
+    /// set, the active row alone draws an outline in that color.
+    @Test func activeWorkspaceOutlineIsOptIn() throws {
+        let before = DesignSettings.shared.sidebarSections.selectedWorkspaceOutline
+        defer {
+            var preferences = DesignSettings.shared.sidebarSections
+            preferences.selectedWorkspaceOutline = before
+            DesignSettings.shared.sidebarSections = preferences
+        }
+        var preferences = DesignSettings.shared.sidebarSections
+        preferences.selectedWorkspaceOutline = nil
+        DesignSettings.shared.sidebarSections = preferences
+        let (list, window, _) = try Self.sidebar("Default")
+        defer { window.close() }
+        let rows = Self.rows(in: list)
+        let selected = try #require(rows.first { $0.isSelected })
+        let others = rows.filter { $0 !== selected }
+        #expect(!others.isEmpty, "the multi-selected and resting rows")
+        for row in rows {
+            row.updateLayer()
+            #expect(row.layer?.borderWidth == 0, "unset draws no outline")
+        }
+
+        preferences.selectedWorkspaceOutline = ThemeRGB(hex: 0xFFFFFF)
+        DesignSettings.shared.sidebarSections = preferences
+        rows.forEach { $0.updateLayer() }
+        #expect(selected.layer?.borderWidth == Metrics.dividerThickness * 1.5)
+        #expect(selected.layer?.borderColor == ThemeRGB(hex: 0xFFFFFF).nsColor.cgColor)
+        for row in others { #expect(row.layer?.borderWidth == 0, "only the active row") }
+    }
+
     /// A dragged selected row keeps its selection fill on the lifted card.
     @Test func aLiftedSelectedRowKeepsItsFill() throws {
         let original = ThemeScope.app.store.input

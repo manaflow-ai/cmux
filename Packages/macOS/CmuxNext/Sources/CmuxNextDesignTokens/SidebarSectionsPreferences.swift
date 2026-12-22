@@ -2,7 +2,7 @@ public import CmuxNextCompat
 
 /// The sidebar section settings in cmux.json (`sidebar.sectionLook`,
 /// `sidebar.topBandMaxShare`, `sidebar.bottomBandMaxShare`,
-/// `sidebar.pinnedBandsScroll` and
+/// `sidebar.pinnedBandsScroll`, `sidebar.selectedWorkspaceOutline` and
 /// `sidebar.workspaceRow.*`; plans/cmux-next/sidebar-sections.md 7).
 /// `sidebar.showChats` lists every chat (All chats) on the New Tab page, where All chats moved
 /// from the sidebar (cx-n0i9); on by default (cx-xub5).
@@ -56,6 +56,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// False: the bands never scroll; the list shrinks instead (to a
     /// minimum of three rows).
     public var pinnedBandsScroll: Bool
+    /// `sidebar.selectedWorkspaceOutline`: an outline in this color around the active workspace row,
+    /// so it is easier to spot. Nil (the default) draws none: the shipped selection fill alone.
+    public var selectedWorkspaceOutline: ThemeRGB?
     /// `sidebar.groupByComputer`: one workspace section per computer, each
     /// under its header. Off (the default) shows one list of workspaces with
     /// no computer headers; a workspace of another computer names it on its
@@ -236,6 +239,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
         self.topBandMaxShare = topBandMaxShare
         self.bottomBandMaxShare = bottomBandMaxShare
         self.pinnedBandsScroll = pinnedBandsScroll
+        self.selectedWorkspaceOutline = nil
     }
 
     public static let defaults = SidebarSectionsPreferences()

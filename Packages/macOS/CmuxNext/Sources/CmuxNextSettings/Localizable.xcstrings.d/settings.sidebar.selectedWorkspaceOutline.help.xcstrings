@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.selectedWorkspaceOutline.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An outline in this color around the active workspace row. Unset, no outline."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "مخطط بهذا اللون حول صف مساحة العمل النشطة. عند عدم التعيين، لا يوجد مخطط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Obris u ovoj boji oko aktivnog reda radnog prostora. Ako nije postavljen, nema obrisa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "En kontur i denne farve omkring rækken for det aktive arbejdsområde. Ikke angivet: ingen kontur."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein Umriss in dieser Farbe um die Zeile des aktiven Arbeitsbereichs. Nicht festgelegt: kein Umriss."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Un contorno de este color alrededor de la fila del espacio de trabajo activo. Si no se establece, no hay contorno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Un contour de cette couleur autour de la ligne de l’espace de travail actif. Non défini, aucun contour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Un contorno di questo colore attorno alla riga dello spazio di lavoro attivo. Se non impostato, nessun contorno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "アクティブなワークスペース行をこの色の輪郭で囲みます。未設定の場合は輪郭なし。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "គែមពណ៌នេះជុំវិញជួរកន្លែងធ្វើការសកម្ម។ ប្រសិនបើមិនបានកំណត់ គ្មានគែម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "활성 워크스페이스 행을 이 색상의 윤곽선으로 둘러쌉니다. 설정하지 않으면 윤곽선이 없습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Et omriss i denne fargen rundt raden for det aktive arbeidsområdet. Ikke angitt: ingen omriss."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Obrys w tym kolorze wokół wiersza aktywnego obszaru roboczego. Jeśli nie ustawiono, brak obrysu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Um contorno nesta cor ao redor da linha do workspace ativo. Quando não definido, sem contorno."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Контур этого цвета вокруг строки активного рабочего пространства. Если не задан, контура нет."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เส้นขอบสีนี้รอบแถวพื้นที่ทำงานที่ใช้งานอยู่ หากไม่ได้ตั้งค่า จะไม่มีเส้นขอบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Etkin çalışma alanı satırının çevresinde bu renkte bir anahat. Ayarlanmadığında anahat yok."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Контур цього кольору навколо рядка активного робочого простору. Якщо не задано, контуру немає."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Viền màu này quanh hàng không gian làm việc đang hoạt động. Khi chưa đặt, không có viền."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在活动工作区行周围显示此颜色的轮廓。未设置时不显示轮廓。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在活動工作區列周圍顯示此顏色的外框。未設定時不顯示外框。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
