@@ -105,11 +105,16 @@ red_lines() {
 # new_reds HEAD_OUT BASE_ROOT BASE_OUT: the failure lines (with how many more times than the base) the head's output
 # has beyond the base's.
 new_reds() {
-  local h b
+  local h b base_source="$3"
   h="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-h.XXXXXX")"
   b="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-b.XXXXXX")"
   red_lines "$1" "$PWD" > "$h"
-  red_lines "$3" "$2" > "$b"
+  if [[ "$2" == "__CACHED__" ]]; then
+    cp "$3" "$b"
+    base_source="${4:-/dev/null}"
+  else
+    red_lines "$3" "$2" > "$b"
+  fi
   # A runner's per-file line "FAILED path (exit N)" cut short on either side (exit 124 or 137, the lane's timeout)
   # matches the other side's per-file line for the same path whatever its exit: the file is red on the base too,
   # and a timeout says nothing more. The test ids inside it are still compared, so a head id the base lacks fails.
@@ -122,7 +127,7 @@ new_reds() {
   local slow
   slow="$(awk 'function secs(l) { l = $NF; sub(/s$/, "", l); return l + 0 }
               FILENAME == ARGV[1] { if ($0 ~ /^==> [^ ]+ (ok|FAILED.*) in [0-9.]+s$/) { n = secs($0); if (n > took[$2]) took[$2] = n }; next }
-              $0 ~ /^==> [^ ]+ FAILED \(exit (124|137)\) in [0-9.]+s$/ && ($2 in took) && took[$2] >= secs($0) { print $2 }' "$3" "$1")"
+              $0 ~ /^==> [^ ]+ FAILED \(exit (124|137)\) in [0-9.]+s$/ && ($2 in took) && took[$2] >= secs($0) { print $2 }' "$base_source" "$1")"
   awk -v slow="$slow" 'function file(l) { sub(/ \(exit -?[0-9]+\)$/, "", l); return l }
        function cut(l) { return l ~ / \(exit (124|137)\)$/ }
        BEGIN { n = split(slow, s, "\n"); for (i = 1; i <= n; i++) if (s[i] != "") paced["FAILED " s[i]] = 1 }
@@ -162,7 +167,7 @@ if [[ "$name" == python-tests-reading-changes && -n "${CI_TOOLS:-}" && -d "$CI_T
   fi
 fi
 clean_output() {
-  rm -f "$out" "${base_out:-}"
+  rm -f "$out" "${base_out:-}" "${base_cache_meta:-}" "${base_cache_reds:-}" "${base_cache_timings:-}" "${base_reds_file:-}"
   [[ -z "$checkpoint" ]] || rm -f "$checkpoint" "$checkpoint.part"
 }
 complete_red_head() {
@@ -220,12 +225,6 @@ base_unknown() {
   echo "ci-step: no verdict: $name: base unknown ($1)"
   exit "$NO_VERDICT_EXIT"
 }
-# An already exhausted replay cannot produce a verdict. Check before the full
-# worktree materialization, then recompute the budget after checkout below.
-if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
-  left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
-  (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
-fi
 lay_base_overlay() {
   local target="$1"
   local overlay_msg_file="${2:-}"
@@ -281,6 +280,10 @@ shared_tree_used=false
 held_shared_lock=""
 held_shared_tree=""
 tree=""
+base_cache_meta=""
+base_cache_reds=""
+base_cache_timings=""
+base_reds_file=""
 cleanup() {
   if [[ -n "$held_shared_lock" ]]; then
     if [[ -n "$held_shared_tree" && ! -f "${held_shared_tree%.tree}.ready" ]]; then
@@ -295,74 +298,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -n "${NEW_RED_ONLY_BASE_CACHE:-}" && -d "${NEW_RED_ONLY_BASE_CACHE}" && -w "${NEW_RED_ONLY_BASE_CACHE}" && "${NEW_RED_ONLY_SHARED_BASE:-1}" != 0 ]]; then
-  shared_tree="$NEW_RED_ONLY_BASE_CACHE/$base.tree"
-  shared_ready="$NEW_RED_ONLY_BASE_CACHE/$base.ready"
-  shared_lock="$NEW_RED_ONLY_BASE_CACHE/$base.lock"
-  while true; do
-    if [[ -f "$shared_ready" && -d "$shared_tree" ]]; then
-      shared_tree_used=true
-      tree="$shared_tree"
-      if [[ -s "$shared_ready" ]]; then
-        echo "$name: $(cat "$shared_ready")"
-      fi
-      break
-    fi
-    if mkdir "$shared_lock" 2>/dev/null; then
-      held_shared_lock="$shared_lock"
-      held_shared_tree="$shared_tree"
-      if [[ -f "$shared_ready" && -d "$shared_tree" ]]; then
-        rmdir "$shared_lock" 2>/dev/null || true
-        held_shared_lock=""
-        held_shared_tree=""
-        shared_tree_used=true
-        tree="$shared_tree"
-        if [[ -s "$shared_ready" ]]; then
-          echo "$name: $(cat "$shared_ready")"
-        fi
-        break
-      fi
-      rm -rf "$shared_tree" 2>/dev/null || true
-      if ! git worktree add --detach "$shared_tree" "$base" >/dev/null 2>&1; then
-        rmdir "$shared_lock" 2>/dev/null || true
-        held_shared_lock=""
-        held_shared_tree=""
-        echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
-        exit "$rc"
-      fi
-      : > "$shared_ready.tmp"
-      lay_base_overlay "$shared_tree" "$shared_ready.tmp"
-      mv "$shared_ready.tmp" "$shared_ready"
-      rmdir "$shared_lock" 2>/dev/null || true
-      held_shared_lock=""
-      held_shared_tree=""
-      shared_tree_used=true
-      tree="$shared_tree"
-      break
-    fi
-    if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
-      left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
-      (( left >= 10 )) || base_unknown "had no time left waiting for the shared base worktree (${left} s)"
-    fi
-    sleep 0.2
-  done
-else
-  tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-  if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
-    echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
-    exit "$rc"
-  fi
-  lay_base_overlay "$tree"
-fi
-export PYTHONDONTWRITEBYTECODE=1
-echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
-# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
-# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
-# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
-# Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
-# (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
-# of passing tests twice inside one step timeout.
 head="${head:-$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)}"
+cmd=("$@")
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
 # recheck_alone: a failure the head shows and the base lacks may be the head run's own contention (the head runs
 # every selected test together; the base re-run runs only the head's failures, so it is lighter). Run the files that
 # carry the new failures once more at the head, narrowed the way the base pass is, and compare that output with the
@@ -371,10 +310,9 @@ head="${head:-$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)}"
 # file, or a recheck that does not finish, leaves the verdict as it was.
 # Why: cmux#81157 (land-gates job dfda6729, 2026-12-12): tests/test_ci_signing_owned_mac.py hit a 30 s subprocess
 # timeout beside seven other tests at the head (205 s) and passed alone on the base (160 s); it read as a new red.
-cmd=("$@")
 recheck_alone() {
   "$python_reader" && [[ "${NEW_RED_ONLY_RECHECK:-1}" != 0 ]] || return 0
-  local paths_file recheck_out rleft=0 rbound=() here line text file rc2
+  local paths_file recheck_out rleft=0 rbound=() rhere line text file rc2
   paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck.XXXXXX")"
   # The file each added line belongs to: its block of the head output, from "==> PATH ..." to the next header.
   while IFS= read -r line; do
@@ -391,8 +329,8 @@ recheck_alone() {
   if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
     rleft=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
     if (( rleft < 60 )); then rm -f "$paths_file"; return 0; fi
-    here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    [[ -f "$here/timeout.sh" ]] && rbound=(bash "$here/timeout.sh" --kill-after=5 "$rleft")
+    rhere=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    [[ -f "$rhere/timeout.sh" ]] && rbound=(bash "$rhere/timeout.sh" --kill-after=5 "$rleft")
   fi
   recheck_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck-out.XXXXXX")"
   echo "$name: $(wc -l < "$paths_file" | tr -d ' ') file(s) carry failures the base lacks; running them once more alone at the head"
@@ -405,49 +343,184 @@ recheck_alone() {
     grep -Eq "^==> ${file//./\\.} (ok|FAILED)" "$recheck_out" || { rm -f "$paths_file" "$recheck_out"; return 0; }
   done < "$paths_file"
   # A recheck that exited 0 has no failure line to compare (new_reds would fall back to free text): all passed alone.
-  if (( rc2 == 0 )); then added=; else added="$(new_reds "$recheck_out" "$tree" "$base_out")"; fi
+  if (( rc2 == 0 )); then added=; else added="$(new_reds "$recheck_out" "$base_cmp_root" "$base_cmp_src" "$base_cmp_timings")"; fi
   [[ -n "$added" ]] || echo "::notice title=$name::the failures the base lacks passed when the files ran alone at the head: contention in the head run, not this change"
   rm -f "$paths_file" "$recheck_out"
 }
-base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
-if "$save_head"; then
-  { printf '%s\n' "$receipt_key" && cat "$out"; } > "$checkpoint.part" &&
-    mv -f "$checkpoint.part" "$checkpoint" || true
+
+# Fail-closed base-replay verdict cache (CMUX_NEW_RED_ONLY_BASE_CACHE=0 disables).
+# Checked before base worktree checkout so a cache hit skips both git worktree add and base test execution.
+base_cache_hit=false
+base_cache_key=""
+base_cache_rc=""
+if [[ "${CMUX_NEW_RED_ONLY_BASE_CACHE:-1}" != 0 && -f "$here/new_red_only_base_cache.py" ]]; then
+  base_cache_meta="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-cmeta.XXXXXX")"
+  base_cache_reds="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-creds.XXXXXX")"
+  base_cache_timings="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-ctime.XXXXXX")"
+  if python3 -I "$here/new_red_only_base_cache.py" lookup \
+      --base-sha "$base" \
+      --head-sha "$head" \
+      --step-name "$name" \
+      --wrapper "${BASH_SOURCE[0]}" \
+      --head-out "$out" \
+      --cwd "$PWD" \
+      --meta-file "$base_cache_meta" \
+      --out-red-lines "$base_cache_reds" \
+      --out-timings "$base_cache_timings" \
+      -- "$@"; then
+    cache_status=""
+    while IFS='=' read -r cache_k cache_v; do
+      case "$cache_k" in
+        status) cache_status="$cache_v" ;;
+        key) base_cache_key="$cache_v" ;;
+        base_rc) base_cache_rc="$cache_v" ;;
+      esac
+    done < "$base_cache_meta"
+    if [[ "$cache_status" == "HIT" && "$base_cache_rc" =~ ^[0-9]+$ ]]; then
+      base_cache_hit=true
+    fi
+  fi
 fi
-bound=()
-if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
-  left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
-  (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
-  # scripts/ci/timeout.sh, not a bare `timeout` (none on a Mac; cmux's CiScriptsCallPortableTimeout guard).
-  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-  [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
-fi
-( cd "$tree" && unset CI_NEW_RED_ONLY_EXCUSED_FILE && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
-base_rc=${PIPESTATUS[0]}
-if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
-  base_unknown "ran past the ${left} s the step had left"
-fi
-# The Python runner can exit normally even when its own budget left files untested. If one of those files
-# failed on the head, the absence of its failure from the base is not evidence of an own red.
-if "$python_reader" && awk '
-  FILENAME == ARGV[1] { if (/^==> [^ ]+ FAILED \(exit -?[0-9]+\) in /) failed[$2] = 1; next }
-  /^not run \(past the budget\): / && ($NF in failed) { skipped = 1; exit }
-  END { exit !skipped }' "$out" "$base_out"; then
-  base_unknown "left files that failed on the head untested past its test budget"
-fi
-# A Python reader's base run that went red without its test runner's summary ("==> N tests in ...") never judged
-# its tests: it crashed (a traceback) before or around them. Its output is no failure list, so comparing it would
-# read every head failure as new (or, with luck, none): base unknown, never an answer. Why: cmux#81951 (2026-12-14,
-# cmuxterm-hq run 49228227946): the base replay crashed on `git diff HEAD^1...HEAD` (exit 128, a base tree with no
-# HEAD^1) and tests/test_ci_signing_secrets_need_release_environment.py, red on the base with the same 11 lines,
-# read as the change's red.
-if "$python_reader" && (( base_rc != 0 )) && ! grep -Eq '^==> [0-9]+ tests? in ' "$base_out"; then
-  base_unknown "ended (exit $base_rc) before its test runner reported: a crash, not a verdict"
+
+if "$base_cache_hit"; then
+  base_rc="$base_cache_rc"
+  base_cmp_root="__CACHED__"
+  base_cmp_src="$base_cache_reds"
+  base_cmp_timings="$base_cache_timings"
+  echo "--- $name is red here (exit $rc); reusing cached base verdict for ${base:0:12} (exit $base_rc)"
+else
+  # An already exhausted replay cannot produce a verdict. Check before the full
+  # worktree materialization, then recompute the budget after checkout below.
+  if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+    left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+    (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
+  fi
+  if [[ -n "${NEW_RED_ONLY_BASE_CACHE:-}" && -d "${NEW_RED_ONLY_BASE_CACHE}" && -w "${NEW_RED_ONLY_BASE_CACHE}" && "${NEW_RED_ONLY_SHARED_BASE:-1}" != 0 ]]; then
+    shared_tree="$NEW_RED_ONLY_BASE_CACHE/$base.tree"
+    shared_ready="$NEW_RED_ONLY_BASE_CACHE/$base.ready"
+    shared_lock="$NEW_RED_ONLY_BASE_CACHE/$base.lock"
+    while true; do
+      if [[ -f "$shared_ready" && -d "$shared_tree" ]]; then
+        shared_tree_used=true
+        tree="$shared_tree"
+        if [[ -s "$shared_ready" ]]; then
+          echo "$name: $(cat "$shared_ready")"
+        fi
+        break
+      fi
+      if mkdir "$shared_lock" 2>/dev/null; then
+        held_shared_lock="$shared_lock"
+        held_shared_tree="$shared_tree"
+        if [[ -f "$shared_ready" && -d "$shared_tree" ]]; then
+          rmdir "$shared_lock" 2>/dev/null || true
+          held_shared_lock=""
+          held_shared_tree=""
+          shared_tree_used=true
+          tree="$shared_tree"
+          if [[ -s "$shared_ready" ]]; then
+            echo "$name: $(cat "$shared_ready")"
+          fi
+          break
+        fi
+        rm -rf "$shared_tree" 2>/dev/null || true
+        if ! git worktree add --detach "$shared_tree" "$base" >/dev/null 2>&1; then
+          rmdir "$shared_lock" 2>/dev/null || true
+          held_shared_lock=""
+          held_shared_tree=""
+          echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
+          exit "$rc"
+        fi
+        : > "$shared_ready.tmp"
+        lay_base_overlay "$shared_tree" "$shared_ready.tmp"
+        mv "$shared_ready.tmp" "$shared_ready"
+        rmdir "$shared_lock" 2>/dev/null || true
+        held_shared_lock=""
+        held_shared_tree=""
+        shared_tree_used=true
+        tree="$shared_tree"
+        break
+      fi
+      if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+        left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+        (( left >= 10 )) || base_unknown "had no time left waiting for the shared base worktree (${left} s)"
+      fi
+      sleep 0.2
+    done
+  else
+    tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
+    if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
+      echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
+      exit "$rc"
+    fi
+    lay_base_overlay "$tree"
+  fi
+  export PYTHONDONTWRITEBYTECODE=1
+  echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
+  # The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
+  # base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
+  # saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
+  # Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
+  # (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
+  # of passing tests twice inside one step timeout.
+  base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
+  if "$save_head"; then
+    { printf '%s\n' "$receipt_key" && cat "$out"; } > "$checkpoint.part" &&
+      mv -f "$checkpoint.part" "$checkpoint" || true
+  fi
+  bound=()
+  if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+    left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+    (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
+    # scripts/ci/timeout.sh, not a bare `timeout` (none on a Mac; cmux's CiScriptsCallPortableTimeout guard).
+    [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
+  fi
+  ( cd "$tree" && unset CI_NEW_RED_ONLY_EXCUSED_FILE && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
+  base_status=("${PIPESTATUS[@]}")
+  base_rc=${base_status[0]}
+  base_tee_rc=${base_status[1]:-0}
+  if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
+    base_unknown "ran past the ${left} s the step had left"
+  fi
+  # The Python runner can exit normally even when its own budget left files untested. If one of those files
+  # failed on the head, the absence of its failure from the base is not evidence of an own red.
+  if "$python_reader" && awk '
+    FILENAME == ARGV[1] { if (/^==> [^ ]+ FAILED \(exit -?[0-9]+\) in /) failed[$2] = 1; next }
+    /^not run \(past the budget\): / && ($NF in failed) { skipped = 1; exit }
+    END { exit !skipped }' "$out" "$base_out"; then
+    base_unknown "left files that failed on the head untested past its test budget"
+  fi
+  # A Python reader's base run that went red without its test runner's summary ("==> N tests in ...") never judged
+  # its tests: it crashed (a traceback) before or around them. Its output is no failure list, so comparing it would
+  # read every head failure as new (or, with luck, none): base unknown, never an answer. Why: cmux#81951 (2026-12-14,
+  # cmuxterm-hq run 49228227946): the base replay crashed on `git diff HEAD^1...HEAD` (exit 128, a base tree with no
+  # HEAD^1) and tests/test_ci_signing_secrets_need_release_environment.py, red on the base with the same 11 lines,
+  # read as the change's red.
+  if "$python_reader" && (( base_rc != 0 )) && ! grep -Eq '^==> [0-9]+ tests? in ' "$base_out"; then
+    base_unknown "ended (exit $base_rc) before its test runner reported: a crash, not a verdict"
+  fi
+  if [[ -n "$base_cache_key" && "${CMUX_NEW_RED_ONLY_BASE_CACHE:-1}" != 0 && -f "$here/new_red_only_base_cache.py" ]] &&
+      (( base_tee_rc == 0 && base_rc >= 0 && base_rc < 128 && base_rc != 124 )); then
+    if ! "$python_reader" || ! grep -q '^not run (past the budget): ' "$base_out"; then
+      base_reds_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-breds.XXXXXX")"
+      if (( base_rc == 0 )) || [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]] || red_lines "$base_out" "$tree" > "$base_reds_file"; then
+        python3 -I "$here/new_red_only_base_cache.py" put \
+          --key "$base_cache_key" \
+          --base-sha "$base" \
+          --step-name "$name" \
+          --base-rc "$base_rc" \
+          --red-lines-file "$base_reds_file" \
+          --base-out "$base_out" || true
+      fi
+    fi
+  fi
+  base_cmp_root="$tree"
+  base_cmp_src="$base_out"
+  base_cmp_timings=""
 fi
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
 elif (( base_rc != 0 )); then
-  added="$(new_reds "$out" "$tree" "$base_out")"
+  added="$(new_reds "$out" "$base_cmp_root" "$base_cmp_src" "$base_cmp_timings")"
   [[ -z "$added" ]] || recheck_alone
   if [[ -n "$added" ]]; then
     echo "::error title=$name::the base ${base:0:12} is red on this check, and this change adds failures the base lacks:"

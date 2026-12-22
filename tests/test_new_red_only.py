@@ -44,7 +44,7 @@ def without_gate_env(env):
 
 
 ENV = {**without_gate_env(os.environ), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
-       "GIT_COMMITTER_EMAIL": "t@x", "ROUTER_ONLY": ""}
+       "GIT_COMMITTER_EMAIL": "t@x", "ROUTER_ONLY": "", "CMUX_CI_SHARED_CACHE_DIR": "", "PRISM_DAEMON_SOCKET": ""}
 
 
 def git(cwd, *args):
@@ -54,9 +54,9 @@ def git(cwd, *args):
 class GateEnvTest(unittest.TestCase):
     def test_every_variable_the_gate_passes_is_dropped(self):
         passed = {"CMUX_NEW_RED_ONLY_HEAD_OUT": "h", "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "r", "CMUX_GUARDS_HEAD_SHA": "s",
-                  "CMUX_NEW_RED_ONLY_RESUME": "0", "NEW_RED_ONLY_RECHECK": "0", "NEW_RED_ONLY_MARGIN_S": "0",
-                  "NEW_RED_ONLY_EXIT_ONLY": "x", "NEW_RED_ONLY_BASE_TIER": "1", "CI_STEP_DEADLINE": "1",
-                  "CI_NEW_RED_ONLY_EXCUSED_FILE": "/tmp/excused"}
+                  "CMUX_NEW_RED_ONLY_RESUME": "0", "CMUX_NEW_RED_ONLY_BASE_CACHE": "0", "NEW_RED_ONLY_RECHECK": "0",
+                  "NEW_RED_ONLY_MARGIN_S": "0", "NEW_RED_ONLY_EXIT_ONLY": "x", "NEW_RED_ONLY_BASE_TIER": "1",
+                  "CI_STEP_DEADLINE": "1", "CI_NEW_RED_ONLY_EXCUSED_FILE": "/tmp/excused"}
         self.assertEqual(without_gate_env({**passed, "PATH": "/bin"}), {"PATH": "/bin"})
         self.assertFalse(set(passed) & set(ENV))
 
