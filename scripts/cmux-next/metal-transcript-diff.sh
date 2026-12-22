@@ -51,9 +51,11 @@ case "$mode" in
     status=0
     for entry in "${jobs[@]}"; do
       suite="${entry%%=*}" job="${entry#*=}"
-      verdict="$(cmux-ci wait "$job" --deadline 2h --json | tail -1)"
-      state="$(printf '%s' "$verdict" | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("state", ""))')"
-      echo "== $suite ($job): $state"
+      # A failed step makes `cmux-ci wait` exit non-zero; its verdict is still the line it printed.
+      verdict="$(cmux-ci wait "$job" --deadline 2h --json | tail -1)" || true
+      state="$(printf '%s' "$verdict" | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("state", ""))' 2> /dev/null)" || true
+      error="$(printf '%s' "$verdict" | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("error", ""))' 2> /dev/null)" || true
+      echo "== $suite ($job): $state${error:+ ($error)}"
       # The drivers' reports and minimal chats, from the job's log (a step's artifacts come back only on a pass).
       cmux-ci log "$job" | sed 's/^↳ //' | grep -E '^ *(metal-diff:|METALDIFF-MIN|DIVERGENCE|first|minimal|React|Metal|overflow|gap|blank|foot|spill|placement)|^Swift test suites:|^  (PASS|FAIL)' || true
       case "$state" in succeeded | passed | success) ;; *) status=1 ;; esac

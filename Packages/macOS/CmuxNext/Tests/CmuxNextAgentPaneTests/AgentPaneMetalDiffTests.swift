@@ -186,8 +186,9 @@ enum MetalDiffGeometry {
                 fault("overflow", shown.index, "text baselines \(fmt(low))...\(fmt(high)) in a \(fmt(height)) pt block")
             }
             guard let ink = ink(laid) else { continue }
-            if let shapes = ink.shapes, shapes.top < -0.5 || shapes.bottom > height + 0.5 {
-                fault("spill", shown.index, "rectangles, icons or picture \(fmt(shapes.top))...\(fmt(shapes.bottom)) in a \(fmt(height)) pt block")
+            if let shapes = ink.shapes, shapes.lowerBound < -0.5 || shapes.upperBound > height + 0.5 {
+                let extent = "\(fmt(shapes.lowerBound))...\(fmt(shapes.upperBound))"
+                fault("spill", shown.index, "rectangles, icons or picture \(extent) in a \(fmt(height)) pt block")
             }
             if let last = lastInk, shown.y + ink.top - last.bottom > room {
                 fault("blank", shown.index, "\(fmt(shown.y + ink.top - last.bottom)) pt with nothing drawn over it")
@@ -204,18 +205,32 @@ enum MetalDiffGeometry {
         return out
     }
 
-    /// The vertical extent of what `laid` draws (its text lines, rectangles, icons and picture), and of the shapes
-    /// alone; nil when it draws nothing.
-    static func ink(_ laid: LaidBlock) -> (top: Double, bottom: Double, shapes: (top: Double, bottom: Double)?)? {
-        var top = Double.infinity, bottom = -Double.infinity
-        func take(_ low: Double, _ high: Double) { top = min(top, low); bottom = max(bottom, high) }
-        for rect in laid.rects where rect.rect.height > 0 && rect.rect.width > 0 { take(Double(rect.rect.minY), Double(rect.rect.maxY)) }
+    /// The vertical extent of what a block draws, and of its shapes alone (nil: it draws none).
+    struct Ink {
+        var top: Double
+        var bottom: Double
+        var shapes: ClosedRange<Double>?
+    }
+
+    /// What `laid` draws (its text lines, rectangles, icons and picture); nil when it draws nothing.
+    static func ink(_ laid: LaidBlock) -> Ink? {
+        var top = Double.infinity
+        var bottom = -Double.infinity
+        func take(_ low: Double, _ high: Double) {
+            top = min(top, low)
+            bottom = max(bottom, high)
+        }
+        for rect in laid.rects where rect.rect.height > 0 && rect.rect.width > 0 {
+            take(Double(rect.rect.minY), Double(rect.rect.maxY))
+        }
         for icon in laid.icons { take(Double(icon.rect.minY), Double(icon.rect.maxY)) }
         if let frame = laid.imageFrame { take(Double(frame.minY), Double(frame.maxY)) }
-        let shapes: (top: Double, bottom: Double)? = top <= bottom ? (top, bottom) : nil
+        var shapes: ClosedRange<Double>?
+        if top <= bottom { shapes = top...bottom }
         for line in laid.lines where line.range.length > 0 { take(Double(line.top), Double(line.bottom)) }
         if top > bottom, !laid.glyphs.isEmpty { take(0, Double(laid.height)) }
-        return top <= bottom ? (top, bottom, shapes) : nil
+        guard top <= bottom else { return nil }
+        return Ink(top: top, bottom: bottom, shapes: shapes)
     }
 
     static func fmt(_ value: Double) -> String { String(format: "%.1f", value) }
