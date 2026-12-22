@@ -128,6 +128,11 @@ extension CloudV2MachineAPI {
             guard active == expected else { throw CloudV2MachineFlow.Refused(CloudStrings.createRetryOtherTeam) }
         }
 
+        func team(for auth: CloudAuth) throws -> String? {
+            try check()
+            return try auth.accessTokenTeam(requested: nil)
+        }
+
         func bearer(_ read: @MainActor @Sendable () async throws -> String) async throws -> String {
             try check()
             let token = try await read()
@@ -151,10 +156,7 @@ extension CloudV2MachineAPI {
         let scope = Scope { auth.accountKey }
         let api = CloudAccountAPI(baseURL: CloudAccountAPI.baseURL(apiOrigin: configuration.ownerAPIBaseURL()), buildSpace: configuration.buildSpace,
                                   bearer: { try await scope.bearer { try await auth.tokens().access } },
-                                  team: { try await MainActor.run {
-                                      try scope.check()
-                                      return try auth.accessTokenTeam(requested: nil)
-                                  } },
+                                  team: { try await scope.team(for: auth) },
                                   timeout: .seconds(60), machineIO: auth.machineIO)
         self.init(scope: scope) { try await api.send($0, $1, body: $2) }
     }
