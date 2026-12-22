@@ -84,3 +84,55 @@ test("Auto is remembered as Auto and leaves the run location to the folder's def
   expect(lastNewChatPlace(kept)).toEqual({ kind: "auto" });
   expect(pickedRunLocation({ kind: "auto" })).toBeUndefined();
 });
+
+test("pickedStartMachine falls back to a connected defaultMachine peer only when lastPlace is unset", () => {
+  // Unset lastPlace falls back to a known, connected defaultMachine peer (including case-insensitive match).
+  expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, "build-box")).toBe("build-box");
+  expect(pickedStartMachine(undefined, undefined, ["build-box"], undefined, "  Build-Box  ")).toBe("build-box");
+
+  // Explicit lastPlace always wins over defaultMachine — even if local, cloud, auto, or another machine.
+  expect(
+    pickedStartMachine({ kind: "local" }, "local", ["build-box"], { "build-box": true }, "build-box"),
+  ).toBeUndefined();
+  expect(
+    pickedStartMachine({ kind: "cloud" }, undefined, ["build-box"], { "build-box": true }, "build-box"),
+  ).toBeUndefined();
+  expect(
+    pickedStartMachine({ kind: "auto" }, undefined, ["build-box"], { "build-box": true }, "build-box"),
+  ).toBeUndefined();
+  expect(
+    pickedStartMachine(
+      { kind: "machine", peer: "gpu-box" },
+      "local",
+      ["build-box", "gpu-box"],
+      { "build-box": true, "gpu-box": true },
+      "build-box",
+    ),
+  ).toBe("gpu-box");
+  // An explicit machine pick that is currently disconnected does not silently fall back to defaultMachine.
+  expect(
+    pickedStartMachine(
+      { kind: "machine", peer: "gpu-box" },
+      "local",
+      ["build-box", "gpu-box"],
+      { "build-box": true, "gpu-box": false },
+      "build-box",
+    ),
+  ).toBeUndefined();
+
+  // Reserved keywords are never treated as peer machine names.
+  for (const reserved of ["local", "LOCAL", "auto", "AUTO", "auto-build", "Auto-Build"]) {
+    expect(
+      pickedStartMachine(undefined, "local", ["local", "auto", "auto-build", "build-box"], undefined, reserved),
+    ).toBeUndefined();
+  }
+
+  // Disconnected, unknown, Cloud-mode, or unset defaultMachine leaves start machine undefined.
+  expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": false }, "build-box")).toBeUndefined();
+  expect(pickedStartMachine(undefined, "local", ["other-box"], { "other-box": true }, "build-box")).toBeUndefined();
+  expect(pickedStartMachine(undefined, "local", undefined, undefined, "build-box")).toBeUndefined();
+  expect(pickedStartMachine(undefined, "cloud", ["build-box"], { "build-box": true }, "build-box")).toBeUndefined();
+  expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, undefined)).toBeUndefined();
+  expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, null)).toBeUndefined();
+  expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, "   ")).toBeUndefined();
+});

@@ -63,16 +63,33 @@ export function pickedRunLocation(place: PickedPlace | undefined): RunLocation |
   return place.kind === "cloud" ? "cloud" : "local";
 }
 
-/// The machine a new New Tab page starts on by the last pick: only while acpmux lists it and does not
-/// say it is disconnected, and never when the new chat runs on Cloud anyway (Settings' Start New
-/// Chats In says Cloud), so the page never names a machine a send would not go to.
+const RESERVED_DEFAULT_MACHINES = new Set(["local", "auto", "auto-build"]);
+
+function defaultMachinePlace(
+  defaultMachine: string | null | undefined,
+  peers: readonly string[] | undefined,
+): PickedPlace | undefined {
+  if (typeof defaultMachine !== "string" || !peers) return undefined;
+  const trimmed = defaultMachine.trim();
+  if (!trimmed || RESERVED_DEFAULT_MACHINES.has(trimmed.toLowerCase())) return undefined;
+  const matched =
+    peers.find((peer) => peer === trimmed) ?? peers.find((peer) => peer.toLowerCase() === trimmed.toLowerCase());
+  return matched ? { kind: "machine", peer: matched } : undefined;
+}
+
+/// The machine a new New Tab page starts on by the last pick (falling back to the daemon's
+/// `defaultMachine` when nothing was picked yet): only while acpmux lists it and does not say it is
+/// disconnected, and never when the new chat runs on Cloud anyway (Settings' Start New Chats In
+/// says Cloud), so the page never names a machine a send would not go to.
 export function pickedStartMachine(
   place: PickedPlace | undefined,
   runDefault: RunLocation | undefined,
   peers: readonly string[] | undefined,
   peerConnected?: Readonly<Record<string, boolean>>,
+  defaultMachine?: string | null,
 ): string | undefined {
-  if (place?.kind !== "machine" || runDefault === "cloud") return undefined;
-  if (!peers?.includes(place.peer) || peerConnected?.[place.peer] === false) return undefined;
-  return place.peer;
+  const effective = place ?? defaultMachinePlace(defaultMachine, peers);
+  if (effective?.kind !== "machine" || runDefault === "cloud") return undefined;
+  if (!peers?.includes(effective.peer) || peerConnected?.[effective.peer] === false) return undefined;
+  return effective.peer;
 }

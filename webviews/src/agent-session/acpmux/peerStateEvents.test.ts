@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pickedStartMachine } from "./lastNewChatPlace";
 import type { AcpmuxSnapshot } from "./model";
+import { parseDefaultMachine } from "./peerStateEvents";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -23,9 +25,11 @@ async function fixture(origin: string | undefined, supported = true, holdPeers =
   const requests: string[] = [];
   const snapshots: AcpmuxSnapshot[] = [];
   let peers: Peer[] = [{ name: "studio-mac", state: "connecting", lastSeen: null, error: null }];
+  let peersDefaultMachine: unknown = undefined;
   let status: Record<string, unknown>[] = [
     { name: "studio-mac", transport: "ssh", connected: true, state: "connected", lastSeen: 99 },
   ];
+  let statusDefaultMachine: unknown = undefined;
   // A held read answers only once released, with what the daemon says then (`hold`, `release`).
   const gates: Record<string, { open: Promise<void>; release: () => void } | undefined> = {};
   const hold = (method: string) => {
@@ -56,12 +60,13 @@ async function fixture(origin: string | undefined, supported = true, holdPeers =
       if (method === "_acpmux/status") {
         // The daemon answers with what it knew when the read reached it.
         const said = status;
+        const saidDefault = statusDefaultMachine;
         await gates[method]?.open;
-        return { peers: said };
+        return saidDefault === undefined ? { peers: said } : { peers: said, defaultMachine: saidDefault };
       }
       if (method === "_acpmux/peers") {
         await gates[method]?.open;
-        return { peers };
+        return peersDefaultMachine === undefined ? { peers } : { peers, defaultMachine: peersDefaultMachine };
       }
       return answer(method, params);
     };
@@ -103,6 +108,12 @@ async function fixture(origin: string | undefined, supported = true, holdPeers =
     status: (value: Record<string, unknown>[]) => {
       status = value;
     },
+    setPeersDefaultMachine: (value: unknown) => {
+      peersDefaultMachine = value;
+    },
+    setStatusDefaultMachine: (value: unknown) => {
+      statusDefaultMachine = value;
+    },
     releasePeers: () => release("_acpmux/peers"),
     hold,
     release,
@@ -113,6 +124,8 @@ async function fixture(origin: string | undefined, supported = true, holdPeers =
     peerStates: () => (client as unknown as { peerStates: Record<string, string> }).peerStates,
     /// The client's own `_acpmux/peers` read, awaited (what a lag notice or a reconnect starts).
     readSnapshot: () => (client as unknown as { refreshPeerStates(): Promise<boolean> }).refreshPeerStates(),
+    readSnapshotAndEmit: () =>
+      (client as unknown as { refreshPeerStatesAndEmit(): Promise<void> }).refreshPeerStatesAndEmit(),
   };
   // The initial snapshot lands after the first frame: settle it, unless the test holds it.
   if (origin === "local" && supported && !holdPeers) await f.waitForState("connecting");
@@ -420,6 +433,71 @@ test("reconnect reads a fresh snapshot and ignores late notifications from the o
     expect(f.snapshots).toHaveLength(emitted);
   } finally {
     timer.mockRestore();
+    f.client.close();
+  }
+});
+
+test("parseDefaultMachine normalizes string, omitted, null, blank, and reserved values", () => {
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "build-box" })).toBe("build-box");
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "  build-box  " })).toBe("build-box");
+  expect(parseDefaultMachine({ peers: [] })).toBeNull();
+  expect(parseDefaultMachine({ peers: [], defaultMachine: null })).toBeNull();
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "" })).toBeNull();
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "   " })).toBeNull();
+  expect(parseDefaultMachine({ peers: [], defaultMachine: 42 })).toBeNull();
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "local" })).toBe("local");
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "auto" })).toBe("auto");
+  expect(parseDefaultMachine({ peers: [], defaultMachine: "auto-build" })).toBe("auto-build");
+});
+
+test("defaultMachine from _acpmux/peers lands on snapshot, clears when omitted/null, and ignores stale status", async () => {
+  const f = await fixture("local");
+  try {
+    // Initially omitted on _acpmux/peers -> null on snapshot.
+    expect(f.latest().defaultMachine).toBeNull();
+
+    // Peer name from _acpmux/peers propagates directly to snapshot.defaultMachine without status carrying it.
+    f.peers([{ name: "studio-mac", state: "connected", lastSeen: null, error: null }]);
+    f.setPeersDefaultMachine("studio-mac");
+    await f.readSnapshotAndEmit();
+    expect(f.latest().defaultMachine).toBe("studio-mac");
+    expect(
+      pickedStartMachine(undefined, "local", f.latest().peers, f.latest().peerConnected, f.latest().defaultMachine),
+    ).toBe("studio-mac");
+
+    // A stale _acpmux/status started earlier must not clobber a newer _acpmux/peers defaultMachine.
+    f.setStatusDefaultMachine("old-box");
+    const resumeStatus = f.hold("_acpmux/status");
+    const staleStatus = f.client.refreshPeers();
+    f.setPeersDefaultMachine("studio-mac");
+    await f.readSnapshotAndEmit();
+    resumeStatus();
+    await staleStatus;
+    expect(f.latest().defaultMachine).toBe("studio-mac");
+
+    // Reserved keywords parse onto snapshot.defaultMachine, and pickedStartMachine ignores them.
+    for (const reserved of ["local", "auto", "auto-build"]) {
+      f.setPeersDefaultMachine(reserved);
+      await f.readSnapshotAndEmit();
+      expect(f.latest().defaultMachine).toBe(reserved);
+      expect(
+        pickedStartMachine(undefined, "local", f.latest().peers, f.latest().peerConnected, f.latest().defaultMachine),
+      ).toBeUndefined();
+    }
+
+    // Explicit null or omitted in _acpmux/peers clears snapshot.defaultMachine back to null.
+    f.setPeersDefaultMachine(null);
+    await f.readSnapshotAndEmit();
+    expect(f.latest().defaultMachine).toBeNull();
+
+    f.setPeersDefaultMachine("studio-mac");
+    await f.readSnapshotAndEmit();
+    expect(f.latest().defaultMachine).toBe("studio-mac");
+
+    f.setPeersDefaultMachine(undefined);
+    await f.readSnapshotAndEmit();
+    expect(f.latest().defaultMachine).toBeNull();
+  } finally {
     f.client.close();
   }
 });

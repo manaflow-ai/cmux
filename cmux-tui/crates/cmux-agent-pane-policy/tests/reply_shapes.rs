@@ -56,3 +56,24 @@ fn status_and_reconnect_keep_hub_peer_where_and_drop_hub_metadata() {
         assert!(peers[0].get("deviceHub").is_none(), "{method}");
     }
 }
+
+/// Configured `defaultMachine` reaches the pane for New Tab fallback selection, while unset/null
+/// values and non-string payloads are dropped.
+#[test]
+fn peers_and_status_keep_default_machine_string_only() {
+    for method in ["_acpmux/peers", "_acpmux/status"] {
+        let with_default = r#"{"jsonrpc":"2.0","id":11,"result":{"defaultMachine":"build-box","peers":[{"name":"build-box","state":"connected"}]}}"#;
+        let kept: Value = serde_json::from_str(
+            &cmux_agent_pane_policy::ffi::filter_reply(method, with_default, "\"p3\"").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(kept["result"]["defaultMachine"], "build-box", "{method}");
+
+        let with_null = r#"{"jsonrpc":"2.0","id":12,"result":{"defaultMachine":null,"peers":[{"name":"build-box","state":"connected"}]}}"#;
+        let dropped: Value = serde_json::from_str(
+            &cmux_agent_pane_policy::ffi::filter_reply(method, with_null, "\"p4\"").unwrap(),
+        )
+        .unwrap();
+        assert!(dropped["result"].get("defaultMachine").is_none(), "{method}");
+    }
+}

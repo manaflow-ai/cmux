@@ -9429,6 +9429,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         newChatsIn === "cloud" ? "cloud" : folderRunDefault,
         snapshot.peers,
         snapshot.peerConnected,
+        snapshot.defaultMachine,
       );
   /// The chat the folder default last saw (its session, or the New Tab adoption).
   const defaultedChat = useRef<string | undefined>(undefined);
