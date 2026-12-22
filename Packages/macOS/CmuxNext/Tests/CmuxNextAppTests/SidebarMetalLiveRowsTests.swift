@@ -212,12 +212,17 @@ struct SidebarMetalLiveRowsTests {
         } while turns < 40 && metal.liveRows.contains(key)
     }
 
+    /// Runs the main run loop for `seconds`: `RunLoop.run(until:)` cannot be called from an async function itself.
+    private static func spin(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+    }
+
     /// One turn of the app: the run loop runs, then the test suspends so the main queue drains (the recheck's
     /// `DispatchQueue.main.async`, the live rows' end timer, a hover state's delivery). Spinning the run loop alone runs
     /// none of them: the test itself is a job on the main queue, which does not drain inside it.
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) async {
         SidebarMetalPinTests.show(subject)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        Self.spin(0.03)
         try? await Task.sleep(for: .milliseconds(20))
         metal.flush()
         metal.view.engine.advance(to: CACurrentMediaTime())
