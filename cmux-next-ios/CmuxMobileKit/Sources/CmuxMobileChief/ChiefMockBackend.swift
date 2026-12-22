@@ -748,7 +748,7 @@ struct ChiefMockScript {
             return "3 workspaces are active. cmux: Claude is waiting on you (1 permission). cmux.com: Codex is working on the pricing page. fleet: idle for 2h."
         }
         if lower.contains("test") {
-            return "Running the tests in cmux on Aziz's Mac Studio now. I'll post the result here."
+            return "Running the tests in cmux on Mac Studio now. I'll post the result here."
         }
         if lower.contains("table") {
             return """
@@ -766,7 +766,7 @@ struct ChiefMockScript {
         }
         let fallbacks = [
             "On it. I'll start that in the right workspace and report back here.",
-            "Got it. Want me to do that on Aziz's Mac Studio or on cmux mini 2?",
+            "Got it. Want me to do that on Mac Studio or on cmux mini 2?",
             "Sure. I'll keep an eye on it and ping you only if an agent needs a decision.",
         ]
         return fallbacks[index % fallbacks.count]
