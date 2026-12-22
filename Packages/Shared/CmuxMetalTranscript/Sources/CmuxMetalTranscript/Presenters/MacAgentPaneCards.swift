@@ -58,11 +58,11 @@ extension MacAgentPanePresenter {
         case "received-details": return receivedDetails(item, top: top, col: col, context: context)
         case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
         case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
-        // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
-        // the row; the Metal side has no composer of its own, so this stands for the page's bottom inset).
-        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146)
+        // The chat's last: the room the pane keeps under its last turn (``footRoom``; the Metal side has no composer of
+        // its own, so this stands for the page's bottom inset).
+        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: footRoom)
         // The same room under a last turn that has no footer (it ended on its fold or a row).
-        case "end": return LaidBlock(height: top + 146, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
+        case "end": return LaidBlock(height: top + footRoom, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
                                      imageFrame: nil)
         default: return Self.empty
         }

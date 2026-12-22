@@ -98,7 +98,7 @@ struct AgentPaneMetalParityTests {
         _ = records.toggle("wrap:crun-1")
         let blocks = Self.laid([try #require(records.items.first { $0.id == "crun-1" })])
         let line = try #require(blocks.dropFirst().first)
-        let edge: Float = 700 - 17.5 - 12
+        let edge: Float = 700 - 16 - 12
         let glyphs = line.glyphs.sorted { $0.x < $1.x }
         #expect(glyphs.allSatisfy { $0.x < edge - 2 })
         let ink = try #require(glyphs.first).color
@@ -145,7 +145,7 @@ struct AgentPaneMetalParityTests {
 
     /// The row's left edge: inset + lead, reaching 8 further out under 297.5 of content (`--cv-lead-outset`): a 327
     /// half starts its rows at 22, as React's, a 428 one at 30.
-    @Test(arguments: [(327.0, 22.0), (428.0, 30.0), (900.0, 62.5)])
+    @Test(arguments: [(327.0, 22.0), (428.0, 30.0), (900.0, 64.0)])
     func theColumnFollowsReactsInsets(width: Double, left: Double) throws {
         let blocks = Self.laid([TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Shelf.\n")], width: width)
         let start = try #require(blocks.first?.glyphs.map(\.x).min())

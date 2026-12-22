@@ -78,8 +78,8 @@ struct AgentPaneMetalStreamTests {
         let dump = Replay.dump(placed)
         let unfit = placed.filter { Replay.overflow($0.laid) > 0.5 }
         #expect(unfit.isEmpty, "text past its block: \(unfit.map(\.item.id))\n\(dump)")
-        // The column's right edge at 462 (MacAgentPanePresenter `column`: 17.5 in from the side under 720 wide).
-        let right: CGFloat = 462 - 17.5
+        // The column's right edge at 462 (MacAgentPanePresenter `column`: 16 in from the side under 720 wide).
+        let right: CGFloat = 462 - 16
         let shells = placed.filter { $0.item.id.hasPrefix("cexec-") && $0.item.title.hasPrefix("Run `") }
         #expect(shells.count == 8, "\(dump)")
         for row in shells {

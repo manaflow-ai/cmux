@@ -5,8 +5,9 @@ import Foundation
 
 /// A reply's table as the pane draws it (`conversation.css` `.cv-table-block`, `.cv-table`): as wide as its text,
 /// centered in the column, 12.25 px text on 23 px lines; header cells 600 weight, padding 11/22/1.75/0 over a 1 px
-/// strong rule; body cells padding 8.5/22/8.5/0 over a 1 px 9 % rule, the first column 600 weight; the last column
-/// keeps the corner actions' 56 px. Columns wider than the column share it by how much text each holds and wrap.
+/// strong rule; body cells padding 8.5/22/8.5/0 over a 1 px 9 % rule, the first column 600 weight; the last column has
+/// no right padding, and its first row keeps the corner actions' 56 px. A table wider than the column shares it as the
+/// engine's auto table layout does: each column between its longest word and its text on one line.
 ///
 /// Its text is the page's: cells joined by tabs, rows by newlines (what a browser's own copy of a table writes,
 /// verifier on 558bb23: React copied the rows as TSV), each cell laid out at its own place from that one string, so
@@ -55,20 +56,25 @@ struct MacAgentPaneTable {
             TextLayoutEngine.layout(text, range: range, fonts: fonts, left: left, top: top, width: width,
                                     lineHeight: .fixed(23), wrap: true, inlineCode: inlineCode)
         }
-        // Natural widths: each column's widest cell on one line, plus its 22 px right padding.
-        var natural = [CGFloat](repeating: 0, count: columns)
-        for row in cells {
-            for (c, range) in row.enumerated() {
-                natural[c] = max(natural[c], ceil(cell(range, left: 0, top: 0, width: 10_000).maxLineWidth))
+        // A cell's right padding: 22; the last column's cells none, but its first row the corner buttons' room (Open,
+        // Copy: `data-actions="corner"`, `--cv-table-tools-width` and 4).
+        func pad(_ r: Int, _ c: Int) -> CGFloat { c < columns - 1 ? 22 : r == 0 ? 56 : 0 }
+        func columnWidths(_ text: (NSRange) -> CGFloat) -> [CGFloat] {
+            var widths = [CGFloat](repeating: 0, count: columns)
+            for (r, row) in cells.enumerated() {
+                for (c, range) in row.enumerated() { widths[c] = max(widths[c], ceil(text(range)) + pad(r, c)) }
             }
+            return widths
         }
-        // The last column keeps the corner pill's room (Open, Copy: `--cv-table-tools-width`, 56 measured at 2x).
-        let pad = (0..<columns).map { $0 == columns - 1 ? CGFloat(56) : 22 }
-        var widths = zip(natural, pad).map { $0 + $1 }
-        let total = widths.reduce(0, +)
-        if total > width {
-            let text = max(1, natural.reduce(0, +)), room = max(0, width - pad.reduce(0, +))
-            widths = zip(natural, pad).map { room * $0 / text + $1 }
+        func oneLine(_ range: NSRange) -> CGFloat { cell(range, left: 0, top: 0, width: 10_000).maxLineWidth }
+        var widths = columnWidths(oneLine)
+        let most = widths.reduce(0, +)
+        if most > width {
+            let words = columnWidths { range in Self.words(builder.string.string, range).map(oneLine).max() ?? 0 }
+            let least = words.reduce(0, +)
+            // Words that cannot fit: the page scrolls the table sideways in its box; here it is fit to the column.
+            widths = least >= width ? words.map { $0 * width / least }
+                : zip(words, widths).map { $0 + ($1 - $0) * (width - least) / (most - least) }
         }
         let tableWidth = min(width, widths.reduce(0, +))
         let x0 = left + max(0, (width - tableWidth) / 2)
@@ -79,7 +85,7 @@ struct MacAgentPaneTable {
             var x = x0, bottom = y + padTop + 23
             for c in 0..<columns {
                 if c < row.count {
-                    let laid = cell(row[c], left: x, top: y + padTop, width: max(20, widths[c] - pad[c]))
+                    let laid = cell(row[c], left: x, top: y + padTop, width: max(20, widths[c] - pad(r, c)))
                     result.glyphs += laid.glyphs
                     result.rects += laid.rects
                     result.lines += laid.lines
@@ -97,6 +103,18 @@ struct MacAgentPaneTable {
         result.links = builder.links
         result.bottom = y
         return result
+    }
+
+    /// The pieces of `range` a line may break between.
+    private static func words(_ text: String, _ range: NSRange) -> [NSRange] {
+        let tokens = CFStringTokenizerCreate(nil, text as CFString, CFRange(location: range.location, length: range.length),
+                                             kCFStringTokenizerUnitLineBreak, nil)
+        var words: [NSRange] = []
+        while !CFStringTokenizerAdvanceToNextToken(tokens).isEmpty {
+            let token = CFStringTokenizerGetCurrentTokenRange(tokens)
+            words.append(NSRange(location: token.location, length: token.length))
+        }
+        return words
     }
 
     /// The table's rows: each line's cells between its pipes (outer pipes optional), trimmed; a row of only

@@ -48,6 +48,17 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public var selectionBase: (light: RGBA, dark: RGBA) { base.withLock { $0 } }
     private let base: OSAllocatedUnfairLock<(light: RGBA, dark: RGBA)>
 
+    /// The room under the chat's last row: the page's own to its foot, its composer's band in it (measured, 146), for a
+    /// view as tall as the page. A view that ends at the composer's top sets ``roomOverComposer`` before it is laid out
+    /// at that size: the band (88 at rest) is not in it. Rows laid out before a change keep theirs until a new width.
+    public var footRoom: CGFloat {
+        get { foot.withLock { $0 } }
+        set { foot.withLock { $0 = newValue } }
+    }
+    private let foot = OSAllocatedUnfairLock<CGFloat>(initialState: MacAgentPanePresenter.roomOverPageFoot)
+    public static let roomOverPageFoot: CGFloat = 146
+    public static let roomOverComposer: CGFloat = 58
+
     /// `selectionBase` defaults to the default theme's (measured: #ACD9FF light, #3E6289 dark).
     public init(detail: Detail = .normal, selectionBase: (light: RGBA, dark: RGBA)? = nil) {
         self.detail = detail
@@ -90,10 +101,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     /// conversation.css: --cv-column clamp(720px, 100%, 800px); --cv-inset max(--cv-edge, (100% - column) / 2); a row
-    /// runs from inset + --cv-lead - --cv-lead-outset (8 under 297.5 px of content) to the far inset. --cv-edge 17.5
-    /// and --cv-lead 12.5 are measured off the React pane at 2x (a 428 px pane: rows 30 to 410.5).
+    /// runs from inset + --cv-lead - --cv-lead-outset (8 under 297.5 px of content) to the far inset. --cv-edge is
+    /// `--grid-icon-box` (16); --cv-lead puts a row's 16 px icon box under the composer's + (its center 22 in): 14.
     func column(_ width: CGFloat) -> Column {
-        let edge: CGFloat = 17.5, lead: CGFloat = 12.5, measure = max(720, min(width, 800))
+        let edge: CGFloat = 16, lead: CGFloat = 14, measure = max(720, min(width, 800))
         let inset = max(edge, (width - measure) / 2), outset = min(8, max(0, (297.5 - (width - 2 * inset)) * 1000))
         return Column(left: inset + lead - outset, right: width - inset)
     }
