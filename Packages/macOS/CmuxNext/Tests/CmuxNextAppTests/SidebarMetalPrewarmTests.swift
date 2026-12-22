@@ -55,4 +55,36 @@ struct SidebarMetalPrewarmTests {
         _ = metal.view.surface.renderImage()
         #expect(metal.view.engine.lastFrame.blankRows == 0, "a visible row drew nothing after the prewarm")
     }
+
+    /// A template settles through its own layers: the window's pending layout stays for its own pass.
+    ///
+    /// Regression: `NSView.displayIfNeeded` on a template laid out the whole window first, so a pin's model change
+    /// reloaded the list inside the Metal list's flush while it drew a row (n5000 pin, dark, on cmux19: one flush 265 ms
+    /// under `sample`; frame p95 old 32.6 ms, Metal 43.1).
+    @Test func settlingATemplateLeavesTheWindowsLayoutForItsOwnPass() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        let list = subject.list
+        let row = try #require(list.displayed.rows.first { if case .workspace = $0.key { true } else { false } }, "no workspace row")
+        let content = try #require(subject.hostView.window?.contentView, "the host has no window")
+        let template = metal.template(for: row.key, in: list)
+        content.needsLayout = true
+        list.configure(template, row: row, animated: false)
+        template.needsDisplay = true
+        SidebarMetalList.settle(template)
+        print("METALSETTLE windowNeedsLayout=\(content.needsLayout) templateNeedsDisplay=\(template.layer?.needsDisplay() ?? true)")
+        #expect(content.needsLayout, "settling a template laid out the whole window")
+        #expect(template.layer?.needsDisplay() == false, "the template's layer was not displayed")
+    }
 }

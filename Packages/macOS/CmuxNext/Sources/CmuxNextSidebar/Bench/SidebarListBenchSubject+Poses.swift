@@ -162,7 +162,7 @@ public extension SidebarListBenchSubject {
                     "\(item.kind) \(Int(item.frame.width))x\(Int(item.frame.height)) "
                         + String(format: "%.3f,%.3f,%.3f,%.3f", item.color.r, item.color.g, item.color.b, item.color.a)
                 }
-                state["metal"] = ["hides": metal.hides(row.key, in: list), "placed": placed != nil,
+                state["metal"] = ["hides": metal.leavesSlot(row.key, in: list), "live": metal.liveRows.contains(row.key), "placed": placed != nil,
                                   "items": placed?.display.items.count ?? -1, "y": placed.map { Double($0.origin.y) } ?? -1,
                                   "drawn": drawn, "offset": frame?.offset ?? -1]
             }

@@ -206,10 +206,14 @@ extension SidebarMetalList {
     /// Lays out and displays `view` and every layer under it, so its layers hold what it shows now. A shown subview that
     /// AppKit has not given a layer yet (it makes them lazily) gets one, so it displays and compiles as the others do;
     /// the walk follows the views too (`SidebarMetalLayerCompiler.children(of:)`), as AppKit adds their layers lazily.
+    ///
+    /// The layers display through their views (a layer-backed view's `needsDisplay` is its layer's), never through
+    /// `NSView.displayIfNeeded`, which first lays out the whole window: a pin's model change then reloaded the list
+    /// inside the Metal list's flush, while it drew a row, and the list flushed again for the new layout (n5000 pin,
+    /// dark, on cmux19: one flush 265 ms under `sample`; frame p95 old 32.6 ms, Metal 43.1).
     static func settle(_ view: NSView) {
         view.layoutSubtreeIfNeeded()
         giveLayers(under: view)
-        view.displayIfNeeded()
         guard let layer = view.layer else { return }
         var pending = [layer]
         while let next = pending.popLast() {
