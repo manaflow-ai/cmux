@@ -49,11 +49,28 @@ no accent tint on `.glassProminent`), as in a window that is not key: the
 helper's window never is, and nothing in the view changes that. Accent colors
 on controls go with it: `.glassEffect(.regular.tint(.blue))`, `.glassProminent`
 and `.borderedProminent` with `.tint(.blue)` are blue in an active window and
-grey in a pane (`.regular.interactive()` has no color to keep), so never let a
-control's accent color alone carry meaning in a pane. `helper shot`
-puts the theme background under your view's picture but draws glass flat
-(AppKit's drawing, not the screen's): judge glass on screen. PROTOCOL.md, "The
-pane's background", has the detail.
+grey in a pane (`.regular.interactive()` has no color to keep).
+
+For a control that must keep its color (a primary action, a status), draw the
+fill yourself: a `ButtonStyle` whose body puts the label on a `Color` shape is
+not a system accent, so it stays that color in a pane, as your own drawing
+(the sample's stripes) does. The sample's `--glass` row has one, "Own fill":
+
+```swift
+struct OwnFillButtonStyle: ButtonStyle {
+    let fill: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .foregroundStyle(.white)
+            .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
+    }
+}
+```
+
+`helper shot` puts the theme background under your view's picture but draws
+glass flat (AppKit's drawing, not the screen's): judge glass on screen.
+PROTOCOL.md, "The pane's background", has the detail.
 
 ## 1. Make the project
 

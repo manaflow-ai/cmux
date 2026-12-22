@@ -322,6 +322,7 @@ Several comparisons still need more than the linked tests cover.
 | `list-refresh-wheel-only` | GE-08 | `WorkspacePullRefreshDeviceTest#heldPullShowsOneBareWheelThenRestoresTheFirstRow WorkspacePullRefreshDeviceTest#shortCancelledPullRestoresListWithoutArming` |
 | `mac-folder-access` | SE-08 | `WorkspaceFoldersDeviceTest#firstUseShowsProtectedAndHiddenItems SettingsAccountTest#folderExceptionsAlwaysOverrideGlobalPermission WorkspaceFoldersDeviceTest#deniedAccessKeepsTypedPathWithoutBrowsing` |
 | `mac-offline-reasons` | WS-01 | `WorkspaceMacStartTest#reasonFromPresenceSelectsSpecificOfflineCopyWithoutGuessingSleep IdentityPresenceWireTest#asleepOverridesAnOpenSocketAndLastSeenTakesPriority IdentityPresenceWireTest#standbyOnlyKeepsAnOfflineReasonWhenRelevant` |
+| `mac-file-page-localhost` | BR-01 | `BrowserDeviceTest#localhostAccessRequiresConsentForTheShownPort BrowserFileTest#rejectsOtherHostsAndAmbiguousPaths` |
 | `mac-file-page-whole` | BR-01 | `BrowserFileTest#handlesOldAndNewHeadersAndSplitUnicode BrowserFileTest#rejectsOtherHostsAndAmbiguousPaths BrowserFileTest#requiresExactlyThePromisedUtf8Bytes` |
 | `mac-start-from-phone` | WS-04 | `WorkspaceMacStartTest#wakeOnlyForStandbyAndOnlyPresenceConfirmsSuccess WorkspaceMacStartWireTest#wakeMatchesThePairedIdentityProofAndIosVector` |
 | `new-message-bar-on-keyboard` | CH-03 | `ChiefHomeDeviceTest#newMessageBarStaysAboveKeyboard` |
