@@ -33,6 +33,10 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
 
     var benchScrollView: UIScrollView? { controller?.list?.scrollView }
 
+    /// The engine moves rows, a fold, a lift or a fade this frame (a spinner's turn alone is not an animation of the
+    /// list's).
+    func benchIsAnimating() -> Bool { controller?.list?.engine.hasMotion ?? false }
+
     func benchScrollToRow(_ workspaceID: String) -> Bool {
         let id = WorkspacesListModel.rowID(workspaceID)
         guard let controller, controller.list?.engine.index(of: id) != nil else { return false }

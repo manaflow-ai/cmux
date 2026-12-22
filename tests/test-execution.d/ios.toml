@@ -132,6 +132,11 @@ path = "tests/test_ios_link_ffi_sh.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_list_bench_animation_check.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_list_bench_animation_check.py"
+
+[[test]]
 path = "tests/test_ios_list_bench_content_size.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_list_bench_content_size.py"

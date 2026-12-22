@@ -35,12 +35,17 @@ public protocol ListBenchSurface: AnyObject {
     /// in both lists this way: a place given as a fraction of the content height lands on other rows, since each
     /// list estimates the rows it has not laid out its own way.
     func benchScrollToRow(_ workspaceID: String) -> Bool
+    /// Whether the list is mid-animation this frame (rows sliding, fading, a fold, a lift settling). The bench counts
+    /// these frames a phase on both lists: a list that does not animate (Reduce Motion left on in a slot, an
+    /// animation flag off) is caught, not measured against one that does.
+    func benchIsAnimating() -> Bool
 }
 
 extension ListBenchSurface {
     public func benchTakeCounters() -> [String: Double] { [:] }
     public func benchTakePresentedTimes() -> [CFTimeInterval] { [] }
     public func benchScrollToRow(_ workspaceID: String) -> Bool { false }
+    public func benchIsAnimating() -> Bool { false }
 }
 
 /// One frame's row slots in the viewport.
