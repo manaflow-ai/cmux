@@ -53,6 +53,9 @@ enum TabCountPill {
         return nil
     }
 
+    /// The count `cell`'s pill draws (``count(of:agentPills:)``), nil for none.
+    @MainActor static func count(in cell: TabCell) -> Int? { count(of: cell.item, agentPills: cell.metrics.agentBadges.showsPills) }
+
     /// The slot an agent tab reserves: the widest pill (`"99+"`), whatever the count is now.
     @MainActor static func slotWidth(font: NSFont) -> CGFloat {
         width("\(cap)+", font: font)
@@ -60,12 +63,9 @@ enum TabCountPill {
 }
 
 extension TabCell {
-    /// The count the pill draws (``TabCountPill/count(of:agentPills:)``), nil for none.
-    var countPillCount: Int? { TabCountPill.count(of: item, agentPills: metrics.agentBadges.showsPills) }
-
     /// The experiment is on and this tab is an agent chat, or its content set a badge: it reserves the pill's slot.
     var showsCountPill: Bool {
-        countPillCount != nil && !item.isPinned
+        TabCountPill.count(in: self) != nil && !item.isPinned
     }
 
     /// The pill draws where the unread dot would, in the trailing cluster of a tab that shows its title at rest
@@ -86,7 +86,7 @@ extension TabCell {
         guard showsCountPill else { removeCountPill(); return }
         let pill = makeCountPill()
         let before = TabCountPill.label(old ?? 0)
-        let after = TabCountPill.label(countPillCount ?? 0)
+        let after = TabCountPill.label(TabCountPill.count(in: self) ?? 0)
         guard before != after else { return }
         // Going to 0, the old number stays drawn while it fades out.
         if let after { countPillText(pill)?.string = after }
@@ -114,7 +114,7 @@ extension TabCell {
             pill.opacity = 0
             return titleEnd
         }
-        let text = TabCountPill.label(countPillCount ?? 0)
+        let text = TabCountPill.label(TabCountPill.count(in: self) ?? 0)
         if let text {
             let height = TabCountPill.height(font: font)
             let width = TabCountPill.width(text, font: font)
@@ -151,7 +151,7 @@ extension TabCell {
         label.alignmentMode = .center
         label.font = TabCountPill.font
         label.contentsScale = scale
-        label.string = TabCountPill.label(countPillCount ?? 0) ?? ""
+        label.string = TabCountPill.label(TabCountPill.count(in: self) ?? 0) ?? ""
         pill.addSublayer(label)
         layer.insertSublayer(pill, below: titleLayer)
         countPillLayer = pill
