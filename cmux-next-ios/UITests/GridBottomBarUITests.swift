@@ -95,18 +95,31 @@ final class GridBottomBarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["More"].firstMatch.exists, "\(p): More in the top row")
     }
 
-    /// Opens a workspace from the Workspaces list, scrolling to its row.
+    /// Opens a workspace from the Workspaces list, scrolling to its row, and taps the row where it
+    /// is drawn. Not by `isHittable`: the list screen's tree holds a full-screen "Toolbar" element
+    /// over every row, so no row ever reads as hittable though a touch there opens it.
     @MainActor
     private func openWorkspace(_ app: XCUIApplication, _ id: String) -> Bool {
         let row = app.buttons["workspace.row.\(id)"]
         guard app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30) else { return false }
-        for _ in 0..<8 where !(row.exists && row.isHittable) {
+        for _ in 0..<8 where !onScreen(app, row) {
             app.swipeUp(velocity: .slow)
             pause(0.4)
         }
-        guard row.exists, row.isHittable else { return false }
-        row.tap()
+        guard onScreen(app, row) else { return false }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         return true
+    }
+
+    /// The row is drawn whole between the top row and what floats over the list's bottom (the
+    /// new-task field, the tab bar).
+    @MainActor
+    private func onScreen(_ app: XCUIApplication, _ row: XCUIElement) -> Bool {
+        guard row.exists else { return false }
+        let frame = row.frame
+        let floating = [app.otherElements["workspaces.inlineComposer"].firstMatch, app.tabBars.firstMatch]
+        let bottom = floating.filter(\.exists).map(\.frame.minY).min() ?? app.windows.firstMatch.frame.maxY
+        return !frame.isEmpty && frame.minY >= 62 && frame.maxY <= bottom
     }
 
     private func pause(_ seconds: TimeInterval) {
