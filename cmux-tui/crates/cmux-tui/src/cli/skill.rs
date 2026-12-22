@@ -258,9 +258,11 @@ pub(super) const RECIPES: &[Recipe] = &[
                not try. `declined` opens no tab, and asking again within 2 minutes gets no card. \
                reload restarts its tabs on a new build, which shows in Preview until the person \
                clicks Use This Build. state prints each helper tab's `phase` (`running`, \
-               `crashed: why`, `blocked: not_signed`), `preview` and `size`. The pane sizes the \
-               view, narrow or tall, and resizes it at any time: never set a minimum frame larger \
-               than the pane. shot saves the pane's picture, as the helper draws it, as a PNG (only \
+               `crashed: why`, `blocked: not_signed`), `preview`, `size` and `link`. Each open \
+               adds a tab with a state of its own, which cmux keeps (`@CmuxStorage`) and `link` \
+               brings back. The pane sizes the view, narrow or tall, and resizes it at any time: \
+               never set a minimum frame larger than the pane. shot saves the pane's picture, as \
+               the helper draws it, as a PNG (only \
                from inside cmux): look at it after every build.",
     },
     Recipe {

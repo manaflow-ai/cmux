@@ -455,7 +455,8 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 
 Views:
 
-- **SwiftUI.** Use `RemoteLayerSurface(rootView:)` and a root view
+- **SwiftUI.** Use `RemoteLayerSurface(rootView:)` (an `NSHostingView` you
+  make yourself needs `sizingOptions = []`) and a root view
   with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
   `surface.onTheme` gives cmux's colors. Empty space shows the pane's
