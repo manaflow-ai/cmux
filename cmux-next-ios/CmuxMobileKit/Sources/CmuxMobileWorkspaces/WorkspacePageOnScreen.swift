@@ -87,7 +87,7 @@ extension WorkspaceTabsSource {
     public enum Panel: Sendable {
         case changes, session, subagents, checkpoints, events, replay, files, turns, display, status, copy
         case subagent(String)
-        case find(String?)
+        case find
     }
 
     /// The chat on screen: an agent tab's, or a terminal's on its chat face.
@@ -124,10 +124,9 @@ extension WorkspaceTabsSource {
         case .copy: surface.showCopyChoices = true
         case .subagent(let id): surface.parityRoute = .subagent(id)
         case .display: surface.showDisplaySettings = true
-        case .find(let words):
+        case .find:
             guard !store.turns.isEmpty else { return false }
             surface.openFind()
-            if let words { surface.find?.query = words }
         }
         return true
     }
@@ -135,9 +134,17 @@ extension WorkspaceTabsSource {
     /// The subagents of the chat on screen.
     public var subagentsOnScreen: [AgentSubagent] { chatOnScreen?.store.subagents ?? [] }
 
-    /// The chat's next or previous found match. False when nothing is being found.
+    /// Scrolls the chat on screen to `words`. False when there is no chat, or it does not have them.
+    public func find(_ words: String) async -> Bool {
+        guard let (surface, store) = chatOnScreen else { return false }
+        closeCovers()
+        surface.closeCovers()
+        return await surface.openFind(words, in: store)
+    }
+
+    /// The chat's next or previous found match. False when nothing was found.
     public func stepMatch(forward: Bool) -> Bool {
-        guard let find = chatOnScreen?.surface.find else { return false }
+        guard let find = chatOnScreen?.surface.find, !find.matches.isEmpty else { return false }
         if forward { find.next() } else { find.previous() }
         return true
     }

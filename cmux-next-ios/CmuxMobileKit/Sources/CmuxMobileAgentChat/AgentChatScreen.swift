@@ -280,6 +280,25 @@ public final class AgentChatSurface {
         findFieldFocused = true
     }
 
+    /// Find in Chat with `words` asked for already: the bar opens without the keyboard and the transcript goes to
+    /// the match. False when nothing in the chat matches.
+    public func openFind(_ words: String, in store: AgentChatStore) async -> Bool {
+        openFind()
+        findFieldFocused = false
+        guard let find else { return false }
+        find.query = words
+        find.search(Array(store.shownTurns))
+        // A bar that is up already searches the new words too: the newest search is the one that counts.
+        while let search = find.pending {
+            await search.value
+            if search == find.pending { break }
+        }
+        guard !find.matches.isEmpty else { return false }
+        // The bar follows the matches once it is up, which this search can be ahead of.
+        revealFindMatch()
+        return true
+    }
+
     /// Done: the bar closes and the marks go.
     public func closeFind() {
         find = nil

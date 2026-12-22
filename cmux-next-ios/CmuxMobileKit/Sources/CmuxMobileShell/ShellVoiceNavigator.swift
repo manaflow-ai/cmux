@@ -139,7 +139,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
         if let held = held(shell) { return held }
         switch request.command {
         case .scrollTop, .scrollBottom, .scrollMiddle, .scrollUp, .scrollDown, .scrollToText:
-            return scroll(request, shell)
+            return await scroll(request, shell)
         case .goBack: return await goBack(shell)
         case .hideSheet: return await screen()?.dismissSheet() == true ? .done(Say.closed) : .unavailable(Say.noSheet)
         default: break
@@ -372,7 +372,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
             return .done(Say.devices)
         case .nextMatch, .previousMatch:
             let forward = request.command == .nextMatch
-            if let terminal, terminal.findActive {
+            if let terminal, terminal.canStepFind {
                 terminal.findStep(forward: forward)
                 return .done(Say.match)
             }
@@ -393,7 +393,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
                 terminal.showFind()
                 return .done(Say.search)
             }
-            return open(.find(nil), Say.search)
+            return open(.find, Say.search)
         case .chatTurns: return open(.turns, Say.turns)
         case .chatDisplay: return open(.display, Say.display)
         case .browserBack, .browserForward:
@@ -404,7 +404,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
 
     // MARK: Scrolling and leaving
 
-    private func scroll(_ request: VoiceRequest, _ shell: ShellModel) -> VoiceResult {
+    private func scroll(_ request: VoiceRequest, _ shell: ShellModel) async -> VoiceResult {
         guard let screen = screen() else { return .unavailable(Say.notNow) }
         let covered = screen.cover != .none
         let source = covered || showing?.source.isGridShown == true || showing?.source.route != nil ? nil : showing?.source
@@ -412,10 +412,9 @@ final class ShellVoiceNavigator: VoiceNavigating {
         if request.command == .scrollToText {
             guard let words = request.text, !words.isEmpty else { return .unavailable(Say.notHere) }
             if let terminal {
-                terminal.showFind(words)
-                return .done(Say.found(words))
+                return await terminal.showFind(words) ? .done(Say.found(words)) : .unavailable(Say.notFound(words))
             }
-            if source?.show(.find(words)) == true { return .done(Say.found(words)) }
+            if await source?.find(words) == true { return .done(Say.found(words)) }
             if !covered, shell.tab == .chief, ChiefPlaces.show(words, under: screen.root) { return .done(Say.found(words)) }
             return .unavailable(Say.notFound(words))
         }

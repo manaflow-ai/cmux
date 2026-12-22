@@ -197,6 +197,22 @@ import Testing
 #if os(iOS)
 import UIKit
 
+/// Find opened with its words (voice): the search runs though the bar has not been drawn, and says whether it matched.
+@MainActor
+@Suite struct FindWithWordsTests {
+    @Test func opensAtAMatchOrSaysThereIsNone() async {
+        let store = AgentChatStore(source: SmoothChatTests.Silent())
+        store.nextFrame = nil
+        store.apply(.batch((0 ..< 3).flatMap { ChatMathScrollFrameTests.mathTurn($0, salt: "") }))
+        let surface = AgentChatSurface()
+        #expect(await surface.openFind("backs off", in: store))
+        #expect(surface.find?.countText == "3 of 3")
+        #expect(!surface.findFieldFocused)
+        #expect(await !surface.openFind("zebra", in: store))
+        #expect(surface.find?.matches.isEmpty == true)
+    }
+}
+
 /// The row holding Find in Chat's current match reads as selected to VoiceOver (the SwiftUI
 /// transcript's find marks did): its text elements get `.selected`, and lose it when the
 /// match moves; its buttons are left alone.

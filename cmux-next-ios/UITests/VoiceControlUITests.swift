@@ -87,7 +87,18 @@ final class VoiceControlUITests: XCTestCase {
         say(["open cmux", "open the refactor transport layer agent", "next match", "scroll to transport", "next match", "previous match",
              "next turn", "previous turn", "show the status", "go back", "show copy options", "go back"], name: "chat-steps",
             expect: ["done:cmux", "done:Refactor transport layer", "unavailable:Find something first", "done:Finding “transport”", "done:Match", "done:Match",
-                     "done:Turn", "done:Turn", "done:Status", "done:Back", "done:Copy", "done:Back"]).terminate()
+                     "done:Turn", "done:Turn", "done:Status", "done:Back", "done:Copy", "done:Back"], check: { index, app in
+                         // The words are on the page: the transcript is at one, not at "No results".
+                         guard index == 3 else { return }
+                         let count = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+ of [0-9]+")).firstMatch
+                         XCTAssertTrue(count.waitForExistence(timeout: 2))
+                     }).terminate()
+    }
+
+    @MainActor
+    func testFindsInATerminal() {
+        say(["open ghostty", "scroll to checking", "next match", "scroll to the top"], name: "terminal",
+            expect: ["done:ghostty", "done:Finding “checking”", "done:Match", "done:Top"]).terminate()
     }
 
     @MainActor

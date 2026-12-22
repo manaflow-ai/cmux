@@ -118,6 +118,14 @@ final class TerminalFindController {
         }
     }
 
+    /// Waits for the newest search to end.
+    func searched() async {
+        while let search = searchTask {
+            await search.value
+            if search == searchTask { return }
+        }
+    }
+
     private func invalidate() {
         searchTask?.cancel()
         searchGeneration += 1
