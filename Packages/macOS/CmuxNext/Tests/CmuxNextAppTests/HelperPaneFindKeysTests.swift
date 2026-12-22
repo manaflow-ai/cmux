@@ -56,7 +56,7 @@ import Testing
 
     private static func sidebarDecision(_ key: Key) throws -> KeyRouter.Decision {
         var focus = FocusState()
-        focus.resolved = .sidebar(keyboard: true)
+        focus.resolved = .sidebar
         return KeyRouter(registry: PageFirstKeysTests.sharedRegistry).decide(try PageFirstKeysTests.event(key), focus: focus, keyWindow: .content, facts: .init())
     }
 
