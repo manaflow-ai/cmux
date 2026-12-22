@@ -46,6 +46,49 @@ final class LiveBuildUITests: XCTestCase {
         XCTAssertTrue(page(app, "Good morning.").waitForExistence(timeout: 30))
     }
 
+    /// The way in and out in the app itself: the chat's tab menu opens it, and closed, the
+    /// workspace shows its web page again (Live Build had its one web view).
+    @MainActor
+    func testOpensFromTheChatsMenuAndGivesThePagesBack() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_STRIP": "1", "CMUX_MOBILE_VOICE_MODE_DEMO": "1",
+                                 "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "Hello."]
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                "-devswitch.shell.toolbarPlacement", "top", "-devswitch.features.voice", "on"]
+        app.launch()
+        app.passFirstRunSetup()
+        let workspace = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(workspace.waitForExistence(timeout: 30), app.debugDescription)
+        workspace.tap()
+        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), app.debugDescription)
+        pause(1.5)
+        let row = app.buttons["tabs.tabMenu.chat.liveBuild"].firstMatch
+        for _ in 0 ..< 3 where !row.exists {
+            let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex.first { $0.isSelected }
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: active?.frame.midX ?? app.frame.midX, dy: strip.frame.midY)).tap()
+            _ = row.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(row.exists, "the chat's menu offers Live Build\n\(app.debugDescription)")
+        attach(app, "menu")
+        row.tap()
+        let close = app.buttons["liveBuild.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 15), app.debugDescription)
+        // Its picker lists the workspace's page; with nothing that looks like the app, the pane is empty.
+        XCTAssertTrue(app.descendants(matching: .any)["voicePane"].firstMatch.waitForExistence(timeout: 10))
+        pause(1)
+        attach(app, "opened")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "Close closes it")
+        for id in ["t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs"] {
+            let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
+            if chip.waitForExistence(timeout: 5) { chip.tap(); pause(1) }
+        }
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), "the workspace has its page back\n\(app.debugDescription)")
+        attach(app, "closed-page")
+    }
+
     /// Every state that is not the happy path, light and dark.
     @MainActor
     func testStates() {

@@ -31,6 +31,8 @@ public final class LiveBuildHost {
         voice.stop()
     }
 
+    /// Its screen is gone: said by the cover and by the screen itself, so the workspace gets its
+    /// pages back whichever of the two SwiftUI calls (after a fold, `onDismiss` alone was not enough).
     func left() {
         if model == nil { coversPages = false }
     }
@@ -46,6 +48,7 @@ public struct LiveBuildCover: ViewModifier {
         content.fullScreenCover(item: Binding(get: { host.model }, set: { if $0 == nil { host.close() } }),
                                 onDismiss: { host.left() }) { model in
             LiveBuildScreen(model: model, voice: host.voice, close: { host.close() })
+                .onDisappear { host.left() }
         }
     }
 }

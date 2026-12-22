@@ -230,6 +230,8 @@ import UIKit
             #expect(voice.started == 1 && voice.stopped == 0, "wide \(wide): one voice session")
         }
         shell.liveBuild.close()
+        try await settle { presented() == nil }
+        #expect(presented() == nil, "closed, the screen goes")
         try await settle { !shell.liveBuild.coversPages }
         #expect(!shell.liveBuild.coversPages, "the workspace has its pages back")
         #expect(voice.stopped == 1)
