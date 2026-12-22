@@ -59,12 +59,15 @@ struct SampleGlassView: View {
 
 enum SampleGlass {
     /// The glass pane's surface, or nil before macOS 26 (no Liquid Glass there): the input sample shows instead.
+    /// `opaqueCanvas` (`--opaque-canvas`) paints the canvas with the theme's background, as the SDK did before its canvas
+    /// was clear: the glass then samples that flat color, for a before and after in one build.
     @MainActor
-    static func surface() -> RemoteLayerSurface? {
+    static func surface(opaqueCanvas: Bool = false) -> RemoteLayerSurface? {
         guard #available(macOS 26, *) else { return nil }
         let state = SampleGlassState()
         let surface = RemoteLayerSurface(view: NSHostingView(rootView: SampleGlassView(state: state)))
         surface.onFocus = { state.focused = $0 }
+        if opaqueCanvas { surface.onTheme = { [weak surface] in surface?.backgroundColor = $0.background } }
         surface.setTitle("Glass")
         return surface
     }
