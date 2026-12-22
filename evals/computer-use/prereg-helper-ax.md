@@ -119,3 +119,7 @@ of 5c06146c that has the eval helper itself.
 
 `copy-new` is now 5c06146c with an eval helper that withholds its own elements (`--eval-no-elements`), as on a macOS without the means; a helper from
 another app would need a person's approval. It checks the focus and set-value fixes on the copy that stays, and decides nothing about direct.
+
+**Added 2026-12-22, after Peekaboo's scored direct session on 5c06146c.** "Scroll to a row and press" passed 1 of 4 times there and 4 of 4 standalone; the failures ended
+at the task's 25 s limit. `--scroll` repeats it with a 90 s limit to tell slowness from a hang. It explains the result and changes neither the task nor a limit: the scored
+trials keep 25 s and are judged as written. `--focus` (which element is told to have the focus) was also added; it decides nothing in the criteria above.
