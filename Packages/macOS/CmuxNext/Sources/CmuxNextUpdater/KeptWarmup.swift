@@ -31,7 +31,7 @@ nonisolated enum KeptWarmup {
     /// does not try it again until another build runs.
     @concurrent static func warm(store: KeptVersionStore, build: String, log: UpdateLogBuffer, runningBuild: String,
                                  running: String? = UpdateDropBack.runningTeam,
-                                 gatekeeperScan: @escaping @Sendable (URL) async -> Void = { await prewarmGatekeeper($0) }) async {
+                                 gatekeeperScan: (@Sendable (URL) async -> Void)? = nil) async {
         guard let kept = store.list(teams: false).first(where: { $0.build == build }) else { return }
         // Its code runs only once its signature is this app's team (the seal makes that quick): a
         // kept bundle changed on disk never runs code as the app.
@@ -42,7 +42,7 @@ nonisolated enum KeptWarmup {
         let started = ContinuousClock.now
         // Warm Gatekeeper silently before exec'ing the cloned bundle's CLI so syspolicyd does not
         // display CoreServicesUIAgent's "Verifying..." window and steal focus while the user works.
-        await gatekeeperScan(kept.bundle)
+        if let gatekeeperScan { await gatekeeperScan(kept.bundle) } else { await prewarmGatekeeper(kept.bundle) }
         let schemas = await StoreSchemaProbe(bundle: kept.bundle).readable()
         log.append("kept \(build): first run of its code took \(ContinuousClock.now - started)")
         // An answer means its code ran. The answer stays beside the bundle. macOS can add xattrs to
@@ -60,7 +60,7 @@ nonisolated enum KeptWarmup {
     /// one whose run a quit cut short (Restart to Update right after the update staged). At launch.
     @concurrent static func warmPending(store: KeptVersionStore, log: UpdateLogBuffer, runningBuild: String,
                                         running: String? = UpdateDropBack.runningTeam,
-                                        gatekeeperScan: @escaping @Sendable (URL) async -> Void = { await prewarmGatekeeper($0) }) async {
+                                        gatekeeperScan: (@Sendable (URL) async -> Void)? = nil) async {
         let pending = store.list(teams: false).filter { kept in
             let record = KeptRecord.read(from: kept.bundle.deletingLastPathComponent().appending(path: KeptVersionStore.recordName))
             return record?.warmed != true && record?.warmFailedBy != runningBuild
