@@ -22,26 +22,43 @@ final class TabPageAccessibilityUITests: XCTestCase {
 
     private func onScreen(_ e: XCUIElement) -> Bool { e.exists && screen.contains(e.frame) }
 
+    /// The tree as one snapshot, flattened in order: one query of the app, so a page that changes
+    /// while it is read (a streaming chat) cannot fail the read.
+    private func flat() -> [XCUIElementSnapshot] {
+        guard let root = try? app.snapshot() else { return [] }
+        var out: [XCUIElementSnapshot] = []
+        func walk(_ e: XCUIElementSnapshot) { out.append(e); e.children.forEach(walk) }
+        walk(root)
+        return out
+    }
+
     /// Texts in the page's band (under the bar, over the accessory row), on screen.
     private func pageTexts() -> Int {
         let band = CGRect(x: 0, y: screen.height * 0.2, width: screen.width, height: screen.height * 0.55)
-        return app.staticTexts.allElementsBoundByIndex.filter { band.intersects($0.frame) && screen.contains($0.frame) }.count
+        return flat().filter { $0.elementType == .staticText && band.intersects($0.frame) && screen.contains($0.frame) }.count
     }
 
     @MainActor
     private func record(_ name: String) {
-        let windows = app.windows.allElementsBoundByIndex.map { "\($0.identifier)|\($0.frame)" }
-        let tree = app.debugDescription
-        // Elements wholly off screen (a neighbour page's, a page width to the side), from the dump.
-        let frames = tree.matches(of: #/\{\{(-?[\d.]+), (-?[\d.]+)\}, \{([\d.]+), ([\d.]+)\}\}/#).map { m in
-            CGRect(x: Double(m.1) ?? 0, y: Double(m.2) ?? 0, width: Double(m.3) ?? 0, height: Double(m.4) ?? 0)
+        let all = flat()
+        let windows = all.filter { $0.elementType == .window }.map { "\($0.identifier)|\($0.frame)" }
+        // Elements wholly off screen (a neighbour page's, a page width to the side).
+        let offScreen = all.filter { !$0.frame.isEmpty && !screen.intersects($0.frame) }.count
+        let field = all.first { $0.identifier == "terminal.composer.field" }
+        // What lies over the composer's centre after it in the tree (what a hit test there may meet).
+        var over: [String] = []
+        if let field, let i = all.firstIndex(where: { $0.identifier == "terminal.composer.field" }) {
+            let c = CGPoint(x: field.frame.midX, y: field.frame.midY)
+            over = all[(i + 1)...].filter { $0.frame.contains(c) }.map { "\($0.elementType.rawValue):\($0.identifier):\($0.label):\($0.frame)" }
         }
-        let offScreen = frames.filter { !$0.isEmpty && !screen.intersects($0) }.count
-        print("TABPAGE_AX \(name) windows=\(windows.count) \(windows) cards=\(cards.count) "
-            + "hittableCards=\(cards.allElementsBoundByIndex.filter(\.isHittable).count) terminalKeys=\(terminalKeys.count) "
-            + "composer=\(composer.exists ? "\(composer.frame)" : "none") tabKey=\(tabKey.exists ? "\(tabKey.frame)" : "none") "
-            + "pageTexts=\(pageTexts()) offScreenElements=\(offScreen)")
-        let a = XCTAttachment(string: tree)
+        let line = "TABPAGE_AX \(name) windows=\(windows.count) \(windows) "
+            + "cards=\(all.filter { $0.elementType == .button && $0.label.hasSuffix(", tab") }.count) "
+            + "terminalKeys=\(all.filter { $0.identifier.hasPrefix("terminal.key.") }.count) "
+            + "composer=\(field.map { "\($0.frame)" } ?? "none") "
+            + "tabKey=\(all.first { $0.identifier == "terminal.key.tab" }.map { "\($0.frame)" } ?? "none") "
+            + "pageTexts=\(pageTexts()) offScreenElements=\(offScreen) overComposer=\(over)"
+        print(line)
+        let a = XCTAttachment(string: line + "\n\n" + app.debugDescription)
         a.name = "tabpage-ax-\(name)"
         a.lifetime = .keepAlways
         add(a)
@@ -104,8 +121,8 @@ final class TabPageAccessibilityUITests: XCTestCase {
         // To the grid and on to the chat: its page is read on screen, the terminal's is not.
         openGridAndTap({ $0.hasPrefix("Refactor transport layer") }, "chat")
         XCTAssertGreaterThan(pageTexts(), 0, "chat: the chat's page is read on screen\n\(app.debugDescription)")
-        XCTAssertFalse(onScreen(composer), "chat: the terminal's composer is not read on screen")
-        XCTAssertFalse(terminalKeys.allElementsBoundByIndex.contains { onScreen($0) }, "chat: no terminal key is read on screen")
+        XCTAssertFalse(flat().contains { $0.identifier.hasPrefix("terminal.") && screen.intersects($0.frame) },
+                       "chat: none of the terminal's controls is read on screen")
 
         // Back on the terminal: its page takes a tap.
         openGridAndTap({ $0.hasPrefix("zsh") }, "terminal")
