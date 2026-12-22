@@ -84,20 +84,72 @@ export function validName(name: string): boolean {
   return name !== "" && name !== "." && name !== ".." && !/[/\u0000-\u001f\u007f]/.test(name);
 }
 
+const UTF8_ENCODER = new TextEncoder();
+const FATAL_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const BASE64_CHUNK_SIZE = 0x4000;
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 function decodeText(base64: string): string | undefined {
-  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-  if (bytes.includes(0)) return undefined;
+  const raw = atob(base64);
+  const len = raw.length;
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 0) return undefined;
+    if (code > 0x7f) ascii = false;
+  }
+  if (ascii) return raw;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) bytes[i] = raw.charCodeAt(i);
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return FATAL_UTF8_DECODER.decode(bytes);
   } catch {
     return undefined;
   }
 }
 
 function encodeText(text: string): string {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
+  const len = text.length;
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    if (text.charCodeAt(i) > 0x7f) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) return btoa(text);
+  const bytes = UTF8_ENCODER.encode(text);
+  if (bytes.length <= BASE64_CHUNK_SIZE) {
+    return btoa(String.fromCharCode(...bytes));
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_SIZE)));
+  }
+  return btoa(chunks.join(""));
 }
 
 /** `cmux.cloud.unsupported` from a file op: the machine's daemon has no `fs-v1` (server link_files.rs). */
@@ -200,7 +252,7 @@ export class FilesReader {
         idempotency_key: this.host.key(),
       });
       const saved = result?.revision ? { revision: result.revision } : {};
-      this.showPreview(machine, { path, size: result?.size ?? new TextEncoder().encode(text).length, text, ...saved });
+      this.showPreview(machine, { path, size: result?.size ?? utf8ByteLength(text), text, ...saved });
       await this.refresh(machine);
       return true;
     } catch (error) {
