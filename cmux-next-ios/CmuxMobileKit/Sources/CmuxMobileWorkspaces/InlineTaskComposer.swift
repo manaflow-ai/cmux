@@ -34,12 +34,17 @@ struct InlineTaskComposer: View {
     let composeOpen: Bool
     /// Open (focused): the host hides the compose button.
     @Binding var expanded: Bool
+    /// Opens a workspace the bar made, once the Mac has made it (the list's `openWorkspace`).
+    var open: (Workspace) -> Void = { _ in }
 
     @FocusState private var focused: Bool
     /// Settings > Composer > New tasks start (`SettingsStore.newTaskLaunch`).
     @AppStorage(SettingsStore.newTaskLaunchKey) private var launchPreference = TaskLaunch.chat.rawValue
     @State private var phase: InlineComposerAgents = .idle
     @State private var sending = false
+    /// The one workspace a send is making (its placeholder id): send keeps its spinner until the
+    /// Mac makes it, then it opens (Aziz, 2026-12-21: open it as soon as it's available).
+    @State private var awaiting: String?
     /// Why the last start didn't go, under the draft; cleared by an edit.
     @State private var failure: String?
     /// "Started on <Mac>" in the capsule for a moment after a send.
@@ -156,6 +161,7 @@ struct InlineTaskComposer: View {
             if focused != now { focused = now }
         }
         // A start the Mac refused gives the draft back to the creator, with the Mac's words.
+        .onChange(of: awaiting.flatMap { creator.phases[$0] }) { _, phase in made(phase) }
         .onChange(of: creator.taskRefusal, initial: true) { _, why in
             if let why { failure = why }
         }
@@ -593,7 +599,8 @@ struct InlineTaskComposer: View {
     }
 
     private func finishSending() {
-        defer { sending = false }
+        var waits = false
+        defer { if !waits { sending = false } }
         guard let catalog else {
             if case .failed(_, let message) = phase { fail(message) } else { fail("Couldn't load this Mac's agents.") }
             return
@@ -631,11 +638,34 @@ struct InlineTaskComposer: View {
         heldFolder = nil
         theme.haptics.impactLight()
         failure = nil
+        if made.count == 1, let id = made.first?.id, creator.phases[id] == .pending {
+            // One workspace: the spinner stays until the Mac makes it, then it opens (`made`).
+            waits = true
+            awaiting = id
+            return
+        }
         // The keyboard goes first; `onChange(of: focused)` collapses the card on the next turn, so
         // the resign's input-view work never lands in the morph's first frame. Unfocused already
         // (a picker had the keyboard), it collapses now.
         if focused { focused = false } else { expanded = false }
         flashStarted(where_.map { "Started on \($0)" } ?? "Task started")
+    }
+
+    /// The awaited workspace's creation answered: made, it opens and the bar closes; refused, the
+    /// spinner stops and the Mac's reason shows under the draft (given back by the creator).
+    private func made(_ phase: WorkspaceCreator.Phase?) {
+        guard awaiting != nil, let phase, phase != .pending else { return }
+        awaiting = nil
+        sending = false
+        switch phase {
+        case .created(let realID):
+            if focused { focused = false } else { expanded = false }
+            if let workspace = creator.workspace(id: realID) { open(workspace) }
+        case .failed(let message):
+            if creator.taskRefusal == nil { fail(message) }
+        case .pending:
+            break
+        }
     }
 
     private func fail(_ message: String) {
