@@ -76,6 +76,9 @@ let package = Package(
         // The Mac chrome's colors from a terminal theme (ThemeTokens.derive): the phone derives the
         // same palette from the theme its Mac sends, or from its cached copy offline (ask-87d30da8e5).
         .package(path: "../../Packages/Shared/CmuxTheme"),
+        // The list fixtures, live-update script and bench record the Workspaces list bench shares with the Mac
+        // sidebar's and the Metal list's (WorkspacesListBench, DEBUG).
+        .package(path: "../../Packages/Shared/CmuxMetalList"),
     ],
     targets: [
         // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
@@ -165,6 +168,8 @@ let package = Package(
         // Workspaces list and the per-workspace TabsKit navigation (last tab first).
         .target(name: "CmuxMobileWorkspaces", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            // The Workspaces list drawn with Metal behind `devswitch.workspaces.metal` / CMUX_METAL_LIST=1.
+            .product(name: "CmuxMetalList", package: "CmuxMetalList"),
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileBrowserStream",
             // The + menu's Screen Sharing: the account's Macs and the viewer.
@@ -295,6 +300,7 @@ let package = Package(
                 .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxMobileBilling", package: "CmuxMobileBilling"),
+                .product(name: "CmuxMetalListCore", package: "CmuxMetalList"),
                 .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
@@ -345,6 +351,7 @@ let package = Package(
         .testTarget(name: "CmuxMobileBrowserStreamTests", dependencies: ["CmuxMobileBrowserStream", "CmuxMobileTransport"]),
         .testTarget(name: "CmuxMobileWorkspacesTests", dependencies: [
             "CmuxMobileWorkspaces", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileDesign", "CmuxMobileBrowserStream", "CmuxMobileTransport",
+            .product(name: "CmuxMetalList", package: "CmuxMetalList"),
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
         ]),
@@ -373,7 +380,7 @@ let package = Package(
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ]),
         .testTarget(name: "CmuxMobileSettingsTests", dependencies: ["CmuxMobileSettings", .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
-        .testTarget(name: "CmuxMobileShellTests", dependencies: ["CmuxMobileShell", "CmuxMobileAuth", "CmuxMobileNotifications", "CmuxMobileModel", "CmuxMobileLive", "CmuxMobileDesign", "CmuxMobileFeed", .product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CmuxTheme", package: "CmuxTheme")]),
+        .testTarget(name: "CmuxMobileShellTests", dependencies: ["CmuxMobileShell", "CmuxMobileAuth", "CmuxMobileNotifications", "CmuxMobileModel", "CmuxMobileLive", "CmuxMobileDesign", "CmuxMobileFeed", .product(name: "CmuxMetalListCore", package: "CmuxMetalList"), .product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CmuxTheme", package: "CmuxTheme")]),
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",

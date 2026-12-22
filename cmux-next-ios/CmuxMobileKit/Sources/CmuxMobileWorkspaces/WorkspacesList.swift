@@ -108,11 +108,15 @@ public struct WorkspacesList: View {
     @State private var macText = MacFilterMemo()
     /// The collection's sections and items, modeled once per change of what they show.
     @State private var listMemo = BuiltOncePerInput<ListModelInput, WorkspacesListModel>()
+    /// The last whole-list model's rows, for the next whole build (`WorkspacesListRowReuse`).
+    @State private var rowReuse = WorkspacesListRowReuse()
     /// The pages of workspaces the list shows (`WorkspacesListPages`): the first, then the ones
     /// around what is on screen as the list is scrolled (the list asks, `showListPages`).
     @State private var listPages = 0..<1
     /// Developer switch `workspaces.paging`: `off` shows every workspace at once.
     @AppStorage("devswitch.workspaces.paging") private var pagingSwitch = ""
+    /// The Metal list (`WorkspacesMetalList`): read here so a flip applies live.
+    @AppStorage("devswitch.workspaces.metal") private var metalSwitch = ""
     @State private var closingFrame: CGRect = .zero
     /// The reveal request this list already answered (one back from the workspace's page).
     @State private var revealedRequest: Int?
@@ -660,8 +664,18 @@ public struct WorkspacesList: View {
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
-        WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
-                             membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+        Group {
+            if metalSwitch == "on" || WorkspacesMetalList.isOn {
+                // The renderer holds every row, so its model is every page's: one stable input for the model's memo,
+                // which then patches each update's rows (`memoizedListModel`) instead of building 5000 rows twice.
+                WorkspacesMetalCollection(model: listModel(inbox, pages: 0..<WorkspacesListPages.wholeListPages),
+                                          actions: collectionActions, metal: metalActions,
+                                          control: listControl, membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+            } else {
+                WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
+                                     membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+            }
+        }
             // Under the bars, as the Feed's list: UIKit insets the content by them. Under the
             // keyboard too: the list's bottom inset follows it (`WorkspacesListController.setBottomRoom`),
             // so the keyboard never resizes the list (a resize in its spring drew the rows 164 pt up
@@ -776,18 +790,21 @@ public struct WorkspacesList: View {
                 }
             }
             var items: Set<String> = []
+            let canArchive = creator.archiveTest()
             for id in patch.rows.union(patch.runEnds) {
                 let key = WorkspacesListModel.rowID(id)
                 guard case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
                 model.items[key] = .row(rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none,
-                                                 pending: input.pending, tracks: input.tracks))
+                                                 pending: input.pending, tracks: input.tracks, canArchive: canArchive))
                 items.insert(key)
             }
             model.patchedFrom = model.version
             model.version = version
+            model.derivedFrom = model.serial
             model.serial = WorkspacesListModel.nextSerial()
             model.patchedItems = items
             model.patchedMoves = moved
+            rowReuse.patched(items, from: model.patchedFrom, to: version)
             #if DEBUG
             ListApplyProbe.shared.count("ws.model.patch")
             #endif
@@ -796,7 +813,29 @@ public struct WorkspacesList: View {
             #if DEBUG
             ListApplyProbe.shared.count("ws.model.whole")
             #endif
-            var model = buildListModel(inbox, input)
+            // The whole list (the Metal list's model): the rows nothing changed are the last build's.
+            let whole = input.pages.map { $0.lowerBound == 0 && $0.upperBound >= WorkspacesListPages.wholeListPages } ?? true
+            let reuse = whole ? rowReuse : nil
+            if !whole { rowReuse.reset() }
+            reuse?.begin(WorkspacesListRowReuse.Basis(names: input.names, rights: input.rights, pending: input.pending,
+                                                      tracks: input.tracks, compact: input.compact,
+                                                      showsMacNames: inbox.showsMacNames, stale: inbox.stale),
+                         inbox: inbox)
+            var model = buildListModel(inbox, input, reuse: reuse)
+            // The Metal list draws again only the items a build that reused rows changed (its sections may differ:
+            // rows came or went). The UIKit list's patched path keeps its sections, so it compares the whole model.
+            if metalSwitch == "on" || WorkspacesMetalList.isOn, let changed = reuse?.changedItems() {
+                model.patchedFrom = changed.from
+                model.patchedItems = changed.items
+                model.patchedMoves = [WorkspacesListRowReuse.structural]
+            }
+            #if DEBUG
+            if let reuse {
+                ListApplyProbe.shared.count(reuse.isReusing ? "ws.model.reusing" : "ws.model.fresh")
+                ListApplyProbe.shared.count("ws.model.rowsMade", reuse.madeKeys.count)
+            }
+            #endif
+            reuse?.end(version: version)
             model.version = version
             model.serial = WorkspacesListModel.nextSerial()
             return model
@@ -828,33 +867,65 @@ public struct WorkspacesList: View {
     /// Sections and items for the collection, in the SwiftUI list's order:
     /// the asleep note (over kept rows only: with none, the page's empty state says it),
     /// Needs You, Pinned, Recent (with its group headers), each Mac's fold, then the placeholders.
-    private func buildListModel(_ inbox: WorkspaceInbox, _ input: ListModelInput) -> WorkspacesListModel {
+    private func buildListModel(_ inbox: WorkspaceInbox, _ input: ListModelInput,
+                                reuse: WorkspacesListRowReuse? = nil) -> WorkspacesListModel {
         let names = input.names
         let rights = input.rights
         let pending = input.pending
         let tracks = input.tracks
+        // The arrangement backend found once for every row (`archiveTest`), not twice a row.
+        let canArchive = creator.archiveTest()
         var model = WorkspacesListModel()
+        if let reuse { model.items.reserveCapacity(reuse.count + 64) }
+        func put(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
+            model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
+            // An id's first item stands (one look-up per item; an id twice puts the first back).
+            for (id, item) in entries {
+                if let reuse, !item.isRow { reuse.noteOther(id) }
+                if let first = model.items.updateValue(item, forKey: id) { model.items[id] = first }
+            }
+        }
         func add(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
             guard !entries.isEmpty else { return }
-            model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
-            for (id, item) in entries where model.items[id] == nil { model.items[id] = item }
+            #if DEBUG
+            ListApplyProbe.shared.phase("ws.model.add") { put(section, entries) }
+            #else
+            put(section, entries)
+            #endif
         }
         // The window of pages shown: workspaces before it are passed over, and the first one after
         // it ends the list there.
         let size = WorkspacesListPages.size
         var pages = WorkspacesListPages(window: input.pages.map { ($0.lowerBound * size)..<($0.upperBound * size) })
-        func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
+        func listRows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
             let first = pages.position
             let shown = pages.take(list)
             var entries: [(String, WorkspacesListItem)] = []
             entries.reserveCapacity(shown.count)
             for index in shown.indices {
                 let ws = list[index]
-                let id = WorkspacesListModel.rowID(ws.id)
-                pages.mark(id, at: first + index)
-                entries.append((id, .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks))))
+                let entry: (String, WorkspacesListItem)
+                if let reuse {
+                    entry = reuse.row(ws, inbox: inbox, selected: selectedWorkspaceID, canArchive: canArchive) {
+                        rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks,
+                                 canArchive: canArchive)
+                    }
+                } else {
+                    entry = (WorkspacesListModel.rowID(ws.id),
+                             .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks,
+                                           canArchive: canArchive)))
+                }
+                pages.mark(entry.0, at: first + index)
+                entries.append(entry)
             }
             return entries
+        }
+        func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
+            #if DEBUG
+            return ListApplyProbe.shared.phase("ws.model.rows") { listRows(list) }
+            #else
+            return listRows(list)
+            #endif
         }
         // Every row the list would draw with no window, for where the window is in it (`rowsAfter`).
         var rowsInAll = inbox.needsYou.count + inbox.pinned.count
@@ -965,8 +1036,30 @@ public struct WorkspacesList: View {
             page: { pages in host.showListPages(pages) },
             pageOfRow: { row in host.listPage(ofRow: row) },
             modelForPages: { pages in host.listModel(forPages: pages) },
-            motion: store.listMotion
+            motion: store.listMotion,
+            canDrag: { section, item in host.canDragRow(section, item) },
+            drop: { item, gap, answered in host.dropRow(item, gap, answered: answered) }
         )
+    }
+
+    /// Drag to reorder (cmux-next-ios/docs/workspace-drag-reorder.md): a row of Pinned or of the list
+    /// lifts while the list shows the Mac's order as it is (no search, Group by None) and its Mac
+    /// takes moves. Needs You is sorted by status, and a Mac's folded rows are not linked.
+    private func canDragRow(_ section: String, _ item: WorkspacesListItem) -> Bool {
+        guard case let .row(model) = item, section == "pinned" || section == "recent", query.isEmpty, grouping == .none,
+              inbox.isMacOrder, store.pendingWorkspaceIDs.contains(model.workspace.id) == false else { return false }
+        // Pinned moves its band rows only: a member pinned inside its group moves with its group.
+        if section == "pinned", !model.workspace.isPinned { return false }
+        let workspace = store.workspaces.first { $0.id == model.workspace.id } ?? model.workspace
+        return creator.canDrag(workspace)
+    }
+
+    private func dropRow(_ item: WorkspacesListItem, _ gap: WorkspaceDropGap, answered: @escaping @MainActor (Bool) -> Void) {
+        guard case let .row(model) = item, let workspace = store.workspaces.first(where: { $0.id == model.workspace.id }) else {
+            answered(false)
+            return
+        }
+        creator.drop(workspace, at: gap, answered: answered)
     }
 
     private func content(_ item: WorkspacesListItem) -> AnyView {
@@ -1053,18 +1146,9 @@ public struct WorkspacesList: View {
     /// worked out once per pass: the same answers as `canManage`, `canArrange`
     /// and `canDuplicate` for this workspace.
     private func rowModel(_ ws: Workspace, _ inbox: WorkspaceInbox, _ names: [String: String], rights: WorkspaceCreator.MacRights,
-                          pending: Set<String>, tracks: Bool) -> WorkspaceRowModel {
-        let status = inbox.status(ws)
-        let macName = names[ws.macID]
-        let canManage = status != .offline && !pending.contains(ws.id) && rights.manage
-        let canArrange = canManage && rights.arrange
-        let moves = canArrange ? inbox.moves(of: ws) : (up: false, down: false)
-        return WorkspaceRowModel(workspace: ws, status: status, macName: inbox.showsMacNames ? macName : nil,
-                                 offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
-                                 tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
-                                 canDuplicate: canManage && !ws.isHome, canArchive: canArrange && creator.canArchive(ws),
-                                 canMoveUp: moves.up, canMoveDown: moves.down,
-                                 compact: compactList, isSelected: ws.id == selectedWorkspaceID)
+                          pending: Set<String>, tracks: Bool, canArchive: (Workspace) -> Bool) -> WorkspaceRowModel {
+        WorkspaceRowModel.make(ws, inbox: inbox, names: names, rights: rights, pending: pending, tracks: tracks,
+                               compact: compactList, selected: selectedWorkspaceID, canArchive: canArchive)
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
@@ -1228,6 +1312,8 @@ public struct WorkspacesList: View {
     func confirmDeleteGroup(_ target: GroupTarget) { deletingGroup = target }
 
     func startRename(_ ws: Workspace) {
+        // The Metal list renames in place.
+        if listControl.beginInlineRename(WorkspacesListModel.rowID(ws.id)) { return }
         renameText = ws.title
         renaming = ws
     }
@@ -2343,16 +2429,7 @@ struct WorkspaceRow: View {
     }
 
     private var spoken: String {
-        var parts = [workspace.title]
-        if workspace.isPinnedAnywhere { parts.append("pinned") }
-        if workspace.isArchived { parts.append("archived") }
-        if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
-        let line = StatusLine.words(workspace, status: status, macName: macName)
-        parts.append(contentsOf: line)
-        if workspace.hasActivityTime, status != .creating {
-            parts.append(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).spoken(for: workspace.lastActivityAt))
-        }
-        return parts.joined(separator: ", ")
+        Self.spoken(workspace, status: status, macName: macName, now: SurfaceMinuteClock.workspaces.now)
     }
 }
 

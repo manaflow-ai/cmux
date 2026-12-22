@@ -991,6 +991,13 @@ public final class WorkspaceCreator {
         public static let none = MacRights(manage: false, arrange: false, group: false)
     }
 
+    /// `canArchive(_:)` for a workspace that is not pending and whose Mac's `rights(onMac:)` allow arranging (those
+    /// checks are the Mac's, made once): the arrangement backend found once, for a list that asks it of every row.
+    public func archiveTest() -> (Workspace) -> Bool {
+        guard let arranger else { return { _ in false } }
+        return { !$0.isHome && arranger.canArchive($0) }
+    }
+
     public func rights(onMac macID: String) -> MacRights {
         guard let mac = store.activeTeam?.macs.first(where: { $0.id == macID }), mac.isOnline, backend.canManage(on: macID) else {
             return .none

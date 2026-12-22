@@ -46,18 +46,47 @@ public struct RelativeStamp: Sendable {
         let seconds = max(0, now.timeIntervalSince(date))
         switch seconds {
         case ..<60: return Self.justNow
-        case ..<3600:
-            return String(localized: "mobile.stamp.minutes", defaultValue: "\(Int(seconds / 60))m", bundle: .module)
-        case ..<86_400:
-            return String(localized: "mobile.stamp.hours", defaultValue: "\(Int(seconds / 3600))h", bundle: .module)
-        case ..<(7 * 86_400):
-            return String(localized: "mobile.stamp.days", defaultValue: "\(Int(seconds / 86_400))d", bundle: .module)
+        case ..<3600: return Self.words(.minutes, Int(seconds / 60), now: now)
+        case ..<86_400: return Self.words(.hours, Int(seconds / 3600), now: now)
+        case ..<(7 * 86_400): return Self.words(.days, Int(seconds / 86_400), now: now)
         default:
             var style = Date.FormatStyle(date: .numeric, time: .omitted)
             style.calendar = calendar
             return date.formatted(style)
         }
     }
+
+    private enum Unit: Int, Sendable {
+        case minutes, hours, days
+    }
+
+    /// The words for `count` `unit`s ("4m"), made once for each minute-clock `now` and read from
+    /// the minute's words after: every row of a list draws its time with the same `now` (its
+    /// surface's `MinuteClock`), and a localized string with a number in it goes through the
+    /// number formatter each time. Made in each row's body, it was 2.5% of the main thread while
+    /// the Workspaces list scrolled fast (list bench, 2026-12-20). A new `now` starts the words
+    /// again, so a change of language or region shows by the next minute, as the times do.
+    private static func words(_ unit: Unit, _ count: Int, now: Date) -> String {
+        let key = unit.rawValue * 1_000 + count
+        if let made = minuteWords.withLock({ $0.now == now ? $0.words[key] : nil }) { return made }
+        let made = switch unit {
+        case .minutes: String(localized: "mobile.stamp.minutes", defaultValue: "\(count)m", bundle: .module)
+        case .hours: String(localized: "mobile.stamp.hours", defaultValue: "\(count)h", bundle: .module)
+        case .days: String(localized: "mobile.stamp.days", defaultValue: "\(count)d", bundle: .module)
+        }
+        minuteWords.withLock { kept in
+            if kept.now != now { kept = MinuteWords(now: now) }
+            kept.words[key] = made
+        }
+        return made
+    }
+
+    private struct MinuteWords: Sendable {
+        var now: Date
+        var words: [Int: String] = [:]
+    }
+
+    private static let minuteWords = Mutex(MinuteWords(now: .distantPast))
 
     /// "Online", or "Last seen 2h ago" for an offline Mac. With the reason the Mac gave
     /// (``MacOfflineReason``) it comes first: "Asleep · Last seen 2h ago", or just "Asleep"

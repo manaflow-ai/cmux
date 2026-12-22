@@ -117,6 +117,59 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         startLink()
     }
 
+    /// Rows changed in place, by id (`ListLayoutEngine.update(rows:animated:)`): false when a row is not shown, and
+    /// then nothing changed (apply a snapshot).
+    @discardableResult
+    public func update(rows: [ListRow], animated: Bool) -> Bool {
+        touch()
+        guard engine.update(rows: rows, animated: animated) else { return false }
+        syncScrollView()
+        startLink()
+        return true
+    }
+
+    // MARK: System insets
+
+    /// The scroll view takes its insets from the system (the bars, a navigation bar's search drawer) as a
+    /// UICollectionView does, so the bar's scroll-edge look, its search drawer and the pull that reveals it follow
+    /// the list. The engine draws the top one as room above the rows (`engine.contentInsetTop` = the system's top
+    /// plus `extraTopInset`) and keeps its offsets from the top of that room; the host still sets
+    /// `engine.contentInsetBottom` whole (the system's bottom included). Off: the scroll view has no insets.
+    public var usesSystemInsets = false {
+        didSet {
+            scrollView.contentInsetAdjustmentBehavior = usesSystemInsets ? .automatic : .never
+            systemInsetsChanged()
+        }
+    }
+
+    /// Room under the system's top inset (a banner), with `usesSystemInsets`.
+    public var extraTopInset: Double = 0 { didSet { systemInsetsChanged() } }
+
+    private var systemTop: Double { usesSystemInsets ? Double(scrollView.adjustedContentInset.top) : 0 }
+    private var systemBottom: Double { usesSystemInsets ? Double(scrollView.adjustedContentInset.bottom) : 0 }
+
+    public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        systemInsetsChanged()
+    }
+
+    private func systemInsetsChanged() {
+        guard usesSystemInsets else { return }
+        let top = systemTop + extraTopInset
+        let resting = abs(engine.offset) < 0.5 && !scrollView.isTracking && !scrollView.isDecelerating
+        if abs(engine.contentInsetTop - top) > 0.25 { engine.contentInsetTop = top }
+        // A list resting at its top stays there as the insets change (the bars and a search drawer arriving), as a
+        // UICollectionView's does: read from the offset UIKit had, the first insets put it under the drawer, which
+        // then closed over a list too short to reopen it (the empty Workspaces screen had no Search). Else the
+        // offset UIKit keeps (a drawer opening moves it by its height) is the engine's from the room's top.
+        if !resting {
+            settingOffset = true
+            engine.setOffset(Double(scrollView.contentOffset.y) + systemTop)
+            settingOffset = false
+        }
+        syncScrollView()
+        setNeedsRedraw()
+    }
+
     public func setSelection(_ ids: Set<String>, animated: Bool = true) {
         touch()
         engine.setSelection(ids, animated: animated)
@@ -258,13 +311,14 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// its own (anchoring, an animated scroll to a row, autoscroll) moves the scroll view, keeping a fling's
     /// momentum by moving it by the same amount.
     private func syncScrollView() {
-        let height = CGFloat(engine.contentHeight)
+        // With system insets UIKit adds them around the content: the engine's height includes them.
+        let height = CGFloat(max(0, engine.contentHeight - systemTop - systemBottom))
         settingOffset = true
         defer { settingOffset = false }
         if abs(scrollView.contentSize.height - height) > 0.5 || scrollView.contentSize.width != bounds.width {
             scrollView.contentSize = CGSize(width: bounds.width, height: height)
         }
-        let target = CGFloat(engine.offset)
+        let target = CGFloat(engine.offset - systemTop)
         if abs(scrollView.contentOffset.y - target) > 0.25 {
             scrollView.contentOffset.y = target
         }
@@ -274,7 +328,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !settingOffset else { return }
-        engine.setOffset(Double(scrollView.contentOffset.y))
+        engine.setOffset(Double(scrollView.contentOffset.y) + systemTop)
         startLink()
     }
 
@@ -414,6 +468,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                 element.accessibilityValue = info.isExpandable ? [info.value, info.isExpanded ? "expanded" : "collapsed"]
                     .compactMap { $0 }.joined(separator: ", ") : info.value
                 element.accessibilityHint = info.hint
+                element.accessibilityIdentifier = info.identifier
                 var traits: UIAccessibilityTraits = .button
                 if engine.selection.contains(row.id) { traits.insert(.selected) }
                 if info.isHeading { traits.insert(.header) }

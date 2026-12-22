@@ -62,6 +62,11 @@ final class ListStressRig: NSObject {
             await bench.run()
             return
         }
+        // The shared list bench (`CMUX_LIST_BENCH`, ~/Development/reports/metal-sidebar/PLAN.md) runs on its own.
+        if let bench = WorkspacesListBench.configured(shell: shell) {
+            Task { @MainActor in await bench.run() }
+            return
+        }
         // The Workspaces paging matrix (`CMUX_MOBILE_PAGING_MATRIX`, verify/paging-matrix/) runs on its own.
         if let matrix = WorkspacesPagingMatrixRig.configured(shell: shell) {
             await matrix.run()

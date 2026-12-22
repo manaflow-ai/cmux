@@ -85,6 +85,10 @@ public struct ListDrawItem: Sendable {
         case spinner
         /// A soft shadow: the rounded rect `frame` blurred by `blur`.
         case shadow
+        /// Three dots in a row centred in `frame`, each rising to full ink and a touch larger in turn, one cycle per
+        /// `period` seconds (CmuxSpinner's `.dots`, an agent at work); under Reduce Motion the dots hold a falling
+        /// ramp of ink and breathe.
+        case dots
     }
 
     public var kind: Kind
@@ -98,6 +102,7 @@ public struct ListDrawItem: Sendable {
     public var imageKey: String?
     public var lineWidth: CGFloat = 0
     public var sweep: CGFloat = 0
+    /// Seconds per turn (a spinner), per cycle (dots), or per sweep of a glyph run's shimmer (`shimmer`).
     public var period: CGFloat = 0
     public var blur: CGFloat = 0
     /// A clip in row coordinates, and the band (x from, x to) over which the item fades to nothing (a trailing
@@ -132,7 +137,8 @@ public final class ListRowDisplay: @unchecked Sendable {
     /// Text frames by name (`"title"`): where the host overlays a native text field to rename.
     public let textFrames: [String: CGRect]
     public let regions: [ListHitRegion]
-    /// Whether it draws a spinner (the frame loop keeps running while one is on screen).
+    /// Whether it draws something that moves on its own: a spinner, dots or a shimmer (the frame loop keeps
+    /// running while one is on screen).
     public let hasSpinner: Bool
 
     init(key: ListLayoutKey, height: CGFloat, items: [ListDrawItem], glyphs: [ListGlyph],
@@ -143,7 +149,7 @@ public final class ListRowDisplay: @unchecked Sendable {
         self.glyphs = glyphs
         self.textFrames = textFrames
         self.regions = regions
-        hasSpinner = items.contains { $0.kind == .spinner }
+        hasSpinner = items.contains { $0.kind == .spinner || $0.kind == .dots || ($0.kind == .glyphs && $0.period > 0) }
     }
 
     /// The index of the first item with `tag`.
@@ -291,6 +297,34 @@ public struct ListDisplayBuilder {
         item.rotation = phase
         item.tag = tag
         add(item)
+    }
+
+    /// Three dots centred in `frame` (an agent at work), one cycle per `period` seconds, every row's in step.
+    public mutating func dots(in frame: CGRect, color: ListColor, period: CGFloat = 1.4, opacity: CGFloat = 1,
+                              tag: ListTag = .none) {
+        var item = ListDrawItem(kind: .dots, frame: frame, color: color)
+        item.period = period
+        item.opacity = opacity
+        item.tag = tag
+        add(item)
+    }
+
+    /// A shimmer over `line` drawn at `origin`: the same glyphs in `color`, seen through a band that sweeps leading
+    /// to trailing once per `period` seconds, every row's in step (a working agent's status line). Nothing draws
+    /// under Reduce Motion.
+    public mutating func shimmer(_ line: ListTextLine, at origin: CGPoint, color: ListColor, period: CGFloat = 1.6,
+                                 opacity: CGFloat = 1) {
+        let baseline = context.snap(origin.y)
+        for run in line.runs {
+            let start = glyphs.count
+            glyphs.append(contentsOf: run.glyphs)
+            var item = ListDrawItem(kind: .glyphs, frame: CGRect(x: origin.x, y: baseline, width: line.width,
+                                                                 height: line.ascent + line.descent), color: color)
+            item.glyphRange = start..<glyphs.count
+            item.opacity = opacity
+            item.period = period
+            add(item)
+        }
     }
 
     /// A capsule badge (an unread count) whose right edge is at `trailingX`, centred on `centerY`. Returns its
