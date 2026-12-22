@@ -195,12 +195,8 @@ extension SidebarMetalList {
     /// line view laid out and displayed again in full for every row that changed (`needsDisplay`), 11% of the Metal
     /// rows' drawing in the n500 stream profile on cmux19.
     private func drawLine(_ slice: SidebarMetalLineSlice, into b: inout ListDisplayBuilder) {
-        var hasher = Hasher()
-        hasher.combine(slice)
-        hasher.combine(list?.effectiveAppearance.name.rawValue)
-        hasher.combine(b.context.appearance)
-        hasher.combine(b.context.scale)
-        let look = hasher.finalize()
+        let look = SidebarMetalLineLook(slice: slice, appearanceName: list?.effectiveAppearance.name.rawValue,
+                                        appearance: b.context.appearance, scale: b.context.scale)
         if let recording = lineLooks.recording(for: look) {
             b.replay(recording)
             counters.linesReplayed += 1

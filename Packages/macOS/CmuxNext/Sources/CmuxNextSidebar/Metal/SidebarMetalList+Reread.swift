@@ -13,46 +13,48 @@ import Foundation
 // Everything else it shows (hover, selection, rename, the card's riders) reaches the Metal list as `rowsChanged` or
 // `statesChanged`. A group header rolls up its members: its inputs are what it shows of them (`GroupHeaderRowView.Content`),
 // so a member's tick that changes no header's mark lays out no header. The other rows lay out again on every apply.
+/// What a row's drawing reads from the model besides its layout row (`SidebarMetalList.inputs(of:in:)`): the values,
+/// so a change is told by equality, never by a hash alone.
+enum SidebarMetalInputs: Hashable {
+    case group(GroupHeaderRowView.Content)
+    case workspace(SidebarWorkspace, WorkspaceRowContent?, selected: Bool, onScreen: Bool)
+}
+
+/// What every row's drawing reads from the whole list and the app (`SidebarMetalList.listInputs`), as values.
+struct SidebarMetalListInputs: Hashable {
+    var words: [String]
+    var flags: [Bool]
+    var titleSize: CGFloat
+    var revisions: [UInt64]
+}
+
 extension SidebarMetalList {
     /// What `key`'s drawing reads from the model besides its layout row, as `SidebarListView.configure` reads it; nil
     /// for a row that is laid out again on every apply.
-    func inputs(of key: SidebarRowKey, in list: SidebarListView) -> Int? {
+    func inputs(of key: SidebarRowKey, in list: SidebarListView) -> SidebarMetalInputs? {
         if case let .group(id) = key {
             // A header rolls up its members: what it shows of them is in its look, worked out as `configure` does.
             guard let row = list.displayed.row(for: key), let look = list.groupHeaderLook(id, row: row) else { return nil }
-            return look.content(row: row).hashValue
+            return .group(look.content(row: row))
         }
         guard case let .workspace(id) = key, let workspace = list.workspaces[id] else { return nil }
-        var hasher = Hasher()
-        hasher.combine(workspace)
-        hasher.combine(list.displayed.row(for: key)?.content)
-        hasher.combine(list.model.selection.contains(id))
-        hasher.combine(list.model.onScreen.contains(id))
-        return hasher.finalize()
+        return .workspace(workspace, list.displayed.row(for: key)?.content, selected: list.model.selection.contains(id),
+                          onScreen: list.model.onScreen.contains(id))
     }
 
     /// What every row's drawing reads from the whole list and the app (`SidebarListView.configure` and the row views):
     /// a change lays every row out again. The app-wide part is what the sidebar's observation reloads the list for
     /// (`SidebarView+Observation`) and a row view reads itself: the design settings, the section look, the session tree.
-    func listInputs(_ list: SidebarListView) -> Int {
-        var hasher = Hasher()
-        hasher.combine(String(describing: list.model.rowBadgeStyle))
-        hasher.combine(SidebarTunables.multiViewOn)
-        hasher.combine(list.showsFocusRing)
-        hasher.combine(String(describing: list.focusedGroup))
+    func listInputs(_ list: SidebarListView) -> SidebarMetalListInputs {
         let design = DesignSettings.shared
-        hasher.combine(String(describing: design.attention))
-        hasher.combine(String(describing: design.calmMode))
-        hasher.combine(String(describing: design.sidebarSections))
-        hasher.combine(String(describing: SidebarSectionTunables.currentLook))
-        hasher.combine(Motion.indicators.animatesLoops)
-        hasher.combine(SidebarStyle.titleFont.pointSize)
         let tree = SidebarSessionTree.shared
-        hasher.combine(tree.shapeRevision)
-        hasher.combine(tree.parentsRevision)
-        hasher.combine(tree.statesRevision)
-        hasher.combine(tree.pullRequestsRevision)
-        return hasher.finalize()
+        return SidebarMetalListInputs(
+            words: [String(describing: list.model.rowBadgeStyle), String(describing: list.focusedGroup),
+                    String(describing: design.attention), String(describing: design.calmMode),
+                    String(describing: design.sidebarSections), String(describing: SidebarSectionTunables.currentLook)],
+            flags: [SidebarTunables.multiViewOn, list.showsFocusRing, Motion.indicators.animatesLoops],
+            titleSize: SidebarStyle.titleFont.pointSize,
+            revisions: [tree.shapeRevision, tree.parentsRevision, tree.statesRevision, tree.pullRequestsRevision])
     }
 
     /// The held rows' marks a gesture paints with no apply (`configure`, `syncRowStates`): the hover pill, which a held

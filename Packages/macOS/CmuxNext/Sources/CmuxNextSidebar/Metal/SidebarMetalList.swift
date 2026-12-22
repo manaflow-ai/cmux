@@ -26,9 +26,9 @@ final class SidebarMetalList {
     /// One configured row view per row class, the row the Metal list lays out now (`template(for:)`).
     let templates = SidebarMetalTemplates()
     /// The rows' drawings by what they show (`SidebarMetalLooks`).
-    let looks = SidebarMetalLooks()
+    let looks = SidebarMetalLooks<SidebarMetalLook>()
     /// The group line slices' drawings by what they show (`drawLine`).
-    let lineLooks = SidebarMetalLooks()
+    let lineLooks = SidebarMetalLooks<SidebarMetalLineLook>()
     /// The group line view each line slice is drawn from.
     let lineTemplate = GroupLineView()
     /// Debug counters (the bench's counters).
@@ -77,8 +77,8 @@ final class SidebarMetalList {
     /// An apply read the model again (`applied`): the rows whose drawing reads what changed lay out again (`rereadRows`).
     private var reread = false
     /// The inputs each workspace row was drawn with, and the whole list's (`SidebarMetalList+Reread`).
-    var drawnInputs: [SidebarRowKey: Int] = [:]
-    var drawnListInputs: Int?
+    var drawnInputs: [SidebarRowKey: SidebarMetalInputs] = [:]
+    var drawnListInputs: SidebarMetalListInputs?
     private var movingWindow = false
     /// True while the list patches what rows show in `displayed` (`patchingContent`).
     private var patchingContent = false
