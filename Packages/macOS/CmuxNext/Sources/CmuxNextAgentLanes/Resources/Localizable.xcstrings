@@ -3213,6 +3213,137 @@
         }
       }
     },
+    "handlers.misc.failed.noSuchSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No such session: %1$@. If `cmux agent chats list` shows it as <harness>:%1$@, open it with `cmux agent chats open <harness>:%1$@`, then open the id it answers."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد جلسة بهذا المعرّف: %1$@. إذا أظهرها `cmux agent chats list` بالشكل <harness>:%1$@، فافتحها باستخدام `cmux agent chats open <harness>:%1$@`، ثم افتح المعرّف الذي يُرجعه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nema takve sesije: %1$@. Ako je `cmux agent chats list` prikazuje kao <harness>:%1$@, otvorite je sa `cmux agent chats open <harness>:%1$@`, pa otvorite ID koji vrati."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen sådan session: %1$@. Hvis `cmux agent chats list` viser den som <harness>:%1$@, så åbn den med `cmux agent chats open <harness>:%1$@`, og åbn derefter det id, den svarer med."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine solche Sitzung: %1$@. Wenn `cmux agent chats list` sie als <harness>:%1$@ zeigt, öffne sie mit `cmux agent chats open <harness>:%1$@` und öffne dann die zurückgegebene ID."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No existe la sesión %1$@. Si `cmux agent chats list` la muestra como <harness>:%1$@, ábrela con `cmux agent chats open <harness>:%1$@` y luego abre el id que devuelve."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune session %1$@. Si `cmux agent chats list` l’affiche comme <harness>:%1$@, ouvrez-la avec `cmux agent chats open <harness>:%1$@`, puis ouvrez l’identifiant renvoyé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessuna sessione %1$@. Se `cmux agent chats list` la mostra come <harness>:%1$@, aprila con `cmux agent chats open <harness>:%1$@`, poi apri l’id che restituisce."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セッション %1$@ はありません。`cmux agent chats list` に <harness>:%1$@ として表示される場合は、`cmux agent chats open <harness>:%1$@` で開き、返された ID を開いてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនមានវគ្គ %1$@ ទេ។ ប្រសិនបើ `cmux agent chats list` បង្ហាញវាជា <harness>:%1$@ សូមបើកវាដោយ `cmux agent chats open <harness>:%1$@` រួចបើក ID ដែលវាឆ្លើយតប។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 세션이 없습니다. `cmux agent chats list`에 <harness>:%1$@로 표시되면 `cmux agent chats open <harness>:%1$@`로 연 다음 반환된 ID를 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen slik økt: %1$@. Hvis `cmux agent chats list` viser den som <harness>:%1$@, åpner du den med `cmux agent chats open <harness>:%1$@` og deretter ID-en den svarer med."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brak sesji %1$@. Jeśli `cmux agent chats list` pokazuje ją jako <harness>:%1$@, otwórz ją poleceniem `cmux agent chats open <harness>:%1$@`, a potem otwórz zwrócony identyfikator."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não existe a sessão %1$@. Se `cmux agent chats list` a mostrar como <harness>:%1$@, abra-a com `cmux agent chats open <harness>:%1$@` e depois abra o id que ele retornar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет такого сеанса: %1$@. Если `cmux agent chats list` показывает его как <harness>:%1$@, откройте его командой `cmux agent chats open <harness>:%1$@`, затем откройте возвращённый идентификатор."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่มีเซสชัน %1$@ หาก `cmux agent chats list` แสดงเป็น <harness>:%1$@ ให้เปิดด้วย `cmux agent chats open <harness>:%1$@` แล้วเปิด ID ที่ได้กลับมา"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Böyle bir oturum yok: %1$@. `cmux agent chats list` bunu <harness>:%1$@ olarak gösteriyorsa `cmux agent chats open <harness>:%1$@` ile açın, ardından döndürdüğü kimliği açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Немає такого сеансу: %1$@. Якщо `cmux agent chats list` показує його як <harness>:%1$@, відкрийте його командою `cmux agent chats open <harness>:%1$@`, а потім відкрийте ідентифікатор, який вона поверне."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có phiên %1$@. Nếu `cmux agent chats list` hiển thị nó là <harness>:%1$@, hãy mở bằng `cmux agent chats open <harness>:%1$@`, rồi mở id được trả về."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有会话 %1$@。如果 `cmux agent chats list` 将其显示为 <harness>:%1$@，请用 `cmux agent chats open <harness>:%1$@` 打开，然后打开它返回的 ID。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有工作階段 %1$@。如果 `cmux agent chats list` 將其顯示為 <harness>:%1$@，請用 `cmux agent chats open <harness>:%1$@` 開啟，然後開啟它傳回的 ID。"
+          }
+        }
+      }
+    },
     "handlers.misc.failed.noPeerSession": {
       "extractionState": "manual",
       "localizations": {

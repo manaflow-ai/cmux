@@ -25,7 +25,7 @@ extension AgentTabStore {
     ///   - newTab: Shows the new tab page until it becomes a chat; the handler gets the terminal or browser choices and shortcut edits.
     ///   - spare: A prewarmed page (``makeSpare(_:)``) the new tab page adopts.
     ///   - linked: A `cmux://session/<id>` link opened it: its page refuses a session the daemon does not have instead of falling back.
-    ///   - adopt: The outside chat it resumes (`harness:agentSessionId`).
+    ///   - adopt: The outside chat it resumes (`harness:agentSessionId`); `harness`: the agent acpmux says `session` runs.
     ///   - idempotencyKey: The creation's key; a retry with it returns the same tab. Fresh by default.
     ///   - split: The tab opens in a new pane on that side of `pane` (`conversation-tab-split-v1`): one daemon
     ///     commit, shown at once in a provisional pane, never in `pane`'s strip.
@@ -33,7 +33,7 @@ extension AgentTabStore {
     /// - Throws: ``AgentTabRefusal`` when the pane cannot hold one (nothing is shown).
     func open(in pane: PaneID, of daemon: DaemonService, session: String? = nil, seed: AgentPaneSeedSource? = nil,
               newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
-              linked: Bool = false, adopt: AgentPaneAdopt? = nil, host: String? = nil,
+              linked: Bool = false, adopt: AgentPaneAdopt? = nil, host: String? = nil, harness: String? = nil,
               idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil,
               after previousCreate: ActionWork? = nil, revealTurn: String? = nil) throws -> AgentTabPending {
         guard let localHost, holdsTabs(daemon), reachable(daemon) else {
@@ -82,7 +82,7 @@ extension AgentTabStore {
             spare = nil
             record = AgentSessionRef(host: registry, hostName: remoteMachineName(daemon), session: remoteChild ? session : nil, harness: nil)
         } else {
-            record = AgentSessionRef(host: host ?? localHost, hostName: localHostName, session: session, harness: adopt?.harness)
+            record = AgentSessionRef(host: host ?? localHost, hostName: localHostName, session: session, harness: adopt?.harness ?? harness)
         }
         let provisional = ProvisionalTab()
         let key = provisional.id, snapshot = provisional.conversation(ConversationTabRef(agentSession: record))

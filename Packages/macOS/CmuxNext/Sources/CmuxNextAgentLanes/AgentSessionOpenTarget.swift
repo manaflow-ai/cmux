@@ -28,6 +28,17 @@ public struct AgentSessionOpenRefusal: Error, Equatable, CustomStringConvertible
     }
 }
 
+extension AgentSessionOpenRefusal {
+    /// This Mac's acpmux holds no session `session` (feedback restored-chats-dead): the open made a tab bound to it that
+    /// showed nothing and answered `ran: true`. A native Claude Code or Codex session that `cmux agent chats list` shows
+    /// becomes a chat with `cmux agent chats open <harness>:<id>`, whose new id then opens.
+    public static func noSuchSession(_ session: String) -> Self {
+        Self(description: String(format: String(localized: "handlers.misc.failed.noSuchSession",
+                                                 defaultValue: "No such session: %1$@. If `cmux agent chats list` shows it as <harness>:%1$@, open it with `cmux agent chats open <harness>:%1$@`, then open the id it answers.",
+                                                 bundle: .localizedModule), session))
+    }
+}
+
 extension AgentLaneStore {
     /// acpmux's id of the chat `session` names on this Mac (``AgentLocalSession``), so a tab never
     /// records a chat's name or its harness's session id, which the chat pane cannot find
