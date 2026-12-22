@@ -71,6 +71,23 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     /// App-level lifecycle notification shared by all surfaces.
     case lifecycle(Lifecycle)
 
+    // MARK: v2 helper runtime
+    /// A message addressed to one surface of a shared helper process. The
+    /// payload keeps the v1 message shape, so a v2 peer can route all of the
+    /// existing input, drawing and access messages without duplicating them.
+    case surface(id: String, message: RemoteLayerMessage)
+    /// Opens a surface in an already-running helper process.
+    case surfaceOpen(SurfaceOpen)
+    /// Closes one surface while leaving its helper process available to other
+    /// surfaces.
+    case surfaceClose(SurfaceClose)
+    /// Reports a surface lifecycle state.
+    case surfaceState(SurfaceState)
+    /// A helper asks cmux to create a pane for a new surface.
+    case surfaceRequest(SurfaceRequest)
+    /// App-level lifecycle notification shared by all surfaces.
+    case lifecycle(Lifecycle)
+
     case unknown(String)
 }
 

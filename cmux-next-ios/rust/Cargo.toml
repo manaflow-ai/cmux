@@ -67,6 +67,8 @@ url = "2"
 webrtc = "0.17"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
+# The acpmux channel's zstd stream (cmux-mobile-link stream_zstd.rs); the phone decodes, the Mac encodes.
+zstd = { version = "0.13", default-features = false }
 
 [patch.crates-io]
 # The phone link's tunnel TCP gets the same RFC 6928 initial window as cmux-tui

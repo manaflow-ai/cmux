@@ -40,3 +40,14 @@ extension AppearanceModeSetting {
                                   save: save, current: { current(of: app) }) { apply($0, to: app) }
     }
 }
+
+extension AppearanceModeSetting {
+    static func parseAppAppearance(_ root: JSONValue, into snapshot: inout CmuxConfigSnapshot) {
+        snapshot.appIcon = ColumnLayoutSettings.choice(root, AppIconMode.configPath, fallback: AppIconMode.fallback, diagnostics: &snapshot.diagnostics)
+        snapshot.appearanceMode = AppearanceModeSetting.parse(root, diagnostics: &snapshot.diagnostics)
+        snapshot.chromeStyle = ChromeStyleSetting.parse(root, diagnostics: &snapshot.diagnostics)
+        snapshot.iconTheme = NekoIconThemeSetting.parse(root, diagnostics: &snapshot.diagnostics)
+        snapshot.sidebarBorder = SidebarBorderSetting.parse(root, defaultShows: snapshot.chromeStyle.sidebarBorder ?? SidebarBorderSetting.borderDefault,
+                                                            diagnostics: &snapshot.diagnostics)
+    }
+}

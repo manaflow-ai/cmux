@@ -27,6 +27,8 @@ cmux-transport.workspace = true
 cmux-wg.workspace = true
 # One deflate stream over a channel's messages (src/stream_deflate.rs).
 flate2.workspace = true
+# One zstd stream over an acpmux channel's messages, 16 MiB window (src/stream_zstd.rs).
+zstd.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 reqwest.workspace = true

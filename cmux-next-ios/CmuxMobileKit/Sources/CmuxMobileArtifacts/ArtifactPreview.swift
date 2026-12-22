@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVKit
+import CmuxStreamingVideo
 import CmuxMobileDesign
 import CmuxSpinner
 import PDFKit
@@ -166,6 +167,8 @@ public struct ArtifactPreview: View {
             // A load replaced by another (a new artifact, a retry) is cancelled: after each
             // wait it writes nothing, so it never overwrites the newer preview.
             do {
+                // A video's start is timed from here, so one read whole first counts its read.
+                if artifact.kind == .video { StreamingVideo.markOpen() }
                 let loaded = try await source.load(artifact)
                 guard !Task.isCancelled else { return }
                 if case .image(let data) = loaded {
@@ -303,7 +306,9 @@ public struct ArtifactPreview: View {
     /// text get a local copy), the page for a link; nothing for folders.
     nonisolated static func shareItem(for content: ArtifactContent, artifact: TerminalArtifact) -> URL? {
         switch content {
-        case .file(let url), .quickLook(let url): return url
+        // A streamed video has no file to share until it is read whole.
+        case .file(let url): return StreamingVideo.isStream(url) ? nil : url
+        case .quickLook(let url): return url
         case .ownedFile(let file, _): return file.url
         case .web(let url): return url
         case .image(let data), .pdf(let data): return try? ArtifactLocalCopy.write(data, for: artifact)
@@ -428,14 +433,41 @@ struct AutoplayVideo: View {
     var body: some View {
         VideoPlayer(player: player)
             .background(.black)
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if StreamingVideoHUD.isEnabled, let player { VideoHUDView(player: player, url: url).padding(.top, 8).padding(.horizontal, 16) }
+            }
+            #endif
             .onAppear {
-                let player = AVPlayer(url: url)
+                // Every video plays through CmuxStreamingVideo: a large one streams as it plays.
+                let player = StreamingVideo.player(for: url)
                 self.player = player
                 player.play()
             }
             .onDisappear { player?.pause() }
     }
 }
+
+#if DEBUG
+/// The streaming runs' HUD over the preview's player (``StreamingVideoHUD``).
+private struct VideoHUDView: UIViewRepresentable {
+    let player: AVPlayer
+    let url: URL
+
+    func makeUIView(context: Context) -> StreamingVideoHUD {
+        let hud = StreamingVideoHUD()
+        hud.attach(player, url: url)
+        return hud
+    }
+
+    func updateUIView(_ view: StreamingVideoHUD, context: Context) {}
+
+    /// Wraps to the width it is given (its one line ran past the screen's edges).
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StreamingVideoHUD, context: Context) -> CGSize? {
+        uiView.sizeThatFits(CGSize(width: (proposal.width ?? 360), height: .greatestFiniteMagnitude))
+    }
+}
+#endif
 
 /// PDFKit with continuous vertical pages.
 struct PDFPreview: UIViewRepresentable {

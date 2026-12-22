@@ -168,11 +168,13 @@ struct RemoteLayerHelperDoctorTests {
     @Test func aVersionTwoHelperPassesInsideItsSurface() async throws {
         let helper = Helper("surfaces")
         let report = await doctor(helper, panes: RemoteLayerPanes()).run(RemoteLayerHelperApprovalTests.signed)
-        #expect(report.checks.filter { $0.name != "added" && $0.name != "seal" }.allSatisfy(\.passed), "\(report.checks)")
+        let failed = report.checks.filter { !$0.passed && $0.name != "added" && $0.name != "seal" }.map(\.name)
+        #expect(failed.isEmpty, "\(report.checks)")
         let messages = helper.received.withLock { $0 }
         #expect(messages.map(\.type).prefix(2) == ["hello", "surface.open"])
         #expect(messages.contains { $0.type == "ping" } && messages.contains { $0.type == "snapshot" })
         #expect(helper.surface.withLock { $0 } == RemoteLayerDoctorProbe.surfaceID)
+        #expect(report.checks.first { $0.name == "resize_fences" }?.detail.contains("version 2") == true)
     }
 
     @Test(arguments: ["silent", "missing", "order", "pid", "version", "zero"])
