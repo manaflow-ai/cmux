@@ -27,10 +27,6 @@ final class RemoteLayerPageService: InternalPageProvider {
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)
         }
-        // A helper's web link opens as one clicked in its pane does: the link settings, beside that pane.
-        panes.openLink = { url, background, view in
-            LinkRouter.shared.open(url, background: background, source: LinkRouter.shared.sourceTab(view))
-        }
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         // A helper's notification goes as `cmux notify`'s, on its tab (PROTOCOL.md, "Notifications and badges").
         panes.onNotify = { [weak services] key, name, title, body in guard let services else { return }; let pane = services.paneController(showingTab: key), note = RemoteLayerPanes.notification(name: name, title: title, body: body), surface = pane.flatMap { pane in services.pages.stripID(showing: key, in: pane).flatMap(pane.tab) }?.surface
