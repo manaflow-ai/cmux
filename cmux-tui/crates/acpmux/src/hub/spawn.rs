@@ -165,10 +165,10 @@ impl Hub {
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
-        // A remote-origin chat with no answer of its own (a phone or Web client started it; one
-        // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
-        // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
-        crate::agent_tools::remote_origin_answer(&mut p.env, meta.remote_origin);
+        // A stripped remote-origin chat with no answer of its own gets `off` (`agent_tools::left_out`);
+        // a Linux `vmBoundary` owner VM session that keeps agent tools keeps its own answer.
+        let stripped = self.remote_agent_tools_stripped(meta).await;
+        crate::agent_tools::remote_origin_answer(&mut p.env, stripped);
         // The person's per-agent switch (cmux#49395): a Claude Code or Codex chat switched off in
         // Settings > Agents gets the answer `off`.
         let agent = if crate::agent_tools::is_codex(meta, Some(&p)) {
