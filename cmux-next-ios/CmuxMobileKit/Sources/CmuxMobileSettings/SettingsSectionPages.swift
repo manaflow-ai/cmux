@@ -26,6 +26,7 @@ struct GeneralPage: View {
                     SettingsLabel("Compact workspace list", detail: "One line per workspace, as on the Mac.")
                 }
                 .accessibilityIdentifier("settings.compactWorkspaceList")
+                .settingsRow("general.compactWorkspaceList")
                 // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
                 SettingsFeatureRowList(placement: .general, context: context)
             } header: {
@@ -36,11 +37,13 @@ struct GeneralPage: View {
                     SettingsLabel("Haptic feedback")
                 }
                 .accessibilityIdentifier("settings.haptics")
+                .settingsRow("general.haptics")
                 if UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) {
                     NavigationLink(value: SettingsRoute.longPressMenus) {
                         SettingsLabel("Long-Press Menus")
                     }
                     .accessibilityIdentifier("settings.longPressMenus")
+                    .settingsRow("general.longPressMenus")
                 }
             } header: {
                 Text("Touch")
@@ -76,11 +79,13 @@ struct AppearancePage: View {
                         SettingsLabel("Match Mac theme")
                     }
                     .accessibilityIdentifier("settings.matchMacTheme")
+                    .settingsRow("appearance.matchMac")
                 }
                 NavigationLink(value: SettingsRoute.accentColor) {
                     SettingsLabel("Accent color", value: AccentColorPage.title(accents))
                 }
                 .accessibilityIdentifier("settings.accentColor")
+                .settingsRow("appearance.accent")
             } header: {
                 Text("Color")
             }
@@ -108,17 +113,19 @@ struct PrivacyPage: View {
                     SettingsLabel("Require Face ID", detail: "Face ID or your passcode opens cmux on this iPhone.")
                 }
                 .accessibilityIdentifier("settings.requireFaceID")
+                .settingsRow("privacy.faceID")
                 // Which Macs' folders this iPhone may browse (Browse Folders…'s first-use alert, Aziz 2026-12-04).
                 NavigationLink(value: SettingsRoute.folderAccess) {
                     SettingsLabel("Folders on Macs",
                                   value: FolderAccessPage.value(.shared, macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)))
                 }
                 .accessibilityIdentifier("settings.folderAccess")
+                .settingsRow("privacy.folders")
             } header: {
                 Text("This iPhone")
             }
             Section {
-                DiagnosticsSharingRow()
+                DiagnosticsSharingRow().settingsRow("privacy.diagnostics")
             } footer: {
                 DiagnosticsSharingPolicyLink()
             }
@@ -167,19 +174,25 @@ struct AboutPage: View {
             Section {
                 // The brands' own logos, drawn as the pages' line icons are.
                 LinkRow("Join the cmux Discord", glyph: .brand("BrandDiscord"), url: "https://discord.gg/xsgFEVrWCZ")
+                    .settingsRow("about.discord")
                 LinkRow("Follow @cmux on X", glyph: .brand("BrandX"), url: "https://x.com/cmux")
+                    .settingsRow("about.x")
                 LinkRow("cmux on GitHub", glyph: .brand("BrandGitHub"), url: "https://github.com/manaflow-ai/cmux")
+                    .settingsRow("about.github")
             } header: {
                 Text("Community")
             }
             Section {
                 LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
+                    .settingsRow("about.terms")
                 LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
+                    .settingsRow("about.privacyPolicy")
                 NavigationLink(value: SettingsRoute.acknowledgements) {
                     // An icon like the Legal links beside it, so the card's titles start at one x.
                     SettingsLabel(verbatim: String(localized: "Acknowledgements"), action: "heart")
                 }
                 .accessibilityIdentifier("settings.acknowledgements")
+                .settingsRow("about.acknowledgements")
             } header: {
                 Text("Legal")
             }

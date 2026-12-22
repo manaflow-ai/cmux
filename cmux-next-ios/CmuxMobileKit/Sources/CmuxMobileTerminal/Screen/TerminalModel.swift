@@ -701,6 +701,13 @@ public final class TerminalModel {
         controller?.presentFind()
     }
 
+    /// Find… with `words` searched for already.
+    public func showFind(_ words: String) {
+        findQuery = words
+        controller?.presentFind()
+        controller?.findQueryChanged(words)
+    }
+
     /// Hide Find Bar (the bar's close button, Escape).
     public func hideFind() {
         controller?.dismissFind()
@@ -719,7 +726,7 @@ public final class TerminalModel {
     var findFocusRequest = 0
 
     /// The bar's arrows and Return.
-    func findStep(forward: Bool) {
+    public func findStep(forward: Bool) {
         controller?.findStep(forward: forward)
     }
 

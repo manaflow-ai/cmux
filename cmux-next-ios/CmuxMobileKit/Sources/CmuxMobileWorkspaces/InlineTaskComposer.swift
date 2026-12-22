@@ -155,6 +155,12 @@ struct InlineTaskComposer: View {
         .onChange(of: expanded) { _, now in
             if focused != now { focused = now }
         }
+        // Asked for from elsewhere (voice's "new task"): open, with nothing sent.
+        .onChange(of: creator.composerRequest, initial: true) { _, asked in
+            guard asked != creator.composerRequestTaken else { return }
+            creator.composerRequestTaken = asked
+            if unavailable == nil { focused = true }
+        }
         // A start the Mac refused gives the draft back to the creator, with the Mac's words.
         .onChange(of: creator.taskRefusal, initial: true) { _, why in
             if let why { failure = why }

@@ -34,6 +34,8 @@ cmux-terminal-sizing.workspace = true
 cmux-terminal-prediction.workspace = true
 # The VNC client's rules for CmuxVNC (src/vnc.rs: `vnc_json`).
 cmux-vnc.workspace = true
+# Spoken commands of the silent voice mode (src/voice_command.rs).
+cmux-voice-command.workspace = true
 cmux-window-rules.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

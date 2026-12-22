@@ -1,0 +1,28 @@
+{
+  "id": "voice-control-drives-the-app",
+  "title": "Voice control (features.voiceControl) goes to every tab, workspace, tab of a workspace, setting row and chat panel by what is said, opens a new tab after asking which kind, scrolls, takes over when the person speaks again, stops in the background, and says why on its bar when it cannot listen; it never speaks, and closing, deleting, sending, stopping, merging and signing out are refused with nothing changed",
+  "source": [
+    "aziz:2026-12-21-chief-voice-control"
+  ],
+  "kit": [
+    "CmuxMobileVoiceTests/VoiceAllowlistTests",
+    "CmuxMobileVoiceTests/VoiceControlTests",
+    "CmuxMobileShellTests/ShellVoiceNavigatorTests"
+  ],
+  "ui": [
+    "VoiceControlUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Control/",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellVoiceNavigator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/VoiceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/VoiceControlHost.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPlaces.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsSpotlight.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacePageOnScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefPlaces.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/VoiceControlLauncher.swift",
+    "cmux-tui/crates/cmux-voice-command/",
+    "cmux-next-ios/UITests/VoiceControlUITests.swift"
+  ]
+}

@@ -73,6 +73,9 @@ let package = Package(
         .package(path: "../../Packages/Shared/CmuxSpinner"),
         // The one Chief list rule, shared with the Mac's Home.
         .package(path: "../../Packages/Shared/CmuxChiefList"),
+        // Voice control's speech model on the phone (ParakeetSpeechModel). Without its default traits: no
+        // text to speech and no speaker recognition are built.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: []),
         // The Mac chrome's colors from a terminal theme (ThemeTokens.derive): the phone derives the
         // same palette from the theme its Mac sends, or from its cached copy offline (ask-87d30da8e5).
         .package(path: "../../Packages/Shared/CmuxTheme"),
@@ -261,6 +264,7 @@ let package = Package(
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxMobileChief",
                 "CmuxMobileDesign",
+                .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
                 "CmuxMobileModel",
                 "CmuxMobileRealtime",
                 .product(name: "CmuxChiefVoiceCore", package: "CmuxChiefVoiceCore"),
@@ -269,6 +273,7 @@ let package = Package(
                 .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
                 // The process's libwebrtc field trials (WebRTCFieldTrials), set before the call's factory.
                 .product(name: "CmuxVNCWebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
+                .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.iOS])),
                 // libwebrtc for live Chief calls: CmuxVNCWebRTC's, the one build the app links.
                 .product(name: "WebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
             ],

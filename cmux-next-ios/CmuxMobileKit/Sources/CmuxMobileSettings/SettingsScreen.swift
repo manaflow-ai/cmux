@@ -405,7 +405,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         }
     }
 
-    @ViewBuilder private func destination(_ route: SettingsRoute) -> some View {
+    /// A pushed page, which scrolls to the row ``SettingsSpotlight`` points at.
+    private func destination(_ route: SettingsRoute) -> some View {
+        SettingsSpotlightPage { page(route) }
+    }
+
+    @ViewBuilder private func page(_ route: SettingsRoute) -> some View {
         switch route {
         case .account: AccountPage(auth: auth, directory: directory)
         case .team:

@@ -209,6 +209,11 @@ public struct WorkspaceScreen: View {
                 source.openedTab = nil
                 if showsGrid { showsGrid = false }
             }
+            .onChange(of: source.gridRequest) { _, shown in
+                guard let shown else { return }
+                source.gridRequest = nil
+                if showsGrid != shown { showsGrid = shown }
+            }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
             .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
@@ -238,6 +243,7 @@ public struct WorkspaceScreen: View {
                 }
                 source.openWorkspace = openWorkspace
                 source.opened()
+                WorkspacePageOnScreen.shared.appeared(source)
                 #if DEBUG
                 if CommandLine.arguments.contains("-cmux-mobile-toast-demo") { source.showDemoToast() }
                 #endif
@@ -245,7 +251,10 @@ public struct WorkspaceScreen: View {
             // The grid's view stays "visible" in the background: its refresh stops here.
             // Inactive (Control Center, the app switcher's first moment) still shows it.
             .onChange(of: scenePhase) { _, phase in source.sceneActiveChanged(phase != .background) }
-            .onDisappear { source.screenDisappeared() }
+            .onDisappear {
+                WorkspacePageOnScreen.shared.left(source)
+                source.screenDisappeared()
+            }
             #if DEBUG
             .onChange(of: director.serial) { run(director.command) }
             #endif

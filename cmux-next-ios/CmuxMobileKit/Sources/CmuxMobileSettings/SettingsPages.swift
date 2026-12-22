@@ -343,6 +343,7 @@ struct TerminalPage: View {
                 Stepper(value: $settings.terminalFontSize, in: CmuxMobilePreferences.terminalFontSizes) {
                     SettingsLabel("Font size", value: "\(settings.terminalFontSize) pt")
                 }
+                .settingsRow("terminal.fontSize")
                 TerminalFontPreview(size: CGFloat(settings.terminalFontSize))
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             } header: {
@@ -353,20 +354,25 @@ struct TerminalPage: View {
                     SettingsLabel("Terminal Size When Shared", detail: "Which device controls a shared terminal's size.")
                 }
                 .accessibilityIdentifier("settings.terminalSizing")
+                .settingsRow("terminal.sizing")
                 Toggle(isOn: $settings.predictiveEcho) {
                     SettingsLabel("Predictive echo", detail: "On a slow connection, typing shows at once, underlined until the remote confirms it.")
                 }
                 .accessibilityIdentifier("settings.predictiveEcho")
+                .settingsRow("terminal.predictiveEcho")
                 Toggle(isOn: $settings.terminalJumpToBottom) {
                     SettingsLabel("Jump to Bottom Button", detail: "Above the composer when you scroll up. Full-screen apps such as vim never show it.")
                 }
                 .accessibilityIdentifier("settings.terminalJumpToBottom")
+                .settingsRow("terminal.jumpToBottom")
             } header: {
                 Text("Session")
             }
             Section {
                 Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines") }
+                    .settingsRow("terminal.wrapCode")
                 Toggle(isOn: $settings.keyClicks) { SettingsLabel("Key clicks", detail: "Follows the silent switch.") }
+                    .settingsRow("terminal.keyClicks")
             } header: {
                 Text("Code")
             }
@@ -425,12 +431,14 @@ struct ComposerPage: View {
                 Toggle(isOn: $settings.dismissKeyboardAfterSend) {
                     SettingsLabel("Dismiss keyboard after sending")
                 }
+                .settingsRow("composer.dismissKeyboard")
                 Picker(selection: $settings.followUp) {
                     ForEach(FollowUpBehavior.allCases) { Text($0.title).tag($0) }
                 } label: {
                     SettingsLabel("Follow-up while running")
                 }
                 .pickerStyle(.menu)
+                .settingsRow("composer.followUp")
             } footer: {
                 // The Mac's Toggle Prompt Queueing: Send steers either way, as the Mac's Return does.
                 Text("Send steers the running turn. With Queue, a long press on Send can queue a message for after the turn; with Steer, that steers too.")
@@ -444,6 +452,7 @@ struct ComposerPage: View {
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.composer.newTaskLaunch")
+                .settingsRow("composer.newTaskLaunch")
             } footer: {
                 Text("The composer at the bottom of Workspaces starts an agent chat, or the agent's command line in a terminal.")
             }
@@ -492,6 +501,7 @@ struct NotificationsPage: View {
                     SettingsLabel("Allow notifications", value: permission?.title)
                 }
                 .accessibilityIdentifier("settings.notifications.allow")
+                .settingsRow("notifications.allow")
             } footer: {
                 if !push {
                     Text("Chief alerts require cmux to stay running.")
@@ -538,7 +548,7 @@ struct NotificationsPage: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
-                Text("Notify me")
+                Text("Notify me").id("notifications.level")
             } footer: {
                 if off { Text("Enable notifications in iOS Settings.") }
             }
@@ -550,6 +560,7 @@ struct NotificationsPage: View {
                             SettingsLabel("\(mac.name)")
                         }
                         .accessibilityIdentifier("settings.notifications.mac.\(mac.id)")
+                        .settingsRow("notifications.mac.\(mac.id)")
                     }
                 } header: {
                     Text("Macs")
@@ -558,6 +569,7 @@ struct NotificationsPage: View {
             Section {
                 Toggle(isOn: settings.notifyPreviews) { SettingsLabel("Show previews") }
                     .accessibilityIdentifier("settings.notifications.previews")
+                    .settingsRow("notifications.previews")
             } footer: {
                 Text(self.settings.notifyPreviews
                     ? "Notifications include the question or recent output."
@@ -631,14 +643,17 @@ struct TransportPage: View {
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.transport.ultra")
+                .settingsRow("connection.ultra")
                 Toggle(isOn: $settings.alignKeepalives) {
                     SettingsLabel("Align keepalives", detail: "Sends every connection's keepalive together, every 10 seconds, so the radio wakes once instead of once per connection.")
                 }
                 .accessibilityIdentifier("settings.transport.alignKeepalives")
+                .settingsRow("connection.keepalives")
                 Toggle(isOn: $settings.agentCLIHybrid) {
                     SettingsLabel("Agent CLI Screen Changes", detail: "A terminal running an agent CLI such as Claude Code or Codex arrives as only the parts of its screen that changed, at most 10 times a second. It looks the same and uses less data.")
                 }
                 .accessibilityIdentifier("settings.transport.agentCLIHybrid")
+                .settingsRow("connection.agentScreen")
             } header: {
                 Text("Performance")
             } footer: {
@@ -904,6 +919,18 @@ struct Acknowledgement: Sendable {
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
             Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ] }
+    ] + voice }
+
+    /// Voice control's, in the builds that have a microphone use.
+    private static var voice: [Group] {
+        #if DEBUG
+        [Group(title: "Voice", items: [
+            Acknowledgement("FluidAudio", "Apache 2.0", "Runs the speech model on this iPhone", "https://github.com/FluidInference/FluidAudio"),
+            Acknowledgement("Parakeet Realtime EOU", "NVIDIA Open Model License", "Speech recognition", "https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1"),
+        ])]
+        #else
+        []
+        #endif
+    }
 }
 #endif

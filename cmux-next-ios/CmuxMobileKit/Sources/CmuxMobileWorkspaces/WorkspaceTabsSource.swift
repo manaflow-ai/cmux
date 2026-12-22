@@ -1162,6 +1162,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// A tab the Mac just created and this phone made active: the screen leaves the
     /// grid for it, then clears this.
     public var openedTab: TabsKitTab.ID?
+    /// Asks the screen to show or leave its tab grid (voice); the screen clears it.
+    var gridRequest: Bool?
 
     /// Asks the Mac for the tab and waits for it. Nothing is added here before the Mac
     /// answers; a refusal changes nothing and draws no card, alert or toast (Aziz, I37). The Mac's

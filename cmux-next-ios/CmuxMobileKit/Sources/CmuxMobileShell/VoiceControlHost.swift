@@ -1,0 +1,118 @@
+#if os(iOS) && DEBUG
+import CmuxMobileChief
+import CmuxMobileModel
+import CmuxMobileVoice
+import SwiftUI
+import UIKit
+
+/// Voice control over the signed-in shell: what it drives, when it must not listen, and its bar. DEBUG and
+/// Demo only, as every microphone use is (`VoiceBuild`), and behind its developer switch.
+struct VoiceControlHost: ViewModifier {
+    let shell: ShellModel
+    let endOtherAudio: @MainActor () -> Void
+    private let control = VoiceControl.shared
+    @State private var bar = VoiceControlWindow()
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(UnfinishedFeature.voiceControl.switchKey) private var stored = ""
+
+    private var installed: Bool { UnfinishedFeature.voiceControl.isEnabled(stored: stored) && shell.auth.isSignedIn }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: installed, initial: true) { _, on in
+                control.endOtherAudio = endOtherAudio
+                control.openMicrophoneSettings = {
+                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                    UIApplication.shared.open(url)
+                }
+                VoiceControlLauncher.shared.handler = on ? { [control] in control.toggle() } : nil
+                control.install(on ? ShellVoiceNavigator(shell: shell) : nil, listener: on ? VoiceListeners.make : nil)
+                if on, VoiceListeners.startsAtLaunch { control.start() }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in control.set(.background, phase == .background) }
+            .onChange(of: NotificationRouter.shared.appLocked, initial: true) { _, locked in control.set(.locked, locked) }
+            .onChange(of: control.isOn, initial: true) { _, on in bar.show(on, control: control) }
+            .onDisappear {
+                VoiceControlLauncher.shared.handler = nil
+                control.install(nil, listener: nil)
+                bar.show(false, control: control)
+            }
+    }
+}
+
+/// The bar's own window, over the app's sheets (voice opens some, and the bar is all it answers with) and
+/// under its alerts and the app lock. It takes only the touches on the bar and never the keyboard.
+@MainActor
+final class VoiceControlWindow {
+    private var window: UIWindow?
+
+    func show(_ shown: Bool, control: VoiceControl) {
+        guard shown else {
+            window?.isHidden = true
+            window = nil
+            return
+        }
+        guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState != .unattached }) else { return }
+        let window = PassThroughWindow(windowScene: scene)
+        window.windowLevel = .normal + 1
+        window.backgroundColor = .clear
+        window.rootViewController = VoiceControlBarController(control: control)
+        window.isHidden = false
+        self.window = window
+    }
+
+    private final class PassThroughWindow: UIWindow {
+        override var canBecomeKey: Bool { false }
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            let hit = super.hitTest(point, with: event)
+            return hit === rootViewController?.view || hit === self ? nil : hit
+        }
+    }
+}
+
+/// The bar at the top of a clear page, as tall as its content.
+private final class VoiceControlBarController: UIViewController {
+    private let bar: UIHostingController<VoiceControlBar>
+
+    init(control: VoiceControl) {
+        bar = UIHostingController(rootView: VoiceControlBar(control: control))
+        bar.sizingOptions = .intrinsicContentSize
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The app under it decides the status bar and the rotation.
+    private var under: UIViewController? {
+        view.window?.windowScene?.windows.first { $0.windowLevel == .normal && $0 !== view.window }?.rootViewController
+    }
+    override var preferredStatusBarStyle: UIStatusBarStyle { under?.preferredStatusBarStyle ?? .default }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { under?.supportedInterfaceOrientations ?? .all }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        addChild(bar)
+        bar.view.backgroundColor = .clear
+        bar.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar.view)
+        NSLayoutConstraint.activate([
+            bar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
+            bar.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bar.view.widthAnchor.constraint(equalTo: view.widthAnchor).withPriority(.defaultHigh),
+            bar.view.widthAnchor.constraint(lessThanOrEqualToConstant: 544),
+        ])
+        bar.didMove(toParent: self)
+    }
+}
+
+private extension NSLayoutConstraint {
+    func withPriority(_ priority: UILayoutPriority) -> NSLayoutConstraint {
+        self.priority = priority
+        return self
+    }
+}
+#endif

@@ -11,6 +11,7 @@ extension SettingsFeatureRows {
                 SettingsLabel(verbatim: "Performance")
             }
             .accessibilityIdentifier("settings.developer.performance")
+            .settingsRow("developer.performance")
         )
         #else
         return AnyView(EmptyView())

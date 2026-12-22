@@ -1,0 +1,169 @@
+import CmuxMobileAuth
+import CmuxMobileModel
+import CmuxMobileVoice
+import CmuxMobileWorkspaces
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileSettings
+@testable import CmuxMobileShell
+
+#if os(iOS)
+/// Voice's requests through the shell's own navigation: every tab, workspace and setting is reached, and nothing
+/// it does leaves the store or the settings different.
+@MainActor @Suite(.serialized) struct ShellVoiceNavigatorTests {
+    private func shell() -> ShellModel {
+        let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
+                                            devTag: nil, devBuild: false)
+        let defaults = UserDefaults(suiteName: "ShellVoiceNavigatorTests-\(UUID().uuidString)")!
+        return ShellModel(store: .mock(), auth: auth, settings: SettingsStore(defaults: defaults), sidebar: SidebarModel(),
+                          lastOpen: LastOpenMemory(load: { nil }, save: { _ in }), feedEnabled: false)
+    }
+
+    private func navigator(_ shell: ShellModel) -> ShellVoiceNavigator {
+        ShellVoiceNavigator(shell: shell, page: WorkspacePageOnScreen(), screen: { nil })
+    }
+
+    @Test func everyRootTabIsReached() async {
+        let shell = shell()
+        shell.feedEnabled = true
+        let voice = navigator(shell)
+        for tab in RootTab.allCases {
+            let command: VoiceCommand
+            switch tab {
+            case .chief: command = .showChief
+            case .workspaces: command = .showWorkspaces
+            case .feed: command = .showFeed
+            case .settings: command = .showSettings
+            case .search: command = .searchWorkspaces
+            }
+            guard case .done = await voice.perform(VoiceRequest(command)) else { Issue.record("\(tab)"); continue }
+            await shell.navigationSettled()
+            #expect(shell.tab == (tab == .search ? .workspaces : tab))
+        }
+        #expect(shell.workspacesSearchRequest == 1)
+    }
+
+    @Test func aHiddenFeedIsNotOffered() async {
+        let shell = shell()
+        shell.feedEnabled = false
+        #expect(!navigator(shell).offers().commands.contains(.showFeed))
+        guard case .unavailable = await navigator(shell).perform(VoiceRequest(.showFeed)) else { return #expect(Bool(false)) }
+    }
+
+    @Test func everyWorkspaceIsNamedAndOpens() async {
+        let shell = shell()
+        let voice = navigator(shell)
+        let named = voice.offers().named[.workspace] ?? []
+        #expect(Set(named.map(\.id)) == Set(shell.store.activeWorkspaces.map(\.id)))
+        for workspace in named.prefix(4) {
+            _ = await voice.perform(VoiceRequest(.openWorkspace, target: workspace))
+            await shell.navigationSettled()
+            #expect(shell.tab == .workspaces)
+            #expect(shell.workspacesPath.map(\.id) == [workspace.id])
+        }
+    }
+
+    /// Every page of Settings this launch shows has a place, and asking for each place pushes its pages.
+    @Test func everySettingIsReachedAndNoneIsChanged() async {
+        let shell = shell()
+        let voice = navigator(shell)
+        let before = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        let places = SettingsPlaces.all(store: shell.store, screenSharing: false, cloud: false)
+        let offered = voice.offers().named[.setting] ?? []
+        #expect(Set(offered.map(\.id)) == Set(places.map(\.id)))
+        #expect(Set(places.map(\.id)).count == places.count, "ids are unique")
+        for place in places {
+            _ = await voice.perform(VoiceRequest(.changeSetting, target: VoiceNamed(id: place.id, name: place.title)))
+            await shell.navigationSettled()
+            #expect(shell.tab == .settings)
+            #expect(shell.settingsPath == place.path, "\(place.id)")
+        }
+        #expect(before.isEqual(to: UserDefaults.standard.dictionaryRepresentation()), "voice changed a setting")
+    }
+
+    /// A route added to Settings must have a place, or be named here as hidden in this launch.
+    @Test func everySettingsRouteHasAPlace() {
+        let shell = shell()
+        let reached = Set(SettingsPlaces.all(store: shell.store, screenSharing: true, cloud: true, push: true).flatMap(\.path))
+        let mac = MacRoster.acrossTeams(shell.store.teams, activeTeamID: shell.store.activeTeamID)[0].id
+        let routes: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .composer, .notifications, .acknowledgements, .help,
+                                       .browser, .browserSignInsMac(mac), .folderAccess, .folderAccessMac(mac), .terminalSizing,
+                                       .terminalSizingMac(mac), .screenSharing, .accentColor, .general, .appearance, .privacy, .developer,
+                                       .about, .devSwitches, .feature("performance"), .feature("sessionTimeline")]
+        for route in routes { #expect(reached.contains(route), "\(route)") }
+        // The compiler asks for a new case here.
+        for route in routes {
+            switch route {
+            case .account, .team, .transport, .devices, .terminal, .composer, .notifications, .acknowledgements, .help, .browser,
+                 .browserSignInsMac, .folderAccess, .folderAccessMac, .terminalSizing, .terminalSizingMac, .screenSharing, .accentColor,
+                 .general, .appearance, .privacy, .developer, .about, .devSwitches, .feature: break
+            // Shown only behind their gates (SettingsSearchIndexTests).
+            case .chiefCalls, .cloudMachines, .automations, .longPressMenus, .internalSettings: break
+            }
+        }
+    }
+
+    @Test func nothingItDoesChangesTheAccount() async {
+        let shell = shell()
+        let voice = navigator(shell)
+        let before = (shell.store.workspaces, shell.store.teams.map(\.id))
+        let offers = voice.offers()
+        for command in VoiceCommand.allCases where ![.newTabOfKind, .switchTeam, .pick, .cancel, .end, .showHelp].contains(command) {
+            let slot = VoiceSlot.allCases.first { command.slots.contains($0) }
+            _ = await voice.perform(VoiceRequest(command, target: slot.flatMap { offers.named[$0]?.first }, number: 1, text: "word"))
+            await shell.navigationSettled()
+        }
+        #expect(shell.store.workspaces.map(\.id) == before.0.map(\.id))
+        #expect(shell.store.workspaces.map(\.tabStubs) == before.0.map(\.tabStubs))
+        #expect(shell.store.teams.map(\.id) == before.1)
+        #expect(shell.auth.isSignedIn)
+    }
+
+    @Test func behindTheAppLockItDoesNothing() async {
+        let shell = shell()
+        NotificationRouter.shared.appLocked = true
+        defer { NotificationRouter.shared.appLocked = false }
+        let was = shell.tab
+        guard case .unavailable = await navigator(shell).perform(VoiceRequest(.showSettings)) else { return #expect(Bool(false)) }
+        #expect(shell.tab == was)
+    }
+
+    /// An alert, or a sheet that must be answered, is the person's: voice neither answers it nor puts it away.
+    @Test func aQuestionOnScreenStaysTheirs() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let must = UIViewController()
+        must.isModalInPresentation = true
+        root.present(must, animated: false)
+        let screen = VoiceScreen(root: root)
+        #expect(screen.cover == .question)
+        #expect(await screen.dismissSheet() == false)
+        #expect(root.presentedViewController === must)
+    }
+
+    @Test func scrollingFindsTheMainListAndItsEnds() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let list = UIScrollView(frame: CGRect(x: 0, y: 100, width: 390, height: 700))
+        list.contentSize = CGSize(width: 390, height: 3000)
+        list.contentInsetAdjustmentBehavior = .never
+        let strip = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
+        strip.contentSize = CGSize(width: 2000, height: 100)
+        root.view.addSubview(list)
+        root.view.addSubview(strip)
+        let screen = VoiceScreen(root: root)
+        #expect(screen.mainScrollView === list)
+        #expect(screen.scroll(.top) == .atEnd)
+        #expect(screen.scroll(.down) == .moved)
+        list.isScrollEnabled = false
+        #expect(screen.scroll(.down) == .nothing)
+    }
+}
+#endif
