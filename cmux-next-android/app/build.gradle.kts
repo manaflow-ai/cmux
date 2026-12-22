@@ -16,6 +16,15 @@ fun publicConstant(key: String): String =
     Regex(Regex.escape(key) + """\s*("[a-zA-Z0-9_.-]+")""").find(publicConfig)?.groupValues?.get(1)
         ?: error("Cannot resolve the shared public auth setting $key")
 
+// A tag changes inlined BuildConfig constants in app and test code. A non-file
+// input makes Gradle invalidate incremental Kotlin outputs when the tag changes.
+val debugTag = providers.gradleProperty("cmuxTag")
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.startsWith("compileDebug")) {
+        inputs.property("cmuxDebugTag", debugTag.orElse(""))
+    }
+}
+
 val coreDir = rootProject.file(".generated/ffi")
 val linkDir = rootProject.file(".generated/link-ffi")
 val fcmProjectId = providers.gradleProperty("fcmProjectId").orNull.orEmpty()
@@ -45,7 +54,7 @@ android {
     }
     buildTypes {
         debug {
-            val tag = providers.gradleProperty("cmuxTag").orNull
+            val tag = debugTag.orNull
             if (tag != null) {
                 // Match scripts/lib/mobile-attach.sh and protect the untagged Android build's space.
                 require(tag.length <= 64 && tag.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*")) &&

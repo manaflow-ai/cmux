@@ -19,7 +19,9 @@ import org.junit.Test
 
 class IdentityPresenceTest {
     @Test fun presenceUsesTheInstalledBuildsOwnSpace() {
-        val id = BuildConfig.APPLICATION_ID
+        // Read the generated class independently of Kotlin's inlined constants.
+        val id = BuildConfig::class.java.getField("APPLICATION_ID").get(null) as String
+        assertEquals(id, BuildConfig.APPLICATION_ID)
         val expected = when {
             !BuildConfig.DEBUG -> {
                 assertEquals("dev.cmux.android", id)

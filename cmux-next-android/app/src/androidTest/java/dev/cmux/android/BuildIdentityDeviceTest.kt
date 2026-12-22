@@ -14,7 +14,9 @@ class BuildIdentityDeviceTest {
         val runner = InstrumentationRegistry.getInstrumentation()
         val app = runner.targetContext
         val id = app.packageName
-        val label = if (id == "dev.cmux.android") "cmux" else "cmux " + id.substringAfterLast('.').drop(1).replace('_', '-')
+        val tag = if (id == "dev.cmux.android") null else id.substringAfterLast('.').drop(1).replace('_', '-')
+        val label = if (tag == null) "cmux" else "cmux $tag"
+        assertEquals("dev:" + (tag ?: "android-parity"), IdentityHttp.buildSpace)
         assertEquals(BuildConfig.APPLICATION_ID, id)
         assertEquals("$id.test", runner.context.packageName)
         assertEquals(label, app.packageManager.getApplicationLabel(app.applicationInfo).toString())
