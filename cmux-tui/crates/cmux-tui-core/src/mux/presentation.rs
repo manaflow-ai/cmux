@@ -21,7 +21,7 @@ mod frontend_browser_history;
 #[cfg(test)]
 mod git_head_probe;
 mod git_heads;
-use decoration_walks::surface_directories_in_state;
+use decoration_walks::placed_directories;
 pub(super) use git_heads::GitHeadCache;
 
 /// Per-snapshot data the tree serializer adds to the live [`State`]:
@@ -74,7 +74,7 @@ impl PendingTerminal {
     }
 }
 
-/// The directory a PTY tab presents (the shell's OSC 7 report, or its launch
+/// The directory a PTY tab presents (the live checkout, shell report or launch
 /// directory) and the git HEAD of the repository containing it, resolved on
 /// the machine that hosts the PTY.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -311,7 +311,7 @@ impl Mux {
         let presentation = self.presentation_snapshot();
         let (notifications, directories) = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            (self.surface_notifications_in_state(&state), surface_directories_in_state(&state))
+            (self.surface_notifications_in_state(&state), placed_directories(self, &state))
         };
         let directories = self.resolve_tab_directories(directories, true);
         let pending_terminals = self.pending_terminals_snapshot();
@@ -377,11 +377,11 @@ impl Mux {
                     Some(ContentPublicId::Terminal(terminal)) => Some(terminal),
                     _ => None,
                 };
-                // As surface_notifications_in_state and surface_directories_in_state.
+                // As surface_notifications_in_state and placed_directories.
                 let notification = match state.surfaces.get(surface_id) {
                     Some(surface) => {
                         if state.pane_of(*surface_id).is_some()
-                            && let Some(directory) = surface.presented_directory()
+                            && let Some(directory) = self.tab_directory(surface)
                         {
                             directories.push((*surface_id, directory));
                         }
@@ -440,7 +440,7 @@ impl Mux {
     #[track_caller]
     pub(crate) fn tree_decorations_placing(&self, placing: &Surface) -> TreeDecorations {
         let mut decorations = self.tree_decorations();
-        if let Some(directory) = placing.presented_directory() {
+        if let Some(directory) = self.tab_directory(placing) {
             decorations
                 .directories
                 .extend(self.resolve_tab_directories(vec![(placing.id, directory)], true));
@@ -457,7 +457,7 @@ impl Mux {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             self.tab_tree_decorations_parts(&state, &[placing.id])
         };
-        if let Some(directory) = placing.presented_directory()
+        if let Some(directory) = self.tab_directory(placing)
             && !directories.iter().any(|(surface, _)| *surface == placing.id)
         {
             directories.push((placing.id, directory));
@@ -472,7 +472,7 @@ impl Mux {
     pub(crate) fn tree_decorations_in_state(&self, state: &State) -> TreeDecorations {
         let presentation = self.presentation_snapshot();
         let notifications = self.surface_notifications_in_state(state);
-        let directories = self.resolve_tab_directories(surface_directories_in_state(state), false);
+        let directories = self.resolve_tab_directories(placed_directories(self, state), false);
         let pending_terminals = self.pending_terminals_snapshot();
         let terminal_ends = self.terminal_ends_snapshot();
         TreeDecorations {
