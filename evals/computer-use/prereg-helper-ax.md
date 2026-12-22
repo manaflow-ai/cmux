@@ -71,6 +71,7 @@ report, and decide nothing. No task, check or limit changed.
 
 - A press that lands on cmux's own tabs counts as a wrong target (this check was added after that finding).
 - `copy` and `standalone` do not depend on the head, so their first session may run while the new build is made. After
-  that the sessions alternate as planned.
+  that the sessions alternate as planned. `standalone` is the sample from the a8552584 build in every session: outside a
+  pane none of the changed code runs.
 - Each session runs the plain client, cua-driver, agent-desktop and Peekaboo first; mcp-server-macos-use, the slowest, runs in
   sessions of its own afterwards.
