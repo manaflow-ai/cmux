@@ -697,6 +697,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
             zoomDriver.onHeadingToPage = nil
             zoomDriver.onTurnedBackToOverview = nil
             zoomDriver.onReducedMotionCut = nil
+            // The grid's action box is `@State` too, and its closures hold this screen: let go of
+            // them (the next run of the body fills the box again).
+            overviewActions.clear()
         }
         #if DEBUG
         // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
@@ -2270,6 +2273,18 @@ final class OverviewActions {
     var scrolling: (Bool) -> Void = { _ in }
     var queueSelect: (String) -> Void = { _ in }
     var pressChanged: (String?) -> Void = { _ in }
+
+    /// Every action back to doing nothing: the screen left, and nothing of it stays held here.
+    func clear() {
+        select = { _ in }
+        close = { _ in false }
+        newTab = { _ in }
+        done = {}
+        closeAll = {}
+        scrolling = { _ in }
+        queueSelect = { _ in }
+        pressChanged = { _ in }
+    }
 }
 
 /// Draws from the zoom's frame (`TabZoomDriver.state`, `progress`, `shown`, `chrome`, `departing`).
