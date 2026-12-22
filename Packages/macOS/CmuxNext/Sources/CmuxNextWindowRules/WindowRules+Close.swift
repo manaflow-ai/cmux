@@ -70,6 +70,25 @@ extension WindowRules {
     }
 }
 
+extension WindowRules {
+    /// `closeChat`, with the same rule in Swift while the pinned app FFI does not answer `window_close_chat` yet
+    /// (it answers once the FFI is re-pinned after cmux-window-rules `close::chat_close` merges; remove the mirror then).
+    /// It never ends a session the rule would keep: only `end` ends, only a person's close asks.
+    public func closeChatFailingClosed(_ chats: [ClosingChat], setting: ChatSessionClose, warnAgent: Bool, user: Bool) -> ChatClose {
+        if let decided = closeChat(chats, setting: setting, warnAgent: warnAgent, user: user) { return decided }
+        let live = chats.filter(\.session)
+        guard !live.isEmpty else { return .keep }
+        let working = live.first(where: \.atWork)
+        let agent = working?.agent.flatMap { $0.isEmpty ? nil : $0.prefix(1).uppercased() + $0.dropFirst() }
+        switch (setting, user) {
+        case (.keep, _), (.ask, false): return .keep
+        case (.end, false): return .end
+        case (.end, true): return warnAgent && working != nil ? .confirmEnd(agent) : .end
+        case (.ask, true): return .choose(count: live.count, working: working != nil, agent: agent)
+        }
+    }
+}
+
 extension WindowRules.ClosingTab {
     @MainActor public init(_ tab: TabModel, page: Bool = false, newTabPage: Bool = false, unsentDraft: Bool = false,
                     agentAtWork: Bool, statusWorking: Bool = false) {

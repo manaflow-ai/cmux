@@ -1264,6 +1264,63 @@
             "working",
             "cmd-w"
           ]
+        },
+        {
+          "key": "app.closeAgentChat",
+          "note": "What a close of an agent chat tab does to its acpmux session (design-propose dp-c1de3b0fe3). keep: it runs on with no tab (its agent hibernates once idle); end: the close stops its agent (acpmux kill without purge: the chat stays and resumes on its next prompt), asking first for a working agent while app.warnBeforeClosingAgentSession is on; ask: a person's close asks Keep Running or End Session, idle chats too. Scripted closes (cmux tab close) never ask: ask keeps for them (cmux-window-rules close::chat_close).",
+          "title": {
+            "key": "settings.app.closeAgentChat",
+            "text": "When Closing an Agent Chat"
+          },
+          "help": {
+            "key": "settings.app.closeAgentChat.help",
+            "text": "What closing a chat tab does to its agent. An ended chat stays in Chats and resumes on its next message."
+          },
+          "kind": "choice",
+          "swift_enum": {
+            "name": "AgentChatCloseSession"
+          },
+          "choices": [
+            {
+              "value": "keep",
+              "note": "The session keeps running with no tab.",
+              "title": {
+                "key": "settings.choice.closeAgentChatKeep",
+                "text": "Keep Session Running"
+              }
+            },
+            {
+              "value": "end",
+              "note": "The close ends the session's agent.",
+              "title": {
+                "key": "settings.choice.closeAgentChatEnd",
+                "text": "End Session"
+              }
+            },
+            {
+              "value": "ask",
+              "note": "A person's close asks which.",
+              "title": {
+                "key": "settings.choice.closeAgentChatAsk",
+                "text": "Ask Each Time"
+              }
+            }
+          ],
+          "default": "keep",
+          "keywords": [
+            "close",
+            "confirm",
+            "warn",
+            "agent",
+            "chat",
+            "claude",
+            "codex",
+            "session",
+            "end",
+            "stop",
+            "background",
+            "cmd-w"
+          ]
         }
       ]
     }
