@@ -83,6 +83,8 @@ public final class AppsClient {
     }
 
     func setLogs(_ app: String, _ lines: [AppLogLine]) { logs[app] = lines }
+    /// Applies a supervisor list as the next revision (host tests without a daemon).
+    func applyListed(_ records: [AppRecord]) { projection.applyList(records, revision: (projection.revision ?? 0) + 1) }
 
     /// Visible records (mirror + pending intents), in the owner's order.
     public var apps: [AppRecord] { projection.visible.map(withBundledDirectory) }
