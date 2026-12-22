@@ -88,6 +88,10 @@ public struct ListEngineCounters: Sendable {
     public var rowsUpdated = 0
     /// Heights the presenter estimated (rows not laid out, whose content the list had not measured before).
     public var heightsEstimated = 0
+    /// Times every row was laid out again, by cause: a new viewport width, a new screen scale, a new appearance.
+    public var widthRelayouts = 0
+    public var scaleRelayouts = 0
+    public var appearanceRelayouts = 0
 
     public init() {}
 }
@@ -203,6 +207,8 @@ public final class ListLayoutEngine {
     /// ones first).
     public func setViewport(width: CGFloat, height: Double, scale: CGFloat) {
         let relayout = width != self.width || scale != self.scale
+        if width != self.width { counters.widthRelayouts += 1 }
+        if scale != self.scale { counters.scaleRelayouts += 1 }
         self.width = width
         self.scale = scale
         viewportHeight = height
@@ -215,6 +221,7 @@ public final class ListLayoutEngine {
     public func setAppearance(_ appearance: ListAppearance) {
         guard appearance != self.appearance else { return }
         self.appearance = appearance
+        counters.appearanceRelayouts += 1
         reestimateHeights()
         setNeedsDisplay()
     }
