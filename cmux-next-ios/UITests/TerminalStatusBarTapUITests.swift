@@ -49,7 +49,7 @@ final class TerminalStatusBarTapUITests: XCTestCase {
             }
             hold(1.5)
             if round == 1 { keep("3-at-the-first-row") }
-            let jump = app.buttons["Jump to bottom"].firstMatch
+            let jump = app.buttons["terminal.jumpToBottom"]
             XCTAssertTrue(jump.waitForExistence(timeout: 5), "round \(round): no Jump to bottom after the tap: the page did not leave the end")
             if jump.exists { jump.tap() }
             hold(1.5)
