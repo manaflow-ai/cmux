@@ -96,9 +96,10 @@ final class SidebarFooterBand {
         let searchMinX = placeSearch()
         // Swift live mode's mark follows the avatar; the dots and the update button start after it.
         // The Live toggle comes first, right after the avatar; the badge follows it.
-        let liveMaxX = placeLiveToggle(before: searchMinX)
+        let cloudMaxX = placeClassicCloud(before: searchMinX)
+        let liveMaxX = placeLiveToggle(before: searchMinX, after: cloudMaxX)
         let leadMaxX = placeLiveBadge(before: searchMinX, after: liveMaxX) ?? liveMaxX
-        let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
+        let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? cloudMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
         if host.spacesPosition == .top {
             if bar.superview !== host { host.addSubview(bar) }
             bar.place(frame: NSRect(x: 0, y: top, width: bounds.width, height: height),
@@ -219,6 +220,38 @@ final class SidebarFooterBand {
         return button.frame.minX
     }
 
+    // MARK: Classic Cloud toggle
+
+    /// Places the paid Classic Cloud affordance immediately after the profile
+    /// control. It stays out of the row entirely for NEXT-only and free users.
+    @discardableResult
+    func placeClassicCloud(before searchMinX: CGFloat?) -> CGFloat? {
+        guard let host else { return nil }
+        let button = host.classicCloudButton
+        guard host.classicCloudAvailable, !host.design.sidebarSections.noFade else {
+            button.isHidden = true
+            button.frame = .zero
+            return nil
+        }
+        button.isHidden = false
+        let side = searchSide
+        let x: CGFloat, midY: CGFloat
+        if let row = bandFirstRow {
+            (x, midY) = (row.itemsMaxX + Metrics.space2, row.frame.midY)
+        } else {
+            let footer = host.footer.frame
+            (x, midY) = (Metrics.space4, footer.height > 0 ? footer.midY : host.bounds.maxY - SidebarStyle.bottomInset - side / 2)
+        }
+        let end = (searchMinX ?? host.bounds.width - Metrics.space4) - Metrics.space1
+        guard x + side <= end else {
+            button.frame = .zero
+            return nil
+        }
+        let scale = host.window?.backingScaleFactor ?? 2
+        button.frame = NSRect(x: (x * scale).rounded() / scale, y: ((midY - side / 2) * scale).rounded() / scale, width: side, height: side)
+        return button.frame.maxX
+    }
+
     // MARK: Live toggle
 
     /// Places the Live toggle (`host.liveButton`) on the footer line right after the profile avatar, `space2` from it,
@@ -227,7 +260,7 @@ final class SidebarFooterBand {
     /// room it steps out of the line (zero frame). Returns its maxX in the sidebar's coordinates, nil while it does
     /// not show (`sidebar.showLiveToggle` off, `sidebar.noFade`, or no room).
     @discardableResult
-    func placeLiveToggle(before searchMinX: CGFloat?) -> CGFloat? {
+    func placeLiveToggle(before searchMinX: CGFloat?, after cloudMaxX: CGFloat? = nil) -> CGFloat? {
         guard let host else { return nil }
         let button = host.liveButton
         guard host.design.sidebarSections.showLiveToggle, !host.design.sidebarSections.noFade else {
@@ -238,10 +271,10 @@ final class SidebarFooterBand {
         let side = searchSide
         let x: CGFloat, midY: CGFloat
         if let row = bandFirstRow {
-            (x, midY) = (row.itemsMaxX + Metrics.space2, row.frame.midY)
+            (x, midY) = ((cloudMaxX ?? row.itemsMaxX) + Metrics.space2, row.frame.midY)
         } else {
             let footer = host.footer.frame
-            (x, midY) = (Metrics.space4, footer.height > 0 ? footer.midY
+            (x, midY) = ((cloudMaxX.map { $0 + Metrics.space2 } ?? Metrics.space4), footer.height > 0 ? footer.midY
                 : host.bounds.maxY - SidebarStyle.bottomInset - side / 2)
         }
         let end = (searchMinX ?? host.bounds.width - Metrics.space4) - Metrics.space1

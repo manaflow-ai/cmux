@@ -98,11 +98,18 @@ public final class SidebarView: NSView {
     /// omnipresent... say the bottom left of the sidebar area"): a click runs ``onLiveToggle``, a right-click lists who
     /// is live (SidebarView+Live). `sidebar.showLiveToggle` hides it.
     let liveButton = SidebarIconButton(symbol: "dot.radiowaves.left.and.right", pointSize: { Metrics.iconSize }, label: Strings.live)
+    /// Classic Cloud is a compatibility affordance for paid Classic accounts only.
+    /// NEXT Cloud keeps its existing page and feature gate.
+    let classicCloudButton = SidebarIconButton(symbol: "cloud", pointSize: { Metrics.iconSize }, label: "Classic Cloud")
     let liveMenuTarget = SidebarLiveMenuTarget()
     /// What the Live button shows and its menu lists; the App sets it from `presence.live` and the team.
     public var live = SidebarLiveState() { didSet { if live != oldValue { applyLive() } } }
     /// The Live button was pressed (or its menu's Turn Live On/Off): the App flips `presence.live`.
     public var onLiveToggle: (() -> Void)?
+    /// Opens the Classic Cloud page in the active pane. Nil keeps the button inert.
+    public var onClassicCloudToggle: (() -> Void)?
+    /// Paid Classic Cloud entitlement, supplied by the app cloud service.
+    public var classicCloudAvailable = false { didSet { if oldValue != classicCloudAvailable { needsLayout = true } } }
     /// A teammate was picked in the Live menu: the App opens their direct message.
     public var onLiveOpenPerson: ((String) -> Void)?
     /// The Priority view, its titlebar bell and the bell's dot (SidebarView+Priority); nil `priority` hides all three.
@@ -396,6 +403,10 @@ public final class SidebarView: NSView {
         liveButton.onPress = { [weak self] in self?.onLiveToggle?() }
         liveButton.menuProvider = { [weak self] in self?.liveMenu() }
         addSubview(liveButton)
+        classicCloudButton.setAccessibilityIdentifier("cmux.sidebar.classicCloud")
+        classicCloudButton.showsLabelToolTip = false
+        classicCloudButton.onPress = { [weak self] in self?.onClassicCloudToggle?() }
+        addSubview(classicCloudButton)
         applyLive()
         profileBar.alphaValue = spacesAlpha(revealed: isChromeRevealed)
         cardSlot.install(in: self)

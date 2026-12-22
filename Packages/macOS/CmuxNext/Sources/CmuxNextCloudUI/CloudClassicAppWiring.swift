@@ -18,6 +18,10 @@ extension AgentPaneCloudMachines.Plan {
 @MainActor @Observable
 public final class CloudClassicAppWiring {
     public private(set) var sessions = KeyedList<ClassicCloudMachineSession>()
+    /// Whether the signed-in account has a paid Classic Cloud entitlement.
+    /// This is separate from the VM list so the affordance remains visible when the
+    /// account currently has no machines.
+    public private(set) var isClassicEntitled = false
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var auth: CloudAuth?
     @ObservationIgnored private var makeSession: ((CloudClassicVMs.VM) -> ClassicCloudMachineSession)?
@@ -40,8 +44,10 @@ public final class CloudClassicAppWiring {
     }
 
     public func refresh(plan: AgentPaneCloudMachines.Plan, op: @escaping CloudAppOp) {
-        guard let auth, let scope = auth.accountKey, plan.includesClassicCloud else { clear(); return }
+        guard let auth, let scope = auth.accountKey else { clear(); return }
         if scope != account { clear(); account = scope }
+        isClassicEntitled = plan.includesClassicCloud
+        guard isClassicEntitled else { clear(); return }
         refreshTask?.cancel()
         let vms = CloudClassicVMs(auth: auth, configuration: auth.configuration)
         // task-owner: this inventory; a newer plan, account change or sign-out cancels the read.
@@ -58,6 +64,7 @@ public final class CloudClassicAppWiring {
         refreshTask?.cancel()
         refreshTask = nil
         account = nil
+        isClassicEntitled = false
         replace(with: [])
     }
 
