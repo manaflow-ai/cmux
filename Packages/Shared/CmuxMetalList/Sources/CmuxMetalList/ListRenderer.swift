@@ -33,6 +33,9 @@ struct ListRenderJob {
     /// Whether the renderer records the frame's main-thread statistics. Off the main thread the surface records its
     /// own part (the frame made, handed over), which is what a bench compares.
     var recordsFrame = true
+    /// Presented inside the main thread's Core Animation transaction (`ListSurface.presentsWithTransaction`): the frame
+    /// shows in the same screen update as the views that transaction moves.
+    var inTransaction = false
 }
 
 /// Where a frame's host pictures come from.
@@ -124,8 +127,8 @@ final class ListRenderer {
         layer.framebufferOnly = true
         layer.isOpaque = background.map { $0.a >= 1 } ?? false
         layer.maximumDrawableCount = 3
-        // Presented by the command buffer, not inside a Core Animation transaction: a render queue presents frames
-        // (`ListSurface.rendersOffMain`), and a transaction's present would have to come from the main thread's commit.
+        // Presented by the command buffer unless the surface presents with the transaction
+        // (`ListSurface.presentsWithTransaction`, set per frame on the main thread).
         layer.presentsWithTransaction = false
         #if os(macOS)
         layer.displaySyncEnabled = true
@@ -187,8 +190,16 @@ final class ListRenderer {
             drawables.shown()
         }
         #endif
-        commands.present(drawable)
-        commands.commit()
+        if job.inTransaction {
+            // The present joins the current transaction: commit, wait until the GPU work is scheduled, then present on
+            // this (main) thread, as `presentsWithTransaction` asks.
+            commands.commit()
+            commands.waitUntilScheduled()
+            drawable.present()
+        } else {
+            commands.present(drawable)
+            commands.commit()
+        }
         if job.recordsFrame {
             stats.recordFrame(started: job.started, cpuMs: (encoded - job.started) * 1000, frame: job.frame,
                               quads: quadCount)

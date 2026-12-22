@@ -66,6 +66,8 @@ final class SidebarMetalList {
     private(set) var lastMarks: [SidebarRowKey: UInt8] = [:]
     /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
     private(set) var realizesRows = false
+    /// When an accessibility client last read the list's children (`accessibilityRead`).
+    private(set) var accessibilityReadAt: CFTimeInterval = 0
     private var hasRows = false
     /// The layout rows the last snapshot holds (`SidebarMetalWindow`).
     private(set) var held = SidebarMetalWindow(rows: 0..<0, top: 0, bottom: 0)
@@ -102,6 +104,7 @@ final class SidebarMetalList {
         self.list = list
         self.view = view
         view.surface.rendersOffMain = Self.rendersOffMain
+        view.surface.presentsWithTransaction = !Self.rendersOffMain
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
@@ -150,6 +153,8 @@ final class SidebarMetalList {
         canvas.autoresizingMask = [.width, .height]
         view.frame = canvas.bounds
         scroll.addSubview(canvas, positioned: .below, relativeTo: clip)
+        // A long list's row contents stay cached across passes while Metal draws it (`RowContentCache`).
+        list.model.rowContents.keepsTwoGenerations = true
         list.addSubview(shelf, positioned: .below, relativeTo: nil)
         // Once per run loop turn, ahead of AppKit's display pass and Core Animation's commit (order 2,000,000), so the
         // Metal rows and the list's own views (the card, the rename field) change in the same frame.
@@ -166,6 +171,7 @@ final class SidebarMetalList {
     private func detach(from list: SidebarListView) {
         flushObserver?.invalidate()
         flushObserver = nil
+        list.model.rowContents.keepsTwoGenerations = false
         canvas.removeFromSuperview()
         shelf.removeFromSuperview()
         for sub in list.subviews where sub is SidebarRowView || sub is GroupLineView { sub.layer?.isHidden = sub.isHidden }
@@ -259,12 +265,44 @@ final class SidebarMetalList {
         clipMoved()
     }
 
-    /// An accessibility client (VoiceOver, a UI test) read the list's children: from now on the list realizes its row
-    /// views as today, so it reads the same elements, labels and actions; they still draw nothing.
+    /// An accessibility client (VoiceOver, a UI test, a password manager or window tool) read the list's children: the
+    /// list realizes its row views as today, so it reads the same elements, labels and actions; they still draw nothing.
+    /// They stay while VoiceOver runs or reads keep coming, and go `accessibilityHold` seconds after the last read
+    /// (`releaseAccessibilityRows`).
+    /// Regression: the first read realized the rows for good, so any client that once looked at the window left the
+    /// Metal list doing today's per-row work as well as its own (verifier pass 1, item 9).
     func accessibilityRead() {
+        accessibilityReadAt = CACurrentMediaTime()
         guard !realizesRows, let list else { return }
         realizesRows = true
         list.realizeVisibleRows()
+        scheduleAccessibilityRelease()
+    }
+
+    /// How long the rows' views stay after an accessibility client's last read.
+    static let accessibilityHold: CFTimeInterval = 10
+    /// Whether VoiceOver runs (tests set it).
+    static var voiceOverIsOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
+
+    private func scheduleAccessibilityRelease() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.accessibilityHold) { [weak self] in
+            self?.releaseAccessibilityRows()
+        }
+    }
+
+    /// Gives the rows' views back once no client has read the list for `accessibilityHold` and VoiceOver is off;
+    /// otherwise looks again later. Returns whether it gave them back.
+    @discardableResult
+    func releaseAccessibilityRows(now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+        guard realizesRows, let list else { return false }
+        guard !Self.voiceOverIsOn(), now - accessibilityReadAt >= Self.accessibilityHold else {
+            scheduleAccessibilityRelease()
+            return false
+        }
+        realizesRows = false
+        list.realizeVisibleRows()
+        statesChanged()
+        return true
     }
 
     // MARK: Flush

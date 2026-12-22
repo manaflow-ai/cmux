@@ -82,6 +82,21 @@ extension SidebarMetalList {
         counters.rowsDrawnAhead += view.engine.layOutVisible()
         // A row that turned live or stopped: its view shows or hides in this turn, with the rows drawn.
         if liveChanged { flush() }
+        presentDueFrame()
+    }
+
+    /// Draws the frame this turn's changes made due (a scroll, a changed row) and presents it with the turn's commit,
+    /// so the Metal rows and the list's own views (the hovered and live rows, the stuck header, the blocks, the card)
+    /// reach the screen in the same update. Drawn at the display link's next tick and presented by its command buffer,
+    /// the Metal rows showed a frame apart from the views (r19, n5000 fling under a still pointer: a slot left empty and
+    /// a row drawn twice). Motion between changes still draws at the tick. Not with the render thread, whose frames
+    /// present on their own.
+    func presentDueFrame() {
+        guard view.surface.presentsWithTransaction, view.engine.needsDisplay, view.window != nil,
+              let layer = view.layer as? CAMetalLayer else { return }
+        if view.surface.drawIfNeeded(layer: layer, now: max(view.engine.now, CACurrentMediaTime())) {
+            counters.framesWithCommit += 1
+        }
     }
 
     /// The Metal rows lay out as far past the clip as the list realizes its row views (`SidebarStyle.overscan`, three

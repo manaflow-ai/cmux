@@ -41,6 +41,12 @@ public final class ListSurface {
         }
     }
 
+    /// Presents each frame drawn on the main thread inside its Core Animation transaction (default off): the frame then
+    /// shows in the same screen update as the views that turn moved. A host whose own views move with the list's rows
+    /// (the Mac sidebar's hovered, live and stuck rows) turns it on. Frames drawn on the render queue are presented by
+    /// their command buffer, out of step with the transaction.
+    public var presentsWithTransaction = false
+
     /// Frames handed to the render queue that a newer one replaced before they were drawn.
     public var framesDropped: Int { renderQueue?.framesDropped ?? 0 }
     /// Set while a bench or a gesture moves the list, so frame statistics count presented frames.
@@ -151,13 +157,18 @@ public final class ListSurface {
         if let renderQueue {
             let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
                                     started: started, active: inMotion, recordsFrame: false)
+            if layer.presentsWithTransaction { layer.presentsWithTransaction = false }
             renderQueue.submit(job, layer: layer)
             if synchronously { renderQueue.waitUntilIdle() }
             stats.recordFrame(started: started, cpuMs: (CACurrentMediaTime() - started) * 1000, frame: frame,
                               quads: renderQueue.quadCount)
-        } else if !renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
-                                               active: inMotion), layer: layer) {
-            frameLost(frame)
+        } else {
+            let inTransaction = presentsWithTransaction
+            if layer.presentsWithTransaction != inTransaction { layer.presentsWithTransaction = inTransaction }
+            if !renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
+                                            active: inMotion, inTransaction: inTransaction), layer: layer) {
+                frameLost(frame)
+            }
         }
         onFrame?(frame)
         return true

@@ -113,7 +113,12 @@ struct SidebarMetalRenderParityTests {
         }
         if state.name == "groups", !state.dark { Self.dumpTrees(old: old, metal: metal) }
         if state.name.hasPrefix("fold") { Self.dumpTop(old, "old", name); Self.dumpTop(metal, "metal", name) }
-        #expect(diff.max < 256)
+        // On a screen (a display step) the two lists must match: at most 0.3% of pixels off by more than 8. A headless
+        // host renders both without their appearance (light and dark come out the same, 17 to 27% over 8 on suite35), so
+        // there the numbers are printed and not judged; the cmux23 stills are the screen's evidence.
+        if SidebarMetalFoldCurveTests.displayRequired {
+            #expect(diff.over8 <= 0.003, "\(name): \(String(format: "%.2f", diff.over8 * 100))% of pixels differ by more than 8")
+        }
     }
 
     /// One workspace row's layer tree on each list (`METALTREE` lines): what each render had to draw.

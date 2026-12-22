@@ -146,6 +146,60 @@ struct SidebarMetalTemplatesTests {
         #expect(SidebarMetalList.rendersOffMain, "a bench build's launch argument does not turn the render thread on")
     }
 
+    /// An accessibility client's read realizes the rows' views (the same elements as today) for a while, not for good:
+    /// they go once no client has read the list for `accessibilityHold`, unless VoiceOver runs.
+    /// Regression: the first `accessibilityChildren()` set `realizesRows` for the life of the list (verifier pass 1,
+    /// item 9), so a password manager or window tool that once read the window left Metal doing today's work too.
+    @Test func anAccessibilityReadRealizesTheRowsForAWhile() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        let voiceOver = SidebarMetalList.voiceOverIsOn
+        defer { SidebarMetalList.voiceOverIsOn = voiceOver }
+        SidebarMetalList.voiceOverIsOn = { false }
+        metal.flush()
+        let before = run.list.rowViews.count
+        _ = run.list.accessibilityChildren()
+        #expect(metal.realizesRows)
+        #expect(run.list.rowViews.count > before, "a read made no row views to read")
+        let read = metal.accessibilityReadAt
+        #expect(!metal.releaseAccessibilityRows(now: read + SidebarMetalList.accessibilityHold / 2),
+                "the views went while the client was still reading")
+        SidebarMetalList.voiceOverIsOn = { true }
+        #expect(!metal.releaseAccessibilityRows(now: read + SidebarMetalList.accessibilityHold * 3),
+                "the views went while VoiceOver runs")
+        SidebarMetalList.voiceOverIsOn = { false }
+        #expect(metal.releaseAccessibilityRows(now: read + SidebarMetalList.accessibilityHold + 1))
+        #expect(!metal.realizesRows)
+        metal.flush()
+        #expect(run.list.rowViews.count == before, "\(run.list.rowViews.count) row views after the hold, \(before) before the read")
+    }
+
+    /// A scroll draws its Metal frame before the turn's commit and presents it with that commit, so the Metal rows and
+    /// the list's own views (the hovered and live rows, the stuck header) reach the screen in the same update.
+    /// Regression: the Metal frame drew at the display link's next tick and its command buffer presented it on its own,
+    /// so a fling under a still pointer showed a slot left empty and a row drawn twice (n5000 over-list fling on cmux19,
+    /// r19, `media/overlist-hover-n5000-light-r19.png`).
+    @Test func aScrollPresentsItsFrameWithTheTurnsCommit() throws {
+        let run = Run(metal: true, height: 520, nodes: Run.fixture(loose: 400))
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        let layer = try #require(metal.view.layer as? CAMetalLayer)
+        metal.drawAhead()
+        let before = metal.counters.framesWithCommit
+        let row = try run.row(.workspace(WorkspaceID("w200")))
+        run.scroll(toY: row.y)
+        #expect(metal.view.engine.needsDisplay, "the scroll made no frame due")
+        // The run loop turn's end, ahead of the commit (`flushObserver`).
+        metal.drawAhead()
+        #expect(!metal.view.engine.needsDisplay, "the scroll's frame waits for the display link's tick")
+        #expect(metal.counters.framesWithCommit > before, "the scroll's frame was not drawn in its turn")
+        #expect(layer.presentsWithTransaction, "the frame is not presented with the turn's commit")
+        let clip = run.scroll.contentView.bounds.minY
+        #expect(metal.view.engine.lastFrame.offset == SidebarMetalList.shownOffset(clip, scale: run.window.backingScaleFactor),
+                "the frame drawn in the turn is not at the clip's offset")
+    }
+
     /// A fling under a still pointer carries the hover from row to row: each row it reaches is drawn by its own view
     /// (today's view, with today's hover look), and each row it leaves replays the look it had before. No template is
     /// laid out, no look recorded, and no row shows twice (its view over its Metal row).
@@ -229,10 +283,9 @@ struct SidebarMetalTemplatesTests {
         metal.flush()
         _ = metal.view.surface.renderImage()
         let pointed = try #require(run.list.rowViews[w6] as? WorkspaceRowView, "w6 has no view of its own")
-        print("METALHOVER scrolled=\(scrolled.title.isMarqueeActive) pointed=\(pointed.title.isMarqueeActive) truncated=\(pointed.title.isTruncated)")
-        if pointed.title.isTruncated {
-            #expect(pointed.title.isMarqueeActive, "a pointer's own hover on a clipped title started no marquee")
-        }
+        // The title must be clipped, or the check below says nothing (it sat inside `if isTruncated`, verifier pass 1).
+        try #require(pointed.title.isTruncated, "w6's title fits its row: the pointer's marquee check would be vacuous")
+        #expect(pointed.title.isMarqueeActive, "a pointer's own hover on a clipped title started no marquee")
     }
 
     /// A row drawn again as it was (the hover left it) replays its kept drawing: no template configured, and the same
