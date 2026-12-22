@@ -17,8 +17,10 @@ struct RemoteHostsSettingsEntryTests {
     @Test func settingsAdmitsTheExistingHostPicker() {
         let page = PageDescriptor.settings
         #expect(page.actions.contains("remote.newGroup"))
-        #expect(page.gestureActions == ["remote.newGroup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording"])
-        #expect(page.personBackedActions == ["palette.computerUse.accessibility", "palette.computerUse.screenRecording"])
+        // phone.allowCamera: iPhone Use's Open Camera Settings, the person's own click only (agents are refused).
+        #expect(page.gestureActions == ["remote.newGroup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording",
+                                        "phone.allowCamera"])
+        #expect(page.personBackedActions == ["palette.computerUse.accessibility", "palette.computerUse.screenRecording", "phone.allowCamera"])
         #expect(!page.actions.contains("remote.removeGroup"))
     }
 
