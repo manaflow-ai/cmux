@@ -24,6 +24,8 @@ public final class AudioSessionRecorder: VoiceRecording {
     /// Starts recording into `url`.
     /// - Throws: When the session cannot activate or the recorder cannot start.
     public func start(writingTo url: URL) async throws {
+        // One audio line at a time: a recording takes it from voice control.
+        VoiceControl.shared.stop()
         try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
         let settings: [String: Any] = [

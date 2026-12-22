@@ -49,9 +49,10 @@ struct VoiceControlTests {
         return control
     }
 
-    /// Waits for the main actor's queued work, never for time.
+    /// Waits for the work a sentence starts, some of it off the main actor. The deadline only ends a failure.
     private func until(_ condition: () -> Bool, _ line: SourceLocation = #_sourceLocation) async {
-        for _ in 0..<2000 where !condition() { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition(), ContinuousClock.now < deadline { await Task.yield() }
         #expect(condition(), sourceLocation: line)
     }
 
@@ -154,6 +155,22 @@ struct VoiceControlTests {
         await until { control.phase == .paused }
         listener.hears(.ready)
         await until { control.phase == .listening }
+    }
+
+    /// A call pauses voice, the app locks, the call ends: the listener must not open the microphone behind the lock.
+    @Test func aCallThatEndsBehindTheLockLeavesTheMicrophoneOff() async {
+        let control = await started()
+        listener.hears(.interrupted)
+        await until { control.phase == .paused }
+        control.set(.locked, true)
+        #expect(listener.stops == 1, "the waiting listener is let go")
+        listener.hears(.ready)
+        listener.hears(.final("open web dashboard"))
+        for _ in 0..<200 { await Task.yield() }
+        #expect(control.phase == .paused)
+        #expect(app.done.isEmpty)
+        control.set(.locked, false)
+        #expect(listener.starts == 2)
     }
 
     @Test(arguments: [VoiceFailure.microphoneDenied, .modelNeedsNetwork, .modelFailed, .microphoneFailed])

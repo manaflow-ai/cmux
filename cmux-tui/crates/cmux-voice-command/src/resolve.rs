@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::catalog::{Argument, Catalog, Match, Outcome};
-use crate::entity;
+use crate::entity::{self, Named, Spoken};
 use crate::lexicon::{self, Token};
 use crate::pattern::{self, Part};
 use crate::refusal;
@@ -16,6 +16,10 @@ const TIE: f32 = 0.05;
 const EXTRA_WORD: f32 = 0.16;
 /// What free text counts for as a name: any real name beats it.
 const FREE_TEXT: f32 = 0.8;
+/// A name this close was said in full, give or take a slip of the recognizer.
+const SAID_IN_FULL: f32 = 0.95;
+/// Every word as the catalog has it.
+const WORD_FOR_WORD: f32 = 0.999;
 /// How many readings a person is asked to choose from.
 const CHOICES: usize = 4;
 
@@ -34,31 +38,62 @@ pub fn resolve(transcript: &str, catalog: &Catalog) -> Outcome {
     if lexicon::is_negated(command) {
         return Outcome::Unknown;
     }
-    if let Some(word) = refusal::harmful(command) {
-        return Outcome::Refused { word };
-    }
     let matcher = Matcher::new(transcript, catalog);
     let whole = matcher.readings(command);
-    // A reading of the whole wins ("open build and test" is one workspace), unless it only took the
-    // words as free text ("scroll to the top and open settings").
+    if let Some(word) = refused(command, &whole) {
+        return Outcome::Refused { word };
+    }
+    let splits: Vec<Split> = matcher
+        .splits(command)
+        .into_iter()
+        .map(|(first, rest, said)| Split { readings: matcher.readings(first), rest, said })
+        .collect();
+    // The place that reads best is where the first command ends; the earliest of equals.
+    let best = splits.iter().enumerate().filter(|(_, split)| !split.readings.is_empty()).reduce(
+        |best, split| if score(&split.1.readings) > score(&best.1.readings) { split } else { best },
+    );
     let free = whole.first().is_some_and(|best| {
         best.found.arguments.values().any(|argument| matches!(argument, Argument::Text { .. }))
     });
-    if !whole.is_empty() && !free {
-        return decide(&whole, None);
-    }
-    let splits = matcher.splits(command);
-    // One harmful part refuses all of it: half a request is not what was asked.
-    if let Some(word) = splits.iter().find_map(|(_, rest, _)| refusal::harmful(rest)) {
+    // A whole reading wins ("open build and test" is one workspace) while it reads at least as well as
+    // a part, unless it only took the words as free text ("scroll to the top and open settings"). A
+    // long name is close to itself with a few words more, so close is not enough.
+    let as_whole = !whole.is_empty()
+        && !free
+        && best.as_ref().is_none_or(|(_, split)| score(&whole) >= score(&split.readings));
+    // One harmful part refuses all of it: half a request is not what was asked. Only a name said in
+    // full may hold such a word.
+    let from = best.as_ref().map_or(0, |(at, _)| *at);
+    if !(as_whole && score(&whole) >= SAID_IN_FULL)
+        && let Some(word) = splits
+            .iter()
+            .skip(from)
+            .find_map(|split| refused(split.rest, &matcher.readings(split.rest)))
+    {
         return Outcome::Refused { word };
     }
-    for (first, _, said) in splits {
-        let readings = matcher.readings(first);
-        if !readings.is_empty() {
-            return decide(&readings, Some(said));
-        }
+    match best {
+        Some((_, split)) if !as_whole => decide(&split.readings, Some(split.said.clone())),
+        _ => decide(&whole, None),
     }
-    decide(&whole, None)
+}
+
+/// A command and what follows it in the same breath.
+struct Split<'t> {
+    readings: Vec<Reading>,
+    rest: &'t [Token],
+    said: String,
+}
+
+fn score(readings: &[Reading]) -> f32 {
+    readings.first().map_or(0.0, |best| best.found.score)
+}
+
+/// The harmful words `command` starts with, unless it is, word for word, something the app offers
+/// ("close the sidebar", "quit listening", a choice on screen called "Release notes").
+fn refused(command: &[Token], readings: &[Reading]) -> Option<String> {
+    let word = refusal::harmful(command)?;
+    (score(readings) < WORD_FOR_WORD).then_some(word)
 }
 
 /// One reading and its action's priority.
@@ -94,8 +129,9 @@ struct Compiled<'a> {
 
 struct Matcher<'a> {
     transcript: &'a str,
-    catalog: &'a Catalog,
     actions: Vec<Compiled<'a>>,
+    /// The catalog's names by slot, taken apart once: a sentence is compared with each many times.
+    named: HashMap<&'a str, Vec<Named<'a>>>,
 }
 
 impl<'a> Matcher<'a> {
@@ -112,7 +148,12 @@ impl<'a> Matcher<'a> {
                     .collect(),
             })
             .collect();
-        Self { transcript, catalog, actions }
+        let named = catalog
+            .entities
+            .iter()
+            .map(|(slot, entities)| (slot.as_str(), entities.iter().map(Named::new).collect()))
+            .collect();
+        Self { transcript, actions, named }
     }
 
     /// Every reading of `command` that is good enough, best first: at most one per action and
@@ -309,19 +350,15 @@ impl Search<'_> {
                 _ => Vec::new(),
             }
         } else {
+            let spoken = Spoken::new(words);
             self.matcher
-                .catalog
-                .entities
+                .named
                 .get(slot)
                 .into_iter()
                 .flatten()
-                .map(|one| {
-                    (
-                        Argument::Entity { id: one.id.clone(), name: one.name.clone() },
-                        entity::similarity(words, one),
-                    )
-                })
+                .map(|one| (one, one.similarity(&spoken)))
                 .filter(|(_, quality)| *quality >= entity::NAMES_IT)
+                .map(|(one, quality)| (one.argument(), quality))
                 .collect()
         };
         self.names.insert(key, found.clone());

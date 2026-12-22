@@ -64,7 +64,7 @@ public final class VoiceControl {
     /// How long a result stays on the bar.
     static let resultShown: Duration = .seconds(3)
     /// How long it listens with nothing said.
-    static let quiet: Duration = .seconds(300)
+    nonisolated static let quiet: Duration = .seconds(300)
     /// How many commands one breath may hold.
     static let stepsPerBreath = 6
 
@@ -116,11 +116,11 @@ public final class VoiceControl {
         if on { holds.insert(hold) } else { holds.remove(hold) }
         guard isOn else { return }
         if !holds.isEmpty {
-            guard phase != .paused else { return }
-            if case .failed = phase { return }
             running?.cancel()
             settling?.cancel()
+            // Whatever is showing: a phone call's pause leaves the listener waiting to turn the microphone on again.
             silenceMicrophone()
+            if case .failed = phase { return }
             choices = []
             phase = .paused
         } else if phase == .paused {
@@ -164,6 +164,7 @@ public final class VoiceControl {
     }
 
     private func hear(_ event: VoiceHeard) {
+        guard holds.isEmpty else { return }
         switch event {
         case .preparing(let fraction): phase = .preparing(fraction)
         case .ready:
@@ -185,6 +186,7 @@ public final class VoiceControl {
         case .interrupted:
             running?.cancel()
             settling?.cancel()
+            silence?.cancel()
             choices = []
             phase = .paused
         case .failed(let failure):
@@ -199,16 +201,19 @@ public final class VoiceControl {
 
     /// A finished sentence: what it asks for runs now.
     func said(_ sentence: String) {
-        guard isOn, phase != .paused else { return }
+        guard isOn, holds.isEmpty, phase != .paused else { return }
         waitForSpeech()
         let sentence = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         run { control in await control.obey(sentence) }
     }
 
     private func run(_ work: @escaping @MainActor (VoiceControl) async -> Void) {
-        running?.cancel()
+        let before = running
+        before?.cancel()
         settling?.cancel()
         running = Task { [weak self] in
+            // The command this one takes over from has let go of the app first.
+            await before?.value
             guard let self, !Task.isCancelled else { return }
             await work(self)
         }
@@ -221,7 +226,9 @@ public final class VoiceControl {
         for _ in 0..<Self.stepsPerBreath {
             guard !Task.isCancelled else { return }
             let offers = currentOffers()
-            switch understanding.meaning(of: rest, offers: offers) {
+            let meaning = await Self.meaning(of: rest, offers, understanding)
+            guard !Task.isCancelled else { return }
+            switch meaning {
             case .empty:
                 // Noise: back to what was up, a choice included.
                 phase = choices.isEmpty ? .listening : .choosing(choices)
@@ -245,6 +252,12 @@ public final class VoiceControl {
                 rest = next
             }
         }
+    }
+
+    /// Off the main actor: a large account has thousands of names to compare.
+    @concurrent private nonisolated static func meaning(of sentence: String, _ offers: VoiceOffers,
+                                                        _ understanding: VoiceUnderstanding) async -> VoiceMeaning {
+        understanding.meaning(of: sentence, offers: offers)
     }
 
     /// The screen's offers with voice's own commands, and the choices while some are up.

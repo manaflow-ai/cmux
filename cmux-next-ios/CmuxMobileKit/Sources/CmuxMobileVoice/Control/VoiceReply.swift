@@ -55,6 +55,7 @@ public enum VoiceReply {
     public static var notHere: String { String(localized: "voiceControl.not.here", defaultValue: "Not available here", bundle: .module) }
     public static var locked: String { String(localized: "voiceControl.not.locked", defaultValue: "Unlock cmux first", bundle: .module) }
     public static var question: String { String(localized: "voiceControl.not.question", defaultValue: "Answer the question on screen first", bundle: .module) }
+    public static var draft: String { String(localized: "voiceControl.not.draft", defaultValue: "Finish or close what you’re writing first", bundle: .module) }
     public static var openWorkspaceFirst: String { String(localized: "voiceControl.not.workspace", defaultValue: "Open a workspace first", bundle: .module) }
     public static var openChatFirst: String { String(localized: "voiceControl.not.chat", defaultValue: "Open an agent chat first", bundle: .module) }
     public static var nothingThere: String { String(localized: "voiceControl.not.nothing", defaultValue: "Nothing to show there", bundle: .module) }

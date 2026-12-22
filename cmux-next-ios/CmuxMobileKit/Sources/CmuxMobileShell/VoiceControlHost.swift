@@ -45,6 +45,7 @@ struct VoiceControlHost: ViewModifier {
 
     private func leave() {
         install(false)
+        ChiefPlaces.forget()
         bar.show(false, control: control)
     }
 }

@@ -8674,6 +8674,65 @@
         }
       }
     },
+    "voiceControl.not.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish or close what you’re writing first"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Beende oder schließe zuerst, was du schreibst"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminez ou fermez d’abord ce que vous écrivez"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "أكمل ما تكتبه أو أغلقه أولاً"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Primero termina o cierra lo que estás escribiendo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "請先完成或關閉你正在輸入的內容"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请先完成或关闭你正在输入的内容"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "작성 중인 내용을 먼저 마치거나 닫으세요"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に入力中の内容を完了するか閉じてください"
+          }
+        }
+      }
+    },
     "voiceControl.not.found": {
       "extractionState": "manual",
       "localizations": {

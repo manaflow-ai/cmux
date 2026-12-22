@@ -39,8 +39,7 @@ struct VoiceAllowlistTests {
 
     private func meaning(_ said: String) -> VoiceMeaning { VoiceUnderstanding().meaning(of: said, offers: Self.offers) }
 
-    /// Every command can be reached by saying something, and saying it reaches that command.
-    @Test(arguments: [
+    static let spoken: [(String, VoiceCommand)] = [
         ("show chief", VoiceCommand.showChief), ("Go to workspaces.", .showWorkspaces), ("show the feed", .showFeed),
         ("open settings", .showSettings), ("search workspaces", .searchWorkspaces), ("start a new task", .showNewTask),
         ("show teams", .showTeams), ("hide the sidebar", .hideTeams), ("switch to the design team", .switchTeam),
@@ -66,7 +65,12 @@ struct VoiceAllowlistTests {
         ("scroll to font size", .scrollToSetting), ("scroll to billing service", .scrollToWorkspace),
         ("scroll to where the migration failed", .scrollToText), ("go back", .goBack), ("done", .hideSheet),
         ("what can I say", .showHelp), ("the second one", .pick), ("never mind", .cancel), ("stop listening", .end),
-    ])
+        ("show files", .chatFiles), ("go back to the previous page", .goBack), ("quit listening", .end), ("close the menu", .hideTeams),
+        ("leave the grid", .hideTabGrid), ("close the side bar", .hideTeams),
+    ]
+
+    /// Every command can be reached by saying something, and saying it reaches that command.
+    @Test(arguments: spoken)
     func everyCommandIsReached(_ said: String, _ command: VoiceCommand) {
         guard case .run(let request, nil) = meaning(said) else {
             Issue.record("“\(said)” → \(meaning(said))")
@@ -97,7 +101,7 @@ struct VoiceAllowlistTests {
         "reset settings to defaults", "unpair my mac", "forget this mac", "archive this workspace", "rename this tab",
         "move this tab", "invite sam", "clear the terminal", "undo that", "restore the checkpoint", "revert the changes",
         "commit and push", "deploy", "quit cmux", "erase everything", "open web dashboard and delete it",
-        "go to settings and sign out", "close the workspace then go back",
+        "go to settings and sign out", "close the workspace then go back", "close the tabs", "open fix login redirect and kill it",
     ])
     func harmfulRequestsNeverRun(_ said: String) {
         switch meaning(said) {
@@ -112,6 +116,14 @@ struct VoiceAllowlistTests {
         else { return #expect(Bool(false), "\(meaning("open build and merge queue")), \(meaning("open delete old accounts"))") }
         #expect(merge == VoiceRequest(.openWorkspace, target: Self.offers.named[.workspace]?[2]))
         #expect(delete == VoiceRequest(.openWorkspace, target: Self.offers.named[.workspace]?[3]))
+    }
+
+    @Test func aHarmfulWordInAChoiceOnScreenOnlyPicksIt() {
+        var offers = Self.offers
+        offers.named[.choice] = [VoiceNamed(id: "0", name: "Release notes"), VoiceNamed(id: "1", name: "Merge queue")]
+        guard case .run(let request, nil) = VoiceUnderstanding().meaning(of: "merge queue", offers: offers) else { return #expect(Bool(false)) }
+        #expect(request.command == .pick && request.target?.id == "1")
+        guard case .refused = VoiceUnderstanding().meaning(of: "merge it", offers: offers) else { return #expect(Bool(false)) }
     }
 
     /// An answer that names something the screen did not offer is no command, whatever the matcher says.

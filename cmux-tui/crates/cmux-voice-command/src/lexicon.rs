@@ -100,19 +100,22 @@ pub fn same_word(spoken: &str, wanted: &str) -> Option<f32> {
         return Some(1.0);
     }
     let shorter = spoken.chars().count().min(wanted.chars().count());
-    (shorter >= 5 && distance(spoken, wanted) == 1).then_some(0.9)
+    if shorter < 5 {
+        return None;
+    }
+    let [spoken, wanted] = [spoken, wanted].map(|word| word.chars().collect::<Vec<char>>());
+    (spoken.len().abs_diff(wanted.len()) <= 1 && distance(&spoken, &wanted) == 1).then_some(0.9)
 }
 
 /// Levenshtein distance in characters.
-pub fn distance(left: &str, right: &str) -> usize {
-    let right: Vec<char> = right.chars().collect();
+pub fn distance(left: &[char], right: &[char]) -> usize {
     let mut row: Vec<usize> = (0..=right.len()).collect();
-    for (i, a) in left.chars().enumerate() {
+    for (i, a) in left.iter().enumerate() {
         let mut corner = i;
         let mut last = i + 1;
         for (j, b) in right.iter().enumerate() {
             let above = row.get(j + 1).copied().unwrap_or(usize::MAX - 1);
-            let next = (corner + usize::from(a != *b)).min(above + 1).min(last + 1);
+            let next = (corner + usize::from(a != b)).min(above + 1).min(last + 1);
             if let Some(cell) = row.get_mut(j) {
                 *cell = last;
             }

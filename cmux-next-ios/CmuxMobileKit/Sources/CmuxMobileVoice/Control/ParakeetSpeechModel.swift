@@ -27,14 +27,21 @@ actor ParakeetSpeechModel: VoiceSpeechModel {
 
     private var loading: Task<Loaded, any Error>?
     private var loaded: Loaded?
+    /// Who hears how much of the files has come: the latest to ask.
+    private var progress: (@Sendable (Double) -> Void)?
+    /// Whose sound this is. A listener that was stopped may still hand over its last piece.
+    private var turn = 0
+    /// Whether the bar shows words of the sentence in progress.
+    private var hasShown = false
     private var sentence = VoiceSentence()
     private var voiceState = VadStreamState.initial()
     /// Sound the voice detector has not had: it takes a fixed amount at a time.
     private var unheard: [Float] = []
 
-    func prepare(progress: @escaping @Sendable (Double) -> Void) async throws {
+    func prepare(progress: @escaping @Sendable (Double) -> Void) async throws -> Int {
+        self.progress = progress
         // One load, whoever waits: stopping voice while the files come leaves them coming for next time.
-        let task = loading ?? Task { try await Self.load(progress) }
+        let task = loading ?? Task { try await Self.load { [weak self] done in Task { await self?.came(done) } } }
         loading = task
         do {
             loaded = try await task.value
@@ -43,17 +50,22 @@ actor ParakeetSpeechModel: VoiceSpeechModel {
             throw Self.isOffline(error) ? VoiceModelNeedsNetwork() : error
         }
         try Task.checkCancellation()
-        await reset()
+        turn += 1
+        forget()
+        return turn
     }
 
-    func hear(_ samples: [Float]) async throws -> [VoiceWords] {
-        guard let loaded else { return [] }
+    private func came(_ fraction: Double) { progress?(fraction) }
+
+    func hear(_ samples: [Float], turn: Int) async throws -> [VoiceWords] {
+        guard let loaded, turn == self.turn else { return [] }
         sentence.add(samples)
         unheard += samples
         while unheard.count >= VadManager.chunkSize {
             let chunk = Array(unheard.prefix(VadManager.chunkSize))
             unheard.removeFirst(VadManager.chunkSize)
             let result = try await loaded.voice.processStreamingChunk(chunk, state: voiceState, config: Self.pauses)
+            guard turn == self.turn else { return [] }
             voiceState = result.state
             switch result.event?.kind {
             case .speechStart: sentence.voiceStarted()
@@ -62,21 +74,32 @@ actor ParakeetSpeechModel: VoiceSpeechModel {
             }
         }
         guard sentence.wantsReading else { return [] }
-        sentence.read(try await words(of: sentence.sound, by: loaded.words))
+        let read = try await words(of: sentence.sound, by: loaded.words)
+        guard turn == self.turn else { return [] }
+        sentence.read(read)
         let words = sentence.words, isOver = sentence.isOver
         if isOver {
             sentence = VoiceSentence()
             // A sentence that ended without quiet leaves the detector inside it: it must hear the next one start.
             voiceState = .initial()
         }
-        if words.isEmpty { return [] }
+        let wasShown = hasShown
+        hasShown = !isOver && (wasShown || !words.isEmpty)
+        // Words that came to nothing end too, or the bar keeps showing them.
+        if words.isEmpty { return isOver && wasShown ? [.final("")] : [] }
         return [isOver ? .final(words) : .partial(words)]
     }
 
-    func reset() async {
+    func reset(turn: Int) {
+        guard turn == self.turn else { return }
+        forget()
+    }
+
+    private func forget() {
         sentence = VoiceSentence()
         unheard = []
         voiceState = .initial()
+        hasShown = false
     }
 
     private func words(of sound: [Float], by recognizer: AsrManager) async throws -> String {

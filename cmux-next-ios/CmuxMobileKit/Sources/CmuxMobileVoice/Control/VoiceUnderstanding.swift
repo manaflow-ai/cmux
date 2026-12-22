@@ -27,7 +27,8 @@ struct VoiceUnderstanding: Sendable {
             return .run(request, rest: answer.rest)
         case "choose":
             let requests = (answer.candidates ?? []).compactMap { request($0.action, $0.arguments, offers) }
-            return requests.isEmpty ? .unknown : .choose(requests)
+            // A choice is between names: two commands without one would be two blank rows.
+            return requests.isEmpty || requests.contains { $0.target == nil } ? .unknown : .choose(requests)
         case "refused": return .refused(answer.word ?? "")
         case "empty": return .empty
         default: return .unknown

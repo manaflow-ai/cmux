@@ -1,12 +1,12 @@
 import CmuxMobileAuth
 import CmuxMobileModel
-import CmuxMobileVoice
 import CmuxMobileWorkspaces
 import SwiftUI
 import Testing
 import UIKit
 @testable import CmuxMobileSettings
 @testable import CmuxMobileShell
+@testable import CmuxMobileVoice
 
 #if os(iOS)
 /// Voice's requests through the shell's own navigation: every tab, workspace and setting is reached, and nothing
@@ -143,6 +143,25 @@ import UIKit
         #expect(screen.cover == .question)
         #expect(await screen.dismissSheet() == false)
         #expect(root.presentedViewController === must)
+    }
+
+    /// A page with words typed on it is not put away; an empty one is.
+    @Test func aDraftOnScreenIsKept() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let page = UIViewController()
+        let text = UITextView()
+        page.view.addSubview(text)
+        root.present(page, animated: false)
+        let screen = VoiceScreen(root: root)
+        #expect(screen.cover == .sheet)
+        text.text = "half a message"
+        #expect(screen.cover == .draft)
+        text.isEditable = false
+        #expect(screen.cover == .sheet)
     }
 
     @Test func scrollingFindsTheMainListAndItsEnds() {

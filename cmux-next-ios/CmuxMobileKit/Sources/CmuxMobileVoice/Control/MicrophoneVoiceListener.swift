@@ -7,11 +7,12 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "voice-control"
 /// Turns sound into words on the phone: the open-source model behind ``MicrophoneVoiceListener``.
 protocol VoiceSpeechModel: AnyObject, Sendable {
     /// Loads the model, fetching it the first time (`progress`: the fraction fetched).
-    func prepare(progress: @escaping @Sendable (Double) -> Void) async throws
+    /// The answer names this listener's turn; sound of an earlier turn is dropped.
+    func prepare(progress: @escaping @Sendable (Double) -> Void) async throws -> Int
     /// More sound (16 kHz mono).
-    func hear(_ samples: [Float]) async throws -> [VoiceWords]
-    /// Forgets the sentence in progress.
-    func reset() async
+    func hear(_ samples: [Float], turn: Int) async throws -> [VoiceWords]
+    /// Forgets the sentence in progress, unless a later turn has begun.
+    func reset(turn: Int) async
 }
 
 /// What a model hears in a sentence so far, or its end.
@@ -33,7 +34,9 @@ final class MicrophoneVoiceListener: VoiceListening {
     /// This listener's hold on the audio session, while it has one.
     private var claim: Int?
     private var working: Task<Void, Never>?
-    private var watching: Task<Void, Never>?
+    private var watching: [Task<Void, Never>] = []
+    /// Where the microphone's sound goes, whichever engine brings it.
+    private var sound: AsyncStream<[Float]>.Continuation?
 
     init(model: any VoiceSpeechModel, permission: MicrophonePermission = MicrophonePermission()) {
         self.model = model
@@ -51,7 +54,8 @@ final class MicrophoneVoiceListener: VoiceListening {
 
     func stop() {
         working?.cancel()
-        watching?.cancel()
+        for task in watching { task.cancel() }
+        watching = []
         closeMicrophone()
     }
 
@@ -61,8 +65,9 @@ final class MicrophoneVoiceListener: VoiceListening {
             return
         }
         sink.yield(.preparing(nil))
+        let turn: Int
         do {
-            try await model.prepare { sink.yield(.preparing($0)) }
+            turn = try await model.prepare { sink.yield(.preparing($0)) }
         } catch is CancellationError {
             return
         } catch is VoiceModelNeedsNetwork {
@@ -86,12 +91,12 @@ final class MicrophoneVoiceListener: VoiceListening {
             sink.yield(.failed(.microphoneFailed))
             return
         }
-        watchInterruptions(sink)
+        watchAudio(sink)
         sink.yield(.ready)
         for await samples in sound {
             guard !Task.isCancelled else { break }
             do {
-                for words in try await model.hear(samples) {
+                for words in try await model.hear(samples, turn: turn) {
                     switch words {
                     case .partial(let text): sink.yield(.partial(text))
                     case .final(let text): sink.yield(.final(text))
@@ -103,25 +108,38 @@ final class MicrophoneVoiceListener: VoiceListening {
                 break
             }
         }
-        await model.reset()
+        await model.reset(turn: turn)
     }
 
     /// The microphone's sound as the model takes it.
     private func openMicrophone() async throws -> AsyncStream<[Float]> {
+        // A slow moment loses the oldest sound instead of growing without end.
+        let (stream, sink) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingNewest(64))
+        try await startEngine(into: sink)
+        return stream
+    }
+
+    /// Takes the session and starts a new engine on the microphone there is now (headphones change its format).
+    private func startEngine(into sound: AsyncStream<[Float]>.Continuation) async throws {
+        stopEngine()
         let claim = try await VoiceAudioLine.shared.claim()
         self.claim = claim
         try Task.checkCancellation()
+        self.sound = sound
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, let converter = VoiceSoundConverter(from: format) else { throw AudioSessionRecorderError.couldNotStart }
-        // A slow moment loses the oldest sound instead of growing without end.
-        let (stream, sink) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingNewest(64))
-        input.installTap(onBus: 0, bufferSize: 2048, format: format, block: Self.tap(converter, sink))
+        input.installTap(onBus: 0, bufferSize: 2048, format: format, block: Self.tap(converter, sound))
+        self.engine = engine
         engine.prepare()
         try engine.start()
-        self.engine = engine
-        return stream
+    }
+
+    private func stopEngine() {
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
     }
 
     /// Off the main actor: the audio thread calls it.
@@ -133,34 +151,59 @@ final class MicrophoneVoiceListener: VoiceListening {
     }
 
     private func closeMicrophone() {
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+        stopEngine()
+        sound?.finish()
+        sound = nil
         guard let claim else { return }
         self.claim = nil
         Task { await VoiceAudioLine.shared.release(claim) }
     }
 
-    /// A phone call or Siri takes the microphone and gives it back; headphones coming or going restart it.
-    private func watchInterruptions(_ sink: AsyncStream<VoiceHeard>.Continuation) {
-        watching?.cancel()
-        watching = Task { [weak self] in
-            for await note in NotificationCenter.default.notifications(named: AVAudioSession.interruptionNotification) {
-                guard !Task.isCancelled, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { continue }
-                switch type {
-                case .began: sink.yield(.interrupted)
-                case .ended:
-                    do {
-                        try AVAudioSession.sharedInstance().setActive(true)
-                        try self?.engine?.start()
-                        sink.yield(.ready)
-                    } catch {
-                        sink.yield(.failed(.microphoneFailed))
+    /// A phone call or Siri takes the microphone and gives it back; headphones coming or going, or the system's
+    /// audio starting over, stop the engine, and a new one goes on from there.
+    private func watchAudio(_ sink: AsyncStream<VoiceHeard>.Continuation) {
+        for task in watching { task.cancel() }
+        watching = [
+            Task { [weak self] in
+                for await note in NotificationCenter.default.notifications(named: AVAudioSession.interruptionNotification) {
+                    guard !Task.isCancelled, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                          let type = AVAudioSession.InterruptionType(rawValue: raw) else { continue }
+                    switch type {
+                    case .began: sink.yield(.interrupted)
+                    case .ended: await self?.goOn(sink)
+                    @unknown default: break
                     }
-                @unknown default: break
                 }
-            }
+            },
+            Task { [weak self] in
+                for await note in NotificationCenter.default.notifications(named: .AVAudioEngineConfigurationChange) {
+                    guard !Task.isCancelled, let self, let engine = self.engine, note.object as? AVAudioEngine === engine else { continue }
+                    // Someone else in the app plays or records now: theirs, not ours to take back.
+                    guard AVAudioSession.sharedInstance().category == .record else {
+                        sink.yield(.failed(.microphoneFailed))
+                        continue
+                    }
+                    await self.goOn(sink)
+                }
+            },
+            Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: AVAudioSession.mediaServicesWereResetNotification) {
+                    guard !Task.isCancelled else { return }
+                    await self?.goOn(sink)
+                }
+            },
+        ]
+    }
+
+    private func goOn(_ sink: AsyncStream<VoiceHeard>.Continuation) async {
+        guard let sound else { return }
+        do {
+            try await startEngine(into: sound)
+            sink.yield(.ready)
+        } catch is CancellationError {
+            closeMicrophone()
+        } catch {
+            sink.yield(.failed(.microphoneFailed))
         }
     }
 }
@@ -170,9 +213,12 @@ final class MicrophoneVoiceListener: VoiceListening {
 private actor VoiceAudioLine {
     static let shared = VoiceAudioLine()
     private var claims = 0
+    /// The session as it was, for whoever plays next: `.record` left behind would keep a video silent.
+    private var before: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
     func claim() throws -> Int {
         let session = AVAudioSession.sharedInstance()
+        if session.category != .record { before = (session.category, session.mode, session.categoryOptions) }
         try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
         try session.setActive(true)
         claims += 1
@@ -180,8 +226,11 @@ private actor VoiceAudioLine {
     }
 
     func release(_ claim: Int) {
-        guard claim == claims else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let session = AVAudioSession.sharedInstance()
+        // Another category: a call or a recording has the session by now.
+        guard claim == claims, session.category == .record else { return }
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if let before { try? session.setCategory(before.category, mode: before.mode, options: before.options) }
     }
 }
 

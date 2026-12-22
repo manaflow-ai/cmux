@@ -118,8 +118,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
     func perform(_ request: VoiceRequest) async -> VoiceResult {
         guard let shell else { return .unavailable(Say.notNow) }
         guard !NotificationRouter.shared.appLocked else { return .unavailable(Say.locked) }
-        // A question on screen is the person's to answer: voice neither answers nor puts it away.
-        guard screen()?.cover != .question else { return .unavailable(Say.question) }
+        if let held = held(shell) { return held }
         switch request.command {
         case .scrollTop, .scrollBottom, .scrollMiddle, .scrollUp, .scrollDown, .scrollToText:
             return scroll(request, shell)
@@ -129,12 +128,27 @@ final class ShellVoiceNavigator: VoiceNavigating {
         }
         // Everything else shows something of the app itself, under any sheet.
         while await screen()?.dismissSheet() == true {
-            if Task.isCancelled { return .unavailable(Say.notNow) }
+            guard goesOn else { return .unavailable(Say.notNow) }
         }
-        guard screen()?.cover != .question else { return .unavailable(Say.question) }
+        if let held = held(shell) { return held }
         if request.command != .showTeams, request.command != .hideTeams, shell.sidebar.isOpen { shell.sidebar.close() }
         return await show(request, shell)
     }
+
+    /// Why the screen is the person's for now: voice neither answers a question nor puts one away, nor a page
+    /// they have written on.
+    private func held(_ shell: ShellModel) -> VoiceResult? {
+        // The folder question has a window of its own.
+        if shell.folderTrust != nil { return .unavailable(Say.question) }
+        switch screen()?.cover {
+        case .question: return .unavailable(Say.question)
+        case .draft: return .unavailable(Say.draft)
+        case .sheet, .some(.none), nil: return nil
+        }
+    }
+
+    /// Whether a command may take its next step: false after new speech took over or the app locked.
+    private var goesOn: Bool { !Task.isCancelled && !NotificationRouter.shared.appLocked }
 
     private func show(_ request: VoiceRequest, _ shell: ShellModel) async -> VoiceResult {
         switch request.command {
@@ -144,10 +158,12 @@ final class ShellVoiceNavigator: VoiceNavigating {
         case .showSettings: return await show(.settings, shell, Say.settings)
         case .searchWorkspaces:
             await toList(shell)
+            guard goesOn else { return .unavailable(Say.notNow) }
             shell.openWorkspacesSearch()
             return .done(Say.search)
         case .showNewTask:
             await toList(shell)
+            guard goesOn else { return .unavailable(Say.notNow) }
             shell.creator.openComposer()
             return .done(Say.newTask)
         case .showTeams:
@@ -164,6 +180,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
         case .filterMac, .showAllMacs:
             guard let team = shell.store.activeTeam else { return .unavailable(Say.notHere) }
             await toList(shell)
+            guard goesOn else { return .unavailable(Say.notNow) }
             withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) {
                 shell.macFilter.select(request.target.map { .mac($0.id) } ?? .all, in: team.id)
             }
@@ -172,23 +189,28 @@ final class ShellVoiceNavigator: VoiceNavigating {
             guard let target = request.target, let conversation = ChiefPlaces.conversations().first(where: { $0.id == target.id })
             else { return .unavailable(Say.notHere) }
             _ = await show(.chief, shell, "")
+            guard goesOn else { return .unavailable(Say.notNow) }
             shell.openInChief(conversation.route)
             await settled(shell)
             return .done(conversation.title)
         case .chiefInfo:
             if shell.tab != .chief { _ = await show(.chief, shell, "") }
+            guard goesOn else { return .unavailable(Say.notNow) }
             guard let root = screen()?.root, ChiefPlaces.showInfo(under: root) else { return .unavailable(Say.notHere) }
             return .done(Say.info)
         case .chatColors:
             if shell.tab != .chief { _ = await show(.chief, shell, "") }
+            guard goesOn else { return .unavailable(Say.notNow) }
             guard let root = screen()?.root, ChiefPlaces.showColors(under: root) else { return .unavailable(Say.notHere) }
             return .done(Say.colors)
         case .newMessage:
             _ = await show(.chief, shell, "")
+            guard goesOn else { return .unavailable(Say.notNow) }
             return ChiefPlaces.openNewMessage() ? .done(Say.newMessage) : .unavailable(Say.notNow)
         case .filterFeed:
             guard shell.feedEnabled, let filter = request.target.flatMap({ FeedFilter(rawValue: $0.id) }) else { return .unavailable(Say.notHere) }
             _ = await show(.feed, shell, "")
+            guard goesOn else { return .unavailable(Say.notNow) }
             FeedStore.shared.filter = filter
             return .done(Self.name(filter))
         case .openWorkspace, .openTabElsewhere, .showWorkingAgent, .latestUnread, .lastPrompt: return await open(request, shell)
@@ -196,12 +218,14 @@ final class ShellVoiceNavigator: VoiceNavigating {
             guard let place = places(shell).first(where: { $0.id == request.target?.id }) else { return .unavailable(Say.notHere) }
             if shell.tab != .settings || shell.settingsPath != place.path { shell.navigate([.tab(.settings), .settings(place.path)]) }
             await settled(shell)
+            guard goesOn else { return .unavailable(Say.notNow) }
             if place.page != nil { SettingsSpotlight.shared.show(place.id) }
             // Voice shows a setting and leaves it as it is: the person's own tap changes it.
             return .done(request.command == .changeSetting ? Say.tapToChange(place.title) : place.title)
         case .scrollToWorkspace:
             guard let target = request.target else { return .unavailable(Say.notHere) }
             await toList(shell)
+            guard goesOn else { return .unavailable(Say.notNow) }
             shell.store.requestReveal(target.id)
             return .done(target.name)
         default: return await showInWorkspace(request, shell)

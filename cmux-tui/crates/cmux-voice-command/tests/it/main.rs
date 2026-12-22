@@ -39,8 +39,8 @@ fn catalog() -> Catalog {
                 &["(scroll|go|jump) [all way] [down] to [very] (bottom|end)"],
             ),
             action("scroll.to", 0, &["scroll [down|up] to {text}"]),
-            action("sidebar.hide", 2, &["(hide|close) (sidebar|teams)"]),
-            action("voice.end", 2, &["(stop|end|close|exit) (listening|voice [mode])"]),
+            action("sidebar.hide", 2, &["(hide|close) (sidebar|teams|menu)"]),
+            action("voice.end", 2, &["(stop|end|close|exit|quit) (listening|voice [mode])"]),
             action("voice.cancel", 2, &["(stop|cancel|never mind)"]),
         ],
         ..Catalog::default()
@@ -111,6 +111,9 @@ fn commands_as_people_say_them() {
         ("never mind", "voice.cancel"),
         ("stop listening", "voice.end"),
         ("close the sidebar", "sidebar.hide"),
+        // Word for word something the app offers is no harm, whatever verb it starts with.
+        ("close the menu", "sidebar.hide"),
+        ("quit listening", "voice.end"),
     ] {
         assert_eq!(heard(said), wanted, "{said}");
     }
@@ -179,6 +182,27 @@ fn two_commands_in_one_breath() {
     assert_eq!(heard("scroll to the bottom, then open settings"), "scroll.bottom + open settings");
 }
 
+/// A long name is close to itself with a few words more: they are a second command all the same.
+#[test]
+fn a_long_name_does_not_swallow_what_follows() {
+    let mut catalog = catalog();
+    let long = "Fix login redirect loop on Safari";
+    catalog.entities.insert("tab".into(), named(&[long]));
+    let Outcome::Run { rest, .. } = resolve(&format!("open {long} and open settings"), &catalog)
+    else {
+        panic!("not run")
+    };
+    assert_eq!(rest.as_deref(), Some("open settings"));
+    for tail in ["and kill it", "then delete it", "and open settings and kill it"] {
+        let outcome = resolve(&format!("open {long} {tail}"), &catalog);
+        assert!(matches!(outcome, Outcome::Refused { .. }), "{tail}: {outcome:?}");
+    }
+    assert_eq!(
+        heard("open build and merge and then open settings"),
+        "workspace.open build and merge + open settings"
+    );
+}
+
 #[test]
 fn nothing_is_guessed() {
     for said in [
@@ -242,5 +266,9 @@ fn a_large_account_answers_at_once() {
         found.arguments["workspace"],
         Argument::Entity { id: "812".into(), name: "feature branch 812".into() }
     );
-    assert!(begun.elapsed().as_secs() < 2, "{:?}", begun.elapsed());
+    // A long sentence tries every run of its words against every name.
+    let long = "open the feature and scroll to where ".repeat(6);
+    let _ = resolve(&long, &catalog);
+    assert!(begun.elapsed().as_secs() < 5, "{:?}", begun.elapsed());
+    eprintln!("both in {:?}", begun.elapsed());
 }

@@ -27,14 +27,22 @@ struct VoiceScreen {
         return top
     }
 
-    enum Cover { case none, sheet, question }
+    enum Cover { case none, sheet, question, draft }
 
     /// What is over the app: a sheet voice may put away, or a question only a finger answers (an alert, a
-    /// dialog, a sheet that says it must be answered).
+    /// dialog, a sheet that says it must be answered), or a page with words typed on it, which closing would lose.
     var cover: Cover {
         guard top !== root else { return .none }
         if top is UIAlertController || top.isModalInPresentation { return .question }
-        return .sheet
+        return holdsWriting(top.view) ? .draft : .sheet
+    }
+
+    private func holdsWriting(_ view: UIView) -> Bool {
+        guard !view.isHidden else { return false }
+        if view is UISearchTextField { return false }
+        if let field = view as? UITextField { return field.isEnabled && !(field.text ?? "").isEmpty }
+        if let text = view as? UITextView, text.isEditable { return !text.text.isEmpty }
+        return view.subviews.contains(where: holdsWriting)
     }
 
     /// Puts the top sheet away, as pulling it down does. Never a question.

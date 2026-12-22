@@ -54,6 +54,9 @@ public enum ChiefPlaces {
     /// The Chief tab's own New Message, set by it as it appears.
     static var newMessage: (() -> Bool)?
 
+    /// Signed out: nothing of the account's Chief tab is kept.
+    public static func forget() { newMessage = nil }
+
     private static func conversation(under root: UIViewController) -> ConversationViewController? {
         var open = [root]
         while let next = open.popLast() {
