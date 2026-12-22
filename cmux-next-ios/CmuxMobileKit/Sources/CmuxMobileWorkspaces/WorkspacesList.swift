@@ -846,16 +846,23 @@ public struct WorkspacesList: View {
         let pending = input.pending
         let tracks = input.tracks
         var model = WorkspacesListModel()
-        func add(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
-            guard !entries.isEmpty else { return }
+        func put(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
             model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
             for (id, item) in entries where model.items[id] == nil { model.items[id] = item }
+        }
+        func add(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
+            guard !entries.isEmpty else { return }
+            #if DEBUG
+            ListApplyProbe.shared.phase("ws.model.add") { put(section, entries) }
+            #else
+            put(section, entries)
+            #endif
         }
         // The window of pages shown: workspaces before it are passed over, and the first one after
         // it ends the list there.
         let size = WorkspacesListPages.size
         var pages = WorkspacesListPages(window: input.pages.map { ($0.lowerBound * size)..<($0.upperBound * size) })
-        func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
+        func listRows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
             let first = pages.position
             let shown = pages.take(list)
             var entries: [(String, WorkspacesListItem)] = []
@@ -867,6 +874,13 @@ public struct WorkspacesList: View {
                 entries.append((id, .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks))))
             }
             return entries
+        }
+        func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
+            #if DEBUG
+            return ListApplyProbe.shared.phase("ws.model.rows") { listRows(list) }
+            #else
+            return listRows(list)
+            #endif
         }
         // Every row the list would draw with no window, for where the window is in it (`rowsAfter`).
         var rowsInAll = inbox.needsYou.count + inbox.pinned.count

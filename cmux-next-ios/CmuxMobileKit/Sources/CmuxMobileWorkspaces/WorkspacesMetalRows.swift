@@ -103,6 +103,8 @@ final class WorkspacesMetalSnapshotBuilder {
         var item: WorkspacesListItem
         var spacing: Double
         var minute: Date
+        /// The row's time at `minute` (`stamp(_:now:)`): a later minute with the same one draws and reads the same.
+        var stamp: Int?
         var row: ListRow
     }
 
@@ -133,8 +135,9 @@ final class WorkspacesMetalSnapshotBuilder {
             }
             out.append(ListSection(id: section.id, rows: rows))
         }
-        // Items the model no longer has.
-        if converted.count > seen {
+        // Items the model no longer has, once they are a quarter more than it holds: a removed row's entry is a few
+        // values, and dropping one per removal walked all 5000 (half of a removal's 5 ms at n5000).
+        if converted.count > seen + max(64, seen / 4) {
             let shown = Set(sections.lazy.flatMap(\.items))
             converted = converted.filter { shown.contains($0.key) }
         }
@@ -163,11 +166,16 @@ final class WorkspacesMetalSnapshotBuilder {
     /// otherwise trusted), else converted now.
     private func row(_ id: String, item: WorkspacesListItem, section: String?, spacing: Double, now: Date,
                      compare: Bool) -> ListRow {
-        // A row's time reads the minute: a row converted at another minute converts again.
+        // A row's time reads the minute: a row converted at another minute converts again, unless its time reads the
+        // same then (`stamp`): a minute's turn converts the rows of the last hour, not all 5000 (88 ms at n5000).
         let minute = item.isRow ? now : .distantPast
-        if let old = converted[id], old.spacing == spacing, old.minute == minute, !compare || old.item == item,
+        if let old = converted[id], old.spacing == spacing, !compare || old.item == item,
            !Self.isHosted(item) || old.row.content(as: WorkspacesMetalContent.self).map({ Self.height(of: $0) == hostedHeights[id] }) == true {
-            return old.row
+            if old.minute == minute { return old.row }
+            if Self.stamp(item, now: now) == old.stamp {
+                converted[id]?.minute = minute
+                return old.row
+            }
         }
         // A patch keeps the row's section, so its drag rules (`isDraggable`, a header's `acceptsInto`) are the ones
         // converted before: both hold only in the list's sections.
@@ -175,8 +183,22 @@ final class WorkspacesMetalSnapshotBuilder {
         let sectionID = section ?? (before?.isDraggable == true || before?.acceptsInto == true ? "recent" : "")
         let row = Self.row(id: id, item: item, section: sectionID, spacing: spacing, now: now, hostedHeight: hostedHeights[id])
         rowsConverted += 1
-        converted[id] = Converted(item: item, spacing: spacing, minute: minute, row: row)
+        converted[id] = Converted(item: item, spacing: spacing, minute: minute, stamp: Self.stamp(item, now: now), row: row)
         return row
+    }
+
+    /// What a row's time is at `now`, as a number: the unit and count `RelativeStamp` draws ("now", "4m", "3h", "2d")
+    /// and, past a day, the whole days, which VoiceOver's "2 weeks ago" counts from (a date older than a week draws
+    /// the same at any minute). Nil: nothing of the row reads the time.
+    static func stamp(_ item: WorkspacesListItem, now: Date) -> Int? {
+        guard case let .row(model) = item, model.workspace.hasActivityTime else { return nil }
+        let seconds = max(0, now.timeIntervalSince(model.workspace.lastActivityAt))
+        switch seconds {
+        case ..<60: return 0
+        case ..<3600: return 1_000_000 + Int(seconds / 60)
+        case ..<86_400: return 2_000_000 + Int(seconds / 3600)
+        default: return 3_000_000 + Int(seconds / 86_400)
+        }
     }
 
     static func isHosted(_ item: WorkspacesListItem) -> Bool {
