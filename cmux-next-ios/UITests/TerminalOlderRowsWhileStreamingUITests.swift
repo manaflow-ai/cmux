@@ -715,7 +715,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
             XCTAssertEqual(stats["topGapFrames"] as? Int, 0, "\(key): the first row rested below the top bar (at most \(stats["topGapMaxPt"] ?? "-") pt): \(scroll["topGap"] ?? "-")")
             if key.hasPrefix("reading") {
-                XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
+                XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt): \(scroll["readerMoved"] ?? "-")")
             }
             if key.hasPrefix("following") {
                 XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): a following page went back up: \(scroll["followBack"] ?? "-")")

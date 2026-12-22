@@ -203,7 +203,7 @@ public final class TerminalScrollProbe {
     /// `immutableBelow` of the last samples: a row counts as settled once it was below it this long.
     private var bounds: [Int] = []
     private static let boundLag = 30
-    private var lastReading: (row: Int, y: CGFloat)?
+    private var lastReading: (row: Int, y: CGFloat, offsetY: CGFloat)?
     /// The absolute row at the page's top edge in the last frame, and that frame as text.
     private var lastTopRow: Double?
     /// The page's offset in the last frame (nil across a renumbering of the rows).
@@ -213,6 +213,7 @@ public final class TerminalScrollProbe {
     private static let recentFrames = 4
     private var lastFrame = ""
     private var followBackLog: [String] = []
+    private var readerMovedLog: [String] = []
     private var topGapLog: [String] = []
     /// Frames in which a following page was more than 20 rows above the newest row.
     private var followLagLog: [String] = []
@@ -517,7 +518,7 @@ public final class TerminalScrollProbe {
         for (row, signature) in known where row + rows >= 0 { moved[row + rows] = signature }
         known = moved
         bounds = bounds.map { $0 + rows }
-        if let reading = lastReading { lastReading = (reading.row + rows, reading.y) }
+        if let reading = lastReading { lastReading = (reading.row + rows, reading.y, reading.offsetY) }
         if let row = lastTopRow { lastTopRow = row + Double(rows) }
         lastOffsetY = nil
     }
@@ -762,9 +763,14 @@ public final class TerminalScrollProbe {
                 if moved > 0.5 {
                     bucket.readerMoved += 1
                     bucket.readerMovedMaxPt = max(bucket.readerMovedMaxPt, moved)
+                    if readerMovedLog.count < 12 {
+                        readerMovedLog.append(String(format: "%.3f %@ [%@] moved=%.1f row=%d>%d off=%.1f>%.1f finger=%@ decelerating=%@ %@",
+                                                     CACurrentMediaTime() - startedAt, key, step, moved, lastReading.row, row, lastReading.offsetY,
+                                                     sample.offsetY, sample.fingerDown ? "down" : "up", sample.decelerating ? "y" : "n", sample.note))
+                    }
                 }
             }
-            lastReading = (row, y)
+            lastReading = (row, y, sample.offsetY)
         } else {
             lastReading = nil
         }
@@ -1044,7 +1050,7 @@ public final class TerminalScrollProbe {
                               "bandPt": tenth(topBounce.bandPt), "thumbFrames": topBounce.thumbFrames,
                               "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
-                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "topGap": topGapLog,
+                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }
 }
