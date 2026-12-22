@@ -28,7 +28,11 @@ public final class ListSurface {
         didSet {
             guard rendersOffMain != oldValue else { return }
             if rendersOffMain {
-                renderQueue = ListRenderQueue(renderer: renderer)
+                let queue = ListRenderQueue(renderer: renderer)
+                queue.onLost = { [weak self] job in
+                    DispatchQueue.main.async { self?.frameLost(job.frame) }
+                }
+                renderQueue = queue
             } else {
                 // The renderer is the main thread's again only once the queue has drawn what it holds.
                 renderQueue?.waitUntilIdle()
@@ -43,6 +47,10 @@ public final class ListSurface {
     public var inMotion = false
     /// After each drawn frame (accessibility, the host's overlays).
     public var onFrame: ((ListFrame) -> Void)?
+    /// A frame was lost and is due again: the view runs its frame loop (`frameLost`).
+    public var onFrameDue: (() -> Void)?
+    /// Frames the renderer took and could not draw, each then drawn again (`frameLost`).
+    public private(set) var framesLost = 0
     public private(set) var scale: CGFloat
 
     /// Nil when the device has no Metal.
@@ -145,12 +153,24 @@ public final class ListSurface {
             if synchronously { renderQueue.waitUntilIdle() }
             stats.recordFrame(started: started, cpuMs: (CACurrentMediaTime() - started) * 1000, frame: frame,
                               quads: renderQueue.quadCount)
-        } else {
-            renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
-                                        active: inMotion), layer: layer)
+        } else if !renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
+                                               active: inMotion), layer: layer) {
+            frameLost(frame)
         }
         onFrame?(frame)
         return true
+    }
+
+    /// A frame the renderer took found no drawable to draw into: the screen still shows the frame before it, and the
+    /// engine had marked it drawn, so nothing would draw it again until the next change. It is due again. With the
+    /// frames drawn off the main thread (2ccd449f) the bench's still of a pose that scrolled back to the top kept the
+    /// frame before the scroll, rows 4 pt up (pins still on cmux23, r19: 13.8% of pixels over 8, 0.16% in r16). A list
+    /// with no size draws nothing, and is not asked again.
+    func frameLost(_ frame: ListFrame) {
+        framesLost += 1
+        guard frame.viewportSize.width > 0, frame.viewportSize.height > 0 else { return }
+        engine.setNeedsDisplay()
+        onFrameDue?()
     }
 
     // MARK: Offscreen

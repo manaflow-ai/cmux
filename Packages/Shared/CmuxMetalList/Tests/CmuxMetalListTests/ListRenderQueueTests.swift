@@ -60,6 +60,43 @@ import Testing
         #expect(surface.framesDropped == queue.framesDropped)
     }
 
+    /// A frame the renderer finds no drawable for is due again, and the view is asked to run its frame loop: the screen
+    /// still shows the frame before it. On the render queue and on the main thread.
+    ///
+    /// Regression: the engine marked a frame drawn when it was handed over, and a frame with no drawable was dropped, so
+    /// the screen kept the frame before it until the next change: the pins still on cmux23 (r19, the first build drawing
+    /// off the main thread) kept the frame from before the pose scrolled back to the top, rows 4 pt up, 13.8% of pixels
+    /// over 8 (r16: 0.16%).
+    @MainActor @Test func aFrameWithNoDrawableIsDueAgain() async throws {
+        for offMain in [true, false] {
+            let (_, surface) = try golden(offMain: offMain, scale: 2)
+            var due = 0
+            surface.onFrameDue = { due += 1 }
+            // No drawable size: the layer hands out no drawable.
+            let layer = CAMetalLayer()
+            surface.configure(layer)
+            layer.drawableSize = .zero
+            surface.engine.setNeedsDisplay()
+            #expect(surface.drawIfNeeded(layer: layer, now: 2))
+            surface.renderQueue?.waitUntilIdle()
+            try await Task.sleep(for: .milliseconds(50))
+            print("METALLOSTFRAME offMain=\(offMain) lost=\(surface.framesLost) due=\(due) wants=\(surface.wantsFrame)")
+            #expect(surface.framesLost == 1, "offMain \(offMain): the frame with no drawable was not counted lost")
+            #expect(due == 1, "offMain \(offMain): the view was not asked to draw again")
+            #expect(surface.wantsFrame, "offMain \(offMain): the lost frame is not due again")
+            #expect(surface.renderQueue?.framesLost ?? 1 == 1)
+
+            // A list with no size draws nothing, and is not asked again (no frame loop spinning on it).
+            surface.engine.setViewport(width: 0, height: 0, scale: 2)
+            surface.engine.setNeedsDisplay()
+            _ = surface.drawIfNeeded(layer: layer, now: 3)
+            surface.renderQueue?.waitUntilIdle()
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(due == 1, "offMain \(offMain): a list with no size was asked to draw again")
+            surface.rendersOffMain = false
+        }
+    }
+
     /// A row drawn again at the same phase reuses its placed glyph runs (no atlas lookup per glyph) and draws the same
     /// pixels; a row moved by a fraction of a pixel places them again.
     @MainActor @Test func glyphRunsAreKeptWhileTheirPhaseHolds() throws {

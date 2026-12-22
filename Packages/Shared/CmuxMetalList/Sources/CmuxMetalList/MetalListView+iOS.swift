@@ -78,6 +78,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         surface.symbolSource = iosSymbolImage
         surface.configure(metalView.metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
+        surface.onFrameDue = { [weak self] in self?.startLink() }
         engine.onNeedsDisplay = { [weak self] in self?.startLink() }
         scrollView.delegate = self
         scrollView.backgroundColor = .clear

@@ -22,6 +22,9 @@ final class ListRenderQueue: @unchecked Sendable {
     private var drawn = 0
     private var lastQuads = 0
     private var lastTime = 0.0
+    private var lost = 0
+    /// A frame the renderer could not draw (no drawable): called on the render queue, once per such frame.
+    var onLost: (@Sendable (ListRenderJob) -> Void)?
 
     init(renderer: ListRenderer) { self.renderer = renderer }
 
@@ -38,13 +41,15 @@ final class ListRenderQueue: @unchecked Sendable {
 
     private func drain() {
         while let next = take() {
-            renderer.draw(next.job, layer: next.layer)
+            let shown = renderer.draw(next.job, layer: next.layer)
             let quads = renderer.quads.count
             lock.lock()
+            if !shown { lost += 1 }
             drawn += 1
             lastQuads = quads
             lastTime = next.job.frame.time
             lock.unlock()
+            if !shown { onLost?(next.job) }
         }
     }
 
@@ -77,6 +82,13 @@ final class ListRenderQueue: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return lastTime
+    }
+
+    /// Frames the queue took and could not draw (no drawable to draw into).
+    var framesLost: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return lost
     }
 
     /// Frames the queue took to draw (one with no drawable to draw into counts too).

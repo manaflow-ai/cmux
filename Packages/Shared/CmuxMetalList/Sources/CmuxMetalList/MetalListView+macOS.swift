@@ -66,6 +66,7 @@ public final class MetalListView: NSView {
         surface.symbolSource = macSymbolImage
         surface.configure(metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
+        surface.onFrameDue = { [weak self] in self?.startLink() }
         engine.onNeedsDisplay = { [weak self] in self?.startLink() }
         updateAppearance()
     }
