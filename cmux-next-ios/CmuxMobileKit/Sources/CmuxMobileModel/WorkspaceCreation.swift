@@ -191,7 +191,7 @@ public struct WorkspaceCreationNotice: Hashable, Sendable {
         switch taskPlace {
         case .composer:
             return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.composer",
-                defaultValue: "Couldn't start the task on \(mac). It's back in New Task.", bundle: .module))
+                defaultValue: "Couldn't start the task on \(mac). It's back in the composer.", bundle: .module))
         case .drafts:
             return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.drafts",
                 defaultValue: "Couldn't start the task on \(mac). It's saved in Drafts.", bundle: .module))
@@ -681,6 +681,9 @@ public final class WorkspaceCreator {
         case created(String)
         case failed(String)
     }
+
+    /// A workspace in the list now (a made one: `phases`' `.created` id).
+    public func workspace(id: String) -> Workspace? { store.workspace(id: id) }
 
     /// By placeholder id.
     public private(set) var phases: [String: Phase] = [:]

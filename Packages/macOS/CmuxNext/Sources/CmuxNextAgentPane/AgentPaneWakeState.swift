@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import WebKit
 
 /// What a chat page holds that acpmux does not (#20162 follow-up): the composer's attachments,
@@ -50,9 +50,11 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
         public var opened: [String]?
         /// The "Worked for" folds toggled in the Thinking and Verbose views, by view.
         public var viewToggles: [String: [String]]?
+        /// When these folds were captured (ms since 1970) so stale tool folds close after time away.
+        public var savedAt: Double?
 
-        public init(session: String? = nil, expanded: [String]? = nil, opened: [String]? = nil, viewToggles: [String: [String]]? = nil) {
-            (self.session, self.expanded, self.opened, self.viewToggles) = (session, expanded, opened, viewToggles)
+        public init(session: String? = nil, expanded: [String]? = nil, opened: [String]? = nil, viewToggles: [String: [String]]? = nil, savedAt: Double? = nil) {
+            (self.session, self.expanded, self.opened, self.viewToggles, self.savedAt) = (session, expanded, opened, viewToggles, savedAt)
         }
 
         /// Nothing open, nothing toggled.

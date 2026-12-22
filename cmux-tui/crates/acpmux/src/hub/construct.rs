@@ -90,6 +90,7 @@ impl Hub {
         let page_rule_sessions =
             StdMutex::new(inbox::page_rule::session_names(config.page_rule.as_ref()));
         let usage_limits = StdMutex::new(config.usage_warnings.limits());
+        let default_machine = StdMutex::new(config.default_machine.clone());
         let peer_wake = Arc::new(StdMutex::new(config.peer_wake.as_ref().map(|w| w.argv.clone())));
         #[cfg(feature = "hub-carrier")]
         let hub_carrier =
@@ -102,6 +103,7 @@ impl Hub {
             auto_resume_disabled: AtomicBool::new(auto_resume_disabled),
             usage_limits,
             page_rule_sessions,
+            default_machine,
             wireguard,
             #[cfg(feature = "hub-carrier")]
             hub_carrier,
@@ -267,6 +269,7 @@ impl Hub {
             bg_folders: bg_folder::BgFolders::default(),
             probe_only: StdMutex::new(None),
             idle_wake: Arc::new(Notify::new()),
+            owner_return_wake: Arc::new(Notify::new()),
             capacity_gate: auto_resume::CapacityGate::default(),
             idle_reaper: AtomicBool::new(false),
             resume_watch: resume::new_watch(),
@@ -291,6 +294,7 @@ impl Hub {
             recap_due: StdMutex::new(HashMap::new()),
             host_moved: StdMutex::new(HashSet::new()),
             recap_wake: Arc::new(Notify::new()),
+            delta_hashes: migration_fence::DeltaHashCache::default(),
             surge_triage_due: StdMutex::new(HashMap::new()),
             surge_triager: StdMutex::new(None),
             surge_inbox: StdMutex::new(None),
@@ -547,6 +551,13 @@ impl Hub {
 
     pub fn subscribe(&self) -> broadcast::Receiver<HubEvent> {
         self.events.subscribe()
+    }
+
+    /// Subscribes to the control-plane event bus (all hub events except high-frequency local
+    /// streaming token/thinking chunks). Internal lifecycle/state watchers use this so streaming
+    /// bursts from many concurrent subagents never cause them to lag.
+    pub fn subscribe_control(&self) -> broadcast::Receiver<HubEvent> {
+        self.events.control.subscribe()
     }
 
     /// Which connections each event wakes (`server/interest.rs`): a connection's fan-out reads

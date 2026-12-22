@@ -22,6 +22,27 @@ public struct TranscriptWindow: Hashable, Sendable {
     public var firstSeq: Seq? { messages.first?.seq }
     public var lastSeq: Seq? { messages.last?.seq }
 
+    /// Old caches folded the parent into the thread root. The newest
+    /// snapshot may have advanced or been capped by the cloud source.
+    /// Group only retained, unresolved CLI replies into 50-row reads.
+    func missingThreadEvidence(before first: Seq) -> [(before: Seq, limit: Int)] {
+        let candidates = messages.lazy.filter { row in
+            guard row.seq < first, row.hasExplicitThreadRoot == nil, row.replyTo != nil, row.threadRoot != nil else { return false }
+            let key = row.clientMessageID.rawValue
+            return key.utf8.count == 36 && key.hasPrefix("cli-") &&
+                key.dropFirst(4).allSatisfy { $0.isASCII && $0.isHexDigit }
+        }
+        var pages: [(before: Seq, limit: Int)] = []
+        for row in candidates.reversed() {
+            if let last = pages.last, last.before - row.seq <= 50 {
+                pages[pages.count - 1].limit = Int(last.before - row.seq)
+            } else {
+                pages.append((row.seq + 1, 1))
+            }
+        }
+        return pages
+    }
+
     /// Applies a committed or updated message. Returns false when the message
     /// is newer than lastSeq + 1 (a gap: refetch the tail).
     mutating func apply(_ message: Message) -> Bool {

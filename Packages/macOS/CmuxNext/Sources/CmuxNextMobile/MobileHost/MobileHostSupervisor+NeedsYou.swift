@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The app Feed's open requests as hostd serves them to phones (`needs_you.rs`).
 extension MobileHostSupervisor {

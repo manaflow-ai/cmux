@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The one-time GitHub star ask in the tip card's slot (``StarPromptCenter``): what its card's presses do.
 extension UpdaterService {

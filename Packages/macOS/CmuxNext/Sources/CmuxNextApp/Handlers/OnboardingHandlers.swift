@@ -25,7 +25,7 @@ enum OnboardingHandlers {
         registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.show(step: .makeItYours); return .done }
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
             guard let services else { return [] }
-            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "sparkles", section: RegistryPaletteProvider.section(for: .window),
+            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "map", section: RegistryPaletteProvider.section(for: .window),
                 keywords: ["onboarding", "immersive", "welcome", "tour", "intro", "replay", "getting started", "first run", "splash"],
                 primary: PaletteCommand(id: "run", title: "Immersive Onboarding", symbol: "return", effect: .perform { [weak services] in services?.onboarding.showImmersiveOnboarding() }),
                 frecencyKey: "onboarding.immersive")
@@ -165,9 +165,6 @@ enum ClassicImportStrings {
 
     @MainActor static func restoringToast(in window: NSWindow?, progress: ClassicImportProgress? = nil) -> ClassicRestoreProgressHandle? {
         guard let host = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
-        // A floating progress panel would cover the welcome's footer.
-        if let controller = host.windowController as? WindowController,
-           controller.services.onboarding.setupModalController?.isPresented == true { return nil }
         let handle = ClassicRestoreProgressHandle(host: host)
         handle.update(progress ?? ClassicImportProgress(fraction: 0, handled: 0, total: 0))
         handle.show()
@@ -212,8 +209,11 @@ enum ClassicImportStrings {
         if summary.settingsOnly { return settingsComplete }
         let stayed = (summary.leftCloudVMs ? [cloudVMsStay] : []) + (summary.leftSSH ? [sshStays] : [])
             + (summary.leftSSHScrollback ? [sshScrollbackStays] : []) + (summary.leftTabs ? [tabsStay] : [])
-        let opened = summary.opened > 0 ? [summary.besideOwn ? importedBelow : imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []
-        return (opened + stayed).joined(separator: " ")
+        if summary.opened > 0 {
+            return ([summary.besideOwn ? importedBelow : imported] + stayed).joined(separator: " ")
+        }
+        if !stayed.isEmpty { return stayed.joined(separator: " ") }
+        return summary.alreadyHere > 0 ? allHere : nothingSaved
     }
 
     @MainActor static func toast(_ message: String, in window: NSWindow?, importAgain: (() -> Void)? = nil) {
@@ -293,7 +293,12 @@ final class ClassicRestoreProgressHandle: NSObject {
         guard let host else { return }
         if panel.parent != host { host.addChildWindow(panel, ordered: .above) }
         let frame = host.frame
-        panel.setFrameOrigin(NSPoint(x: frame.minX + 24, y: frame.minY + 24))
+        panel.setFrameOrigin(
+            NSPoint(
+                x: frame.midX - panel.frame.width / 2,
+                y: frame.midY - panel.frame.height / 2
+            )
+        )
         panel.orderFrontRegardless()
     }
 

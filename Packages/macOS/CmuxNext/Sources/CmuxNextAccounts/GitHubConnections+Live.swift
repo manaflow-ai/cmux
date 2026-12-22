@@ -1,7 +1,7 @@
 public import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 extension GitHubConnections {

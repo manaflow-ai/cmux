@@ -12,7 +12,7 @@ import Observation
 /// Internal page tabs and their views; provider registration is observed.
 @Observable @MainActor
 final class InternalPageTabStore {
-    private var providers: [InternalPageID: any InternalPageProvider] = [:]
+    private(set) var providers: [InternalPageID: any InternalPageProvider] = [:]
     private let tabsByPane = ObservedMap<String, [String]>()
     @ObservationIgnored private var views: [String: InternalPageView] = [:]
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
@@ -112,8 +112,8 @@ final class InternalPageTabStore {
 
     func stripItem(_ key: String) -> StripTabItem {
         let page = LocalPageTab.page(of: key), provider = page.flatMap { providers[$0] }
-        return StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
-                            icon: Self.tabIcon(provider), isBusy: false)
+        var item = StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
+                                icon: Self.tabIcon(provider, key: key), isBusy: false); item.contentBadgeCount = provider?.badgeCount(for: key); return item
     }
 
     /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
@@ -135,16 +135,16 @@ final class InternalPageTabStore {
 
     /// The key a tab's name reads its page by: none for another machine's routed tab, whose page here shows
     /// nothing of its route (no restore: a file or folder of this Mac would stand in for it).
-    private func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
+    func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
 
     private func setKey(_ id: String, _ key: String?) {
         storeKeys[id] = key
         observedKeys[id] = key
     }
 
-    static func tabIcon(_ provider: (any InternalPageProvider)?) -> TabIcon {
+    static func tabIcon(_ provider: (any InternalPageProvider)?, key: String?) -> TabIcon {
         guard let provider else { return .icon(.fileText) }
-        return provider.icon.map(TabIcon.icon) ?? .symbol(provider.symbol)
+        return key.flatMap(provider.tabImage(for:)).map(TabIcon.image) ?? provider.icon.map(TabIcon.icon) ?? .symbol(provider.symbol)
     }
 
     /// The tab's view, made on first show.
@@ -183,12 +183,12 @@ final class InternalPageTabStore {
     func storeTabItem(_ tab: TabModel, page: InternalPageID? = nil) -> (title: String, icon: TabIcon)? {
         guard let page = page ?? tab.page.map(InternalPageID.init(rawValue:)) else { return nil }
         let provider = providers[page], place = place(tab), local = place?.local ?? false
-        let title = tabTitle(provider, key: shownKey(tab), route: tab.pageRoute, local: local, page: page)
+        let title = tabTitle(provider, key: shownKey(tab), route: tab.pageRoute, local: local, page: page), icon = Self.tabIcon(provider, key: shownKey(tab))
         // Tabs of one pane named alike, showing different files or folders, add their folder ("README.md — docs").
-        guard let path = documentPath(of: tab), let pane = place?.store.pane(holding: tab) else { return (title, Self.tabIcon(provider)) }
+        guard let path = documentPath(of: tab), let pane = place?.store.pane(holding: tab) else { return (title, icon) }
         let twins = pane.tabs.compactMap { other in other === tab ? nil : other.page.flatMap { InternalPageID(rawValue: $0) }.flatMap { page in
             documentPath(of: other).flatMap { $0 != path && tabTitle(providers[page], key: shownKey(other), route: other.pageRoute, local: local, page: page) == title ? $0 : nil } } }
-        return (twins.isEmpty ? title : DocumentTitleRule.disambiguated(title, path: path, among: Set(twins + [path])), Self.tabIcon(provider))
+        return (twins.isEmpty ? title : DocumentTitleRule.disambiguated(title, path: path, among: Set(twins + [path])), icon)
     }
 
     /// The view of store page tab `tab` (its `page` source, or `page` for an

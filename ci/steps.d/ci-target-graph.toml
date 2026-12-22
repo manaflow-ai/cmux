@@ -7,6 +7,8 @@
 # the pull request and its landing head that change the manifest, the graph, a test's sources or the script.
 [step.ci-target-graph]
 job = "mac"
+# reads_diff = false: pure-tree swift package dump-package + test-source read scan (--check never reads git diff or HEAD^1).
+reads_diff = false
 land_gate = true
 pr_scope = false
 timeout = 300
@@ -19,6 +21,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Tests/**",
   "scripts/cmux-next/ci-target-graph.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 -I scripts/cmux-next/ci-target-graph.py --check
 '''

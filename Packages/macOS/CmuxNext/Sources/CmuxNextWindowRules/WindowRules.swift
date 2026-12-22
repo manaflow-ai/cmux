@@ -1,5 +1,5 @@
 import CCmuxLayoutReducerFFI
-public import Foundation
+import Foundation
 import os
 
 /// The window handlers' rules, asked of Rust (cmux-tui/crates/cmux-window-rules, with their tests)

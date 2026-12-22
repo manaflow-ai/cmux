@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What Your Devices can truly say while it lists nothing, as Rust decides (`cloud_identity_device_discovery`,
 /// cmux-cloud-config `device_list::discovery`). The hub is `ready` once this device registers, before the

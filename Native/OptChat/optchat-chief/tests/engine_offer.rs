@@ -1,8 +1,6 @@
-//! chief.engine.get names the models and efforts the Chief can take: the
-//! Home Chief Settings panel listed three hard-coded model ids whatever acpmux
-//! offered (cx-miuo, ownership audit V-2). The models are acpmux's for the
-//! engine's harness (`_acpmux/models`), the efforts the brain checks a set
-//! against. chief.engine.set also takes the compactor's harness and model
+//! Home used to list three fixed model IDs (cx-miuo, ownership audit V-2).
+//! chief.engine.get lists acpmux's models and the efforts the Chief accepts.
+//! chief.engine.set also takes the compactor's harness and model
 //! (cosmic-gray 2026-10-14: a subrouter-only machine needs the compactor
 //! off `claude`), and refuses a harness acpmux does not have.
 //!
@@ -15,6 +13,8 @@
 //! loop held the whole time. The turns run on a harness of this machine's
 //! acpmux, so the answer and the probe ask that acpmux alone.
 
+#[path = "engine_offer/change_harness.rs"]
+mod change_harness;
 mod common;
 
 use std::io::{BufRead, BufReader, Write};
@@ -125,9 +125,12 @@ fn catalog() -> Value {
         {"harness": "codex", "kind": "acp", "catalog": {"modelSource":"catalog"}, "topModels":["gpt-6-sol"], "models": [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol"},
         ]},
+        {"harness":"nameless","kind":"acp","catalog":{"defaultModel":"standard"},"models":[
+            {"id":"quick","fast":true},{"id":"standard","fast":false}
+        ]},
         {"harness": "claude-sr", "kind": "claude-stdio", "models": [
             {"id": "default", "name": "Default (Claude Code's choice)"},
-            {"id": "opus", "name": "Opus", "resolvedModel": "claude-opus-5-5"},
+            {"id": "opus", "name": "Opus", "resolvedModel": "claude-opus-5-5", "fast": false},
             {"id": "claude-fable-5-1", "name": "Fable 5.1", "family": "Fable",
              "provider": "anthropic", "shortName": "Fable 5.1",
              "efforts": ["low", "medium", "high", "xhigh", "max"],
@@ -197,7 +200,7 @@ fn brain_with(
     families: &[(&str, optchat_chief::acpmux::Family)],
     fanout: Duration,
 ) -> Brain {
-    recording_brain(dir, families, fanout, Arc::default())
+    recording_brain(dir, families, fanout, Arc::default(), common::settings(dir))
 }
 
 fn recording_brain(
@@ -205,6 +208,7 @@ fn recording_brain(
     families: &[(&str, optchat_chief::acpmux::Family)],
     fanout: Duration,
     requests: Arc<Mutex<Vec<Value>>>,
+    host: Settings,
 ) -> Brain {
     let socket = dir.join("acpmux.sock");
     serve(UnixListener::bind(&socket).unwrap(), fanout, requests);
@@ -236,7 +240,7 @@ fn recording_brain(
             .iter()
             .map(|(name, family)| ((*name).to_owned(), *family))
             .collect(),
-        ..common::settings(dir)
+        ..host
     };
     let (tx, _rx) = channel();
     Brain::new(
@@ -389,36 +393,53 @@ fn the_offered_models_keep_the_pickers_metadata() {
     );
 }
 
-/// The Speed picker shows Fast only where the turns' harness runs it (codex's
-/// priority tier; Claude Code's adapter has none), as a set checks.
+/// Both the Claude and Codex adapters expose a Fast control.
 #[test]
 fn the_offered_speeds_follow_the_turn_harness() {
     use optchat_chief::acpmux::Family;
     let dir = tempfile::tempdir().unwrap();
     let mut brain = brain(
         dir.path(),
-        &[("claude-sr", Family::Claude), ("codex", Family::Codex)],
+        &[
+            ("claude-sr", Family::Claude),
+            ("codex", Family::Codex),
+            ("nameless", Family::Other),
+        ],
     );
     let answer = engine(&mut brain, EngineRequest::Show);
     assert_eq!(
         answer["offered"]["speeds"],
-        json!(["default"]),
+        json!(["default", "fast"]),
         "{answer:#}"
     );
-    let codex = engine(
-        &mut brain,
-        EngineRequest::Set {
-            turn_routing: None,
-            harness: Some("codex".to_owned()),
-            model: None,
-            effort: None,
-            speed: None,
-            compactor_speed: None,
-            compactor_harness: None,
-            compactor_model: None,
-            reactions: Default::default(),
-        },
+    let pick = |h: &str, m: &str| EngineRequest::Set {
+        turn_routing: None,
+        harness: Some(h.to_owned()),
+        model: Some(m.to_owned()),
+        effort: None,
+        speed: Some("fast".into()),
+        compactor_speed: None,
+        compactor_harness: None,
+        compactor_model: None,
+        reactions: Default::default(),
+    };
+    let selected = engine(&mut brain, pick("nameless", "quick"));
+    assert_eq!(
+        selected["offered"]["speeds"],
+        json!(["default", "fast"]),
+        "{selected}"
     );
+    let refused = engine(&mut brain, pick("nameless", "standard"));
+    assert_eq!(refused["error"]["code"], "invalid_speed", "{refused}");
+    // Changing just the model must not strand the next turn on a stale Fast pick.
+    let mut switch = pick("nameless", "standard");
+    if let EngineRequest::Set { speed, .. } = &mut switch {
+        *speed = None;
+    }
+    let standard = engine(&mut brain, switch);
+    assert_eq!(standard["engine"]["speed"], "default", "{standard}");
+    assert_eq!(standard["offered"]["speeds"], json!(["default"]));
+    let codex = engine(&mut brain, pick("codex", "gpt-6-sol"));
     assert_eq!(
         codex["offered"]["speeds"],
         json!(["default", "fast"]),
@@ -688,7 +709,7 @@ fn the_engine_answer_offers_every_harness_with_what_it_supports() {
     assert_eq!(by_id("claude")["displayName"], "Claude Code (claude)");
     assert_eq!(by_id("claude-vm")["displayName"], "claude-vm", "{answer:#}");
     assert_eq!(sr["chiefFamily"], "claude");
-    assert_eq!(sr["capabilities"]["speeds"], json!(["default"]));
+    assert_eq!(sr["capabilities"]["speeds"], json!(["default", "fast"]));
     assert_eq!(sr["unavailable"], false);
 
     // A launcher acpmux could not find: listed, with acpmux's reason, the
@@ -1459,6 +1480,7 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
         ],
         Duration::ZERO,
         requests.clone(),
+        common::settings(dir.path()),
     )
     .with_compactor_options(vec!["codex".into(), "pi".into()]);
     let pick = |agent: &str, model: &str| EngineRequest::Set {

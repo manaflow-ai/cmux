@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// `chat.asks.answer {sessionId, permissionId, optionId, answers?, annotations?}`: the home's inbox
 /// (webviews `HomeInbox.tsx`), the composer hat or the Needs you list answered another chat's ask in

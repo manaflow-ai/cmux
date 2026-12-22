@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Live appearance adjustments applied to the shared window backdrop.
 public nonisolated struct AppearanceTuning: Equatable, Sendable {

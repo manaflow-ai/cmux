@@ -30,8 +30,11 @@ iroh-transport = ["cmux-remote/iroh-transport"]
 # the whole program on every platform (dev builds, tests).
 # The DLL is the whole daemon, so it carries the `identify` reply itself (cmux-tui-core
 # server/identify_reply.rs); the thin executable installs nothing.
-# The DLL has no cmux-tui binary to install the build identity, so it compiles it in.
-windows-thin-exe = ["cmux-tui-core/bundled-identify", "dep:cmux-build-identity"]
+# The thin cmux-tui.exe launcher installs the build identity, per-commit stamps,
+# and acpmux build id into cmux_tui.dll via `cmux_tui_dll_install_build_info`
+# before calling `cmux_tui_dll_main`, so cmux_tui.dll never depends on
+# cmux-build-identity or per-commit env vars.
+windows-thin-exe = ["cmux-tui-core/bundled-identify"]
 # Debug only: patch the running daemon in place under `dx serve --hot-patch`
 # (cmux-tui-core/src/hotpatch.rs). No shipped build enables it.
 # It also builds cmux-terminal-client: dx 0.7.10 replays every workspace crate that
@@ -137,7 +140,7 @@ cmux-action-catalog.workspace = true
 # `cmux app web-pieces` (cli/app/web_pieces.rs): the signed per-piece switch file of web updates.
 cmux-web-pieces.workspace = true
 # `cmux app web-cas fetch` (cli/app/web_cas.rs): a web update by cas/1 Range GETs (RFD 0166).
-cmux-cas.workspace = true
+cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"] }
 cmux-usage-patterns.workspace = true
 # `cmux ext dev`: the manifest validator the daemon runs, and the folder watch.
 cmux-app-manifest.workspace = true
@@ -188,7 +191,7 @@ sha2.workspace = true
 cmux-vault-e2e.workspace = true
 # `cmux link sync pull` merges a text file both sides changed by line.
 diffy.workspace = true
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 wait-timeout.workspace = true
 # Verifies the signed invite-wave flags (feature_flags.rs); tests sign with it.
 ring.workspace = true
@@ -278,11 +281,11 @@ cmux-signed-bundle.workspace = true
 plist = "1.10"
 # The build identity reaches the library at run time from the binary
 # (src/build_identity.rs), so an edit does not recompile this library. Only
-# the DLL and hotpatch builds, which have no such binary, compile it in.
+# the dev-only hotpatch build, which has no wrapper binary, compiles it in.
 cmux-build-identity = { workspace = true, optional = true }
 cmux-host-budget.workspace = true
 cmux-proxy.workspace = true
-cmux-remote.workspace = true
+cmux-remote = { workspace = true, features = ["workspace", "ssh-artifacts"] }
 cmux-braid-path.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-wg.workspace = true
@@ -303,9 +306,9 @@ async-trait.workspace = true
 # The cloud conversations proxy (`cloud-conversations-v1`): cmux.wire/1
 # sockets to the cmux Cloud API. Both are already in the graph via acpmux.
 tokio-tungstenite.workspace = true
-futures-util.workspace = true
-# `cmux machine add|list`: the platform's RFC 3339 times; already in the graph via acpmux.
-cmux-chat-index.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# `cmux machine add|list`: the platform's RFC 3339 times only (skip adapters and rusqlite).
+cmux-chat-index = { path = "../cmux-chat-index", default-features = false }
 # `cmux repro` (cmuxterm-hq#23808): repro capsules, replayed on a Cloud machine by the journey.
 cmux-repro = { path = "../cmux-repro" }
 # `cmux dev stress-mock`: the mock Codex's prompt mix and seeded random numbers (no network code).
@@ -321,8 +324,6 @@ windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
 serde_json.workspace = true
 
 [dev-dependencies]
-# Unit tests see the real identity, as the binary installs it (src/build_identity.rs).
-cmux-build-identity.workspace = true
 # The library's tests serve `identify` in process, with no cmux-tui binary to install it
 # (cmux-tui-core server/identify_reply.rs).
 cmux-tui-core = { workspace = true, features = ["bundled-identify"] }
@@ -332,7 +333,7 @@ cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
 cmux-app-host = { workspace = true, features = ["engine"] }
 # tests/carrier_dial.rs: a real relay for `cmux carrier dial`.
-axum.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 cmux-pty.workspace = true
 cmux-relay = { path = "../cmux-relay" }
 # Paused-clock tests of the Cloud dial's handshake wait.
@@ -350,7 +351,7 @@ cmux-composer-send.workspace = true
 # cli/apps_store.rs: what opening a pane cmux draws itself runs (the sidebar and `app.open` share it).
 cmux-layout-reducer.workspace = true
 # Seeded-secret tests: the gate sends each payload path's request to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 aws-lc-rs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

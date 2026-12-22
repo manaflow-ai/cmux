@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Where a checkout or billing page opened (`opened_in` of the result).
 package nonisolated enum BillingOpenTarget: String, Sendable, Equatable {

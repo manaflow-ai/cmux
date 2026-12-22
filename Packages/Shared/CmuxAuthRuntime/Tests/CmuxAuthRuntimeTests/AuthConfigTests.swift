@@ -12,6 +12,22 @@ import Testing
         #expect(config.accountDeletionBaseURL == "https://account-api.cmux.dev")
     }
 
+    @Test func productionIgnoresLocalConfigAPIAndStackOverrides() {
+        let config = AuthConfig(
+            environment: .production,
+            overrides: [
+                "ApiBaseURL": "https://cmux-staging.vercel.app",
+                "STACK_PROJECT_ID_PROD": "staging-project",
+                "STACK_PUBLISHABLE_CLIENT_KEY_PROD": "staging-key",
+            ]
+        )
+
+        #expect(config.apiBaseURL == "https://cmux.com")
+        #expect(config.magicLinkCallbackURL == "https://cmux.com/auth/callback")
+        #expect(config.stack.projectId == AuthConfig.productionProjectId)
+        #expect(config.stack.publishableClientKey.isEmpty)
+    }
+
     /// Debug, Demo and TestFlightStaging builds (the development Stack project): account deletion
     /// goes to the staging account Worker; every other cmux web API call keeps `apiBaseURL`.
     @Test func developmentDeletesThroughTheStagingAccountWorker() {

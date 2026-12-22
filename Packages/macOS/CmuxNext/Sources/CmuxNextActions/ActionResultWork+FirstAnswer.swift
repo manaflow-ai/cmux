@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension Task where Success == Result<[String: ActionResultValue], ActionWorkFailure>, Failure == Never {
     /// This work's answer if it comes within `wait`, else nil (the work keeps running): an action run that answers

@@ -69,6 +69,9 @@ public final class WorkspaceModel: Identifiable {
     @ObservationIgnored var tookOverStandIn: (pane: PaneID, firstTab: SurfaceID?)?
     /// Listed in the sidebar's Pinned section (`workspace-pin-v1`).
     public internal(set) var pinned: Bool
+    /// The name the sidebar row shows as this app last published it to the daemon (`workspace-label-v1`); nil
+    /// until it does, and after a daemon restart.
+    public internal(set) var label: String?
     /// The daemon's copy of Keep Workspace Awake (`workspace-keep-awake-v1`), which its freeing timer honors;
     /// the app's own set is `WorkspaceKeepAwakeStore`, mirrored here by `WorkspaceKeepAwakeFlags`.
     public internal(set) var keepAwake = false
@@ -204,6 +207,7 @@ public final class WorkspaceModel: Identifiable {
         color = s.color
         icon = s.icon
         title = s.title
+        label = s.label
         pinned = s.pinned
         keepAwake = s.keepAwake
         markedUnread = s.markedUnread
@@ -229,6 +233,7 @@ public final class WorkspaceModel: Identifiable {
         if color != s.color { color = s.color }
         if icon != s.icon { icon = s.icon }
         if title != s.title { title = s.title }
+        if label != s.label { label = s.label }
         if pinned != s.pinned { pinned = s.pinned }
         if keepAwake != s.keepAwake { keepAwake = s.keepAwake }
         if markedUnread != s.markedUnread { markedUnread = s.markedUnread }

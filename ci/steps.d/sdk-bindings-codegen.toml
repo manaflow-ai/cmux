@@ -1,0 +1,28 @@
+# Pure-Python SDK bindings, codegen (all languages + pane), and conformance runner unit tests.
+# Runs directly in the step-table linux job on PRs touching cmux-tui/bindings/ codegen or release tooling.
+[step.sdk-bindings-codegen]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites over cmux-tui/bindings/; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "cmux-tui SDK bindings, codegen, and conformance unit tests"
+about = "cmux-tui/bindings/tests, codegen/tests, codegen/pane/tests, and conformance/test_runner.py"
+inputs = [
+  "ci/steps.d/sdk-bindings-codegen.toml",
+  "cmux-tui/bindings/tests/**",
+  "cmux-tui/bindings/codegen/**",
+  "cmux-tui/bindings/conformance/runner.py",
+  "cmux-tui/bindings/conformance/test_runner.py",
+  "cmux-tui/bindings/*.py",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+python3 -m unittest discover -s cmux-tui/bindings/tests -p "test_*.py"
+PYTHONPATH=cmux-tui/bindings python3 -m unittest discover -s cmux-tui/bindings/codegen/tests -p "test_*.py"
+PYTHONPATH=cmux-tui/bindings python3 -m unittest discover -s cmux-tui/bindings/codegen/pane/tests -p "test_*.py"
+python3 cmux-tui/bindings/conformance/test_runner.py
+'''

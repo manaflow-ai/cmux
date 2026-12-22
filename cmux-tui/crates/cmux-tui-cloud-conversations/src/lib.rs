@@ -15,6 +15,7 @@ mod attachments;
 mod contract;
 mod environments;
 mod error;
+#[cfg(feature = "replica")]
 mod host_replica;
 pub mod platform;
 mod service;
@@ -30,6 +31,7 @@ pub use contract::{
     appkv_list_page, appkv_op_body, valid_conversation_id,
 };
 pub use error::CloudError;
+#[cfg(feature = "replica")]
 pub use host_replica::{
     CLOUD_HOST_REPLICA_CAPABILITY, HostOpRefusal, HostReplica, HostReplicaOptions,
     HostReplicaParams, HostSource, ReplicaSeal, valid_host_id,

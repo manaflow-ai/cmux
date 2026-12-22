@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The settings file's own values at some paths, present or absent, as one moment read them: what a
 /// "put it all back" (the first run's Skip) writes again so the file is as it was.

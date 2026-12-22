@@ -273,6 +273,10 @@ jobs:
               python3 scripts/ci/webviews_test_history.py known-reds "$history" --before "$(git log -1 --format=%ct HEAD^1)" \
                 --out "$RUNNER_TEMP/webviews-durations/base-reds.json"; } ||
               { rm -f "$RUNNER_TEMP/webviews-durations/base-reds.json"; echo "the base's webview reds are unread: every red file is retried"; }
+            if [ -s "$history" ]; then
+              python3 scripts/ci/webviews_test_history.py flaky "$history" > "$RUNNER_TEMP/webviews-durations/base-flaky" ||
+                rm -f "$RUNNER_TEMP/webviews-durations/base-flaky"
+            fi
             # Files red on every base push for HELD_RED_HOURS or more are left to the batch runs (held-red-files): the
             # shards skip them, and a file the change edits still runs. Undo: the repository variable
             # CMUX_WEB_TEST_HELD_RED_HOURS=0.
@@ -446,6 +450,7 @@ jobs:
           path: |
             ${{ runner.temp }}/webviews-durations/manifest.json
             ${{ runner.temp }}/webviews-durations/base-reds.json
+            ${{ runner.temp }}/webviews-durations/base-flaky
             ${{ runner.temp }}/webviews-durations/held-reds
             ${{ runner.temp }}/webviews-durations/pr-shard-files
             ${{ runner.temp }}/webviews-durations/pr-shard-direct.json
@@ -472,8 +477,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
-          # Typecheck and relay catalog validation read web/ and the shared
-          # relay catalog files. Keep every lockfile in the shared Bun cache key.
+          # Typecheck and relay catalog validation read web/, the shared relay
+          # catalog files, and cross-directory TS modules imported by web/tests/.
+          # Keep every lockfile in the shared Bun cache key.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -483,6 +489,9 @@ jobs:
             /web/
             /config/iroh/managed-relay-catalog.json
             /workers/presence/src/generated/managedRelayCatalog.ts
+            /workers/presence/src/routePrivacy.ts
+            /workers/cmux-vm/src/egress-allowlist.ts
+            /images/cmux-vm/auto-roll.ts
             /webviews/bun.lock
             /cmux-tui/frontends/web/bun.lock
             /scripts/react-doctor/bun.lock
@@ -641,21 +650,46 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
           # Typecheck runs protocol codegen, string catalog postinstall, and vp/tsc
-          # under webviews/. Keep every lockfile in the shared Bun cache key.
+          # under webviews/, via fast_gate_webviews_checks.py (which imports
+          # /scripts/web_lint_prepush.py). Keep /.gitignore (so vp/oxlint skips
+          # node_modules/), all cross-directory imports, and every lockfile in the
+          # shared Bun cache key.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitignore
             /.gitmodules
             /.github/actions/
             /.node-version
             /scripts/ci/
+            /scripts/web_lint_prepush.py
             /webviews/
             /schemas/
+            /config/vite-plus/
+            /clients/ts/cloud/src/generated.ts
+            /Resources/markdown-viewer/
+            /web/data/model-catalog/
+            /web/services/upstreamError.ts
+            /examples/gallery/gallery.json
+            /examples/setups/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json
+            /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
+            /first-party-apps/widget-calendar/preview/scenes.json
+            /first-party-apps/widget-projects/preview/scenes.json
+            /first-party-apps/widget-weather/preview/scenes.json
+            /design/icons/neko-candidates/
             /release-notes/next/highlights/
             /cmux-tui/rust-toolchain.toml
+            /cmux-tui/spec/page-router.json
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+            /cmux-tui/crates/acpmux/src/agent_text_cases.json
+            /cmux-tui/crates/acpmux/src/tool_mention_cases.json
+            /cmux-tui/crates/acpmux-book/src/translate/fixtures/
+            /cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json
             /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json
+            /cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json
             /web/bun.lock
             /cmux-tui/frontends/web/bun.lock
             /scripts/react-doctor/bun.lock
@@ -928,6 +962,15 @@ jobs:
             !/design/
             !/experiments/
             /webviews/bun.lock
+            /webviews/src/pages/certificate/styles.css
+            /cmux-next-ios/.gitignore
+            /docs/assets/main-first-image.png
+            /docs/configuration.md
+            /docs/chief-setup-prompts.md
+            /docs/cmux-next/guide/
+            /docs/cmux-next/start.md
+            /plans/cmux-next/action-surfaces.json
+            /plans/cmux-next/docs-DESIGN.md
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -1711,6 +1754,7 @@ jobs:
         id: bundles
         if: ${{ steps.receipt.outputs.hit != 'true' }}
         continue-on-error: true
+        timeout-minutes: 10
         env:
           RESTORED: ${{ steps.non-pr-web-bundle-cache.outputs.cache-hit == 'true' && 'web-bundles-out' || '' }}
           # These bundles only feed this shard's webview tests and are never saved or shipped: a missing translation
@@ -1718,6 +1762,9 @@ jobs:
           # The strict strings verdict stays with `compile preflight / web bundle build` (pr-router, every head) and
           # the nightly and release builds.
           CMUX_STRINGS_BEST_EFFORT: "1"
+          # Webview shards never bundle the macOS app's native cmux-cloud-v2-bridge binary; skipping its `bun build --compile`
+          # avoids 12 redundant native compiles per PR and prevents stalls under memory pressure (job 156477170921).
+          CMUX_SKIP_CLOUD_V2_BRIDGE: "1"
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             if [ -n "$RESTORED" ] && [ -d "$RESTORED" ]; then
@@ -2088,8 +2135,9 @@ jobs:
           CMUX_WEB_TEST_RAW_LOG_DIR: ${{ runner.temp }}/webviews-head-results/raw-logs
           CMUX_WEB_TEST_SKIP_BASE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           CMUX_WEB_TEST_DURATIONS: ${{ runner.temp }}/webviews-durations/manifest.json
-          # From web-subarea-scope's handoff (pull requests only): a file red on the base's push gets no alone retry.
+          # From web-subarea-scope's handoff (pull requests only): a file red or flaky on the base's pushes gets no alone retry.
           CMUX_WEB_TEST_BASE_REDS: ${{ github.event_name == 'pull_request' && format('{0}/webviews-durations/base-reds.json', runner.temp) || '' }}
+          CMUX_WEB_TEST_BASE_FLAKY: ${{ github.event_name == 'pull_request' && format('{0}/webviews-durations/base-flaky', runner.temp) || '' }}
           # Pull requests only: files red on every base push for a day or more are the batch runs' (held-red-files).
           CMUX_WEB_TEST_HELD_REDS: ${{ github.event_name == 'pull_request' && format('{0}/webviews-durations/held-reds', runner.temp) || '' }}
           # Pull requests only: once the last 5 alone retries in a row all failed again, the rest of the red files keep their
@@ -2977,17 +3025,15 @@ jobs:
               --name "$name" --inputs "$key" --run-id "$GITHUB_RUN_ID" || cp "$history" "$history.shared"
           python3 "$runner/webviews_test_history.py" known "$history.shared" --inputs "$key" --names "$HEAD_RESULTS" \
             --out "$RUNNER_TEMP/base-known.json" > "$RUNNER_TEMP/base-replay-files"
-          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
-          # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
-          # 600 s; none, or one unread, only leaves its files to replay.
+          # Apply already-downloaded react-apps-base-early results and local base-flaky exemptions before waiting up to
+          # 600 s on webviews-base-verdict.yml: when push history, early base runs, and known flakes already answer every
+          # red file, skip fetch-verdict completely (saves up to 600 s and 40 API polls when 0 files remain).
           mkdir -p "$RUNNER_TEMP/base-early"
-          timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
-            --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
-          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
-          # (early-known leaves both files as they were on any failure, so they replay).
-          python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
-            --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
-            echo "the early base results are unread: their files replay"
+          if [ -s "$RUNNER_TEMP/base-replay-files" ]; then
+            python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
+              --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
+              echo "the early base results are unread: their files replay"
+          fi
           # A file whose head reds are all flaky on the base only warns, whatever its replay says (guards_new_reds.py
           # --flaky), so it is not replayed; the compare step below adds to this list, never drops from it.
           flaky="$RUNNER_TEMP/flaky-on-base"
@@ -2996,6 +3042,18 @@ jobs:
             --log-dir "$RUNNER_TEMP/head-results/raw-logs" >> "$flaky" || :
           python3 "$runner/webviews_test_history.py" flaky-only "$flaky" --replay "$RUNNER_TEMP/base-replay-files" \
             --names "$HEAD_RESULTS" || echo "the flaky list is unread: its files replay"
+          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
+          # results join react-apps-base-early's in the same directory. Only wait on it when at least one non-flaky file
+          # still needs a base verdict.
+          if [ -s "$RUNNER_TEMP/base-replay-files" ]; then
+            timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
+              --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
+            python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
+              --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
+              echo "the early base results are unread: their files replay"
+          else
+            echo "no files left to replay: skipping base verdict wait"
+          fi
           count="$(grep -c . "$RUNNER_TEMP/base-replay-files" || true)"
           echo "the base's push history and early run answer for $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$RUNNER_TEMP/base-known.json") red tests at inputs $key; $count files still replay"
           echo "replay=$count" >> "${GITHUB_OUTPUT:-/dev/null}"
@@ -3181,6 +3239,12 @@ jobs:
             # It never stops before its files: they are the head's reds, so it gets one whole file's time from
             # now even when the setup ate the reserve's budget (cmux#53976, job 138896898305: the setup ran to
             # 01:24, the fixed stop was 01:25, and its one file was NOT RUN, a base red failing the change).
+            # Keep React Compiler output across attempts on this checkout only. Job 155469805261
+            # warmed 2,569 modules three times. Each attempt still gets fresh Vite state and results.
+            if base_transforms="$(mktemp -d "$RUNNER_TEMP/base-transforms.XXXXXXXX")"; then
+              export CMUX_VITE_TRANSFORM_CACHE="$base_transforms"
+              trap 'rm -rf -- "$base_transforms"' EXIT
+            fi
             first_started="$(cat "$RUNNER_TEMP/job-started" 2>/dev/null || echo 0)"
             stop_at="$(python3 "$RUNNER_TEMP/head-results/runner/webviews_test_results.py" --first-replay-stop-at \
               "$first_started" "${JOB_TIMEOUT_MINUTES:-75}" "${REPLAY_RESERVE:-0}" || true)"

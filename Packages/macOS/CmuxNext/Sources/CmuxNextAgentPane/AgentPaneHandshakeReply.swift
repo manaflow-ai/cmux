@@ -13,7 +13,7 @@ enum AgentPaneHandshakeReply {
             model.sessionInfo.pageLoaded()
             model.setToastAvoidance(nil)
             model.hostGlass.pageLoaded()
-            model.setTabRowTools([])
+            model.setTabRowTools([], published: false)
         }
         model.setCheckpointAvailable(false)
         model.pageCommands = []
@@ -115,6 +115,7 @@ enum AgentPaneHandshakeReply {
             // A filled-in folder stays the workspace's, no root of its own (cx-9aps).
             if let cwd = handshake.cwd, !filled { model.handshakeCwd = cwd }
             if let session = handshake.sessionId { model.transport.sessions.add(session) }
+            if let peer = handshake.peer, !peer.isEmpty { model.remotePeer = peer }
             if handshake.connection?.remote != nil || handshake.peer != nil { model.remoteChat = true }
             // The connection stays here; the reply never encodes it.
             model.pendingConnection = handshake.connection

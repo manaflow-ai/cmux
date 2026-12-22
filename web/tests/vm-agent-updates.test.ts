@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -104,7 +105,7 @@ type Guest = {
 
 const roots: string[] = [];
 const servers: ChildProcess[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const server of servers.splice(0)) server.kill();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });

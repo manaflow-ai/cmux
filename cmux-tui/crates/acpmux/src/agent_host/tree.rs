@@ -39,17 +39,31 @@ fn process_table() -> Vec<Started> {
 /// process or one of its ancestors, is never taken: the caller must not end
 /// itself or the system.
 pub fn descendants(roots: &[u32]) -> Vec<Started> {
-    let table = process_table();
-    let spared = spared(&table);
+    let unrestricted: Vec<_> = roots.iter().map(|pid| (*pid, None)).collect();
+    host_descendants(&unrestricted)
+}
+
+/// The optional second pid restricts the *first edge* out of a host.
+/// An orphan returned to a Linux subreaper must not become a cleanup
+/// target. Never start from a saved leader pid alone: the original
+/// child can have exited and the kernel can have recycled its pid.
+pub(super) fn host_descendants(roots: &[(u32, Option<u32>)]) -> Vec<Started> {
+    descendants_in(roots, &process_table())
+}
+
+fn descendants_in(roots: &[(u32, Option<u32>)], table: &[Started]) -> Vec<Started> {
+    let spared = spared(table);
     let own = std::process::id();
-    let mut frontier: Vec<u32> =
-        roots.iter().copied().filter(|r| *r == own || !spared.contains(r)).collect();
+    let mut frontier: Vec<_> =
+        roots.iter().copied().filter(|(r, _)| *r == own || !spared.contains(r)).collect();
     let mut found: Vec<Started> = Vec::new();
-    while let Some(parent) = frontier.pop() {
-        for p in table.iter().filter(|p| p.ppid == parent && !spared.contains(&p.pid)) {
+    while let Some((parent, only)) = frontier.pop() {
+        for p in table.iter().filter(|p| {
+            p.ppid == parent && only.is_none_or(|id| id == p.pid) && !spared.contains(&p.pid)
+        }) {
             if !found.iter().any(|f| f.pid == p.pid) {
                 found.push(p.clone());
-                frontier.push(p.pid);
+                frontier.push((p.pid, None));
             }
         }
     }

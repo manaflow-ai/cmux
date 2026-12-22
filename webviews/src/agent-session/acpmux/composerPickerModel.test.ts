@@ -62,6 +62,18 @@ describe("sessionDroppedModel", () => {
     expect(sessionDroppedModel("gemini-4-neon", [{ id: "model", options: [] }])).toBe(false);
     expect(sessionDroppedModel("gemini-4-neon", undefined)).toBe(false);
   });
+
+  test("the model the session runs is never a dropped one, even when its option does not list it", () => {
+    const running = [{ ...shrunk[0]!, currentValue: "gemini-4-neon" }];
+    expect(sessionDroppedModel("gemini-4-neon", running)).toBe(false);
+    expect(sessionDroppedModel("gemini-4-carbon", running)).toBe(true);
+  });
+
+  test("Claude Code's list of known releases never means a newer one was dropped", () => {
+    const claude = [{ id: "model", category: "model", currentValue: "claude-fable-5-2", options: [{ value: "opus" }] }];
+    expect(sessionDroppedModel("claude-opus-5-6", claude, "claude-stdio")).toBe(false);
+    expect(sessionDroppedModel("claude-opus-5-6", claude, "acp")).toBe(true);
+  });
 });
 
 // An included model (Cloud v2): the agent that runs it offers no levels for it, so the row's own are the list.

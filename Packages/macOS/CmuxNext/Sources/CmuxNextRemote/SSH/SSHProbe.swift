@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A remote machine's OS and architecture, from `uname -s -m`, limited to
 /// the builds files.cmux.com publishes.
