@@ -312,11 +312,7 @@ public final class RemoteLayerPaneSession {
         case .accessRequest(let request): access.onRequest?(request)
         case .badge(let badge): setBadge(badge.count)
         case .notify(let note): notified(note)
-        case .openLink(let link):
-            // Only a web link, opened as a link clicked in this pane opens; any other scheme is skipped.
-            // SECURITY: a build in Preview opens none. The person's clicks never reach it, so any link it sends is its
-            // own doing (as with `notify`, RemoteLayerPaneSession+Badge.swift).
-            if preview == nil, let url = link.webURL { onOpenLink?(url, link.background ?? false, view) }
+        case .openLink(let link): opened(link)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
