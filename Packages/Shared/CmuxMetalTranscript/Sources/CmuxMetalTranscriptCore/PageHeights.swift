@@ -362,6 +362,12 @@ public struct PageHeights: Sendable {
         public var card: ScrollBoxRule.Card?
         /// Its top is the foot of a block held at the box's top (``ScrollBoxRule/pins``); the box is the next band.
         public var underPin = false
+
+        public init(top: Double, bottom: Double, over: Double = 0, fadeTop: Double = 0, fadeBottom: Double = 0, fadesAll: Bool = false,
+                    thumb: Thumb? = nil, card: ScrollBoxRule.Card? = nil, underPin: Bool = false) {
+            self.top = top; self.bottom = bottom; self.over = over; self.fadeTop = fadeTop; self.fadeBottom = fadeBottom
+            self.fadesAll = fadesAll; self.thumb = thumb; self.card = card; self.underPin = underPin
+        }
     }
 
     /// A box's thumb (``ScrollBoxRule/Bar``), from the box's top.
