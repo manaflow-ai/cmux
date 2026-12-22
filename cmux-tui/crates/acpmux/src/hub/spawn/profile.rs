@@ -11,7 +11,7 @@ impl Hub {
     /// never from `meta`, a copy taken before the answer was recorded (a fresh chat's has no
     /// capabilities, so a Codex chat got five stdio `acpmux *-mcp` processes, bench 2026-11-25).
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::hub) fn acp_params(
+    pub(in crate::hub) async fn acp_params(
         &self,
         id: &str,
         meta: &SessionMeta,
@@ -37,8 +37,9 @@ impl Hub {
         });
         let http = tools::takes_http(init.get("agentCapabilities"));
         let family = tools::harness_family(meta, Some(profile));
+        let stripped = self.remote_agent_tools_stripped(meta).await;
         let servers = tools::acp_servers_for(
-            meta.remote_origin,
+            stripped,
             &profile.env,
             id,
             all,
