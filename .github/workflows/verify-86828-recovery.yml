@@ -1,0 +1,100 @@
+name: Terminal recovery for 86828
+run-name: Verify terminal recovery at 10b00b92a778
+
+# Disposable verification branch. Only the original product commit is built.
+on:
+  push:
+    branches: ['verify/86828-terminal-recovery-10b00b92']
+
+permissions:
+  contents: read
+
+env:
+  PRODUCT_SHA: 10b00b92a77835b0aa3858f30d835162b3d310fd
+  GHOSTTY_ZIG_SOURCE: ghostty-next
+  CMUX_GHOSTTY_SRC: ''
+  CARGO_TERM_COLOR: never
+
+jobs:
+  recovery:
+    if: github.repository == 'manaflow-ai/cmux'
+    name: Recovery (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: cmux-has-netem
+          - os: macos
+            runner: cmux-mac
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - name: Require the exact product commit
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Prepare Ghostty and short socket paths
+        shell: bash
+        run: |
+          echo 'TMPDIR=/tmp' >> "$GITHUB_ENV"
+          bash scripts/ci/init-submodule.sh ghostty-next
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          if ! dpkg -s clang libclang-dev pkg-config bubblewrap neovim >/dev/null 2>&1; then
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap neovim
+          fi
+      - name: Install pinned Zig
+        run: ./scripts/install-zig-ci.sh
+      - uses: ./.github/actions/ghostty-zig-packages
+      - uses: ./.github/actions/setup-cmux-tui-rust
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: 'false'
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          workspaces: cmux-tui -> target
+          shared-key: cmux-tui-${{ matrix.os }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Run the entire terminal host recovery module
+        id: recovery_tests
+        working-directory: cmux-tui
+        shell: bash
+        run: |
+          set -eo pipefail
+          source ../scripts/ci/cargo-mem-env.sh
+          log="$RUNNER_TEMP/terminal-recovery.log"
+          cargo test --locked -p cmux-tui --test it -- terminal_host_recovery:: --test-threads=2 | tee "$log"
+          grep -F '::cmux_next_host_loss_during_ssh_restores_local_shells_and_new_tabs ... ok' "$log"
+
+      - name: Check relaunch records, prefill, holder replay and reconnect
+        if: ${{ !cancelled() && steps.recovery_tests.outcome != 'skipped' }}
+        working-directory: cmux-tui
+        shell: bash
+        run: |
+          set -eo pipefail
+          source ../scripts/ci/cargo-mem-env.sh
+          log="$RUNNER_TEMP/terminal-recovery-core.log"
+          cargo test --locked -p cmux-tui-core --lib -- --test-threads=2 \
+            terminal_respawn:: respawn_cwd:: terminal_metadata::directory:: \
+            foreign_and_missing_directory_reports_clear_the_local_folder \
+            holder_replay_keeps_a_foreign_directory_out_of_inheritance \
+            split_holder_prologue_never_publishes_the_remote_path \
+            shell_launch_rechecks_the_directory_without_redirecting_a_program \
+            host_snapshot_negotiates_terminal_metadata_at_the_stream_boundary | tee "$log"
+          grep -F '::cmux_next_split_holder_prologue_never_publishes_the_remote_path ... ok' "$log"
+          grep -F '::cmux_next_a_respawn_starts_in_the_last_local_folder_not_another_hosts ... ok' "$log"
+          grep -F '::cmux_next_host_snapshot_completes_the_next_directory_report ... ok' "$log"
