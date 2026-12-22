@@ -41,12 +41,13 @@ public enum VoiceControlText {
         }
     }
 
-    /// The help list: one example per kind of thing, all of them commands (`VoiceAllowlistTests`).
+    /// One thing to say, in the help list.
     struct Example: Identifiable {
         let words: String
         var id: String { words }
     }
 
+    /// The help list: one example per kind of thing, all of them commands (`VoiceAllowlistTests`).
     static var examples: [Example] {
         ["Open web dashboard", "Next tab", "New terminal", "Show all tabs", "Go to notifications settings", "Scroll to the bottom",
          "Show the working agent", "Go back", "Stop listening"].map(Example.init)
