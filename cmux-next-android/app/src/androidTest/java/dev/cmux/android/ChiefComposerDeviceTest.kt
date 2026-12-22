@@ -358,6 +358,7 @@ class ChiefComposerDeviceTest {
                     }
                     val rows = transcript.value
                     val indexed = rows.associateBy { it.id }
+                    val quote = requireNotNull(chiefInlineQuote(rows.last(), other, indexed))
                     val density = Density(LocalDensity.current.density, scale.value)
                     CompositionLocalProvider(LocalDensity provides density, LocalPrefs provides prefs, LocalDemo provides true) {
                         val scheme = if (theme == "dark") {
@@ -368,9 +369,9 @@ class ChiefComposerDeviceTest {
                                 Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
                                     contentAlignment = Alignment.Center) {
                                     ChiefMessageRow(
-                                        row = answer, session = session, accent = Color(0xff1696fa),
-                                        quote = chiefInlineQuote(answer, other, indexed),
-                                        quoteReplies = chiefReplyCounts(indexed).getValue(parent.id),
+                                        row = rows.last(), session = session, accent = Color(0xff1696fa),
+                                        quote = quote.body, quoteMine = quote.mine,
+                                        quoteReplies = chiefReplyCounts(indexed).getValue(quote.id),
                                         zoom = 1f, offset = 0f, showRead = false, reply = { replies++ }, options = {},
                                     )
                                 }
@@ -383,7 +384,7 @@ class ChiefComposerDeviceTest {
                 compose.runOnIdle { scale.value = size / 100f }
                 for (count in 1..2) {
                     compose.runOnIdle {
-                        transcript.value = if (count == 1) listOf(parent, other, answer) else listOf(parent, first, other, answer)
+                        transcript.value = if (count == 1) listOf(parent, other, answer) else listOf(parent, first, other, answer.copy(replyTo = first.id))
                     }
                     checkReplyQuote(parent, count)
                     captureReplyQuote(theme, size, count)

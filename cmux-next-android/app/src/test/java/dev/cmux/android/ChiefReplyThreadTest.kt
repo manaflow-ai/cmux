@@ -74,7 +74,12 @@ class ChiefReplyThreadTest {
         val indexed = rows.associateBy { it.id }
         assertNull(chiefInlineQuote(child, root, indexed))
         assertNull(chiefInlineQuote(sibling, child, indexed))
-        assertEquals("Parent", chiefInlineQuote(sibling, other, indexed))
+        assertEquals(root, chiefInlineQuote(sibling, other, indexed))
+        assertNull(chiefInlineQuote(nested, sibling, indexed))
+        assertEquals(root, chiefInlineQuote(nested, other, indexed))
+        assertNull(chiefInlineQuote(nested, other, indexed - root.id))
+        assertNull(chiefInlineQuote(nested, other, indexed + (root.id to root.copy(retracted = true))))
+        assertNull(chiefInlineQuote(nested, other, indexed + (root.id to root.copy(replyTo = child.id))))
     }
 
     @Test fun replyCountIncludesNestedAnswersAndExcludesOtherThreads() {
@@ -87,7 +92,7 @@ class ChiefReplyThreadTest {
         assertEquals(mapOf(root.id to 1), count(listOf(root, other, child)))
         assertEquals(mapOf(root.id to 3, other.id to 1), count(transcript))
         assertEquals(2, count(transcript.filterNot { it.id == nested.id })[root.id])
-        assertEquals(mapOf(child.id to 1), count(listOf(child, nested)))
+        assertTrue(count(listOf(child, nested)).isEmpty())
         assertTrue(count(listOf(child.copy(replyTo = nested.id), nested)).isEmpty())
     }
 

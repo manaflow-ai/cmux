@@ -202,14 +202,14 @@ private fun ChiefThreadList(
         itemsIndexed(rows.asReversed(), key = { _, row -> row.id }) { index, row ->
             val previous = rows.getOrNull(rows.lastIndex - index - 1)
             val quote = chiefInlineQuote(row, previous, indexed)
-            val quoteReplies = if (quote == null) 0 else {
-                val root = chiefReplyTarget(row.id, indexed)?.rootID
-                replyCounts[root] ?: 1
-            }
-            val quoteMine = row.replyTo?.let { indexed[it]?.mine } ?: false
+            val quoteReplies = quote?.let { replyCounts[it.id] ?: 1 } ?: 0
             val hidden = covering?.contains(row, indexed) == true
             Box(if (hidden) Modifier.drawWithContent {} else Modifier) {
-                ChiefTranscriptMessage(ui, row, newest, offset, quote, quoteReplies, quoteMine, covered = covering != null)
+                ChiefTranscriptMessage(
+                    ui, row, newest, offset,
+                    quote = quote?.body?.ifBlank { "Photo" }, quoteReplies = quoteReplies,
+                    quoteMine = quote?.mine == true, covered = covering != null,
+                )
             }
         }
         if (session.hasOlder) item {

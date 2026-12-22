@@ -55,10 +55,8 @@ internal data class ChiefReplyTarget(val id: String, val rootID: String) {
     }
 }
 
-internal fun chiefReplyTarget(id: String, rows: List<ChiefBubble>): ChiefReplyTarget? =
-    chiefReplyTarget(id, rows.associateBy { it.id })
-
-internal fun chiefReplyTarget(id: String, indexed: Map<String, ChiefBubble>): ChiefReplyTarget? {
+internal fun chiefReplyTarget(id: String, rows: List<ChiefBubble>): ChiefReplyTarget? {
+    val indexed = rows.associateBy { it.id }
     var root = indexed[id]?.takeUnless { it.retracted } ?: return null
     repeat(MAX_REPLY_DEPTH) {
         val parent = indexed[root.replyTo] ?: return ChiefReplyTarget(id, root.id)
@@ -68,23 +66,31 @@ internal fun chiefReplyTarget(id: String, indexed: Map<String, ChiefBubble>): Ch
     return ChiefReplyTarget(id, id)
 }
 
-/** Adjacent replies already have their context in the transcript. */
-internal fun chiefInlineQuote(
-    row: ChiefBubble, previous: ChiefBubble?, indexed: Map<String, ChiefBubble>,
-): String? {
-    val id = row.replyTo ?: return null
-    if (previous?.id == id || previous?.replyTo == id) return null
-    return indexed[id]?.body ?: "Original message"
+/** An inline quote needs the actual original, even when a swipe can open partial history. */
+private fun ChiefBubble.quoteRoot(indexed: Map<String, ChiefBubble>): ChiefBubble? {
+    var next = replyTo ?: return null
+    repeat(MAX_REPLY_DEPTH) {
+        val parent = indexed[next] ?: return null
+        if (parent.retracted || parent.isNotice) return null
+        next = parent.replyTo ?: return parent
+    }
+    return null
 }
 
-/** Use the swipe target’s oldest loaded ancestor, including when older history is missing. */
+internal fun chiefInlineQuote(
+    row: ChiefBubble, previous: ChiefBubble?, indexed: Map<String, ChiefBubble>,
+): ChiefBubble? {
+    val root = row.quoteRoot(indexed) ?: return null
+    if (previous?.id == root.id || previous?.quoteRoot(indexed)?.id == root.id) return null
+    return root
+}
+
 internal fun chiefReplyCounts(indexed: Map<String, ChiefBubble>): Map<String, Int> {
     val counts = mutableMapOf<String, Int>()
     for (row in indexed.values) {
-        if (row.replyTo == null || row.isNotice || row.retracted) continue
-        val root = chiefReplyTarget(row.id, indexed)?.rootID ?: continue
-        if (root == row.id || indexed[root]?.isNotice == true) continue
-        counts[root] = (counts[root] ?: 0) + 1
+        if (row.isNotice || row.retracted) continue
+        val root = row.quoteRoot(indexed) ?: continue
+        counts[root.id] = (counts[root.id] ?: 0) + 1
     }
     return counts
 }
