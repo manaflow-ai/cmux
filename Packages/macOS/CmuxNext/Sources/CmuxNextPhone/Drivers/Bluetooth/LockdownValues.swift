@@ -25,11 +25,12 @@ struct LockdownValues: Sendable, Equatable {
         return fields
     }
 
-    private typealias Subscribe = @convention(c) (
+    typealias Subscribe = @convention(c) (
         @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void, UInt32, UInt32,
         UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?
     ) -> Int32
-    private typealias CopyIdentifier = @convention(c) (UnsafeMutableRawPointer) -> Unmanaged<CFString>?
+    typealias Unsubscribe = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+    typealias CopyIdentifier = @convention(c) (UnsafeMutableRawPointer) -> Unmanaged<CFString>?
     private typealias Call = @convention(c) (UnsafeMutableRawPointer) -> Int32
     private typealias CopyValue = @convention(c) (UnsafeMutableRawPointer, CFString?, CFString) -> Unmanaged<CFTypeRef>?
 
@@ -42,6 +43,7 @@ struct LockdownValues: Sendable, Equatable {
         // framework no host links, so it is opened on first use.
         guard let handle = dlopen(framework, RTLD_LAZY),
               let subscribe = dlsym(handle, "AMDeviceNotificationSubscribe").map({ unsafeBitCast($0, to: Subscribe.self) }),
+              let unsubscribe = dlsym(handle, "AMDeviceNotificationUnsubscribe").map({ unsafeBitCast($0, to: Unsubscribe.self) }),
               let identifier = dlsym(handle, "AMDeviceCopyDeviceIdentifier").map({ unsafeBitCast($0, to: CopyIdentifier.self) }),
               let connect = dlsym(handle, "AMDeviceConnect").map({ unsafeBitCast($0, to: Call.self) }),
               let validate = dlsym(handle, "AMDeviceValidatePairing").map({ unsafeBitCast($0, to: Call.self) }),
@@ -50,10 +52,42 @@ struct LockdownValues: Sendable, Equatable {
               let disconnect = dlsym(handle, "AMDeviceDisconnect").map({ unsafeBitCast($0, to: Call.self) }),
               let copyValue = dlsym(handle, "AMDeviceCopyValue").map({ unsafeBitCast($0, to: CopyValue.self) })
         else { return nil }
+        let notifications = DeviceNotifications(subscribe: subscribe, unsubscribe: unsubscribe, identifier: identifier)
+        return notifications.withDevice(udid: udid, timeout: timeout) { device in
+            guard connect(device) == 0 else { return nil }
+            defer { _ = disconnect(device) }
+            guard validate(device) == 0, session(device) == 0 else { return nil }
+            defer { _ = stopSession(device) }
+            func string(_ key: String) -> String? { copyValue(device, nil, key as CFString)?.takeRetainedValue() as? String }
+            guard let address = string("BluetoothAddress"), let name = string("DeviceName") else { return nil }
+            let amfi = copyValue(device, "com.apple.security.mac.amfi" as CFString, "DeveloperModeStatus" as CFString)?.takeRetainedValue()
+            let international = "com.apple.international" as CFString
+            let language = copyValue(device, international, "Language" as CFString)?.takeRetainedValue() as? String
+            let locale = copyValue(device, international, "Locale" as CFString)?.takeRetainedValue() as? String
+            return LockdownValues(bluetoothAddress: address.uppercased(), deviceName: name, developerMode: amfi as? Bool,
+                                  language: language, locale: locale)
+        }
+    }
+}
+
+/// One MobileDevice device notification, held only while a read uses the phone it found.
+///
+/// The subscription's context is a box this read owns. MobileDevice keeps calling a subscription until it is
+/// unsubscribed: on the next attach, or when a later read runs this thread's run loop. Each read unsubscribes before
+/// its box is freed; before that fix (preview24, 2026-12-22) a later callback retained a freed box and the app
+/// crashed in `incrementSlow`.
+struct DeviceNotifications {
+    var subscribe: LockdownValues.Subscribe
+    var unsubscribe: LockdownValues.Unsubscribe
+    var identifier: LockdownValues.CopyIdentifier
+
+    /// Waits up to `timeout` for the phone `udid`, then runs `body` with it while the subscription (which owns the
+    /// device reference) still holds; unsubscribes on every path, then frees the context.
+    func withDevice<T>(udid: String, timeout: TimeInterval, _ body: (UnsafeMutableRawPointer) -> T?) -> T? {
         final class Box: @unchecked Sendable { // crash-allow: written by the notification callback on this thread's run loop only
             var want = ""
             var found: UnsafeMutableRawPointer?
-            var identifier: CopyIdentifier?
+            var identifier: LockdownValues.CopyIdentifier?
         }
         let box = Box()
         box.want = udid
@@ -70,8 +104,10 @@ struct LockdownValues: Sendable, Equatable {
         }
         var notification: UnsafeMutableRawPointer?
         let context = Unmanaged.passRetained(box).toOpaque()
+        // Runs last: the box outlives the subscription.
         defer { Unmanaged<Box>.fromOpaque(context).release() }
         guard subscribe(callback, 0, 0, context, &notification) == 0 else { return nil }
+        defer { _ = unsubscribe(notification) }
         let deadline = Date().addingTimeInterval(timeout)
         // concurrency-allow: this detached task's own thread runs its run loop to receive MobileDevice's device
         // notification (it is delivered there); bounded by `timeout`, never the main thread.
@@ -79,17 +115,7 @@ struct LockdownValues: Sendable, Equatable {
             // concurrency-allow: see above; the detached task's own run loop, bounded by `timeout`.
             CFRunLoopRunInMode(.defaultMode, 0.05, true)
         }
-        guard let device = box.found, connect(device) == 0 else { return nil }
-        defer { _ = disconnect(device) }
-        guard validate(device) == 0, session(device) == 0 else { return nil }
-        defer { _ = stopSession(device) }
-        func string(_ key: String) -> String? { copyValue(device, nil, key as CFString)?.takeRetainedValue() as? String }
-        guard let address = string("BluetoothAddress"), let name = string("DeviceName") else { return nil }
-        let amfi = copyValue(device, "com.apple.security.mac.amfi" as CFString, "DeveloperModeStatus" as CFString)?.takeRetainedValue()
-        let international = "com.apple.international" as CFString
-        let language = copyValue(device, international, "Language" as CFString)?.takeRetainedValue() as? String
-        let locale = copyValue(device, international, "Locale" as CFString)?.takeRetainedValue() as? String
-        return LockdownValues(bluetoothAddress: address.uppercased(), deviceName: name, developerMode: amfi as? Bool,
-                              language: language, locale: locale)
+        guard let device = box.found else { return nil }
+        return body(device)
     }
 }
