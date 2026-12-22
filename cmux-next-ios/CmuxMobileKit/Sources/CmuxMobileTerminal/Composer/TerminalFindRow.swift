@@ -31,7 +31,7 @@ struct TerminalFindRow: View {
                                           guard query != model.findQuery else { return }
                                           model.findQuery = query
                                           model.controller?.findQueryChanged(query)
-                                      }), focusRequest: model.findFocusRequest,
+                                      }), focusRequest: model.findFocusRequest, focusesOnOpening: model.findTakesKeyboard,
                                       onFocusChange: { focused in
                                           model.findFocused = focused
                                           model.controller?.inputFocusChanged()
@@ -94,6 +94,8 @@ struct TerminalFindRow: View {
 private struct TerminalFindField: UIViewRepresentable {
     @Binding var text: String
     var focusRequest: Int
+    /// The bar takes the keyboard as it opens; opened by voice with its words, it does not.
+    var focusesOnOpening = true
     var onFocusChange: (Bool) -> Void
     var onReturn: () -> Void
     var onEscape: () -> Void
@@ -122,7 +124,7 @@ private struct TerminalFindField: UIViewRepresentable {
         field.onEscape = { [coordinator = context.coordinator] in coordinator.parent.onEscape() }
         context.coordinator.focusRequest = focusRequest
         // The bar just took the composer's place: its field takes the keyboard once in a window.
-        field.focusWhenInWindow = true
+        field.focusWhenInWindow = focusesOnOpening
         return field
     }
 

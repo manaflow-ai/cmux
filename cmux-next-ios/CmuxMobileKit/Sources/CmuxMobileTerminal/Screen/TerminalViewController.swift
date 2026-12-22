@@ -4788,6 +4788,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if !finder.isActive {
             findRestore = (composerPresented: model.composerPresented, terminalHadFocus: surface.isFirstResponder)
             finder.begin()
+            model.findTakesKeyboard = takingKeyboard
             model.findActive = true
             // The bar stands where the composer stands: a hidden toolbar or a closed composer opens.
             model.setChromeHidden(false)

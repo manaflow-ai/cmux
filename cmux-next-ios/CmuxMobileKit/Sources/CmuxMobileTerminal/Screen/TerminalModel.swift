@@ -727,6 +727,8 @@ public final class TerminalModel {
     var findSelected: Int?
     /// The bar's field holds the keyboard.
     var findFocused = false
+    /// The bar's field takes the keyboard as the bar opens.
+    var findTakesKeyboard = true
     /// Bumped to give the bar's field the keyboard.
     var findFocusRequest = 0
 

@@ -97,8 +97,8 @@ final class VoiceControlUITests: XCTestCase {
 
     @MainActor
     func testFindsInATerminal() {
-        say(["open ghostty", "scroll to checking", "next match", "scroll to the top"], name: "terminal",
-            expect: ["done:ghostty", "done:Finding “checking”", "done:Match", "done:Top"]).terminate()
+        say(["open ghostty", "scroll to staff", "next match", "scroll to the top"], name: "terminal",
+            expect: ["done:ghostty", "done:Finding “staff”", "done:Match", "done:Top"]).terminate()
     }
 
     @MainActor
@@ -114,9 +114,14 @@ final class VoiceControlUITests: XCTestCase {
     private func assertPageClearOfBar(_ app: XCUIApplication, _ title: String) {
         let bar = app.otherElements["voiceControl.bar"].firstMatch
         let page = app.staticTexts[title].firstMatch
-        let clear = NSPredicate { _, _ in page.exists && page.frame.minY >= bar.frame.maxY - 4 }
+        XCTAssertTrue(page.waitForExistence(timeout: 3), title)
+        // A snapshot, since the page may still be on its way in: asking a missing element for its frame ends the test.
+        let clear = NSPredicate { _, _ in
+            guard let page = try? page.snapshot(), let bar = try? bar.snapshot() else { return false }
+            return page.frame.minY >= bar.frame.maxY - 4
+        }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 2), .completed,
-                       "bar \(bar.frame), \(title) \(page.exists ? "\(page.frame)" : "not there")")
+                       "bar \(String(describing: try? bar.snapshot().frame)), \(title) \(String(describing: try? page.snapshot().frame))")
     }
 
     @MainActor
