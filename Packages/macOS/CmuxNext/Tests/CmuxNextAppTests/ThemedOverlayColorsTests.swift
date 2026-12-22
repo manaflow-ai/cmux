@@ -76,7 +76,7 @@ import Testing
         let scope = try Self.purpleRoom()
         let settings = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnreachableEngine())
         let restart = TerminalRestartButton()
-        let placeholder = RemoteTerminalPlaceholderView(frame: .zero)
+        let placeholder = RemoteTerminalPlaceholderView(labels: RemoteStrings.self)
         // A native card's choice picker (Move Tab's window list); cmux dialogs themselves draw on the overlay page.
         let picker = ThemedPopUpButton(frame: .zero, pullsDown: false)
         picker.addItem(withTitle: "Window A")

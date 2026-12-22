@@ -179,11 +179,13 @@ extension StudioDevice {
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         let current = host?.deviceWindow(nil)?.workspace
         var next: StudioPane?
+        var removed = Set<String>()
         let affected = Set(ids.compactMap { id in position(id).map { layout.works[$0.w].key } })
         for key in affected {
             let window = host?.deviceWindowID(for: key)
             guard let closed = layout.close(ids, in: key, window: window, at: now), let token = closed.token else { continue }
             let remaining = layout.works.first { $0.key == key }
+            if remaining == nil { removed.insert(key) }
             host?.didCloseDeviceTabs(Set(closed.tabs.map { "tab_" + $0 }), workspace: key, window: window,
                                      token: token, entire: remaining == nil)
             for id in closed.tabs {
@@ -197,7 +199,7 @@ extension StudioDevice {
             if current == key, let remaining { next = remaining.panes.first { $0.id == remaining.focused } }
         }
         publish()
-        host?.refreshDeviceWindows()
+        host?.refreshDeviceWindows(closed: removed)
         if let next { host?.showDeviceTab("tab_" + next.selection, in: next.key, workspace: nil) }
     }
 
@@ -225,9 +227,9 @@ extension StudioDevice {
         layout.works.first { $0.key == key }?.panes.flatMap { $0.tabs.map(\.key) } ?? []
     }
 
-    package func togglePinned(_ key: String) {
+    package func setPinned(_ key: String, pinned: Bool) {
         guard let id = StudioKey.id(key), position(id) != nil else { return }
-        update(id) { $0.pinned.toggle() }
+        update(id) { $0.pinned = pinned }
         publish()
     }
 }

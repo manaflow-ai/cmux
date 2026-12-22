@@ -25,7 +25,7 @@ enum FloatingChatContext {
             let name = trimmed(page.state.title) ?? title
             return AgentPaneQuickContext(name: trimmed(selection) == nil ? name : selectionName(name),
                                          text: text.trimmingCharacters(in: .whitespacesAndNewlines))
-        case .agent, .page, .placeholder, .notice, .conversation, nil:
+        case .agent, .page, .placeholder, .notice, .studio, .conversation, nil:
             return nil
         }
     }

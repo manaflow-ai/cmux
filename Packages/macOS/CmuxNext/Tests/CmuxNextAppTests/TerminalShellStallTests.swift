@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextDaemon
 import CmuxNextSidebar
 @testable import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
 import Foundation

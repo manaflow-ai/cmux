@@ -93,7 +93,7 @@ struct PaneContentFollowsPaneAllKindsTests {
             let files = try #require(PageWebView(descriptor: .files, routes: []))
             return Shown(content: .page(InternalPageView(key: "pane-follows-files", page: .files, content: files)))
         case .placeholder:
-            return Shown(content: .placeholder(RemoteTerminalPlaceholderView(frame: .zero)))
+            return Shown(content: .placeholder(RemoteTerminalPlaceholderView(labels: RemoteStrings.self)))
         case .notice:
             return Shown(content: .notice(AgentTabElsewhereView(machine: "studio")))
         case .conversation:

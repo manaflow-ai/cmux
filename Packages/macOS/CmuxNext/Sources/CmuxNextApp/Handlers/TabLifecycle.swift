@@ -27,6 +27,10 @@ enum TabLifecycle {
         var invocation = invocation; invocation.opensTerminal = true // a terminal wherever the run goes: no split or column it reaches opens the New Tab page
         if fillsEmptyWorkspace(ctx, invocation, page: false) { return } // an empty workspace (an old one, its terminals lost) gets one, never a refusal
         let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
+        if let pane = ctx.services.paneController(for: focused), let device = ctx.services.machines.studio(pane.daemon) {
+            device.add(.terminal, in: pane.paneKey)
+            return
+        }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
@@ -125,6 +129,10 @@ enum TabLifecycle {
             return
         }
         let controller = ctx.services.paneController(for: pane)
+        if let controller, let device = ctx.services.machines.studio(controller.daemon) {
+            device.add(invocation.origin == .user ? .chat : .terminal, in: controller.paneKey)
+            return
+        }
         // The targeted tab (CLI `--tab`), else the pane's selected tab (an
         // empty pane has none and gets a terminal; never a refusal).
         let selectedID = invocation.target?.kind == .tab ? invocation.target?.id
@@ -453,27 +461,11 @@ enum TabLifecycle {
             return CloseUndoToasts.close(in: controller, ctx.actingTabs(invocation, controller, StripTabID(tab.id)))
         }
         let daemon = ctx.services.daemon(for: pane)
+        if let device = ctx.services.machines.studio(daemon) { device.closeHiddenTab(tab.id); return }
         if ProvisionalTab.isProvisional(surface: tab.surface) { _ = daemon.cancelCreation(tab: tab.id); return }
         let command = daemon.closeCommand(for: tab, closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: nil))
         if tab.kind == .remoteTerminal { ctx.services.remoteTerminals.viewClosed(tab) }
         ctx.send(command.label, command.run)
-    }
-
-    /// The explicitly targeted tab when no window shows it (rename and pin
-    /// then go straight to the daemon; shown tabs use the strip's path).
-    private static func hiddenTab(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> TabModel? {
-        guard invocation.target?.kind == .tab || invocation["tab"]?.targetValue != nil,
-              let (tab, pane) = ctx.daemonTab(invocation), ctx.services.paneController(for: pane) == nil else { return nil }
-        return tab
-    }
-
-    /// Renames a hidden targeted tab. Returns false when the tab is shown
-    /// (or not targeted) and the caller should take the strip path.
-    static func renameHidden(_ ctx: AppActionContext, _ invocation: ActionInvocation, name: String?) -> Bool {
-        guard let tab = hiddenTab(ctx, invocation), let name else { return false }
-        let surface = tab.surface
-        ctx.send("rename-surface") { try await $0.renameTab(surface, to: name) }
-        return true
     }
 }
 

@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextSidebar
 import CmuxNextWindowRules
@@ -44,6 +45,10 @@ enum WorkspaceVerbHandlers {
             guard let machine = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue,
                   let daemon = context.services.machines.daemon(machine: machine) else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
+            }
+            if let device = context.services.machines.studio(daemon) {
+                createOnDevice(context.services, device, invocation, in: context.activeWindow?.state)
+                return
             }
             guard daemon.connection != nil else { throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected) }
             newWorkspace(on: daemon, invocation, context)
@@ -133,6 +138,18 @@ enum WorkspaceVerbHandlers {
                               then: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)? = nil) throws {
         let windows = context.services.windows
         let target = windows.targetWindow(preferring: window(for: anchor, context))
+        if let anchor, let daemon = context.services.machines.daemon(forWorkspace: anchor.id),
+           let device = context.services.machines.studio(daemon) {
+            let mode: StudioMode? = firstChat != nil ? .chat : (cwd == nil ? nil : .terminal)
+            let window = windows.controller(for: target)
+            guard let item = device.create(in: window?.state.id, mode: mode),
+                  let bridge = window?.sidebar else { return }
+            if let then { then(item, bridge) }
+            else if let slot, let work = daemon.store.workspace(id: item) {
+                _ = place(work, slot, in: bridge, services: context.services)
+            }
+            return
+        }
         var spawn = WorkspaceSpawn(cwd: cwd)
         spawn.slot = slot
         spawn.onListed = then
@@ -150,6 +167,19 @@ enum WorkspaceVerbHandlers {
                 return ActionWorkFailure("new workspace", error)
             }
         })
+    }
+
+    static func createOnDevice(_ services: AppServices, _ device: StudioDevice, _ invocation: ActionInvocation, in window: WindowState?) {
+        guard let daemon = services.machines.studioDaemon else { return }
+        guard invocation["command"] == nil, invocation["script"] == nil, invocation["cwd"] == nil else {
+            services.registry.refuse("Open a cloud terminal before running commands or choosing a folder.")
+            return
+        }
+        let focus = invocation.allowsViewChange && invocation["focus"]?.boolValue != false
+        guard let item = device.create(in: window?.id, mode: invocation.origin == .user ? nil : .terminal,
+            timestamp: invocation.inputTimestamp, focus: focus, name: invocation["name"]?.stringValue ?? "") else { return }
+        let fields = createdFields(item, on: daemon, services: services)
+        services.registry.track(result: Task { .success(fields) })
     }
 
     /// New Workspace on Machine: a new workspace on `daemon` in the active window, born in that

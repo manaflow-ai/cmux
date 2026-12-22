@@ -40,7 +40,7 @@ struct StudioDeviceTests {
         func didCloseDeviceTabs(_ tabs: Set<String>, workspace: String, window: String?, token: String, entire: Bool) {
             closed = token
         }
-        func refreshDeviceWindows() {}
+        func refreshDeviceWindows(closed: Set<String>) {}
         func prepareDeviceWorkspace(_ model: WorkspaceModel) {}
         func releaseDeviceWorkspace(_ model: WorkspaceModel) {}
         func releaseDeviceTerminal(_ key: String) { released.append(key) }

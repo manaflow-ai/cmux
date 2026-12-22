@@ -164,6 +164,10 @@ final class TabContentCache {
         }
         // Paused (and not claiming geometry) until a visible pane presents it; a visible pane that waited for its surface attached it ahead (``attachAhead(_:daemon:)``).
         let render = ledger.isRendering(tab.id)
+        if let machines = pageRequests.services?.machines, machines.studioDaemon === daemon {
+            return mountTerminal(for: tab, daemon: daemon, device: machines.studio(daemon), visible: render,
+                                 validity: validity, frame: initialFrame, scale: initialScale)
+        }
         let gate = ProvisionalTab.isProvisional(surface: tab.surface) ? TerminalTargetGate() : nil
         let io = gate == nil ? attachAhead.take(tab.id, validity: validity).map { io in io.setVisible(render); return io } ?? newIO(for: tab, daemon: daemon, visible: render, gate: nil, targetSize: targetSize) : newIO(for: tab, daemon: daemon, visible: render, gate: gate, targetSize: targetSize)
         io.carry(heldInput)
@@ -182,13 +186,6 @@ final class TabContentCache {
         return entry
     }
 
-    /// startup-tti: a visible pane waiting for its surface starts its attach now (`visible == false` sends `size: nil` so hidden prewarm never resizes the PTY).
-    @discardableResult func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true, targetSize: CellSize? = nil) -> Bool { guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) else { return false }; return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil, targetSize: visible ? targetSize : nil) } }
-    private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?, targetSize: CellSize? = nil) -> DaemonTerminalIO {
-        DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24), targetSize: visible ? targetSize : nil, cursorDefault: .user),
-                         resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
-                         burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.attachEndpoint() })
-    }
     var focusedTerminalTabs: [String] { terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted() }
     func tabKey(for session: TerminalSession) -> String? { guestTerminals[ObjectIdentifier(session)]?.tab ?? terminals.first { $0.value.session === session }?.key }
 

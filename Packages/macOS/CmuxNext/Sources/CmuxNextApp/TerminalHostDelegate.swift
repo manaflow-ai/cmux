@@ -6,6 +6,7 @@ import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import struct CmuxNextBrowser.TerminalCommitLink
 import struct CmuxNextBrowser.TerminalLinkResolver
 import enum CmuxNextBrowser.TerminalLinkTarget
@@ -194,6 +195,8 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     /// Cmd-Option asks for cmux (a profile), so only the external rules and host list route it out;
     /// every other link goes through the shared rule (``LinkRouter``).
     private func openWeb(_ url: URL, _ request: (option: Bool, other: Bool, tab: ActionTargetRef?)) async {
+        if let source = request.tab?.id, let device = services?.machines.studio,
+           device.openPort(url, source: source) { return }
         // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead.
         if !request.option, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
         if let services, url.scheme == "http" || url.scheme == "https", request.option, services.browserProfiles.ordered.count > 1,

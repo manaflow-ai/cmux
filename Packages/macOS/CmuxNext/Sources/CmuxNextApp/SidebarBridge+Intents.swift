@@ -79,6 +79,7 @@ extension SidebarBridge {
         case .rename(let id, let name):
             model.apply(intent)
             guard let (workspace, daemon) = services.machines.workspace(id: id.rawValue), let key = workspace.key else { return }
+            if let device = services.machines.studio(daemon) { return device.rename(workspace: workspace.id, to: name) }
             command("rename-workspace", on: daemon, for: intent, change: .renameWorkspace(key: key, name: name)) { c in _ = try await c.renameWorkspace(key, to: name) }
         case .close(let ids):
             // The row's close button is an entrypoint of `closeWorkspace`, so it asks the same confirmation and ends the terminals too.
@@ -89,6 +90,12 @@ extension SidebarBridge {
             // The plain "+" in a local window is the person's New Workspace, as Cmd-N (the Cloud toggle applies); a machine turned
             // off by policy (DisabledFeatures) gets nothing, not a local stand-in (`SidebarBridgeRules.newWorkspace`).
             let named = machine.flatMap { services.machines.daemon(machine: $0.rawValue) }, own = services.machines.daemon(machine: state.machineID)
+            if let device = services.machines.studio, !services.machines.isFeatureDisabled(.cloud),
+               ((machine == nil ? own : named) === services.machines.studioDaemon ||
+                (machine == nil && group == nil && device.usesCloudForNewWorkspace(in: state.id))) {
+                device.create(in: state.id)
+                return
+            }
             let plan = SidebarBridgeRules().newWorkspace(machine: machine.map { _ in named != nil }, group: group != nil, localWindow: state.machineID == MachineRegistry.localID,
                                                          windowDaemon: own != nil, cloudMachine: false)
             if plan == .newTab {

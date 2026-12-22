@@ -1,20 +1,20 @@
-import CmuxNextActions
-import CmuxNextTerminal
+package import CmuxNextActions
+package import CmuxNextTerminal
 
 /// Maps a Ghostty keybind request (`new_split:right`, `goto_split:left`,
 /// `equalize_splits`, ...) to the registry action that the shortcut, menu,
 /// palette, and CLI run, so a keybind in the user's Ghostty config takes the
 /// same path as every other entrypoint. Nil means the app has no action for
 /// it; Ghostty then treats the key as unbound.
-enum TerminalHostActionRoute {
-    struct Route: Equatable {
-        var id: ActionID
-        var arguments: [String: ActionValue] = [:]
+package enum TerminalHostActionRoute {
+    package struct Route: Equatable {
+        package var id: ActionID
+        package var arguments: [String: ActionValue] = [:]
         /// The run targets the terminal's tab (false: the active workspace).
-        var targetsTerminal = true
+        package var targetsTerminal = true
     }
 
-    static func route(_ action: TerminalHostAction) -> Route? {
+    package static func route(_ action: TerminalHostAction) -> Route? {
         switch action {
         case .newSplit(let direction):
             return Route(id: split(direction))

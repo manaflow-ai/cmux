@@ -41,6 +41,7 @@ extension TerminalHandlers {
                 let seed = invocation["text"]?.stringValue ?? (find.query.isEmpty ? selection(of: entry) : nil)
                 // A socket or CLI run shows the bar without taking the keyboard.
                 find.open(seed: seed, takeFocus: invocation.allowsViewChange)
+            case .studio(let page): page.find(.showFindInterface)
             case .placeholder, .notice:
                 return
             }
@@ -51,6 +52,7 @@ extension TerminalHandlers {
             guard let (pane, content) = ctx.visibleContent(invocation) else { return }
             if sendToFilePage("hideFind", pane, content, ctx) { return }
             if case .agent(let view) = content { return AgentPaneFind(view).run("hideFind", takeFocus: false) }
+            if case .studio(let page) = content { return page.find(.hideFindInterface) }
             if let home = home(content) { return home.hideFind(restoringFocus: invocation.allowsViewChange) }
             guard case .terminal(let entry) = content else { return ctx.refuse(RefusalStrings.browserFindClosesWithEscape) }
             // A socket or CLI run leaves focus and the selection alone.
@@ -86,6 +88,7 @@ extension TerminalHandlers {
         case .terminal(let entry):
             // A closed bar opens: with the last query, else as Find does (seeded with the selection).
             entry.session.find.navigate(forward ? .next : .previous, seed: selection(of: entry), takeFocus: invocation.allowsViewChange)
+        case .studio(let page): page.find(forward ? .nextMatch : .previousMatch)
         case .placeholder, .notice: return
         }
     }

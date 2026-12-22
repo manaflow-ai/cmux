@@ -39,19 +39,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     /// Orders `parked` by when each was parked (`mountedContents`).
     var parkSerial: UInt64 = 0
     /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot); none while memory pressure holds it.
-    private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
-        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
-    }, reserve: { [weak self] in
-        self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon)), targetSize: windowSinglePaneContentSize($0)) }
-    }, build: { [weak self] model in
-        self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true, parentThemeScope: window.themeScope) } }
-    }, mount: { [weak self] content in
-        BenchSpans.measure("cmdN.reserved.build.mount") {
-            guard let self else { return }
-            content.contentView.setParked(true)
-            self.root.contentHost.addPrewarmedSubview(content.contentView)
-        }
-    }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
+    private(set) lazy var reservedContent = localReservation()
+    var deviceContent: WorkspaceSpareSlot<WorkspaceContentController>?
     private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
     /// In-memory dock coordination: pending docks, in-flight empty-edge creates, and last shown id (`WindowDockControllerState`).
     var dockState = WindowDockControllerState()
@@ -191,7 +180,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         state.roomBrowserProfileOf = nil
         content?.teardown()
         content = nil
-        reservedContent.drop(); prewarm.dropAll()
+        reservedContent.drop(); deviceContent?.drop(); prewarm.dropAll()
         parked.values.forEach { $0.teardown() }
         parked.removeAll()
         topPages.teardown()
@@ -319,7 +308,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // Parking the current one never trims the one to show; a current one of the same id (a rebuilt model) is torn down below.
         if let current = content { park(current, leaving: workspace.id) }
         DebugWorkspaceSwitch.mark(self, "park")
-        let reserved = parked[workspace.id] == nil ? reservedContent.take { $0.workspace === workspace } : nil, warmed = parked[workspace.id] == nil && reserved == nil ? prewarm.take(workspace.id, fits: { prewarmFits($0, workspace, daemon) }) : nil // Cmd-N's, built before the key; a hover's, before the click
+        let reserved = parked[workspace.id] == nil ? takeReservation(workspace, on: daemon) : nil
+        let warmed = parked[workspace.id] == nil && reserved == nil ? prewarm.take(workspace.id, fits: { prewarmFits($0, workspace, daemon) }) : nil // Cmd-N's, built before the key; a hover's, before the click
         let controller: WorkspaceContentController, kept = parked.removeValue(forKey: workspace.id) ?? reserved ?? warmed
         if let kept, kept.workspace === workspace, kept.daemon === daemon {
             controller = kept
@@ -379,6 +369,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         DebugTimings.markLaunch("window.present.did_become_key_start"); defer { DebugTimings.markLaunch("window.present.did_become_key_done") }; services.windows.didActivate(self) // startup-tti split (first only)
         services.hoverCards.windowOrderChanged() // this window came front: the card's cached top window may be under it
         reservedContent.fill { [weak self] in self?.services.windows.controllers.map(\.reservedContent) ?? [] } // follows the key main window
+        services.machines.studio?.prepareNextShell()
         let snapshots = services.sidebarSnapshots, id = state.id
         Task { await snapshots.touch(window: id) }
         services.onboarding.setupModalController?.windowBecameKey(window)

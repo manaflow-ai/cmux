@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextTabs
 
 // Creating workspaces and windows. A window exists only while it owns a
 // workspace, so a new window is never opened empty: the workspace is
@@ -31,6 +32,7 @@ extension WindowManager {
     /// open, else in a new window (the app has no open window: Dock, CLI, menu).
     /// `slot` places it in that window's sidebar once it is reported.
     func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil) {
+        if let daemon, let device = services.machines.studio(daemon) { device.create(in: state?.id); return }
         let target = targetWindow(preferring: state?.id)
         var spawn = WorkspaceSpawn(newTabPage: true)
         spawn.slot = slot
@@ -137,5 +139,44 @@ extension WindowManager {
         if claims.release(failed: id, listed: services.machines.workspace(id: id) != nil) { repairSelections(previous: membersByWindow) }
         for controller in controllers where controller.state.workspaceID == id { controller.showWorkspace(requested: id) }  // it waited (awaits)
         return error
+    }
+}
+
+extension AppServices {
+    // The creation intent owns this window's keys before the store sees
+    // the new workspace. A slow device response never claims focus.
+    func showDeviceWorkspace(_ id: String, in preferred: String?, focus: Bool, terminal: Bool, publish: () -> Void) {
+        let window = windows.targetWindow(preferring: preferred)
+        let controller = windows.controller(for: window)
+        let destination = controller?.window
+        let previous = controller?.state.workspaceID
+        let keyboard = keyRouter.creationInputCoordinator
+        let protect = focus && terminal && ActionRunScope.isPersonsAction()
+        let intent = protect ? keyboard.beginWorkspace(in: controller, fallbackToCurrentTerminal: false) : nil
+        defer {
+            let selected = controller?.state.workspaceID == id
+            keyboard.resolve(intent, landed: selected, workspace: selected ? id : nil, in: destination)
+        }
+        windows.claimNew(workspaceID: id, window: window)
+        publish()
+        windows.reconcileMembership()
+        guard focus, ActionRunScope.viewChangeAllowed(), let controller, controller === windows.active,
+              controller.state.workspaceID == previous || controller.state.workspaceID == id else { return }
+        if controller.content?.workspace.id != id { windows.show(workspaceID: id, in: controller.state, from: .thisWindow) }
+        if ActionRunScope.current?.origin == .cli, controller.state.workspaceID == id { windows.bringToFront(controller) }
+    }
+
+    func showDeviceTab(_ id: String, in target: String, workspace: String?) {
+        guard ActionRunScope.viewChangeAllowed(), let owner = machines.studioDaemon,
+              machines.studio(owner) != nil, let model = owner.store.pane(idOrResource: target) else { return }
+        if let workspace, windows.active?.state.workspaceID != workspace, let state = windows.active?.state {
+            windows.show(workspaceID: workspace, in: state)
+        }
+        windows.active?.content?.applyLayoutIfChanged()
+        guard let pane = paneController(for: model), pane.daemon === owner else { return }
+        pane.selectWhenReported(tab: id)
+        pane.syncStripFromStore()
+        pane.select(StripTabID(id))
+        pane.focusContent()
     }
 }

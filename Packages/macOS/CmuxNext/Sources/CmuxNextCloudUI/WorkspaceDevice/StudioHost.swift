@@ -15,7 +15,7 @@ package protocol StudioHost: AnyObject {
     func showDeviceWorkspace(_ id: String, in window: String?, focus: Bool, terminal: Bool, publish: () -> Void)
     func showDeviceTab(_ id: String, in pane: String, workspace: String?)
     func didCloseDeviceTabs(_ tabs: Set<String>, workspace: String, window: String?, token: String, entire: Bool)
-    func refreshDeviceWindows()
+    func refreshDeviceWindows(closed: Set<String>)
     func prepareDeviceWorkspace(_ model: WorkspaceModel)
     func releaseDeviceWorkspace(_ model: WorkspaceModel)
     func releaseDeviceTerminal(_ key: String)

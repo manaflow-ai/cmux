@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 
 extension TerminalHostDelegate {
     /// A Ghostty action with the app as its target (`quit`,

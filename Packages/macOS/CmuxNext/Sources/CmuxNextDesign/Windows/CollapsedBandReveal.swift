@@ -1,5 +1,4 @@
-import AppKit
-import CmuxNextDesign
+package import AppKit
 import CmuxNextWakeups
 
 /// Opens the collapsed toolbar band (sidebar toggle, Back, Forward) while
@@ -24,44 +23,44 @@ import CmuxNextWakeups
 /// the sidebar's own width drives the band. A change mid-animation
 /// retargets from what is on screen. Reduce Motion (or speed off) snaps.
 @MainActor
-final class CollapsedBandReveal {
+package final class CollapsedBandReveal {
     /// How long the band stays open after the pointer leaves.
-    static let closeDelay: Duration = .milliseconds(300)
+    package static let closeDelay: Duration = .milliseconds(300)
 
     /// Whether the row's reveal inputs count as engaged (pointer, focus or
     /// a hold other than this band's own; `isEnabled` is a display setting,
     /// not an engagement).
-    func isEngaged(_ state: HoverRevealState) -> Bool {
+    package func isEngaged(_ state: HoverRevealState) -> Bool {
         state.pointerInside || state.focusInside || state.holds - (ownHold == nil ? 0 : 1) > 0
     }
 
     /// The row's reveal (its buttons' alpha): held while the band is open.
-    weak var reveal: HoverReveal?
+    package weak var reveal: HoverReveal?
     private var ownHold: HoverReveal.Hold?
 
-    private(set) var sidebarHidden = false
-    private(set) var engaged = false
+    package private(set) var sidebarHidden = false
+    package private(set) var engaged = false
     /// The band is open (or opening) over the hidden sidebar.
-    private(set) var isOpen = false
+    package private(set) var isOpen = false
     /// Whether the last open or close animated (false under Reduce Motion,
     /// speed off, or a window with no screen).
-    private(set) var lastChangeAnimated = false
+    package private(set) var lastChangeAnimated = false
     /// Carries the open share as its width; takes no clicks, draws nothing.
-    let driver = PassThroughView(frame: .zero)
+    package let driver = PassThroughView(frame: .zero)
     private var width: NSLayoutConstraint?
     /// The close delay's one-shot deadline.
     private let closeTimer: DemandTimer
     /// The band's share on screen now (the sidebar's or this driver's), so
     /// an open starts from it instead of from 0.
-    var shownPresence: () -> CGFloat = { 0 }, fullWidth: () -> CGFloat = { TopRowSpacing.buttonSide * 3 } // the band's open width
+    package var shownPresence: () -> CGFloat = { 0 }, fullWidth: () -> CGFloat = { TopRowSpacing.buttonSide * 3 } // the band's open width
 
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    package init(clock: any Clock<Duration> = ContinuousClock()) {
         closeTimer = DemandTimer(owner: "CollapsedBandReveal.close", clock: clock)
         driver.setAccessibilityElement(false)
     }
 
     /// Adds the driver to `root` (top-leading, 0 tall).
-    func install(in root: NSView) {
+    package func install(in root: NSView) {
         driver.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(driver)
         let width = driver.widthAnchor.constraint(equalToConstant: 0)
@@ -75,17 +74,17 @@ final class CollapsedBandReveal {
     }
 
     /// The open share on screen: 0 closed, 1 open, in between while it animates.
-    var presence: CGFloat {
+    package var presence: CGFloat {
         min(1, max(0, driver.frame.width / max(1, fullWidth())))
     }
 
-    func setEngaged(_ value: Bool) {
+    package func setEngaged(_ value: Bool) {
         guard engaged != value else { return }
         engaged = value
         reconcile()
     }
 
-    func setSidebarHidden(_ value: Bool) {
+    package func setSidebarHidden(_ value: Bool) {
         guard sidebarHidden != value else { return }
         sidebarHidden = value
         reconcile()

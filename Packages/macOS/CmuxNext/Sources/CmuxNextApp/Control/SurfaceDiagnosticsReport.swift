@@ -46,7 +46,7 @@ enum SurfaceDiagnosticsReport {
                 }
                 #endif
                 if case .terminal(let entry)? = row.pane.currentTabKey.flatMap(row.pane.existingContent(for:)) {
-                    object["attach"] = .string(entry.io.attachPhase.journalName)
+                    object["attach"] = .string(entry.io.attachmentDescription)
                     object["link"] = .string(entry.session.model.connection.diagnosticName)
                     let diagnostics = entry.session.diagnostics
                     if let fields = JSONValue(foundation: entry.session.diagnosticFields(diagnostics))?.objectValue {

@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCompat
+import CmuxNextCloudUI
 import CmuxNextControl
 import CmuxNextCrashReporting
 import CmuxNextDaemon
@@ -49,6 +50,12 @@ extension AppServices {
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()
+        if StudioDevice.isEnabledBuild, workspaceDeviceEnabled, machines.workspaceDevice == nil {
+            let owner = DaemonService(machineID: "fexe-thin", mainWork: mainWork)
+            let device = StudioDevice(host: self, machineID: owner.machineID, store: owner.store)
+            machines.workspaceDevice = (device, owner)
+            device.start()
+        }
         serverReach.start()
         updater.start()
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)

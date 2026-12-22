@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextTerminal
 import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextTestSupport
@@ -23,7 +24,7 @@ extension PaneContentRidesTests {
             let (services, _) = HomeLaunchRevealTests.services()
             return (HomeHostView(services: services, conversation: "conv_local"), [services])
         case "a remote terminal that is not attached":
-            return (RemoteTerminalPlaceholderView(frame: .zero), [])
+            return (RemoteTerminalPlaceholderView(labels: RemoteStrings.self), [])
         case "a chat on another machine":
             return (AgentTabElsewhereView(machine: "studio"), [])
         default:
