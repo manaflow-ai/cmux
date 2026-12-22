@@ -8986,7 +8986,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setRestoredRunning(keptRunning ? next : undefined);
       setOptsIntoChat(true);
     });
-  }, []);
+  }, [inlineRestored, rowsRef]);
   // What this frame drew: a chat from a kept tail is on screen in the frame the open landed on, so
   // the host shows the page instead of fading it in (tailCache.ts, AgentPaneView+Loading.swift).
   // The kept tail is drawn before the frame showing what the pane is, so it is known by this report.
