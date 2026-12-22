@@ -38,8 +38,8 @@ final class TerminalCopyMode {
         self.view = view
     }
 
-    /// Largest selection the copy publishes as rich text (the old app's cap);
-    /// plain text is still copied past it.
+    /// Largest selection the copy asks Ghostty to publish (the old app's cap).
+    /// The pasteboard boundary keeps the resulting clipboard plain text.
     static let maximumClipboardBytes: UInt = 2 * 1024 * 1024
 
     var isActive: Bool { session != nil }
@@ -220,7 +220,7 @@ final class TerminalCopyMode {
     }
 
     /// Publishes the selection to the standard clipboard through Ghostty's
-    /// clipboard formatter (plain text, plus HTML when it fits).
+    /// clipboard formatter. TerminalPasteboard keeps only its plain text item.
     private func copyModeCopySelection(surface: ghostty_surface_t) -> Bool {
         ghostty_surface_copy_selection_to_clipboard_bounded(surface, Self.maximumClipboardBytes)
     }
