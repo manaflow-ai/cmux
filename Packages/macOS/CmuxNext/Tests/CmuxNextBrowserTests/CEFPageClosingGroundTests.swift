@@ -195,6 +195,22 @@ import Testing
         #expect(ShimLog.transparent.last == 0, "and the page stays opaque")
     }
 
+    /// AppKit also calls the appearance hook when nothing changed: that starts no read, so a read in flight never
+    /// gets a second one (CEFFirstPaintBaseTests' loadEndDuringTheReadOwesOneMoreRead failed at 13ac4b4e).
+    @Test func anAppearanceCallWithNoChangeReadsNothing() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.window.appearance = NSAppearance(named: .aqua)
+        let tab = try await rig.settledTab(answer: "\"light\"")
+        tab.applyColorScheme(.light)
+        try #require(tab.sentColorScheme == "light", "SETUP: the page is on the light scheme")
+        let reads = ShimLog.evaluates
+
+        tab.container.viewDidChangeEffectiveAppearance()
+        await rig.until(seconds: 1) { ShimLog.evaluates > reads }
+        #expect(ShimLog.evaluates == reads, "the same appearance reads nothing")
+    }
+
     // MARK: Rig (as CEFFirstPaintBaseTests')
 
     @MainActor final class Rig {
