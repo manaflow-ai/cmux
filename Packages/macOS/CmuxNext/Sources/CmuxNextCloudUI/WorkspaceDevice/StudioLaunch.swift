@@ -36,7 +36,7 @@ final class StudioLaunch {
     func begin(timestamp: Double?) -> Gesture {
         next &+= 1
         let now = ProcessInfo.processInfo.systemUptime
-        let began = timestamp ?? NSApp.currentEvent.flatMap { event in
+        let began = timestamp ?? NSApp?.currentEvent.flatMap { event in
             event.type == .keyDown || event.type == .leftMouseDown || event.type == .leftMouseUp ? event.timestamp : nil
         } ?? now
         return Gesture(token: next, wall: (Date().timeIntervalSince1970 - max(0, now - began)) * 1000, began: began)

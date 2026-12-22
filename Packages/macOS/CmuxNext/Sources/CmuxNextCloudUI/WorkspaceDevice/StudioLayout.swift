@@ -1,8 +1,8 @@
 import Foundation
 import CmuxNextDaemon
 
-nonisolated enum StudioKind: String, Codable { case chat, terminal, browser }
-nonisolated enum StudioMode: String, Codable, CaseIterable {
+package nonisolated enum StudioKind: String, Codable { case chat, terminal, browser }
+package nonisolated enum StudioMode: String, Codable, CaseIterable {
     case chat, terminal, both
     var title: String {
         switch self {
@@ -13,7 +13,7 @@ nonisolated enum StudioMode: String, Codable, CaseIterable {
     }
 }
 
-nonisolated enum StudioAgent: String, Codable, CaseIterable {
+package nonisolated enum StudioAgent: String, Codable, CaseIterable {
     case codex, claude, opencode, pi, agy
     var title: String {
         switch self {
