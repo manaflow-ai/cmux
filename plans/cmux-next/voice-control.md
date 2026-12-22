@@ -20,6 +20,16 @@ microphone use in this app is (`VoiceBuild`).
 New speech cuts off whatever is being said or done. The background, the app lock, a phone call and Chief's own
 calls hold it.
 
+How a sentence is read:
+
+- A thing's own name counts a little more than its search words, so "open terminal settings" is the Terminal page
+  and not a row that lists "terminal". Two equally good names are a question, never a guess.
+- "Open cmux and show the last tab" is two commands. If either half is refused, neither runs.
+- In a chat, a terminal or a browser "scroll to transport" looks for the words there, not for a setting.
+
+The bar takes its own strip at the top: the app's bars, titles and full-height sheets move below it. A page with
+words typed on it stays open until a finger closes it, so voice never loses a draft.
+
 ## What it may do
 
 `VoiceCommand` is the whole list, a closed enum: open, show, search and scroll. A new case fails

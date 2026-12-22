@@ -77,7 +77,7 @@ public struct VoiceControlBar: View {
         let size: UIContentSizeCategory = wanted.isAccessibilityCategory ? .accessibilityMedium : wanted
         let traits = UITraitCollection(preferredContentSizeCategory: size)
         let lines = [UIFont.TextStyle.subheadline, .footnote].map { UIFont.preferredFont(forTextStyle: $0, compatibleWith: traits).lineHeight }
-        return max(36, lines.reduce(2, +)).rounded(.up) + 16 + 6
+        return max(36, lines.reduce(2, +)).rounded(.up) + 16 + 4
     }
 
     private var title: String {

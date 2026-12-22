@@ -90,6 +90,9 @@ final class VoiceControlWindow {
 /// The bar at the top of a clear page, as tall as its content.
 private final class VoiceControlBarController: UIViewController {
     private let bar: UIHostingController<VoiceControlBar>
+    private lazy var top = bar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: gap)
+    /// Just under the status bar, or clear of the screen's edge where there is none (an iPhone Duo).
+    private var gap: CGFloat { max(2, 10 - view.safeAreaInsets.top) }
 
     init(control: VoiceControl) {
         bar = UIHostingController(rootView: VoiceControlBar(control: control))
@@ -115,7 +118,7 @@ private final class VoiceControlBarController: UIViewController {
         bar.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar.view)
         NSLayoutConstraint.activate([
-            bar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
+            top,
             bar.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             bar.view.widthAnchor.constraint(equalTo: view.widthAnchor).withPriority(.defaultHigh),
             bar.view.widthAnchor.constraint(lessThanOrEqualToConstant: 544),
@@ -129,9 +132,16 @@ private final class VoiceControlBarController: UIViewController {
         makeRoom(true)
     }
 
+    /// Folding or turning the phone moves the status bar.
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        top.constant = gap
+        if view.window != nil { makeRoom(true) }
+    }
+
     /// Moves the app's own bars below this one, so Back and the page's title stay in reach.
     func makeRoom(_ made: Bool) {
-        let bottom = view.safeAreaInsets.top + VoiceControlBar.room(for: traitCollection)
+        let bottom = view.safeAreaInsets.top + gap + VoiceControlBar.room(for: traitCollection)
         var page = under
         while let shown = page {
             page = shown.presentedViewController
