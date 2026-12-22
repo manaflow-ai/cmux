@@ -41,7 +41,7 @@ extension SidebarListViewComponents {
             hidden = Set(ids.map(SidebarRowKey.workspace))
             origin = ids.first.flatMap { SidebarEdits.position(of: $0, in: model.sections) }.map(DropTarget.position)
         case let .group(group):
-            guard let (s, n) = SidebarEdits.locateGroup(group, in: model.sections) else { return }
+            guard groups[group]?.isSelectableRow != true, let (s, n) = SidebarEdits.locateGroup(group, in: model.sections) else { return }
             payload = .group(group)
             hidden = [.group(group)]
             for ws in groups[group]?.workspaces ?? [] { hidden.insert(.workspace(ws.id)) }
@@ -53,8 +53,8 @@ extension SidebarListViewComponents {
             }
             origin = .position(DropPosition(section: model.sections[s].id, index: n))
         case let .item(item):
-            // A listed document item drags only on the document.
-            guard model.docDrag != nil, let row = displayed.row(for: press.key) else { return }
+            // A listed document item drags only on the document (never read-only selectable tree children).
+            guard model.docDrag != nil, let row = displayed.row(for: press.key), row.group.flatMap({ groups[$0]?.isSelectableRow }) != true else { return }
             payload = .item(item)
             hidden = [press.key]
             origin = .position(DropPosition(section: row.section, group: row.group, index: row.siblingIndex)) // a group's member item: inside it

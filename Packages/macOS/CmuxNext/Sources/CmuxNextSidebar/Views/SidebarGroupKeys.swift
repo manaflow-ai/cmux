@@ -16,6 +16,7 @@ import AppKit
     enum Stop: Equatable {
         case group(GroupID)
         case workspace(WorkspaceID)
+        case item(String)
         case fold(SidebarRowKey)
     }
 
@@ -33,6 +34,9 @@ import AppKit
                 guard !model.isPlaceholder(id) else { return [] }
                 guard row.standsForGroup, let group = row.group else { return [.workspace(id)] }
                 return [.group(group), .workspace(id)]
+            case let .item(id):
+                guard row.group.flatMap({ list.groups[$0]?.isSelectableRow }) == true else { return [] }
+                return [.item(id)]
             case .doneFold, .showMore: return [.fold(row.key)]
             // A Group by Status header folds like a disclosure; Needs you never folds, so it is no stop.
             case let .status(section): return section.collapses ? [.fold(row.key)] : []
@@ -78,6 +82,12 @@ import AppKit
                 if model.group(group)?.isCollapsed == false { toggle(group) }
                 return true
             }
+            if case let .topItem(itemID)? = model.selectedItem,
+               let parent = list.displayed.row(for: .item(itemID.rawValue))?.group,
+               list.groups[parent]?.isSelectableRow == true {
+                focus(.group(parent))
+                return true
+            }
             guard let active = model.activeWorkspaceID, let group = group(containing: active) else { return false }
             focus(.group(group))
             return true
@@ -86,22 +96,39 @@ import AppKit
             guard let id = list.focusedGroup, let group = model.group(id) else { return false }
             if group.isCollapsed {
                 toggle(id)
+            } else if group.isSelectableRow, let firstItem = group.items.first?.item.id {
+                focus(.item(firstItem))
             } else if let first = group.workspaces.first(where: { !model.isPlaceholder($0.id) }) {
                 focus(.workspace(first.id))
             }
             return true
         case .carriageReturn?, .enter?:
             if let key = list.focusedFold { return SidebarFoldAction(list: list).toggle(key) }
-            guard let group = list.focusedGroup else { return false }
-            list.groupEditing.open(group)
-            return true
+            if let group = list.focusedGroup {
+                if model.group(group)?.isSelectableRow == true {
+                    model.selectedItem = .group(group)
+                    model.send(.openGroup(group))
+                    return true
+                }
+                list.groupEditing.open(group)
+                return true
+            }
+            if case let .topItem(itemID)? = model.selectedItem, list.displayed.row(for: .item(itemID.rawValue)) != nil {
+                model.send(.activateItem(itemID))
+                return true
+            }
+            return false
         default:
             return false
         }
     }
 
     private var currentStop: Stop? {
-        list.focusedFold.map(Stop.fold) ?? list.focusedGroup.map(Stop.group) ?? model.activeWorkspaceID.map(Stop.workspace)
+        if let fold = list.focusedFold { return .fold(fold) }
+        if let group = list.focusedGroup { return .group(group) }
+        if case let .topItem(id)? = model.selectedItem, list.displayed.row(for: .item(id.rawValue)) != nil { return .item(id.rawValue) }
+        if case let .group(id)? = model.selectedItem, list.groups[id]?.isSelectableRow == true { return .group(id) }
+        return model.activeWorkspaceID.map(Stop.workspace)
     }
 
     private func setFold(_ key: SidebarRowKey, collapsed: Bool) -> Bool {
@@ -115,6 +142,11 @@ import AppKit
             setFocus(group)
         case let .fold(key):
             focusFold(key, ring: true)
+        case let .item(id):
+            setFocus(nil)
+            let layoutID = LayoutItemID(id)
+            model.selectedItem = .topItem(layoutID)
+            model.send(.activateItem(layoutID))
         case let .workspace(id):
             setFocus(nil)
             model.activeWorkspaceID = id
@@ -184,8 +216,6 @@ import AppKit
     /// folds or opens, an empty pinned one too).
     private func space() -> Bool {
         if let key = list.focusedFold { return SidebarFoldAction(list: list).toggle(key) }
-        // Only a header the keyboard focused (ring shown): a click focuses
-        // without a ring and already toggled.
         guard let id = list.focusedGroup, list.showsFocusRing else { return false }
         toggle(id)
         return true

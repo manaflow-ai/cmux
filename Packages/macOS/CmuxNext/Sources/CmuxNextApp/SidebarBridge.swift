@@ -221,8 +221,8 @@ final class SidebarBridge {
                 self.services.windows.recordSaver.stateDidChange(state)
             }
         }
-        // One selection: the shown page's top item, else the shown workspace.
-        sameTurn.observe({ SidebarNavigation.selectedItem(page: state.page, workspace: state.workspaceID,
+        // One selection: the shown page's top item (or opt-in collab channel/thread), else the shown workspace.
+        sameTurn.observe({ _ = RemoteViewDebugMethods.collabHost(in: services)?.store.state; return RemoteViewDebugMethods.collabHost(in: services)?.selectedSidebarItem(isShowingCollabPage: state.page == .page(.teamsCollab)) ?? SidebarNavigation.selectedItem(page: state.page, workspace: state.workspaceID,
                                                           creationRow: nil,
                                                           layout: SidebarRows.visibleLayout(layout.document), room: state.profileID.rawValue,
                                                           refs: WorkspaceLayoutRefs(machines: machines), home: services.home.dockedHomeID(in: state),

@@ -5592,6 +5592,18 @@
       "title" : "Team Compute",
       "type" : "boolean"
     },
+    "labs.teamsCollab" : {
+      "default" : false,
+      "description" : "Enable team channels, presence, and explicitly shared remote workspaces. Local workspaces stay private on this Mac.",
+      "title" : "Teams Collaboration",
+      "type" : "boolean"
+    },
+    "labs.teamsCollabURL" : {
+      "default" : "",
+      "description" : "Optional server address for Teams collaboration. Empty uses the configured Cloud API.",
+      "title" : "Teams Collaboration Address",
+      "type" : "string"
+    },
     "labs.voiceRoom" : {
       "default" : false,
       "description" : "While a room is open, cmux sends a transcript of your mic and your screen's text to it.",

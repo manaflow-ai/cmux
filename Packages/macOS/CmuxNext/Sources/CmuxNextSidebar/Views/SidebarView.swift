@@ -142,7 +142,7 @@ public final class SidebarView: NSView {
     var minimalHiddenBands: (top: Bool, bottom: Bool) = (false, false)
     /// The hover chrome's last fade target; nil until the first reveal pass sets every piece.
     var appliedChromeReveal: SidebarChromeReveal?
-    var accessories: [SidebarAccessorySlot: NSView] = [:]; var composer = SpaceComposerSlot()
+    var accessories: [SidebarAccessorySlot: NSView] = [:]; var composer = SpaceComposerSlot(); let headerAccessorySlot = SidebarHeaderAccessorySlot()
     let footer = NSView()
     /// Edit mode's Add Items and Done (`SidebarView+EditItems`); nil out of edit mode.
     var editBar: SidebarEditBar?
@@ -524,11 +524,9 @@ public final class SidebarView: NSView {
         let updateHeight = cardSlotMotion.height(toward: atTop ? 0 : slotHeight, in: self, snaps: landsAtOnce)
         let topCardHeight = topCardMotion.height(toward: atTop ? slotHeight : 0, in: self, snaps: landsAtOnce)
         if cardSlot.updatedLandsAtOnce { updatedCardView.landed() }
-        // From the bottom up (R112/R114): the pinned footer section (the
-        // profile control, then the dots), the band below the list, the
-        // staged update card (UPDATE-CARD), the cards.
-        let priorityHeight = layoutPriority(top: y + spacesHeight, width: b.width)
-        let listTop = y + spacesHeight + priorityHeight
+        let headerAccessoryHeight = headerAccessorySlot.layout(top: y + spacesHeight, width: b.width)
+        let priorityHeight = layoutPriority(top: y + spacesHeight + headerAccessoryHeight, width: b.width)
+        let listTop = y + spacesHeight + headerAccessoryHeight + priorityHeight
         // Minimal Mode with the pointer away: the faded footer's height goes to the list, on the footer's fade.
         let collapse = footerCollapseMotion.height(toward: footerCollapseTarget(footerRowHeight: footerHeight,
                                                                                 hasAccessories: !visibleSlots.isEmpty), in: self)

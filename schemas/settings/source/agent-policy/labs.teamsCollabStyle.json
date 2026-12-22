@@ -1,0 +1,4 @@
+{
+  "agent": "privacy",
+  "why": "Teams & Channels connects to /v1/collab for channels, presence, and explicitly shared remote workspaces."
+}

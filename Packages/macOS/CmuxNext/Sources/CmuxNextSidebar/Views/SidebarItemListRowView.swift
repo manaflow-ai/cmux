@@ -1,23 +1,23 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 
-/// A sidebar document item listed as a row (a link, a tab or an app in a
-/// machine list; `SidebarRowKey.item`). It draws as a workspace row in the
-/// compact density: the favicon when known, then the title in the regular
-/// weight; no kind glyph, no close or more control. A built-in carries its
-/// band look (`SidebarModel.itemInfo`): the Chief's picture, its status and
-/// its unread badge or dot, wherever it is listed. Hover and the one
-/// selection paint the same fills; the list owns its mouse, menu and drag.
+/// A sidebar document item listed as a row (a link, a tab, an app, or an expandable tree child such as a thread or
+/// linked shared workspace; `SidebarRowKey.item`). Draws with cmux's exact compact row typography, leading icon
+/// column, optional quiet presence dots, unread badge, and hover/selection fill.
 final class SidebarItemListRowView: SidebarRowView {
     private let icon = SidebarIconView()
+    private let symbolIcon = DecorativeImageView()
     private let title = SidebarRowView.label(font: SidebarStyle.titleFont)
+    private let presenceDots = PresenceDotsView()
     private let badge = UnreadBadgeView()
     private let activity: StatusIndicatorView = {
         let view = StatusIndicatorView()
-        (view.tracksWindowOcclusion, view.usesStatusColors) = (true, true) // the band's status colors (`SidebarItemRowView`)
+        (view.tracksWindowOcclusion, view.usesStatusColors) = (true, true)
         return view
     }()
-    private var hasIcon = false
+    private var hasFavicon = false
+    private var hasSymbol = false
     /// Archived in the sidebar document: the row draws dimmed (`SidebarStyle.archivedAlpha`).
     private var archived = false
     /// Runs the item from an accessibility AXPress.
@@ -32,12 +32,14 @@ final class SidebarItemListRowView: SidebarRowView {
 
     required init(key: SidebarRowKey) {
         super.init(key: key)
-        [icon, title, badge, activity].forEach(addSubview)
+        symbolIcon.imageScaling = .scaleProportionallyDown
+        symbolIcon.isHidden = true
+        [icon, symbolIcon, title, presenceDots, badge, activity].forEach(addSubview)
     }
 
-    override var debugIcon: String? { hasIcon ? "favicon" : nil }
+    override var debugIcon: String? { hasFavicon ? "favicon" : (hasSymbol ? "symbol" : nil) }
     override var debugArchived: Bool { archived }
-    override var debugIconAddress: String? { hasIcon ? iconAddress : nil }
+    override var debugIconAddress: String? { hasFavicon ? iconAddress : nil }
     private var iconAddress: String?
     override var titleFrame: NSRect { title.frame }
     override var titleFont: NSFont { title.font ?? SidebarStyle.titleFont }
@@ -45,30 +47,61 @@ final class SidebarItemListRowView: SidebarRowView {
     override func prepareForReuse(key: SidebarRowKey) {
         super.prepareForReuse(key: key)
         onSelect = nil
+        presenceDots.configure([])
+        symbolIcon.image = nil
+        symbolIcon.isHidden = true
+        hasSymbol = false
     }
 
-    /// `info`: a built-in's band look (its picture, status and badge), nil for a link, a tab or an app.
+    /// `info`: band or tree-item look (picture/symbol, presence, status, and unread badge).
     func configure(_ item: SidebarListItem, favicon: SidebarFavicon?, info: SidebarItemInfo? = nil, row: SidebarRow) {
         guard needsConfigure(Content(item: item, favicon: favicon, info: info, fontSize: SidebarStyle.titleFont.pointSize)) else { return }
-        title.stringValue = item.title
+        title.stringValue = info?.title ?? item.title
         title.font = SidebarStyle.titleFont
         let picture = info?.favicon ?? favicon
-        hasIcon = picture != nil
+        hasFavicon = picture != nil
         iconAddress = item.iconAddress
         icon.configure(icon: picture.map(WorkspaceIcon.favicon))
-        icon.isHidden = !hasIcon
-        badge.notificationDot = info?.unreadDot == true // Home's blue unread dot, as the band draws it
+        icon.isHidden = !hasFavicon
+        if !hasFavicon, let info, info.showsSymbol {
+            let side = SidebarStyle.leadingGlyphSide
+            symbolIcon.image = info.icon.map { NSImage.icon($0, size: side) }
+                ?? (info.symbol.isEmpty ? nil : NSImage.icon(symbol: info.symbol, size: side))
+            hasSymbol = symbolIcon.image != nil
+        } else {
+            symbolIcon.image = nil
+            hasSymbol = false
+        }
+        symbolIcon.isHidden = !hasSymbol
+        presenceDots.configure(info?.presence ?? [])
+        badge.notificationDot = info?.unreadDot == true
         badge.configure(Self.unread(info))
         activity.configure(info?.activity ?? .idle, style: info?.activityStyle)
         setAccessibilityValue(info.flatMap { $0.unreadDot ? Strings.unreadDot : $0.badge.map { String($0) } })
         archived = item.isArchived
-        icon.alphaValue = archived ? SidebarStyle.archivedAlpha : 1
+        let alpha: CGFloat = archived ? SidebarStyle.archivedAlpha : 1
+        icon.alphaValue = alpha
+        symbolIcon.alphaValue = alpha
         setAccessibilityElement(true)
         setAccessibilityRole(.row)
         setAccessibilityIdentifier("cmux.sidebar.item.\(item.id)")
-        setAccessibilityLabel(item.title)
+        setAccessibilityLabel(info?.accessibilityTitle ?? info?.title ?? item.title)
+        applySymbolTint()
         needsLayout = true
         needsDisplay = true
+    }
+
+    private func applySymbolTint() {
+        guard hasSymbol else { return }
+        performWithTheme {
+            let alpha: CGFloat = archived ? SidebarStyle.archivedAlpha : 1
+            symbolIcon.contentTintColor = (isSelected ? Palette.textPrimary : Palette.textSecondary).withAlphaComponent(alpha)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applySymbolTint()
     }
 
     /// A built-in's unread dot, else its count, as its band row shows them.
@@ -93,15 +126,19 @@ final class SidebarItemListRowView: SidebarRowView {
 
     override func layout() {
         super.layout()
+        applySymbolTint()
         let b = layoutBounds
-        // The workspace row's geometry: the icon in the leading slot, else the title at the leading inset.
         let columns = SidebarStyle.columns(rowWidth: b.width)
         let leading = columns.lead
-        let side: CGFloat = hasIcon ? SidebarStyle.iconColumnBox : 0
+        let hasMark = hasFavicon || hasSymbol
+        let side: CGFloat = hasMark ? SidebarStyle.iconColumnBox : 0
         icon.leadsWithInk = SidebarStyle.leadingColumnLook != .centered
         icon.frame = NSRect(x: leading, y: (b.height - side) / 2, width: side, height: side)
-        let textX = columns.text(hasLeadingMark: hasIcon || SidebarStyle.textOnlyKeepsIconSlot) - WorkspaceRowView.labelInset
-        // The badge and the status trail it, as on the item's band row.
+        let symbolSide = min(SidebarStyle.leadingGlyphSide, side)
+        symbolIcon.frame = hasSymbol
+            ? NSRect(x: leading + (side - symbolSide) / 2, y: (b.height - symbolSide) / 2, width: symbolSide, height: symbolSide)
+            : .zero
+        let textX = columns.text(hasLeadingMark: hasMark || SidebarStyle.textOnlyKeepsIconSlot) - WorkspaceRowView.labelInset
         let badgeWidth = badge.isHidden ? 0 : badge.preferredWidth
         let badgeHeight = badge.state == .dot ? badgeWidth : SidebarStyle.badgeHeight
         let badgeX = b.width - SidebarStyle.horizontalInset - badgeWidth
@@ -109,8 +146,21 @@ final class SidebarItemListRowView: SidebarRowView {
         let indicator = SidebarStyle.indicatorSize
         let activityX = badgeX - (activity.showsGlyph ? indicator + (badge.isHidden ? 0 : Metrics.space2) : 0)
         activity.frame = activity.showsGlyph ? NSRect(x: activityX, y: (b.height - indicator) / 2, width: indicator, height: indicator) : .zero
+        var trailing = activity.showsGlyph || !badge.isHidden ? activityX - Metrics.space2 : b.width - SidebarStyle.horizontalInset
+        if !presenceDots.presence.isEmpty {
+            let dotsW = presenceDots.preferredWidth
+            let dotsX = trailing - dotsW
+            if dotsX - textX >= 68 {
+                presenceDots.isHidden = false
+                presenceDots.frame = NSRect(x: dotsX, y: (b.height - SidebarStyle.dotSize) / 2, width: dotsW, height: SidebarStyle.dotSize)
+                trailing = dotsX - Metrics.space2
+            } else {
+                presenceDots.isHidden = true
+            }
+        } else {
+            presenceDots.isHidden = true
+        }
         let height = ceil(title.intrinsicContentSize.height)
-        let textEnd = activity.showsGlyph || !badge.isHidden ? activityX - Metrics.space2 : b.width - SidebarStyle.horizontalInset
-        title.frame = NSRect(x: textX, y: SidebarStyle.textY(title, centerY: b.midY), width: max(0, textEnd - textX), height: height)
+        title.frame = NSRect(x: textX, y: SidebarStyle.textY(title, centerY: b.midY), width: max(0, trailing - textX), height: height)
     }
 }

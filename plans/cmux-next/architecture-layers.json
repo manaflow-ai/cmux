@@ -104,6 +104,7 @@
 
     "CmuxNextDesign": {"layer": "ui", "mixes": ["core", "domain"], "plan": "split: DesignTokens (core values, Tunables), Appearance (DesignSettings, ThemeStore: domain), Design (UI kit)"},
     "CmuxNextCloudUI": {"layer": "ui", "plan": "Cloud workspace setup dialog specs and policy; app supplies creation and credential services"},
+    "CmuxNextCollab": {"layer": "ui", "mixes": ["service", "domain"], "note": "Isolated off-by-default Teams & Collaboration module (labs.teamsCollab)"},
     "CmuxNextIcons": {"layer": "ui", "mixes": ["core"]},
     "CmuxNextSidebar": {"layer": "ui", "mixes": ["domain"], "plan": "Model/Store/Logic to a domain package (owner a590)"},
     "CmuxNextAppCore": {"layer": "ui", "mixes": ["service", "domain"], "note": "the app's seam protocols (AppServicesProviding, window snapshots, daemon routing, WorkspaceSpawn/Close) that feature modules use without the App target; its public interface names AgentPane and Sidebar (ui) types, so it is ui, below CmuxNextApp, which alone imports it today", "plan": "lift the AgentPane and Sidebar types it names to domain, then place it lower (owner PL-arch)"},
