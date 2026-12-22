@@ -4,6 +4,7 @@ import CmuxNextSidebar
 import CmuxNextTabs
 import Foundation
 import Observation
+import os
 import Testing
 
 @MainActor @Suite
@@ -17,15 +18,15 @@ struct IconAssetImagesBoundTests {
         return SidebarFavicon(try #require(IconAssetImages.decode(svg, mediaType: "image/svg+xml")))
     }
 
-    @Test func imagesTabImagesAndRequestedAreBoundedByLRU() throws {
+    @Test func imagesTabImagesAndFailedAreBoundedByLRU() throws {
         let cache = IconAssetImages(capacity: 3)
         let a = Self.assetRef("a"), b = Self.assetRef("b"), c = Self.assetRef("c"), d = Self.assetRef("d")
         let fa = try Self.makeFavicon(), fb = try Self.makeFavicon(), fc = try Self.makeFavicon(), fd = try Self.makeFavicon()
 
-        cache.requested.set(true, for: a)
-        #expect(cache.requested.peek(a) != nil)
+        cache.failed.set(true, for: a)
+        #expect(cache.failed.peek(a) != nil)
         cache.store(fa, for: a)
-        #expect(cache.requested.peek(a) == nil, "storing a decoded asset clears it from requested so eviction can refetch")
+        #expect(cache.failed.peek(a) == nil, "storing a decoded asset clears any prior failure marker")
         cache.store(fb, for: b)
         cache.store(fc, for: c)
         #expect(cache.images.count == 3)
@@ -49,36 +50,44 @@ struct IconAssetImagesBoundTests {
         #expect(cache.tabImages.count == 3)
         #expect(cache.tabImage(for: a, owner: nil) === ta, "touched `a` stays cached in tabImages")
 
-        // requested is bounded by LRU too so negative/in-flight entries never grow unboundedly.
-        cache.requested.set(true, for: a)
-        cache.requested.set(true, for: b)
-        cache.requested.set(true, for: c)
-        cache.requested.set(true, for: d)
-        #expect(cache.requested.count == 3)
-        #expect(cache.requested.peek(a) == nil)
-        #expect(cache.requested.peek(b) != nil && cache.requested.peek(c) != nil && cache.requested.peek(d) != nil)
+        // failed is bounded by LRU too so refused/corrupt asset ids never grow unboundedly.
+        cache.failed.set(true, for: a)
+        cache.failed.set(true, for: b)
+        cache.failed.set(true, for: c)
+        cache.failed.set(true, for: d)
+        #expect(cache.failed.count == 3)
+        #expect(cache.failed.peek(a) == nil)
+        #expect(cache.failed.peek(b) != nil && cache.failed.peek(c) != nil && cache.failed.peek(d) != nil)
     }
 
-    @Test func observersRedrawOnStoreWithoutMutatingObservedStateOnCacheHit() throws {
-        let cache = IconAssetImages(capacity: 4)
-        let a = Self.assetRef("1")
-        let fa = try Self.makeFavicon()
-        var changed = false
+    @Test func observersRedrawOnlyForTheirOwnIconWithoutReloadStorms() throws {
+        let cache = IconAssetImages(capacity: 2)
+        let a = Self.assetRef("1"), b = Self.assetRef("2"), c = Self.assetRef("3")
+        let fa = try Self.makeFavicon(), fb = try Self.makeFavicon(), fc = try Self.makeFavicon()
+
+        let aChanged = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
             #expect(cache.image(a, owner: nil) == nil)
         } onChange: {
-            changed = true
+            aChanged.withLock { $0 = true }
         }
-        cache.store(fa, for: a)
-        #expect(changed, "storing a decoded asset notifies observers")
+        // Storing an unrelated icon `b` does not wake an observer of `a`.
+        cache.store(fb, for: b)
+        #expect(!aChanged.withLock { $0 }, "unrelated icon stores must not invalidate observers of `a`")
 
-        var hitChanged = false
+        // Storing `a` itself notifies `a`'s observer.
+        cache.store(fa, for: a)
+        #expect(aChanged.withLock { $0 }, "storing `a` notifies observers of `a`")
+
+        // Cache hits and evicting `a` by storing `c` must not spuriously re-trigger `a`'s observer.
+        let hitOrEvictChanged = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
             #expect(cache.image(a, owner: nil)?.image === fa.image)
         } onChange: {
-            hitChanged = true
+            hitOrEvictChanged.withLock { $0 = true }
         }
         #expect(cache.image(a, owner: nil)?.image === fa.image)
-        #expect(!hitChanged, "LRU cache hits must not trigger @Observable mutations")
+        cache.store(fc, for: c)
+        #expect(!hitOrEvictChanged.withLock { $0 }, "cache hits and unrelated evictions must not cause reload loops")
     }
 }

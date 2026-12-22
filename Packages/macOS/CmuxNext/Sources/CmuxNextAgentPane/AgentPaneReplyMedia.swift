@@ -26,7 +26,7 @@ final class AgentPaneMediaGrants {
     /// LRU cap for remote media handles (each retains up to 256 KiB of prefetched header bytes).
     nonisolated static let defaultRemoteCapacity = 512
 
-    private struct BoundedMap<Key: Hashable, Value> {
+    struct BoundedMap<Key: Hashable, Value> {
         let capacity: Int
         private var values: [Key: Value] = [:]
         private var order: [Key] = []
@@ -78,17 +78,12 @@ final class AgentPaneMediaGrants {
         links = BoundedMap(capacity: capacity)
     }
 
-    private var files: BoundedMap<String, URL>
-    private var tokens: [URL: String] = [:]
+    private(set) var files: BoundedMap<String, URL>
+    private(set) var tokens: [URL: String] = [:]
     /// The videos of chats on other machines each token plays, read there in ranges.
-    private var remotes: BoundedMap<String, AgentPaneRemoteMedia>
+    private(set) var remotes: BoundedMap<String, AgentPaneRemoteMedia>
     /// The URL each web link already plays by.
-    private var links: BoundedMap<URL, String>
-
-    var fileCount: Int { files.count }
-    var tokenCount: Int { tokens.count }
-    var remoteCount: Int { remotes.count }
-    var linkCount: Int { links.count }
+    private(set) var links: BoundedMap<URL, String>
 
     /// The URL a web link already plays by, if it was fetched.
     func fetched(_ link: URL) -> String? {

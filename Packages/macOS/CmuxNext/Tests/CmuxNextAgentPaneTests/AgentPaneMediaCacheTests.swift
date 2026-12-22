@@ -189,12 +189,12 @@ nonisolated struct AgentPaneMediaCacheTests {
         let u1 = try #require(URL(string: grants.grant(f1, for: l1)))
         let u2 = try #require(URL(string: grants.grant(f2)))
         let u3 = try #require(URL(string: grants.grant(f3)))
-        #expect(grants.fileCount == 3 && grants.tokenCount == 3)
+        #expect(grants.files.count == 3 && grants.tokens.count == 3)
 
         // Touch f1 so f2 is least recently used and gets evicted when f4 arrives.
         #expect(grants.file(for: u1) == f1)
         let u4 = try #require(URL(string: grants.grant(f4)))
-        #expect(grants.fileCount == 3 && grants.tokenCount == 3)
+        #expect(grants.files.count == 3 && grants.tokens.count == 3)
         #expect(grants.file(for: u2) == nil, "LRU file grant was evicted")
         #expect(grants.file(for: u1) == f1 && grants.file(for: u3) == f3 && grants.file(for: u4) == f4)
 
@@ -214,7 +214,7 @@ nonisolated struct AgentPaneMediaCacheTests {
         _ = grants.grant(f6, for: lc)
         #expect(grants.fetched(la) != nil)
         _ = grants.grant(f6, for: ld)
-        #expect(grants.linkCount == 3)
+        #expect(grants.links.count == 3)
         #expect(grants.fetched(lb) == nil, "LRU link entry was evicted")
         #expect(grants.fetched(la) != nil && grants.fetched(lc) != nil && grants.fetched(ld) != nil)
 
@@ -229,10 +229,10 @@ nonisolated struct AgentPaneMediaCacheTests {
         let r3 = try #require(await AgentPaneRemoteMedia.open("/tmp/r3.mp4", read: stubRead))
         let ru1 = try #require(URL(string: grants.grant(r1)))
         let ru2 = try #require(URL(string: grants.grant(r2)))
-        #expect(grants.remoteCount == 2)
+        #expect(grants.remotes.count == 2)
         #expect(grants.remote(for: ru1) === r1)
         let ru3 = try #require(URL(string: grants.grant(r3)))
-        #expect(grants.remoteCount == 2)
+        #expect(grants.remotes.count == 2)
         #expect(grants.remote(for: ru2) == nil, "LRU remote media grant was evicted")
         #expect(grants.remote(for: ru1) === r1 && grants.remote(for: ru3) === r3)
 
