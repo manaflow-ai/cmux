@@ -133,8 +133,8 @@ final class WorkspacesMetalController: NSObject {
     private var pendingItems: Set<String>?
     private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
-    /// The working rows' spinners, turned by Core Animation over the drawing.
-    let spinners = WorkspacesMetalSpinners()
+    /// The working rows' spinners and shimmers, turned by Core Animation over the drawing.
+    let animations = WorkspacesMetalAnimations()
     private var hosted: [String: UIHostingController<AnyView>] = [:]
     /// The item each hosted view was measured for, and the list's width then.
     private var hostedItems: [String: WorkspacesListItem] = [:]
@@ -188,7 +188,7 @@ final class WorkspacesMetalController: NSObject {
             return container
         }
         container.install(list)
-        spinners.install(in: list)
+        animations.install(in: list)
         list.accessibilityIdentifier = "workspaces.list"
         list.accessibilityListLabel = String(localized: "mobile.workspaces.title", defaultValue: "Workspaces", bundle: .module)
         list.surface.backgroundColor = nil
@@ -579,7 +579,9 @@ final class WorkspacesMetalController: NSObject {
     }
 
     private func frameDrawn(_ frame: ListFrame) {
-        spinners.place(frame)
+        if let list {
+            animations.place(frame, lineFont: presenter.type(list.engine.appearance.contentSizeCategory).subheadline)
+        }
         positionHosted(frame)
         swipeFrameDrawn(frame)
     }

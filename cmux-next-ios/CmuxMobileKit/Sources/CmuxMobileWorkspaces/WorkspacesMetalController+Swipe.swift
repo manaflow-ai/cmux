@@ -119,10 +119,10 @@ extension WorkspacesMetalController {
         swipe.row.image = UIImage(cgImage: image, scale: list.surface.scale, orientation: .up)
         swipe.row.backgroundColor = theme.colors.bg.uiColor
         // The row's image has no spinner (the list's overlay turns it): one turns in the image, at its mark.
-        if let mark = WorkspacesMetalSpinners.mark(in: drawn.display) {
-            let spinner = WorkspacesMetalSpinners.makeView()
-            spinner.frame = CGRect(x: mark.midX - WorkspacesMetalSpinners.side / 2, y: mark.midY - WorkspacesMetalSpinners.side / 2,
-                                   width: WorkspacesMetalSpinners.side, height: WorkspacesMetalSpinners.side)
+        if let mark = WorkspacesMetalAnimations.mark(in: drawn.display) {
+            let spinner = WorkspacesMetalAnimations.makeSpinner()
+            let side = WorkspacesMetalAnimations.side
+            spinner.frame = CGRect(x: mark.midX - side / 2, y: mark.midY - side / 2, width: side, height: side)
             swipe.row.addSubview(spinner)
         }
         container.addSubview(swipe.row)

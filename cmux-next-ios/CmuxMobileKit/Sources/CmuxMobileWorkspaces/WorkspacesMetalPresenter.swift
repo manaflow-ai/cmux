@@ -35,10 +35,12 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     /// The selection highlight's fill for a context menu's preview (`highlight(.selection)`): rows draw their own.
     var drawsOwnSelection = true
-    /// The host turns a working row's spinner itself (`WorkspacesMetalSpinners`): the row draws an invisible mark
-    /// tagged `spinnerTag` where the dots go, and nothing timed. Set before the first layout.
+    /// The host turns a working row's spinner and shimmer itself (`WorkspacesMetalAnimations`): the row draws an
+    /// invisible mark tagged `spinnerTag` where the dots go, names its shimmering line `shimmerName`, and draws
+    /// nothing timed. Set before the first layout.
     var hostsSpinners = false
     static var spinnerTag: ListTag { "spinner" }
+    static var shimmerName: String { "shimmer" }
 
     @MainActor init() {
         var palettes: [Int: Palette] = [:]
@@ -382,13 +384,24 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         // Line 2.
         if !statusLines.isEmpty {
             let first = contentTop + nameHeight + 3 + type.subheadline.ascender + lineTwoDrop
+            var shimmerBox: CGRect?
             for (index, line) in statusLines.enumerated() {
                 let origin = CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index))
                 builder.text(line, at: origin, color: palette.label2, opacity: CGFloat(row.lineOpacity) * alpha,
                              tag: index == 0 ? "line" : "line2")
                 // `ShimmerText`: the "is working" line in `label`, seen through a band sweeping across it.
-                if row.lineShimmers { builder.shimmer(line, at: origin, color: palette.label, opacity: CGFloat(row.lineOpacity) * alpha) }
+                guard row.lineShimmers else { continue }
+                if hostsSpinners {
+                    // The text's frame as SwiftUI sizes it: its width, or all the room when it was cut.
+                    let room = trailing - gutter
+                    let box = CGRect(x: gutter, y: origin.y - type.subheadline.ascender,
+                                     width: line.width >= room - 0.5 ? room : line.width.rounded(.up), height: type.subheadline.lineHeight)
+                    shimmerBox = shimmerBox.map { $0.union(box) } ?? box
+                } else {
+                    builder.shimmer(line, at: origin, color: palette.label, opacity: CGFloat(row.lineOpacity) * alpha)
+                }
             }
+            if let shimmerBox { builder.name(Self.shimmerName, frame: shimmerBox) }
         }
 
         // The hairline from the text column to 16 pt from the trailing edge (`WorkspacesListCell`).
