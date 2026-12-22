@@ -43,6 +43,13 @@ final class TabZoomStressUITests: XCTestCase {
     @MainActor func testStressViewport() { bench(.stress, shape: "viewport", appearance: "dark") }
     @MainActor func testEasySafari() { bench(.easy, shape: "safari", appearance: "dark") }
     @MainActor func testEasyViewport() { bench(.easy, shape: "viewport", appearance: "light") }
+    /// S safari with the `still` transition: Safari's curves with no settle on the grid (no scale,
+    /// no blur). A control for the render server's own cost: the grid's blur changes radius every
+    /// frame, so the render server blurs the whole grid again on each one.
+    @MainActor func testStressSafariStill() {
+        launchArguments = ["-tabs-transition", "still"]
+        bench(.stress, shape: "safari", appearance: "light")
+    }
 
     /// A card tapped while the grid arrives, alone on M: each tap opens its card, and Done brings
     /// the page back after it. The bench's M runs from 434ca472 on lost these taps and then every
@@ -224,6 +231,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var lines: [String] = []
     /// Fixture settings left out of this launch (`testStressOpenTab*`: which load makes S's zoom cost).
     private var withoutEnv: [String] = []
+    /// Launch arguments added to this launch (`testStressSafariStill`).
+    private var launchArguments: [String] = []
     private var results: [Result] = []
     private var consumed = 0
     private var tabsPoint = CGPoint.zero
@@ -419,7 +428,7 @@ final class TabZoomStressUITests: XCTestCase {
         for key in withoutEnv { env[key] = nil }
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.settings.appearance", appearance, "-devswitch.tabs.cardShape", shape]
+                                "-cmuxMobile.settings.appearance", appearance, "-devswitch.tabs.cardShape", shape] + launchArguments
         app.launch()
         app.passFirstRunSetup()
         self.app = app
