@@ -73,4 +73,23 @@ import Testing
         }
         #expect(calls.made.isEmpty)
     }
+
+    /// Show Helpers Folder: the router makes and names the folder, the page shows it in Finder, on a click only.
+    @Test func showHelpersFolderRevealsTheFolderTheRouterNames() async throws {
+        let calls = Calls()
+        final class Revealed { var urls: [URL] = [] }
+        let revealed = Revealed()
+        let part = SettingsHelperApps(host: .init(call: { method, params in
+            calls.made.append((method, params))
+            return .value(["path": "/Users/x/Library/Application Support/cmux-next/helpers"])
+        }, reveal: { revealed.urls.append($0) }), personOnly: "only a person")
+        let answer = try await part.call(SettingsHelperApps.runOp, params: ["action": "folder"], context: Self.settings)
+        #expect(calls.made.map(\.0) == ["remoteLayer.helpers.folder"])
+        #expect(answer["path"] == .string("/Users/x/Library/Application Support/cmux-next/helpers"))
+        #expect(revealed.urls.map(\.path) == ["/Users/x/Library/Application Support/cmux-next/helpers"])
+        await #expect(throws: PageError.self) {
+            try await part.call(SettingsHelperApps.runOp, params: ["action": "folder"], context: PageCallContext(page: PageDescriptor.settings.id, userGesture: false))
+        }
+        #expect(revealed.urls.count == 1)
+    }
 }
