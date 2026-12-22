@@ -98,10 +98,27 @@ public final class ListApplyProbe {
 
     /// Runs `body`, and tells `onPhase` how long it took (nothing but the check when unset).
     public func phase<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
-        guard let onPhase else { return try body() }
+        guard onPhase != nil || keepsFrameSteps else { return try body() }
         let started = DispatchTime.now().uptimeNanoseconds
-        defer { onPhase(name, Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000) }
+        defer { record(name, ms: Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000) }
         return try body()
+    }
+
+    /// A step timed by its owner (a Metal frame's build and encode), told as `phase` tells a step.
+    public func record(_ name: String, ms: Double) {
+        if keepsFrameSteps { frameSteps[name, default: 0] += ms }
+        onPhase?(name, ms)
+    }
+
+    /// Set by the list bench: every step's ms is also summed into `frameSteps` until the bench takes them at its
+    /// next display tick, so a phase's busiest frames say what ran in them.
+    public var keepsFrameSteps = false
+    public private(set) var frameSteps: [String: Double] = [:]
+
+    /// The steps since the last take, then none.
+    public func takeFrameSteps() -> [String: Double] {
+        defer { frameSteps = [:] }
+        return frameSteps
     }
     /// Set by the volatility bench: a structure change (rows came, went or moved) the list showed,
     /// whether it animated, and whether rows came or went (`membership`) or only moved.

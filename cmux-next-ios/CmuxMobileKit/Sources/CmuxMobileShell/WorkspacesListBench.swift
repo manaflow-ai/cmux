@@ -438,6 +438,8 @@ final class WorkspacesListBench: NSObject {
         var started: CFTimeInterval
         var intervals: [Double] = []
         var cpu: [Double] = []
+        /// Each frame's named steps (`ListApplyProbe.frameSteps`), beside `cpu`.
+        var steps: [[String: Double]] = []
         var refresh = 1000.0 / 60
         var blankFrames = 0
         var blankSlots = 0
@@ -464,6 +466,8 @@ final class WorkspacesListBench: NSObject {
                                      appearance: settings.appearance, phase: phase)
         record.host = settings.host
         current = Ledger(record: record, started: CACurrentMediaTime(), memoryMax: Self.footprintMB())
+        ListApplyProbe.shared.keepsFrameSteps = true
+        _ = ListApplyProbe.shared.takeFrameSteps()
         mark("LISTBENCH-PHASE \(phase) start \(String(format: "%.3f", CACurrentMediaTime()))")
     }
 
@@ -479,6 +483,7 @@ final class WorkspacesListBench: NSObject {
             ledger.record.counters["presentedTimes"] = 1
         }
         ListBenchFrameStats(intervals: intervals, cpu: ledger.cpu, refresh: ledger.refresh).fill(&ledger.record)
+        for (key, value) in ListBenchFrameSteps.busiest(cpu: ledger.cpu, steps: ledger.steps) { ledger.record.counters[key] = value }
         ledger.record.ttffMs = ttff.map { round2($0) }
         ledger.record.blankFrames = ledger.blankFrames
         ledger.record.memMB = round2(Self.footprintMB())
@@ -527,6 +532,7 @@ final class WorkspacesListBench: NSObject {
             current!.benchMs += ownCpuPending
             current!.intervals.append(interval)
             current!.cpu.append(cpu)
+            current!.steps.append(ListApplyProbe.shared.takeFrameSteps())
             current!.refresh = (link.targetTimestamp - link.timestamp) * 1000
         }
         lastTimestamp = link.timestamp
