@@ -258,6 +258,8 @@ struct InlineTaskComposer: View {
             .font(theme.type.body)
             .foregroundStyle(theme.colors.label.color)
             .lineLimit(expanded ? 1...Self.maxLines : 1...1)
+            // At rest the capsule's words sit centered; open, the draft reads from the leading edge.
+            .multilineTextAlignment(expanded || !draft.prompt.isEmpty ? .leading : .center)
             .focused($focused)
             // Prompts are code-like: no autocorrect, no capitals (full verify D5).
             .autocorrectionDisabled()
@@ -292,7 +294,8 @@ struct InlineTaskComposer: View {
         default: break
         }
         if expanded { return "Describe a task for \(agentName ?? "the agent")" }
-        return mac.map { "New task on \(sameNames.displayName($0))" } ?? "New task"
+        // At rest just "New Task", centered (Aziz, 2026-12-21); the Mac shows in the open card.
+        return "New Task"
     }
 
     /// The capsule's leading mark: the agent that would run the task, a check just after a start,
