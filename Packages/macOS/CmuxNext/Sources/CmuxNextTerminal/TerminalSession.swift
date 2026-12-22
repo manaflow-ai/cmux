@@ -145,10 +145,13 @@ public final class TerminalSession {
     /// Mirrors currently shown. Forwarded to whichever surface is live so a
     /// hover preview stays live across a surface swap.
     var mirrorDemand = 0 {
-        didSet { surfaceView.mirrorDemand = mirrorDemand }
+        didSet { updatePixelDemand() }
     }
 
+    var preparingPrompt = false
+    lazy var promptDeadline = DemandTimer(owner: "terminal.prepared-frame")
     let io: any TerminalIO
+    var presentationFence: (token: UInt64, surface: ObjectIdentifier, prior: UInt64)?
     private let ioMode: ghostty_surface_io_mode_e
     let input: TerminalInputSink
     private var eventsTask: Task<Void, Never>?
@@ -161,7 +164,9 @@ public final class TerminalSession {
     /// Who sizes the grid, from the current link: the dimensions chip and Connected Devices.
     public let sizing = TerminalLinkSizing()
     /// True once the current surface received a replay or output; a later replay then needs a fresh surface.
-    private(set) var surfaceHasContent = false
+    private(set) var surfaceHasContent = false {
+        didSet { if oldValue != surfaceHasContent { model.hasReplay = surfaceHasContent } }
+    }
     /// In-terminal launch-failure payload rendered on the current surface (cleared on surface swap).
     var renderedLaunchErrorPayload: Data?
     let frameHold = TerminalFrameHold()
@@ -335,38 +340,6 @@ public final class TerminalSession {
     /// The viewport rows a wrapped link's underlines are drawn on.
     public var linkUnderlineRowsForTesting: [Int] { surfaceView.linkPointer.underlinedRowsForTesting }
     #endif
-
-    /// Activates `text` as a Cmd-click on a link Ghostty detected does (its `open_url` action).
-    @discardableResult
-    public func activateLink(_ text: String) -> Bool {
-        surfaceView.applyAction(.openURL(text))
-    }
-
-    /// Whether `responder` is this terminal's view or inside it: this terminal has the keyboard.
-    public func hasKeyboard(_ responder: NSResponder?) -> Bool {
-        guard let view = responder as? NSView else { return false }
-        return view === surfaceView || view.isDescendant(of: self.view)
-    }
-
-    /// Sends bytes as typed, in order with this terminal's keys (they join the same queue to
-    /// `io.write`): input the daemon gave back from a creation that did not take it.
-    public func sendBytes(_ data: Data) {
-        guard !data.isEmpty else { return }
-        input.send(data)
-    }
-
-    /// Sends text as if pasted (Ghostty applies bracketed paste when the
-    /// program enabled it). The encoded bytes reach `io.write`.
-    public func sendText(_ text: String) {
-        guard let surface = surfaceView.surface, !text.isEmpty else { return }
-        text.withCString { pointer in
-            ghostty_surface_text(surface, pointer, UInt(text.utf8.count))
-        }
-    }
-
-    func enqueueFilePaste(_ pasteboard: TerminalFilePaste) {
-        input.pasteFiles(pasteboard)
-    }
 
     /// Downscaled image of the last presented frame, for static previews.
     public func snapshot(maxPixelSize: CGFloat = 480) -> CGImage? {
@@ -557,6 +530,8 @@ public final class TerminalSession {
             surfaceHasContent = true
             frameHold.contentQueued()
             TerminalTimings.contentApplied()
+        case .presentationFence(let token):
+            await markPresentation(token)
         case .resize(let columns, let rows):
             guard columns > 0, rows > 0 else { return }
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
