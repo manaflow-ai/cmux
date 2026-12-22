@@ -382,6 +382,7 @@ impl Hub {
             ),
             None => {
                 let req = NewRequest {
+                    service_tier: None,
                     harness: Some(target_harness.clone().unwrap_or_else(|| meta.harness.clone())),
                     preset: if target_harness.is_some() { None } else { meta.preset.clone() },
                     name: Some(name.clone()),

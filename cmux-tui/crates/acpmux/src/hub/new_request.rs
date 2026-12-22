@@ -147,6 +147,8 @@ pub struct NewRequest {
     pub policy: Option<PermissionPolicy>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// An explicit Codex speed. An unsupported request fails creation.
+    pub service_tier: Option<String>,
     /// Requested over a remote-origin connection (the WebSocket listener).
     pub remote: bool,
     /// Its caller asked for the VM boundary (`vm_boundary.rs`): a remote

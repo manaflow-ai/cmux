@@ -55,6 +55,8 @@ pub(in crate::cli) struct NewChat {
     pub model: Option<String>,
     /// Thinking effort: default, low, medium, high, xhigh, max.
     pub effort: Option<String>,
+    /// Codex speed, applied before the first prompt.
+    pub service_tier: Option<String>,
     /// The harness mode to start in; acpmux decides whether a caller may.
     pub mode: Option<String>,
     /// Permission policy: ask, approve-reads or deny-all (``AGENT_POLICIES``).
@@ -85,7 +87,7 @@ pub(in crate::cli) struct NewChat {
 }
 
 const NEW_USAGE: &str = "agents chat new [--workspace <ws>|--pane <pane>|--top] [--peer <machine>] \
-     [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
+     [--harness <h>] [--model <m>] [--effort <e>] [--service-tier <tier>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
      [--attach <file>]... [--role <topic:T>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
      [--] <prompt> (cmux chat --help)";
 
@@ -189,6 +191,7 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
             "--harness" => &mut chat.harness,
             "--model" => &mut chat.model,
             "--effort" => &mut chat.effort,
+            "--service-tier" => &mut chat.service_tier,
             "--mode" => &mut chat.mode,
             "--policy" => &mut chat.policy,
             "--cwd" => &mut chat.cwd,
@@ -661,6 +664,7 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         ("harness", &chat.harness),
         ("model", &chat.model),
         ("effort", &chat.effort),
+        ("serviceTier", &chat.service_tier),
         ("mode", &chat.mode),
         ("policy", &chat.policy),
         ("name", &chat.name),

@@ -506,11 +506,8 @@ async fn a_catalog_default_the_harness_does_not_offer_is_not_used() {
 
 #[tokio::test]
 async fn codex_service_tier_applies_after_model_and_explicit_pick_wins() {
-    let (dir, calls) = home_with_harness_config(
-        "service-tier",
-        Some("service_tier = 'fast'\n"),
-        None,
-    );
+    let (dir, calls) =
+        home_with_harness_config("service-tier", Some("service_tier = 'fast'\n"), None);
     let daemon = hub(&dir);
     let mut app = client(&daemon);
     app.new_chat("codex").await;

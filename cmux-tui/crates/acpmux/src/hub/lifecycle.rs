@@ -104,6 +104,7 @@ impl Hub {
             policy,
             model,
             effort,
+            service_tier,
             adopt,
             adopt_shown,
             remote,
@@ -233,9 +234,13 @@ impl Hub {
             model_soft,
             effort,
             effort_soft,
+            service_tier: default_tier,
             retry_effort,
             unfit_effort,
         } = self.resolve_session_start(agent, &profile, &defaults, settings, model, effort);
+        if service_tier.is_some() && (family != "codex" || adopt.is_some()) {
+            return Err(RpcError::invalid_params("serviceTier requires a new Codex chat"));
+        }
         // Every model a chat starts on, from any entry point (`new -m`, `exec -m`, ACP and MCP
         // starts, a preset, the defaults, a saved pick), as the catalog names it: `fable-5.2`
         // runs as `claude-fable-5-2` (`model_alias.rs`).
@@ -666,6 +671,16 @@ impl Hub {
                 },
             )
             .await?;
+            // A model change can reset speed. Apply it last on both warm and cold starts.
+            // An unavailable config default is soft, an explicit pick must succeed.
+            if let Some(tier) = service_tier.as_ref().or(default_tier.as_ref())
+                && let Err(error) = Box::pin(self.set_config(&session, "service_tier", json!(tier))).await
+            {
+                if service_tier.is_some() {
+                    return Err(error);
+                }
+                self.append(&session, "mux", "start_default_skipped", json!({"serviceTier": tier, "error": error.message}));
+            }
             // The person's level the model lacks: the chat names it where it starts, so the
             // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
             if let Some(u) = &unfit_effort && !restored {

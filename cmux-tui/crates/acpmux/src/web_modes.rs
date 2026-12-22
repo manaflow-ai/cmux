@@ -179,11 +179,11 @@ pub(crate) const CARRIED_CONFIG_IDS: &[&str] = &[
 
 /// Config options the unix socket (the CLI, scripts, agents) may set to any value without the
 /// person: every one of [`FREE_CONFIG_IDS`] and [`CARRIED_CONFIG_IDS`], and Codex's
-/// `collaboration_mode` (`default` or `plan`, beside its approval modes, never what they copy:
-/// `hub/permission_modes.rs`). None decides what runs without asking; only a mode does
-/// (`session/set_mode`, the `mode` option), which still needs the person (`hub/person.rs`).
+/// `service_tier` (the `fast-mode` alias) and `collaboration_mode` (`default` or `plan`,
+/// beside its approval modes: `hub/permission_modes.rs`). Only an approval mode decides
+/// what runs without asking (`session/set_mode`, the `mode` option), which still needs the person (`hub/person.rs`).
 /// A Web connection is still held to its own table (`config_value_asks`).
-pub(crate) const CLI_CONFIG_IDS: &[&str] = &["collaboration_mode"];
+pub(crate) const CLI_CONFIG_IDS: &[&str] = &["collaboration_mode", "service_tier"];
 
 /// Whether the unix socket may set config option `id` to any value (`CLI_CONFIG_IDS`).
 pub(crate) fn cli_config_id(id: &str) -> bool {

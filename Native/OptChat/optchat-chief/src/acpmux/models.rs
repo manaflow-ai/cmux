@@ -121,7 +121,9 @@ const PICKER_FIELDS: &[&str] = &[
 
 /// The app-server bridge offers "priority", recent codex-acp "fast",
 /// and older versions "on". Never opt into a different tier such as
-/// "ultrafast". Old daemons omit the option metadata altogether.
+/// "ultrafast". With the default model, session/new can beat model/list.
+/// Request the plain priority tier then, and let the bridge validate it
+/// once the catalog arrives. Only send "on" if explicitly offered.
 pub(super) fn fast_value(session: &Value) -> &'static str {
     let options = session["configOptions"]
         .as_array()
@@ -130,5 +132,5 @@ pub(super) fn fast_value(session: &Value) -> &'static str {
     ["priority", "fast", "on"]
         .into_iter()
         .find(|value| options.is_some_and(|rows| rows.iter().any(|row| row["value"] == *value)))
-        .unwrap_or("on")
+        .unwrap_or("priority")
 }
