@@ -26,11 +26,17 @@ struct Target {
 pub(super) fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
     match profile.kind {
         HarnessKind::ClaudeStdio if !profile.argv.is_empty() => Some(Cli::Claude),
-        HarnessKind::Acp if crate::config::derive_family(name, profile) == "codex" => {
-            Some(Cli::Codex)
-        }
+        HarnessKind::Acp if runs_codex(name, profile) => Some(Cli::Codex),
         _ => None,
     }
+}
+
+/// Whether an ACP profile runs Codex: its family is `codex`, or it launches `codex app-server`
+/// under a family of its own (a gateway wrapper such as `jarvis-codex.sh app-server`).
+fn runs_codex(name: &str, profile: &HarnessProfile) -> bool {
+    profile.kind == HarnessKind::Acp
+        && (crate::config::derive_family(name, profile) == "codex"
+            || crate::codex_app_server::is_profile_launch(&profile.argv))
 }
 
 /// The program a live list is read from, without resolving a profile launch's credentials
@@ -141,13 +147,10 @@ impl Hub {
         if missing.is_empty() {
             return;
         }
-        // Only a Codex-family ACP profile has a Codex live list (`targets`). A config being
+        // Only an ACP profile that runs Codex has a Codex live list (`targets`). A config being
         // written now is skipped; the next report rechecks.
         let codex = self.config.try_read().is_ok_and(|cfg| {
-            cfg.harnesses.get(harness).is_some_and(|profile| {
-                profile.kind == HarnessKind::Acp
-                    && crate::config::derive_family(harness, profile) == "codex"
-            })
+            cfg.harnesses.get(harness).is_some_and(|profile| runs_codex(harness, profile))
         });
         if !codex {
             return;

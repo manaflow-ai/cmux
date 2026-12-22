@@ -1467,3 +1467,18 @@ mod sign_in;
 mod signed_out;
 #[path = "model_probe_start_tests.rs"]
 mod start_tests;
+
+/// A profile that launches `codex app-server` through its own wrapper under a family of its own
+/// gets Codex's live list (every model's levels), like a `codex`-family profile.
+#[tokio::test]
+async fn a_wrapped_codex_app_server_profile_has_a_live_list() {
+    let hub = hub_with_harnesses(json!({
+        "jarvis-codex": {"argv": ["/x/jarvis-codex.sh", "app-server"], "family": "jarvis-codex"},
+        "jarvis": {"argv": ["/x/jarvis", "acp"], "family": "jarvis"},
+    }));
+    let cfg = hub.config.read().await;
+    let live =
+        |name: &str| super::super::live_models::live_cli(name, &cfg.harnesses[name]).is_some();
+    assert!(live("jarvis-codex"));
+    assert!(!live("jarvis"));
+}
