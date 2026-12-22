@@ -380,8 +380,29 @@ pub(super) mod transfer_precopy;
 /// turn lock is fair, so a prompt queued before the move runs first; the queue's later prompts
 /// move with the chat.
 const AFTER_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-/// How often a move that waits for the running turn looks again for a turn that holds no lock.
-const AFTER_TURN_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// Fast-ramp poll schedule for a move waiting (`afterTurn`) on a turn that holds no lock:
+/// checks quickly at first (10ms -> 25ms -> 50ms -> 100ms) then settles at 250ms.
+const AFTER_TURN_POLL_RAMP: &[std::time::Duration] = &[
+    // timeout: afterTurn unlocked-turn poll ramp step
+    std::time::Duration::from_millis(10),
+    // timeout: afterTurn unlocked-turn poll ramp step
+    std::time::Duration::from_millis(25),
+    // timeout: afterTurn unlocked-turn poll ramp step
+    std::time::Duration::from_millis(50),
+    // timeout: afterTurn unlocked-turn poll ramp step
+    std::time::Duration::from_millis(100),
+    // timeout: steady-state afterTurn unlocked-turn poll interval
+    std::time::Duration::from_millis(250),
+];
+
+pub(super) fn after_turn_poll_step(attempt: usize) -> std::time::Duration {
+    AFTER_TURN_POLL_RAMP
+        .get(attempt)
+        .or_else(|| AFTER_TURN_POLL_RAMP.last())
+        .copied()
+        // timeout: fallback afterTurn poll interval
+        .unwrap_or(std::time::Duration::from_millis(250))
+}
 
 /// How long a `transfer_begin` with `afterTurn` waits for the running turn: its
 /// `afterTurnTimeoutMs` (the mover's `--timeout`), at most [`AFTER_TURN_WAIT`]; that when absent.
@@ -658,6 +679,7 @@ impl Hub {
                 );
                 transfer_error("busy", why)
             };
+            let mut poll_attempt = 0usize;
             loop {
                 let left = deadline.saturating_duration_since(tokio::time::Instant::now());
                 let Ok(guard) = tokio::time::timeout(left, session.turn_lock.lock()).await else {
@@ -667,10 +689,13 @@ impl Hub {
                     break Some(guard);
                 }
                 drop(guard);
-                if tokio::time::Instant::now() >= deadline {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
                     return Err(busy());
                 }
-                tokio::time::sleep(AFTER_TURN_POLL).await;
+                let step = after_turn_poll_step(poll_attempt);
+                poll_attempt = poll_attempt.saturating_add(1);
+                tokio::time::sleep(step.min(left)).await;
             }
         } else {
             None

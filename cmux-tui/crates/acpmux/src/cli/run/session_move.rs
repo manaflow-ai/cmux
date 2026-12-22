@@ -205,7 +205,27 @@ fn after_turn_failed(name: &str, bound: std::time::Duration) -> String {
 /// which never dial one, `peer_demand_wait.rs`) ends the wait at once (`link_gone`): no row
 /// comes from it within the bound, and waiting it out cost every such move the whole 5 s.
 const ARRIVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-const ARRIVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// Fast-ramp poll schedule for `await_arrival`: checks immediately first, then ramps quickly
+/// (5ms -> 10ms -> 25ms -> 50ms) so newly-arrived mirrored rows exit in milliseconds.
+const ARRIVAL_POLL_RAMP: &[std::time::Duration] = &[
+    // timeout: arrival poll ramp step for fast move-exit detection
+    std::time::Duration::from_millis(5),
+    // timeout: arrival poll ramp step for fast move-exit detection
+    std::time::Duration::from_millis(10),
+    // timeout: arrival poll ramp step for fast move-exit detection
+    std::time::Duration::from_millis(25),
+    // timeout: steady-state arrival poll interval
+    std::time::Duration::from_millis(50),
+];
+
+fn arrival_poll_step(schedule: &[std::time::Duration], attempt: usize) -> std::time::Duration {
+    schedule
+        .get(attempt)
+        .or_else(|| schedule.last())
+        .copied()
+        // timeout: fallback arrival poll interval when schedule is empty
+        .unwrap_or(std::time::Duration::from_millis(50))
+}
 
 /// The key this machine lists the moved chat `there` under once it runs on `target`
 /// (`Hub::rows_by_key`): `TARGET/ID`, the peer's mirrored row, or the bare id when the target
@@ -267,16 +287,27 @@ fn link_gone(peers: &Value, name: &str) -> Option<String> {
 /// that ends before then leaves `ls` showing it unknown, its peer reconnecting, though it runs
 /// there. One wait for all the chats of a move, not one per chat. Returns the ids not listed by
 /// the bound, each with why.
+#[cfg(test)]
 async fn await_arrival(
     observer: &Client,
     entries: &[(String, String)],
     bound: std::time::Duration,
     poll: std::time::Duration,
 ) -> Vec<(String, String)> {
+    await_arrival_with_schedule(observer, entries, bound, &[poll]).await
+}
+
+async fn await_arrival_with_schedule(
+    observer: &Client,
+    entries: &[(String, String)],
+    bound: std::time::Duration,
+    schedule: &[std::time::Duration],
+) -> Vec<(String, String)> {
     let deadline = tokio::time::Instant::now() + bound;
     let mut left = entries.to_vec();
     // Chats already named late because their peer link is offline.
     let mut done: Vec<(String, String)> = Vec::new();
+    let mut attempt = 0usize;
     loop {
         let keys: Vec<&str> = left.iter().map(|(key, _)| key.as_str()).collect();
         let reply = observer
@@ -293,7 +324,9 @@ async fn await_arrival(
                 late.push((key.clone(), id.clone(), why));
             }
         }
-        if late.is_empty() || tokio::time::Instant::now() + poll > deadline {
+        let step = arrival_poll_step(schedule, attempt);
+        attempt = attempt.saturating_add(1);
+        if late.is_empty() || tokio::time::Instant::now() + step > deadline {
             return done
                 .into_iter()
                 .chain(late.into_iter().map(|(_, id, why)| (id, why)))
@@ -320,7 +353,7 @@ async fn await_arrival(
             return done;
         }
         left = late.into_iter().map(|(key, id, _)| (key, id)).collect();
-        tokio::time::sleep(poll).await;
+        tokio::time::sleep(step).await;
     }
 }
 
@@ -342,8 +375,12 @@ async fn settle_arrivals(observer: &Client, outcomes: &mut [Outcome]) {
         many => format!("{} chats", many.len()),
     };
     let step = "waiting until this machine lists it reachable where it went";
-    let late =
-        waiting(&who, step, await_arrival(observer, &there, ARRIVAL_WAIT, ARRIVAL_POLL)).await;
+    let late = waiting(
+        &who,
+        step,
+        await_arrival_with_schedule(observer, &there, ARRIVAL_WAIT, ARRIVAL_POLL_RAMP),
+    )
+    .await;
     for o in outcomes.iter_mut().filter(|o| o.moved && o.arrival_key.is_some()) {
         let why = late.iter().find(|(id, _)| o.there.as_deref() == Some(id.as_str()));
         o.reachable = Some(why.is_none());

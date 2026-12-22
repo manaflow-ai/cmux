@@ -880,6 +880,16 @@ impl Link {
             || self.last_seen.is_some_and(|at| now.saturating_sub(at) < COMING_BACK_MS)
     }
 
+    /// Remaining duration until [`Self::coming_back`] expires solely from `last_seen` age, if applicable.
+    pub fn coming_back_remaining(&self, now: u64) -> Option<Duration> {
+        if self.open || self.restarting || (self.attempts == 0 && self.down_since.is_none()) {
+            return None;
+        }
+        let at = self.last_seen?;
+        let remaining_ms = COMING_BACK_MS.saturating_sub(now.saturating_sub(at)).max(1);
+        Some(Duration::from_millis(remaining_ms))
+    }
+
     /// Whether an unforced reconnect leaves this link alone (`Hub::reconnect_peer_with`): it is
     /// ready (connected, or slow to answer a ping), or its handshake began less than `young` ago.
     /// A handshake older than that may never finish, so a reconnect replaces it.

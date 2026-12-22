@@ -21,37 +21,55 @@ def entries(top, skip=()):
             if stat.S_ISDIR(before.st_mode):
                 yield from walk(path, rel)
     yield from walk(top, '')
+def new_state():
+    return [hashlib.sha256(), 0, 0]
+def feed(state, value):
+    state[0].update(len(value).to_bytes(8, 'big')); state[0].update(value)
+def finish(state):
+    return dict(sha256=state[0].hexdigest(), files=state[1], bytes=state[2])
+def check_meta(rel, before):
+    if any(rel == name or rel.endswith('/' + name) for name in ('objects/info/alternates', 'objects/info/http-alternates')) and before.st_size:
+        raise RuntimeError('Git alternate object dependency cannot be archived; source retained')
+    if stat.S_ISLNK(before.st_mode):
+        raise RuntimeError('Git metadata has a symlink dependency; source retained')
+def hash_file(path, before):
+    h = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise RuntimeError('entry changed during readback')
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(block)
+    after = os.lstat(path)
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+        raise RuntimeError('entry changed during readback')
+    return h.digest()
+def record_entry(state, rel, before, payload):
+    feed(state, os.fsencode(rel))
+    if stat.S_ISLNK(before.st_mode):
+        feed(state, b'link'); feed(state, payload)
+    elif stat.S_ISDIR(before.st_mode):
+        feed(state, b'dir')
+    elif stat.S_ISREG(before.st_mode):
+        feed(state, b'file'); feed(state, str(before.st_mode & 0o111).encode()); feed(state, payload)
+        state[1] += 1; state[2] += before.st_size
+    else:
+        raise RuntimeError('checkout or Git metadata contains an unsupported special file')
 def digest_entries(rows, metadata=False):
-    digest = hashlib.sha256()
-    files = size = 0
-    def add(value):
-        digest.update(len(value).to_bytes(8, 'big')); digest.update(value)
+    state = new_state()
     for path, rel, before in rows:
-        if metadata and any(rel == name or rel.endswith('/' + name) for name in ('objects/info/alternates', 'objects/info/http-alternates')) and before.st_size:
-            raise RuntimeError('Git alternate object dependency cannot be archived; source retained')
-        add(os.fsencode(rel))
+        if metadata:
+            check_meta(rel, before)
         if stat.S_ISLNK(before.st_mode):
-            if metadata:
-                raise RuntimeError('Git metadata has a symlink dependency; source retained')
-            add(b'link'); add(os.fsencode(os.readlink(path)))
+            payload = os.fsencode(os.readlink(path))
         elif stat.S_ISDIR(before.st_mode):
-            add(b'dir')
+            payload = None
         elif stat.S_ISREG(before.st_mode):
-            add(b'file'); add(str(before.st_mode & 0o111).encode())
-            h = hashlib.sha256()
-            with open(path, 'rb') as stream:
-                opened = os.fstat(stream.fileno())
-                if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
-                    raise RuntimeError('entry changed during readback')
-                for block in iter(lambda: stream.read(1024 * 1024), b''):
-                    h.update(block)
-            after = os.lstat(path)
-            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                raise RuntimeError('entry changed during readback')
-            add(h.digest()); files += 1; size += before.st_size
+            payload = hash_file(path, before)
         else:
             raise RuntimeError('checkout or Git metadata contains an unsupported special file')
-    return dict(sha256=digest.hexdigest(), files=files, bytes=size)
+        record_entry(state, rel, before, payload)
+    return finish(state)
 def inventory(top, git=False):
     if not git:
         return digest_entries(entries(top, ('.git',)))
@@ -118,30 +136,104 @@ def source_inventory(top, unique=None):
     if unique:
         result['unique'] = dict(path=unique, inventory=digest_entries(entries(physical(unique)), True))
     return result
+def prepare(top):
+    worktree = inventory(top)
+    try:
+        info = layout(top)
+        if info is None:
+            return dict(worktree=worktree, source=dict(worktree=worktree, git=inventory(top, True)), layout=None, metadata=None)
+        if info['unique'] is None and info['pointer'] is None:
+            # Standalone repo: walk .git once to compute both source[git] and metadata[common].
+            git_path = info['common']
+            git_before = os.lstat(git_path)
+            git_state, common_state = new_state(), new_state()
+            record_entry(git_state, '.git', git_before, None)
+            for path, rel, before in entries(git_path):
+                in_common = rel != 'worktrees' and not rel.startswith('worktrees' + os.sep)
+                if in_common:
+                    check_meta(rel, before)
+                if stat.S_ISLNK(before.st_mode):
+                    payload = os.fsencode(os.readlink(path))
+                elif stat.S_ISDIR(before.st_mode):
+                    payload = None
+                elif stat.S_ISREG(before.st_mode):
+                    payload = hash_file(path, before)
+                else:
+                    raise RuntimeError('checkout or Git metadata contains an unsupported special file')
+                record_entry(git_state, os.path.join('.git', rel), before, payload)
+                if in_common:
+                    record_entry(common_state, rel, before, payload)
+            source = dict(worktree=worktree, git=finish(git_state))
+            meta = dict(common=finish(common_state))
+        elif info['unique'] is not None and info['pointer'] is not None:
+            # Linked worktree: read .git pointer once and walk unique/common once each.
+            pointer = info['pointer']
+            before = os.lstat(pointer)
+            check_meta('pointer', before)
+            if not stat.S_ISREG(before.st_mode):
+                raise RuntimeError('checkout or Git metadata contains an unsupported special file')
+            digest = hash_file(pointer, before)
+            git_state, ptr_state = new_state(), new_state()
+            record_entry(git_state, '.git', before, digest)
+            record_entry(ptr_state, 'pointer', before, digest)
+            unique_inv = digest_entries(entries(info['unique']), True)
+            common_inv = digest_entries(entries(info['common'], ('worktrees',)), True)
+            source = dict(worktree=worktree, git=finish(git_state), unique=dict(path=info['unique'], inventory=unique_inv))
+            meta = dict(common=common_inv, worktree=unique_inv, **{'git-pointer': finish(ptr_state)})
+        else:
+            source = dict(worktree=worktree, git=inventory(top, True))
+            if info['unique']:
+                source['unique'] = dict(path=info['unique'], inventory=digest_entries(entries(physical(info['unique'])), True))
+            meta = metadata(info)
+        return dict(worktree=worktree, source=source, layout=info, metadata=meta)
+    except RuntimeError as err:
+        return dict(worktree=worktree, error=str(err))
+class HashingReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.h = hashlib.sha256()
+    def read(self, size=-1):
+        chunk = self.stream.read(size)
+        if chunk:
+            self.h.update(chunk)
+        return chunk
 def create_archive(top, wanted):
     info = layout(top)
-    if metadata(info) != wanted:
+    if info is None:
         raise RuntimeError('Git metadata changed before archiving; source retained')
+    streamed = {}
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|', format=tarfile.PAX_FORMAT, dereference=True) as archive:
         for prefix, rows in metadata_rows(info):
+            state = new_state()
             for path, rel, before in rows:
+                check_meta(rel, before)
                 if not (stat.S_ISDIR(before.st_mode) or stat.S_ISREG(before.st_mode)):
                     raise RuntimeError('Git metadata changed to an unsupported type; source retained')
-                # Explicit entries omit other worktrees. Initial/final inventories reject
-                # symlink dependencies, and the open inode is checked before copying.
+                # Explicit entries omit other worktrees. Metadata checks reject symlink
+                # and alternate dependencies; open inode, post-read lstat, and inline
+                # SHA-256 digest verify the streamed bytes match `wanted` in one pass.
                 item = archive.gettarinfo(path, arcname=prefix + '/' + rel)
                 if item.isdir():
                     archive.addfile(item)
+                    record_entry(state, rel, before, None)
                 elif item.isfile():
+                    if item.size != before.st_size:
+                        raise RuntimeError('Git entry changed while archiving')
                     with open(path, 'rb') as stream:
                         opened = os.fstat(stream.fileno())
                         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
                             raise RuntimeError('Git entry changed while archiving')
-                        archive.addfile(item, stream)
+                        reader = HashingReader(stream)
+                        archive.addfile(item, reader)
+                    after = os.lstat(path)
+                    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                        raise RuntimeError('Git entry changed while archiving')
+                    record_entry(state, rel, before, reader.h.digest())
                 else:
                     raise RuntimeError('Git entry changed while archiving')
                 archive.members.clear()
-    if layout(top) != info or metadata(info) != wanted:
+            streamed[prefix] = finish(state)
+    if streamed != wanted or layout(top) != info:
         raise RuntimeError('Git metadata changed during archiving; source retained')
 def receive_archive(wanted):
     started = time.monotonic()
@@ -213,6 +305,9 @@ if action == 'archive':
 if action == 'receive':
     receive_archive(json.loads(expected))
     sys.exit(0)
+if action == 'prepare':
+    print(json.dumps(prepare(root)))
+    sys.exit(0)
 if action == 'metadata':
     info = layout(root)
     print(json.dumps(dict(layout=info, inventory=metadata(info))))
@@ -278,24 +373,26 @@ pub(super) async fn readback(
     from: &Path,
     to: &Path,
 ) -> Result<Value> {
-    let (a, b) = tokio::try_join!(
-        inventory(source.ssh(), from, "read", ""),
+    // Combine source worktree, full, and Git metadata inventories into one pass run in parallel
+    // with the target readback instead of 3 serial SHA-256 walks while the chat is frozen.
+    let (prepared, b) = tokio::try_join!(
+        inventory(source.ssh(), from, "prepare", ""),
         inventory(Some(target), to, "read", "")
     )?;
+    let a = prepared.get("worktree").cloned().unwrap_or(Value::Null);
     if a != b {
         bail!(
             "destination readback differs from source; source retained (register ignored data directories in .cmux/lane-data.json)"
         );
     }
-    let before = inventory(source.ssh(), from, "full", "").await?;
-    if before.get("worktree").unwrap_or(&Value::Null) != &a {
-        bail!("source changed before Git recovery; source retained");
+    if let Some(err) = prepared.get("error").and_then(Value::as_str) {
+        bail!("checkout readback/cleanup failed: {err}");
     }
-    let metadata = inventory(source.ssh(), from, "metadata", "").await?;
-    let recovery = if metadata.get("layout").is_none_or(Value::is_null) {
-        Value::Null
+    let before = prepared.get("source").cloned().unwrap_or(Value::Null);
+    let (recovery, full) = if prepared.get("layout").is_none_or(Value::is_null) {
+        (Value::Null, before)
     } else {
-        let expected = serde_json::to_string(metadata.get("inventory").unwrap_or(&Value::Null))?;
+        let expected = serde_json::to_string(prepared.get("metadata").unwrap_or(&Value::Null))?;
         let result = data::stream_to(
             source.ssh(),
             Some(target),
@@ -303,12 +400,15 @@ pub(super) async fn readback(
             &script(to, "receive", &expected)?,
         )
         .await?;
-        serde_json::from_slice::<Value>(&result)?
+        let recovery = serde_json::from_slice::<Value>(&result)?;
+        // Re-verify the full source after streaming the Git archive so any concurrent write
+        // during archive transfer aborts the move before target commit.
+        let full = inventory(source.ssh(), from, "full", "").await?;
+        if before != full {
+            bail!("source changed during Git recovery readback; source retained");
+        }
+        (recovery, full)
     };
-    let full = inventory(source.ssh(), from, "full", "").await?;
-    if before != full {
-        bail!("source changed during Git recovery readback; source retained");
-    }
     let mut verified = if a.is_null() { json!({}) } else { a };
     let fields = verified.as_object_mut().context("destination readback is not an object")?;
     let recovered = |key: &str| recovery.get(key).cloned().unwrap_or(Value::Null);
@@ -529,5 +629,100 @@ mod tests {
         retire(&Source::Here, &root, &verified).await.unwrap();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(b.join("file")).unwrap(), "new!");
+    }
+
+    #[tokio::test]
+    async fn single_pass_prepare_matches_legacy_read_full_metadata_identically() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Plain directory (no .git)
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        std::fs::write(plain.join("a.txt"), "hello").unwrap();
+        std::fs::create_dir(plain.join("sub")).unwrap();
+        std::fs::write(plain.join("sub/b.txt"), "world").unwrap();
+        let plain_root = plain.canonicalize().unwrap();
+        let prepared = inventory(None, &plain_root, "prepare", "").await.unwrap();
+        let read = inventory(None, &plain_root, "read", "").await.unwrap();
+        let full = inventory(None, &plain_root, "full", "").await.unwrap();
+        let meta = inventory(None, &plain_root, "metadata", "").await.unwrap();
+        assert_eq!(prepared["worktree"], read);
+        assert_eq!(prepared["source"], full);
+        assert_eq!(prepared["layout"], meta["layout"]);
+        assert_eq!(prepared["metadata"], meta["inventory"]);
+
+        // 2. Standalone Git repo (with nested files, stash, symlink in worktree, and empty .git/worktrees)
+        let standalone = dir.path().join("standalone");
+        init(&standalone).await;
+        std::fs::write(standalone.join("file"), "stash-me").unwrap();
+        git(&standalone, &["stash", "push", "-qm", "s"]).await;
+        std::fs::create_dir_all(standalone.join(".git/worktrees")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script_path = standalone.join("run.sh");
+            std::fs::write(&script_path, "#!/bin/sh\necho ok\n").unwrap();
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::symlink("file", standalone.join("link-to-file")).unwrap();
+        }
+        let standalone_root = standalone.canonicalize().unwrap();
+        let prepared = inventory(None, &standalone_root, "prepare", "").await.unwrap();
+        let read = inventory(None, &standalone_root, "read", "").await.unwrap();
+        let full = inventory(None, &standalone_root, "full", "").await.unwrap();
+        let meta = inventory(None, &standalone_root, "metadata", "").await.unwrap();
+        assert_eq!(prepared["worktree"], read);
+        assert_eq!(prepared["source"], full);
+        assert_eq!(prepared["layout"], meta["layout"]);
+        assert_eq!(prepared["metadata"], meta["inventory"]);
+
+        // 3. Linked Git worktree
+        let linked = dir.path().join("linked");
+        git(&standalone, &["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]).await;
+        let linked_root = linked.canonicalize().unwrap();
+        let prepared = inventory(None, &linked_root, "prepare", "").await.unwrap();
+        let read = inventory(None, &linked_root, "read", "").await.unwrap();
+        let full = inventory(None, &linked_root, "full", "").await.unwrap();
+        let meta = inventory(None, &linked_root, "metadata", "").await.unwrap();
+        assert_eq!(prepared["worktree"], read);
+        assert_eq!(prepared["source"], full);
+        assert_eq!(prepared["layout"], meta["layout"]);
+        assert_eq!(prepared["metadata"], meta["inventory"]);
+    }
+
+    #[tokio::test]
+    async fn readback_preserves_mismatch_precedence_and_archive_digest_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("source");
+        let b = dir.path().join("target");
+        init(&a).await;
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(b.join("file"), "different").unwrap();
+        std::fs::write(a.join(".git/objects/info/alternates"), "/other/objects\n").unwrap();
+        let root = a.canonicalize().unwrap();
+        let target = b.canonicalize().unwrap();
+        // Worktree mismatch still wins over Git metadata errors, matching legacy ordering.
+        let err = readback(&Source::Here, "", &root, &target).await.unwrap_err().to_string();
+        assert!(
+            err.contains("destination readback differs from source"),
+            "unexpected error: {err}"
+        );
+
+        // Once worktrees match and alternates are removed, tampering with `wanted` causes
+        // streaming archive verification to fail and retain source.
+        std::fs::remove_file(a.join(".git/objects/info/alternates")).unwrap();
+        std::fs::write(b.join("file"), "committed").unwrap();
+        let prepared = inventory(None, &root, "prepare", "").await.unwrap();
+        let mut wrong = prepared["metadata"].clone();
+        wrong["common"]["sha256"] = json!("0".repeat(64));
+        let expected = serde_json::to_string(&wrong).unwrap();
+        let res = data::stream_to(
+            None,
+            Some(""),
+            &script(&root, "archive", &expected).unwrap(),
+            &script(&target, "receive", &expected).unwrap(),
+        )
+        .await;
+        assert!(res.is_err(), "mismatched expected digest must fail streaming archive");
+        assert!(a.exists());
     }
 }

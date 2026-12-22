@@ -140,6 +140,7 @@ impl Peer {
             retry_immediately: AtomicBool::new(false),
             stop_signal: Notify::new(),
             stop_changed: tokio::sync::watch::channel(false).0,
+            ready_changed: tokio::sync::watch::channel(false).0,
             network: StdMutex::new(network::changes()),
             wanted: Default::default(),
             settled: tokio::sync::watch::channel(0).0,
@@ -244,10 +245,17 @@ impl Peer {
 
     /// Every change of the link's state goes through here, so each one sends its note
     /// (`report_states`) from the code that made it: no timer, no polling, no repeats.
+    /// Wakes callers in `await_reconnect` whenever readiness or link state changes.
+    pub(super) fn notify_ready(&self) {
+        let _ = self.ready_changed.send_replace(self.takes_requests());
+    }
+
     pub(super) fn with_link<T>(&self, f: impl FnOnce(&mut Link) -> T) -> T {
         let mut link = self.link.lock().unwrap_or_else(|e| e.into_inner());
         let out = f(&mut link);
         self.note_state(&link);
+        // Notify under `link` so `await_reconnect` cannot miss a transition after subscribing.
+        self.notify_ready();
         out
     }
 
@@ -367,31 +375,39 @@ impl Peer {
     /// been down longer, or whose attempt failed while it waited, refuses now as before
     /// (`peer_unreachable`, retryable: the request was not sent).
     pub(crate) async fn await_reconnect(&self) -> Result<(), RpcError> {
-        use cmux_tui_util::retry::{Attempt, Patience};
         let wait = self.timings.reconnect_wait;
         if wait.is_zero() || !self.link().coming_back(crate::store::now_ms()) {
             return Err(self.unreachable_error());
         }
-        let peer: &Self = self;
-        // retry-prompt-ok: the label of this automatic retry (Patience), not a prompt
-        // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
-        Patience::new(format!("{} to reconnect", self.name), wait)
-            .quiet()
-            .spaced(Duration::from_millis(50), Duration::from_millis(500))
-            .run_async(
-                || (),
-                move || async move {
-                    if peer.takes_requests() {
-                        Ok(())
-                    } else if peer.link().coming_back(crate::store::now_ms()) {
-                        Err(Attempt::Retry(()))
-                    } else {
-                        Err(Attempt::Fail(()))
+        // Subscribe before reading state so a readiness/link transition cannot be missed.
+        let mut ready = self.ready_changed.subscribe();
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            if self.takes_requests() {
+                return Ok(());
+            }
+            let now = crate::store::now_ms();
+            let link = self.link();
+            if !link.coming_back(now) || self.stop.load(Ordering::SeqCst) {
+                return Err(self.unreachable_error());
+            }
+            let wake_at = link
+                .coming_back_remaining(now)
+                .map(|rem| tokio::time::Instant::now() + rem)
+                .map_or(deadline, |at| at.min(deadline));
+            match tokio::time::timeout_at(wake_at, ready.changed()).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(_)) => return Err(self.unreachable_error()),
+                Err(_) => {
+                    if self.takes_requests() {
+                        return Ok(());
                     }
-                },
-            )
-            .await
-            .map_err(|()| self.unreachable_error())
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(self.unreachable_error());
+                    }
+                }
+            }
+        }
     }
 
     /// Receives every later settled connect attempt.
@@ -415,6 +431,7 @@ impl Peer {
         self.scope.token().cancel();
         self.stop_changed.send_replace(true);
         self.link_ended();
+        self.notify_ready();
         // Stores a permit when `serve` is not waiting yet.
         self.stop_signal.notify_one();
         if let Ok(mut t) = self.tunnel.try_lock() {
@@ -888,6 +905,7 @@ impl Peer {
         self.link_epoch.fetch_add(1, Ordering::SeqCst);
         self.end_mirror();
         self.github_revoked.notify_waiters();
+        self.notify_ready();
     }
 
     pub(super) fn watch_active(&self) -> bool {
