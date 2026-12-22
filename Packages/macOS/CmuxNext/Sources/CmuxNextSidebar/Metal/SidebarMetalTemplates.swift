@@ -50,9 +50,11 @@ import AppKit
         }
         if let stale = views.removeValue(forKey: key) { stale.removeFromSuperview() }
         let full = views.count >= Self.limit
-        let oldest = views.filter { type(of: $0.value) == rowClass && (full || free($0.key)) }
-            .min { lastUse[$0.key, default: 0] < lastUse[$1.key, default: 0] }
-        if let (from, view) = oldest {
+        // The views of the class, least recently drawn first, asked `free` (a row's frame against the reach) only until
+        // one is: every view of the class was asked it for each row drawn (n5000 over-list fling on cmux19).
+        let ofClass = views.filter { type(of: $0.value) == rowClass }.map { (key: $0.key, view: $0.value) }
+            .sorted { lastUse[$0.key, default: 0] < lastUse[$1.key, default: 0] }
+        if let (from, view) = ofClass.first(where: { full || free($0.key) }) {
             views[from] = nil
             lastUse[from] = nil
             views[key] = view

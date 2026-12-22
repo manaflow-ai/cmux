@@ -21,6 +21,14 @@ extension SidebarMetalList {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        // The row's frames read the list's row geometry once: each `frame(for:)` outside a pass built it from the
+        // design's values, and a template lookup asked it of every template of the row's class (n5000 over-list fling
+        // on cmux19 under `sample`: 1,077 samples in `frame(for:)`, CPU p95 old 13.3 ms, Metal 44.1).
+        list.withRowGeometry { drawSlot(metal, row: row, in: list, into: &builder) }
+    }
+
+    private func drawSlot(_ metal: SidebarMetalRow, row: SidebarRow, in list: SidebarListView,
+                          into builder: inout ListDisplayBuilder) {
         let slot = CGRect(x: 0, y: 0, width: builder.context.width, height: metal.slot)
         let look = look(of: metal, row: row, in: list, context: builder.context)
         builder.clip(slot) { b in
