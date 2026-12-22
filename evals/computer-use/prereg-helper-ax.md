@@ -75,3 +75,10 @@ report, and decide nothing. No task, check or limit changed.
   pane none of the changed code runs.
 - Each session runs the plain client, cua-driver, agent-desktop and Peekaboo first; mcp-server-macos-use, the slowest, runs in
   sessions of its own afterwards.
+
+**Changed 2026-12-22 during the first copy session (about one of its four rounds), before any scored direct result.** Two faults
+of the harness, found because the copy failed where it should not: the plain client read the feed's rows by title only (the
+copy gives the same text as a description), and the window's handle was dropped at every reset, so windows did not move,
+resize or minimize. Both are fixed, that part-session is kept as `aborted2` and not scored, and every session starts over. The
+`shakeS`, `shakeD` and `shakeH` rounds had the same fault: their results right after a move or resize were on a window that stood still. An
+earlier part-session, `aborted1`, stopped after six trials because agent-desktop had been given a longer time limit than its own.

@@ -82,7 +82,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, se
                 for q in ({"pid": main}, {}):
                     a = raw.ask("hit", x=x + (9 if c[1] == "AXCheckBox" else w / 2), y=y + h / 2, **q)
                     got = a.get("element") or {}
-                    r.append([a["err"], got.get("AXRole"), got.get("AXIdentifier") == c[0] or got.get("AXTitle") == c[2], who(got.get("pid", 0)), round(a["ms"], 1)])
+                    r.append([a["err"], got.get("AXRole"), got.get("AXIdentifier") == c[0] or c[2] in (got.get("AXTitle"), got.get("AXDescription")), who(got.get("pid", 0)), round(a["ms"], 1)])
                 rows.append(r)
             return rows
         app.ready()

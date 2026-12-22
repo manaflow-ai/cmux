@@ -184,12 +184,12 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, lo
                             ok, changed = click_and_judge(app, want, fr[0] + fr[2] / 2, fr[1] + fr[3] / 2)
                             row["clicks"].append({"how": "frame from the look", "want": want, "ok": ok, "changed": changed})
                             fresh = raw.ask("find", pid=app.pid, role="AXButton", first=False)["found"]
-                            fresh = [e for e in fresh if str(e.get("AXTitle", "")).startswith("Open ") and e.get("frame")]
+                            fresh = [e for e in fresh if str(e.get("AXTitle") or e.get("AXDescription")).startswith("Open ") and e.get("frame")]
                             inside = [e for e in fresh if app.feed_top + 40 < e["frame"][1] < app.feed_top + 100]
                             if inside:
                                 e = inside[0]
                                 again = raw.ask("describe", h=e["h"]).get("frame")
-                                want = "feed-open-" + e["AXTitle"].split()[-1]
+                                want = "feed-open-" + (e.get("AXTitle") or e["AXDescription"]).split()[-1]
                                 if again:
                                     ok, changed = click_and_judge(app, want, again[0] + again[2] / 2, again[1] + again[3] / 2)
                                     row["clicks"].append({"how": "frame read just before", "want": want, "ok": ok, "changed": changed})

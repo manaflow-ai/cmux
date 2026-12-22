@@ -117,6 +117,7 @@ class App:
         if not wait(lambda: os.path.exists(self.recorder_state), 10):
             raise RuntimeError("no recorder window")
         self.window = self.find_window()
+        self.home = self.window["frame"]
         if self.in_pane:
             size = self.layer()["size"]
             if not (660 <= size[0] <= 780 and 600 <= size[1] <= 720):
@@ -293,6 +294,7 @@ class App:
                 self.raw.ask("set", h=e[0]["h"], name="AXValue", value=want)
                 self.command(op="reset")
         self.raw.ask("forget")
+        self.window = self.find_window()  # the handle just went too
         self.front(self.recorder.pid if place == "background" else self.pid)
         if self.in_pane and self.keyboard()["terminal"] is not True:
             self.action("focusRight")
@@ -415,7 +417,8 @@ class RawClient:
 
     def feed(self) -> list[tuple[dict, str, float]]:
         rows = self.r.ask("find", pid=self.app.pid, role="AXButton")["found"]
-        return [(e, str(e["AXTitle"]), e["frame"][1]) for e in rows if str(e.get("AXTitle", "")).startswith("Open ") and e.get("frame")]
+        named = [(e, str(e.get("AXTitle") or e.get("AXDescription") or "")) for e in rows]  # the copy says it as a description
+        return [(e, name, e["frame"][1]) for e, name in named if name.startswith("Open ") and e.get("frame")]
 
     def confirm(self, target) -> dict:
         for pid in dict.fromkeys([self.app.pid, self.app.helper]):
@@ -706,12 +709,14 @@ def scroll_at(speed):
 def move_window(size: bool):
     def before(c, a):
         w = a.window
-        x, y, width, height = w["frame"]
+        x, y, width, height = a.home
         a.shift = -getattr(a, "shift", -30)
         if size:
-            a.raw.ask("set", h=w["h"], name="AXSize", size=[width + (40 if a.shift > 0 else 0), height + (30 if a.shift > 0 else 0)])
+            r = a.raw.ask("set", h=w["h"], name="AXSize", size=[width + (40 if a.shift > 0 else 0), height + (30 if a.shift > 0 else 0)])
         else:
-            a.raw.ask("set", h=w["h"], name="AXPosition", point=[x + a.shift + 30, y + a.shift + 30])
+            r = a.raw.ask("set", h=w["h"], name="AXPosition", point=[x + a.shift + 30, y + a.shift + 30])
+        if r.get("err") != 0:
+            raise Invalid(f"the window did not move: {r}")
     return before
 
 
