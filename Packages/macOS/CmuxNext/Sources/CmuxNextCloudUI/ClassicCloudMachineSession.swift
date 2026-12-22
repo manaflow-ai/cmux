@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAgentPane
 import CmuxNextDaemon
 public import CmuxNextDaemonService
 import CmuxNextRemote
@@ -20,7 +20,8 @@ public final class ClassicCloudMachineSession {
     @ObservationIgnored private let deviceFingerprint: @Sendable () async throws -> String
     @ObservationIgnored private let deviceName: String
     public private(set) var status: String = "offline"
-    public var autoConnect = true
+    @ObservationIgnored private var opening: Task<DaemonService, any Error>?
+    @ObservationIgnored private var closed = false
 
     public init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, pathsRoot: URL, daemon: DaemonService,
          deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String) {
@@ -35,38 +36,82 @@ public final class ClassicCloudMachineSession {
 
     public func update(_ vm: CloudClassicVMs.VM) { name = vm.name }
 
-    public func connect() {
-        autoConnect = true
+    /// All concurrent clicks share one wake, tunnel enrollment and daemon handshake.
+    public func open() async throws -> DaemonService {
+        guard !closed else { throw CancellationError() }
+        if let opening { return try await opening.value }
         status = "connecting"
-        let vmID = machineID
-        let vms = vms, link = link, daemon = daemon, fingerprint = deviceFingerprint, deviceName = deviceName
-        // task-owner: one reconnect task per session; it ends when attach/enroll and daemon startup finish.
-        Task { [weak self] in
+        // task-owner: the session; removing its account or VM cancels the in-flight open.
+        let task = Task {
+            defer { opening = nil }
             do {
-                let fingerprint = try await fingerprint()
-                let attach = try await vms.attach(vmID, deviceFingerprint: fingerprint)
-                let wireguard = ClassicCloudWireGuardIdentity()
-                let enrolled = try await vms.enroll(publicKey: wireguard.publicKey, deviceID: fingerprint,
-                                                    deviceFingerprint: fingerprint, deviceName: deviceName)
-                await link.configure(.init(route: attach.route, wireguardConfig: wireguard.config(byFilling: enrolled)))
-                daemon.start(remote: { try await link.socketPath() }, requiredCapabilities: [], followsLink: true)
-                self?.status = "connecting"
+                let prior = daemon.store.connectionState
+                if !daemon.isLive { try await establish() }
+                try await waitUntilReady(prior: prior)
+                try Task.checkCancellation()
+                status = "connected"
+                return daemon
             } catch {
-                self?.status = "failed"
-                daemon.store.markFailed(String(describing: error))
+                guard !Task.isCancelled else { throw CancellationError() }
+                status = "failed"
+                daemon.shutdownConnection()
+                throw error
             }
+        }
+        opening = task
+        return try await task.value
+    }
+
+    private func establish() async throws {
+        try Task.checkCancellation()
+        guard let vm = try await vms.list().first(where: { $0.id == machineID }) else {
+            throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message:
+                String(localized: "cloud.classic.unavailable", defaultValue: "This machine is no longer available.", table: "Cloud", bundle: .localizedModule))
+        }
+        try Task.checkCancellation()
+        if vm.stage == "paused" { try await vms.resume(machineID) }
+        let fingerprint = try await deviceFingerprint()
+        try Task.checkCancellation()
+        let attach = try await vms.attach(machineID, deviceFingerprint: fingerprint)
+        try Task.checkCancellation()
+        let wireguard = ClassicCloudWireGuardIdentity()
+        let enrolled = try await vms.enroll(publicKey: wireguard.publicKey, deviceID: fingerprint,
+                                            deviceFingerprint: fingerprint, deviceName: deviceName)
+        try Task.checkCancellation()
+        let link = link
+        let configuration = try wireguard.config(byFilling: enrolled)
+        await link.configure(.init(route: attach.route, wireguardConfig: configuration))
+        try Task.checkCancellation()
+        daemon.shutdownConnection()
+        daemon.start(remote: { try await link.socketPath() }, requiredCapabilities: [], followsLink: true)
+    }
+
+    /// A socket alone can precede the machine's first workspace list. Bound both waits together.
+    private func waitUntilReady(prior: DaemonConnectionState) async throws {
+        let daemon = daemon
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await daemon.waitForReadySnapshot() }
+            group.addTask {
+                await ObservationDeadline(owner: "classic-cloud.open").until({
+                    if case .failed = daemon.store.connectionState { return daemon.store.connectionState != prior }
+                    return false
+                }, limit: .seconds(90))
+                try Task.checkCancellation()
+                throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message:
+                    String(localized: "cloud.classic.connectFailed", defaultValue: "Couldn’t connect to this machine.", table: "Cloud", bundle: .localizedModule))
+            }
+            defer { group.cancelAll() }
+            _ = try await group.next()
         }
     }
 
-    public func disconnect() {
-        autoConnect = false
+    public func close() {
+        closed = true
+        opening?.cancel()
         status = "offline"
         daemon.shutdownConnection()
         let link = link
-        // task-owner: one short link teardown task; no retained state survives disconnect.
+        // task-owner: one short link teardown task after removal from the registry.
         Task { await link.disconnect() }
     }
-
-    public func close() { disconnect() }
-
 }

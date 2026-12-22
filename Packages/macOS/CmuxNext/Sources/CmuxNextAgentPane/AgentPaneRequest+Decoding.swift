@@ -209,7 +209,6 @@ extension AgentPaneRequest {
                 }
                 if kind == .terminal {
                     open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
-                    open.cloudTerminalMachineID = AgentPaneOpenTabMachine.terminalMachineID(params: params)
                     open.cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
                 }
                 self = .openTab(open)

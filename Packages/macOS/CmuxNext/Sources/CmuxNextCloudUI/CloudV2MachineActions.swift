@@ -111,7 +111,7 @@ extension AgentPaneCloudMachines.Machine {
 extension CloudV2MachineAPI {
     /// The active team's machines as the signed-in person, through the daemon's account route (``CloudAccountAPI``);
     /// a create may take 60 s.
-    public init(auth: CloudAuth, configuration: CloudConfiguration) {
+    @MainActor public init(auth: CloudAuth, configuration: CloudConfiguration) {
         let api = CloudAccountAPI(baseURL: CloudAccountAPI.baseURL(apiOrigin: configuration.ownerAPIBaseURL()), buildSpace: configuration.buildSpace,
                                   bearer: { try await auth.tokens().access }, team: { try await auth.accessTokenTeam(requested: nil) },
                                   timeout: .seconds(60), machineIO: auth.machineIO)

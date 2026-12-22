@@ -2244,7 +2244,6 @@ mod turn_checkpoints {
         assert_eq!(turns::wait(&header_only, fast()), Duration::from_secs(120));
     }
 }
-
 mod account;
 mod classic;
 mod flags;

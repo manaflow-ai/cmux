@@ -508,30 +508,7 @@ function EnvironmentPickerRows({
     reason?: string;
     /// A machine card row's own icon.
     icon?: React.ReactNode;
-    /// A line under its name that greys nothing (a classic machine's Move to cmux Cloud says why).
-    note?: string;
   };
-  // A row's own actions (cloudMachines.ts MachineRowAction: a classic machine's Move to cmux Cloud, Open terminal,
-  // Resume), listed right under it wherever the row is listed (withRowActions).
-  const rowActionValues = new Map<string, string[]>();
-  const rowActions: Action[] = ordered.flatMap((environment) => {
-    if (!isCloudMachineRow(environment) || !environment.actions?.length) return [];
-    const own = environment.actions.map((action) => ({
-      value: ROW_ACTION + environment.id + "\u0001" + action.id,
-      text: action.text,
-      kind: "cloud" as const,
-      run: action.run,
-      ...(action.reason ? { reason: action.reason } : {}),
-      ...(action.note ? { note: action.note } : {}),
-    }));
-    rowActionValues.set(
-      environment.id,
-      own.map((action) => action.value),
-    );
-    return own;
-  });
-  const withRowActions = (rows: readonly string[]) =>
-    rows.flatMap((value) => [value, ...(rowActionValues.get(value) ?? [])]);
   // Move to…: targets as their own list. A target the single move row already covers (Bring Back Local's This Mac, Move to Cloud's only machine) stays that row.
   const targets = onMoveTo ? (moveTargets ?? []) : [];
   const covered =
@@ -630,7 +607,6 @@ function EnvironmentPickerRows({
     ...(cloud ? [cloud] : []),
     ...(devicesMenu ? [devicesMenu] : []),
     ...(addMachine ? [addMachine] : []),
-    ...rowActions,
   ];
   // The right-click menu; rebuilt each render since it is small and reads the open state.
   const moreActions = (() => {
@@ -771,11 +747,7 @@ function EnvironmentPickerRows({
   );
   // While open, a status landing never moves a row (Leo 2026-12-10: "there's a few weird layout shifts taht jitter
   // it"): rows keep the order the list first showed until its search changes (useStableOrder).
-  const deviceList = useStableOrder(
-    withRowActions(devicesGrouped.rows),
-    open && devicesSide.state !== undefined,
-    devicesSide.query,
-  );
+  const deviceList = useStableOrder(devicesGrouped.rows, open && devicesSide.state !== undefined, devicesSide.query);
   // Each category's heading sits on its first row as shown. Your devices is headed only when Cloud machines follow it.
   const deviceSections = useMemo(() => {
     const heads = new Map<string, string>();
@@ -807,8 +779,8 @@ function EnvironmentPickerRows({
     agentsSide.query,
   );
   const agentPicked = checkedRow !== undefined && agentMachines.some((environment) => environment.id === checkedRow);
-  const machineChoices = withRowActions(choicesGrouped.rows);
-  const machines = withRowActions(machinesGrouped.rows);
+  const machineChoices = choicesGrouped.rows;
+  const machines = machinesGrouped.rows;
   const unavailableCount = listRows === "machines" && list === "main" ? choicesGrouped.count : machinesGrouped.count;
   const suggestions =
     list === "moves"
@@ -1178,9 +1150,7 @@ function EnvironmentPickerRows({
                     ? "moveHere"
                     : value.startsWith(MOVE_TO)
                       ? "moveTarget"
-                      : value.startsWith(ROW_ACTION)
-                        ? "rowAction"
-                        : undefined
+                      : undefined
           }
           data-current={checked ? "" : undefined}
           data-ready={action.reason ? "false" : undefined}
@@ -1201,9 +1171,7 @@ function EnvironmentPickerRows({
           )}
           <span className="acpmux-menu-text acpmux-location-name">
             <span className="acpmux-menu-label">{action.text}</span>
-            {(action.reason ?? action.note) && (
-              <span className="acpmux-menu-description">{action.reason ?? action.note}</span>
-            )}
+            {action.reason && <span className="acpmux-menu-description">{action.reason}</span>}
           </span>
           {/* How many of the person's machines a chat can start on now; none says nothing. */}
           {/* Its slot stays while the count is none, so a count landing never widens the row (or the list). */}
@@ -1703,8 +1671,6 @@ type PickerList = "main" | "machines" | "moves";
 const ACTION = "\u0000action:";
 /// A machine card row's value (MachineCard.tsx): its id follows.
 const CARD = ACTION + "card:";
-/// A row's own action (MachineRowAction): the row's id, then U+0001 and the action's id.
-const ROW_ACTION = ACTION + "row:";
 /// A started chat's Move to… row, which opens its targets.
 const MOVE_MENU = ACTION + "moveTo";
 /// One Move to… target's row: its id after this.

@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
 import { translate as t, type StringKey } from "./i18n";
 import { type Environment, type EnvironmentSection } from "./environments";
-import { type CloudMachine, currentClassicMove, isCloudMachineRow } from "./cloudMachines";
-import { classicStateLabel } from "./classicCloud";
+import { type CloudMachine, isCloudMachineRow } from "./cloudMachines";
 
 /// The sections (environments.ts `environmentSections`): This Mac, My machines, Cloud and VMs.
 export const SECTION_LABELS: Record<EnvironmentSection, StringKey> = {
@@ -52,9 +51,7 @@ const CLOUD_STAGE_LABELS: Record<string, StringKey> = {
 };
 /// A stage this list does not know yet is still a pick that opens the machine (cloudMachines.ts
 /// cloudMachineAction), so it says Open, never "Not connected" for a link nobody can fix.
-/// A cmux Cloud classic VM says Classic and its state (classicCloud.ts): its pick runs its own action, never a chat.
 function cloudMachineLabel(machine: CloudMachine): string {
-  if (machine.classic) return classicStateLabel(machine, currentClassicMove(), t);
   return t(CLOUD_STAGE_LABELS[machine.stage] ?? "composer.envOpenMachine");
 }
 

@@ -7,14 +7,21 @@ struct ClassicCloudWireGuardIdentity {
 
     var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
 
-    func config(byFilling enrolled: String) -> String {
+    enum ConfigurationError: Error { case missingInterface }
+
+    func config(byFilling enrolled: String) throws -> String {
+        var lines = enrolled.components(separatedBy: "\n")
+        guard let start = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "[interface]"
+        }) else { throw ConfigurationError.missingInterface }
+        let end = lines.indices.dropFirst(start + 1).first {
+            lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("[")
+        } ?? lines.endIndex
         let privateLine = "PrivateKey = \(key.rawRepresentation.base64EncodedString())"
-        var replaced = false
-        let lines = enrolled.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            guard line.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("privatekey") else { return String(line) }
-            replaced = true
-            return privateLine
+        let fields = lines[(start + 1)..<end].filter {
+            $0.components(separatedBy: "=")[0].trimmingCharacters(in: .whitespaces).lowercased() != "privatekey"
         }
-        return replaced ? lines.joined(separator: "\n") : "\(privateLine)\n\(enrolled)"
+        lines.replaceSubrange((start + 1)..<end, with: [privateLine] + fields)
+        return lines.joined(separator: "\n")
     }
 }

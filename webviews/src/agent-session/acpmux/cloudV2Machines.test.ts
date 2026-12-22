@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import { classicMoveFromReply, cloudMachinesFromReply } from "./cloudMachines";
+import { cloudMachinesFromReply } from "./cloudMachines";
 import { cloudSizeRows } from "./cloudOptions/cloudOptionsModel";
 import { cloudPlanFromReply } from "./cloudPlans";
 import { CLOUD_V2_HARNESS, cloudV2Start } from "./cloudV2";
@@ -330,65 +330,4 @@ test("a read that could not ask (the page's connection is not up yet) asks again
   const after = never;
   await down("cloudMachine.list", {});
   expect(never).toBeGreaterThan(after);
-});
-
-/// The app's own list with a cmux Cloud classic VM beside its current-Cloud machine, and the account's classic move.
-function classicPage(on = true) {
-  const hosted: string[] = [];
-  const own = {
-    signedIn: true,
-    loaded: true,
-    team: "t1",
-    machines: [
-      { id: "v1", name: "old", stage: "ready" },
-      { id: "cvm_1", name: "classic-box", stage: "paused", classic: true, team: "Personal" },
-    ],
-    classicMove: { state: "available", count: 1 },
-  };
-  const host = async (method: string, params?: Record<string, unknown>) => {
-    hosted.push(`${method} ${JSON.stringify(params ?? {})}`);
-    return method === "cloudMachine.list" ? own : { host: true };
-  };
-  const port: CloudV2MachinesPort = {
-    on: () => on,
-    told: async (heard) => void heard(meta([paint])),
-    ask: async () => ({ _meta: meta([paint]) }),
-    confirmDelete: () => true,
-  };
-  return { call: cloudV2MachinesCall(port, host, () => 1_000), hosted, own };
-}
-
-test("with Cloud v2 on, the app's classic VMs follow the bridge's machines, and the classic move rides the reply", async () => {
-  const p = classicPage();
-  const reply = await p.call("cloudMachine.list", {});
-  expect(cloudMachinesFromReply(reply)).toEqual([
-    { id: "m_1", name: "paint", stage: "ready", size },
-    // The current Cloud's own machine is not listed; the classic VM is, as the app sent it.
-    { id: "cvm_1", name: "classic-box", stage: "paused", classic: true, team: "Personal" },
-  ]);
-  expect(classicMoveFromReply(reply)).toEqual({ state: "available", count: 1 });
-  // A classic VM is never a v2 machine: no v2 chat starts on it, and its actions are the app's.
-  expect(isCloudV2Machine("cvm_1")).toBe(false);
-  expect(cloudV2MachineById("cvm_1")).toBeUndefined();
-});
-
-test("a classic VM's Resume, Open and Move go to the app", async () => {
-  const p = classicPage();
-  await p.call("cloudMachine.list", {});
-  expect(await p.call("cloudMachine.resume", { id: "cvm_1" })).toEqual({ host: true });
-  expect(await p.call("cloudMachine.open", { id: "cvm_1" })).toEqual({ host: true });
-  expect(await p.call("cloudMachine.migrate", { id: "cvm_1" })).toEqual({ host: true });
-  expect(p.hosted.filter((line) => !line.startsWith("cloudMachine.list"))).toEqual([
-    'cloudMachine.resume {"id":"cvm_1"}',
-    'cloudMachine.open {"id":"cvm_1"}',
-    'cloudMachine.migrate {"id":"cvm_1"}',
-  ]);
-});
-
-test("with Cloud v2 off, the app's list, classic VMs and move pass through unchanged", async () => {
-  const p = classicPage(false);
-  const reply = await p.call("cloudMachine.list", {});
-  expect(reply).toBe(p.own);
-  expect(cloudMachinesFromReply(reply).map((machine) => machine.id)).toEqual(["v1", "cvm_1"]);
-  expect(await p.call("cloudMachine.migrate", { id: "cvm_1" })).toEqual({ host: true });
 });

@@ -37,7 +37,7 @@ nonisolated extension SidebarLayout {
         var recents: [(ws: SidebarWorkspace, section: SidebarSection, index: Int)] = []
         var topGroups: [GroupID] = []
         var holdsActive = Set<GroupID>()
-        for section in sections where section.machine != nil {
+        for section in sections where section.machine != nil && section.machine?.isClassicCloud != true {
             var parents: [GroupID: GroupID] = [:]
             for node in section.nodes {
                 guard case let .group(group) = node else { continue }
@@ -60,7 +60,7 @@ nonisolated extension SidebarLayout {
         var split = RecentsSplit(sections: [], recents: [], projectCount: topGroups.count,
                                  hiddenProjects: topGroups.count - listed.count, projectsOpened: folds && opened)
         for section in sections {
-            guard section.machine != nil else {
+            guard section.machine != nil && section.machine?.isClassicCloud != true else {
                 split.sections.append(section)
                 continue
             }

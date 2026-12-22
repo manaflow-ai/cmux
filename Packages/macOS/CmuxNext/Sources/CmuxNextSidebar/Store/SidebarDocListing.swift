@@ -36,9 +36,11 @@ extension SidebarDocProjection {
             if section.machine != nil {
                 section.nodes = Self.machineNodes(section, projection, drag: drag)
                 // A machine section the person made a remote group keeps its header in one list.
-                section.isHostGroup = drag.section(section.id).flatMap { projection.hostGroups.contains($0) } ?? false
-                // It draws as one group (user 2026-10-31, Chief msg 19277).
-                if section.isHostGroup { section = section.wrappedAsHostGroup() }
+                if section.machine?.isClassicCloud != true {
+                    section.isHostGroup = drag.section(section.id).flatMap { projection.hostGroups.contains($0) } ?? false
+                    // It draws as one group (user 2026-10-31, Chief msg 19277).
+                    if section.isHostGroup { section = section.wrappedAsHostGroup() }
+                }
             }
             return section
         }

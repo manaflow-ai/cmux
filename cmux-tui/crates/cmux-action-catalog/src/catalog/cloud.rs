@@ -15,7 +15,6 @@ const CLOUD_PROVIDER: Argument = Argument { name: "provider", title: t("Accounts
 /// the App lists the accounts of `~/.config/cmux/cloud-secrets.json`, which holds no value.
 #[rustfmt::skip]
 const CLOUD_SECRET: Argument = Argument { name: "secret", title: t("CloudSessionActions", "argument.cloud.secret", "Secret"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "cloudSecrets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
-
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
     Action {

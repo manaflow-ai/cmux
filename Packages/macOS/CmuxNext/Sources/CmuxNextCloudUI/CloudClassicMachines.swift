@@ -57,7 +57,7 @@ public nonisolated struct CloudClassicVMs: Sendable {
 
 extension CloudClassicVMs {
     /// The person's classic VMs as the signed-in person of `auth`, for the active team.
-    public init(auth: CloudAuth, configuration: CloudConfiguration) {
+    @MainActor public init(auth: CloudAuth, configuration: CloudConfiguration) {
         let daemon = CloudDaemon.classic(configuration: configuration, tokens: { try await auth.tokens() },
                                          teamID: { await auth.teamID }, machineIO: auth.machineIO)
         self.init { args, timeout in try await daemon.daemon("classic.vm", args, timeout: timeout + .seconds(10), auth: "stack") }

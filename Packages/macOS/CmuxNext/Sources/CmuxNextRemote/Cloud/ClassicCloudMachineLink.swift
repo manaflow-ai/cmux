@@ -106,7 +106,7 @@ public actor ClassicCloudMachineLink {
         }
         try paths.prepare()
         do {
-            let hubSocket = (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-classic-wg-\(machineID).sock")
+            let hubSocket = paths.linkSocket(machineID: "classic-hub:" + machineID)
             if hub == nil || hub?.isRunning != true {
                 unlink(hubSocket)
                 let token = Self.makeToken()
@@ -166,14 +166,14 @@ public actor ClassicCloudMachineLink {
 
     private func startClient(route: String, hubSocket: String, token: String, generation: Int) async throws {
         guard !route.isEmpty, URL(string: route)?.scheme != nil else { throw ClassicCloudMachineLinkError.invalidRoute }
-        let localSocket = paths.linkSocket(machineID: machineID)
+        let localSocket = paths.linkSocket(machineID: "classic-client:" + machineID)
         unlink(localSocket)
         let process = ChildProcess(executable: binary,
                                    arguments: ["remote", "connect", route, "--headless", "--json",
                                                "--state-dir", paths.linkState.path,
                                                "--local-socket", localSocket, "--wireguard-hub", hubSocket,
-                                   "--wireguard-hub-token-stdin", "--carrier", "--vm-kind", "owner",
-                                   "--exit-with-parent"],
+                                               "--wireguard-hub-token-stdin", "--carrier", "--vm-kind", "owner",
+                                               "--exit-with-parent"],
                                    environment: environment, input: Data((token + "\n").utf8))
         client = process
         try process.start()

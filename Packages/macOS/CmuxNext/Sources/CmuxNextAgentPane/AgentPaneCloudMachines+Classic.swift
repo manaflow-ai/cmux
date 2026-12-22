@@ -38,25 +38,3 @@ extension AgentPaneCloudMachines {
         public var errorDescription: String? { message }
     }
 }
-
-extension AgentPaneCloudMachineRequest {
-    /// A classic row's extra fields: `classic: true`, and its move word when the platform gave one.
-    static func classicFields(_ move: AgentPaneCloudMachines.ClassicMoveRow?) -> [String: Any] {
-        var fields: [String: Any] = ["classic": true]
-        if let move {
-            fields["moveEligible"] = move.eligible
-            if !move.eligible, let reason = move.reason, !reason.isEmpty { fields["moveBlocked"] = reason }
-        }
-        return fields
-    }
-
-    /// A classic action's reply: its value, or the refusal (its own code, else `cloud.classic.failed`).
-    @MainActor
-    static func classicReply(_ run: @MainActor () async throws -> [String: Any]) async -> [String: Any] {
-        do { return AgentPaneReply.success(try await run()) } catch let refusal as AgentPaneCloudMachines.ClassicRefusal {
-            return AgentPaneReply.failure(code: refusal.code, message: refusal.message)
-        } catch {
-            return AgentPaneReply.failure(code: "cloud.classic.failed", message: error.localizedDescription)
-        }
-    }
-}

@@ -94,6 +94,8 @@ public nonisolated struct SidebarMachine: Hashable, Sendable {
     public var name: String
     public var kind: Kind
     public var status: Status
+    /// A Classic VM's header is also its entry point before it has a live workspace.
+    public var isClassicCloud = false
     /// A verified macOS device in the device hub; nil for Linux or an unresolved machine.
     public var screenDeviceID: String?
     /// A known Mac stays visible while offline, with its screen action disabled.
@@ -121,7 +123,7 @@ public nonisolated struct SidebarMachine: Hashable, Sendable {
     public var screenAction: SidebarIntent? {
         switch kind {
         case .local: .shareScreen(id)
-        case .cloud: .viewScreen(id)
+        case .cloud: isClassicCloud ? nil : .viewScreen(id)
         case .ssh, .server: screenDeviceID == nil ? nil : .viewScreen(id)
         }
     }
@@ -213,6 +215,7 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
         self.kind = kind
         self.isCollapsed = isCollapsed
         self.nodes = nodes
+        isHostGroup = machine?.isClassicCloud == true
     }
 
     public var id: SectionID {

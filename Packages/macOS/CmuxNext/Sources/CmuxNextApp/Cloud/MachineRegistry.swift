@@ -43,7 +43,8 @@ final class MachineRegistry {
     /// Paired servers whose Chief brain session the app shows (`ServerReachService`).
     private(set) var servers = KeyedList<ServerMachineSession>()
     /// Classic Cloud VMs kept on the classic provider during the NEXT upgrade bridge.
-    private(set) var classic = KeyedList<ClassicCloudMachineSession>()
+    let classicInventory = CloudClassicAppWiring()
+    var classic: KeyedList<ClassicCloudMachineSession> { classicInventory.sessions }
 
     /// Whether an administrator turned off a feature (`DisabledFeatures`):
     /// a Cloud machine is not reachable with `cloud` off, an SSH machine
@@ -86,8 +87,9 @@ final class MachineRegistry {
 
     func daemon(machine machineID: String) -> DaemonService? {
         if machineID == Self.localID { return local }
+        if let session = classicSession(machineID) { return isFeatureDisabled(.cloud) ? nil : session.daemon }
         // A server's session rides the remote-hosts carrier.
-        return isFeatureDisabled(.remoteHosts) ? nil : classicSession(machineID)?.daemon ?? sshSession(machineID)?.daemon ?? server(machineID)?.daemon
+        return isFeatureDisabled(.remoteHosts) ? nil : sshSession(machineID)?.daemon ?? server(machineID)?.daemon
     }
 
     /// The empty-workspace repair of `machineID` (the local one for local
@@ -204,18 +206,6 @@ final class MachineRegistry {
     func add(_ session: SSHMachineSession) {
         guard sshSession(session.machineID) == nil else { return }
         ssh.append(session, key: session.machineID)
-    }
-
-    func add(_ session: ClassicCloudMachineSession) {
-        guard classicSession(session.machineID) == nil else { return }
-        classic.append(session, key: session.machineID)
-    }
-
-    func removeClassic(_ machineID: String) -> ClassicCloudMachineSession? {
-        guard let removed = classic.remove(key: machineID) else { return nil }
-        removed.close()
-        onDaemonRemoved?(removed.daemon)
-        return removed
     }
 
     func removeSSH(_ machineID: String) -> SSHMachineSession? {

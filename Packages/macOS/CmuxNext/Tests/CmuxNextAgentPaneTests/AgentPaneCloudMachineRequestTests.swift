@@ -62,6 +62,18 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(rows.first?["provider"] as? String == "cloud-v2")
     }
 
+    @Test func classicMachinesStayOutOfTheComposer() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = { .init(signedIn: true, loaded: true, machines: [
+            .init(id: "vm", name: "Classic", stage: "paused", provider: .classic)
+        ]) }
+        let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect((value["machines"] as? [[String: Any]])?.isEmpty == true)
+        for method in ["cloudMachine.open", "cloudMachine.resume", "cloudMachine.migrate"] {
+            #expect(!AgentPaneCloudMachineRequest.methods.contains(method))
+        }
+    }
+
     @Test func aSignedOutAccountListsNothing() async throws {
         let machines = AgentPaneCloudMachines()
         machines.list = { .init(signedIn: false, loaded: false, machines: []) }
