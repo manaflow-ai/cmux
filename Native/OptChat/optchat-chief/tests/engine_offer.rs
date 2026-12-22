@@ -389,8 +389,7 @@ fn the_offered_models_keep_the_pickers_metadata() {
     );
 }
 
-/// The Speed picker shows Fast only where the turns' harness runs it (codex's
-/// priority tier; Claude Code's adapter has none), as a set checks.
+/// Both the Claude and Codex adapters expose a Fast control.
 #[test]
 fn the_offered_speeds_follow_the_turn_harness() {
     use optchat_chief::acpmux::Family;
@@ -402,7 +401,7 @@ fn the_offered_speeds_follow_the_turn_harness() {
     let answer = engine(&mut brain, EngineRequest::Show);
     assert_eq!(
         answer["offered"]["speeds"],
-        json!(["default"]),
+        json!(["default", "fast"]),
         "{answer:#}"
     );
     let codex = engine(
@@ -688,7 +687,7 @@ fn the_engine_answer_offers_every_harness_with_what_it_supports() {
     assert_eq!(by_id("claude")["displayName"], "Claude Code (claude)");
     assert_eq!(by_id("claude-vm")["displayName"], "claude-vm", "{answer:#}");
     assert_eq!(sr["chiefFamily"], "claude");
-    assert_eq!(sr["capabilities"]["speeds"], json!(["default"]));
+    assert_eq!(sr["capabilities"]["speeds"], json!(["default", "fast"]));
     assert_eq!(sr["unavailable"], false);
 
     // A launcher acpmux could not find: listed, with acpmux's reason, the

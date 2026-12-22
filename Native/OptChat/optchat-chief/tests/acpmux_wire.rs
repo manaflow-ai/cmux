@@ -130,11 +130,12 @@ fn serve_with(
                                 }
                                 Some("codex-app-server") => "priority",
                                 Some("codex-acp") => "fast",
-                                Some("codex-old") => "on",
+                                Some("codex-old" | "claude-sr") => "on",
+                                Some("grok") => "true",
                                 _ => "",
                             };
                             if !speed.is_empty() {
-                                answer["configOptions"] = json!([{"id":"fast-mode","options":[
+                                answer["configOptions"] = json!([{"id":if speed == "true" {"fast"} else {"fast-mode"},"options":[
                                     {"value":"off"}, {"value":speed}, {"value":"ultrafast"}
                                 ]}]);
                             }
@@ -817,6 +818,8 @@ fn codex_fast_uses_the_value_the_session_offers() {
         ("codex-app-server", None),
         ("codex-acp", None),
         ("codex-old", None),
+        ("claude-sr", None),
+        ("grok", None),
         ("codex", None),
         ("codex-sr2", None),
         ("codex", Some("gpt-6-astra")),
@@ -840,6 +843,11 @@ fn codex_fast_uses_the_value_the_session_offers() {
             .unwrap();
     }
     let requests = requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r["params"]["configId"] == "fast" && r["params"]["value"] == "true")
+    );
     let speeds: Vec<_> = requests
         .iter()
         .filter(|r| {
@@ -850,7 +858,7 @@ fn codex_fast_uses_the_value_the_session_offers() {
     assert_eq!(
         speeds,
         [
-            "priority", "fast", "on", "priority", "priority", "priority", "priority"
+            "priority", "fast", "on", "on", "priority", "priority", "priority", "priority"
         ]
     );
 }

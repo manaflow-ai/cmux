@@ -368,6 +368,8 @@ async fn the_cli_sets_options_that_are_no_approval_mode_without_the_person() {
     for (config, value) in [
         ("fast-mode", "default"),
         ("service_tier", "fast"),
+        ("fast", "true"),
+        ("fast_mode", "on"),
         ("fast-mode", "on"),
         ("prompt-suggestions", "on"),
         ("collaboration_mode", "default"),

@@ -580,7 +580,7 @@ mod tests {
             ..inputs
         };
         assert_eq!(route(&selected, &forced), fast);
-        assert!(!route(&choice(Some("claude"), None), &forced).fast);
+        assert!(route(&choice(Some("claude"), None), &forced).fast);
     }
 
     #[test]
