@@ -8,7 +8,7 @@ enum RemoteLayerControl {
     static func methods(_ services: AppServices, server: ControlSocketServer?) -> [ControlMethod] {
         guard let tabs = services.pages.provider(.remoteLayer) as? RemoteLayerPageService else { return [] }
         tabs.panes.controlReady(presence: services.feed.presence)
-        return RemoteLayerControlMethods.make(tabs.panes, appBundle: Bundle.main.bundleURL, caller: { [server] call in
+        return RemoteLayerControlMethods.make(tabs.panes, appBundle: Bundle.main.bundleURL, helpersFolder: RemoteLayerPanes.helpersFolder(), caller: { [server] call in
             server?.callerProcess(call.connection)
         }, hasPane: { [weak services, weak tabs] pane in
             services.flatMap { tabs?.has(pane, $0) } ?? true

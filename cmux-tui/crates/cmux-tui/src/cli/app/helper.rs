@@ -56,8 +56,10 @@ shown in a tab of a pane. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
 helper tab's key, as `helper open` and `helper state` print it. `open-named`
-opens the sample helper cmux carries (`cmux.sample`) or an added helper by its
-id, name or path, as Settings > Extensions > Helper Apps does. `open` leaves
+opens the sample helper cmux carries (`cmux.sample`), an added helper by its
+id, name or path, or one put in the helpers folder (Application Support's
+cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
+being in the folder grants nothing, it asks as a path does. `open` leaves
 your focus alone unless --focus. Opening a helper again adds a tab with a state
 of its own; `state` prints each tab's `link`, which shows that tab again and
 reopens it once closed, with what the helper saved for it. `remove` asks
@@ -215,8 +217,8 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     Ok(call("remoteLayer.open", params, None))
 }
 
-/// `helper open-named`: the sample helper (`cmux.sample`) or an added one by its id, name or
-/// path, the pane, and whether the new tab takes the focus. The app starts it through the same
+/// `helper open-named`: the sample helper (`cmux.sample`), an added one by its id, name or
+/// path, or one in the helpers folder by its name, the pane, and whether the new tab takes the focus. The app starts it through the same
 /// admission as its path, so it waits as `open` does.
 fn open_named(tail: &[String]) -> Result<AppCommand, UsageError> {
     let verb = "open-named";

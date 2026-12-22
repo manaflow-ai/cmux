@@ -1,7 +1,8 @@
 // Settings > Extensions > Helper Apps: the helpers a person can open in a pane (any-content panes,
 // Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). The sample helper cmux carries comes first, so a
 // fresh install has one to open, then each helper the person added. Each row has Open (a new tab of
-// the focused pane); an added helper also has Remove (it only narrows what cmux trusts; the app stays
+// the focused pane); a helper found in the helpers folder (cmux-next/helpers) is listed too, and Open
+// asks on cmux's card as for any path; Show Helpers Folder shows that folder in Finder. An added helper also has Remove (it only narrows what cmux trusts; the app stays
 // on disk), which asks in place whether what the app saved in cmux is kept or deleted. The host runs each (`cmux.settings.helpers.run`, which forwards to `remoteLayer.open
 // {helper}` or `remoteLayer.helpers.remove`); the page only forwards. Opened at this card by
 // `#/settings/extensions?focus=card.helperApps`. The list is read with the section and after each
@@ -75,7 +76,7 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
                     >
                       {t("settingsPage.helperApps.open")}
                     </Button>
-                    {!helper.bundled && confirming !== helper.id && (
+                    {!helper.bundled && !helper.inFolder && confirming !== helper.id && (
                       <Button
                         danger
                         variant="ghost"
@@ -102,6 +103,19 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
             );
           })
         )}
+      </div>
+      <div className="row" data-helper-apps-folder="">
+        <span className="row-control">
+          <Button
+            variant="ghost"
+            className="button"
+            data-helper-apps-action="folder"
+            disabled={busy || unavailable}
+            onClick={() => void run({ action: "folder" })}
+          >
+            {t("settingsPage.helperApps.showFolder")}
+          </Button>
+        </span>
       </div>
       {error && (
         <div className="row-error" role="alert" data-helper-apps-error="">

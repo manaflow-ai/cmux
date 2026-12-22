@@ -421,6 +421,7 @@ The helpers the person added, and reading and driving panes:
 | --- | --- | --- |
 | `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click, else it fails with `declined` or `timed_out`. |
 | `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
+| `remoteLayer.helpers.folder` | none | `{"path"}`: the helpers folder (`~/Library/Application Support/cmux-next/helpers`, a tagged build's `cmux-next/builds/<key>/helpers`), made when missing. Each `NAME.app`, executable or `NAME/` holding one there is listed by `remoteLayer.helpers.openable` (`id` `folder:NAME`, `inFolder: true`) and opened by `remoteLayer.open {helper}` through the same approval card as its path; cmux never writes a helper into it. |
 | `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. What it saved stays (`"data": "kept"`); only the person deletes that, in Settings (`person_only` otherwise). |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
 | `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), `sealed` (whether an added one shows without asking at each start), and what to do next. |

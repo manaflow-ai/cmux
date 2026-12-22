@@ -175,6 +175,7 @@ fn the_callback_scheme_follows_the_build() {
     assert_eq!(scheme("com.cmuxterm.app.debug.x", &[("CMUX_TAG", "---")], true), "cmux-dev");
     assert_eq!(scheme("com.cmuxterm.app.nightly", &[], false), "cmux-nightly");
     assert_eq!(scheme("com.cmuxterm.app.rc", &[], false), "cmux-rc");
+    assert_eq!(scheme(NEXT_STABLE_BUNDLE_ID, &[], false), "cmux-next-stable");
     assert_eq!(scheme("com.cmuxterm.app", &[], false), "cmux");
     // A valid inherited callback scheme is still ignored by shipped channels.
     assert_eq!(
@@ -184,6 +185,10 @@ fn the_callback_scheme_follows_the_build() {
     assert_eq!(
         scheme("com.cmuxterm.app.rc", &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
         "cmux-rc"
+    );
+    assert_eq!(
+        scheme(NEXT_STABLE_BUNDLE_ID, &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
+        "cmux-next-stable"
     );
     assert_eq!(
         scheme("com.cmuxterm.app", &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
