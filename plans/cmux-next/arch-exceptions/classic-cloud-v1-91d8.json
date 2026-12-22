@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-21",
+  "row": "app_lines",
+  "allow": 38,
+  "why": "#86330: Cloud v1 selection adds only the small PageFactory forwarding closure needed to construct the Classic-only page provider. The larger Classic bridge remains covered by the original reviewed exception. Follow-up owner is the cmux-next sidebar lane.",
+  "author": "classic-cloud sidebar lane",
+  "owner": "cmux-next sidebar lane",
+  "receipt": "Review (classic-cloud-icon implementation agent): SHIP at 91d8b829e575c835d41dc9f3b97c7e859a1cba5c",
+  "expiry": "2027-01-21",
+  "applied_sha": "91d8b829e575c835d41dc9f3b97c7e859a1cba5c"
+}
