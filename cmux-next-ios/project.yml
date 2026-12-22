@@ -133,7 +133,7 @@ settings:
     # Whether the app carries its Share extension (verify/share-extension.md). The App Store
     # distribution configurations leave it out until `group.<bundle id>` is registered and their
     # profiles carry it (an extension that cannot hand files over would only say so): its target
-    # then builds unsigned and the app's "Share extension" phase removes it before signing.
+    # then builds unsigned and the app does not embed it (EXCLUDED_SOURCE_FILE_NAMES).
     CMUX_MOBILE_SHARE_EXTENSION: "YES"
     # Info.plist `CmuxMobileAppGroup`: the group only in a build signed with it,
     # so a build without it never asks containermanagerd for one (the app also
@@ -327,6 +327,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_MOBILE_APP_BUNDLE_ID)
         PRODUCT_NAME: CmuxMobileApp
+        # A build that leaves the Share extension out (CMUX_MOBILE_SHARE_EXTENSION NO, the App Store
+        # distribution configurations until their App Group exists) never embeds it: the Embed phase
+        # skips a file named here. Never delete an embedded appex in a script instead: "xcodebuild
+        # archive" still reads its Info.plist and fails (tests/test_ios_embedded_extensions.py).
+        CMUX_MOBILE_SHARE_EXCLUDED_YES: ""
+        CMUX_MOBILE_SHARE_EXCLUDED_NO: CmuxMobileShareExtension.appex
+        EXCLUDED_SOURCE_FILE_NAMES: $(inherited) $(CMUX_MOBILE_SHARE_EXCLUDED_$(CMUX_MOBILE_SHARE_EXTENSION))
         # Entitlements by App Group choice (CMUX_MOBILE_APP_GROUP above).
         CMUX_MOBILE_ENTITLEMENTS_NO: App/CmuxMobileApp-Keychain.entitlements
         CMUX_MOBILE_ENTITLEMENTS_YES: App/CmuxMobileApp-Group.entitlements
@@ -420,14 +427,6 @@ targets:
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
     postBuildScripts:
-      # A build that leaves the Share extension out (CMUX_MOBILE_SHARE_EXTENSION NO, the App Store
-      # distribution configurations until their App Group exists): its unsigned appex goes before the
-      # app is signed, so the archive carries the two notification extensions alone.
-      - name: Share extension
-        basedOnDependencyAnalysis: false
-        script: |
-          [ "${CMUX_MOBILE_SHARE_EXTENSION}" = NO ] || exit 0
-          rm -rf "${TARGET_BUILD_DIR}/${PLUGINS_FOLDER_PATH}/CmuxMobileShareExtension.appex"
       # I56 (Aziz 2026-12-03: voice is removed from the iPhone app's v1). Release, Production,
       # TestFlight, TestFlightStaging and AppStore compile every microphone and speech API out
       # (CmuxMobileVoice VoiceBuild), so their Info.plist asks for neither and declares no audio
@@ -683,7 +682,7 @@ targets:
         SKIP_INSTALL: YES
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
-        # Left out of the app (CMUX_MOBILE_SHARE_EXTENSION NO): built unsigned, removed before the app signs.
+        # Left out of the app (CMUX_MOBILE_SHARE_EXTENSION NO): built unsigned, never embedded.
         CMUX_MOBILE_SHARE_SIGNING_YES: "YES"
         CMUX_MOBILE_SHARE_SIGNING_NO: "NO"
         CODE_SIGNING_ALLOWED: $(CMUX_MOBILE_SHARE_SIGNING_$(CMUX_MOBILE_SHARE_EXTENSION))
