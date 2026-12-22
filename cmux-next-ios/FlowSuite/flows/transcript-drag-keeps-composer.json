@@ -12,6 +12,8 @@
     "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
     "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardRelease.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/KeyboardPopCarry.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
     "cmux-next-ios/UITests/TranscriptPullDownFramesUITests.swift"

@@ -462,6 +462,12 @@ public final class MobileKeyboardDock: NSObject {
     /// where the system draws no keyboard motion, the guide waits for the notification.
     fileprivate func releaseTick() {
         guard holdingAfterDrag, let view else { return stopReleaseWatch() }
+        // A back swipe that started meanwhile keeps the stack as it is: its own end settles this
+        // (`popHoldReleased`), and the wait below counts from there.
+        guard !popHold.isHolding else {
+            releaseMovedAt = CACurrentMediaTime()
+            return
+        }
         // A drag called off can leave the keyboard where it is and post nothing: the hold ends by itself.
         if CACurrentMediaTime() - releaseMovedAt > Self.releaseWait { return settleHold() }
         guard let window = view.window, let top = MobileKeyboardProbe().drawnTop(in: window) else { return }
@@ -488,15 +494,17 @@ public final class MobileKeyboardDock: NSObject {
             let restingTop = view.bounds.maxY - (usesBottomSafeArea ? view.safeAreaInsets.bottom : 0)
             let top = guide.layoutFrame.minY
             dragTook = false
-            // A back swipe carries the page away: the stack stays as it is until that ends.
-            guard !fingerDrag, !popHold.isHolding, top < restingTop - 0.5 else { return }
+            guard !fingerDrag, top < restingTop - 0.5 else { return }
+            dragTook = true
+            // A back swipe carries the page away: the stack stays as it is until that ends, and the next
+            // step after it takes the keyboard up if it is still shown.
+            guard !popHold.isHolding else { return }
             holdingAfterDrag = false
             stopReleaseWatch()
             // The docked place also for a keyboard caught on its way back up from an earlier drag.
             dragDockedTop = view.bounds.maxY + notifiedConstant
             announce(.began)
             fingerDrag = true
-            dragTook = true
         case .changed:
             guard !popHold.isHolding else { return }
             if dragTook, !fingerDrag, !holdingAfterDrag, keyboard.isShown {
