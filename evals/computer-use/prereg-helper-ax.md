@@ -123,3 +123,9 @@ another app would need a person's approval. It checks the focus and set-value fi
 **Added 2026-12-22, after Peekaboo's scored direct session on 5c06146c.** "Scroll to a row and press" passed 1 of 4 times there and 4 of 4 standalone; the failures ended
 at the task's 25 s limit. `--scroll` repeats it with a 90 s limit to tell slowness from a hang. It explains the result and changes neither the task nor a limit: the scored
 trials keep 25 s and are judged as written. `--focus` (which element is told to have the focus) was also added; it decides nothing in the criteria above.
+
+**Amended 2026-12-22, eighth time. After session 1 of direct for the plain client, cua-driver and Peekaboo; before any other scored direct trial.** `direct` is now
+0c146ac0, the head that is to merge. Between 5c06146c and it, one source file of the helper's kit changed: when the helper sends its tree to cmux, which matters when
+cmux shows its copy. So the finished session 1 (5c06146c) counts together with sessions 2 and 3 (0c146ac0), and the report also gives each head's counts. agent-desktop's
+session 1 was stopped after 19 trials to free the Mac for a check of a fix; those rows are set aside, unscored, and its session 1 runs whole on 0c146ac0. No task, check or
+limit changed.
