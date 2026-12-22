@@ -38,6 +38,9 @@ final class CEFRuntime {
     /// This turn's window resize fences (fork API 32), one set for every hosted page of the process.
     let resizeFences = CEFResizeFences()
 
+    /// An iPhone listens for passkey requests: person-driven tabs send theirs to cmux (``CEFTab/applyPasskeyRoute()``).
+    var passkeysAskPhone = false
+
     // Routing tables (main thread).
     var tabsByBrowser: [Int32: CEFTab] = [:]; var liveWebPageBrowsers: Set<Int32> = []; var linkClicksWired = false
     /// The focus asks pages kept while their cmux window was not on screen or another window had the keys, by page

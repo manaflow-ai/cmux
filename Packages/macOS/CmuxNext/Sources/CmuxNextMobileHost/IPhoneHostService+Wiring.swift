@@ -77,6 +77,8 @@ extension IPhoneHostService {
         followingSwitches?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); the supervisor replays both switches to each hostd launch
         followingSwitches = supervisor.followSwitches(of: settings)
+        // task-owner: one hop at launch; the supervisor replays it to each hostd launch
+        Task { [supervisor] in await supervisor.setPasskeyApproval(enabled: IPhoneHostService.passkeyApprovalAvailable) }
         standby.follow({ settings()?.snapshot.mobile.startFromPhone ?? false }, host: self)
         followingAutoApprove?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on

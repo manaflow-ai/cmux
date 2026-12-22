@@ -1938,6 +1938,32 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `not_found` when it shows none. Machines need the View grant for both. The phone
   stopped reading this service on 2026-11-13 and reads it again since 2026-11-17, only for
   the picture a frame's `chat` names, once per id (size and SHA-256 checked, one kept).
+- `passkey-approval` (`passkey-approval-v1`, 2026-12-22): a passkey (WebAuthn) request of a
+  browser tab on this Mac, answered on the phone (`cmux-mobile-host` `passkey.rs`). Only a DEBUG
+  Mac app turns it on; hostd refuses the service with `off` until then and lists the capability
+  only while it is on. Phones only: a machine peer gets `not_offered`. The phone opens it with no
+  args and keeps it for the link's life. One request at a time:
+  - Mac to phone: `{"t": "request", "id", "kind": "get" | "create", "origin", "rp_id",
+    "options", "expires_in_ms"}`. `id` is random; `origin` and `rp_id` come from the browser
+    engine, never from the page; `options` is the page's
+    `PublicKeyCredential{Request,Creation}OptionsJSON` without its extensions; `expires_in_ms` is
+    at most 120000. `{"t": "cancel", "id", "reason"}` takes it back (`cancelled`: the tab went
+    elsewhere or closed, `expired`, `answered` by another phone, `off`, and so on): the phone
+    closes its sheet and sends nothing.
+  - Phone to Mac: `{"t": "answer", "id", "response"}` with the WebAuthn response JSON, or
+    `{"t": "decline", "id", "unavailable": bool}` (`unavailable`: no passkey for the site, or this
+    phone cannot make the answer; else the person said no). The phone makes `clientDataJSON`
+    itself, from the `origin` and challenge it showed. hostd checks the type, challenge, origin,
+    RP ID hash, user presence, user verification when the page requires it, and the allowed
+    credentials; then the browser engine checks again. A late, repeated or unknown `id` is ignored.
+  - App and hostd (stdin and stdout lines): `{"type": "passkey_approval", "enabled"}`,
+    `{"type": "passkey_request", "request", "kind", "origin", "rp_id", "cross_origin", "options",
+    "timeout_ms"?}`, `{"type": "passkey_cancel", "request"}`; back: `passkey_phones`
+    (`phone_device_ids` that listen now), `passkey_answer` (`request`, `phone_device_id`,
+    `response`) and `passkey_failed` (`request`, `reason`).
+  The phone keeps the service open only in a DEBUG build with the developer switch
+  `passkeys.testKeys` on, and signs with test keys it makes itself. See SECURITY.md, "Browser
+  passkeys on the phone".
 - `phone-frames` (`phone-frames-v1`, 2026-11-22): how smoothly the phone drew each terminal
   scroll. The phone times every display frame of one pan of a terminal (the drag and its
   fling) and, when the pan ends, sends one data frame per pan, then `eof`:
@@ -2218,6 +2244,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
 | `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone lists the folders the Mac's cmux app can read (SECURITY.md `folders`; before T45 only a phone the person allowed); listed only while the person's Let iPhones Browse Folders is on (the default). |
 | `folders-switch-v1` | hostd `version` | (2026-12-04) The app reported the Let iPhones Browse Folders switch, on or off, and `file-preview` serves a granted phone under the `folders` scope (since T45, `file-preview` serves any path the Mac app reads). Without `folders-v1` beside it the switch is off on that Mac: Browse Folders… says which setting to turn on; with neither, an older Mac, and the phone offers no Browse Folders…. |
+| `passkey-approval-v1` | hostd `version` | (2026-12-22) The host serves `passkey-approval`: a passkey request of this Mac's browser, answered on the phone; listed only while the Mac app turned it on (DEBUG builds). |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
 | `page-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: page tabs read as `conversation` with their `page` (a phone tab is a simulator tab). |

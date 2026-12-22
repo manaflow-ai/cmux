@@ -156,6 +156,41 @@ Not changed: which identity the terminal daemon, its holders and acpmux run as i
 (their own, or the app that first started them, as before); a phone's terminal and a Mac's share
 it, so they share its grants.
 
+### Browser passkeys on the phone (2026-12-22, DEBUG builds)
+
+A page in the Mac's browser asks for a passkey; the person clicks "Use iPhone" in the Mac's dialog,
+and the phone shows the site and signs. The request goes over the encrypted link between the Mac
+and the approved phone (PROTOCOL.md, `passkey-approval`), so it needs no Bluetooth. That also means
+it has no proof that the phone is near the Mac, which the standard QR code flow gets from Bluetooth.
+Pairing, the person's click on the Mac and the site's name on the phone take its place.
+
+What stands against each attack:
+
+- **A page that lies about its site.** The origin and RP ID come from the browser engine. The
+  engine, hostd and the phone each check that the RP ID covers the origin. The phone signs client
+  data it builds from the origin it showed, so a signature for one site is worth nothing at another.
+- **A page that asks on its own.** The Mac offers the phone only for a request with a user gesture,
+  in the tab's main frame. Requests of cross-origin frames are refused.
+- **An agent.** A tab an agent acts in refuses passkeys, as before. Nothing in acpmux, the daemon
+  or the browser commands reaches the service, and only the sheet's buttons answer on the phone.
+- **Another machine.** Paired Macs and Cloud VMs never get the service, only the person's phones.
+- **A changed or replayed answer.** hostd and then the browser engine check the challenge, origin,
+  RP ID hash, user presence, required user verification and allowed credentials. An `id` is random
+  and works once, for at most 120 seconds.
+- **A sheet that outlives its request.** Navigation, a closed tab, Cancel on the Mac, a lost link
+  and the time limit each close the sheet. An answer that Face ID allows after that is not sent.
+- **Secrets.** Extensions (`prf`, `largeBlob`), whose results are secrets, are not forwarded.
+  Challenges, credentials and signatures are not logged.
+
+Not covered: a Mac that malware controls can ask for a passkey as it likes, and can name another
+site to the phone. The person sees that name and must refuse; the page's own session on that Mac
+is as exposed as it is with any passkey used there.
+
+Test keys: the phone signs with P-256 keys the app makes (Secure Enclave with user presence on an
+iPhone, software keys on the simulator). They are not the person's iCloud Keychain passkeys; those
+need Apple's browser entitlement for the iPhone app. Do not turn this on outside DEBUG builds
+before that, and before an outside security review.
+
 ## A paired phone has the Mac app's own powers (2026-12-05)
 
 Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the

@@ -377,6 +377,8 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(dbsc_is_supported, "cmux_dbsc_is_supported");
   CMUX_BIND(set_partitioned_cookie, "cmux_set_partitioned_cookie");
   CMUX_BIND(list_partitioned_cookies, "cmux_list_partitioned_cookies");
+  CMUX_BIND(set_webauthn_delegate, "cmux_set_webauthn_delegate");
+  CMUX_BIND(webauthn_complete, "cmux_webauthn_complete");
 #undef CMUX_BIND
 }
 
@@ -624,6 +626,7 @@ void cmux_shim_shutdown(void) {
     fork_api().set_omnibox_suggestions_handler(nullptr, nullptr);
   }
   RemovePasswordPromptHandler();
+  RemoveWebAuthnDelegate();
   host() = Host();
   // Preference observer registrations go before their contexts.
   ReleasePreferenceWatches();

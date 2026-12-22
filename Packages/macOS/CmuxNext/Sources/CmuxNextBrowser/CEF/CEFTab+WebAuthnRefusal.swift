@@ -27,6 +27,7 @@ extension CEFTab {
         webAuthnAgentActs = false
         guard webAuthnRefused else { return }
         webAuthnRefused = !setWebAuthnMode(0)
+        if runtime.passkeysAskPhone { applyPasskeyRoute() }
     }
 
     /// An agent acts in the page again: a person's hand-over ends and WebAuthn is refused. The same as

@@ -478,6 +478,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts allowed.
         webAuthnRefused = false
         applyWebAuthnRefusal()
+        if runtime.passkeysAskPhone { applyPasskeyRoute() }
         historyActorMarked = false
         applyHistoryActor()
         // Apply background color & see-through flag before any navigation starts.

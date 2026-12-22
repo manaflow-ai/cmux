@@ -17,6 +17,10 @@ public enum MobileHostEvent: Sendable, Equatable {
     case needCloudLinks(request: UInt64)
     /// Read the existing browser tab for one Open on iPhone request.
     case needSiteData(MobileHostSiteDataRequest)
+    /// The approved phones that would show a passkey request now (``MobileHostSupervisor/askPasskey(_:)``).
+    case passkeyPhones([String])
+    /// hostd ended passkey request `request`.
+    case passkeyEnded(request: UInt64, MobileHostPasskeyOutcome)
     /// A phone's link is up.
     case phoneUp(MobileHostPhoneLink)
     /// A phone's link moved to another path (`direct`, `relay`, `turn`).
@@ -82,6 +86,14 @@ public enum MobileHostEvent: Sendable, Equatable {
         case "need_site_data":
             guard let request = wire.request, let surface = wire.surface, let site = wire.site, let url = wire.url else { return nil }
             self = .needSiteData(MobileHostSiteDataRequest(request: request, surface: surface, site: site, url: url))
+        case "passkey_phones":
+            self = .passkeyPhones(wire.phoneDeviceIds ?? [])
+        case "passkey_answer":
+            guard let request = wire.request else { return nil }
+            self = .passkeyEnded(request: request, Self.passkeyResponse(line: line).map { .answer(responseJSON: $0) } ?? .failed(reason: "bad_answer"))
+        case "passkey_failed":
+            guard let request = wire.request else { return nil }
+            self = .passkeyEnded(request: request, .failed(reason: wire.reason ?? ""))
         case "phone_up":
             guard let session = wire.sessionId, let phone = wire.phoneDeviceId else { return nil }
             self = .phoneUp(MobileHostPhoneLink(sessionID: session, phoneDeviceID: phone,
@@ -150,6 +162,7 @@ public enum MobileHostEvent: Sendable, Equatable {
         var retryInSeconds: Int?
         var sessionId: String?
         var phoneDeviceId: String?
+        var phoneDeviceIds: [String]?
         var transport: String?
         var path: String?
         var mediaPath: String?
