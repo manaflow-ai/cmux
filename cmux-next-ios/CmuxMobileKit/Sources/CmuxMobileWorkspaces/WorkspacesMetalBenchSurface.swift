@@ -28,6 +28,13 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
 
     var benchScrollView: UIScrollView? { controller?.list?.scrollView }
 
+    func benchScrollToRow(_ workspaceID: String) -> Bool {
+        let id = WorkspacesListModel.rowID(workspaceID)
+        guard let controller, controller.list?.engine.index(of: id) != nil else { return false }
+        controller.scrollTo(id, atTop: true, animated: false, completion: nil)
+        return true
+    }
+
     func benchVisibleRowIDs() -> [String] {
         guard let list = controller?.list else { return [] }
         return list.engine.lastFrame.rows.filter { $0.index != nil && $0.id.hasPrefix("ws.") }
