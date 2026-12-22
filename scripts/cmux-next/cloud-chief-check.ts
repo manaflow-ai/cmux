@@ -19,6 +19,7 @@
  * Usage: bun scripts/cmux-next/cloud-chief-check.ts --binary PATH [--target staging] [--out DIR] [--run ID]
  * Env: CMUX_DOGFOOD_STACK_EMAIL, CMUX_DOGFOOD_STACK_PASSWORD (the staging agent test account), PRODUCT_TEAM (optional).
  */
+import { verifiedRolloutHold } from "./cloud-chief-rollout";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -212,7 +213,7 @@ async function main(): Promise<number> {
       const up = await waitRunning(api, machine, 420_000);
       return { value: up, detail: `${name} ${machine} (${asks} ask${asks === 1 ? "" : "s"}), image ${up?.image?.id ?? up?.image?.name ?? "?"}, daemon ${up?.image?.daemon_version ?? "?"}` };
     });
-    void m;
+
     // Run 45558916018: the machine stopped 207 s after create, between the readback's 15 s polls (exec 409
     // vm_not_running). A fresh machine with no client is idle to the platform; turn its idle pause off, as the
     // wake-echo journey does, so the check measures the update and not the idle policy.
@@ -233,13 +234,16 @@ async function main(): Promise<number> {
       }
     };
 
-    // RFD 0166 row 302: a fresh Cloud machine runs the acpmux the signed cloud-machine channel names, not the
-    // image's build or main's rolling cmux-tui/latest. The image's updater reads the channel 30 s after boot and
+    // RFD 0166 row 302: a fresh Cloud machine follows the signed channel, including staged holds on the
+    // image's build. The image's updater reads the channel 30 s after boot and
     // every minute, so wait for it, then read back acpmux's version and the updater's status.
     await J.step("acpmux follows the cloud-machine channel", async () => {
       const res = await fetch(CHANNEL_URL, { signal: AbortSignal.timeout(20_000) });
       if (!res.ok) throw new Error(`${CHANNEL_URL}: HTTP ${res.status}`);
-      const want = String(JSON.parse(Buffer.from(String((await res.json()).payload), "base64").toString("utf8")).commit ?? "");
+      const channel = JSON.parse(Buffer.from(String((await res.json()).payload), "base64").toString("utf8"));
+      const want = String(channel.commit ?? "");
+      const ring = (await exec(asRoot("cat /etc/cmux/rollout-ring 2>/dev/null || true"), 20_000)).stdout.trim();
+      let held = false;
       if (!/^[0-9a-f]{40}$/.test(want)) throw new Error(`the channel names no commit: ${want}`);
       const read = `${ACPMUX} --version 2>&1 | head -n 3; echo ---; (cmux host update status --json || /opt/cmux/current/bin/cmux host update status --json) 2>&1 | head -c 4000`;
       const deadline = Date.now() + 300_000;
@@ -257,6 +261,10 @@ async function main(): Promise<number> {
         let st: any;
         try { st = JSON.parse(status.slice(status.indexOf("{"))); } catch { return false; }
         if (st?.off) throw new Error(`the machine's updater is off: ${JSON.stringify(st.off)}`);
+        if (st?.channel === CHANNEL_URL && verifiedRolloutHold(channel, ring, m?.image?.daemon_version ?? "", version, st)) {
+          held = true;
+          return true;
+        }
         const look = st?.state?.look, first = st?.state?.first_ready;
         return st?.state?.applied_commit === want
           || (look?.settled?.commit === w12 && look.settled.outcome === "updated")
@@ -271,7 +279,7 @@ async function main(): Promise<number> {
       }
       const version = seen.split("\n---")[0].replace(/\s+/g, " ").trim();
       console.log(`acpmux channel readback: channel ${want}; acpmux ${version}`);
-      return { value: want, detail: `channel ${want.slice(0, 12)}; acpmux ${version}` };
+      return { value: want, detail: `channel ${want.slice(0, 12)}; ${held ? "verified staged hold on image" : "on channel"}; acpmux ${version}` };
     });
 
     const baked = await J.step("image chief units", async () => {
