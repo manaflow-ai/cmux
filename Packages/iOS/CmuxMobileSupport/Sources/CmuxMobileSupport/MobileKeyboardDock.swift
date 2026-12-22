@@ -74,6 +74,20 @@ public final class MobileKeyboardDock: NSObject {
     private var releaseMovedAt: CFTimeInterval = 0
     /// A keyboard that stands still this long after a let-go, with no notification, stays where it is.
     static let releaseWait: CFTimeInterval = 0.5
+    /// For a view whose composer another framework draws (a tab screen's SwiftUI row over a chat page): how
+    /// far above the view's bottom edge that composer rests with no keyboard. Set, a keyboard sent away by a
+    /// drag takes the guide down one display frame at a time, each step announced (``Dismissal/pulled(_:)``),
+    /// so both are placed from one value. UIKit's animation and SwiftUI's start on their own clocks: UIKit
+    /// held the main thread 80 ms in the hide, and the messages were 160 pt under a composer not yet moving.
+    public var settlesByFrameTo: (@MainActor () -> CGFloat)?
+    /// The way down under way: its display frames, from where, and how much of it (s) has been drawn.
+    private var leaveLink: CADisplayLink?
+    private var leaveFrom: CGFloat = 0
+    private var leaveDrawn: CFTimeInterval = 0
+    private var leaveLast: CFTimeInterval = 0
+    /// The most one drawn frame may take the way down on (s): after a stall it goes on from where it was
+    /// seen, instead of making the stall up in one step.
+    static let leaveStep: CFTimeInterval = 1.0 / 30
     /// Display frames that compare the view's frame in its window with
     /// ``settleFrame`` until ``settleUntil``.
     private var settleLink: CADisplayLink?
@@ -183,7 +197,7 @@ public final class MobileKeyboardDock: NSObject {
 
     /// A finger has the keyboard, or let go of it and UIKit has not said yet where it goes: the guide is
     /// at or below the docked keyboard's place. Its next layout after that reads false.
-    public var isPulled: Bool { fingerDrag || holdingAfterDrag }
+    public var isPulled: Bool { fingerDrag || holdingAfterDrag || leaveLink != nil }
 
     /// The hold ended with no keyboard frame to follow: on the keyboard as it is now.
     private func popHoldReleased() {
@@ -217,7 +231,7 @@ public final class MobileKeyboardDock: NSObject {
     /// safe area (the view moved, resized or rotated while the keyboard
     /// stayed). Call it from the view's layout pass.
     public func refresh() {
-        guard !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
+        guard leaveLink == nil, !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
         let constant = notifiedConstant
         if notifiedTop.constant != constant { notifiedTop.constant = constant }
     }
@@ -277,6 +291,13 @@ public final class MobileKeyboardDock: NSObject {
     }
 
     private func follow() {
+        // UIKit posts the hide more than once: the way down goes on. A keyboard that shows again takes over.
+        if leaveLink != nil {
+            guard keyboard.isShown else { return }
+            stopLeaving()
+        } else if leaves() {
+            return
+        }
         // UIKit has decided where the keyboard goes: any drag hand-off ends,
         // also for a view out of its window (its next layout re-reads it).
         holdingAfterDrag = false
@@ -322,6 +343,51 @@ public final class MobileKeyboardDock: NSObject {
         UIView.animate(withDuration: remaining, delay: 0, options: options) {
             view.layoutIfNeeded()
         }
+    }
+
+    /// Starts the way down of ``settlesByFrameTo`` for a keyboard a drag sent away; whether it did.
+    private func leaves() -> Bool {
+        guard settlesByFrameTo != nil, announced, !keyboard.isShown, let view, view.window != nil,
+              !UIAccessibility.isReduceMotionEnabled else { return false }
+        holdingAfterDrag = false
+        fingerDrag = false
+        stopReleaseWatch()
+        leaveFrom = notifiedTop.constant
+        leaveDrawn = 0
+        leaveLast = CACurrentMediaTime()
+        let link = CADisplayLink(target: LinkTarget { [weak self] in self?.leaveTick() }, selector: #selector(LinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        leaveLink = link
+        return true
+    }
+
+    private func stopLeaving() {
+        leaveLink?.invalidate()
+        leaveLink = nil
+    }
+
+    /// One display frame of the way down: an ease-out over ``MobileKeyboardRelease/minimumRide``.
+    private func leaveTick() {
+        guard let view, let rest = settlesByFrameTo?(), view.window != nil else { return landed() }
+        let now = CACurrentMediaTime()
+        leaveDrawn += min(now - leaveLast, Self.leaveStep)
+        leaveLast = now
+        let left = max(0, 1 - leaveDrawn / MobileKeyboardRelease.minimumRide)
+        guard left > 0 else { return landed() }
+        // From below the resting place (a drag to the very bottom) there is nothing left to go.
+        let end = max(leaveFrom, -rest)
+        notifiedTop.constant = end + (leaveFrom - end) * left * left
+        announce(.pulled(notifiedTop.constant + view.bounds.maxY - dragDockedTop))
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+    }
+
+    private func landed() {
+        stopLeaving()
+        refresh()
+        view?.setNeedsLayout()
+        announce(.ended(shown: keyboard.isShown))
+        guard let view, view.window != nil else { return }
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
     }
 
     /// Watches the view's frame in its window for ``settleWindow`` past the
@@ -386,7 +452,7 @@ public final class MobileKeyboardDock: NSObject {
     /// moves with what is left of the keyboard's animation.
     private func reReadIfMoved(_ view: UIView, in window: UIWindow) {
         // A drag places the guide itself; its end and the next notification re-read the keyboard.
-        guard !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
+        guard leaveLink == nil, !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
         let frame = view.convert(view.bounds, to: window)
         guard let was = settleFrame else {
             settleFrame = frame
@@ -420,6 +486,7 @@ public final class MobileKeyboardDock: NSObject {
     /// A keyboard that settled with no will-change notification after a drag
     /// (a dismissal the finger called off): back on the notified keyboard.
     private func keyboardDidChangeFrame() {
+        guard leaveLink == nil else { return }
         guard holdingAfterDrag else {
             // UIKit moved the keyboard on after its will-change: the owner's next layout reads it (`refresh`).
             if !fingerDrag, !popHold.isHolding, abs(notifiedTop.constant - notifiedConstant) > 0.5 { view?.setNeedsLayout() }
@@ -453,7 +520,7 @@ public final class MobileKeyboardDock: NSObject {
     private func watchRelease() {
         guard releaseLink == nil else { return }
         releaseMovedAt = CACurrentMediaTime()
-        let link = CADisplayLink(target: ReleaseLinkTarget(self), selector: #selector(ReleaseLinkTarget.tick(_:)))
+        let link = CADisplayLink(target: LinkTarget { [weak self] in self?.releaseTick() }, selector: #selector(LinkTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
         releaseLink = link
     }
@@ -466,7 +533,7 @@ public final class MobileKeyboardDock: NSObject {
 
     /// One display frame of the watch. Moves only once the drawn keyboard leaves where the lift found it:
     /// where the system draws no keyboard motion, the guide waits for the notification.
-    fileprivate func releaseTick() {
+    private func releaseTick() {
         guard holdingAfterDrag, let view else { return stopReleaseWatch() }
         // A back swipe that started meanwhile keeps the stack as it is: its own end settles this
         // (`popHoldReleased`), and the wait below counts from there.
@@ -500,7 +567,7 @@ public final class MobileKeyboardDock: NSObject {
             let restingTop = view.bounds.maxY - (usesBottomSafeArea ? view.safeAreaInsets.bottom : 0)
             let top = guide.layoutFrame.minY
             dragTook = false
-            guard !fingerDrag, top < restingTop - 0.5 else { return }
+            guard !fingerDrag, leaveLink == nil, top < restingTop - 0.5 else { return }
             dragTook = true
             // A back swipe carries the page away: the stack stays as it is until that ends, and the next
             // step after it takes the keyboard up if it is still shown.
@@ -546,14 +613,14 @@ public final class MobileKeyboardDock: NSObject {
     }
 }
 
-/// Breaks the release link's retain of the dock.
+/// Breaks a display link's retain of the dock.
 @MainActor
-private final class ReleaseLinkTarget: NSObject {
-    weak var owner: MobileKeyboardDock?
-    init(_ owner: MobileKeyboardDock) { self.owner = owner }
+private final class LinkTarget: NSObject {
+    private let frame: () -> Void?
+    /// `frame` returns nil once the dock is gone.
+    init(_ frame: @escaping () -> Void?) { self.frame = frame }
     @objc func tick(_ link: CADisplayLink) {
-        guard let owner else { return link.invalidate() }
-        owner.releaseTick()
+        if frame() == nil { link.invalidate() }
     }
 }
 #endif

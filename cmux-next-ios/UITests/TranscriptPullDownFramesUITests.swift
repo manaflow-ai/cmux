@@ -125,6 +125,10 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(drag.stack, reach, "\(tag) \(gesture.rawValue): the messages' edge moved \(drag.stack) of \(drag.asked) pt")
             XCTAssertLessThanOrEqual(drag.apart, 1, "\(tag) \(gesture.rawValue): the composer and the messages' edge came \(drag.apart) pt apart")
             attach(app, "\(tag)-\(gesture.rawValue)")
+            let parted = Self.settleApart(in: text)
+            print(String(format: "transcript-settle %@-%@ apart %.1f at t=%.3f", tag, gesture.rawValue, parted.points, parted.at))
+            XCTAssertLessThanOrEqual(parted.points, Self.settleTolerance,
+                                     "\(tag) \(gesture.rawValue): after the let-go the messages were \(parted.points) pt from the composer at t=\(parted.at)")
 
             XCTAssertGreaterThan(report.pullFrames, 0, "\(tag) \(gesture.rawValue): no drag reached the messages")
             XCTAssertLessThanOrEqual(report.worstError, Pull.tolerance,
@@ -204,6 +208,30 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
             result.apart = max(result.apart, abs(field - stack))
         }
         return result
+    }
+
+    /// How far (pt) a tab's composer, as its screen drew it (`rt=`), may be from the edge its messages keep to.
+    static let settleTolerance = 12.0
+
+    /// The most the two were apart in a frame after the finger lifted. SwiftUI reports the row's place a frame
+    /// late, so a frame is held against the edge's places in the frames beside it.
+    static func settleApart(in text: String) -> (points: Double, at: Double) {
+        var lifted = false
+        var frames: [(t: Double, row: Double, edge: Double)] = []
+        for line in text.split(separator: "\n") {
+            let values = Pull.Reading.values(String(line))
+            if values["fin"] != nil { lifted = true; frames.removeAll(); continue }
+            guard lifted, let t = values["t"].flatMap(Double.init), let row = values["rt"].flatMap(Double.init),
+                  let edge = values["ct"].flatMap(Double.init) else { continue }
+            frames.append((t, row, edge))
+        }
+        var worst = (points: 0.0, at: 0.0)
+        for (index, frame) in frames.enumerated() {
+            let near = frames[max(0, index - 2)...min(frames.count - 1, index + 1)].map(\.edge)
+            let apart = max(0, near.min()! - frame.row, frame.row - near.max()!)
+            if apart > worst.points { worst = (apart, frame.t) }
+        }
+        return worst
     }
 
     /// The most the messages may still scroll in the frame after the finger lifts (pt).

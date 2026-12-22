@@ -527,6 +527,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             externalRestBottom = rest
             externalRestBottomMax = restMax
             NSLayoutConstraint.activate([height, restMax, rest])
+            // The tab screen draws the stack: after a let-go it and the messages take each frame's place from the dock.
+            keyboardDock.settlesByFrameTo = { [weak self] in
+                guard let self, let rest = self.externalRestBottom?.constant else { return 0 }
+                return max(0, self.view.bounds.height - rest - Self.dockGap)
+            }
         }
 
         if let jump = jumpHost?.view {
@@ -1518,7 +1523,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// composer expanded before the keyboard showed, it was 850 for 802, the same jump the other way
     /// (I36, agent tab, 16e and 17 Pro).
     private var externalStackRests: Bool {
-        guard !surface.composerFocused, !keyboardUp, CACurrentMediaTime() >= keyboardSettlesAt else { return false }
+        guard !surface.composerFocused, !keyboardUp, !keyboardDock.isPulled, CACurrentMediaTime() >= keyboardSettlesAt else { return false }
         if keyboardShown { return false }
         if let drawn = surface.drawnStackHeight, let height = surface.stackHeight, abs(drawn - height) >= 0.5 { return false }
         return true
@@ -1617,7 +1622,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // stack and the transcript stay as they are, sliding with the page (`MobileKeyboardPopHold`).
         guard !keyboardDock.isHoldingForPop else { return }
         let noted = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
-        keyboardMoved(up: notifiedTop(note) < view.bounds.maxY - 1, duration: max(UIView.inheritedAnimationDuration, noted))
+        let up = notifiedTop(note) < view.bounds.maxY - 1
+        // A drag sent the keyboard away: the composer starts to its resting shape with its way down. UIKit ends
+        // the field's editing only once the keyboard is gone, 80 ms on, and the composer shrank that much later.
+        if !up, keyboardDock.isPulled, surface.composerFocused { surface.composerFocused = false }
+        keyboardMoved(up: up, duration: max(UIView.inheritedAnimationDuration, noted))
     }
 
     /// A keyboard that went while the app or the page was away, with no hide posted, leaves no gap
@@ -2598,6 +2607,12 @@ extension ChatTranscriptController: ChatBottomPinSource {
         drawnStackMarker.bounds = CGRect(x: 0, y: 0, width: 0, height: stackHeight)
     }
     #endif
+
+    /// The two frameworks move apart when each animates on its own clock.
+    func chatPinRowTop(in window: UIWindow) -> CGFloat? {
+        guard placement == .external, view.window === window, let bottom = surface.stackMaxY else { return nil }
+        return bottom - drawnStackHeight
+    }
 
     func chatPinComposerTop(in window: UIWindow) -> CGFloat? {
         guard view.window === window, !surfaceIsEmpty else { return nil }
