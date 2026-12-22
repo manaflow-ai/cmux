@@ -116,3 +116,6 @@ of 5c06146c that has the eval helper itself.
 - Seen on cb6de7c3 before this was written: up to 80 pt behind during a title bar drag, and 110 to 149 ms until right after a sidebar toggle, a time that
   includes the sidebar's own animation. How far behind it is on the way is reported and decides nothing. What decides is that the element is right
   within 100 ms (or the longest of standalone and copy, if more) after the window or cmux's tab has stopped.
+
+`copy-new` is now 5c06146c with an eval helper that withholds its own elements (`--eval-no-elements`), as on a macOS without the means; a helper from
+another app would need a person's approval. It checks the focus and set-value fixes on the copy that stays, and decides nothing about direct.

@@ -7,6 +7,7 @@ import SwiftUI
 // pane and in a window of its own. Copied into the bundled sample for an eval build only (README.md, "Helper panes").
 //
 //   --eval-reminders STATE   shows it; STATE.<n>.json is pane n's state, rewritten after every change
+//   --eval-no-elements       never gives cmux its own elements, as on a macOS without the means: the pane shows its copy
 //   --eval-size WxH          the standalone window's content size
 //   --eval-origin X,Y        its top left on screen, in accessibility coordinates
 //
@@ -372,6 +373,12 @@ enum EvalMode {
         }
         source.resume()
         signals = source
+        let token = NSSelectorFromString("remoteTokenForLocalUIElement:")
+        if CommandLine.arguments.contains("--eval-no-elements"), let kind = NSClassFromString("NSAccessibilityRemoteUIElement"),
+           let method = class_getClassMethod(kind, token) {
+            let none: @convention(block) (AnyObject, AnyObject) -> AnyObject? = { _, _ in nil }
+            method_setImplementation(method, imp_implementationWithBlock(none))
+        }
         if ProcessInfo.processInfo.environment["CMUX_REMOTE_LAYER_FD"] != nil {
             RemoteLayerHelper(name: "Eval Reminders") { _, _ in
                 let model = make(path)

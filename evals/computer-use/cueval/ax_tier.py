@@ -188,7 +188,7 @@ class App:
 
     def open(self, binary: str) -> str:
         for _ in range(6):
-            reply = self.rpc("remoteLayer.open", {"path": binary, "args": ["--eval-reminders", self.base], "focus": True})
+            reply = self.rpc("remoteLayer.open", {"path": binary, "args": ["--eval-reminders", self.base] + (["--eval-no-elements"] if self.condition == "copy-new" else []), "focus": True})
             tab = reply.get("tab")
             if tab:
                 break

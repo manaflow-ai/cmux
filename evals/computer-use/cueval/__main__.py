@@ -30,7 +30,7 @@ def main(argv=None) -> int:
 
     ax = sub.add_parser("ax", help="a helper app in a cmux pane against its own window, by accessibility (a leased Mac)")
     ax.add_argument("--condition", required=True, choices=["direct", "direct-first", "copy", "copy-new", "standalone"],
-                    help="copy-new: this cmux with an older helper (--helper-from), which it can only show as its copy")
+                    help="copy-new: this cmux with a helper that withholds its elements, so the pane shows its copy")
     ax.add_argument("--app", required=True, help="the .app whose bundled sample has the reminders helper")
     ax.add_argument("--helper-from", metavar="APP", help="take the sample helper from another .app")
     ax.add_argument("--axclient", required=True, help="ax/axclient.swift, built")
