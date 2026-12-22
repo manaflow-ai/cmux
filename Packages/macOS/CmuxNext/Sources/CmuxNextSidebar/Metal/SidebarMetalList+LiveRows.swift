@@ -19,9 +19,25 @@ extension SidebarMetalList {
     func liveInReach(_ list: SidebarListView) -> [SidebarRowKey] {
         guard !liveRows.isEmpty, let clip = list.enclosingScrollView?.contentView.bounds else { return [] }
         let reach = clip.insetBy(dx: 0, dy: -SidebarStyle.overscan)
-        return liveRows.filter { key in
-            list.displayed.row(for: key).map { list.frame(for: $0).intersects(reach) } ?? false
+        return list.withRowGeometry {
+            liveRows.filter { key in
+                list.displayed.row(for: key).map { list.frame(for: $0).intersects(reach) } ?? false
+            }
         }
+    }
+
+    /// Keeps only the live rows the Metal list holds (`held`), at each new snapshot. A row says whether it is live each
+    /// time it draws, and a row past the held ones draws nothing, so it would stay live after a fling took it far away:
+    /// an n5000 fling over the list gathered every spinning row it passed, and each flush looked through all of them
+    /// (`keptKeys`, several times a flush; main thread p95 old 7.2, Metal 31.6 ms, r17 on cmux19). A pruned row that
+    /// comes back draws again and turns live again, as it did the first time it came near.
+    func pruneLiveRows(_ list: SidebarListView) {
+        guard !liveRows.isEmpty else { return }
+        let layout = list.displayed
+        let kept = liveRows.filter { layout.position(of: $0).map(held.rows.contains) ?? false }
+        guard kept.count != liveRows.count else { return }
+        for key in liveRows.subtracting(kept) { liveEnds[key] = nil }
+        liveRows = kept
     }
 
     /// Until when `key`'s row is live: its controls lit (`isLit`), or an animation on its template (`template`, laid out

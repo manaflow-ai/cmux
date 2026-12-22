@@ -282,7 +282,7 @@ final class SidebarMetalList {
             let animated = (pendingAnimated ?? true) && hasRows
             pendingAnimated = nil
             applySnapshot(list, animated: animated)
-            liveRows = liveRows.filter { list.displayed.row(for: $0) != nil }
+            pruneLiveRows(list)
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
         var all = contentDirty

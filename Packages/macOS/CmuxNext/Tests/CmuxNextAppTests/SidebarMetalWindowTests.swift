@@ -43,6 +43,37 @@ struct SidebarMetalWindowTests {
         try expectHeld(run, metal, "at the end")
     }
 
+    /// A live row (one its own view draws while it spins) stays live only while the Metal list holds it: a fling that
+    /// passed every spinning row of a long list leaves the live rows near the screen, not all it passed.
+    ///
+    /// Regression: the live rows were dropped only when they left the layout, so an n5000 fling over the list gathered
+    /// every spinning row it passed, and each flush looked through all of them several times (`keptKeys`): flushes
+    /// 0.16 to 5.9 ms each, main thread p95 old 7.2, Metal 31.6 ms (r17 on cmux19).
+    @Test func liveRowsAFlingLeavesBehindAreDropped() throws {
+        let run = Run(metal: true, height: 520, nodes: Run.fixture(loose: 2_000))
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        let all = run.list.displayed.rows.map(\.key).filter { if case .workspace = $0 { true } else { false } }
+        // What a fling over the whole list leaves when every row spins.
+        metal.liveRows = Set(all)
+
+        let middle = try run.row(.workspace(WorkspaceID("w1000")))
+        run.scroll(toY: middle.y)
+        metal.flush()
+        #expect(metal.counters.windowMoves > 0, "a scroll a thousand rows down did not move the held rows")
+
+        let layout = run.list.displayed
+        let outside = metal.liveRows.filter { layout.position(of: $0).map { !metal.held.rows.contains($0) } ?? true }
+        #expect(outside.isEmpty, "\(outside.count) live rows past the held ones (\(metal.held.rows)) are still live")
+        #expect(metal.liveRows.count <= metal.held.rows.count,
+                "\(metal.liveRows.count) live rows, the Metal list holds \(metal.held.rows.count)")
+        #expect(metal.liveEnds.keys.allSatisfy { metal.held.rows.contains(layout.position(of: $0) ?? -1) },
+                "a dropped live row still has an end time")
+        // The rows kept with a view are the ones near the screen, not every live row the list ever had.
+        let kept = metal.keptKeys(run.list)
+        #expect(kept.count < 40, "\(kept.count) rows keep a view mid-list")
+    }
+
     /// The Metal list holds the layout's rows near the visible ones, at their own y, and draws every visible row.
     private func expectHeld(_ run: Run, _ metal: SidebarMetalList, _ moment: String) throws {
         let ids = try #require(run.metalRows())
