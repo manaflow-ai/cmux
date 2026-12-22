@@ -58,8 +58,13 @@ internal data class TerminalStroke(val key: String = "", val text: String = "", 
 
     fun using(flags: Int): TerminalStroke {
         val combined = mods or flags
-        if (combined and terminalCommand != 0 && key in listOf("left", "right")) {
-            return TerminalStroke(text = if (key == "left") "a" else "e",
+        if (combined and terminalCommand != 0 && key in listOf("backspace", "delete", "left", "right")) {
+            val lineEdit = when (key) {
+                "backspace", "delete" -> "u"
+                "left" -> "a"
+                else -> "e"
+            }
+            return TerminalStroke(text = lineEdit,
                 mods = (combined or terminalControl) and terminalCommand.inv())
         }
         if (text.length > 1) return this
