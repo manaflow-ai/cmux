@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
-import type { HelperAppsRun, HelperAppWire } from "../ops";
+import type { HelperAppsRun } from "../ops";
 import { HELPER_APPS_KEY, helperAppsQuery } from "../sectionQueries";
 import { t } from "../strings";
 
