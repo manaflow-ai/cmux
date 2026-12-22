@@ -38,8 +38,7 @@ swift_config="release"
 [[ "${CMUX_REMOTE_LAYER_SAMPLE_ALLOW_NON_DARWIN:-0}" == "1" || "$(uname -s)" == Darwin ]] || skip "not a Mac"
 package="${SRCROOT:?}/Packages/Shared/CmuxRemoteLayerKit"
 scratch="${TARGET_TEMP_DIR:?}/remote-layer-sample"
-arch="arm64"
-[[ " ${ARCHS:-arm64} " == *" arm64 "* ]] || arch="${ARCHS%% *}"
+read -r -a archs <<< "${ARCHS:-arm64}"
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 xcrun_bin="${CMUX_XCRUN:-/usr/bin/xcrun}"
@@ -48,7 +47,7 @@ strip_rpaths_tool="${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-$(cd "$(dirname "${BASH_S
 
 input_key="$(
   {
-    printf 'v2\narch=%s\nconfig=%s\nidentity=%s\nscript=%s\n' "$arch" "$swift_config" "$identity" "$(sha256_stdin < "${BASH_SOURCE[0]}")"
+    printf 'v3\narchs=%s\nconfig=%s\nidentity=%s\nscript=%s\n' "${archs[*]}" "$swift_config" "$identity" "$(sha256_stdin < "${BASH_SOURCE[0]}")"
     env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
       "$xcrun_bin" swift --version 2>&1 || true
     (
@@ -68,21 +67,33 @@ fi
 
 rm -f "$key_file" "$stamp"
 # Xcode's build settings would steer SwiftPM (SDKROOT, the arch lists, CC): build in a clean environment.
-log="$scratch.log"
-mkdir -p "$scratch"
-if ! env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
-  "$xcrun_bin" swift build -c "$swift_config" --arch "$arch" --product cmux-remote-layer-sample \
-  --package-path "$package" --scratch-path "$scratch" \
-  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$package/RemoteLayerSample-Info.plist" >"$log" 2>&1; then
-  tail -20 "$log" >&2 || true
-  skip "swift build failed (log: $log)"
-fi
-built="$scratch/$arch-apple-macosx/$swift_config/cmux-remote-layer-sample"
-[[ -x "$built" ]] || built="$scratch/$swift_config/cmux-remote-layer-sample"
-[[ -x "$built" ]] || skip "no built executable under $scratch"
+# The release job thins this app for each CPU. Keep SwiftPM's configuration
+# symlink separate per slice, then sign the combined executable once.
+slices=()
+for arch in "${archs[@]}"; do
+  arch_scratch="$scratch/$arch"
+  log="$arch_scratch.log"
+  mkdir -p "$arch_scratch"
+  if ! env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
+    "$xcrun_bin" swift build -c "$swift_config" --arch "$arch" --product cmux-remote-layer-sample \
+    --package-path "$package" --scratch-path "$arch_scratch" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$package/RemoteLayerSample-Info.plist" >"$log" 2>&1; then
+    tail -20 "$log" >&2 || true
+    skip "swift build failed (log: $log)"
+  fi
+  built="$arch_scratch/$arch-apple-macosx/$swift_config/cmux-remote-layer-sample"
+  [[ -x "$built" ]] || built="$arch_scratch/$swift_config/cmux-remote-layer-sample"
+  [[ -x "$built" ]] || skip "no built executable under $arch_scratch"
+  slices+=("$built")
+done
 rm -rf "$dest"
 mkdir -p "$dest"
-cp "$built" "$dest/cmux-remote-layer-sample"
+if [[ ${#slices[@]} -eq 1 ]]; then
+  cp "${slices[0]}" "$dest/cmux-remote-layer-sample"
+else
+  "${CMUX_LIPO:-/usr/bin/lipo}" -create "${slices[@]}" -output "$dest/cmux-remote-layer-sample" ||
+    skip "could not combine sample helper architectures"
+fi
 # SwiftPM release/debug builds can record the build host MetalToolchain / Xcode toolchain LC_RPATH
 # (e.g. .../MetalToolchain/mounts/<UUID>/Metal.xctoolchain/usr/lib/swift-6.2/macosx), which fails
 # scripts/verify-bundle-load-commands.sh during Nightly/RC/Release signed-app verification.

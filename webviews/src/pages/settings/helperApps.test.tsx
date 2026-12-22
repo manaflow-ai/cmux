@@ -48,7 +48,7 @@ test("Helper Apps is a Settings card", () => {
 
 test("the sample helper comes first, marked as part of cmux, then the added ones with their path", async () => {
   await open();
-  expect(rowIDs()).toEqual(["cmux.sample", "7WLXT3NR37.dev.example.clock"]);
+  expect(rowIDs()).toEqual(["cmux.sample", "7WLXT3NR37.dev.example.clock", "folder:Notes.app"]);
   const sample = card().querySelector<HTMLElement>('[data-helper-app="cmux.sample"]')!;
   expect(sample.textContent).toContain("Sample Helper");
   expect(sample.querySelector("[data-helper-app-detail]")!.textContent).toBe("Comes with cmux");
@@ -70,7 +70,28 @@ test("Remove takes an added helper out; the sample has no Remove", async () => {
   await click(button("7WLXT3NR37.dev.example.clock", "remove")!);
   await settle();
   expect(page!.provider.helperAppRuns).toEqual([{ action: "remove", id: "7WLXT3NR37.dev.example.clock" }]);
-  expect(rowIDs()).toEqual(["cmux.sample"]);
+  expect(rowIDs()).toEqual(["cmux.sample", "folder:Notes.app"]);
+});
+
+// A helper put in the helpers folder is listed with its path; Open forwards its id (the app asks on its card
+// before it runs); it has no Remove, since nothing was added.
+test("a helper in the helpers folder opens by its id and has no Remove", async () => {
+  await open();
+  const row = card().querySelector<HTMLElement>('[data-helper-app="folder:Notes.app"]')!;
+  expect(row.querySelector("[data-helper-app-detail]")!.textContent).toContain("cmux-next/helpers/Notes.app");
+  expect(button("folder:Notes.app", "remove")).toBeNull();
+  await click(button("folder:Notes.app", "open")!);
+  await settle();
+  expect(page!.provider.helperAppRuns).toEqual([{ action: "open", id: "folder:Notes.app" }]);
+});
+
+test("Show Helpers Folder asks the app to show the folder", async () => {
+  await open();
+  const show = card().querySelector<HTMLButtonElement>('[data-helper-apps-action="folder"]')!;
+  expect(show.textContent).toBe("Show Helpers Folder");
+  await click(show);
+  await settle();
+  expect(page!.provider.helperAppRuns).toEqual([{ action: "folder" }]);
 });
 
 test("no helper: one line; cmux not up: one line", async () => {

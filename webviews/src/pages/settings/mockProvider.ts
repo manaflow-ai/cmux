@@ -1894,10 +1894,14 @@ export class MockSettingsProvider {
   }
 
   /** Open leaves the list as it is; Remove takes an added helper out of it. The sample is not removed. */
-  private runHelperApp(run: HelperAppsRun): { error?: string } {
+  private runHelperApp(run: HelperAppsRun): { error?: string; path?: string } {
+    if (run.action === "folder") {
+      this.helperAppRuns.push(run);
+      return { path: "~/Library/Application Support/cmux-next/helpers" };
+    }
     const helpers = this.helperApps.helpers ?? [];
     const helper = helpers.find((row) => row.id === run.id);
-    if (!helper || (run.action === "remove" && helper.bundled))
+    if (!helper || (run.action === "remove" && (helper.bundled || helper.inFolder)))
       throw new ProtocolError(ProtocolErrorCode.invalidParams, "helpers.not_found");
     this.helperAppRuns.push(run);
     if (run.action === "remove")
@@ -3875,6 +3879,13 @@ export function mockHelperApps(): HelperAppsState {
         bundled: true,
       },
       { id: "7WLXT3NR37.dev.example.clock", name: "Clock", path: "/Applications/Clock.app", bundled: false },
+      {
+        id: "folder:Notes.app",
+        name: "Notes",
+        path: "~/Library/Application Support/cmux-next/helpers/Notes.app/Contents/MacOS/Notes",
+        bundled: false,
+        inFolder: true,
+      },
     ],
   };
 }
