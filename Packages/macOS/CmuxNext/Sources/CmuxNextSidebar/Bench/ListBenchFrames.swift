@@ -29,6 +29,10 @@ final class ListBenchFrames {
         /// does not tell a change done in one heavy frame from the same work spread over two (n5000 pin, r17: Metal
         /// CPU p95 42 ms against 32, with fewer frames over 16 ms and a lower p99).
         var cpuTotalMs = 0.0, cpuOver16 = 0
+        /// The main thread's mean time in the frame each timed action ran in and the frames after it (index 0 is the
+        /// action's own frame), and the heaviest action frame: whether a change's work lands in one frame or spreads
+        /// over the next ones (`markAction`).
+        var actionCpu: [Double] = [], actionCpuMax = 0.0
         var blankFrames = 0
         var refreshMs = 0.0
     }
@@ -47,6 +51,8 @@ final class ListBenchFrames {
     private var recording = false
     private var intervals: [Double] = []
     private var cpu: [Double] = []
+    /// The index in `cpu` of each timed action's frame (`markAction`).
+    private var actionFrames: [Int] = []
     private var blankFrames = 0
     /// The refresh interval the link reports (`targetTimestamp - timestamp`), seconds.
     private(set) var refresh: Double = 1.0 / 120.0
@@ -89,6 +95,7 @@ final class ListBenchFrames {
     func beginRecording() {
         intervals.removeAll(keepingCapacity: true)
         cpu.removeAll(keepingCapacity: true)
+        actionFrames.removeAll(keepingCapacity: true)
         blankFrames = 0
         firstReady = nil
         // The last tick's timestamp stays: work done before the next tick (a load, a lift) is that tick's interval.
@@ -116,6 +123,8 @@ final class ListBenchFrames {
             cpuP50: Self.percentile(cpu, 0.5), cpuP95: Self.percentile(cpu, 0.95),
             cpuP99: Self.percentile(cpu, 0.99), cpuMax: cpu.max() ?? 0,
             cpuTotalMs: cpu.reduce(0, +), cpuOver16: cpu.filter { $0 > 16 }.count,
+            actionCpu: Self.afterActions(cpu, actionFrames, frames: 4),
+            actionCpuMax: actionFrames.compactMap { $0 < cpu.count ? cpu[$0] : nil }.max() ?? 0,
             blankFrames: blankFrames, refreshMs: refreshMs)
     }
 
@@ -142,6 +151,20 @@ final class ListBenchFrames {
             let finished = self.finished
             self.finished = nil
             finished?.resume()
+        }
+    }
+
+    /// An action runs in this tick's step, after the meter: its work is in the CPU the next tick measures.
+    func markAction() {
+        if recording { actionFrames.append(cpu.count) }
+    }
+
+    /// The mean of `cpu` at each offset 0 ..< `frames` from the action frames, over the actions that have that frame.
+    static func afterActions(_ cpu: [Double], _ actions: [Int], frames: Int) -> [Double] {
+        guard !actions.isEmpty else { return [] }
+        return (0..<frames).map { offset in
+            let values = actions.compactMap { $0 + offset < cpu.count ? cpu[$0 + offset] : nil }
+            return values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
         }
     }
 
@@ -193,6 +216,8 @@ extension ListBenchRecord {
         counters["refreshMs"] = summary.refreshMs
         counters["mainCpuTotalMs"] = summary.cpuTotalMs
         counters["mainCpuOver16"] = Double(summary.cpuOver16)
+        for (offset, ms) in summary.actionCpu.enumerated() { counters["actionCpu\(offset)"] = ms }
+        if !summary.actionCpu.isEmpty { counters["actionCpuMax"] = summary.actionCpuMax }
     }
 }
 #endif

@@ -17,5 +17,30 @@ struct ListBenchFramesSummaryTests {
         #expect(record.counters["mainCpuTotalMs"] == 412.5)
         #expect(record.counters["mainCpuOver16"] == 7)
     }
+
+    /// Each timed action's frame and the frames after it, averaged over the actions: one heavy frame per action reads
+    /// as a high offset 0 and a quiet offset 1; the same work spread over two frames reads as two moderate ones.
+    @Test func aRecordCarriesTheFramesAfterEachAction() {
+        // Two actions, in frames 1 and 4: 30 then 10 ms after the first, 20 then 0 after the second; the first's
+        // fourth frame is the second's own, and the second has no fourth frame.
+        let cpu = [1.0, 30, 10, 2, 20, 0, 1]
+        let after = ListBenchFrames.afterActions(cpu, [1, 4], frames: 4)
+        #expect(after == [25, 5, 1.5, 20], "\(after)")
+        #expect(ListBenchFrames.afterActions(cpu, [6], frames: 3) == [1, 0, 0], "an action at the end has no later frames")
+        #expect(ListBenchFrames.afterActions(cpu, [], frames: 3).isEmpty)
+
+        var summary = ListBenchFrames.Summary()
+        summary.actionCpu = after
+        summary.actionCpuMax = 30
+        var record = ListBenchRecord(platform: "mac", renderer: "metal", fixture: "n5000", appearance: "light", phase: "pin")
+        record.take(summary)
+        #expect(record.counters["actionCpu0"] == 25)
+        #expect(record.counters["actionCpu1"] == 5)
+        #expect(record.counters["actionCpu3"] == 20)
+        #expect(record.counters["actionCpuMax"] == 30)
+        var none = ListBenchRecord(platform: "mac", renderer: "old", fixture: "n50", appearance: "dark", phase: "fling")
+        none.take(ListBenchFrames.Summary())
+        #expect(none.counters["actionCpu0"] == nil, "a phase with no timed actions writes no action frames")
+    }
 }
 #endif
