@@ -805,6 +805,20 @@ manaflow-ai/cmux#13742 (comment 6534420678).
     top-level page load (`GET` with `Sec-Fetch-Mode: navigate` and
     `Sec-Fetch-Dest: document`), as desktop browsers and SameSite=Lax allow:
     a sign-in callback loads, an internet page's script can't send requests;
+  - a page that is one of the Mac's own files (`file:///…/report.html`, opened
+    on the phone as `cmux-mac-file://mac/…`) is the Mac's, as a `file:` page on
+    the Mac is (Chromium puts both in the local address space). WebKit calls
+    each of its requests `cross-site`, since its scheme isn't http, so the gate
+    refused every picture, video and API call such a report made to its dev
+    server (2026-12-21). Now a request whose `Origin` is `cmux-mac-file://mac`
+    is not another site's; no web page can send that `Origin`. Its pictures and
+    video send no `Origin`, so on a port a Mac file's page named (the phone
+    forwards the ports it names in its markup, scripts and styles), a cross-site
+    `GET` or `HEAD` with `Sec-Fetch-Mode: no-cors` and `Sec-Fetch-Dest` `image`,
+    `video`, `audio` or `track` passes. While that port forwards, an internet
+    page in another phone tab could show a picture or video from it as well:
+    it can't read the bytes, and could already load the same address as a page.
+    Scripts, styles, frames and calls from another site stay refused;
   - only HTTP/1.x request heads pass: TLS (`https://localhost`, whose Mac
     certificate this iPhone doesn't trust anyway) and other protocols are
     refused, and so is a chunked request body (WebKit sends none);
@@ -815,7 +829,10 @@ manaflow-ai/cmux#13742 (comment 6534420678).
   Open on iPhone, a restored tab, a tapped link, Back/Forward), a same-origin
   one, or one to a port already open; a page's script or form can't make the
   phone listen on a new port. A redirect to another loopback port that isn't
-  open yet is refused (the person can type it). One port forwards to one Mac:
+  open yet is refused (the person can type it). A link that opens a new window
+  (`target="_blank"`) opens in the tab, through the same checks. A Mac file's
+  page also opens the ports it names in its own markup, scripts and styles, as
+  the Mac's own page; a port its script builds as it runs is not opened. One port forwards to one Mac:
   while it forwards to one Mac and that Mac's tab shows it, another Mac's tab
   gets the mirror instead.
 - **On the phone.** The listeners are bound to `127.0.0.1` and `[::1]`, so

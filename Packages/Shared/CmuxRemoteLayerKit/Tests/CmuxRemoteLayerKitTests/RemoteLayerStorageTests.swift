@@ -263,6 +263,26 @@ struct RemoteLayerStorageTests {
         for surface in [one, two] { surface.close() }
     }
 
+    /// A SwiftUI helper made with its root view alone: its one pane keeps values as a tab of a factory does, and its
+    /// links leave from that pane.
+    @Test func aOneViewSwiftUIHelperKeepsValuesAndOpensLinks() throws {
+        let shown = Counter.Shown()
+        let helper = RemoteLayerHelper(name: "test", rootView: Counter(shown: shown))
+        let pane = try #require(helper.pane)
+        #expect(pane.view === helper.view)
+        helper.storage.load(.init(values: ["step": 4]))
+        pane.load(.init(scope: .instance, contents: .init(values: ["count": 9]), instance: "tab_one", link: "cmux://tab/tab_one"))
+        pane.view.layoutSubtreeIfNeeded()
+        #expect(shown.count == 9 && shown.step == 4)
+        #expect(pane.link?.absoluteString == "cmux://tab/tab_one")
+        var links: [Message] = []
+        pane.bind { if $0.type == "link.open" { links.append($0) } }
+        helper.cmuxOpensLinks = true
+        pane.open(try #require(URL(string: "https://cmux.com/docs")))
+        #expect(links == [.openLink(.init(url: "https://cmux.com/docs"))])
+        pane.close()
+    }
+
     /// `quit` ends the helper only once its last writes are sent, those its `onWillQuit` made included.
     @Test func quittingSavesWhatOnWillQuitWrote() async throws {
         var pair: [Int32] = [-1, -1]

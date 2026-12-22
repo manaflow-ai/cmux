@@ -141,7 +141,7 @@ public final class RemoteLayerSurface {
     func pause(_ paused: Bool) {
         guard paused != drawingPaused else { return }
         drawingPaused = paused
-        stage.isHidden = paused
+        if paused { window.hideKeepingFocus(stage) } else { stage.isHidden = false }
         if paused {
             // The loop's end callback dies with its observer: a menu still open when the pane hides would otherwise
             // leave hover frozen and keys raw after the pane shows again.
@@ -172,6 +172,12 @@ public final class RemoteLayerSurface {
     }
 
     func send(_ message: RemoteLayerMessage) { emit?(message) }
+
+    /// The helper serving this surface, which sends its links to cmux (``open(_:background:)``); set when it opens.
+    weak var linkHelper: RemoteLayerHelper?
+
+    /// Whether this surface reaches cmux now (a pane is connected and showing it).
+    var isConnected: Bool { emit != nil }
 
     /// The tab's title the helper set last (nil: none, the tab shows ``name``): each pane that connects gets it, so a
     /// title set before ``run()`` or between panes is not lost.
