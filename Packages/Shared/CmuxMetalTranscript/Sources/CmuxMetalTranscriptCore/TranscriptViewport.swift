@@ -48,8 +48,52 @@ public final class TranscriptViewport {
     public func setOffset(_ newOffset: Double, byReader: Bool) {
         offset = min(max(0, newOffset), maxOffset)
         guard byReader else { return }
+        jump = nil
         followsBottom = isAtBottom
         readerMoves &+= 1
+    }
+
+    // MARK: Jumps
+
+    /// The jump under way (``reveal(note:inItem:still:now:)``).
+    private var jump: JumpGlide?
+    public var isJumping: Bool { jump != nil }
+
+    /// Rides to note `number` of item `id`, just far enough to show it whole (`scrollIntoView`'s "nearest"), as the page does
+    /// for a click on its number. `still`: at once (Reduce Motion). Nothing when it shows already.
+    public func reveal(note number: String, inItem id: String, still: Bool, now: Double = ProcessInfo.processInfo.systemUptime) {
+        guard let index = document.items.firstIndex(where: { $0.id == id }),
+              let leaf = document.items[index].leaves?.firstIndex(where: { $0.marks.contains { $0.kind == .note(number + ".") } }),
+              let place = place(ofLeaf: Int32(leaf), in: index) else { return }
+        let above = place.lowerBound < offset, below = place.upperBound > offset + height
+        guard above != below else { return }
+        readerMoves &+= 1
+        followsBottom = false
+        jump = JumpGlide(item: id, leaf: Int32(leaf), above: above, from: offset, distance: target(place, above: above) - offset, now: now, still: still)
+    }
+
+    /// Where leaf `leaf` of item `index` lies, its room over it aside.
+    private func place(ofLeaf leaf: Int32, in index: Int) -> ClosedRange<Double>? {
+        guard let block = document.itemRange(ofItem: index).first(where: { document.blocks[$0].extra == leaf }) else { return nil }
+        _ = document.laidBlock(block)
+        let top = document.top(of: block), room = Double(document.items[index].leaves?[Int(leaf)].above ?? 0)
+        return (top + room)...max(top + room, top + document.heights.height(block))
+    }
+
+    private func target(_ place: ClosedRange<Double>, above: Bool) -> Double {
+        // One taller than the view shows its nearer end.
+        let fits = place.upperBound - place.lowerBound <= height
+        return min(maxOffset, max(0, above == fits ? place.lowerBound : place.upperBound - height))
+    }
+
+    /// Moves the view along its jump, once a frame.
+    func ride(now: Double = ProcessInfo.processInfo.systemUptime) {
+        guard var ride = jump else { return }
+        guard let index = document.items.firstIndex(where: { $0.id == ride.item }), let place = place(ofLeaf: ride.leaf, in: index) else { jump = nil; return }
+        let next = ride.step(offset, to: target(place, above: ride.above), now: now)
+        offset = min(max(0, next.offset), maxOffset)
+        jump = next.done ? nil : ride
+        if next.done { followsBottom = isAtBottom }
     }
 
     /// How many times the reader moved the view (a scroll, a drag, a disclosure they pressed): a host that placed the
@@ -240,6 +284,7 @@ public final class TranscriptViewport {
     /// its layout, so a frame never shows a blank row.
     public func frame() -> (blocks: [VisibleBlock], syncLayouts: Int) {
         guard document.blockCount > 0, height > 0 else { lastFrameVisible = []; return ([], 0) }
+        ride()
         var syncLayouts = 0
         var pieces = document.pieces(in: offset, height: height)
         // Words that read the time (a message's age) are laid out again once they went stale.

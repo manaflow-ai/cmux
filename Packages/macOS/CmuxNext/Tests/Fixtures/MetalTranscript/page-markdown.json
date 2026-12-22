@@ -1,0 +1,4007 @@
+{
+ "blocks": [
+  {
+   "name": "paragraph",
+   "text": "The shed is dry.",
+   "row": {
+    "id": "paragraph",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": "The shed is dry."
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 1",
+   "text": "# Garden",
+   "row": {
+    "id": "heading 1",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "h",
+      "n": 1,
+      "i": "Garden"
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 2",
+   "text": "## Beds",
+   "row": {
+    "id": "heading 2",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "h",
+      "n": 2,
+      "i": "Beds"
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 3",
+   "text": "### North bed",
+   "row": {
+    "id": "heading 3",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "h",
+      "n": 3,
+      "i": "North bed"
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 5",
+   "text": "##### Small print",
+   "row": {
+    "id": "heading 5",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "h",
+      "n": 4,
+      "i": "Small print"
+     }
+    ]
+   }
+  },
+  {
+   "name": "rule",
+   "text": "Above the hedge.\n\n---\n\nBelow it.",
+   "row": {
+    "id": "rule",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": "Above the hedge."
+     },
+     {
+      "b": "hr"
+     },
+     {
+      "b": "p",
+      "i": "Below it."
+     }
+    ]
+   }
+  },
+  {
+   "name": "quote",
+   "text": "> Water early.\n>\n> Twice in a dry week.",
+   "row": {
+    "id": "quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "Water early."
+       },
+       {
+        "b": "p",
+        "i": "Twice in a dry week."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "bullets",
+   "text": "- oak\n- elm\n  - wych elm\n- ash",
+   "row": {
+    "id": "bullets",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "oak"
+       },
+       {
+        "i": "elm",
+        "c": [
+         {
+          "b": "l",
+          "items": [
+           {
+            "i": "wych elm"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "i": "ash"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "numbers",
+   "text": "3. dig\n4. plant",
+   "row": {
+    "id": "numbers",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "n": 3,
+      "items": [
+       {
+        "i": "dig"
+       },
+       {
+        "i": "plant"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tasks",
+   "text": "- [x] rake\n- [ ] prune",
+   "row": {
+    "id": "tasks",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "rake",
+        "task": true
+       },
+       {
+        "i": "prune",
+        "task": false
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "table",
+   "text": "| Bed | Plants |\n| :-- | --: |\n| north | 12 |\n| south | **9** |",
+   "row": {
+    "id": "table",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "t",
+      "align": [
+       "l",
+       "r"
+      ],
+      "head": [
+       "Bed",
+       "Plants"
+      ],
+      "rows": [
+       [
+        "north",
+        "12"
+       ],
+       [
+        "south",
+        [
+         {
+          "t": "9",
+          "f": 1
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "table without a header",
+   "text": "| | |\n| --- | --- |\n| north | 12 |",
+   "row": {
+    "id": "table without a header",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "t",
+      "rows": [
+       [
+        "north",
+        "12"
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "code",
+   "text": "```swift\nlet beds = 4\nlet paths = 3\n```",
+   "row": {
+    "id": "code",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "swift",
+      "code": "let beds = 4\nlet paths = 3",
+      "label": "Swift",
+      "wrap": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "code without a language",
+   "text": "```\nwater the beds\n```",
+   "row": {
+    "id": "code without a language",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "text",
+      "code": "water the beds",
+      "wrap": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "tree",
+   "text": "```\ngarden\n├── beds\n└── paths\n```",
+   "row": {
+    "id": "tree",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "text",
+      "code": "garden\n├── beds\n└── paths",
+      "as": "tree"
+     }
+    ]
+   }
+  },
+  {
+   "name": "chart",
+   "text": "```mermaid\ngraph LR\n  shed --> beds\n```",
+   "row": {
+    "id": "chart",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "mermaid",
+      "code": "graph LR\n  shed --> beds",
+      "label": "mermaid",
+      "as": "chart"
+     }
+    ]
+   }
+  },
+  {
+   "name": "preview",
+   "text": "```html\n<!doctype html><title>Garden</title><h1>Garden</h1>\n```",
+   "row": {
+    "id": "preview",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "html",
+      "code": "<!doctype html><title>Garden</title><h1>Garden</h1>",
+      "label": "HTML",
+      "panel": true,
+      "as": "preview"
+     }
+    ]
+   }
+  },
+  {
+   "name": "render",
+   "text": "```cmux-render\n<!doctype html><title>Garden</title><h1>Garden</h1>\n```",
+   "row": {
+    "id": "render",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "cmux-render",
+      "code": "<!doctype html><title>Garden</title><h1>Garden</h1>",
+      "label": "cmux-render",
+      "panel": true,
+      "as": "render"
+     }
+    ]
+   }
+  },
+  {
+   "name": "tour",
+   "text": "```cmux-tour\n{\"summary\": \"A small garden.\", \"modules\": [{\"path\": \"beds/\", \"about\": \"What grows\"}]}\n```",
+   "row": {
+    "id": "tour",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "c",
+      "lang": "cmux-tour",
+      "code": "{\"summary\": \"A small garden.\", \"modules\": [{\"path\": \"beds/\", \"about\": \"What grows\"}]}",
+      "label": "cmux-tour",
+      "as": "tour"
+     }
+    ]
+   }
+  },
+  {
+   "name": "math",
+   "text": "$$\na^2 + b^2 = c^2\n$$",
+   "row": {
+    "id": "math",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "m",
+      "tex": "a^2 + b^2 = c^2"
+     }
+    ]
+   }
+  },
+  {
+   "name": "image",
+   "text": "![The shed](/garden/shed.png)",
+   "row": {
+    "id": "image",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "/garden/shed.png",
+        "alt": "The shed",
+        "path": "/garden/shed.png"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two images",
+   "text": "Before: ![](/garden/before.png)\nAfter: ![](/garden/after.png)",
+   "row": {
+    "id": "two images",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "/garden/before.png",
+        "alt": "Before",
+        "path": "/garden/before.png",
+        "cap": "Before"
+       },
+       {
+        "src": "/garden/after.png",
+        "alt": "After",
+        "path": "/garden/after.png",
+        "cap": "After"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an image not found",
+   "text": "![The old gate](/garden/gone.png)",
+   "row": {
+    "id": "an image not found",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "/garden/gone.png",
+        "alt": "The old gate",
+        "path": "/garden/gone.png",
+        "as": "card",
+        "name": "gone.png",
+        "after": "Image unavailable"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an image on the web",
+   "text": "![The gate](https://example.com/gate.png)",
+   "row": {
+    "id": "an image on the web",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "https://example.com/gate.png",
+        "alt": "The gate",
+        "as": "load",
+        "name": "example.com",
+        "word": "Load image"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an image the reply holds",
+   "text": "![A dot](data:image/png;base64,iVBORw0KGgo=)",
+   "row": {
+    "id": "an image the reply holds",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "data:image/png;base64,iVBORw0KGgo=",
+        "alt": "A dot"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "clip",
+   "text": "https://example.com/shed.mp4",
+   "row": {
+    "id": "clip",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "https://example.com/shed.mp4",
+        "alt": "",
+        "kind": "video",
+        "as": "load",
+        "name": "shed.mp4",
+        "after": "example.com",
+        "word": "Load video"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two clips",
+   "text": "![Before](/garden/before.mp4) ![After](/garden/after.mp4)",
+   "row": {
+    "id": "two clips",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "/garden/before.mp4",
+        "alt": "Before",
+        "path": "/garden/before.mp4",
+        "kind": "video",
+        "cap": "Before"
+       },
+       {
+        "src": "/garden/after.mp4",
+        "alt": "After",
+        "path": "/garden/after.mp4",
+        "kind": "video",
+        "cap": "After"
+       }
+      ],
+      "compare": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "words with an image named",
+   "text": "The plan is in `/garden/plan.png` now.",
+   "row": {
+    "id": "words with an image named",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The plan is in ",
+       {
+        "t": "plan.png",
+        "chip": "path",
+        "icon": "file",
+        "path": "/garden/plan.png",
+        "press": "path::/garden/plan.png",
+        "title": "/garden/plan.png"
+       },
+       " now."
+      ]
+     },
+     {
+      "b": "i",
+      "items": [
+       {
+        "src": "/garden/plan.png",
+        "alt": "",
+        "path": "/garden/plan.png"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "footnotes",
+   "text": "Oaks live long[^1], elms less[^2].\n\n[^1]: Some reach a thousand years.\n[^2]: Since the disease.",
+   "row": {
+    "id": "footnotes",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Oaks live long",
+       {
+        "t": "1",
+        "chip": "note"
+       },
+       ", elms less",
+       {
+        "t": "2",
+        "chip": "note"
+       },
+       "."
+      ]
+     },
+     {
+      "b": "f",
+      "items": [
+       {
+        "n": 1,
+        "i": "Some reach a thousand years."
+       },
+       {
+        "n": 2,
+        "i": "Since the disease."
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "spans": [
+  {
+   "name": "bold",
+   "text": "The **shed** is dry.",
+   "row": {
+    "id": "bold",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The ",
+       {
+        "t": "shed",
+        "f": 1
+       },
+       " is dry."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "italic",
+   "text": "The *shed* is dry.",
+   "row": {
+    "id": "italic",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The ",
+       {
+        "t": "shed",
+        "f": 2
+       },
+       " is dry."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "bold and italic",
+   "text": "The ***shed*** is dry.",
+   "row": {
+    "id": "bold and italic",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The ",
+       {
+        "t": "shed",
+        "f": 3
+       },
+       " is dry."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "struck",
+   "text": "The ~~shed~~ is dry.",
+   "row": {
+    "id": "struck",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The ",
+       {
+        "t": "shed",
+        "f": 4
+       },
+       " is dry."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "code",
+   "text": "Run `rake` first.",
+   "row": {
+    "id": "code",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Run ",
+       {
+        "t": "rake",
+        "f": 8
+       },
+       " first."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a line break",
+   "text": "The shed  \nis dry.",
+   "row": {
+    "id": "a line break",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": "The shed\nis dry."
+     }
+    ]
+   }
+  },
+  {
+   "name": "a long word",
+   "text": "Read `beds/north/spring/planting-plan-for-the-first-week` today.",
+   "row": {
+    "id": "a long word",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Read ",
+       {
+        "t": "beds/north/spring/planting-plan-for-the-first-week",
+        "f": 8
+       },
+       " today."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "link",
+   "text": "See [the almanac](https://example.com/almanac).",
+   "row": {
+    "id": "link",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "the almanac",
+        "chip": "web",
+        "href": "https://example.com/almanac"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a styled link",
+   "text": "See [the **big** `almanac`](https://example.com/almanac).",
+   "row": {
+    "id": "a styled link",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "the big almanac",
+        "l": [
+         "the ",
+         {
+          "t": "big",
+          "f": 1
+         },
+         " ",
+         {
+          "t": "almanac",
+          "f": 8
+         }
+        ],
+        "chip": "web",
+        "href": "https://example.com/almanac"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bold link",
+   "text": "See **[the almanac](https://example.com/almanac)**.",
+   "row": {
+    "id": "a bold link",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "the almanac",
+        "f": 1,
+        "chip": "web",
+        "href": "https://example.com/almanac"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bare address",
+   "text": "See https://example.com/almanac now.",
+   "row": {
+    "id": "a bare address",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "https://example.com/almanac",
+        "chip": "web",
+        "href": "https://example.com/almanac"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a site with a mark",
+   "text": "See [the paper](https://arxiv.org/abs/2401.00001).",
+   "row": {
+    "id": "a site with a mark",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "the paper",
+        "chip": "web",
+        "icon": "arxiv",
+        "href": "https://arxiv.org/abs/2401.00001"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a pull request",
+   "text": "See https://github.com/example-org/garden/pull/12 now.",
+   "row": {
+    "id": "a pull request",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "example-org/garden#12",
+        "chip": "ref",
+        "icon": "github",
+        "href": "https://github.com/example-org/garden/pull/12"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bare number",
+   "text": "That is #12.",
+   "row": {
+    "id": "a bare number",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "That is ",
+       {
+        "t": "#12",
+        "chip": "ref",
+        "icon": "github",
+        "href": "https://github.com/example-org/garden/pull/12"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a link to a file",
+   "text": "See [the notes](notes.md).",
+   "row": {
+    "id": "a link to a file",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "See ",
+       {
+        "t": "the notes",
+        "chip": "path",
+        "icon": "file",
+        "path": "notes.md",
+        "press": "path::notes.md",
+        "title": "notes.md"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "path",
+   "text": "Open /garden/beds/north.md now.",
+   "row": {
+    "id": "path",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "north.md",
+        "chip": "path",
+        "icon": "file",
+        "path": "/garden/beds/north.md",
+        "press": "path::/garden/beds/north.md",
+        "title": "/garden/beds/north.md"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a path in code",
+   "text": "Open `/garden/beds/north.swift` now.",
+   "row": {
+    "id": "a path in code",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "north.swift",
+        "chip": "path",
+        "icon": "code",
+        "path": "/garden/beds/north.swift",
+        "press": "path::/garden/beds/north.swift",
+        "title": "/garden/beds/north.swift"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a path with its line",
+   "text": "Open `/garden/beds/north.swift:12` now.",
+   "row": {
+    "id": "a path with its line",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "north.swift:12",
+        "chip": "path",
+        "icon": "code",
+        "path": "/garden/beds/north.swift",
+        "press": "path:12:/garden/beds/north.swift",
+        "title": "/garden/beds/north.swift"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "folder",
+   "text": "Open `/garden/beds/` now.",
+   "row": {
+    "id": "folder",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "beds",
+        "chip": "path",
+        "icon": "folder",
+        "path": "/garden/beds/",
+        "press": "path::/garden/beds/",
+        "title": "/garden/beds/"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a file outside",
+   "text": "Open `/meadow/plan.txt` now.",
+   "row": {
+    "id": "a file outside",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "plan.txt",
+        "chip": "outside",
+        "icon": "file",
+        "path": "/meadow/plan.txt",
+        "press": "path::/meadow/plan.txt",
+        "title": "Outside this project\n/meadow/plan.txt"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a file that is missing",
+   "text": "Open `/garden/gone.txt` now.",
+   "row": {
+    "id": "a file that is missing",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": "Open /garden/gone.txt now."
+     }
+    ]
+   }
+  },
+  {
+   "name": "a file by its name",
+   "text": "In `/garden/beds/north.md` and `south.md`.",
+   "row": {
+    "id": "a file by its name",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "In ",
+       {
+        "t": "north.md",
+        "chip": "path",
+        "icon": "file",
+        "path": "/garden/beds/north.md",
+        "press": "path::/garden/beds/north.md",
+        "title": "/garden/beds/north.md"
+       },
+       " and ",
+       {
+        "t": "south.md",
+        "chip": "path",
+        "icon": "file",
+        "path": "/garden/beds/south.md",
+        "press": "path::/garden/beds/south.md",
+        "title": "/garden/beds/south.md"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an app link",
+   "text": "Open [the chat](cmux://session/unlisted-chat).",
+   "row": {
+    "id": "an app link",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "the chat",
+        "chip": "app",
+        "href": "cmux://session/unlisted-chat"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a named place",
+   "text": "Open cmux://workspace/ws_0123456789abcdef0123456789abcdef now.",
+   "row": {
+    "id": "a named place",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "Beds",
+        "chip": "place",
+        "icon": "workspace",
+        "href": "cmux://workspace/ws_0123456789abcdef0123456789abcdef",
+        "after": "shed",
+        "copy": "cmux://workspace/ws_0123456789abcdef0123456789abcdef"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a labelled place",
+   "text": "Open [the beds](cmux://workspace/ws_0123456789abcdef0123456789abcdef) now.",
+   "row": {
+    "id": "a labelled place",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "the beds",
+        "chip": "place",
+        "icon": "workspace",
+        "href": "cmux://workspace/ws_0123456789abcdef0123456789abcdef",
+        "after": "shed"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a listed chat",
+   "text": "Open cmux://session/chat-beds now.",
+   "row": {
+    "id": "a listed chat",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Open ",
+       {
+        "t": "Water the beds",
+        "chip": "place",
+        "icon": "agent:codex",
+        "href": "cmux://session/chat-beds",
+        "copy": "cmux://session/chat-beds"
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a started chat",
+   "text": "Water the beds is running.",
+   "row": {
+    "id": "a started chat",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       {
+        "t": "Water the beds",
+        "chip": "session",
+        "press": "session:chat-beds"
+       },
+       " is running."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a chat by its name",
+   "text": "Ask `shed/water` about it.",
+   "row": {
+    "id": "a chat by its name",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Ask ",
+       {
+        "t": "shed/water",
+        "f": 8,
+        "chip": "session",
+        "press": "session:chat-water"
+       },
+       " about it."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a helper",
+   "text": "Ask `3fa85f64-5717-4562-b3fc-2c963f66afa6` about it.",
+   "row": {
+    "id": "a helper",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Ask ",
+       {
+        "t": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "chip": "helper",
+        "icon": "agent:claude",
+        "press": "helper:3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "title": "Digger\nDigs the beds"
+       },
+       " about it."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a helper by its link",
+   "text": "Ask [the digger](conversation://3fa85f64-5717-4562-b3fc-2c963f66afa6).",
+   "row": {
+    "id": "a helper by its link",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Ask ",
+       {
+        "t": "the digger",
+        "chip": "helper",
+        "icon": "agent:claude",
+        "press": "helper:3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "title": "Digger\nDigs the beds"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a provider's file",
+   "text": "It gave `libfile_0123456789abcdef` back.",
+   "row": {
+    "id": "a provider's file",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "It gave ",
+       {
+        "t": "libfile_01234567…",
+        "chip": "foreign",
+        "icon": "security.lock",
+        "after": "can't be opened here"
+       },
+       " back."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an image in a line",
+   "text": "Look at ![the gate](/garden/gate.png) first.",
+   "row": {
+    "id": "an image in a line",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Look at ",
+       {
+        "t": "",
+        "pic": {
+         "src": "/garden/gate.png",
+         "alt": "the gate",
+         "path": "/garden/gate.png"
+        }
+       },
+       " first."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "ask",
+   "text": "Waiting for [your answer](cmux://needs-you/ask-1).",
+   "row": {
+    "id": "ask",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Waiting for ",
+       {
+        "t": "your answer",
+        "chip": "ask",
+        "icon": "status.question",
+        "press": "ask:acpmux:ask-1"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "annotation",
+   "text": "Done with :cmux-annotation{index=\"1\" id=\"note-1\"}.",
+   "row": {
+    "id": "annotation",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Done with ",
+       {
+        "t": "Annotation 1",
+        "chip": "annotation",
+        "press": "annotation:1:note-1"
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "time",
+   "text": "It ended at 2026-12-01T09:30:00Z.",
+   "row": {
+    "id": "time",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "It ended at ",
+       {
+        "t": "2026-12-01T09:30:00Z",
+        "chip": "time",
+        "at": 1796117400000
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "math",
+   "text": "It is $a + b$ wide.",
+   "row": {
+    "id": "math",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "It is ",
+       {
+        "t": "$a + b$",
+        "tex": "a + b"
+       },
+       " wide."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "math on its own line",
+   "text": "It is $$a + b$$ wide.",
+   "row": {
+    "id": "math on its own line",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "It is ",
+       {
+        "t": "$$a + b$$",
+        "tex": "a + b",
+        "block": true
+       },
+       " wide."
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "nested": [
+  {
+   "name": "paragraph in an item",
+   "text": "- An item.\n\n  The shed is dry.",
+   "row": {
+    "id": "paragraph in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "p",
+          "i": "The shed is dry."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "paragraph in a quote",
+   "text": "> A quote.\n>\n> The shed is dry.",
+   "row": {
+    "id": "paragraph in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "p",
+        "i": "The shed is dry."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "paragraph in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > The shed is dry.",
+   "row": {
+    "id": "paragraph in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "p",
+            "i": "The shed is dry."
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "paragraph in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   The shed is dry.",
+   "row": {
+    "id": "paragraph in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "p",
+            "i": "The shed is dry."
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 2 in an item",
+   "text": "- An item.\n\n  ## Beds",
+   "row": {
+    "id": "heading 2 in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "h",
+          "n": 2,
+          "i": "Beds"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 2 in a quote",
+   "text": "> A quote.\n>\n> ## Beds",
+   "row": {
+    "id": "heading 2 in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "h",
+        "n": 2,
+        "i": "Beds"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 2 in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > ## Beds",
+   "row": {
+    "id": "heading 2 in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "h",
+            "n": 2,
+            "i": "Beds"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "heading 2 in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   ## Beds",
+   "row": {
+    "id": "heading 2 in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "h",
+            "n": 2,
+            "i": "Beds"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "quote in an item",
+   "text": "- An item.\n\n  > Water early.\n  >\n  > Twice in a dry week.",
+   "row": {
+    "id": "quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "Water early."
+           },
+           {
+            "b": "p",
+            "i": "Twice in a dry week."
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "quote in a quote",
+   "text": "> A quote.\n>\n> > Water early.\n> >\n> > Twice in a dry week.",
+   "row": {
+    "id": "quote in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "q",
+        "c": [
+         {
+          "b": "p",
+          "i": "Water early."
+         },
+         {
+          "b": "p",
+          "i": "Twice in a dry week."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "quote in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > > Water early.\n  > >\n  > > Twice in a dry week.",
+   "row": {
+    "id": "quote in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "q",
+            "c": [
+             {
+              "b": "p",
+              "i": "Water early."
+             },
+             {
+              "b": "p",
+              "i": "Twice in a dry week."
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "quote in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   > Water early.\n>   >\n>   > Twice in a dry week.",
+   "row": {
+    "id": "quote in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "q",
+            "c": [
+             {
+              "b": "p",
+              "i": "Water early."
+             },
+             {
+              "b": "p",
+              "i": "Twice in a dry week."
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "bullets in an item",
+   "text": "- An item.\n\n  - oak\n  - elm\n    - wych elm\n  - ash",
+   "row": {
+    "id": "bullets in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "l",
+          "items": [
+           {
+            "i": "oak"
+           },
+           {
+            "i": "elm",
+            "c": [
+             {
+              "b": "l",
+              "items": [
+               {
+                "i": "wych elm"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "i": "ash"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "bullets in a quote",
+   "text": "> A quote.\n>\n> - oak\n> - elm\n>   - wych elm\n> - ash",
+   "row": {
+    "id": "bullets in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "oak"
+         },
+         {
+          "i": "elm",
+          "c": [
+           {
+            "b": "l",
+            "items": [
+             {
+              "i": "wych elm"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "i": "ash"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "bullets in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > - oak\n  > - elm\n  >   - wych elm\n  > - ash",
+   "row": {
+    "id": "bullets in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "l",
+            "items": [
+             {
+              "i": "oak"
+             },
+             {
+              "i": "elm",
+              "c": [
+               {
+                "b": "l",
+                "items": [
+                 {
+                  "i": "wych elm"
+                 }
+                ]
+               }
+              ]
+             },
+             {
+              "i": "ash"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "bullets in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   - oak\n>   - elm\n>     - wych elm\n>   - ash",
+   "row": {
+    "id": "bullets in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "l",
+            "items": [
+             {
+              "i": "oak"
+             },
+             {
+              "i": "elm",
+              "c": [
+               {
+                "b": "l",
+                "items": [
+                 {
+                  "i": "wych elm"
+                 }
+                ]
+               }
+              ]
+             },
+             {
+              "i": "ash"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "numbers in an item",
+   "text": "- An item.\n\n  3. dig\n  4. plant",
+   "row": {
+    "id": "numbers in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "l",
+          "n": 3,
+          "items": [
+           {
+            "i": "dig"
+           },
+           {
+            "i": "plant"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "numbers in a quote",
+   "text": "> A quote.\n>\n> 3. dig\n> 4. plant",
+   "row": {
+    "id": "numbers in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "n": 3,
+        "items": [
+         {
+          "i": "dig"
+         },
+         {
+          "i": "plant"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "numbers in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > 3. dig\n  > 4. plant",
+   "row": {
+    "id": "numbers in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "l",
+            "n": 3,
+            "items": [
+             {
+              "i": "dig"
+             },
+             {
+              "i": "plant"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "numbers in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   3. dig\n>   4. plant",
+   "row": {
+    "id": "numbers in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "l",
+            "n": 3,
+            "items": [
+             {
+              "i": "dig"
+             },
+             {
+              "i": "plant"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tasks in an item",
+   "text": "- An item.\n\n  - [x] rake\n  - [ ] prune",
+   "row": {
+    "id": "tasks in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "l",
+          "items": [
+           {
+            "i": "rake",
+            "task": true
+           },
+           {
+            "i": "prune",
+            "task": false
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tasks in a quote",
+   "text": "> A quote.\n>\n> - [x] rake\n> - [ ] prune",
+   "row": {
+    "id": "tasks in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "rake",
+          "task": true
+         },
+         {
+          "i": "prune",
+          "task": false
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tasks in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > - [x] rake\n  > - [ ] prune",
+   "row": {
+    "id": "tasks in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "l",
+            "items": [
+             {
+              "i": "rake",
+              "task": true
+             },
+             {
+              "i": "prune",
+              "task": false
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tasks in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   - [x] rake\n>   - [ ] prune",
+   "row": {
+    "id": "tasks in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "l",
+            "items": [
+             {
+              "i": "rake",
+              "task": true
+             },
+             {
+              "i": "prune",
+              "task": false
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "table in an item",
+   "text": "- An item.\n\n  | Bed | Plants |\n  | :-- | --: |\n  | north | 12 |\n  | south | **9** |",
+   "row": {
+    "id": "table in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "t",
+          "align": [
+           "l",
+           "r"
+          ],
+          "head": [
+           "Bed",
+           "Plants"
+          ],
+          "rows": [
+           [
+            "north",
+            "12"
+           ],
+           [
+            "south",
+            [
+             {
+              "t": "9",
+              "f": 1
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "table in a quote",
+   "text": "> A quote.\n>\n> | Bed | Plants |\n> | :-- | --: |\n> | north | 12 |\n> | south | **9** |",
+   "row": {
+    "id": "table in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "t",
+        "align": [
+         "l",
+         "r"
+        ],
+        "head": [
+         "Bed",
+         "Plants"
+        ],
+        "rows": [
+         [
+          "north",
+          "12"
+         ],
+         [
+          "south",
+          [
+           {
+            "t": "9",
+            "f": 1
+           }
+          ]
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "table in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > | Bed | Plants |\n  > | :-- | --: |\n  > | north | 12 |\n  > | south | **9** |",
+   "row": {
+    "id": "table in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "t",
+            "align": [
+             "l",
+             "r"
+            ],
+            "head": [
+             "Bed",
+             "Plants"
+            ],
+            "rows": [
+             [
+              "north",
+              "12"
+             ],
+             [
+              "south",
+              [
+               {
+                "t": "9",
+                "f": 1
+               }
+              ]
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "table in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   | Bed | Plants |\n>   | :-- | --: |\n>   | north | 12 |\n>   | south | **9** |",
+   "row": {
+    "id": "table in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "t",
+            "align": [
+             "l",
+             "r"
+            ],
+            "head": [
+             "Bed",
+             "Plants"
+            ],
+            "rows": [
+             [
+              "north",
+              "12"
+             ],
+             [
+              "south",
+              [
+               {
+                "t": "9",
+                "f": 1
+               }
+              ]
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "code in an item",
+   "text": "- An item.\n\n  ```swift\n  let beds = 4\n  let paths = 3\n  ```",
+   "row": {
+    "id": "code in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "c",
+          "lang": "swift",
+          "code": "let beds = 4\nlet paths = 3",
+          "label": "Swift",
+          "wrap": false
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "code in a quote",
+   "text": "> A quote.\n>\n> ```swift\n> let beds = 4\n> let paths = 3\n> ```",
+   "row": {
+    "id": "code in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "c",
+        "lang": "swift",
+        "code": "let beds = 4\nlet paths = 3",
+        "label": "Swift",
+        "wrap": false
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "code in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > ```swift\n  > let beds = 4\n  > let paths = 3\n  > ```",
+   "row": {
+    "id": "code in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "c",
+            "lang": "swift",
+            "code": "let beds = 4\nlet paths = 3",
+            "label": "Swift",
+            "wrap": false
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "code in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   ```swift\n>   let beds = 4\n>   let paths = 3\n>   ```",
+   "row": {
+    "id": "code in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "c",
+            "lang": "swift",
+            "code": "let beds = 4\nlet paths = 3",
+            "label": "Swift",
+            "wrap": false
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tree in an item",
+   "text": "- An item.\n\n  ```\n  garden\n  ├── beds\n  └── paths\n  ```",
+   "row": {
+    "id": "tree in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "c",
+          "lang": "text",
+          "code": "garden\n├── beds\n└── paths",
+          "as": "tree"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tree in a quote",
+   "text": "> A quote.\n>\n> ```\n> garden\n> ├── beds\n> └── paths\n> ```",
+   "row": {
+    "id": "tree in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "c",
+        "lang": "text",
+        "code": "garden\n├── beds\n└── paths",
+        "as": "tree"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tree in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > ```\n  > garden\n  > ├── beds\n  > └── paths\n  > ```",
+   "row": {
+    "id": "tree in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "c",
+            "lang": "text",
+            "code": "garden\n├── beds\n└── paths",
+            "as": "tree"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tree in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   ```\n>   garden\n>   ├── beds\n>   └── paths\n>   ```",
+   "row": {
+    "id": "tree in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "c",
+            "lang": "text",
+            "code": "garden\n├── beds\n└── paths",
+            "as": "tree"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "math in an item",
+   "text": "- An item.\n\n  $$\n  a^2 + b^2 = c^2\n  $$",
+   "row": {
+    "id": "math in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "m",
+          "tex": "a^2 + b^2 = c^2"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "math in a quote",
+   "text": "> A quote.\n>\n> $$\n> a^2 + b^2 = c^2\n> $$",
+   "row": {
+    "id": "math in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "m",
+        "tex": "a^2 + b^2 = c^2"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "math in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > $$\n  > a^2 + b^2 = c^2\n  > $$",
+   "row": {
+    "id": "math in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "m",
+            "tex": "a^2 + b^2 = c^2"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "math in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   $$\n>   a^2 + b^2 = c^2\n>   $$",
+   "row": {
+    "id": "math in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "m",
+            "tex": "a^2 + b^2 = c^2"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "image in an item",
+   "text": "- An item.\n\n  ![The shed](/garden/shed.png)",
+   "row": {
+    "id": "image in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "i",
+          "items": [
+           {
+            "src": "/garden/shed.png",
+            "alt": "The shed",
+            "path": "/garden/shed.png"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "image in a quote",
+   "text": "> A quote.\n>\n> ![The shed](/garden/shed.png)",
+   "row": {
+    "id": "image in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "i",
+        "items": [
+         {
+          "src": "/garden/shed.png",
+          "alt": "The shed",
+          "path": "/garden/shed.png"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "image in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > ![The shed](/garden/shed.png)",
+   "row": {
+    "id": "image in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "i",
+            "items": [
+             {
+              "src": "/garden/shed.png",
+              "alt": "The shed",
+              "path": "/garden/shed.png"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "image in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   ![The shed](/garden/shed.png)",
+   "row": {
+    "id": "image in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "i",
+            "items": [
+             {
+              "src": "/garden/shed.png",
+              "alt": "The shed",
+              "path": "/garden/shed.png"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "words with an image named in an item",
+   "text": "- An item.\n\n  The plan is in `/garden/plan.png` now.",
+   "row": {
+    "id": "words with an image named in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "p",
+          "i": [
+           "The plan is in ",
+           {
+            "t": "plan.png",
+            "chip": "path",
+            "icon": "file",
+            "path": "/garden/plan.png",
+            "press": "path::/garden/plan.png",
+            "title": "/garden/plan.png"
+           },
+           " now."
+          ]
+         },
+         {
+          "b": "i",
+          "items": [
+           {
+            "src": "/garden/plan.png",
+            "alt": "",
+            "path": "/garden/plan.png"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "words with an image named in a quote",
+   "text": "> A quote.\n>\n> The plan is in `/garden/plan.png` now.",
+   "row": {
+    "id": "words with an image named in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "p",
+        "i": [
+         "The plan is in ",
+         {
+          "t": "plan.png",
+          "chip": "path",
+          "icon": "file",
+          "path": "/garden/plan.png",
+          "press": "path::/garden/plan.png",
+          "title": "/garden/plan.png"
+         },
+         " now."
+        ]
+       },
+       {
+        "b": "i",
+        "items": [
+         {
+          "src": "/garden/plan.png",
+          "alt": "",
+          "path": "/garden/plan.png"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "words with an image named in a quote in an item",
+   "text": "- An item.\n\n  > A quote.\n  >\n  > The plan is in `/garden/plan.png` now.",
+   "row": {
+    "id": "words with an image named in a quote in an item",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": "An item.",
+        "c": [
+         {
+          "b": "q",
+          "c": [
+           {
+            "b": "p",
+            "i": "A quote."
+           },
+           {
+            "b": "p",
+            "i": [
+             "The plan is in ",
+             {
+              "t": "plan.png",
+              "chip": "path",
+              "icon": "file",
+              "path": "/garden/plan.png",
+              "press": "path::/garden/plan.png",
+              "title": "/garden/plan.png"
+             },
+             " now."
+            ]
+           },
+           {
+            "b": "i",
+            "items": [
+             {
+              "src": "/garden/plan.png",
+              "alt": "",
+              "path": "/garden/plan.png"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "words with an image named in an item in a quote",
+   "text": "> A quote.\n>\n> - An item.\n> \n>   The plan is in `/garden/plan.png` now.",
+   "row": {
+    "id": "words with an image named in an item in a quote",
+    "v": 0,
+    "k": "text",
+    "md": [
+     {
+      "b": "q",
+      "c": [
+       {
+        "b": "p",
+        "i": "A quote."
+       },
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": "An item.",
+          "c": [
+           {
+            "b": "p",
+            "i": [
+             "The plan is in ",
+             {
+              "t": "plan.png",
+              "chip": "path",
+              "icon": "file",
+              "path": "/garden/plan.png",
+              "press": "path::/garden/plan.png",
+              "title": "/garden/plan.png"
+             },
+             " now."
+            ]
+           },
+           {
+            "b": "i",
+            "items": [
+             {
+              "src": "/garden/plan.png",
+              "alt": "",
+              "path": "/garden/plan.png"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "others": [
+  {
+   "name": "prompt",
+   "text": "Please do **these** first:\n\n- rake `/garden/beds/`\n- see https://example.com/almanac",
+   "row": {
+    "id": "prompt",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Please do ",
+       {
+        "t": "these",
+        "f": 1
+       },
+       " first:"
+      ]
+     },
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": [
+         "rake ",
+         {
+          "t": "beds",
+          "chip": "path",
+          "icon": "folder",
+          "path": "/garden/beds/",
+          "press": "path::/garden/beds/",
+          "title": "/garden/beds/"
+         }
+        ]
+       },
+       {
+        "i": [
+         "see ",
+         {
+          "t": "https://example.com/almanac",
+          "chip": "web",
+          "href": "https://example.com/almanac"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "message",
+   "text": "The beds are *dry*.\n\n1. Water the north one, in `/garden/beds/north.md`.\n2. Tell me.",
+   "row": {
+    "k": "body",
+    "id": "message",
+    "v": 0,
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The beds are ",
+       {
+        "t": "dry",
+        "f": 2
+       },
+       "."
+      ]
+     },
+     {
+      "b": "l",
+      "n": 1,
+      "items": [
+       {
+        "i": [
+         "Water the north one, in ",
+         {
+          "t": "north.md",
+          "chip": "path",
+          "icon": "file",
+          "path": "/garden/beds/north.md",
+          "press": "path::/garden/beds/north.md",
+          "title": "/garden/beds/north.md"
+         },
+         "."
+        ]
+       },
+       {
+        "i": "Tell me."
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "stream": {
+  "posts": [
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 0,
+    "count": 5,
+    "ops": [
+     {
+      "op": "splice",
+      "at": 0,
+      "remove": 0,
+      "rows": [
+       {
+        "id": "user-1",
+        "v": 0,
+        "k": "prompt",
+        "text": "What is the plan?",
+        "seq": 1
+       },
+       {
+        "id": "worked-user-1",
+        "v": 0,
+        "k": "head",
+        "state": "running",
+        "clock": {
+         "before": "Working for ",
+         "after": "",
+         "base": 1795237201300
+        }
+       },
+       {
+        "id": "assistant-4",
+        "v": 0,
+        "k": "text",
+        "seq": 4,
+        "md": [
+         {
+          "b": "p",
+          "i": [
+           "The plan is in ",
+           {
+            "t": "late.txt",
+            "chip": "path",
+            "icon": "file",
+            "path": "/meadow/late.txt",
+            "press": "path::/meadow/late.txt",
+            "title": "/meadow/late.txt"
+           },
+           ", ",
+           {
+            "t": "read",
+            "f": 1
+           },
+           " it."
+          ]
+         }
+        ]
+       },
+       {
+        "id": "thinking-live",
+        "k": "live",
+        "state": "running",
+        "clock": {
+         "before": "Waiting on the model's next step ",
+         "after": "",
+         "base": 1795237202000
+        },
+        "v": 0
+       },
+       {
+        "id": "end",
+        "v": 0,
+        "k": "end"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 1,
+    "count": 5,
+    "ops": [
+     {
+      "op": "md",
+      "at": 2,
+      "id": "assistant-4",
+      "from": 1,
+      "md": [
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": [
+           "dig the ",
+           {
+            "t": "north",
+            "f": 2
+           },
+           " bed"
+          ]
+         },
+         {
+          "i": "plant"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "op": "splice",
+      "at": 3,
+      "remove": 1,
+      "rows": [
+       {
+        "id": "thinking-live",
+        "k": "live",
+        "state": "running",
+        "label": "Thinking",
+        "v": 1
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 2,
+    "count": 5,
+    "ops": [
+     {
+      "op": "splice",
+      "at": 3,
+      "remove": 1,
+      "rows": [
+       {
+        "id": "thinking-live",
+        "k": "live",
+        "state": "running",
+        "label": "Writing",
+        "v": 2
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 3,
+    "count": 5,
+    "ops": [
+     {
+      "op": "md",
+      "at": 2,
+      "id": "assistant-4",
+      "from": 1,
+      "md": [
+       {
+        "b": "l",
+        "items": [
+         {
+          "i": [
+           "dig the ",
+           {
+            "t": "north",
+            "f": 2
+           },
+           " bed"
+          ]
+         },
+         {
+          "i": "plant oaks"
+         },
+         {
+          "i": "water"
+         }
+        ]
+       },
+       {
+        "b": "t",
+        "head": [
+         "Bed",
+         "Plants"
+        ],
+        "rows": []
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 4,
+    "count": 5,
+    "ops": [
+     {
+      "op": "md",
+      "at": 2,
+      "id": "assistant-4",
+      "from": 2,
+      "md": [
+       {
+        "b": "t",
+        "head": [
+         "Bed",
+         "Plants"
+        ],
+        "rows": [
+         [
+          "north",
+          "12"
+         ],
+         [
+          "south",
+          "9"
+         ]
+        ]
+       },
+       {
+        "b": "c",
+        "lang": "swift",
+        "code": "let beds",
+        "open": true,
+        "label": "Swift"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 5,
+    "count": 5,
+    "ops": [
+     {
+      "op": "md",
+      "at": 2,
+      "id": "assistant-4",
+      "from": 0,
+      "to": 1,
+      "md": [
+       {
+        "b": "p",
+        "i": [
+         "The plan is in ",
+         {
+          "t": "late.txt",
+          "chip": "outside",
+          "icon": "file",
+          "path": "/meadow/late.txt",
+          "press": "path::/meadow/late.txt",
+          "title": "Outside this project\n/meadow/late.txt"
+         },
+         ", ",
+         {
+          "t": "read",
+          "f": 1
+         },
+         " it."
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 6,
+    "count": 5,
+    "ops": [
+     {
+      "op": "code",
+      "at": 2,
+      "id": "assistant-4",
+      "add": " = 4\nlet paths = 3"
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 7,
+    "count": 5,
+    "ops": [
+     {
+      "op": "md",
+      "at": 2,
+      "id": "assistant-4",
+      "from": 3,
+      "md": [
+       {
+        "b": "c",
+        "lang": "swift",
+        "code": "let beds = 4\nlet paths = 3\nlet gates = 1",
+        "label": "Swift",
+        "wrap": false
+       },
+       {
+        "b": "p",
+        "i": "That is"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 8,
+    "count": 5,
+    "ops": [
+     {
+      "op": "md",
+      "at": 2,
+      "id": "assistant-4",
+      "from": 4,
+      "md": [
+       {
+        "b": "p",
+        "i": [
+         "That is all, see ",
+         {
+          "t": "#12",
+          "chip": "ref",
+          "icon": "github",
+          "href": "https://github.com/example-org/garden/pull/12"
+         },
+         {
+          "t": "1",
+          "chip": "note"
+         },
+         "."
+        ]
+       },
+       {
+        "b": "f",
+        "items": [
+         {
+          "n": 1,
+          "i": "The notes."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "s": "sim-0000-0000-0000-000000000001",
+    "g": 1,
+    "n": 9,
+    "count": 5,
+    "ops": [
+     {
+      "op": "splice",
+      "at": 1,
+      "remove": 1,
+      "rows": [
+       {
+        "id": "worked-user-1",
+        "v": 1,
+        "k": "head",
+        "label": "Worked for 1s"
+       }
+      ]
+     },
+     {
+      "op": "splice",
+      "at": 3,
+      "remove": 1,
+      "rows": [
+       {
+        "id": "summary-turn-1",
+        "v": 0,
+        "k": "footer",
+        "buttons": [
+         {
+          "id": "copy",
+          "icon": "action.copy",
+          "label": "Copy"
+         }
+        ],
+        "seq": 11
+       }
+      ]
+     },
+     {
+      "op": "splice",
+      "at": 3,
+      "remove": 1,
+      "rows": [
+       {
+        "id": "summary-turn-1",
+        "v": 1,
+        "k": "footer",
+        "buttons": [
+         {
+          "id": "copy",
+          "icon": "action.copy",
+          "label": "Copy"
+         }
+        ],
+        "seq": 11,
+        "shown": true
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "id": "user-1",
+    "v": 0,
+    "k": "prompt",
+    "text": "What is the plan?",
+    "seq": 1
+   },
+   {
+    "id": "worked-user-1",
+    "v": 1,
+    "k": "head",
+    "label": "Worked for 1s"
+   },
+   {
+    "id": "assistant-4",
+    "v": 0,
+    "k": "text",
+    "seq": 4,
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "The plan is in ",
+       {
+        "t": "late.txt",
+        "chip": "outside",
+        "icon": "file",
+        "path": "/meadow/late.txt",
+        "press": "path::/meadow/late.txt",
+        "title": "Outside this project\n/meadow/late.txt"
+       },
+       ", ",
+       {
+        "t": "read",
+        "f": 1
+       },
+       " it."
+      ]
+     },
+     {
+      "b": "l",
+      "items": [
+       {
+        "i": [
+         "dig the ",
+         {
+          "t": "north",
+          "f": 2
+         },
+         " bed"
+        ]
+       },
+       {
+        "i": "plant oaks"
+       },
+       {
+        "i": "water"
+       }
+      ]
+     },
+     {
+      "b": "t",
+      "head": [
+       "Bed",
+       "Plants"
+      ],
+      "rows": [
+       [
+        "north",
+        "12"
+       ],
+       [
+        "south",
+        "9"
+       ]
+      ]
+     },
+     {
+      "b": "c",
+      "lang": "swift",
+      "code": "let beds = 4\nlet paths = 3\nlet gates = 1",
+      "label": "Swift",
+      "wrap": false
+     },
+     {
+      "b": "p",
+      "i": [
+       "That is all, see ",
+       {
+        "t": "#12",
+        "chip": "ref",
+        "icon": "github",
+        "href": "https://github.com/example-org/garden/pull/12"
+       },
+       {
+        "t": "1",
+        "chip": "note"
+       },
+       "."
+      ]
+     },
+     {
+      "b": "f",
+      "items": [
+       {
+        "n": 1,
+        "i": "The notes."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "summary-turn-1",
+    "v": 1,
+    "k": "footer",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     }
+    ],
+    "seq": 11,
+    "shown": true
+   },
+   {
+    "id": "end",
+    "v": 0,
+    "k": "end"
+   }
+  ]
+ }
+}

@@ -22,6 +22,8 @@ nonisolated struct AgentPaneMetalPageItem {
             guard let row else { self = .none; return }
             switch row.k {
             case .prompt: self = .prompt
+            // Drawn from the page's own blocks, a reply ends where its last one does.
+            case .text where row.md != nil: self = .text(fenced: false)
             case .text:
                 let end = row.text?.reversed().prefix { $0 == "`" || $0 == "~" || $0.isWhitespace }.filter { !$0.isWhitespace } ?? []
                 self = .text(fenced: end.count >= 3)
@@ -39,7 +41,8 @@ nonisolated struct AgentPaneMetalPageItem {
 
     let row: AgentPaneMetalPageRow
     let above: Above
-    /// Its code cards the reader wraps, by where their fences open (kept on this side: the page's own row is not drawn).
+    /// Its code cards the reader wraps, by where their fences open, or by their leaves (``PageReply``). Kept on this side: the
+    /// page's own row is not drawn.
     let wrapped: Set<Int>
 
     var item: TranscriptItem {
@@ -60,7 +63,9 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     private func text(role: TranscriptItem.Role, title: String) -> TranscriptItem {
-        TranscriptItem(id: row.id, role: role, kind: .text, title: MacAgentPaneMarks.roomed(title, room, runs: (row.run ?? []).map(Self.plain)), string: row.text ?? "")
+        let title = MacAgentPaneMarks.roomed(title, room, runs: (row.run ?? []).map(Self.plain))
+        if let md = row.md { return TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: md.rich) }
+        return TranscriptItem(id: row.id, role: role, kind: .text, title: title, string: row.text ?? "")
     }
 
     private func tool(_ title: String, status: TranscriptItem.Status = .completed, text: String = "", image: CGSize = .zero) -> TranscriptItem {

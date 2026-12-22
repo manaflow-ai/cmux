@@ -40,6 +40,8 @@ nonisolated struct AgentPaneMetalRecords {
         /// of any reply.
         case splice(Range<Int>, [TranscriptItem])
         case text(Int, [UInt8])
+        /// Leaves of a reply the page read, changed (``PageReply/Change``).
+        case leaves(Int, PageReply.Change)
         /// The items changed in ways the other ops do not say: the feed rebuilds them from every record.
         case rebuild
     }

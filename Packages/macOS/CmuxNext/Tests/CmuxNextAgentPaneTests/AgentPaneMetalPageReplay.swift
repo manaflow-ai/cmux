@@ -136,13 +136,20 @@ final class AgentPaneMetalPageReplay {
         try #require(row.controls.contains { $0.action == action }, "\(words) has no \(action)")
         side.view.onControl?(row.item.id, action)
         for await script in scripts {
-            guard script.contains("CustomEvent('cmux-metal-rows'"), let start = script.range(of: "detail: "),
-                  let end = script.range(of: " }));", options: .backwards) else { continue }
-            let detail = try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8))
-            return try #require(detail as? [String: String])
+            for line in script.split(separator: "\n") {
+                guard line.contains("CustomEvent('cmux-metal-rows'"), let start = line.range(of: "detail: "),
+                      let end = line.range(of: " }));", options: .backwards) else { continue }
+                let detail = try JSONSerialization.jsonObject(with: Data(line[start.upperBound..<end.lowerBound].utf8))
+                let press = try #require(detail as? [String: String])
+                guard press["action"] == "near" else { return press }
+                near.append(press["id"] ?? "")
+            }
         }
         return [:]
     }
+
+    /// The rows the page was told the reader is near, up to the last press.
+    private(set) var near: [String] = []
 
     /// The rows that draw something, top to bottom.
     var rows: [Row] {

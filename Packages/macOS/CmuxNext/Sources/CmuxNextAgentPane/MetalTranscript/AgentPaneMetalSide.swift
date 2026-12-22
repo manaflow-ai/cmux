@@ -269,6 +269,7 @@ final class AgentPaneMetalSide {
         // A covered frame is not seen: the marks count from the first the reader sees.
         guard cover.isHidden else { return }
         keeper.drew(self)
+        rows.drew()
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
         let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1

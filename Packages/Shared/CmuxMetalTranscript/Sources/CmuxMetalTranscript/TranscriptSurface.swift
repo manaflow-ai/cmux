@@ -190,7 +190,7 @@ public final class TranscriptSurface {
         lastVisible = viewport.lastFrameVisible
         onFrame?()
         // Fade window: keep drawing until it closes.
-        if indicatorVisible || viewport.sideways.isMoving { needsDraw = true }
+        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping { needsDraw = true }
         return true
     }
 

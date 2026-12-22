@@ -204,7 +204,7 @@ struct PageReplyTests {
     }
 
     @Test func notesStandUnderTheirLine() throws {
-        let laid = try Self.laid([.paragraph(["Beans", PageSpan("1", chip: "note", press: "note:1"), " and peas."]),
+        let laid = try Self.laid([.paragraph(["Beans", PageSpan("1", chip: "note"), " and peas."]),
                                   .notes([PageNote(n: 1, i: "Broad ones."), PageNote(n: 2, i: "Early ones.")])])
         #expect(laid.count == 3)
         let number = try #require(laid[0].controls.first), line = try #require(laid[0].lines.first)
@@ -214,6 +214,32 @@ struct PageReplyTests {
         let rule = try #require(laid[1].rects.first { $0.color == MacColor.notesRule.index }), first = try #require(laid[1].lines.first)
         #expect(rule.rect.minY == 12 && rule.rect.minX == 30 && rule.rect.width == 754 && first.top == 23 && first.origin.x == 50)
         #expect(first.bottom - first.top == 19 && laid[2].lines.first?.top == 4)
+    }
+
+    /// A click on a footnote's number rides to its note, just into view, and the reader's own scroll ends the ride.
+    @Test func aNotesNumberRidesToItsNote() throws {
+        let long = Array(repeating: "Beans climb whatever stands near them.", count: 60).joined(separator: "\n")
+        let view = try Self.view([.paragraph(["Beans", PageSpan("2", chip: "note"), "."]), .paragraph(PageWords([PageSpan(long)])),
+                                  .notes([PageNote(n: 1, i: "Broad ones."), PageNote(n: 2, i: "Early ones.")]), .paragraph(PageWords([PageSpan(long)]))])
+        let viewport = view.surface.viewport, document = view.surface.document
+        for index in 0..<document.blockCount { _ = document.laidBlock(index) }
+        viewport.setOffset(0, byReader: true)
+        let now = ProcessInfo.processInfo.systemUptime
+        viewport.reveal(note: "2", inItem: "a", still: false, now: now)
+        #expect(viewport.isJumping && viewport.offset == 0)
+        viewport.ride(now: now + 0.1)
+        let half = viewport.offset
+        viewport.ride(now: now + 1)
+        let note = try #require((0..<document.blockCount).first { document.laidBlock($0).block.text.hasPrefix("Early ones") })
+        let foot = document.top(of: note) + document.heights.height(note)
+        #expect(!viewport.isJumping && half > 0 && half < viewport.offset && abs(viewport.offset + viewport.height - foot) < 0.01)
+        // It shows now: nothing moves.
+        viewport.reveal(note: "2", inItem: "a", still: false)
+        #expect(!viewport.isJumping)
+        viewport.setOffset(0, byReader: true)
+        viewport.reveal(note: "2", inItem: "a", still: false)
+        viewport.scroll(by: 10)
+        #expect(!viewport.isJumping && viewport.offset == 10)
     }
 
     // MARK: Copy and streaming

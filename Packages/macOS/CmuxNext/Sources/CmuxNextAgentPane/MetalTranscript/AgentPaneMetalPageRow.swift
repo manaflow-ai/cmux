@@ -1,3 +1,4 @@
+import CmuxMetalTranscript
 import Foundation
 #if DEBUG || CMUX_BENCH_HOOKS
 
@@ -36,6 +37,11 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// The line over a run, while one of the run's calls still runs.
     var follows: Bool?
     var text: String?
+    /// In place of `text`: the message as the page drew it, its Markdown read and its chips resolved.
+    var md: PageReply?
+    /// Something in `md` waits for an answer the page has not asked for (a file's place, a chat's name): the app says once
+    /// that the reader is near.
+    var asks: Bool?
     var label: String?
     var icon: String?
     var state: String?
@@ -81,13 +87,17 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 /// the list is shown only once the last part is in.
 nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     struct Op: Decodable, Sendable {
-        enum Kind: String, Decodable, Sendable { case splice, text }
+        enum Kind: String, Decodable, Sendable { case splice, text, md, code }
         var op: Kind
         var at: Int
         var remove: Int?
         var rows: [AgentPaneMetalPageRow]?
         var id: String?
         var add: String?
+        /// An `md`: the message's blocks from `from` to `to` (none: its end) are `md` now.
+        var from: Int?
+        var to: Int?
+        var md: [PageBlock]?
     }
 
     /// The chat: its session, or `<session>:subagent:<id>` while the page shows one of its subagents.

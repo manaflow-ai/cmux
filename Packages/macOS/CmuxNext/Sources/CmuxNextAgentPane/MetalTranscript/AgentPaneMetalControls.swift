@@ -82,9 +82,13 @@ struct AgentPaneMetalControls {
         return (String(action[..<colon]), String(action[action.index(after: colon)...]))
     }
 
-    /// The body of the fence that opens at `offset` in `item`'s text (its ``` line), up to its closing fence.
+    /// The body of the fence that opens at `offset` in `item`'s text (its ``` line), up to its closing fence; of its leaf
+    /// `offset` when it has leaves.
     private func codeText(item: String, offset: Int) -> String? {
-        guard let found = view.surface.document.items.first(where: { $0.id == item }), offset < found.text.count else { return nil }
+        guard let found = view.surface.document.items.first(where: { $0.id == item }) else { return nil }
+        // A message the page read: the card is a leaf, its words the code (``PageReply``).
+        if let leaves = found.leaves { return leaves.indices.contains(offset) ? String(decoding: found.text[leaves[offset].start..<leaves[offset].end], as: UTF8.self) : nil }
+        guard offset < found.text.count else { return nil }
         let lines = String(decoding: found.text[offset...], as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
         guard let opening = lines.first?.trimmingCharacters(in: .whitespaces), opening.hasPrefix("```") || opening.hasPrefix("~~~")
         else { return nil }

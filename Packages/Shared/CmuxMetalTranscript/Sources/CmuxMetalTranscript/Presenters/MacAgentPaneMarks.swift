@@ -50,7 +50,21 @@ public enum MacAgentPaneMarks {
     }
 
     /// The atlas name of pack icon `name`.
-    public static func icon(_ name: String) -> String { "cmux-icon:" + name }
+    public static func icon(_ name: String) -> String { iconPrefix + name }
+    private static let iconPrefix = "cmux-icon:"
+
+    /// The pack icons the chips in `text` draw.
+    public static func packIcons(in text: RichText) -> Set<String> {
+        var icons: Set<String> = []
+        func read(_ runs: [RichRun]) {
+            for run in runs { if let icon = run.link?.icon, icon.hasPrefix(iconPrefix) { icons.insert(String(icon.dropFirst(iconPrefix.count))) } }
+        }
+        for leaf in text.leaves {
+            read(leaf.runs)
+            if case .table(let table) = leaf.kind { for row in table.rows { row.forEach(read) } }
+        }
+        return icons
+    }
 
     static func isOpen(_ item: TranscriptItem) -> Bool { item.title.hasSuffix(open) }
     static func isHidden(_ item: TranscriptItem) -> Bool { item.title == hidden }

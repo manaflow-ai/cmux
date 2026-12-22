@@ -26,7 +26,7 @@ nonisolated struct AgentPaneMetalPageList {
     private(set) var number = 0
     private(set) var rows: [Row] = []
     /// The rows whose Wrap lines the reader flipped, across the page's lists: a message's with the places its flipped code
-    /// cards' fences open at.
+    /// cards' fences open at, or their leaves.
     var wrapped: [String: Set<Int>] = [:]
     private var next = 0
     private var parts: [AgentPaneMetalPageBatch.Op] = []
@@ -83,7 +83,37 @@ nonisolated struct AgentPaneMetalPageList {
             rows[op.at].text?.append(add)
             ops.append(rows[op.at].k == .text ? .text(op.at, Array(add.utf8)) : .splice(op.at..<(op.at + 1), [item(op.at)]))
             if op.at + 1 < rows.count, above(op.at + 1) != under { ops.append(.splice((op.at + 1)..<(op.at + 2), [item(op.at + 1)])) }
+        case .md, .code:
+            guard rows.indices.contains(op.at), rows[op.at].id == op.id, let change = change(op) else { return false }
+            // A prompt's bubble is as wide as its widest line, so it is laid out again whole.
+            let moved = moveWraps(rows[op.at].id, by: change)
+            ops.append(moved || rows[op.at].k == .prompt ? .splice(op.at..<(op.at + 1), [item(op.at)]) : .leaves(op.at, change))
         }
+        return true
+    }
+
+    /// Edits the message of the row at `op.at` in place; nil: the edit is not of the message there.
+    private mutating func change(_ op: AgentPaneMetalPageBatch.Op) -> PageReply.Change? {
+        // The row lets go of its message first, so it is not copied.
+        guard var reply = rows[op.at].md else { return nil }
+        rows[op.at].md = nil
+        defer { rows[op.at].md = reply }
+        if op.op == .code { return op.add.flatMap { reply.addCode($0) } }
+        let count = reply.blocks.count
+        guard let from = op.from, let new = op.md, from >= 0, from <= op.to ?? count, op.to ?? count <= count else { return nil }
+        return reply.replace(from..<(op.to ?? count), with: new)
+    }
+
+    /// The wrapped cards of message `id` go with their leaves when an edit above moves them. True when any did.
+    private mutating func moveWraps(_ id: String, by change: PageReply.Change) -> Bool {
+        guard let cards = wrapped[id] else { return false }
+        let moved = change.text.leaves.count - change.range.count
+        let now = Set(cards.compactMap { card -> Int? in
+            if card >= change.range.upperBound { return card + moved }
+            return card < change.range.lowerBound + change.text.leaves.count ? card : nil
+        })
+        guard now != cards else { return false }
+        wrapped[id] = now.isEmpty ? nil : now
         return true
     }
 
@@ -109,7 +139,7 @@ nonisolated struct AgentPaneMetalPageList {
         return .image(id: rows[index].id, base64: data)
     }
 
-    /// The reader's Wrap lines on message `id`'s code card whose fence opens at `card`.
+    /// The reader's Wrap lines on message `id`'s code card `card` (``AgentPaneMetalPageItem/wrapped``).
     mutating func wrap(_ id: String, card: Int) -> [Op] {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return [] }
         let cards = (wrapped[id] ?? []).symmetricDifference([card])
@@ -123,6 +153,8 @@ nonisolated struct AgentPaneMetalPageList {
     /// row has none.
     func action(_ verb: String, on id: String) -> String? {
         guard let row = rows.first(where: { $0.id == id }) else { return nil }
+        // A message the page read is copied by it too, as it was written.
+        if verb == "copy-message" { return row.md == nil ? nil : "copy" }
         let marks = ["undo": "action.undo", "dismiss": "action.close", "open-changes": "link.external"]
         if verb == "toggle" || verb == "toggle-file" { return row.toggle }
         if verb == "wrap" || verb == "wrap-diff" { return row.wrap.map { _ in "wrap" } }

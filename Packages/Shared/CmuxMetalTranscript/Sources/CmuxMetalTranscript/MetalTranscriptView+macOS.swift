@@ -218,6 +218,12 @@ public final class MetalTranscriptNSView: NSView {
     }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
+    /// Shows note `number` of item `id` (its number was clicked): a glide, or at once under Reduce Motion.
+    public func scrollToNote(_ number: String, inItem id: String) {
+        surface.viewport.reveal(note: number, inItem: id, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        setNeedsRedraw()
+    }
+
     // Input (pointer, selection, menus, Look Up, Services): MetalTranscriptView+macOSInput.swift.
 
     // MARK: Accessibility

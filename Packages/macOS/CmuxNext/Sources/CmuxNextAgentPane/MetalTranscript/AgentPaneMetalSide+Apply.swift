@@ -34,6 +34,7 @@ extension AgentPaneMetalSide {
                 case .image(let id, let data): setImage(data, id)
                 case .splice(let range, let items): view.splice(range, with: items)
                 case .text(let index, let bytes): view.appendText(bytes, toItem: index)
+                case .leaves(let index, let change): view.replaceLeaves(ofItem: index, change.range, with: change.text)
                 case .rebuild: break
                 }
             } }

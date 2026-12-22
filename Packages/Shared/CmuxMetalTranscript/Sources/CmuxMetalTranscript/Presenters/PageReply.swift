@@ -311,7 +311,8 @@ private enum PageChip {
         guard span.chip != nil || span.href != nil || span.press != nil else { return nil }
         // A time is plain words with a tooltip, a link to a file no path names its own words.
         if span.chip == "time" { return nil }
-        var link = RichLink(href: span.href, press: span.press, icon: span.icon.map(icon), title: span.title, copy: span.copy)
+        // A footnote's number goes to its note, which the app does itself.
+        var link = RichLink(href: span.href, press: span.press ?? (span.chip == "note" ? "note:" + span.t : nil), icon: span.icon.map(icon), title: span.title, copy: span.copy)
         switch span.chip {
         case "path", "outside": link.look = .place
         case "elsewhere": link.look = .away

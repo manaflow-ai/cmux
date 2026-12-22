@@ -17,6 +17,8 @@ actor AgentPaneMetalPageFeed {
         var change: AgentPaneMetalFeed.Change?
         /// The pack icons in it, for the view's atlas.
         var icons: Set<String> = []
+        /// The rows that wait for the reader to be near (``AgentPaneMetalPageRow/asks``).
+        var asks: Set<String> = []
         /// What each of its rows stands for in the page's transcript.
         var rows: [String: AgentPaneMetalPlace.Row] = [:]
         /// When it was made, off the main thread.
@@ -88,7 +90,12 @@ actor AgentPaneMetalPageFeed {
     }
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
-        apply(Update(session: list.session, number: list.number, change: change, icons: Self.icons(rows), rows: Self.made(rows)))
+        var icons = Self.icons(rows)
+        if case .ops(let ops, _) = change {
+            for case .leaves(_, let change) in ops { icons.formUnion(MacAgentPaneMarks.packIcons(in: change.text)) }
+        }
+        apply(Update(session: list.session, number: list.number, change: change, icons: icons,
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows)))
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {
@@ -99,6 +106,7 @@ actor AgentPaneMetalPageFeed {
         rows.reduce(into: []) { icons, row in
             if let icon = row.icon { icons.insert(icon) }
             for button in row.buttons ?? [] { if let icon = button.icon { icons.insert(icon) } }
+            if let md = row.md { icons.formUnion(MacAgentPaneMarks.packIcons(in: md.rich)) }
         }
     }
 
@@ -107,7 +115,7 @@ actor AgentPaneMetalPageFeed {
     /// The page's action for a control on row `id` (``AgentPaneMetalPageList/action(_:on:)``).
     func action(_ verb: String, on id: String) -> String? { list.action(verb, on: id) }
 
-    /// Wrap lines on message `id`'s code card whose fence opens at `card`: the app's own, which the page's row beside it does
+    /// Wrap lines on message `id`'s code card `card`: the app's own, which the page's row beside it does
     /// not follow.
     func wrap(_ id: String, card: Int) {
         let ops = list.wrap(id, card: card)
@@ -116,6 +124,6 @@ actor AgentPaneMetalPageFeed {
 }
 
 private nonisolated extension AgentPaneMetalRecords.Op {
-    var isText: Bool { if case .text = self { true } else { false } }
+    var isText: Bool { switch self { case .text, .leaves: true; default: false } }
 }
 #endif
