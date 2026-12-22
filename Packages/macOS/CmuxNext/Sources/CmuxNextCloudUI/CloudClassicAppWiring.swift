@@ -11,14 +11,14 @@ public import Foundation
 public struct CloudClassicAppWiring {
     public init() {}
     public static func sessionFactory(
-        vms: CloudClassicVMs, binary: URL?, paths: CloudPaths,
+        vms: CloudClassicVMs, binary: URL?, pathsRoot: URL,
         deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String,
         mainWork: MainWorkScheduler, existing: @escaping (String) -> ClassicCloudMachineSession?, add: @escaping (ClassicCloudMachineSession) -> Void
     ) -> (CloudClassicVMs.VM) -> ClassicCloudMachineSession? {
         { vm in
             guard let binary else { return nil }
             if let session = existing(vm.id) { session.update(vm); return session }
-            let session = ClassicCloudMachineSession(vm: vm, vms: vms, binary: binary, paths: paths,
+            let session = ClassicCloudMachineSession(vm: vm, vms: vms, binary: binary, pathsRoot: pathsRoot,
                                                      deviceFingerprint: deviceFingerprint, deviceName: deviceName, mainWork: mainWork)
             add(session)
             return session

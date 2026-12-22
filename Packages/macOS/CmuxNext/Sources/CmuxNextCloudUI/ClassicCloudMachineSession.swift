@@ -22,7 +22,7 @@ public final class ClassicCloudMachineSession {
     private(set) var status: String = "offline"
     var autoConnect = true
 
-    public init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, paths: CloudPaths,
+    public init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, pathsRoot: URL,
          deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String,
          mainWork: MainWorkScheduler) {
         machineID = vm.id
@@ -31,7 +31,7 @@ public final class ClassicCloudMachineSession {
         self.deviceFingerprint = deviceFingerprint
         self.deviceName = deviceName
         daemon = DaemonService(machineID: vm.id, echoesPlacementShift: true, mainWork: mainWork)
-        link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: paths.root)
+        link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: pathsRoot)
     }
 
     public func update(_ vm: CloudClassicVMs.VM) { name = vm.name }

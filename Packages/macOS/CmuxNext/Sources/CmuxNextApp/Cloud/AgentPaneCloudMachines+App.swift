@@ -13,7 +13,7 @@ extension AgentPaneCloudMachines {
     func wire(_ services: AppServices) {
         let classic = CloudClassicVMs(auth: services.cloud.auth, configuration: services.cloud.configuration)
         let session = CloudClassicAppWiring.sessionFactory(
-            vms: classic, binary: services.cloud.binary, paths: services.cloud.paths,
+            vms: classic, binary: services.cloud.binary, pathsRoot: services.cloud.paths.root,
             deviceFingerprint: { try await services.cloud.installID() }, deviceName: CloudService.deviceName,
             mainWork: services.mainWork, existing: { services.machines.classicSession($0) }, add: { services.machines.add($0) })
         self.classic = CloudClassicAppWiring.actions(
