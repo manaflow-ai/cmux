@@ -1,4 +1,4 @@
-import CmuxMobileModel
+@testable import CmuxMobileModel
 import Foundation
 import Testing
 @testable import CmuxMobileWorkspaces
@@ -148,7 +148,8 @@ import Testing
         rows.removeSubrange(100..<130)
         let built = Self.build(reuse, rows, selected: nil, version: 2)
         #expect(built.got.map(\.0) == built.want.map(\.0))
-        #expect(reuse.made - made <= 6, "rows modelled: \(reuse.made - made)")
+        // The first row after the gap, and the ends of the Move Up / Down runs the gap cut into.
+        #expect(reuse.made - made <= 12, "rows modelled: \(reuse.made - made)")
     }
 
     /// A build that reused rows names what changed from the owner's last model: the rows it modelled, the rows the
@@ -164,8 +165,8 @@ import Testing
         for ws in inbox.needsYou + inbox.pinned + inbox.recent {
             _ = reuse.row(ws, inbox: inbox, selected: nil, canArchive: Self.canArchive) { Self.make(ws, inbox, selected: nil) }
         }
-        let sections = [ListSectionIDs(id: "recent", items: ["title.recent", WorkspacesListModel.rowID("w9000")])]
-        let changed = try #require(reuse.changedItems(sections))
+        reuse.noteOther("title.recent")
+        let changed = try #require(reuse.changedItems())
         #expect(changed.from == 2)
         #expect(changed.items.contains(WorkspacesListModel.rowID("w9000")))
         #expect(changed.items.contains(WorkspacesListModel.rowID("w7")))
@@ -176,7 +177,7 @@ import Testing
         // A model patched from one this did not see: the next build compares whole.
         reuse.patched([], from: 7, to: 8)
         reuse.begin(Self.basis(inbox), inbox: inbox)
-        #expect(reuse.changedItems(sections)?.from == nil)
+        #expect(reuse.changedItems()?.from == nil)
         reuse.end(version: 9)
     }
 }

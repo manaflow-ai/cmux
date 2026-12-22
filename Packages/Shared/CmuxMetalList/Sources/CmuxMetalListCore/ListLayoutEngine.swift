@@ -88,6 +88,12 @@ public struct ListEngineCounters: Sendable {
     public var rowsUpdated = 0
     /// Heights the presenter estimated (rows not laid out, whose content the list had not measured before).
     public var heightsEstimated = 0
+    /// Times every row was laid out again, by cause: a new viewport width, a new screen scale, a new appearance.
+    public var widthRelayouts = 0
+    public var scaleRelayouts = 0
+    public var appearanceRelayouts = 0
+    /// Of those, the ones after the first frame: every row on screen laid out again, on the main thread.
+    public var relayoutsAfterFirstFrame = 0
 
     public init() {}
 }
@@ -203,6 +209,8 @@ public final class ListLayoutEngine {
     /// ones first).
     public func setViewport(width: CGFloat, height: Double, scale: CGFloat) {
         let relayout = width != self.width || scale != self.scale
+        if width != self.width { counters.widthRelayouts += 1 }
+        if scale != self.scale { counters.scaleRelayouts += 1 }
         self.width = width
         self.scale = scale
         viewportHeight = height
@@ -215,6 +223,7 @@ public final class ListLayoutEngine {
     public func setAppearance(_ appearance: ListAppearance) {
         guard appearance != self.appearance else { return }
         self.appearance = appearance
+        counters.appearanceRelayouts += 1
         reestimateHeights()
         setNeedsDisplay()
     }
@@ -233,6 +242,11 @@ public final class ListLayoutEngine {
     }
 
     private func reestimateHeights() {
+        // No width yet: the heights wait for it (`apply`), so the scale and appearance a new view gets as it joins its
+        // window, and then its first width, estimate every row once instead of three times (5000 rows: 9054
+        // estimates at open, 2026-12-22).
+        guard width > 0 else { return }
+        if counters.frames > 0 { counters.relayoutsAfterFirstFrame += 1 }
         let anchor = anchorRow()
         var heights: [Double] = []
         heights.reserveCapacity(items.count)
@@ -350,7 +364,25 @@ public final class ListLayoutEngine {
         // again below; others when they next show, keeping the anchor), the rest estimate.
         var heights: [Double] = []
         heights.reserveCapacity(items.count)
-        for item in items {
+        // Rows found where they were (the next old row, or one a few further: rows before it went) with the same
+        // content keep the height they had, with no look-up: a layout always set its row's height there, and a new
+        // width or appearance set them all. A few rows came or went in 5000: 5000 look-ups saved.
+        var cursor = 0
+        // No width yet: nothing to measure against; the first width estimates every row (`setViewport`).
+        if width <= 0 { heights = [Double](repeating: 0, count: items.count) }
+        for item in items where width > 0 {
+            if cursor < oldItems.count {
+                var at = cursor
+                let limit = min(oldItems.count, cursor + 4)
+                while at < limit, oldItems[at].row.id != item.row.id { at += 1 }
+                if at < limit {
+                    cursor = at + 1
+                    if at < oldGeometry.heights.count, oldItems[at].row.contentHash == item.row.contentHash {
+                        heights.append(oldGeometry.heights.height(at))
+                        continue
+                    }
+                }
+            }
             if let display = cache[item.row.id], display.key.width == width, display.key.scale == scale,
                display.key.appearance == appearance {
                 heights.append(Double(display.height))
@@ -694,9 +726,9 @@ public final class ListLayoutEngine {
     /// report mid-animation, for a bench that compares the two. A row with no layout yet has an empty slot.
     public func targetSlots() -> [CGRect] {
         let offset = scroller.offset
+        // The list's own heights: a row not laid out yet (just inserted, or patched off screen) still has its slot.
         return visibleRange(offset: offset, overscanFraction: 0).map { index in
-            let height = cache[items[index].row.id].map { Double($0.height) } ?? 0
-            return CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: height)
+            CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: geometry.heights.height(index))
         }
     }
 

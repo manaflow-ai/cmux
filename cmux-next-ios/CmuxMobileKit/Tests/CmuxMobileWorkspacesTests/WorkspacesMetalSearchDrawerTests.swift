@@ -100,6 +100,23 @@ import UIKit
         #expect(!PullDownSearchLists.needsReveal(Self.field, over: away, fieldHidden: true))
     }
 
+    /// The drawer reads as tucked from the list's top inset, short of the open one by the field. The field's own
+    /// bounds keep their 44 pt while it is tucked, so a reveal that read them never fired (the list bench's empty
+    /// still ledger, 2026-12-22: `reveal.check:54:44:-116:116`, the drawer closed over the empty screen).
+    @Test func theDrawerIsTuckedWhenTheTopInsetLostTheField() {
+        let (savedField, savedTop) = (PullDownSearchLists.fieldHeight, PullDownSearchLists.openTop)
+        defer { (PullDownSearchLists.fieldHeight, PullDownSearchLists.openTop) = (savedField, savedTop) }
+        PullDownSearchLists.fieldHeight = Self.field
+        PullDownSearchLists.openTop = 170
+        #expect(PullDownSearchLists.isTucked(Self.short()))
+        let open = Self.short()
+        open.contentInset.top = 170
+        open.contentOffset.y = -170
+        #expect(!PullDownSearchLists.isTucked(open))
+        PullDownSearchLists.openTop = 0
+        #expect(!PullDownSearchLists.isTucked(Self.short()), "no tuck yet: nothing to reveal")
+    }
+
     /// An empty list's scroll view at its top, under the bar with the field tucked.
     static func short() -> UIScrollView {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))

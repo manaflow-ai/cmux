@@ -63,12 +63,15 @@ final class WorkspacesListRowReuse {
         }
 
         /// Whether this row is the one a new build would make for `ws` now.
-        func holds(_ ws: Workspace, inbox: WorkspaceInbox, selected: String?, ends: Set<String>, pinnedChanged: Bool,
-                   canArchive: (Workspace) -> Bool) -> Bool {
+        func holds(_ ws: Workspace, inbox: WorkspaceInbox, selected: String?, ends: Set<String>,
+                   flipped: Set<WorkspaceInbox.MoveRunKey>, pinnedChanged: Bool, canArchive: (Workspace) -> Bool) -> Bool {
             guard model.workspace == ws, model.isSelected == (ws.id == selected),
                   model.status == inbox.status(ws) else { return false }
             if ws.isPinned, pinnedChanged, model.canArrange { return false }
             if !ends.isEmpty, model.canArrange, ends.contains(ws.id) { return false }
+            // A row of the run's Mac and group outside it (one needing you) moves when the run has two rows or more.
+            if !flipped.isEmpty, !ws.isPinned, model.canArrange,
+               flipped.contains(WorkspaceInbox.MoveRunKey(macID: ws.macID, groupID: ws.group?.id)) { return false }
             // The Mac's sidebar document is not part of any input: read again for the rows that ask it.
             if model.canArrange, model.canArchive != canArchive(ws) { return false }
             return true
@@ -85,6 +88,8 @@ final class WorkspacesListRowReuse {
     private var usable = false
     /// Rows whose Move Up / Down may differ: the ends of every run that changed, before and after.
     private var ends: Set<String> = []
+    /// The runs that went from one row or none to two or more, or back: every row of their Mac and group.
+    private var flipped: Set<WorkspaceInbox.MoveRunKey> = []
     /// The pinned rows changed: a pinned row's Move Up / Down reads them all.
     private var pinnedChanged = false
     /// Where the next kept row is expected.
@@ -98,8 +103,9 @@ final class WorkspacesListRowReuse {
     private(set) var made = 0
     /// The build under way hands back kept rows (`begin` found nothing shared changed).
     private(set) var isReusing = false
-    /// The keys of the rows the build under way modelled.
+    /// The keys of the rows the build under way modelled, and of its items that are not rows.
     private(set) var madeKeys: Set<String> = []
+    private var others: [String] = []
     /// The version of the owner's last model, when it is the kept build or one patched from it, and the rows the
     /// patches changed since the kept build: a build that reuses rows changed those and `madeKeys` alone.
     private(set) var version: Int?
@@ -113,8 +119,11 @@ final class WorkspacesListRowReuse {
         usable = !kept.isEmpty && basis == keptBasis
         isReusing = usable
         madeKeys = []
+        others = []
         if usable {
-            ends = inbox.moveRuns == keptRuns ? [] : Self.ends(keptRuns, inbox.moveRuns)
+            let same = inbox.moveRuns == keptRuns
+            ends = same ? [] : Self.ends(keptRuns, inbox.moveRuns)
+            flipped = same ? [] : Self.flipped(keptRuns, inbox.moveRuns)
             pinnedChanged = pinned != keptPinned
         }
         keptBasis = basis
@@ -132,7 +141,7 @@ final class WorkspacesListRowReuse {
              make: () -> WorkspaceRowModel) -> (String, WorkspacesListItem) {
         if usable, let at = find(ws.id) {
             let entry = kept[at]
-            if entry.holds(ws, inbox: inbox, selected: selected, ends: ends, pinnedChanged: pinnedChanged,
+            if entry.holds(ws, inbox: inbox, selected: selected, ends: ends, flipped: flipped, pinnedChanged: pinnedChanged,
                            canArchive: canArchive) {
                 reused += 1
                 next.append(entry)
@@ -172,13 +181,16 @@ final class WorkspacesListRowReuse {
     /// The items of `sections` a build that reused rows changed from the owner's last model: every item but the rows
     /// it handed back unchanged (a header's count, a title, a fold are few and always made again). Nil when the build
     /// did not reuse rows or the last model is not one this knows.
-    func changedItems(_ sections: [ListSectionIDs]) -> (from: Int, items: Set<String>)? {
+    func changedItems() -> (from: Int, items: Set<String>)? {
         guard isReusing, let version else { return nil }
         var items = madeKeys.union(patchedSince)
-        for section in sections {
-            for id in section.items where !id.hasPrefix(WorkspacesListModel.rowPrefix) { items.insert(id) }
-        }
+        items.formUnion(others)
         return (version, items)
+    }
+
+    /// The build put an item that is not a row (a title, a header, a Mac line): always made again.
+    func noteOther(_ key: String) {
+        others.append(key)
     }
 
     /// Keeps nothing (a windowed model: its rows are not the whole list).
@@ -216,6 +228,16 @@ final class WorkspacesListRowReuse {
         guard let found = places?[id] else { return nil }
         if found >= cursor { cursor = found + 1 }
         return found
+    }
+
+    /// The runs with two rows or more in one of `a` and `b` and not in the other.
+    static func flipped(_ a: [WorkspaceInbox.MoveRunKey: WorkspaceInbox.MoveRun],
+                        _ b: [WorkspaceInbox.MoveRunKey: WorkspaceInbox.MoveRun]) -> Set<WorkspaceInbox.MoveRunKey> {
+        var keys: Set<WorkspaceInbox.MoveRunKey> = []
+        for key in Set(a.keys).union(b.keys) where ((a[key]?.count ?? 0) > 1) != ((b[key]?.count ?? 0) > 1) {
+            keys.insert(key)
+        }
+        return keys
     }
 
     /// The ids at the ends of every run that is not the same in `a` and `b`.

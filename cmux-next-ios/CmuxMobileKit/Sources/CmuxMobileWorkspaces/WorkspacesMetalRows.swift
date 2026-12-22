@@ -123,6 +123,11 @@ final class WorkspacesMetalSnapshotBuilder {
     }
 
     private var converted: [String: Converted] = [:]
+    /// The last snapshot's sections and minute, and the rows patched since (`patch`): a row of the next snapshot found
+    /// where it was in them, and not changed, is taken as it was with no look-up.
+    private var lastSections: [ListSection] = []
+    private var lastNow: Date?
+    private var patchedSince: Set<String> = []
     /// Measured heights of hosted items, by id.
     var hostedHeights: [String: Double] = [:]
     /// Rows converted (a content built and hashed) since the list began: what an update cost, for the tests.
@@ -137,11 +142,39 @@ final class WorkspacesMetalSnapshotBuilder {
         var out: [ListSection] = []
         out.reserveCapacity(sections.count)
         var seen = 0
+        // A few changed items (a row came or went) are compared by value, not hashed, against each id.
+        let few = changed.flatMap { $0.count <= 16 ? Array($0) : nil }
+        func isChanged(_ id: String) -> Bool {
+            guard let changed else { return true }
+            if let few { return few.contains(id) }
+            return changed.contains(id)
+        }
+        let walks = changed != nil && lastNow == now
         for (sectionIndex, section) in sections.enumerated() {
             var rows: [ListRow] = []
             rows.reserveCapacity(section.items.count)
+            let before = walks ? lastSections.first { $0.id == section.id }?.rows ?? [] : []
+            var cursor = 0
             for (index, id) in section.items.enumerated() {
                 let spacing = sectionIndex > 0 && index == 0 ? Double(WorkspacesListController.sectionSpacing) : 0
+                // Where it was in the last snapshot (the next row there, or one a few further: rows before it went),
+                // not changed since, not first in its section (its spacing), not a hosted view (its measured height):
+                // the row drawn last time.
+                if index > 0, !before.isEmpty {
+                    var at = cursor
+                    let limit = min(before.count, cursor + 4)
+                    while at < limit, before[at].id != id { at += 1 }
+                    if at < limit {
+                        cursor = at + 1
+                        let old = before[at]
+                        if at > 0, old.kind != WorkspacesMetalKind.hosted.rawValue, !isChanged(id),
+                           patchedSince.isEmpty || !patchedSince.contains(id) {
+                            seen += 1
+                            rows.append(old)
+                            continue
+                        }
+                    }
+                }
                 // A row the model did not change, converted at this minute in this place: as it was (its item is
                 // not looked up).
                 if let changed, !changed.contains(id), let old = converted[id], old.spacing == spacing, !old.isHosted,
@@ -153,10 +186,13 @@ final class WorkspacesMetalSnapshotBuilder {
                 guard let item = items[id] else { continue }
                 seen += 1
                 rows.append(row(id, item: item, section: section.id, spacing: spacing, now: now,
-                                compare: changed?.contains(id) ?? true))
+                                compare: isChanged(id)))
             }
             out.append(ListSection(id: section.id, rows: rows))
         }
+        lastSections = out
+        lastNow = now
+        patchedSince = []
         // Items the model no longer has, once they are a quarter more than it holds: a removed row's entry is a few
         // values, and dropping one per removal walked all 5000 (half of a removal's 5 ms at n5000).
         if converted.count > seen + max(64, seen / 4) {
@@ -170,6 +206,8 @@ final class WorkspacesMetalSnapshotBuilder {
     /// sections are the shown ones and only these items changed. Nil when that cannot be done row by row (an id
     /// never converted, or the minute turned since: every row's time reads it).
     func patch(_ ids: Set<String>, items: [String: WorkspacesListItem], now: Date) -> [ListRow]? {
+        // The last snapshot's rows of these ids are no longer the ones drawn.
+        patchedSince.formUnion(ids)
         var rows: [ListRow] = []
         rows.reserveCapacity(ids.count)
         for id in ids {

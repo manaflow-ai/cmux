@@ -26,6 +26,15 @@ public enum PullDownSearchLists {
     /// The drawer's field height as the tuck measured it (0: no tuck yet).
     static var fieldHeight: CGFloat = 0
 
+    /// The list's top inset with the drawer open, as the tuck found it (0: no tuck yet).
+    static var openTop: CGFloat = 0
+
+    /// Whether the drawer over `scroll` is tucked: its top inset is short of the open one by the field. The field's
+    /// own bounds keep their height while it is tucked, so they cannot tell.
+    static func isTucked(_ scroll: UIScrollView) -> Bool {
+        openTop > 0 && fieldHeight > 0 && scroll.adjustedContentInset.top < openTop - fieldHeight / 2
+    }
+
     /// Whether a list whose drawer is tucked should open it: it rests at its top (no finger, no fling) and its content
     /// no longer fills the screen with the field hidden (its rows went). A UICollectionView that short opens the drawer
     /// again; the empty Workspaces list shows Search.
@@ -38,8 +47,9 @@ public enum PullDownSearchLists {
     /// Opens the tucked drawer over `scroll` when it `needsReveal`: the list is pulled down by the field's height, the
     /// move a person's pull makes, and the navigation bar opens the drawer.
     public static func revealIfShort(_ scroll: UIScrollView) {
-        guard contains(scroll), scroll.window != nil, let bar = PullDownSearch.searchBar(over: scroll), bar.window != nil,
-              needsReveal(fieldHeight, over: scroll, fieldHidden: bar.searchTextField.bounds.height <= 1) else { return }
+        guard contains(scroll), scroll.window != nil else { return SearchDrawerLedger.note("reveal.skip.list") }
+        guard let bar = PullDownSearch.searchBar(over: scroll), bar.window != nil else { return SearchDrawerLedger.note("reveal.skip.bar") }
+        guard needsReveal(fieldHeight, over: scroll, fieldHidden: isTucked(scroll)) else { return }
         SearchDrawerLedger.note("reveal:\(Int(scroll.contentSize.height))")
         scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top - fieldHeight), animated: false)
     }
@@ -114,7 +124,10 @@ struct PullDownSearch: UIViewRepresentable {
             done = true
             SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
-            if height > 0 { PullDownSearchLists.fieldHeight = height }
+            if height > 0 {
+                PullDownSearchLists.fieldHeight = height
+                PullDownSearchLists.openTop = scroll.adjustedContentInset.top
+            }
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else {
                 return SearchDrawerLedger.note("tuck.skip.offset:\(Int(scroll.contentOffset.y)):\(Int(scroll.adjustedContentInset.top))")
             }

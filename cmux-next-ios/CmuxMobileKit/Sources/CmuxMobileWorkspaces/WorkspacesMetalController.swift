@@ -137,6 +137,7 @@ final class WorkspacesMetalController: NSObject {
     private var keyboardEnd: CGRect?
     private var pullToRefresh: ListPullToRefresh?
     private var offsetObservation: NSKeyValueObservation?
+    private var sizeObservation: NSKeyValueObservation?
     /// Inline rename: the field over the row's name.
     var renameField: UITextField?
     var renamingID: String?
@@ -201,6 +202,14 @@ final class WorkspacesMetalController: NSObject {
         // The renderer is the scroll view's delegate: the pull and an open swipe read its offset here.
         offsetObservation = list.scrollView.observe(\.contentOffset, options: []) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.offsetChanged() }
+        }
+        // Rows went and the rest no longer fill the screen with the search field tucked: the drawer opens, as over
+        // the UICollectionView list. The engine sets the content size as it lays the list out, a frame after the apply.
+        sizeObservation = list.scrollView.observe(\.contentSize, options: [.old, .new]) { scroll, change in
+            guard let old = change.oldValue, let new = change.newValue, new.height < old.height else { return }
+            MainActor.assumeIsolated {
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { PullDownSearchLists.revealIfShort(scroll) } }
+            }
         }
         let drawn = list.surface.onFrame
         list.surface.onFrame = { [weak self] frame in
@@ -285,11 +294,6 @@ final class WorkspacesMetalController: NSObject {
         shownSections = next.sections
         show(animated: animated, changed: changed, moved: moved)
         shownVersion = next.version
-        // Rows went and the rest no longer fill the screen with the search field tucked: the drawer opens, as over
-        // the UICollectionView list (its content size is the engine's once this turn's layout ran).
-        if let scroll = list?.scrollView {
-            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { PullDownSearchLists.revealIfShort(scroll) } }
-        }
     }
 
     /// Draws `shownSections` and `items`. `changed`: the only items that differ from the ones shown (a patched

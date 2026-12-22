@@ -109,7 +109,17 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
             "n.blankFrames": Double(now.blankFrames - counted.blankFrames),
             "n.frames": Double(now.frames - counted.frames),
             "applies": Double(now.snapshotsApplied - counted.snapshotsApplied),
-        ]) { _, metal in metal }
+        ]) { _, metal in metal }.merging(relayouts(now)) { _, metal in metal }
+    }
+
+    /// Every row laid out again in the phase, by cause (`ListEngineCounters`).
+    private func relayouts(_ now: ListEngineCounters) -> [String: Double] {
+        var out: [String: Double] = [:]
+        out["n.relayout.width"] = Double(now.widthRelayouts - counted.widthRelayouts)
+        out["n.relayout.scale"] = Double(now.scaleRelayouts - counted.scaleRelayouts)
+        out["n.relayout.appearance"] = Double(now.appearanceRelayouts - counted.appearanceRelayouts)
+        out["n.relayout.late"] = Double(now.relayoutsAfterFirstFrame - counted.relayoutsAfterFirstFrame)
+        return out
     }
 }
 #endif
