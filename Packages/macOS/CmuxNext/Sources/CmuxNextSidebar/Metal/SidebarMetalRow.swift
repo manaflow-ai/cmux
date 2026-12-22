@@ -28,6 +28,10 @@ nonisolated struct SidebarMetalRow: Hashable, Sendable {
         // screen again (n5000 pin: main thread 60 ms per frame at p95 against 24 ms for today's views; cmux23).
         row.siblingIndex = 0
         row.parentIndex = nil
+        // What a workspace row shows (its title, status, detail): a streamed change patches it in place and lays that
+        // row out (`rowsChanged`); an apply reads it among the row's inputs (`SidebarMetalList.inputs(of:in:)`). In the
+        // hash, every patch was a new snapshot of the held rows.
+        row.content = nil
         self.row = row
         self.frame = CGRect(x: frame.minX, y: frame.minY - layoutRow.y, width: frame.width, height: frame.height)
         self.slot = slot

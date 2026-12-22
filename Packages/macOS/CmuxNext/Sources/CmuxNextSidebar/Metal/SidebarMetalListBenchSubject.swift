@@ -75,7 +75,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.spinners"] = Double(own.spinners)
         counters["metal.dropped"] = Double(own.dropped)
         counters["metal.windowMoves"] = Double(own.windowMoves)
-        counters["metal.updatesInPlace"] = Double(own.updatesInPlace)
+        counters["metal.contentPatches"] = Double(own.contentPatches)
         counters["metal.templatesKept"] = Double(own.templatesKept)
         counters["metal.templatesRetaken"] = Double(own.templatesRetaken)
         counters["metal.templatesMade"] = Double(own.templatesMade)

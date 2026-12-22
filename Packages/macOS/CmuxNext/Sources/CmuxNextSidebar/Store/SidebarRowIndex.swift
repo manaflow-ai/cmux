@@ -231,7 +231,7 @@ extension SidebarListView {
                 continue
             }
             pendingHeights?.rows[row.key] = nil // back to the height it shows: nothing left to move for it
-            displayed.setContent(content, for: row.key)
+            if let metal { metal.patchingContent(of: row.key) { displayed.setContent(content, for: row.key) } } else { displayed.setContent(content, for: row.key) }
             keepPatch(content, for: row.key) // a held drag's look keeps it (`SidebarListView+HeldDragChange`)
             reconfigure(row.key)
         }

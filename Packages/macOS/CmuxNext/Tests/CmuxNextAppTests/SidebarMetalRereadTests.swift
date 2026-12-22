@@ -53,45 +53,6 @@ struct SidebarMetalRereadTests {
         print("METALREREAD visible=\(visible) headers=\(visibleHeaders) unchanged=\(unchanged) renamed=\(renamed)")
     }
 
-    /// An apply whose rows stand where they stood (a streamed title or status) reaches the engine as the changed rows in
-    /// place, with no snapshot; one that moves a row still applies a snapshot. Regression: every apply made a snapshot,
-    /// reading every row's geometry and the held groups' lines again (n5000 stream: half the flush's main thread).
-    @Test func anApplyThatMovesNoRowMakesNoSnapshot() throws {
-        let run = Run(metal: true, height: 520)
-        defer { run.close() }
-        let metal = try #require(run.list.metal, "the Metal list did not attach")
-        metal.flush()
-        _ = metal.view.surface.renderImage()
-        let engine = metal.view.engine
-        let w5 = SidebarRowKey.workspace(WorkspaceID("w5"))
-        let drawn = try #require(metal.drawnInputs[w5], "w5 was not drawn")
-        func apply(_ change: (inout [SidebarNode]) -> Void) {
-            var sections = run.list.model.sections
-            change(&sections[0].nodes)
-            run.list.model.sections = sections
-            _ = run.list.showModelChange(animates: false)
-            metal.flush()
-            _ = metal.view.surface.renderImage()
-        }
-
-        var snapshots = engine.counters.snapshotsApplied
-        let inPlace = metal.counters.updatesInPlace
-        apply { nodes in
-            if let at = nodes.firstIndex(where: { if case let .workspace(ws) = $0 { ws.id == WorkspaceID("w5") } else { false } }) {
-                nodes[at] = .workspace(SidebarWorkspace(id: WorkspaceID("w5"), title: "w5 renamed"))
-            }
-        }
-        #expect(engine.counters.snapshotsApplied == snapshots, "a rename that moves no row applied a snapshot")
-        #expect(metal.counters.updatesInPlace > inPlace, "a rename that moves no row did not reach the engine in place")
-        #expect(metal.drawnInputs[w5] != drawn, "w5 was not drawn again after its title changed")
-        #expect(engine.lastFrame.blankRows == 0, "the Metal list left a blank row after an in-place update")
-
-        snapshots = engine.counters.snapshotsApplied
-        apply { nodes in nodes.insert(.workspace(SidebarWorkspace(id: WorkspaceID("new"), title: "new")), at: 0) }
-        #expect(engine.counters.snapshotsApplied > snapshots, "an insert that moves every row applied no snapshot")
-        #expect(engine.lastFrame.rows.contains { $0.id == "w:new" }, "the inserted row is not drawn")
-    }
-
     /// A group header lays out again when what it shows of its members changes, not on every member's tick.
     /// Regression: every apply laid out every header on screen (n500 stream CPU p95 old 3.6 ms, Metal 14.0 on cmux19).
     @Test func aMemberTickLaysOutOnlyTheHeaderItChanges() throws {

@@ -49,6 +49,45 @@ struct SidebarMetalPinTests {
         #expect(metal.view.engine.lastFrame.blankRows == 0, "a visible row drew nothing after the pins")
     }
 
+    /// A streamed title or status (`patchRowsNow`) lays out the rows it changed and makes no snapshot. Regression: each
+    /// patch set the list's layout, which made a snapshot of the held rows, and then an O(rows) diff of the whole layout
+    /// (n5000 stream CPU p95 old 4.0 ms, Metal 10.2 on cmux19).
+    @Test func aStreamedChangeMakesNoSnapshot() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n5000"), "no n5000 fixture"))
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        subject.scrollOffset = (subject.contentHeight - subject.viewportHeight) / 2
+        settle(metal)
+
+        let engine = metal.view.engine
+        let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(3).map(\.id)
+        try #require(ids.count == 3, "the n5000 pose shows \(ids.count) workspaces to change")
+        func display(_ id: String) -> ListRowDisplay? { engine.lastFrame.rows.first { $0.id == "w:" + id }?.display }
+        let before = ids.map(display)
+        let snapshots = engine.counters.snapshotsApplied, patches = metal.counters.contentPatches
+        let laid = engine.counters.rowsLaidOut
+        subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed), .unread(id: ids[2], 4)])
+        settle(metal)
+        let relaid = engine.counters.rowsLaidOut - laid
+        print("METALSTREAM snapshots=\(engine.counters.snapshotsApplied - snapshots) patches=\(metal.counters.contentPatches - patches) relaid=\(relaid)")
+        #expect(engine.counters.snapshotsApplied == snapshots, "a streamed change that moves no row made a snapshot")
+        #expect(metal.counters.contentPatches > patches, "the streamed change did not come as a patch")
+        for (index, id) in ids.enumerated() {
+            #expect(display(id) !== before[index], "\(id) kept the drawing it had before its change")
+        }
+        #expect(relaid <= 12, "3 streamed rows laid out \(relaid) rows")
+        #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing after the stream")
+    }
+
     /// One run loop turn for the list's apply, then the Metal list's flush and a frame.
     private func settle(_ metal: SidebarMetalList) {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))

@@ -25,6 +25,7 @@ extension SidebarMetalList {
         guard case let .workspace(id) = key, let workspace = list.workspaces[id] else { return nil }
         var hasher = Hasher()
         hasher.combine(workspace)
+        hasher.combine(list.displayed.row(for: key)?.content)
         hasher.combine(list.model.selection.contains(id))
         hasher.combine(list.model.onScreen.contains(id))
         return hasher.finalize()
