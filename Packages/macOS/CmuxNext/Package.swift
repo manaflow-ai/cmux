@@ -563,6 +563,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextIcons",
                 "CmuxNextMobileHost",
+                "CmuxNextRemote",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
@@ -2403,8 +2404,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextPages",
                 "CmuxNextPalette",
+                "CmuxNextRemote",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
+                "CmuxNextWorkspaceRepair",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
