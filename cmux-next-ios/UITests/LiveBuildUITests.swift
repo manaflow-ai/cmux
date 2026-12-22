@@ -81,9 +81,20 @@ final class LiveBuildUITests: XCTestCase {
         attach(app, "opened")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "Close closes it")
-        for id in ["t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs"] {
-            let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
-            if chip.waitForExistence(timeout: 5) { chip.tap(); pause(1) }
+        // One tab at a time, as a person pages: a tap on the chip after the selected one.
+        let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs"]
+        for (from, to) in zip(order, order.dropFirst()) {
+            XCTAssertTrue(app.buttons["tabs.strip.chip.\(from)"].firstMatch.isSelected, "on \(from)")
+            let next = app.buttons["tabs.strip.chip.\(to)"].firstMatch
+            XCTAssertTrue(next.waitForExistence(timeout: 5), "\(to) is listed\n\(app.debugDescription)")
+            // The middle of its visible part, left of the New Tab chip at the trailing edge.
+            let newTab = app.descendants(matching: .any)["tabs.strip.new"].firstMatch
+            let end = min(next.frame.maxX, strip.frame.maxX, newTab.exists ? newTab.frame.minX + 10 : .infinity)
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: (max(next.frame.minX, strip.frame.minX) + end) / 2, dy: strip.frame.midY)).tap()
+            let landed = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: next)
+            wait(for: [landed], timeout: 10)
+            pause(1)
         }
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), "the workspace has its page back\n\(app.debugDescription)")
         attach(app, "closed-page")
