@@ -1793,6 +1793,11 @@ path = "tests/test_ci_swift_packages_linux_cache.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_swift_test_compile_handoff.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_swift_test_compile_handoff.py"
+
+[[test]]
 path = "tests/test_ci_swift_test_main_thread_isolation.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the swift test job's main-thread-heavy split and its detector; run python3 tests/test_ci_swift_test_main_thread_isolation.py yourself after changing scripts/cmux-next/main-thread-heavy-suites.py or that job (under 10 s, no build)."
