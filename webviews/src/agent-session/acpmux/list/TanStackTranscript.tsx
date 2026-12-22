@@ -1352,7 +1352,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       origin,
     ],
   );
-  const scrollOffsetRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     placedLayoutRef.current = placedLayout;
     originRef.current = origin;
@@ -1362,7 +1361,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     boxHeightRef.current = box.height;
     topInsetRef.current = topInset;
     contentStartRef.current = contentStart;
-    scrollOffsetRef.current = virtualizer.scrollOffset;
   });
 
   // Compute mounted ranges: while positioning is pending (initial open or chat switch), project
@@ -1396,8 +1394,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   ]);
   const mountedRanges = mountedPlan.ranges;
   useLayoutEffect(() => {
-    scrollWarmTracker.commit(mountedPlan.warm, virtualizer.scrollOffset ?? lastScrollTopRef.current);
-  }, [scrollWarmTracker, mountedPlan.warm, virtualizer.scrollOffset]);
+    scrollWarmTracker.commit(mountedPlan.warm, lastScrollTopRef.current);
+  }, [scrollWarmTracker, mountedPlan.warm]);
 
   // Refine stack room and running-turn tail room (`listStackRoom.ts` / `listTailRoom.ts`) from
   // measured geometry before callbacks capture `stackTracker` / `tailTracker` so React Compiler
@@ -2694,24 +2692,20 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (Math.abs(landed - desired) <= 2) pendingClampRetryRef.current = null;
         return;
       }
-      if (
-        releasedRef.current ||
-        pendingScrollRef.current ||
-        activeGlideRef.current ||
-        el.clientHeight <= 0 ||
-        rowsRef.current.length === 0
-      )
+      if (releasedRef.current || pendingScrollRef.current || activeGlideRef.current || rowsRef.current.length === 0)
         return;
       if (!followingRef.current) {
         if (
+          (resizeRestorePendingRef.current || performance.now() < resizingUntilRef.current) &&
           !draggingThumbRef.current &&
           !userScrollIntent(el).isScrollbarDragging() &&
-          (resizeRestorePendingRef.current || performance.now() < resizingUntilRef.current)
+          el.clientHeight > 0
         ) {
           restoreReadingAnchor(el);
         }
         return;
       }
+      if (el.clientHeight <= 0) return;
       if (canLoadNewer) return;
       const activeAnchor = disclosureAnchorRef.current;
       if (
@@ -2973,7 +2967,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (fromScrollEvent && (releasedRef.current || clientH <= 0 || el.ownerDocument.visibilityState === "hidden")) {
         return;
       }
-      let top = useTrackedGeometry ? (scrollOffsetRef.current ?? lastScrollTopRef.current) : el.scrollTop;
+      let top = useTrackedGeometry ? lastScrollTopRef.current : el.scrollTop;
       const prevTop = lastScrollTopRef.current;
       lastScrollTopRef.current = top;
       const delta = top - prevTop;
@@ -3935,7 +3929,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     stackOpenedRef.current = stackRoom.opened;
     const trackedTop =
       boxMeasuredRef.current && lastClientSizeRef.current.h > 0
-        ? (virtualizer.scrollOffset ?? lastScrollTopRef.current)
+        ? lastScrollTopRef.current
         : (scroller.current?.scrollTop ?? lastScrollTopRef.current);
     const viewTop = Math.max(0, trackedTop - contentStart);
     const stackStale = stack.space > 0 && !tookSession && stack.chat !== sessionId;
