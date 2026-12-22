@@ -164,7 +164,7 @@ struct SSHLastShellExitTests {
                 }
                 Issue.record("the daemon accepted \(command) for a closed workspace")
             } catch {
-                #expect(store.noteGoneTarget(error), "\(command)'s refusal does not name a gone target: \(error)")
+                #expect(GoneTargetResync.note(error, in: store), "\(command)'s refusal does not name a gone target: \(error)")
             }
             try await store.waitUntil("the closed workspace goes") { store.workspaces.isEmpty }
         }
@@ -182,7 +182,7 @@ struct SSHLastShellExitTests {
                     _ = try await connection.request(RestartTabRequest(surface: SurfaceID(rawValue: 7)))
                     Issue.record("the daemon restarted a tab whose runtime it lost")
                 } catch {
-                    #expect(store.noteGoneTarget(error))
+                    #expect(GoneTargetResync.note(error, in: store))
                 }
                 await store.refresh() // the read the first refusal asked for has landed; nothing moved since
             }
@@ -196,9 +196,9 @@ struct SSHLastShellExitTests {
     }
 
     @Test func aRefusalForAnotherReasonIsNoGoneTarget() {
-        #expect(!DaemonStore.namesGoneTarget(DaemonError.command(cmd: "restart-tab", message: "tab is not dead", code: nil)))
-        #expect(!DaemonStore.namesGoneTarget(DaemonError.command(cmd: "close-workspace", message: "unknown workspace x",
+        #expect(!GoneTargetResync.names(DaemonError.command(cmd: "restart-tab", message: "tab is not dead", code: nil)))
+        #expect(!GoneTargetResync.names(DaemonError.command(cmd: "close-workspace", message: "unknown workspace x",
                                                                  code: "workspace_not_empty")))
-        #expect(!DaemonStore.namesGoneTarget(DaemonError.notConnected))
+        #expect(!GoneTargetResync.names(DaemonError.notConnected))
     }
 }

@@ -19,14 +19,6 @@ extension DaemonService {
     public func logCommandFailure(_ label: String, error: any Error) {
         logger.error("\(CommandFailureDiagnostic(label: label, error: error).message, privacy: .public)")
     }
-
-    /// A command the daemon refused or failed: logged, and when it named a tab or workspace the
-    /// daemon already closed (Close or Restart of an SSH workspace whose last shell exited), the
-    /// mirror is behind and reads the tree again (`DaemonStore.noteGoneTarget`).
-    func commandFailed(_ label: String, error: any Error) {
-        logCommandFailure(label, error: error)
-        store.noteGoneTarget(error)
-    }
 }
 
 /// App-log context only: this text never chooses a notice or a command outcome.
@@ -48,5 +40,13 @@ struct CommandFailureDiagnostic {
         }
         let outcome = daemon?.isMissedDeadline == true ? "outcome unknown" : "failed"
         return "\(label) error_kind=\(kind) \(outcome): \(error)"
+    }
+
+    /// A command the daemon refused or failed: logged, and when it named a tab or workspace the
+    /// daemon already closed (Close or Restart of an SSH workspace whose last shell exited), the
+    /// mirror is behind and reads the tree again (`GoneTargetResync`).
+    @MainActor static func record(_ label: String, error: any Error, on service: DaemonService) {
+        service.logCommandFailure(label, error: error)
+        GoneTargetResync.note(error, in: service.store)
     }
 }
