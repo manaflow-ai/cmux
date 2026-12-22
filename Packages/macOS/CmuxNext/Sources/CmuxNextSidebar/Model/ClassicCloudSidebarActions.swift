@@ -1,7 +1,8 @@
 /// Offline machines can have no children until the first successful handshake.
 /// Only intercept Classic headers and their add button. Live lists still fold normally.
 @MainActor
-public enum ClassicCloudSidebarActions {
+public struct ClassicCloudSidebarActions {
+    public init() {}
     public static func header(_ initial: SidebarMachine, status: String) -> SidebarMachine {
         var machine = initial
         machine.isClassicCloud = true
