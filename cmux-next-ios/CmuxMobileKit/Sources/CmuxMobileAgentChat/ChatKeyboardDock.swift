@@ -472,6 +472,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // Above a docked keyboard; the dock's guide is at the view's bottom without one.
         dockGuide.bottomAnchor.constraint(lessThanOrEqualTo: keyboardDock.guide.topAnchor, constant: -Self.dockGap).isActive = true
+        keyboardDock.docksBesideTheScreen = placement == .external
         keyboardDock.trackInteractiveDismissal(of: scrollView)
         keyboardDock.onPopHoldReleased = { [weak self] in
             guard let self else { return }
@@ -542,6 +543,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(dropLostKeyboard), name: UIApplication.didBecomeActiveNotification, object: nil)
+        keyboard.subscribeToDrops(self) { [weak self] in self?.keyboardMoved(up: false, duration: 0) }
         surface.scroller = self
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
@@ -561,6 +564,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        dropLostKeyboard()
         // The push has landed: warm the rows' first draws now, not under the push animation.
         list.allowWarmUp()
         #if DEBUG
@@ -1609,11 +1613,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         keyboardMoved(up: notifiedTop(note) < view.bounds.maxY - 1, duration: max(UIView.inheritedAnimationDuration, noted))
     }
 
+    /// A keyboard that went while the app or the page was away, with no hide posted, leaves no gap
+    /// under the composer.
+    @objc private func dropLostKeyboard() { keyboard.dropKeyboardWithoutOwner() }
+
     /// A keyboard frame notification: whether it ends up, and how long it moves. The external
     /// stack's resting place is read again once the keyboard has landed (`externalStackRests`).
     private func keyboardMoved(up: Bool, duration: TimeInterval) {
         keyboardUp = up
         guard placement == .external else { return }
+        // The row rides at least this long after a let-go, however short UIKit's own hide is.
+        let duration = max(duration, MobileKeyboardRelease.minimumRide)
         keyboardSettlesAt = max(keyboardSettlesAt, CACurrentMediaTime() + duration + 0.05)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(duration + 0.06))

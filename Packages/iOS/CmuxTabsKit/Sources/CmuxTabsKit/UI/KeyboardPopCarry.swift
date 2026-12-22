@@ -92,6 +92,8 @@ final class KeyboardPopCarry {
             withAnimation(MobileKeyboardRelease.animation) {
                 pulled = 0
                 held = shown ? laidOut : 0
+                // A back swipe before the row lands must not bring the gone keyboard's height back.
+                if !shown { laidOut = 0 }
             } completion: { [weak self] in
                 // The keyboard's inset is there too by now.
                 guard let self, self.dragSerial == serial, case .settling = self.drag else { return }
@@ -112,8 +114,8 @@ final class KeyboardPopCarry {
             return
         case let .settling(shown):
             let shows = view?.window.map { end.height > 0 && end.minY < $0.screen.bounds.maxY - 1 } ?? false
-            guard shows != shown else { return }
-            // Turned round before the row landed: on the keyboard's own way back.
+            // Turned round before the row landed, or at a new height (a rotation): on the keyboard's own way.
+            guard shows != shown || (shows && abs(end.height - laidOut) > 1) else { return }
             drag = .none
             withAnimation(MobileKeyboardRelease.animation) { held = nil }
             return

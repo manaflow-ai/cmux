@@ -160,6 +160,10 @@ public final class MobileKeyboardDock: NSObject {
         }
     }
 
+    /// Whether a view parked off the window's side (the tab page a swipe brings in) docks as if it were
+    /// on screen, so it arrives on the keyboard. Off: it has no keyboard until it is on screen.
+    public var docksBesideTheScreen = false
+
     /// Whether an interactive dismissal is handing the guide to the system
     /// keyboard layout guide right now.
     public var isFollowingSystemGuide: Bool { systemTop.isActive }
@@ -171,6 +175,12 @@ public final class MobileKeyboardDock: NSObject {
 
     /// The hold ended with no keyboard frame to follow: on the keyboard as it is now.
     private func popHoldReleased() {
+        // A drag the pop took over: its let-go posts nothing more.
+        if holdingAfterDrag {
+            holdingAfterDrag = false
+            stopReleaseWatch()
+            announce(.ended(shown: keyboard.isShown))
+        }
         refresh()
         if let view, view.window != nil {
             // motion: allow a short ease onto a keyboard that did not come back after a cancelled back swipe (Reduce Motion lays it out at once).
@@ -218,9 +228,13 @@ public final class MobileKeyboardDock: NSObject {
     /// covers the view from its bottom edge.
     private func overlap(of screenFrame: CGRect) -> CGFloat {
         guard let view, let window = view.window else { return 0 }
+        var frame = view.convert(view.bounds, to: window)
+        if docksBesideTheScreen, frame.maxX <= window.bounds.minX + 0.5 || frame.minX >= window.bounds.maxX - 0.5 {
+            frame.origin.x = window.bounds.minX
+        }
         return MobileKeyboardReservation(
             keyboardFrameInWindow: window.convert(screenFrame, from: nil),
-            viewFrameInWindow: view.convert(view.bounds, to: window)
+            viewFrameInWindow: frame
         ).height
     }
 
@@ -395,10 +409,12 @@ public final class MobileKeyboardDock: NSObject {
     /// A keyboard that settled with no will-change notification after a drag
     /// (a dismissal the finger called off): back on the notified keyboard.
     private func keyboardDidChangeFrame() {
-        guard holdingAfterDrag, let view, view.window != nil else { return }
+        guard holdingAfterDrag, let view else { return }
         holdingAfterDrag = false
         stopReleaseWatch()
         refresh()
+        // Out of its window: its next layout re-reads the keyboard.
+        guard view.window != nil else { return announce(.ended(shown: keyboard.isShown)) }
         view.setNeedsLayout()
         let settle = {
             self.announce(.ended(shown: self.keyboard.isShown))
@@ -455,7 +471,8 @@ public final class MobileKeyboardDock: NSObject {
             guard !systemTop.isActive, !fingerDrag, top < restingTop - 0.5 else { return }
             holdingAfterDrag = false
             stopReleaseWatch()
-            dragDockedTop = top
+            // The docked place also for a keyboard caught on its way back up from an earlier drag.
+            dragDockedTop = view.bounds.maxY + notifiedConstant
             announce(.began)
             if abs(view.keyboardLayoutGuide.layoutFrame.minY - top) < 1 {
                 // The system guide follows the keyboard: it tracks the drag.
