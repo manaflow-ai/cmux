@@ -1,0 +1,262 @@
+// A row with a card or context of its own, read from what its component drew (CapturedRow.tsx): its
+// words, its counts, its buttons. A button is `b<n>`, the nth one in the row, so a press finds the
+// same one in the row React has on screen.
+import { turnFiles, editPatch } from "../diff";
+import type { AcpmuxRow } from "../model";
+import { agentTone } from "../subagents/agentTones";
+import type { MetalButton, MetalClock, MetalRow } from "./schema";
+
+const PRESSABLE = "button, summary, a[href]";
+const SKIPPED = "[aria-hidden='true'], [inert], [hidden], svg, .cv-tool-error, .cv-tool-error__inline";
+
+const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
+
+export const pressables = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(PRESSABLE)];
+
+/** Words as the person reads them: hidden copies, glyphs and controls left out. */
+function words(node: Element | null | undefined, without = SKIPPED): string {
+  if (!node) return "";
+  let out = "";
+  const visit = (at: Node) => {
+    if (at.nodeType === 3) out += at.textContent ?? "";
+    if (!(at instanceof Element) || at.matches(without)) return;
+    // A live line's time and counts stand off its words by a gap, not by a character.
+    if (at.matches(".cv-worked__count")) out += " · ";
+    else if (at.matches(".cv-worked__own, .cv-worked__time")) out += " ";
+    at.childNodes.forEach(visit);
+  };
+  node.childNodes.forEach(visit);
+  return out.replace(/\s+/g, " ").trim();
+}
+
+const counts = (node: Element) =>
+  [...node.querySelectorAll(".acpmux-diff-add, .acpmux-diff-del, .cv-edit-diff__add, .cv-edit-diff__del")].map((count) => count.textContent?.trim() ?? "");
+
+const icon = (node: Element | null | undefined) => node?.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? undefined;
+const isOpen = (node: Element) => node.getAttribute("aria-expanded") === "true" || (node.tagName === "SUMMARY" && node.closest("details")?.open === true);
+
+const TIME = /(?:\d+h ?)?(?:\d+m ?)?\d+s$|\d+m$|\d+h(?: \d+m)?$/;
+const seconds = (time: string) =>
+  [...time.matchAll(/(\d+)([hms])/g)].reduce((sum, [, n, unit]) => sum + Number(n) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1), 0);
+
+/** The clock the shown time came from; `last` is kept while the time it gives reads the same. */
+function clockOf(label: string, last: MetalClock | undefined, now: number): { label?: string; clock?: MetalClock } {
+  const time = TIME.exec(label)?.[0];
+  if (!time) return { label };
+  const before = label.slice(0, label.length - time.length);
+  const base = now - seconds(time) * 1000;
+  if (last && last.before === before && Math.abs(last.base - base) < 1500) return { clock: last };
+  return { clock: { before, after: "", base } };
+}
+
+type Reading = { row: AcpmuxRow; id: string; last: ReadonlyMap<string, MetalRow>; now: number };
+
+class Reader {
+  readonly rows: MetalRow[] = [];
+  private readonly targets: Map<HTMLElement, number>;
+  constructor(
+    root: Element,
+    private readonly from: Reading,
+  ) {
+    this.targets = new Map(pressables(root).map((node, at) => [node, at]));
+  }
+
+  visit(node: Element): void {
+    if (node.matches(SKIPPED)) return;
+    if (node.matches(".cv-turn-error, .cv-turn-note")) return this.error(node);
+    if (node.matches(".acpmux-edited")) return this.edited(node);
+    if (node.matches(".cv-agentmsg[data-direction='sent']")) return this.sent(node);
+    if (node.matches(".cv-received, .cv-agentmsg")) return this.received(node);
+    if (node.matches(".cv-worked")) return this.worked(node);
+    if (node.matches(".cv-turn-actions")) return this.footer(node);
+    if (node.matches(".cv-tool")) return this.line(node);
+    if (node.matches(".cv-user")) return this.status(node);
+    if (node.matches(".cv-mcp-call")) return this.call(node);
+    if (node.matches("pre")) return this.add({ k: "text", text: `\`\`\`\n${node.textContent ?? ""}\n\`\`\`` });
+    const own = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim());
+    if (own || node.matches(`p, output, label, ${PRESSABLE}`) || node.children.length === 0) return this.note(node);
+    for (const child of node.children) this.visit(child);
+  }
+
+  private add(row: Omit<MetalRow, "id" | "v"> & { id?: string }): void {
+    const id = row.id ?? (this.rows.length ? `${this.from.id}:${this.rows.length}` : this.from.id);
+    this.rows.push({ ...row, id, v: 0 });
+  }
+
+  private action(node: Element | null | undefined): string | undefined {
+    const at = node && this.targets.get(node as HTMLElement);
+    return at === undefined ? undefined : `b${at}`;
+  }
+
+  private buttons(within: Element, without?: string): MetalButton[] {
+    return pressables(within).flatMap((node) => {
+      if (without && node.closest(without)) return [];
+      const label = words(node) || node.getAttribute("aria-label") || node.title;
+      const glyph = icon(node);
+      if (!label) return [];
+      const button: MetalButton = { id: this.action(node)!, label };
+      if (glyph) button.icon = glyph;
+      if (node.matches(".cv-turn-error__primary")) button.primary = true;
+      if (node.matches(":disabled")) button.disabled = true;
+      return [button];
+    });
+  }
+
+  private note(node: Element): void {
+    const label = words(node);
+    if (!label) return;
+    const press = node.matches(PRESSABLE) ? this.action(node) : undefined;
+    this.add({ k: "note", label, ...(press && { toggle: press }), ...(press && isOpen(node) && { open: true as const }) });
+  }
+
+  private line(node: Element): void {
+    const text = node.querySelector(".cv-tool__text") ?? node;
+    const label = words(text, `${SKIPPED}, .cv-tool__failed, .cv-command__failed, .cv-tool__counts`);
+    if (!label) return;
+    const pressed = node.matches(".is-toggle") ? node : node.querySelector(".is-toggle, [aria-expanded]");
+    const toggle = this.action(pressed);
+    const changed = counts(node);
+    const word = words(node.querySelector(".cv-tool__failed, .cv-command__failed"));
+    this.add({
+      k: "line",
+      icon: icon(node.querySelector(".cv-tool__icon")) ?? "tool.group",
+      label,
+      ...(node.matches(".is-live") && { state: "running" as const }),
+      ...(word && { word }),
+      ...(changed.length > 0 && { counts: changed }),
+      ...(toggle && { toggle }),
+      ...(toggle && pressed && isOpen(pressed) && { open: true as const }),
+    });
+  }
+
+  /** An opened MCP call: its name, then each part under its heading. */
+  private call(node: Element): void {
+    const parts = [...node.querySelectorAll(".cv-mcp-call__part")].map((part) => {
+      const body = part.querySelector(".cv-mcp-call__body, .cv-cmux-exec__calls");
+      return `**${words(part.querySelector(".cv-mcp-call__head"))}**\n\n\`\`\`\n${body?.textContent ?? ""}\n\`\`\``;
+    });
+    const name = words(node.querySelector(".cv-mcp-call__name"));
+    this.add({ k: "text", text: [name && `\`${name}\``, ...parts].filter(Boolean).join("\n\n") });
+  }
+
+  private worked(node: Element): void {
+    const label = words(node, `${SKIPPED}, .cv-worked__toggle-sizer`);
+    if (!label) return;
+    const header = node.matches(".has-divider");
+    const id = this.rows.length ? undefined : this.from.id;
+    const live = node.matches(".cv-worked--live, .is-below") || this.from.row.turnPhase === "running";
+    const pressed = node.matches(".is-toggle[aria-expanded]") ? node : node.querySelector(".cv-worked__toggle[aria-expanded]");
+    const toggle = this.action(pressed);
+    this.add({
+      id,
+      k: header ? "head" : "live",
+      ...(live && { state: "running" as const }),
+      ...(live ? clockOf(label, id ? this.from.last.get(id)?.clock : undefined, this.from.now) : { label }),
+      ...(node.hasAttribute("data-alone") && { alone: true as const }),
+      ...(toggle && { toggle }),
+      ...(toggle && pressed && isOpen(pressed) && { open: true as const }),
+    });
+  }
+
+  private error(node: Element): void {
+    const details = node.querySelector("details");
+    const said = node.querySelector(".cv-turn-error__note");
+    const summary = details?.querySelector("summary");
+    const buttons = this.buttons(node, "details");
+    this.add({
+      k: "error",
+      label: words(node.querySelector(".cv-turn-error__cause")) || words(node, `${SKIPPED}, button, details`),
+      ...(said && { word: words(said) }),
+      ...(buttons.length > 0 && { buttons }),
+      ...(summary && { toggle: this.action(summary) }),
+      ...(details?.open && { open: true as const }),
+      ...(details && { text: details.querySelector("[data-error-detail]")?.textContent ?? "" }),
+    });
+  }
+
+  private edited(node: Element): void {
+    const pressed = node.querySelector(".acpmux-edited-toggle");
+    const open = pressed !== null && isOpen(pressed);
+    const files = turnFiles([this.from.row]);
+    const outside = words(node.querySelector(".acpmux-edited-outside"));
+    const status = words(node.querySelector(".acpmux-edited-undone"));
+    this.add({
+      k: "edit",
+      label: words(node.querySelector(".acpmux-edited-name, .acpmux-worklog-headline > span")),
+      counts: counts(node.querySelector(".acpmux-edited-head") ?? node),
+      ...((outside || status) && { word: [outside, status].filter(Boolean).join(" · ") }),
+      toggle: this.action(pressed),
+      ...(open && { open }),
+      buttons: this.buttons(node, ".acpmux-edited-stack, .acpmux-edited-toggle"),
+      ...(open && { text: files.flatMap((file) => file.edits.map((edit) => editPatch(file, edit))).join("") }),
+    });
+    if (!open) return;
+    for (const plain of node.querySelectorAll(".acpmux-edited-plain")) this.note(plain);
+  }
+
+  /** "Message to X" and its first line, opening to the words that were sent. */
+  private sent(node: Element): void {
+    const pressed = node.querySelector("[aria-expanded]");
+    const open = pressed !== null && isOpen(pressed);
+    const word = words(node.querySelector(".cv-tool__trail"));
+    this.add({
+      k: "line",
+      icon: icon(node.querySelector(".cv-agentmsg__icon")) ?? "message.send",
+      label: words(node.querySelector(".cv-agentmsg__sentence"), "svg, [inert]"),
+      ...(word && node.matches(".is-failed") && { word }),
+      ...(node.querySelector(".cv-agentmsg__line.is-live") && { state: "running" as const }),
+      ...(pressed && { toggle: this.action(pressed) }),
+      ...(open && { open }),
+    });
+    if (open) this.add({ k: "body", text: words(node.querySelector(".cv-agentmsg__card")) });
+  }
+
+  private received(node: Element): void {
+    const pressed = node.querySelector("[aria-expanded]");
+    const toggle = this.action(pressed);
+    const open = pressed !== null && isOpen(pressed);
+    const name = words(node.querySelector(".cv-received__from, .cv-agentmsg__name, .cv-received__sender"));
+    const { message } = this.from.row.incoming?.kind === "message" ? this.from.row.incoming : { message: undefined };
+    this.add({
+      k: "received",
+      label: name,
+      ...(open ? {} : { word: node.querySelector(PREVIEW)?.textContent?.trim() ?? "" }),
+      icon: icon(node.querySelector(".cv-received__mark, .cv-agentmsg__icon")),
+      tone: agentTone(message?.sessionId ?? message?.name ?? name),
+      at: this.from.row.at,
+      ...(toggle && { toggle }),
+      ...(open && { open }),
+    });
+    if (!open) return;
+    const text = message?.text ?? words(node.querySelector(".cv-agentmsg__card, .cv-received__text"));
+    if (text) this.add({ k: "body", text });
+  }
+
+  private footer(node: Element): void {
+    this.add({
+      k: "footer",
+      buttons: this.buttons(node),
+      ...(node.matches(".cv-turn-actions--failed") && { alone: true as const }),
+      ...(node.querySelector(".cv-turn-stopped") && { word: words(node.querySelector(".cv-turn-stopped")) }),
+    });
+  }
+
+  /** What stands under a prompt's bubble: waiting to be read, or not sent and why. */
+  private status(node: Element): void {
+    for (const failure of node.querySelectorAll(".cv-user__status--failed"))
+      this.add({
+        k: "error",
+        label: words(failure.querySelector(".cv-user__failure-text")) || words(failure, `${SKIPPED}, button`),
+        buttons: this.buttons(failure),
+      });
+    const waiting = node.querySelector(".cv-user__send-now, .cv-user__pending-words");
+    if (waiting) this.add({ k: "note", label: words(waiting), toggle: this.action(waiting) });
+  }
+}
+
+/** The rows `root` draws for `from.row`, in order. */
+export function readRow(root: Element, from: Reading): MetalRow[] {
+  const reader = new Reader(root, from);
+  for (const child of root.children) reader.visit(child);
+  return reader.rows;
+}

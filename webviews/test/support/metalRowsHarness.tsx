@@ -1,0 +1,244 @@
+// The app's side of the Metal transcript's rows (src/agent-session/acpmux/metalRows): a simulated chat
+// drawn by the real reducer and turn view, the page's row source mounted on it, and the ordered list the
+// app keeps from what it is sent.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { JSDOM } from "jsdom";
+import { teardownDom } from "./domTeardown";
+import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
+import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
+import type { SimScenario } from "../../src/agent-session/acpmux/sim/script";
+
+const scope = globalThis as Record<string, unknown>;
+const DOM_GLOBALS = [
+  "Node",
+  "HTMLElement",
+  "Element",
+  "SVGElement",
+  "Event",
+  "CustomEvent",
+  "MouseEvent",
+  "MutationObserver",
+  "customElements",
+  "DocumentFragment",
+  "Range",
+  "localStorage",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+] as const;
+
+export async function metalRowsHarness(scenario: SimScenario) {
+  const dom = new JSDOM('<!doctype html><html data-metal-rows="page"><body><main></main></body></html>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const window = dom.window as unknown as Record<string, unknown>;
+  const globals: Record<string, unknown> = {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    CSS: { escape: (value: string) => value.replace(/["\\]/g, "\\$&") },
+    IS_REACT_ACT_ENVIRONMENT: true,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  };
+  for (const name of DOM_GLOBALS) globals[name] = window[name];
+  const saved = Object.keys(globals).map((key): [string, boolean, unknown] => [key, key in scope, scope[key]]);
+  Object.assign(scope, globals);
+
+  const { AcpmuxDirectClient } = await import("../../src/agent-session/acpmux/direct");
+  const { setNativeHost } = await import("../../src/agent-session/acpmux/native");
+  const { defaultRegistry } = await import("../../src/agent-session/acpmux/rows/registry");
+  const { turnViewFrom, toggleTurnFold } = await import("../../src/agent-session/acpmux/conversation/turns");
+  const { resetPageSpaces } = await import("../../src/agent-session/acpmux/conversation/disclosureStore");
+  const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
+  const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
+  await import("../../src/agent-session/acpmux/metalRows/Source");
+  const { readRow } = await import("../../src/agent-session/acpmux/metalRows/readRow");
+  const { isBubble } = await import("../../src/agent-session/acpmux/metalRows/projectRow");
+  const { rowKind } = await import("../../src/agent-session/acpmux/virtualTranscriptModel");
+
+  const app = { rows: [] as MetalRow[], batches: [] as MetalBatch[], held: [] as MetalBatch["ops"], generation: 0 };
+  setNativeHost((method, params) => {
+    if (method !== "pane.metalRows") return Promise.resolve(undefined);
+    const batch = JSON.parse(params.batch as string) as MetalBatch;
+    app.batches.push(batch);
+    if (batch.g !== app.generation) {
+      app.generation = batch.g;
+      app.rows = [];
+      app.held = [];
+    }
+    app.held.push(...batch.ops);
+    if (batch.part) return Promise.resolve({});
+    app.rows = applyOps(app.rows, app.held);
+    app.held = [];
+    if (app.rows.length !== batch.count) throw new Error(`the app has ${app.rows.length} rows, the page ${batch.count}`);
+    return Promise.resolve({});
+  });
+
+  let snapshot: AcpmuxSnapshot | undefined;
+  const client = AcpmuxDirectClient.replay(scenario.sessionId, [...scenario.events], (next) => (snapshot = next));
+  let folds = new Set<string>();
+  let last: ReturnType<typeof turnViewFrom> | undefined;
+  let step = -1;
+  let working = false;
+  let since: number | undefined;
+  let root: Root | undefined;
+  const container = dom.window.document.querySelector("main")!;
+
+  const shape = (): readonly AcpmuxRow[] => {
+    if (!snapshot) return [];
+    last = turnViewFrom(
+      snapshot.rows,
+      folds,
+      {
+        now: scenario.steps[Math.max(0, step)]!.at,
+        working: working || snapshot.isWorking,
+        clockOffset: snapshot.clockOffsetMs,
+        turnStartedAtMs: snapshot.turnStartedAtMs ?? since,
+        agentFamily: scenario.family,
+        waitingSteers: snapshot.waitingSteers,
+      },
+      last,
+    );
+    return last.rows;
+  };
+  const toggle = (id: string) => {
+    folds = toggleTurnFold(last?.rows ?? [], folds, id);
+    draw();
+  };
+  const draw = () => {
+    const rows = shape();
+    root!.render(
+      <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
+        <MetalRowSource
+          rows={rows}
+          expanded={folds}
+          sessionId={scenario.sessionId}
+          registry={defaultRegistry}
+          onToggleActivity={toggle}
+        />
+      </SubagentClockContext.Provider>,
+    );
+  };
+  /** Lets the page's own later work (a slice, a message port, an answered call) run. */
+  const settle = async () => {
+    for (let turn = 0; turn < 6; turn += 1)
+      await act(async () => {
+        await new Promise((done) => setImmediate(done));
+      });
+  };
+  const seek = (to: number) => {
+    for (; step < to; ) {
+      step += 1;
+      const at = scenario.steps[step]!;
+      if (at.type !== "event") continue;
+      const event = scenario.events.find((one) => one.seq === at.seq)!;
+      const status = event.kind === "status" ? event.msg?.status : undefined;
+      if (event.kind === "turn_started" || status === "running") {
+        if (!working) since = event.at;
+        working = true;
+      }
+      if (event.kind === "turn_result" || status === "ready") {
+        working = false;
+        since = undefined;
+      }
+      client.seekReplay(at.seq);
+    }
+  };
+  root = createRoot(container);
+
+  return {
+    app,
+    dom,
+    /** The transcript's rows after step `to`, and the app's list once it has them. */
+    async at(to: number): Promise<MetalRow[]> {
+      seek(to);
+      await act(async () => draw());
+      await settle();
+      return app.rows;
+    },
+    /** The chat's rows as the transcript has them now. */
+    rows: () => last?.rows ?? [],
+    async press(id: string, action = "toggle"): Promise<MetalRow[]> {
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { id, action } }));
+      });
+      await settle();
+      return app.rows;
+    },
+    settle,
+    /** Every row as its own component draws it, read off the page (readRow.ts), in drawnWords' form. */
+    async drawn(): Promise<string[]> {
+      const page = dom.window.document.createElement("section");
+      const shown = createRoot(page);
+      const rows = last?.rows ?? [];
+      await act(async () =>
+        shown.render(
+          <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
+            {rows.map((row) => {
+              const Row = defaultRegistry[rowKind(row)];
+              return (
+                <article key={row.id} data-id={row.id}>
+                  {Row && (
+                    <Row
+                      row={row}
+                      sessionId={scenario.sessionId}
+                      expanded={row.foldOpen ?? folds.has(row.id)}
+                      onToggleActivity={toggle}
+                    />
+                  )}
+                </article>
+              );
+            })}
+          </SubagentClockContext.Provider>,
+        ),
+      );
+      const out = rows.flatMap((row, at): MetalRow[] => {
+        const node = page.children[at]!;
+        if (row.kind === "date") return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
+        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() });
+        const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
+        const text = node.querySelector(".cv-reply, .cv-user__text")?.textContent ?? "";
+        if (isBubble(row)) return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text }, ...read];
+        if (row.kind === "assistant") return text ? [{ id: "", v: 0, k: "text", text }] : [];
+        return read;
+      });
+      await act(async () => shown.unmount());
+      return drawnWords(out);
+    },
+    /** Turns the ask on or off, as the app does. */
+    async ask(on: boolean) {
+      if (on) dom.window.document.documentElement.dataset.metalRows = "page";
+      else delete dom.window.document.documentElement.dataset.metalRows;
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows"));
+      });
+      await settle();
+    },
+    async close() {
+      await act(async () => root?.unmount());
+      setNativeHost(undefined);
+      resetPageSpaces();
+      await teardownDom(saved, { window: dom.window });
+    },
+  };
+}
+
+export type MetalRowsHarness = Awaited<ReturnType<typeof metalRowsHarness>>;
+
+/** A list as one line a row: what the app draws, words only. */
+export const drawnWords = (rows: readonly MetalRow[]): string[] =>
+  rows
+    .filter((row) => row.k !== "end")
+    .map((row) => {
+      const clock = row.clock && `${row.clock.before}…${row.clock.after}`;
+      const words = [row.date, row.label ?? clock, row.word, ...(row.counts ?? []), row.text].filter(Boolean).join(" ");
+      const buttons = row.buttons?.map((button) => button.label).join(", ");
+      return `${row.k}${row.open ? " open" : ""}: ${[words, buttons && `[${buttons}]`].filter(Boolean).join(" ")}`;
+    });
