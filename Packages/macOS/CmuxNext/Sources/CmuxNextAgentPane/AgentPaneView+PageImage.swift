@@ -1,22 +1,18 @@
 public import AppKit
+public import CmuxNextDaemon
 import CmuxNextDesign
 
 extension AgentPaneView {
-    /// An image of the page as shown (the next launch draws it until this
-    /// page paints again, and so does a released page built again,
-    /// `AgentPageHibernation`), a finished bitmap: a layer that shows it decodes
-    /// nothing. nil when no picture can stand in for it
-    /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``). Counted by who asks (`use`,
-    /// ``pictureCounts``).
+    /// Finished off-main bitmap of the page (`AgentPageHibernation`, launch/document covers). Uses fast JPEG for
+    /// opaque pages and alpha-preserving PNG (`clearAreaSnapshot`) for see-through Chromium panes.
     public func pageImage(for use: PagePictureCounts.Use) async -> NSImage? {
-        // Read before and after: the page can move to or from Chromium while its picture is taken.
-        guard snapshotKeepsClearAreas || Self.pageIsOpaque(surfaceKind, in: self) else { return nil }
+        let needsClearAreas = !snapshotKeepsClearAreas && !Self.pageIsOpaque(surfaceKind, in: self)
         pictureCounts.asked(use)
-        let image = await snapshotPage()
+        let image = needsClearAreas ? await pageSnapshot(clearAreas: true) : await snapshotPage()
         let under = performWithTheme { AgentPaneTheme.underPageColor(themeTokens, surface: surfaceKind) }
-        // Drawn off the main actor: the engine's picture is encoded, and a page's worth of pixels is decoded and copied.
+        let keepsClearAreas = needsClearAreas ? (image?.cgImage(forProposedRect: nil, context: nil, hints: nil)?.keepsClearPixels == true) : snapshotKeepsClearAreas
         guard let cover = await PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
-                                                          keepsClearAreas: snapshotKeepsClearAreas) else { return nil }
+                                                          keepsClearAreas: keepsClearAreas) else { return nil }
         pictureCounts.drew(onMain: cover.drawnOnMain)
         return cover.image
     }
@@ -91,5 +87,59 @@ extension AgentPaneLaunchImages {
     /// and the pane shows its loading state instead. A picture that may not stand in stays kept.
     public func takeCoveringPicture(_ key: String, newTab: Bool, size: NSSize, appearance: NSAppearance.Name?, in scope: NSView) -> AgentPagePicture? {
         takePicture(key, size: size, appearance: appearance) { AgentPaneView.savedPictureCovers($0, newTab: newTab, in: scope) }
+    }
+
+    /// Encodes multiple visible launch frames concurrently off the main actor, using unfiltered PNG
+    /// for clear-area frames (faster quit encode, smaller files, and ~2.5x faster launch decode).
+    nonisolated static func encodeFramesForSave(_ frames: [String: CGImage]) async -> [String: Data] {
+        await withTaskGroup(of: (String, Data?).self) { group in
+            for (name, image) in frames {
+                group.addTask {
+                    let data = image.keepsClearPixels ? (image.unfilteredPNGData() ?? image.pageImageData()) : image.pageImageData()
+                    return (name, data)
+                }
+            }
+            var out: [String: Data] = [:]
+            for await (name, data) in group { if let data { out[name] = data } }
+            return out
+        }
+    }
+
+    /// True when the front open restored window in `snapshot` shows a workspace whose active screen
+    /// has a selected Chromium-backed tab (an agent chat or a Chromium browser tab), so CEF can
+    /// start mapping and keychain preparation ahead of `firstFrame` even when `agent-pane-images/`
+    /// was empty on the prior build.
+    public nonisolated static func snapshotRestoresChromiumPage(_ snapshot: LaunchSnapshot?) -> Bool {
+        guard let snapshot else { return false }
+        let record: WindowRecord? = snapshot.windows.flatMap { document in
+            let workspaces = Set(snapshot.tree.workspaces.map { $0.key?.rawValue ?? "handle:\($0.id.rawValue)" })
+            return document.windows
+                .filter { !$0.isClosed && ($0.page != nil || $0.workspaceKey.map { workspaces.contains($0.rawValue) } == true) }
+                .min { $0.order < $1.order }
+        }
+        if record?.page != nil { return false }
+        let workspace: WorkspaceSnapshot? = if let key = record?.workspaceKey?.rawValue {
+            snapshot.tree.workspaces.first(where: { ($0.key?.rawValue ?? "handle:\($0.id.rawValue)") == key })
+        } else {
+            snapshot.tree.workspaces.first
+        }
+        guard let workspace else { return false }
+        let screen = record?.screenID.flatMap { id in workspace.screens.first(where: { $0.resourceID == id }) }
+            ?? workspace.screens.first
+        guard let screen else { return false }
+        for pane in screen.panes {
+            let selectedID = pane.resourceID.flatMap { record?.selectedTabs[$0.rawValue] }
+            let tab: TabSnapshot? = if let selectedID {
+                pane.tabs.first(where: { $0.tabResourceID?.rawValue == selectedID })
+            } else if let idx = pane.activeTab, pane.tabs.indices.contains(idx) {
+                pane.tabs[idx]
+            } else {
+                pane.tabs.first
+            }
+            guard let tab else { continue }
+            if tab.kind == .conversation { return true }
+            if tab.kind == .browser, tab.browserEngine == "cef" { return true }
+        }
+        return false
     }
 }

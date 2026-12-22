@@ -107,5 +107,95 @@ struct PagePictureOffMainTests {
         #expect(view.pictureCounts.asked == [.parked: 1])
         #expect(view.pictureCounts.drawnOnMain == 0 && view.pictureCounts.drawnOffMain == 0)
     }
+
+    private static func screenshotJSON(pngWithClearAreas: Bool, width: Int = 64, height: Int = 48) throws -> String {
+        let alpha = pngWithClearAreas ? CGImageAlphaInfo.premultipliedLast : CGImageAlphaInfo.noneSkipLast
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: alpha.rawValue))
+        if pngWithClearAreas {
+            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            context.setFillColor(CGColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1))
+            context.fill(CGRect(x: 0, y: height - 16, width: 16, height: 16))
+        } else {
+            context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        let image = try #require(context.makeImage())
+        let data = try #require(NSBitmapImageRep(cgImage: image).representation(
+            using: pngWithClearAreas ? .png : .jpeg, properties: [:]
+        ))
+        return #"{"data":"\#(data.base64EncodedString())"}"#
+    }
+
+    private static func chromiumPane(newTab: AgentPaneNewTab? = nil) async throws -> (AgentPaneView, FakeChromiumPage) {
+        _ = NSApplication.shared
+        let terminations = AgentPageTerminations()
+        terminations.afterTurn = { _ in }
+        terminations.writeMarker = { _, _, _ in }
+        let root = try #require(AgentPageTestRoot.page)
+        let hosting = FakeChromiumHosting()
+        let model = AgentPaneModel(host: NoHost(), sessionId: newTab == nil ? "s-chromium-picture" : nil, newTab: newTab)
+        let view = try #require(AgentPaneView(model: model, source: .bundled(root), pageHost: true, testRoot: true,
+                                              chromium: hosting, terminations: terminations))
+        view.frame = NSRect(x: 0, y: 0, width: 32, height: 25)
+        view.page?.frame = view.bounds
+        await view.page?.chromiumStart?.value
+        let chromium = try #require(hosting.made.first)
+        return (view, chromium)
+    }
+
+    /// Regression: see-through Chromium panes used to return nil from `pageImage(for:)` because
+    /// `snapshot()` captures a JPEG without alpha, leaving `agent-pane-images/` empty and breaking
+    /// both relaunch covers and `CEFLaunchPrefetch`. They now capture via `clearAreaSnapshot()`
+    /// (`Page.captureScreenshot` format=png) and preserve clear pixels off the main thread.
+    @Test func aSeeThroughChromiumPaneCapturesAlphaPreservingCover() async throws {
+        let (view, chromium) = try await Self.chromiumPane(newTab: AgentPaneNewTab(kind: .agent))
+        defer { view.page?.close() }
+        #expect(!view.snapshotKeepsClearAreas)
+        let pngJSON = try Self.screenshotJSON(pngWithClearAreas: true)
+        var formats: [String] = []
+        chromium.answer = { method, params in
+            guard method == "Page.captureScreenshot" else { return nil }
+            formats.append((params["format"] as? String) ?? "")
+            return pngJSON
+        }
+
+        let picture = try #require(await view.pageImage(for: .launch))
+        #expect(formats == ["png"])
+        #expect(view.pictureCounts.drawnOnMain == 0)
+        #expect(view.pictureCounts.drawnOffMain == 1)
+        #expect(!Self.isEncoded(picture))
+        #expect(AgentPaneView.savedPictureCovers(picture, newTab: true, in: view))
+        let rep = NSBitmapImageRep(cgImage: try #require(picture.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        #expect(try #require(rep.colorAt(x: 4, y: 4)).alphaComponent == 1)
+        #expect(try #require(rep.colorAt(x: 40, y: 30)).alphaComponent == 0)
+    }
+
+    /// Safety invariant: if a see-through Chromium pane's capture lacks alpha, `pageImage(for:)` still refuses it.
+    @Test func aSeeThroughChromiumPaneStillRejectsAnOpaquePicture() async throws {
+        let (view, chromium) = try await Self.chromiumPane(newTab: AgentPaneNewTab(kind: .agent))
+        defer { view.page?.close() }
+        let jpegJSON = try Self.screenshotJSON(pngWithClearAreas: false)
+        chromium.answer = { method, _ in method == "Page.captureScreenshot" ? jpegJSON : nil }
+        #expect(await view.pageImage(for: .launch) == nil)
+    }
+
+    /// Opaque Chromium panes keep the fast JPEG `snapshot()` path without paying PNG encode cost.
+    @Test func anOpaqueChromiumPaneKeepsTheFastSnapshotPath() async throws {
+        let (view, chromium) = try await Self.chromiumPane(newTab: nil)
+        defer { view.page?.close() }
+        #expect(!view.snapshotKeepsClearAreas)
+        let jpegJSON = try Self.screenshotJSON(pngWithClearAreas: false)
+        var formats: [String] = []
+        chromium.answer = { method, params in
+            guard method == "Page.captureScreenshot" else { return nil }
+            formats.append((params["format"] as? String) ?? "")
+            return jpegJSON
+        }
+
+        let picture = try #require(await view.pageImage(for: .launch))
+        #expect(formats == ["jpeg"])
+        #expect(!Self.isEncoded(picture))
+    }
 }
 #endif
