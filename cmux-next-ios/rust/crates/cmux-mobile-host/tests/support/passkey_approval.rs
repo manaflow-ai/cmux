@@ -162,6 +162,7 @@ async fn a_paired_phone_answers_one_passkey_request_once() {
     assert_eq!(phone_device_id, fixture.phone_id);
     assert_eq!(response["rawId"], b64(CREDENTIAL));
     assert_eq!(response["clientExtensionResults"], json!({}), "no extension result comes back");
+    assert_eq!(phone.hears().await, json!({"t": "accepted", "id": shown["id"]}));
 
     // The same answer again, after a second request with the same challenge, is not an answer.
     let ended = tokio::spawn(passkey::ask(sign_in(4)));
@@ -191,8 +192,19 @@ async fn a_long_passkey_request_and_its_answer_arrive_whole() {
     phone.says(Answer { credential: long.clone(), ..Answer::default() }.message(&shown["id"])).await;
     let Outcome::Answer { response, .. } = ends(ended).await else { panic!("no answer") };
     assert_eq!(response["rawId"], b64(&long));
+    assert_eq!(phone.hears().await["t"], "accepted");
 
-    phone.channel.send(vec![b'x'; passkey::MAX_BYTES + 1]).await.unwrap();
+    // A challenge near the limit is longer still in the answer.
+    let challenge = vec![9; 45 * 1024];
+    let mut request = sign_in(2);
+    request.options["challenge"] = json!(b64(&challenge));
+    let ended = tokio::spawn(passkey::ask(request));
+    let shown = phone.hears().await;
+    phone.says(Answer { challenge, ..Answer::default() }.message(&shown["id"])).await;
+    assert!(matches!(ends(ended).await, Outcome::Answer { .. }));
+    assert_eq!(phone.hears().await["t"], "accepted");
+
+    phone.channel.send(vec![b'x'; passkey::MAX_ANSWER_BYTES + 1]).await.unwrap();
     assert_eq!(drain(&mut phone.channel).await.1, "too_large");
     passkey::set_enabled(false);
 }

@@ -53,6 +53,8 @@ pub const MAX_WAIT: Duration = Duration::from_secs(120);
 /// The most bytes of one request's options, or of one phone message (a line, however many link
 /// frames carry it).
 pub const MAX_BYTES: usize = 64 * 1024;
+/// The longest message a phone sends: an answer holds the page's challenge in base64 twice.
+pub const MAX_ANSWER_BYTES: usize = 96 * 1024;
 
 /// The fields of the page's options a phone needs. Extensions are not among them: their results
 /// (`prf`, `largeBlob`) are secrets this path does not carry.
@@ -245,8 +247,8 @@ impl Desk {
 }
 
 impl State {
-    /// Ends the live request: the app gets `outcome`, and every phone that shows it, except the
-    /// one that answered, is told to close its sheet.
+    /// Ends the live request: the app gets `outcome`, the phone that answered hears that its answer
+    /// was taken, and every other phone that shows it is told to close its sheet.
     fn finish(&mut self, outcome: Outcome, answered_by: Option<u64>) {
         let Some(live) = self.live.take() else { return };
         let reason = match &outcome {
@@ -257,6 +259,9 @@ impl State {
             if let Some(listener) = self.listeners.get(listener) {
                 let _ = listener.out.send(json!({ "t": "cancel", "id": live.id, "reason": reason }));
             }
+        }
+        if let Some(phone) = answered_by.and_then(|id| self.listeners.get(&id)) {
+            let _ = phone.out.send(json!({ "t": "accepted", "id": live.id }));
         }
         let _ = live.done.send(outcome);
     }
@@ -590,7 +595,7 @@ pub async fn serve(
                         let line: Vec<u8> = heard.drain(..=end).collect();
                         desk.state().hear(place.0, &line[..end]);
                     }
-                    if heard.len() > MAX_BYTES {
+                    if heard.len() > MAX_ANSWER_BYTES {
                         return Err(Refusal::new("too_large", "a passkey message is too large"));
                     }
                 }

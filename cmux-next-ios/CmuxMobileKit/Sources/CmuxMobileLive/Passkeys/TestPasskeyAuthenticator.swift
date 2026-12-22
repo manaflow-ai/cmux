@@ -18,9 +18,16 @@ public protocol PasskeyAuthenticator {
 /// The WebAuthn response JSON of one request.
 public struct PasskeyAnswer {
     public let response: [String: Any]
-    /// Called once with whether the Mac got it: a new passkey nobody heard of goes, and the one it
-    /// replaces stays until then.
-    let settle: @MainActor (_ sent: Bool) -> Void
+    /// A new passkey's end, nil for a sign-in. No passkey made before is ever deleted here: whether the site
+    /// took the new one is not known for sure.
+    let made: Made?
+
+    struct Made {
+        /// The Mac took the answer: the new passkey is the account's from now on.
+        let accepted: @MainActor () -> Void
+        /// The answer was never sent: no site knows the new passkey, so it goes.
+        let dropped: @MainActor () -> Void
+    }
 }
 
 public enum PasskeyFailure: Error, Equatable {
@@ -108,7 +115,7 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
             "authenticatorData": authenticatorData.base64URL,
             "signature": signature.derRepresentation.base64URL,
             "userHandle": credential.userID.base64URL,
-        ]) { _ in }
+        ])
     }
 
     private func create(_ request: PasskeyRequest) async throws -> PasskeyAnswer {
@@ -119,21 +126,34 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
         var id = Data(count: 32)
         guard id.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }) == errSecSuccess
         else { throw PasskeyFailure.unavailable }
-        // Read after Face ID, and written before the answer goes: a site never knows a key this phone lost.
+        // Read after Face ID, and written before the answer goes: a site never knows a key this phone lost. First is
+        // the last choice (``match(_:)``), until the Mac says it took the answer.
         let made = Credential(id: id, userID: user.id, name: user.name, key: key, enclave: enclave)
-        try save(saved(request.rpID) + [made], request.rpID)
+        try save([made] + saved(request.rpID), request.rpID)
 
         let point = publicKey.rawRepresentation
         // COSE key: EC2, ES256, P-256, x, y.
-        let cose = Data([0xA5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]) + point.prefix(32)
-            + Data([0x22, 0x58, 0x20]) + point.suffix(32)
+        var cose = Data([0xA5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20])
+        cose.append(point.prefix(32))
+        cose.append(contentsOf: [0x22, 0x58, 0x20])
+        cose.append(point.suffix(32))
         // Attested credential data: no AAGUID, the id's size, the id, the key.
-        let attested = Data(count: 16) + Data([0, 32]) + id + cose
+        var attested = Data(count: 16)
+        attested.append(contentsOf: [0, 32])
+        attested.append(id)
+        attested.append(cose)
         let authenticatorData = Self.authenticatorData(rpID: request.rpID, verified: context != nil, attested: attested)
         // CBOR {"fmt": "none", "attStmt": {}, "authData": bytes}; the data is always 164 bytes.
-        let attestation = Data([0xA3, 0x63]) + Data("fmt".utf8) + Data([0x64]) + Data("none".utf8)
-            + Data([0x67]) + Data("attStmt".utf8) + Data([0xA0, 0x68]) + Data("authData".utf8)
-            + Data([0x58, UInt8(authenticatorData.count)]) + authenticatorData
+        var attestation = Data([0xA3, 0x63])
+        attestation.append(contentsOf: "fmt".utf8)
+        attestation.append(0x64)
+        attestation.append(contentsOf: "none".utf8)
+        attestation.append(0x67)
+        attestation.append(contentsOf: "attStmt".utf8)
+        attestation.append(contentsOf: [0xA0, 0x68])
+        attestation.append(contentsOf: "authData".utf8)
+        attestation.append(contentsOf: [0x58, UInt8(authenticatorData.count)])
+        attestation.append(authenticatorData)
         return Self.response(id: id, [
             "clientDataJSON": request.clientData.base64URL,
             "attestationObject": attestation.base64URL,
@@ -141,12 +161,16 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
             "transports": ["hybrid", "internal"],
             "publicKey": publicKey.derRepresentation.base64URL,
             "publicKeyAlgorithm": -7,
-        ]) { [self] sent in
-            // A site has one passkey per account here: the new one takes the old one's place once it is known.
-            guard var kept = try? saved(request.rpID) else { return }
-            kept.removeAll { sent ? $0.userID == user.id && $0.id != id : $0.id == id }
-            try? save(kept, request.rpID)
-        }
+        ], made: PasskeyAnswer.Made(
+            accepted: { [self] in
+                guard let kept = try? saved(request.rpID) else { return }
+                try? save(kept.filter { $0.id != id } + kept.filter { $0.id == id }, request.rpID)
+            },
+            dropped: { [self] in
+                guard let kept = try? saved(request.rpID) else { return }
+                try? save(kept.filter { $0.id != id }, request.rpID)
+            }
+        ))
     }
 
     /// Checks the person. No way to check them is fine only for a page that does not require it.
@@ -192,13 +216,15 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
     /// The RP ID's hash, the flags (present, verified, attested data) and a sign count of zero.
     private static func authenticatorData(rpID: String, verified: Bool, attested: Data? = nil) -> Data {
         let flags: UInt8 = 0x01 | (verified ? 0x04 : 0) | (attested == nil ? 0 : 0x40)
-        return Data(SHA256.hash(data: Data(rpID.utf8))) + Data([flags, 0, 0, 0, 0]) + (attested ?? Data())
+        var data = Data(SHA256.hash(data: Data(rpID.utf8)))
+        data.append(contentsOf: [flags, 0, 0, 0, 0])
+        if let attested { data.append(attested) }
+        return data
     }
 
-    private static func response(id: Data, _ response: [String: Any],
-                                 settle: @escaping @MainActor (Bool) -> Void) -> PasskeyAnswer {
+    private static func response(id: Data, _ response: [String: Any], made: PasskeyAnswer.Made? = nil) -> PasskeyAnswer {
         PasskeyAnswer(response: ["id": id.base64URL, "rawId": id.base64URL, "type": "public-key", "response": response],
-                      settle: settle)
+                      made: made)
     }
 
     private static func deviceOwner(_ context: LAContext, _ reason: String) async throws -> Bool? {

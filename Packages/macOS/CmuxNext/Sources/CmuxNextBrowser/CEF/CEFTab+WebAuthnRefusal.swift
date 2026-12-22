@@ -51,11 +51,12 @@ extension CEFTab {
         try await trigger()
     }
 
-    /// A popup keeps its opener's refusal. The fork copied the mode, but the passkey route set at attach
+    /// A popup keeps the refusal of the pane's tab too, whether or not Chromium named its opener
+    /// (``CEFOrphanTabs/takePasskeyRefusal(_:)``). The fork copied the mode, but the passkey route set at attach
     /// (``applyPasskeyRoute()``) may have replaced it, so it is set again.
     func inheritWebAuthnRefusal(from opener: CEFTab?) {
-        webAuthnRefused = opener?.webAuthnRefused ?? false
-        if webAuthnRefused, runtime.passkeysAskPhone { webAuthnRefused = setWebAuthnMode(1) }
+        guard !webAuthnRefused, let opener, opener.webAuthnRefused else { return }
+        webAuthnRefused = runtime.passkeysAskPhone ? setWebAuthnMode(1) : true
     }
 
     /// Sets the fork's WebAuthn mode of this tab's browser; true when the fork took it.

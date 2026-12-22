@@ -13,6 +13,8 @@ final class CEFOrphanTabs {
     /// Tabs Chromium created in no window or in a window cmux does not host,
     /// waiting for the fork to insert them into a pane window (fork API 8).
     var unplaced: [Int32: CEFCreatedBy] = [:]
+    /// Browsers not attached yet whose opener's passkeys were refused (``noteRefusal(_:opener:)``).
+    private var refusedPasskeys: Set<Int32> = []
     /// The display events (load, address, title, favicon, progress) of browsers Chromium created
     /// that no tab owns yet, in order. Chromium starts the new tab's load at once, while its
     /// adoption waits for the fork's insertion and a main-actor turn: dropped, the tab showed no
@@ -38,6 +40,7 @@ final class CEFOrphanTabs {
         // A popup window's tab may already belong to its popup host (fork API 11).
         guard !ledger.isClosed(browser), runtime.tabsByBrowser[browser] == nil else { return }
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
+        noteRefusal(browser, opener: created.opener)
         earlyEvents[browser] = []
         if let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) {
             let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
@@ -78,8 +81,18 @@ final class CEFOrphanTabs {
     /// inserts it. It opens as the click asked (`placeUnplaced`), not as an unknown tab, which opens selected.
     func linkOpened(browser: Int32, created: CEFCreatedBy) {
         guard let waiting = unplaced[browser], waiting.disposition == .unknown else { return }
+        noteRefusal(browser, opener: created.opener)
         unplaced[browser] = created
     }
+
+    /// The fork copied the refusal of the page that opened `browser` (InheritWebAuthnMode). Kept until its tab attaches,
+    /// which would otherwise put the person's passkey route in its place: the pane's visible tab need not be the opener.
+    private func noteRefusal(_ browser: Int32, opener: Int32) {
+        if runtime.tabsByBrowser[opener]?.webAuthnRefused == true { refusedPasskeys.insert(browser) }
+    }
+
+    /// Whether `browser` was opened by a tab whose passkeys were refused; asked once, as its tab attaches.
+    func takePasskeyRefusal(_ browser: Int32) -> Bool { refusedPasskeys.remove(browser) != nil }
 
     /// How a tab Chromium created for a page opens (`CEFLinkClicks`); nil
     /// when a modified click was mapped to the current tab or a download:
@@ -139,6 +152,7 @@ final class CEFOrphanTabs {
     /// be adopted.
     func closedUnregistered(_ browser: Int32) {
         ledger.closedUnregistered(browser)
+        refusedPasskeys.remove(browser)
         unplaced[browser] = nil
         earlyEvents[browser] = nil
     }

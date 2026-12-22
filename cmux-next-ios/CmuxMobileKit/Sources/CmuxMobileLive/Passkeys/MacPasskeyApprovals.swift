@@ -33,6 +33,8 @@ public final class MacPasskeyApprovals {
 
     /// Oldest first; the sheet shows one at a time.
     private var waiting: [Waiting] = []
+    /// A new passkey's answer that went to a Mac which has not said it took it; the newest of each channel.
+    @ObservationIgnored private var unconfirmed: [(channel: any LinkChannel, id: String, made: PasskeyAnswer.Made)] = []
     /// Face ID, or the answer, is under way for ``current``.
     public private(set) var answering = false
     @ObservationIgnored private let authenticator: any PasskeyAuthenticator
@@ -54,7 +56,10 @@ public final class MacPasskeyApprovals {
     public func read(on link: any MacLink, macName: String) async {
         do {
             let channel = try await link.openChannel(service: Self.service, args: [:])
-            defer { leave { $0.channel === channel } }
+            defer {
+                leave { $0.channel === channel }
+                unconfirmed.removeAll { $0.channel === channel }
+            }
             // One message is one line; the link may split it into several frames.
             var heard = Data()
             while let frame = try await channel.receive() {
@@ -98,6 +103,9 @@ public final class MacPasskeyApprovals {
             }
         case "cancel":
             leave { $0.channel === channel && $0.request.id == id }
+        case "accepted":
+            guard let index = unconfirmed.firstIndex(where: { $0.channel === channel && $0.id == id }) else { return }
+            unconfirmed.remove(at: index).made.accepted()
         default:
             break
         }
@@ -115,15 +123,18 @@ public final class MacPasskeyApprovals {
         }
         // Taken back while Face ID was up: nothing is sent, and `leave` already reset the sheet.
         guard current?.id == now.id else {
-            if case .success(let answer) = result { answer.settle(false) }
+            if case .success(let answer) = result { answer.made?.dropped() }
             return
         }
         switch result {
         case .success(let answer):
             answering = false
             leave { $0.id == now.id }
-            let sent = await send(["t": "answer", "id": now.request.id, "response": answer.response], on: now.channel)
-            answer.settle(sent)
+            if let made = answer.made {
+                unconfirmed.removeAll { $0.channel === now.channel }
+                unconfirmed.append((now.channel, now.request.id, made))
+            }
+            await send(["t": "answer", "id": now.request.id, "response": answer.response], on: now.channel)
         case .failure(.cancelled):
             answering = false
         case .failure(.unavailable):
@@ -153,16 +164,13 @@ public final class MacPasskeyApprovals {
         await send(["t": "decline", "id": id, "unavailable": unavailable], on: channel)
     }
 
-    @discardableResult
-    private func send(_ message: [String: Any], on channel: any LinkChannel) async -> Bool {
-        guard var data = try? JSONSerialization.data(withJSONObject: message) else { return false }
+    private func send(_ message: [String: Any], on channel: any LinkChannel) async {
+        guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
         data.append(0x0A)
         do {
             try await channel.send(data)
-            return true
         } catch {
             log.error("passkey answer not sent: \(String(describing: error), privacy: .public)")
-            return false
         }
     }
 }

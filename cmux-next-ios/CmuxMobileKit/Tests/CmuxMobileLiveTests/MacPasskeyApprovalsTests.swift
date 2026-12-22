@@ -215,6 +215,29 @@ import Testing
         await readingSlow.value
     }
 
+    /// An answer the Mac never took (its cancel crossed it, or the link was dead): the site may not know the new
+    /// passkey, so the one before still signs in. Once the Mac took it, the new one does.
+    @Test(arguments: [true, false]) func aNewPasskeyIsTheAccountsOnlyOnceTheMacTookIt(taken: Bool) async throws {
+        let approvals = Self.approvals(), link = HostLink()
+        let reading = Task { await approvals.read(on: link, macName: "Studio") }
+        let old = try await create(approvals, on: link)
+        link.say(["t": "accepted", "id": "make"])
+        let new = try await create(approvals, on: link)
+        link.say(["t": taken ? "accepted" : "cancel", "id": "make", "reason": "expired"])
+
+        link.say(Self.request("in", "get"))
+        await shown(approvals, "in")
+        await approvals.approve(try #require(approvals.current?.id))
+        #expect((await link.heard()["response"] as? [String: Any])?["id"] as? String == (taken ? new.id : old.id))
+        // The other is still there for a site that names it.
+        link.say(Self.request("named", "get", allow: [taken ? old.id : new.id]))
+        await shown(approvals, "named")
+        await approvals.approve(try #require(approvals.current?.id))
+        #expect((await link.heard()["response"] as? [String: Any])?["id"] as? String == (taken ? old.id : new.id))
+        await link.close()
+        await reading.value
+    }
+
     /// A page that requires the person verified gets no answer from a device that cannot do it.
     @Test func requiredVerificationIsNeverFaked() async throws {
         let approvals = Self.approvals(), link = HostLink()

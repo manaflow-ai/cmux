@@ -1943,14 +1943,15 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   Mac app turns it on; hostd refuses the service with `off` until then and lists the capability
   only while it is on. Phones only: a machine peer gets `not_offered`. The phone opens it with no
   args and keeps it for the link's life. Each message is one JSON line (the link may split it into
-  frames), at most 64 KiB from the phone. One request at a time:
+  frames), at most 96 KiB from the phone. One request at a time:
   - Mac to phone: `{"t": "request", "id", "kind": "get" | "create", "origin", "rp_id",
     "options", "expires_in_ms"}`. `id` is random; `origin` and `rp_id` come from the browser
     engine, never from the page; `options` is the page's
     `PublicKeyCredential{Request,Creation}OptionsJSON` without its extensions; `expires_in_ms` is
     at most 120000. `{"t": "cancel", "id", "reason"}` takes it back (`cancelled`: the tab went
     elsewhere or closed, `expired`, `answered` by another phone, `off`, and so on): the phone
-    closes its sheet and sends nothing.
+    closes its sheet and sends nothing. `{"t": "accepted", "id"}` goes to the phone whose answer
+    was taken: only then does it prefer a passkey it just made over the account's earlier ones.
   - Phone to Mac: `{"t": "answer", "id", "response"}` with the WebAuthn response JSON, or
     `{"t": "decline", "id", "unavailable": bool}` (`unavailable`: no passkey for the site, or this
     phone cannot make the answer; else the person said no). The phone makes `clientDataJSON`
