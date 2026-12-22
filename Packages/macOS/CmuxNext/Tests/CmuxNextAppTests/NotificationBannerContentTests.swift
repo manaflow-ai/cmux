@@ -181,16 +181,16 @@ struct NotificationBannerContentTests {
         var titles = TabTitleResolver(pages: pages)
         titles.conversationTitle = { _ in "Chief" }
         let tab = try Self.conversationTab(ConversationTabRef(page: provider.page.rawValue, route: nil))
-        #expect(NotificationCenterService.bannerName(of: tab, titles: titles) == "Sample Helper")
+        #expect(BannerTabName.of(tab, titles: titles) == "Sample Helper")
         let content = format.content(headline: "Sample Helper", posterSubtitle: nil, body: "hi", workspace: "workspace-1",
-                                     tab: NotificationCenterService.bannerName(of: tab, titles: titles), host: nil)
+                                     tab: BannerTabName.of(tab, titles: titles), host: nil)
         #expect(content.title == "workspace-1 › Sample Helper")
     }
 
     @Test func aHomeConversationsBannerStillNamesItsChief() throws {
         var titles = TabTitleResolver(pages: InternalPageTabStore())
         titles.conversationTitle = { _ in "Chief" }
-        #expect(NotificationCenterService.bannerName(of: try Self.conversationTab(ConversationTabRef(conversation: "c1", owner: "home")), titles: titles) == "Chief")
+        #expect(BannerTabName.of(try Self.conversationTab(ConversationTabRef(conversation: "c1", owner: "home")), titles: titles) == "Chief")
     }
 
     // MARK: Show Previews setting
