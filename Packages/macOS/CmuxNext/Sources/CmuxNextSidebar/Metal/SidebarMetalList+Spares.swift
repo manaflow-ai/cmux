@@ -9,20 +9,22 @@ extension SidebarMetalList {
     /// a fling's first frames bring in before a row leaves.
     static var spareBand: CGFloat { SidebarStyle.overscan * 2 }
 
-    /// Stocks spares on a turn with nothing to draw (no change, no scroll, no motion; a spinner turning is not a change).
-    /// A change or a scroll marks the stock for a look on the next idle turn (`SidebarMetalTemplates.restock`).
+    /// Stocks spares on a turn with nothing to draw (no change, no scroll, no motion; a spinner turning is not a change),
+    /// once the clip, the layout's rows or the views made and taken differ from what the stock was last found full for.
+    /// A streamed status changes none of them, so its turns look at nothing.
     func stockSparesWhenIdle() {
-        if view.engine.needsDisplay || view.engine.hasMotion || view.surface.inMotion {
-            templates.restock = true
-            return
-        }
-        guard templates.restock else { return }
+        guard !view.engine.needsDisplay, !view.engine.hasMotion, !view.surface.inMotion, let list,
+              let clip = list.enclosingScrollView?.contentView.bounds else { return }
+        let state = [Double(clip.minY), Double(clip.width), Double(clip.height),
+                     Double(list.displayed.rows.count), Double(list.displayed.totalHeight),
+                     Double(templates.made + templates.retaken + templates.sparesTaken)]
+        guard templates.stockedFor != state else { return }
         if stockSpare() {
             // One view a turn, each after the run loop has taken what came in meanwhile.
             RunLoop.main.perform {}
             CFRunLoopWakeUp(CFRunLoopGetMain())
         } else {
-            templates.restock = false
+            templates.stockedFor = state
         }
     }
 
@@ -40,24 +42,27 @@ extension SidebarMetalList {
             guard let row = list.displayed.row(for: other) else { return true }
             return !list.frame(for: row).intersects(reach)
         }
-        var wanted: [ObjectIdentifier: Int] = [:]
-        for row in rowsPast(reach, in: list) where templates.existing(row.key) == nil {
-            let rowClass = SidebarRowViewPool.rowClass(for: row.key)
-            let count = (wanted[ObjectIdentifier(rowClass)] ?? 0) + 1
-            wanted[ObjectIdentifier(rowClass)] = count
-            guard count > templates.available(rowClass, free: free) else { continue }
-            let spare = rowClass.init(key: row.key)
-            shelf.addSubview(spare)
-            list.wire(spare, key: row.key)
-            let frame = list.frame(for: row)
-            spare.frame = CGRect(origin: .zero, size: frame.size)
-            spare.targetSize = frame.size
-            list.configure(spare, row: row, animated: false)
-            Self.settle(spare)
-            templates.stock(spare)
-            return true
+        return list.withRowGeometry {
+            let available = templates.availableByClass(free: free)
+            var wanted: [ObjectIdentifier: Int] = [:]
+            for row in rowsPast(reach, in: list) where templates.existing(row.key) == nil {
+                let rowClass = SidebarRowViewPool.rowClass(for: row.key)
+                let count = (wanted[ObjectIdentifier(rowClass)] ?? 0) + 1
+                wanted[ObjectIdentifier(rowClass)] = count
+                guard count > available[ObjectIdentifier(rowClass), default: 0] else { continue }
+                let spare = rowClass.init(key: row.key)
+                shelf.addSubview(spare)
+                list.wire(spare, key: row.key)
+                let frame = list.frame(for: row)
+                spare.frame = CGRect(origin: .zero, size: frame.size)
+                spare.targetSize = frame.size
+                list.configure(spare, row: row, animated: false)
+                Self.settle(spare)
+                templates.stock(spare)
+                return true
+            }
+            return false
         }
-        return false
     }
 
     /// The rows within `spareBand` below `reach` and above it, nearest first.

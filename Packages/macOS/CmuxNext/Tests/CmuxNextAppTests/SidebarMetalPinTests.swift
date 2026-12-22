@@ -88,6 +88,47 @@ struct SidebarMetalPinTests {
         #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing after the stream")
     }
 
+    /// With the spares stocked, a streamed change brings no look for more on the idle turns after it; a scroll does.
+    /// Regression: every change marked the stock for another look, and each look counted free views per row past the
+    /// reach (n5000 stream CPU p95 old 3.9 ms, Metal 10.7; n500 old 4.7, Metal 10.9, cmux19).
+    @Test func aStreamedChangeLooksForNoSpares() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        subject.scrollOffset = (subject.contentHeight - subject.viewportHeight) / 2
+        settle(metal)
+        var turns = 0
+        while turns < 40, metal.templates.stockedFor == nil {
+            metal.stockSparesWhenIdle()
+            turns += 1
+        }
+        try #require(metal.templates.stockedFor != nil, "the stock was not found full after \(turns) idle turns")
+
+        let looks = metal.templates.stockLooks, made = metal.templates.sparesMade
+        let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(2).map(\.id)
+        try #require(ids.count == 2, "the n500 pose shows \(ids.count) workspaces to change")
+        subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed)])
+        settle(metal)
+        metal.stockSparesWhenIdle()
+        print("METALSPARELOOKS stocked=\(turns) looks=\(metal.templates.stockLooks - looks) made=\(metal.templates.sparesMade - made)")
+        #expect(metal.templates.stockLooks == looks, "a streamed change brought a look for spares")
+        #expect(metal.templates.sparesMade == made, "a streamed change made spares")
+
+        subject.scrollOffset += SidebarMetalList.spareBand
+        settle(metal)
+        metal.stockSparesWhenIdle()
+        #expect(metal.templates.stockLooks > looks, "a scroll brought no look for spares")
+    }
+
     /// A streamed change draws its rows before the turn's commit (`drawAhead`), and the frame after only places them.
     /// Regression: the rows drew inside the display link's tick, a turn of its own, so AppKit committed and laid out the
     /// window twice each frame (n500 stream on cmux19: CPU p95 old 5.2 ms, Metal 11.7; frame p95 8.3 ms, Metal 16.7).

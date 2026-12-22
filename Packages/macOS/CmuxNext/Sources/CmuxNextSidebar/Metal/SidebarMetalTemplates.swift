@@ -19,9 +19,12 @@ import AppKit
     private(set) var made = 0, kept = 0, retaken = 0
     /// Spare views made while the list idled, and rows that took one instead of a new view.
     private(set) var sparesMade = 0, sparesTaken = 0
-    /// Whether the rows near the reach may want spares (`SidebarMetalList.stockSpare`): set by a change or a scroll,
-    /// cleared when a look finds none wanted, so an idle turn with nothing to make reads only this.
-    var restock = true
+    /// What the stock was last found full for (`SidebarMetalList.stockSparesWhenIdle`: the clip, the layout, the views
+    /// made and taken), so an idle turn after a change that brings no row near (a streamed status) looks at nothing.
+    /// Each idle turn looked: n500 stream CPU p95 old 4.7 ms, Metal 10.9 (cmux19).
+    var stockedFor: [Double]?
+    /// Looks for rows that want spares (`SidebarMetalList.stockSpare`).
+    private(set) var stockLooks = 0
 
     private var spares: [ObjectIdentifier: [SidebarRowView]] = [:]
 
@@ -64,7 +67,6 @@ import AppKit
             spare.isHidden = false
             views[key] = spare
             sparesTaken += 1
-            restock = true
             retake(spare)
             return spare
         }
@@ -83,10 +85,13 @@ import AppKit
     /// Spare views held, all classes together.
     var spareCount: Int { spares.values.reduce(0) { $0 + $1.count } }
 
-    /// How many views of `rowClass` a row with none could take now: its spares, and the views whose row is `free`.
-    func available(_ rowClass: SidebarRowView.Type, free: (SidebarRowKey) -> Bool) -> Int {
-        let held = spares[ObjectIdentifier(rowClass)]?.count ?? 0
-        return held + views.count(where: { type(of: $0.value) == rowClass && free($0.key) })
+    /// How many views of each class a row with none could take now: the spares, and the views whose row is `free`.
+    func availableByClass(free: (SidebarRowKey) -> Bool) -> [ObjectIdentifier: Int] {
+        stockLooks += 1
+        var counts: [ObjectIdentifier: Int] = [:]
+        for (id, pile) in spares { counts[id, default: 0] += pile.count }
+        for (key, view) in views where free(key) { counts[ObjectIdentifier(type(of: view)), default: 0] += 1 }
+        return counts
     }
 
     /// Holds `view` (on the shelf, laid out once) for the next row of its class that has no view and none free; hidden,
@@ -104,6 +109,6 @@ import AppKit
         views.removeAll()
         spares.removeAll()
         lastUse.removeAll()
-        restock = true
+        stockedFor = nil
     }
 }
