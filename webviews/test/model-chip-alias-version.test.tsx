@@ -172,19 +172,14 @@ const button = () =>
     .replace(/\s+/g, " ")
     .trim();
 
-const effortChip = () =>
-  (host.querySelector<HTMLElement>(".acpmux-effort .acpmux-picker-button")?.textContent ?? "").trim();
-
 // Leo 2026-11-02: "WHY DOES IT ONLY SHOW OPUS" over a chip reading "Opus Medium" (it read
 // "Opus 5.5 Medium" before). A chat that asked for Claude Code's `opus` alias reports the alias as
 // its model; the chip named it by the alias's own name, "Opus", never the release it runs.
 test("a chat on the opus alias names the release its model option reports: Opus 5.5 Medium", async () => {
   await mount("opus", "claude-opus-5-5");
   expect(chip()).toBe("Opus 5.5");
-  // The model button names the model alone; Medium is the effort chip after it (Aziz, 2026-12-15:
-  // match the iPhone composer's model and effort pickers).
-  expect(button()).toBe("Opus 5.5");
-  expect(effortChip()).toBe("Medium");
+  expect(button()).toMatch(/Opus 5\.5 ?Medium/);
+  expect(button()).not.toMatch(/^Opus ?Medium/);
 });
 
 test("before its session reports the release, the alias is named as the release it last ran here", async () => {

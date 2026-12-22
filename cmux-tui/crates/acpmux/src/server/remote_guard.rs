@@ -99,6 +99,7 @@ mod agent_home_folder;
 use agent_home_folder::mark_made_by_acpmux;
 mod cancel_owner;
 mod chat_folder;
+mod vm_boundary;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
 mod folder_path;
@@ -913,10 +914,6 @@ async fn asking_modes(hub: &std::sync::Arc<crate::hub::Hub>, family: &str) -> Ve
     hub.web_modes().modes(family).to_vec()
 }
 
-fn family_of(m: &crate::store::SessionMeta) -> String {
-    crate::web_modes::family_of(m)
-}
-
 /// Whether a session's mode asks: none reported, or listed for its family.
 fn is_cloud_mobile(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("cloud-mobile")
@@ -1009,7 +1006,9 @@ pub(super) async fn settle_web_session_mode(
         let _ = hub.kill(s, true).await;
         return Err(no_reviewed_asking_mode());
     }
-    if mode_asks(hub, &s.meta(), cloud_mobile).await {
+    if vm_boundary::settle_skips(hub, s, peer, cloud_mobile).await
+        || mode_asks(hub, &s.meta(), cloud_mobile).await
+    {
         return Ok(());
     }
     let modes_of = hub.trusted_mode_family(&s.meta());
@@ -1152,16 +1151,16 @@ pub(super) async fn web_starts_asking(
     // A remote chain never resumes a local harness session (REMOTE-FLOOR v3).
     let web = control == crate::hub::Control::Web;
     let cloud_mobile = web && is_cloud_mobile(params);
-    // A session whose caller asked for the VM boundary this machine takes
-    // (`hub/vm_boundary.rs`): the owner's peer daemon's session with no policy
-    // stays without one, and `requests.rs` starts it approve-all.
-    let vm_host_peer = crate::hub::vm_boundary_peer_approves(
-        vm_boundary && hub.takes_vm_boundary().await,
-        cfg!(target_os = "macos"),
-        control == crate::hub::Control::Peer,
-        hub.approve_all_allowed(),
-    );
-    if m == method::SESSION_NEW && !owner {
+    // VM boundary peer (`hub/vm_boundary.rs`): stays without forced `ask` and starts approve-all.
+    let vm_host_peer = owner
+        && hub.allows_full_access_now()
+        && crate::hub::vm_boundary_peer_approves(
+            vm_boundary && hub.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            control == crate::hub::Control::Peer,
+            hub.approve_all_allowed(),
+        );
+    if m == method::SESSION_NEW && !(owner && control == crate::hub::Control::Peer) {
         let meta = params.pointer("/_meta/acpmux");
         let pick = |key: &str| {
             meta.and_then(|m| m.get(key))
@@ -1360,27 +1359,7 @@ pub(super) async fn web_starts_asking(
     }
     let meta = s.meta();
     if sets_mode {
-        // The decision `_acpmux/web_modes` reports as `asks`.
-        let (id, value) = if m == method::SESSION_SET_MODE {
-            (None, params.get("modeId").and_then(Value::as_str))
-        } else {
-            let id = params.get("configId").and_then(Value::as_str);
-            (Some(id.unwrap_or_default()), params.get("value").and_then(Value::as_str))
-        };
-        // By the modes the configured harness offers (`Hub::trusted_mode_family`); a refused
-        // family is refused
-        // whatever its modes.
-        let refused = hub.web_modes().refused().contains(&family_of(&meta));
-        return if hub.any_mode_for_web(&meta)
-            || (!refused
-                && hub.web_modes().config_value_asks(&hub.trusted_mode_family(&meta), id, value))
-        {
-            Ok(())
-        } else {
-            Err(RpcError::invalid_params(format!(
-                "{m}: this mode or option is accepted only from the local app or the unix socket, never from a remote WebSocket connection"
-            )))
-        };
+        return vm_boundary::check_mode_set(hub, &meta, owner, control, m, params).await;
     }
     // The owner's phone with Full access copies a chat in the mode it has, as it drives one
     // (`Hub::owner_phone_full_access`): the floor holds the copy's turns once that ends.

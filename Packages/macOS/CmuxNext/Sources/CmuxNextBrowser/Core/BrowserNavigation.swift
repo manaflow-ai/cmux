@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import Foundation
 
 /// A navigation attempt. Engines assign one per started navigation so that

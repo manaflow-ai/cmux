@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxHomeCore
 public import CmuxNextDaemon
 import CmuxNextDesign

@@ -2,7 +2,7 @@ import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextPages
 public import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// Chromium's framework for a relaunch whose last quit left a Chromium page on screen (a restored agent chat): read
 /// into the file cache from the app's `main`, before any window or engine exists, and `CefInitialize` let through

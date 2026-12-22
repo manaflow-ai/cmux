@@ -1,6 +1,6 @@
 package import CmuxNextCompat
-package import Foundation
-package import Security
+import Foundation
+import Security
 
 /// HTTP sign-ins the user checked "Remember password" for. Nothing goes in
 /// unless they did; an off-the-record profile never reads or writes it.

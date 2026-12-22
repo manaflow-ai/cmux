@@ -169,15 +169,14 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
           // The mode button leads with its symbol, then its name (Leo 2026-10-21: Codex's "(!) Full access").
           modeSymbol: rect(root.querySelector(".acpmux-composer-foot .acpmux-access-trigger > svg:first-child")),
           model: text(root.querySelector(".acpmux-composer-foot .acpmux-model .acpmux-picker-button > span")),
-          // The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
-          // effort pickers).
           effort: text(
             root.querySelector(
-              ".acpmux-composer-foot .acpmux-effort .acpmux-picker-button > span[data-fit-forms~='full'], .acpmux-composer-foot .acpmux-effort .acpmux-picker-button > span:only-child",
+              ".acpmux-composer-foot .acpmux-model .acpmux-model-detail[data-fit-forms~='full']:not(.acpmux-fit-label)",
             ),
           ),
           modelButton: rect(root.querySelector(".acpmux-composer-foot .acpmux-model .acpmux-picker-button")),
-          effortChip: rect(root.querySelector(".acpmux-composer-foot .acpmux-effort .acpmux-picker-button")),
+          // An effort chip of its own is gone since Leo 2026-10-20.
+          effortChip: !!root.querySelector(".acpmux-composer-foot .acpmux-effort"),
           ring: rect(root.querySelector(".acpmux-composer-foot .acpmux-context-ring")),
           // The row's rightmost control: the context ring once the chat reports usage, else the model.
           end: Math.max(
@@ -228,12 +227,12 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
         expect(at.model!.left, "the model sits in the row's right half").toBeGreaterThan(
           at.box.left + at.box.width / 2,
         );
-        // The effort is its own chip right after the model's, its label after the model's name.
-        expect(at.effortChip, "an effort chip after the model").not.toBeNull();
-        expect(at.effort, "the effort chip names the level").not.toBeNull();
+        // One button: the effort follows the model's name inside it, never a chip of its own.
+        expect(at.effortChip, "no effort chip of its own").toBe(false);
+        expect(at.effort, "the model button names its effort").not.toBeNull();
         expect(at.effort!.left, "the effort follows the model's name").toBeGreaterThan(at.model!.right);
-        expect(at.effortChip!.left, "the chip starts by the model button's end").toBeGreaterThanOrEqual(
-          at.modelButton!.right - 8.5,
+        expect(at.effort!.right, "the effort is inside the model button").toBeLessThanOrEqual(
+          at.modelButton!.right + 0.5,
         );
         if (stage.chipsInCard) {
           // New Tab's card bar is +, the chips, then the mic and Send at the right (#57406): the chips end

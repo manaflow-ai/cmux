@@ -466,10 +466,8 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     // Not flipped, like CEFHostView, so occlusion rects in this view's
     // coordinates are also valid in the host view that fills it.
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        tab?.pageThemeDidChange()
-    }
+    var heardDarkAppearance: Bool?  // CEFTabContentView+Appearance
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); tab?.pageThemeDidChange(appearanceChanged: appearanceTurned()) }
 
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         super.viewWillMove(toSuperview: newSuperview)
@@ -499,6 +497,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
             endAllPageSync()
             paneMotion(active: false)
         }
+        if window != nil { _ = appearanceTurned() }
         guard let tab else { return }
         tab.pageThemeDidChange()
         // A tab parked hidden in its pane (PaneContentView+Parking) shows

@@ -124,6 +124,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASELINE = os.path.join(HERE, "crash-safety-baseline.json")
@@ -278,7 +279,47 @@ def collection_names(lines):
 def collection_kinds(lines):
     """({dictionary names}, {names declared as an indexable non-dictionary: an array type or
     literal, Data, Array(...)}, {names declared any other way: inferred or another type})."""
-    dicts, arrays, others, _ = declarations(lines)
+    dicts, arrays, others = set(), set(), set()
+    signature_depth = 0
+    for line in lines:
+        if not line or line.lstrip().startswith("//"):
+            continue
+        if (
+            signature_depth == 0
+            and "let" not in line
+            and "var" not in line
+            and "func" not in line
+            and "init" not in line
+        ):
+            continue
+        code = swift_code(line)
+        found = None
+        if "let" in code or "var" in code:
+            found = [(m.group(1), (m.group(2) or m.group(3) or "").strip()) for m in DECLARED_TYPE.finditer(code)]
+        head = FUNC_OR_INIT.search(code) if ("func" in code or "init" in code) else None
+        if head or signature_depth > 0:
+            text = code[head.end() - 1:] if head else code
+            depth, stop = (0 if head else signature_depth), len(text)
+            for pos, ch in enumerate(text):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth <= 0:
+                        stop = pos + 1
+                        break
+            params = text[:stop] if head else "(" + text[:stop]
+            pfound = [(m.group(1), params[m.end():].strip()) for m in PARAMETER_TYPE.finditer(params)]
+            if pfound:
+                if found is None:
+                    found = pfound
+                else:
+                    found.extend(pfound)
+            signature_depth = max(depth, 0) if stop == len(text) else 0
+        if found:
+            for name, text in found:
+                kind = bracket_kind(text)
+                (dicts if kind == "dict" else arrays if kind == "array" else others).add(name)
     return dicts, arrays, others
 
 
@@ -419,6 +460,9 @@ class FileScopes:
         return None
 
 
+_OPENS_BLOCK_RE = re.compile(r"\b(?:if|guard|while|switch|catch|case)\b")
+
+
 def declarations(lines):
     """collection_kinds' three sets, and the file's FileScopes (which receivers have a type
     this file declares). A member chain on such a receiver (`state.tasks[id]` with `state` a
@@ -432,26 +476,46 @@ def declarations(lines):
     type_pending = False  # a type header with its `{` on a later line
     signature_depth = 0  # > 0 while a func/init parameter list continues on later lines
     for index, line in enumerate(lines):
+        if not line or line.lstrip().startswith("//"):
+            scopes.checkpoints[index] = [(-1, tuple(stack))]
+            continue
         code = swift_code(line)
-        local_types.update(TYPE_DECL.findall(code))
-        found = [(m.group(1), (m.group(2) or m.group(3) or "").strip()) for m in DECLARED_TYPE.finditer(code)]
+        if not code:
+            scopes.checkpoints[index] = [(-1, tuple(stack))]
+            continue
+        has_type_kw = "struct" in code or "class" in code or "enum" in code or "actor" in code
+        if has_type_kw:
+            local_types.update(TYPE_DECL.findall(code))
+        found = []
         events = []  # (position, order, action, payload)
-        declared_at = {m.start() for m in DECLARED_TYPE.finditer(code)}
-        opens_block = re.search(r"\b(?:if|guard|while|switch|catch|case)\b", code) is not None
-        untyped = [(m.start(), name) for m in PATTERN_NAME.finditer(code)
-                   if m.start() not in declared_at for name in [m.group(1)]]
-        untyped += [(m.start(), name) for pattern in (PATTERN_TUPLE, CASE_LET)
-                    for m in pattern.finditer(code) for name in PARAMETER_NAME.findall(m.group(1))]
-        for start, name in untyped:
-            if name != "_":
-                events.append((start, 1, "bind", (name, (None, None))))
-                if opens_block:
-                    events.append((start, 1, "pend", (name, (None, None))))
-        for m in DECLARED_TYPE.finditer(code):
-            entry = written_type((m.group(2) or m.group(3) or "").strip(), m.group(2) is not None)
-            opens = IF_BINDING_BEFORE.search(code[:m.start()])
-            events.append((m.start(), 1, "pend" if opens else "bind", (m.group(1), entry)))
-        head = FUNC_OR_INIT.search(code)
+        if "let" in code or "var" in code:
+            decl_matches = list(DECLARED_TYPE.finditer(code))
+            declared_at = set()
+            for m in decl_matches:
+                text_val = (m.group(2) or m.group(3) or "").strip()
+                found.append((m.group(1), text_val))
+                declared_at.add(m.start())
+                entry = written_type(text_val, m.group(2) is not None)
+                opens = IF_BINDING_BEFORE.search(code[:m.start()])
+                events.append((m.start(), 1, "pend" if opens else "bind", (m.group(1), entry)))
+            untyped = [(m.start(), m.group(1)) for m in PATTERN_NAME.finditer(code)
+                       if m.start() not in declared_at]
+            if "(" in code:
+                for m in PATTERN_TUPLE.finditer(code):
+                    for name in PARAMETER_NAME.findall(m.group(1)):
+                        untyped.append((m.start(), name))
+                if "case" in code:
+                    for m in CASE_LET.finditer(code):
+                        for name in PARAMETER_NAME.findall(m.group(1)):
+                            untyped.append((m.start(), name))
+            if untyped:
+                opens_block = _OPENS_BLOCK_RE.search(code) is not None
+                for start, name in untyped:
+                    if name != "_":
+                        events.append((start, 1, "bind", (name, (None, None))))
+                        if opens_block:
+                            events.append((start, 1, "pend", (name, (None, None))))
+        head = FUNC_OR_INIT.search(code) if ("func" in code or "init" in code) else None
         if head or signature_depth > 0:
             # Only the parameter list: up to the parenthesis that closes it.
             text = code[head.end() - 1:] if head else code
@@ -473,62 +537,69 @@ def declarations(lines):
                 events.append((offset + stop - 1, 1, "pend", (m.group(1), written_type(params[m.end():], True))))
             signature_depth = max(depth, 0) if stop == len(text) else 0
         closures = {}
-        for match in CLOSURE_PARAMETERS.finditer(code):
-            group, bound = match.group(1), []
-            if group.startswith("("):
-                inner = group[1:-1]
-                for item in inner.split(","):
-                    typed = TYPED_PARAMETER.match("," + item)
-                    if typed:  # `(_ s: State)`, `(s: State)`: the name after the label
-                        bound.append((typed.group(1), written_type(typed.group(2).strip(), True)))
-                    else:
-                        bound += [(name, (None, None)) for name in PARAMETER_NAME.findall(item)[:1]]
-            else:
-                names = PARAMETER_NAME.findall(group)
-                lock = WITH_LOCK_BEFORE.search(code[:match.start()])
-                chain = lock.group(1) if lock else ""
-                through_self = chain.startswith("self.")
-                lock_name = chain[len("self."):] if through_self else chain
-                for name in names:
-                    if lock and len(names) == 1 and "." not in lock_name:
-                        bound.append((name, ("lock-of", lock_name, tuple(stack), through_self)))
-                    else:
-                        bound.append((name, (None, None)))
-            closures[match.start()] = bound
-        for match in FOR_IN.finditer(code):
-            for name in PARAMETER_NAME.findall(match.group(1)):
-                events.append((match.start(), 1, "pend", (name, (None, None))))
-        for pos, ch in enumerate(code):
-            if ch in "{}":
-                events.append((pos, 2, ch, None))
+        if "{" in code and "in" in code:
+            for match in CLOSURE_PARAMETERS.finditer(code):
+                group, bound = match.group(1), []
+                if group.startswith("("):
+                    inner = group[1:-1]
+                    for item in inner.split(","):
+                        typed = TYPED_PARAMETER.match("," + item)
+                        if typed:  # `(_ s: State)`, `(s: State)`: the name after the label
+                            bound.append((typed.group(1), written_type(typed.group(2).strip(), True)))
+                        else:
+                            bound += [(name, (None, None)) for name in PARAMETER_NAME.findall(item)[:1]]
+                else:
+                    names = PARAMETER_NAME.findall(group)
+                    lock = WITH_LOCK_BEFORE.search(code[:match.start()])
+                    chain = lock.group(1) if lock else ""
+                    through_self = chain.startswith("self.")
+                    lock_name = chain[len("self."):] if through_self else chain
+                    for name in names:
+                        if lock and len(names) == 1 and "." not in lock_name:
+                            bound.append((name, ("lock-of", lock_name, tuple(stack), through_self)))
+                        else:
+                            bound.append((name, (None, None)))
+                closures[match.start()] = bound
+        if "for" in code and "in" in code:
+            for match in FOR_IN.finditer(code):
+                for name in PARAMETER_NAME.findall(match.group(1)):
+                    events.append((match.start(), 1, "pend", (name, (None, None))))
+        if "{" in code or "}" in code:
+            for pos, ch in enumerate(code):
+                if ch in "{}":
+                    events.append((pos, 2, ch, None))
         points = [(-1, tuple(stack))]
-        for pos, _, action, payload in sorted(events, key=lambda e: (e[0], e[1])):
-            if action == "new-signature":
-                pending = []
-            elif action == "bind":
-                stack[-1].setdefault(payload[0], []).append(payload[1])
-            elif action == "pend":
-                pending.append(payload)
-            elif action == "{":
-                scope = TypeScope() if (TYPE_HEADER.search(code[:pos]) or type_pending) else {}
-                type_pending = False
-                for name, entry in closures.get(pos, []):
-                    if entry[0] == "lock-of":
-                        entry = ("lock-of", entry[1], tuple(stack), entry[3])
-                    scope.setdefault(name, []).append(entry)
-                for name, entry in pending:
-                    scope.setdefault(name, []).append(entry)
-                pending = []
-                stack.append(scope)
-                points.append((pos, tuple(stack)))
-            elif action == "}":
-                pending = []
-                if len(stack) > 1:
-                    stack.pop()
-                points.append((pos, tuple(stack)))
+        if events:
+            has_type_hdr = has_type_kw or "extension" in code
+            for pos, _, action, payload in sorted(events, key=lambda e: (e[0], e[1])):
+                if action == "new-signature":
+                    pending = []
+                elif action == "bind":
+                    stack[-1].setdefault(payload[0], []).append(payload[1])
+                elif action == "pend":
+                    pending.append(payload)
+                elif action == "{":
+                    scope = TypeScope() if (type_pending or (has_type_hdr and TYPE_HEADER.search(code[:pos]))) else {}
+                    type_pending = False
+                    for name, entry in closures.get(pos, []):
+                        if entry[0] == "lock-of":
+                            entry = ("lock-of", entry[1], tuple(stack), entry[3])
+                        scope.setdefault(name, []).append(entry)
+                    for name, entry in pending:
+                        scope.setdefault(name, []).append(entry)
+                    pending = []
+                    stack.append(scope)
+                    points.append((pos, tuple(stack)))
+                elif action == "}":
+                    pending = []
+                    if len(stack) > 1:
+                        stack.pop()
+                    points.append((pos, tuple(stack)))
         scopes.checkpoints[index] = points
-        if TYPE_HEADER.search(code) and "{" not in code[TYPE_HEADER.search(code).start():]:
-            type_pending = True  # the header continues; its body brace is on a later line
+        if has_type_kw or "extension" in code:
+            th = TYPE_HEADER.search(code)
+            if th and "{" not in code[th.start():]:
+                type_pending = True  # the header continues; its body brace is on a later line
         for name, text in found:
             kind = bracket_kind(text)
             (dicts if kind == "dict" else arrays if kind == "array" else others).add(name)
@@ -759,6 +830,16 @@ def in_scope(lang, module):
     return SCOPE is None or module in SCOPE[lang]
 
 
+def _dir_prefix(base):
+    return (base + ("" if base.endswith(os.sep) else os.sep)) if base else ""
+
+
+def _rel_from(path, base, base_prefix):
+    if base_prefix and path.startswith(base_prefix):
+        return path[len(base_prefix):]
+    return os.path.relpath(path, base)
+
+
 def tracked_files(repo, root, exported):
     """Files under ROOT that git tracks (absolute paths, sorted). Ignored and untracked
     files never count: build or sync output in a per-job tree made the ratchet red while
@@ -766,7 +847,7 @@ def tracked_files(repo, root, exported):
     index that lists none of ROOT's sources (a Testbox sync), the ratchet refuses (exit 2):
     walking every file counted build output and vendored crates and gave a false red on
     2026-10-09. An exported tree (--exported-tree) is walked."""
-    rel = os.path.relpath(root, repo)
+    rel = _rel_from(root, repo, _dir_prefix(repo))
     if exported:
         return sorted(os.path.join(d, n) for d, _, names in os.walk(root) for n in names)
     try:
@@ -781,6 +862,108 @@ def tracked_files(repo, root, exported):
         refuse(f"the git index of {repo} lists no file under {rel}, but the folder has sources "
                "(a sync without a usable index). Run in a real checkout.")
     return files
+
+
+def _tracked_files_by_roots(repo, rel_roots, exported):
+    """Batch tracked_files across REL_ROOTS in one git ls-files -s -z call.
+    Returns ({rel_root: [joined_path, ...]}, {symlink_rel_path, ...})."""
+    norm_roots = list(dict.fromkeys(r.rstrip("/") for r in rel_roots))
+    by_root = {r: [] for r in norm_roots}
+    symlinks = set()
+    if not norm_roots:
+        return by_root, symlinks
+    if exported:
+        for r in norm_roots:
+            full = os.path.join(repo, r)
+            if os.path.isdir(full):
+                by_root[r] = sorted(os.path.join(d, n) for d, _, names in os.walk(full) for n in names)
+        return by_root, symlinks
+    try:
+        out = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "-C", repo, "ls-files", "-s", "-z", "--", *norm_roots],
+            check=True,
+            capture_output=True,
+        ).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.CalledProcessError) as error:
+        refuse(f"{repo} is not a git checkout ({error}). Run in a checkout, or pass --exported-tree "
+               "for a tree that holds only tracked files (git archive).")
+    root_prefixes = [(r, r + "/") for r in norm_roots]
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        meta, sep, rel = entry.partition("\t")
+        if not sep or not rel:
+            continue
+        if meta.startswith("120000 "):
+            symlinks.add(rel)
+        joined = os.path.join(repo, rel)
+        for r, pref in root_prefixes:
+            if rel.startswith(pref) or rel == r:
+                by_root[r].append(joined)
+    for r in norm_roots:
+        files = by_root[r]
+        if files:
+            files.sort()
+        else:
+            full = os.path.join(repo, r)
+            if os.path.isdir(full) and any(
+                    n.endswith(SOURCE_SUFFIXES) for _, _, names in os.walk(full) for n in names):
+                refuse(f"the git index of {repo} lists no file under {r}, but the folder has sources "
+                       "(a sync without a usable index). Run in a real checkout.")
+    return by_root, symlinks
+
+
+def _start_git_grep(repo, needles, rel_roots, word=False):
+    """Start a background git grep -alFz over tracked files under existing REL_ROOTS."""
+    existing = [r for r in rel_roots if os.path.isdir(os.path.join(repo, r))]
+    if not existing:
+        return None
+    cmd = [
+        "git", "-c", "core.quotePath=false", "-c", "grep.ignoreCase=false",
+        "-c", "grep.fullName=false", "-C", repo, "grep",
+        "--no-color", "--no-recurse-submodules", "-alwFz" if word else "-alFz",
+    ]
+    for needle in needles:
+        cmd.extend(["-e", needle])
+    cmd.append("--")
+    cmd.extend(existing)
+    try:
+        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError:
+        return None
+
+
+def _abort_proc(proc):
+    if proc is None:
+        return
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait()
+    except OSError:
+        pass
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+
+def _finish_git_grep(proc):
+    """Return set of matching repo-relative paths, or None on git grep failure."""
+    if proc is None:
+        return None
+    try:
+        out, _ = proc.communicate()
+    except OSError:
+        return None
+    if proc.returncode not in (0, 1):
+        return None
+    return {p for p in out.decode("utf-8", "replace").split("\0") if p}
 
 
 def swift_source_roots(repo):
@@ -940,7 +1123,11 @@ def swift_line_hits(lines, index, module=None, dictionaries=frozenset()):
 
 def _collections_of_file(item):
     module, path = item
-    lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().split("\n")
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return module, (set(), set(), set())
     return module, collection_kinds(lines)
 
 
@@ -959,6 +1146,44 @@ def _worker_count(items):
         wanted = 0
     cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
     return max(1, min(wanted or cores, 16, items // 8))
+
+
+def _create_pool(total_items):
+    workers = _worker_count(total_items)
+    if workers <= 1 or threading.active_count() > 1:
+        return None, 1
+    try:
+        return multiprocessing.get_context("fork").Pool(workers), workers
+    except Exception:  # noqa: BLE001 - fall back to serial scan if fork pool cannot start
+        return None, 1
+
+
+def _close_pool(pool, terminate=False):
+    if pool is None:
+        return
+    if terminate:
+        pool.terminate()
+        pool.join()
+        return
+    try:
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+
+
+def _pool_map(pool, workers, fn, items):
+    items = list(items)
+    if not items:
+        return []
+    if pool is not None and len(items) >= 8:
+        try:
+            return pool.map(fn, items, chunksize=max(8, len(items) // (workers * 4)))
+        except Exception:  # noqa: BLE001 - unpicklable module or pool failure: serial fallback matches parallel_map
+            pass
+    return [fn(item) for item in items]
 
 
 def parallel_map(fn, items):
@@ -985,29 +1210,36 @@ def module_dictionaries(repo, exported):
     return {module: d for module, (d, _) in module_collections(repo, exported).items()}
 
 
-def module_collections(repo, exported, swift_items=None):
-    """{index module: (names it declares as dictionaries and never otherwise, names it declares
-    as an indexable non-dictionary anywhere)}."""
+def _merge_collections(pairs):
     declared = {}
-    if swift_items is not None:
-        items = [(module, path) for path, module in swift_items if module in INDEX_MODULES]
-    else:
-        items = []
-        for root in swift_source_roots(repo):
-            sources = os.path.join(repo, root)
-            for path in tracked_files(repo, sources, exported):
-                module = os.path.relpath(path, sources).split(os.sep)[0]
-                if module not in INDEX_MODULES or not path.endswith(".swift") or not os.path.isfile(path):
-                    continue
-                if not in_scope("swift", module):
-                    continue
-                items.append((module, path))
-    for module, (dicts, arrays, others) in parallel_map(_collections_of_file, items):
+    for module, (dicts, arrays, others) in pairs:
         entry = declared.setdefault(module, (set(), set(), set()))
         entry[0].update(dicts)
         entry[1].update(arrays)
         entry[2].update(others)
     return {module: (frozenset(d - a - o), frozenset(a)) for module, (d, a, o) in declared.items()}
+
+
+def module_collections(repo, exported, swift_items=None):
+    """{index module: (names it declares as dictionaries and never otherwise, names it declares
+    as an indexable non-dictionary anywhere)}."""
+    if swift_items is not None:
+        items = [(module, path) for path, module in swift_items if module in INDEX_MODULES]
+    else:
+        items = []
+        roots = swift_source_roots(repo)
+        by_root, _ = _tracked_files_by_roots(repo, roots, exported)
+        for root in roots:
+            sources = os.path.join(repo, root)
+            src_prefix = _dir_prefix(sources)
+            for path in by_root.get(root.rstrip("/"), ()):
+                if not path.endswith(".swift"):
+                    continue
+                module = _rel_from(path, sources, src_prefix).split(os.sep, 1)[0]
+                if module not in INDEX_MODULES or not in_scope("swift", module):
+                    continue
+                items.append((module, path))
+    return _merge_collections(parallel_map(_collections_of_file, items))
 
 
 def file_dictionaries(lines, module_dicts, module_arrays=None):
@@ -1044,32 +1276,140 @@ class Scan:
         self.lines[key] = self.lines.get(key, 0) + hits
 
 
-def scan_tree(repo, exported):
+_RUST_GREP_NEEDLES = (
+    "cfg(", ".unwrap()", ".expect(", "panic!", "unreachable!",
+    "todo!", "unimplemented!", "process::exit(", "process::abort(",
+)
+_ENV_GREP_NEEDLES = ("setenv", "unsetenv", "putenv", "environ")
+
+
+def _collect_swift_items(repo, roots, by_root):
+    items = []
+    for root in roots:
+        sources = os.path.join(repo, root)
+        src_prefix = _dir_prefix(sources)
+        for path in by_root.get(root.rstrip("/"), ()):
+            if not path.endswith(".swift"):
+                continue
+            module = _rel_from(path, sources, src_prefix).split(os.sep, 1)[0]
+            if not in_scope("swift", module):
+                continue
+            items.append((path, module))  # the path, the Swift module
+    return items
+
+
+def scan_tree(repo, exported, _tracked=None):
     """The Swift and Rust hits of the tree at REPO (a checkout, or an exported tree)."""
     scan = Scan()
-    scan_swift(repo, scan, exported)
-    scan_rust(repo, scan, exported)
+    roots = swift_source_roots(repo)
+    if _tracked is None:
+        by_root, symlinks = _tracked_files_by_roots(repo, [*roots, "cmux-tui/crates"], exported)
+    else:
+        by_root, symlinks = _tracked
+    swift_items = _collect_swift_items(repo, roots, by_root)
+    rust_paths = _filter_rust_scope(repo, by_root.get("cmux-tui/crates", ()))
+
+    # Overlap Rust git grep with Swift scanning when scanning the whole checkout.
+    rust_grep_proc = None
+    if not exported and SCOPE is None and rust_paths:
+        rust_grep_proc = _start_git_grep(repo, _RUST_GREP_NEEDLES, ("cmux-tui/crates",))
+
+    _CONTEXT.update(
+        repo=repo,
+        repo_prefix=_dir_prefix(repo),
+        banned=banned_kinds("swift"),
+        banned_modules=banned_in("swift"),
+        collections={},
+    )
+    pool, workers = _create_pool(len(swift_items) + len(rust_paths))
+    ok = False
+    try:
+        _scan_swift_items(scan, swift_items, pool, workers)
+        rust_grep_hits = _finish_git_grep(rust_grep_proc)
+        rust_grep_proc = None
+        _scan_rust_paths(repo, scan, rust_paths, pool, workers, rust_grep_hits, symlinks)
+        ok = True
+    finally:
+        _abort_proc(rust_grep_proc)
+        _close_pool(pool, terminate=not ok)
     return scan
+
+
+def _scan_swift_items(scan, items, pool, workers):
+    if not items:
+        return
+    idx_positions = []
+    idx_coll_items = []
+    non_idx_positions = []
+    non_idx_items = []
+    for pos, (path, module) in enumerate(items):
+        if module in INDEX_MODULES:
+            idx_positions.append(pos)
+            idx_coll_items.append((module, path))
+        else:
+            non_idx_positions.append(pos)
+            non_idx_items.append((path, module))
+
+    results = [None] * len(items)
+    ran_parallel = False
+    if pool is not None and workers > 1:
+        try:
+            coll_async = (
+                pool.map_async(_collections_of_file, idx_coll_items, chunksize=max(8, len(idx_coll_items) // (workers * 4)))
+                if idx_coll_items else None
+            )
+            non_idx_async = (
+                pool.map_async(_swift_file_events, non_idx_items, chunksize=max(8, len(non_idx_items) // (workers * 4)))
+                if non_idx_items else None
+            )
+            if coll_async is not None:
+                collections = _merge_collections(coll_async.get())
+                idx_scan_items = [
+                    (items[pos][0], items[pos][1], collections.get(items[pos][1], (frozenset(), frozenset())))
+                    for pos in idx_positions
+                ]
+                idx_events = _pool_map(pool, workers, _swift_file_events, idx_scan_items)
+                for pos, ev in zip(idx_positions, idx_events):
+                    results[pos] = ev
+            if non_idx_async is not None:
+                for pos, ev in zip(non_idx_positions, non_idx_async.get()):
+                    results[pos] = ev
+            ran_parallel = True
+        except Exception:  # noqa: BLE001 - unpicklable module or pool failure: serial fallback
+            results = [None] * len(items)
+    if not ran_parallel:
+        collections = _merge_collections([_collections_of_file(it) for it in idx_coll_items]) if idx_coll_items else {}
+        for pos in non_idx_positions:
+            results[pos] = _swift_file_events(items[pos])
+        for pos in idx_positions:
+            path, module = items[pos]
+            results[pos] = _swift_file_events((path, module, collections.get(module, (frozenset(), frozenset()))))
+
+    for events in results:
+        if events:
+            replay(scan, events)
 
 
 def scan_swift(repo, scan, exported):
     """Ratchet hits per module into SCAN (counted, or waived by a crash-allow); hits of banned
     classes per file (crash-allow ignored) into its banned_files."""
-    items = []
-    for root in swift_source_roots(repo):
-        sources = os.path.join(repo, root)
-        for path in tracked_files(repo, sources, exported):
-            name = os.path.basename(path)
-            if not name.endswith(".swift") or not os.path.isfile(path):
-                continue
-            module = os.path.relpath(path, sources).split(os.sep)[0]
-            if not in_scope("swift", module):
-                continue
-            items.append((path, module))  # the path, the Swift module
-    _CONTEXT.update(repo=repo, banned=banned_kinds("swift"), banned_modules=banned_in("swift"),
-                    collections=module_collections(repo, exported, swift_items=items))
-    for events in parallel_map(_swift_file_events, items):
-        replay(scan, events)
+    roots = swift_source_roots(repo)
+    by_root, _ = _tracked_files_by_roots(repo, roots, exported)
+    items = _collect_swift_items(repo, roots, by_root)
+    _CONTEXT.update(
+        repo=repo,
+        repo_prefix=_dir_prefix(repo),
+        banned=banned_kinds("swift"),
+        banned_modules=banned_in("swift"),
+        collections={},
+    )
+    pool, workers = _create_pool(len(items))
+    ok = False
+    try:
+        _scan_swift_items(scan, items, pool, workers)
+        ok = True
+    finally:
+        _close_pool(pool, terminate=not ok)
 
 
 def replay(scan, events):
@@ -1084,9 +1424,12 @@ def replay(scan, events):
 def _swift_file_events(item):
     """One Swift file's hits: ("banned", (kind, repo-relative path), hits) or ("add", waived, "swift", kind, module,
     line, hits), in the file's order."""
-    path, rel = item
-    with open(path, "rb") as handle:
-        raw = handle.read()
+    path, rel = item[0], item[1]
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return []
     in_index = rel in INDEX_MODULES
     in_render = rel in RENDER_MODULES
     if not in_index and not (in_render and b"Font" in raw) and not any(n in raw for n in _SWIFT_FILE_NEEDLES):
@@ -1098,7 +1441,10 @@ def _swift_file_events(item):
     events = []
     lines = text.split("\n")
     if in_index and ("[" in text or ("Int" in text and "(" in text)):
-        module_dicts, module_arrays = _CONTEXT["collections"].get(rel, (frozenset(), frozenset()))
+        if len(item) > 2:
+            module_dicts, module_arrays = item[2]
+        else:
+            module_dicts, module_arrays = _CONTEXT["collections"].get(rel, (frozenset(), frozenset()))
         file_dicts = file_dictionaries(lines, module_dicts, module_arrays)
     else:
         file_dicts = frozenset()
@@ -1140,7 +1486,7 @@ def _swift_file_events(item):
         is_allowed = allowed(lines, index)
         for kind, hits in line_hits.items():
             if kind in banned or (kind, rel) in banned_modules:
-                events.append(("banned", (kind, os.path.relpath(path, _CONTEXT["repo"])), hits))
+                events.append(("banned", (kind, _rel_from(path, _CONTEXT["repo"], _CONTEXT.get("repo_prefix", ""))), hits))
                 continue
             events.append(("add", is_allowed, "swift", kind, rel, line, hits))
     return events
@@ -1203,7 +1549,31 @@ def check_banned(banned_files):
 ENV_WRITE_ROOTS = ("Packages/macOS/CmuxNext/Sources", "Packages/macOS/CmuxNext/Tests")
 
 
-def scan_env_writes(repo, exported):
+def _env_write_file_hits(item):
+    path, rel = item
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return ()
+    if b"setenv" not in raw and b"unsetenv" not in raw and b"putenv" not in raw and b"environ" not in raw:
+        return ()
+    text = raw.decode("utf-8")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    hits = []
+    for line in text.split("\n"):
+        if line.lstrip().startswith("//"):
+            continue
+        if "env" not in line and "environ" not in line:
+            continue
+        for match in ENV_WRITE.finditer(swift_code(line)):
+            call = match.group(1) or "environ="
+            hits.append((rel, call))
+    return hits
+
+
+def scan_env_writes(repo, exported, _tracked=None, _grep_hits=None):
     """Process environment writes in Swift sources and tests beyond env-write-allowlist.json:
     {"<swift module>": ["<path>: <call> <allowed> -> <found>", ...]}. A crash-allow comment
     does not waive one; only the allowlist (with its reason) does. Tests count too: a test
@@ -1211,39 +1581,96 @@ def scan_env_writes(repo, exported):
     copy libghostty reads, and the suite's process crashes (GhosttyImageStorageLimitTests,
     signal 11 in ghostty_config_finalize, 2026-10-29). A test passes the value as an argument
     instead (GhosttyRuntime.loadConfig(configFile:))."""
-    allow = json.load(open(ENV_ALLOWLIST)) if os.path.exists(ENV_ALLOWLIST) else {}
+    if os.path.exists(ENV_ALLOWLIST):
+        with open(ENV_ALLOWLIST, encoding="utf-8") as handle:
+            allow = json.load(handle)
+    else:
+        allow = {}
     found = {}
-    paths = [path for root in ENV_WRITE_ROOTS if os.path.isdir(os.path.join(repo, root))
-             for path in tracked_files(repo, os.path.join(repo, root), exported)]
-    for path in paths:
-        if not path.endswith(".swift") or not os.path.isfile(path):
-            continue
-        rel = os.path.relpath(path, repo)
-        if SCOPE is not None and rel not in SCOPE["paths"]:
-            continue  # counted and allowed per file: an unchanged file keeps the base's verdict
-        with open(path, "rb") as handle:
-            raw = handle.read()
-        if b"setenv" not in raw and b"unsetenv" not in raw and b"putenv" not in raw and b"environ" not in raw:
-            continue
-        text = raw.decode("utf-8")
-        if "\r" in text:
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-        for line in text.split("\n"):
-            if line.lstrip().startswith("//"):
-                continue
-            if "env" not in line and "environ" not in line:
-                continue
-            for match in ENV_WRITE.finditer(swift_code(line)):
-                call = match.group(1) or "environ="
-                found[(rel, call)] = found.get((rel, call), 0) + 1
+    existing_roots = [r for r in ENV_WRITE_ROOTS if os.path.isdir(os.path.join(repo, r))]
+    if not existing_roots:
+        return {}
+    if _tracked is None:
+        by_root, symlinks = _tracked_files_by_roots(repo, existing_roots, exported)
+    else:
+        by_root, symlinks = _tracked
+    repo_prefix = _dir_prefix(repo)
+
+    grep_hits = _grep_hits
+    if grep_hits is None and not exported and SCOPE is None:
+        grep_hits = _finish_git_grep(_start_git_grep(repo, _ENV_GREP_NEEDLES, existing_roots, word=True))
+
+    items = []
+    if grep_hits is not None:
+        env_prefixes = tuple(r.rstrip("/") + "/" for r in existing_roots)
+        cand_rels = set()
+        for rel in grep_hits:
+            if rel.endswith(".swift") and rel.startswith(env_prefixes):
+                cand_rels.add(rel)
+        for rel in symlinks:
+            if rel.endswith(".swift") and rel.startswith(env_prefixes):
+                cand_rels.add(rel)
+        for rel in sorted(cand_rels):
+            items.append((os.path.join(repo, rel), rel))
+    else:
+        for root in existing_roots:
+            for path in by_root.get(root.rstrip("/"), ()):
+                if not path.endswith(".swift"):
+                    continue
+                rel = _rel_from(path, repo, repo_prefix)
+                if SCOPE is not None and rel not in SCOPE["paths"]:
+                    continue  # counted and allowed per file: an unchanged file keeps the base's verdict
+                items.append((path, rel))
+
+    per_file = parallel_map(_env_write_file_hits, items) if len(items) >= 64 else [_env_write_file_hits(it) for it in items]
+    for file_hits in per_file:
+        for rel, call in file_hits:
+            found[(rel, call)] = found.get((rel, call), 0) + 1
     over = {}
+    pkg_prefix = "Packages/macOS/CmuxNext/"
     for (rel, call), hits in sorted(found.items()):
         allowed_hits = allow.get(rel, {}).get(call, 0)
         if hits > allowed_hits:
-            parts = os.path.relpath(rel, "Packages/macOS/CmuxNext").split(os.sep)
+            sub = rel[len(pkg_prefix):] if rel.startswith(pkg_prefix) else os.path.relpath(rel, "Packages/macOS/CmuxNext")
+            parts = sub.split(os.sep)
             module = parts[1] if parts[0] == "Sources" else "/".join(parts[:2])
             over.setdefault(module, []).append(f"{rel}: {call} {allowed_hits} -> {hits}")
     return over
+
+
+def _rust_test_decls_from_text(path, text):
+    files, folders = [], []
+    here, name = os.path.split(os.path.normpath(path))
+    # A mod.rs, lib.rs or main.rs owns its folder; any other file foo.rs owns foo/.
+    owner = here if name in ("mod.rs", "lib.rs", "main.rs") else os.path.join(here, name[:-3])
+    for decl in TEST_MOD_DECL.finditer(text):
+        attr = RUST_PATH_ATTR.search(decl.group("attrs") or "")
+        if attr:
+            target = os.path.normpath(os.path.join(here, attr.group("path")))
+            files.append(target)
+            folders.append(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
+            continue
+        module = os.path.join(owner, decl.group("name"))
+        files.append(module + ".rs")
+        files.append(os.path.join(module, "mod.rs"))
+        folders.append(module)
+    return files, folders
+
+
+def _rust_test_decls_of_file(path):
+    if not path.endswith(".rs"):
+        return (), ()
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return (), ()
+    if b"mod " not in raw or b"cfg(" not in raw:
+        return (), ()
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _rust_test_decls_from_text(path, text)
 
 
 def rust_test_modules(paths):
@@ -1252,30 +1679,11 @@ def rust_test_modules(paths):
     own submodules. 2026-10-24: shell_integration's `#[cfg(all(test, unix))] mod test_pty;` and `mod fork_watch;`
     counted 22 test unwraps and expects as cmux-tui-core's own, because only `tests.rs`, `*_tests.rs`,
     `*_test.rs` and inline `mod x { }` blocks were cut."""
+    rs_paths = [p for p in paths if p.endswith(".rs")]
     files, folders = set(), set()
-    for path in paths:
-        if not path.endswith(".rs") or not os.path.isfile(path):
-            continue
-        with open(path, "rb") as handle:
-            raw = handle.read()
-        if b"mod " not in raw or b"cfg(" not in raw:
-            continue
-        text = raw.decode("utf-8", errors="replace")
-        if "\r" in text:
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-        here, name = os.path.split(os.path.normpath(path))
-        # A mod.rs, lib.rs or main.rs owns its folder; any other file foo.rs owns foo/.
-        owner = here if name in ("mod.rs", "lib.rs", "main.rs") else os.path.join(here, name[:-3])
-        for decl in TEST_MOD_DECL.finditer(text):
-            attr = RUST_PATH_ATTR.search(decl.group("attrs") or "")
-            if attr:
-                target = os.path.normpath(os.path.join(here, attr.group("path")))
-                files.add(target)
-                folders.add(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
-                continue
-            module = os.path.join(owner, decl.group("name"))
-            files.update((module + ".rs", os.path.join(module, "mod.rs")))
-            folders.add(module)
+    for f_list, d_list in parallel_map(_rust_test_decls_of_file, rs_paths):
+        files.update(f_list)
+        folders.update(d_list)
     return files, folders
 
 
@@ -1293,33 +1701,121 @@ def _under_any_folder(norm, folders):
     return False
 
 
-def scan_rust(repo, scan, exported):
+_RUST_SKIPPED_DIRS = frozenset({"target", "tests", "benches", "examples", "node_modules", "fixtures"})
+
+
+def _filter_rust_scope(repo, all_paths):
+    if SCOPE is None:
+        return list(all_paths)
     crates = os.path.join(repo, "cmux-tui/crates")
-    crates_prefix = crates.rstrip(os.sep) + os.sep
-    skipped_dirs = {"target", "tests", "benches", "examples", "node_modules", "fixtures"}
+    crates_prefix = _dir_prefix(crates)
     paths = []
-    for p in tracked_files(repo, crates, exported):
-        rel_c = p[len(crates_prefix):] if p.startswith(crates_prefix) else os.path.relpath(p, crates)
+    for p in all_paths:
+        rel_c = _rel_from(p, crates, crates_prefix)
         if in_scope("rust", rel_c.split(os.sep, 1)[0]):
             paths.append(p)
-    test_files, test_folders = rust_test_modules(paths)
-    items = []
+    return paths
+
+
+def _rust_events_from_text(rel, text):
+    events = []
+    # Inline test modules (`#[cfg(test)] mod x { ... }`) are blanked, each its own block only; a
+    # `#[cfg(test)] mod x;` declaration is not code.
+    product = rust_product_text(text) if "cfg(" in text else text
+    active_rust = [(kind, pattern) for kind, pattern in RUST.items() if pattern.search(product)]
+    if not active_rust:
+        return events
+    lines = product.split("\n")
+    for index, line in enumerate(lines):
+        if not line or line.lstrip().startswith("//"):
+            continue
+        code = line.split("//", 1)[0] if '"' not in line else line
+        line_hits = []
+        for kind, pattern in active_rust:
+            hits = len(pattern.findall(code))
+            if hits:
+                line_hits.append((kind, hits))
+        if line_hits:
+            is_allowed = allowed(lines, index)
+            for kind, hits in line_hits:
+                events.append(("add", is_allowed, "rust", kind, rel, line, hits))
+    return events
+
+
+def _rust_file_combined(item):
+    """Single-pass Rust file reader: extracts out-of-line test module decls and product hits from one read."""
+    path, crate, norm = item
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return norm, (), (), ()
+    want_decls = b"mod " in raw and b"cfg(" in raw
+    want_events = crate is not None and any(n in raw for n in _RUST_NEEDLES)
+    if not want_decls and not want_events:
+        return norm, (), (), ()
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    tfiles, tfolders = _rust_test_decls_from_text(path, text) if want_decls else ((), ())
+    events = _rust_events_from_text(crate, text) if want_events else ()
+    return norm, tfiles, tfolders, events
+
+
+def _scan_rust_paths(repo, scan, paths, pool, workers, grep_hits=None, symlinks=()):
+    if not paths:
+        return
+    crates = os.path.join(repo, "cmux-tui/crates")
+    crates_prefix = _dir_prefix(crates)
+    repo_prefix = _dir_prefix(repo)
+    combined_items = []
     for path in paths:
+        if not path.endswith(".rs"):
+            continue
+        if grep_hits is not None:
+            rel_repo = _rel_from(path, repo, repo_prefix)
+            if rel_repo not in grep_hits and rel_repo not in symlinks:
+                continue
         dirpath, name = os.path.split(path)
-        rel_dir = dirpath[len(crates_prefix):] if dirpath.startswith(crates_prefix) else os.path.relpath(dirpath, crates)
+        rel_dir = _rel_from(dirpath, crates, crates_prefix)
         parts = rel_dir.split(os.sep)
-        if skipped_dirs.intersection(parts) or os.sep + "src" not in dirpath or not os.path.isfile(path):
-            continue
-        if not name.endswith(".rs") or name in ("tests.rs",) or name.endswith("_tests.rs") or name.endswith("_test.rs"):
-            continue
+        is_product = (
+            not _RUST_SKIPPED_DIRS.intersection(parts)
+            and os.sep + "src" in dirpath
+            and name != "tests.rs"
+            and not name.endswith("_tests.rs")
+            and not name.endswith("_test.rs")
+        )
         # rust_test_modules normalises its targets, so compare the normalised path: with a relative
         # `--repo .` the scanned paths start with `./` and a `#[path]` test module never matched.
         norm = os.path.normpath(path)
-        if norm in test_files or _under_any_folder(norm, test_folders):
-            continue
-        items.append((path, parts[0]))  # the path, the crate
-    for events in parallel_map(_rust_file_events, items):
-        replay(scan, events)
+        combined_items.append((path, parts[0] if is_product else None, norm))
+
+    results = _pool_map(pool, workers, _rust_file_combined, combined_items)
+    test_files, test_folders = set(), set()
+    for _, tfiles, tfolders, _ in results:
+        if tfiles:
+            test_files.update(tfiles)
+        if tfolders:
+            test_folders.update(tfolders)
+    for norm, _, _, events in results:
+        if events and norm not in test_files and not _under_any_folder(norm, test_folders):
+            replay(scan, events)
+
+
+def scan_rust(repo, scan, exported):
+    by_root, symlinks = _tracked_files_by_roots(repo, ("cmux-tui/crates",), exported)
+    paths = _filter_rust_scope(repo, by_root.get("cmux-tui/crates", ()))
+    grep_hits = None
+    if not exported and SCOPE is None and paths:
+        grep_hits = _finish_git_grep(_start_git_grep(repo, _RUST_GREP_NEEDLES, ("cmux-tui/crates",)))
+    pool, workers = _create_pool(len(paths))
+    ok = False
+    try:
+        _scan_rust_paths(repo, scan, paths, pool, workers, grep_hits, symlinks)
+        ok = True
+    finally:
+        _close_pool(pool, terminate=not ok)
 
 
 # Set to 1 to read with the old cut (everything after the first inline test module dropped): hidden_debt's second
@@ -1389,35 +1885,17 @@ _RUST_NEEDLES = (
 def _rust_file_events(item):
     """One Rust file's hits, as _swift_file_events's ("add", ...) events."""
     path, rel = item
-    with open(path, "rb") as handle:
-        raw = handle.read()
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return []
     if not any(n in raw for n in _RUST_NEEDLES):
         return []
     text = raw.decode("utf-8", errors="replace")
     if "\r" in text:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
-    events = []
-    # Inline test modules (`#[cfg(test)] mod x { ... }`) are blanked, each its own block only; a
-    # `#[cfg(test)] mod x;` declaration is not code.
-    product = rust_product_text(text) if "cfg(" in text else text
-    active_rust = [(kind, pattern) for kind, pattern in RUST.items() if pattern.search(product)]
-    if not active_rust:
-        return []
-    lines = product.split("\n")
-    for index, line in enumerate(lines):
-        if not line or line.lstrip().startswith("//"):
-            continue
-        code = line.split("//", 1)[0] if '"' not in line else line
-        line_hits = []
-        for kind, pattern in active_rust:
-            hits = len(pattern.findall(code))
-            if hits:
-                line_hits.append((kind, hits))
-        if line_hits:
-            is_allowed = allowed(lines, index)
-            for kind, hits in line_hits:
-                events.append(("add", is_allowed, "rust", kind, rel, line, hits))
-    return events
+    return _rust_events_from_text(rel, text)
 
 
 # The baseline's path in a tree (a checkout, or a git archive export of a ref).
@@ -1675,31 +2153,45 @@ def main():
         else:
             print(f"crash-ratchet: {opts.changed_range}: Swift modules {sorted(SCOPE['swift']) or '-'}, "
                   f"Rust crates {sorted(SCOPE['rust']) or '-'}")
-    scan = scan_tree(opts.repo, opts.exported_tree)
-    if updating:
-        return update_baseline(opts.repo, scan, opts.base, opts.record_waivers)
-    counts, waived = scan.counts, scan.waived
-    baseline = load_baseline(BASELINE) or {}
-    grown, shrunk = [], 0
-    for found, known_section, suffix in ((counts, baseline, ""), (waived, baseline.get(WAIVED, {}), ".waived")):
-        for lang, kinds in found.items():
-            for kind, files in kinds.items():
-                known = known_section.get(lang, {}).get(kind, {})
-                for rel, hits in sorted(files.items()):
-                    if hits > known.get(rel, 0):
-                        grown.append(f"{lang} {rel}: {kind}{suffix} {known.get(rel, 0)} -> {hits}")
-            for kind, files in known_section.get(lang, {}).items():
-                if kind in banned_kinds(lang):
-                    continue
-                files = {m: n for m, n in files.items() if (kind, m) not in banned_in(lang)}
-                for rel, hits in files.items():
-                    if in_scope(lang, rel) and found[lang].get(kind, {}).get(rel, 0) < hits:
-                        shrunk += 1
-    banned_over, banned_notes = check_banned(scan.banned_files)
-    grown.extend(banned_over)
-    for line in banned_notes if SCOPE is None else ():  # an unscanned file reads as 0 hits
-        print("crash-ratchet: note: " + line)
-    env_over = scan_env_writes(opts.repo, opts.exported_tree)
+    all_roots = list(dict.fromkeys([
+        *swift_source_roots(opts.repo),
+        "cmux-tui/crates",
+        *(r for r in ENV_WRITE_ROOTS if not updating and os.path.isdir(os.path.join(opts.repo, r))),
+    ]))
+    tracked_batch = _tracked_files_by_roots(opts.repo, all_roots, opts.exported_tree)
+    env_grep_proc = None
+    if not updating and not opts.exported_tree and SCOPE is None:
+        env_grep_proc = _start_git_grep(opts.repo, _ENV_GREP_NEEDLES, ENV_WRITE_ROOTS, word=True)
+    try:
+        scan = scan_tree(opts.repo, opts.exported_tree, _tracked=tracked_batch)
+        if updating:
+            return update_baseline(opts.repo, scan, opts.base, opts.record_waivers)
+        counts, waived = scan.counts, scan.waived
+        baseline = load_baseline(BASELINE) or {}
+        grown, shrunk = [], 0
+        for found, known_section, suffix in ((counts, baseline, ""), (waived, baseline.get(WAIVED, {}), ".waived")):
+            for lang, kinds in found.items():
+                for kind, files in kinds.items():
+                    known = known_section.get(lang, {}).get(kind, {})
+                    for rel, hits in sorted(files.items()):
+                        if hits > known.get(rel, 0):
+                            grown.append(f"{lang} {rel}: {kind}{suffix} {known.get(rel, 0)} -> {hits}")
+                for kind, files in known_section.get(lang, {}).items():
+                    if kind in banned_kinds(lang):
+                        continue
+                    files = {m: n for m, n in files.items() if (kind, m) not in banned_in(lang)}
+                    for rel, hits in files.items():
+                        if in_scope(lang, rel) and found[lang].get(kind, {}).get(rel, 0) < hits:
+                            shrunk += 1
+        banned_over, banned_notes = check_banned(scan.banned_files)
+        grown.extend(banned_over)
+        for line in banned_notes if SCOPE is None else ():  # an unscanned file reads as 0 hits
+            print("crash-ratchet: note: " + line)
+        env_grep_hits = _finish_git_grep(env_grep_proc)
+        env_grep_proc = None
+    finally:
+        _abort_proc(env_grep_proc)
+    env_over = scan_env_writes(opts.repo, opts.exported_tree, _tracked=tracked_batch, _grep_hits=env_grep_hits)
     for module, details in sorted(env_over.items()):
         hits = sum(int(d.rsplit(" ", 1)[1]) for d in details)
         grown.append(f"swift {module}: env_write 0 -> {hits}")

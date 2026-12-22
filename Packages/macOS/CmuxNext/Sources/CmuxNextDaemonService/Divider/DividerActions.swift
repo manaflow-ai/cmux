@@ -1,6 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextBridge
-public import CmuxNextDaemon
+import CmuxNextDaemon
 public import CmuxNextLayout
 
 /// What Insert New opens at a divider (`divider.insertNew`'s `kind`).

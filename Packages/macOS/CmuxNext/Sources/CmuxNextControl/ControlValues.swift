@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// A reference to one object (`--target tab-group:g1`), in wire form.
 public struct ControlTargetRef: Sendable, Hashable, CustomStringConvertible {

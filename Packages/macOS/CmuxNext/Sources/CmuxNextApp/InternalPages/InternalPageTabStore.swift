@@ -12,7 +12,7 @@ import Observation
 /// Internal page tabs and their views; provider registration is observed.
 @Observable @MainActor
 final class InternalPageTabStore {
-    private var providers: [InternalPageID: any InternalPageProvider] = [:]
+    private(set) var providers: [InternalPageID: any InternalPageProvider] = [:]
     private let tabsByPane = ObservedMap<String, [String]>()
     @ObservationIgnored private var views: [String: InternalPageView] = [:]
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
@@ -112,8 +112,8 @@ final class InternalPageTabStore {
 
     func stripItem(_ key: String) -> StripTabItem {
         let page = LocalPageTab.page(of: key), provider = page.flatMap { providers[$0] }
-        return StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
-                            icon: Self.tabIcon(provider, key: key), isBusy: false)
+        var item = StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
+                                icon: Self.tabIcon(provider, key: key), isBusy: false); item.contentBadgeCount = provider?.badgeCount(for: key); return item
     }
 
     /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
@@ -135,7 +135,7 @@ final class InternalPageTabStore {
 
     /// The key a tab's name reads its page by: none for another machine's routed tab, whose page here shows
     /// nothing of its route (no restore: a file or folder of this Mac would stand in for it).
-    private func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
+    func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
 
     private func setKey(_ id: String, _ key: String?) {
         storeKeys[id] = key
