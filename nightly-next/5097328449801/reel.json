@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "build": "5097328449801",
+  "notes": "notes/5097328449801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87786,
+      "title": "Resize fence test: do not depend on a fast machine",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87767,
+      "title": "fix(next): resume interrupted browser downloads",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87767/hv-5ae22432626a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87796,
+      "title": "Fix Intel packaging by building both remote layer sample slices",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87686,
+      "title": "iOS Chief: a reply's quote shows its reply count and the line starts clear of it, as in Messages",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87765,
+      "title": "fix(classic import): one bad value, tab or channel never costs the whole migration",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87747,
+      "title": "Fix NEXT Dock restore across updates (#87738)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
