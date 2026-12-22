@@ -1046,7 +1046,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// frames are the render server's, a finger's the stage's.
     @ViewBuilder private func placedPage(_ pages: [PageStage.PageSlot], keep: Set<AnyHashable>, zoom: TabZoomDriver,
                                          phase: TabZoomState.Phase, asCard: Bool) -> some View {
-        let settled = phase == .page
+        let touches = PageStage.takesTouches(phase: phase, swiping: chrome.swiping, editing: chrome.editing, asCard: asCard)
         // Without the card end: reading it reads the grid's scroll, and a scroll frame would run
         // this again (the settled card follows the scroll in the stage, `GridScrollTracker`).
         let geometry = pageFrameGeometry(withCardEnd: false)
@@ -1055,9 +1055,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
             PageIsland(stage: pageStage, placement: placement, pages: pages, keep: keep,
                        glyph: AnyView(CardCloseGlyph()), background: theme.colors.pageBackground, size: size,
                        closeSize: theme.metrics.cardClose, cardRadius: overviewLayout.cardRadius,
-                       fadeLocations: geometry.fadeLocations, scroll: gridScroll, geometry: { pageFrameGeometry() })
+                       fadeLocations: geometry.fadeLocations, scroll: gridScroll,
+                       takesTouches: touches, geometry: { pageFrameGeometry() })
                 .frame(width: size.width, height: size.height)
-                .allowsHitTesting(settled && !chrome.swiping && !chrome.editing && !asCard)
+                .allowsHitTesting(touches)
             // The card's close button on the settled grid: the active card's, over the live page
             // (the stage draws it in a flight, riding the zooming corner). Not in Select Tabs (a
             // card has the mode's mark there), nor for a new tab growing from the screen's centre.

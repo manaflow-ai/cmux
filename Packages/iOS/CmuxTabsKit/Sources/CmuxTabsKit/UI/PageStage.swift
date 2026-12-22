@@ -16,6 +16,13 @@ import UIKit
 /// state (`Placement`). SwiftUI never moves the page: it keeps the island full screen.
 @MainActor
 final class PageStage {
+    /// Whether the page takes touches: only settled as the page, and not while a toolbar swipe,
+    /// an edit or its card stand-in has it. On the grid (the active card's long press, tap and
+    /// close are the grid's) and in a flight every touch goes past the stage.
+    nonisolated static func takesTouches(phase: TabZoomState.Phase, swiping: Bool, editing: Bool, asCard: Bool) -> Bool {
+        phase == .page && !swiping && !editing && !asCard
+    }
+
     /// Where the screen wants the page when no flight or finger moves it.
     enum Placement: Equatable {
         /// The settled page or card.
@@ -514,6 +521,10 @@ final class PageStageView: UIView {
     var shadowRadius: CGFloat = -1
     /// Where touches land: the clip on screen (else the grid under the island takes them).
     var hitRect: () -> CGRect = { .zero }
+    /// Whether the page takes touches at all (`PageStage.takesTouches`): only the settled page
+    /// does. On the grid, and in a flight, the stage is a picture and every touch is the grid's,
+    /// whatever the SwiftUI layer around the island says.
+    var takesTouches = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -566,7 +577,7 @@ final class PageStageView: UIView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard hitRect().contains(point) else { return nil }
+        guard takesTouches, hitRect().contains(point) else { return nil }
         return super.hitTest(point, with: event)
     }
 
@@ -610,6 +621,8 @@ struct PageIsland: UIViewControllerRepresentable {
     let cardRadius: CGFloat
     let fadeLocations: [CGFloat]
     let scroll: GridScrollTracker
+    /// Whether the page takes touches now (`PageStage.takesTouches`).
+    let takesTouches: Bool
     /// The flight geometry at the moment the stage asks (`PageStage.geometry`).
     let geometry: () -> PageFrameGeometry
 
@@ -625,6 +638,7 @@ struct PageIsland: UIViewControllerRepresentable {
         let env = context.environment
         let v = controller.stageView
         stage.geometry = geometry
+        v.takesTouches = takesTouches
         v.pageSize = size
         v.closeSize = closeSize
         if v.fadeLocations != fadeLocations { v.fadeLocations = fadeLocations }
