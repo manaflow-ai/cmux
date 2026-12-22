@@ -741,6 +741,9 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     /// A card's ✕ (or the menu's Close Tab): the count waits for the reflow.
     private func closeTapped(_ id: TabsKitTab.ID) async -> Bool {
+        #if DEBUG
+        GridReflowLog.shared.begin(kind: "close")
+        #endif
         if !UIAccessibility.isReduceMotionEnabled { swipes.holdCountForTapClose(max(1, source.tabs.count)) }
         return await onClose(id)
     }
