@@ -524,7 +524,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWebUpdates",
                 "CmuxNextWindowRules",
                 "CmuxNextWorkspaceNaming",
-                "CmuxNextWorkspaceRepair",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
                 .product(name: "CmuxAgentCursor", package: "CmuxAgentCursor"),
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),

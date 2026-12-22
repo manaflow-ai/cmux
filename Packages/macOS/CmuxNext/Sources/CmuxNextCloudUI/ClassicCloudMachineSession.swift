@@ -1,12 +1,10 @@
 import CmuxNextCloud
-import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
-import CmuxNextWorkspaceRepair
 import CmuxNextWakeups
-import Foundation
-import Observation
+public import Foundation
+public import Observation
 
 /// A classic Cloud VM exposed as a first-class NEXT remote machine. The VM id
 /// remains the machine id. The compatibility link owns only the local tunnel
@@ -17,7 +15,6 @@ public final class ClassicCloudMachineSession {
     let machineID: String
     var name: String
     let daemon: DaemonService
-    @ObservationIgnored let emptyWorkspaces: EmptyWorkspaceRepair
     @ObservationIgnored private let vms: CloudClassicVMs
     @ObservationIgnored private let link: ClassicCloudMachineLink
     @ObservationIgnored private let deviceFingerprint: @Sendable () async throws -> String
@@ -34,7 +31,6 @@ public final class ClassicCloudMachineSession {
         self.deviceFingerprint = deviceFingerprint
         self.deviceName = deviceName
         daemon = DaemonService(machineID: vm.id, echoesPlacementShift: true, mainWork: mainWork)
-        emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
         link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: paths.root)
     }
 
