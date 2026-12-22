@@ -1125,3 +1125,56 @@ fn this_apps_own_preferences_file_is_not_classic_settings() {
     // file, as earlier builds did, so a person who already decided is not asked again.
     assert_eq!(probe["observed"], own_only, "the observed stamp is the one earlier builds wrote");
 }
+
+/// The Mac or the daemon can stop before an imported session is typed on its
+/// new prompt: the terminal's relaunch record already names it, with its
+/// account, so the terminal's respawn resumes it.
+#[test]
+fn an_imported_session_is_kept_for_the_next_respawn_before_it_is_typed() {
+    let session = super::tests::Session::new("classic-resume-kept");
+    let mux = session.open();
+    let created = super::tests::mutate(
+        &mux,
+        "workspace.create",
+        json!({"name": "imported", "initial_content": "terminal"}),
+        "create-imported",
+    );
+    let id = created["workspace_id"].as_str().unwrap();
+    let key = mux
+        .with_state(|state| {
+            let mut all = state.workspaces.iter();
+            all.find(|workspace| workspace.public_id.as_str() == id).map(|w| w.key.clone())
+        })
+        .unwrap();
+    let terminal: String = mux
+        .read_registry_state(|connection| {
+            Ok(connection.query_row(
+                "SELECT terminal_id FROM terminal_hosts WHERE workspace_key = ?1",
+                [&key],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    let surface = mux.with_state(|state| *state.surfaces.keys().next().unwrap());
+    let agent = cmux_classic_import::model::Agent {
+        harness: "codex".into(),
+        session_id: "0000-not-a-session".into(),
+        account_directory: Some("/account one".into()),
+        working_directory: None,
+        auto_resume: true,
+    };
+    mux.resume_classic_terminal(&key, surface, &agent);
+    let record = mux
+        .workspace_registry
+        .lock()
+        .unwrap()
+        .terminal_relaunch_record(&terminal)
+        .unwrap()
+        .expect("the terminal's relaunch record");
+    mux.shutdown();
+    assert_eq!(record.agent, Some(("codex".into(), "0000-not-a-session".into())));
+    assert_eq!(
+        record.agent_launch.unwrap().env,
+        vec![("CODEX_HOME".to_string(), "/account one".to_string())]
+    );
+}
