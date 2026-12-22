@@ -293,9 +293,18 @@ click Add. A failure exits non-zero, leaves `tab.json` empty (step 4 needs the
 tab) and prints a `code`:
 
 - `declined`: they clicked Not Now. No tab opened. Ask before trying again: for
-  two minutes cmux answers `declined` again without showing a card.
+  two minutes cmux answers a program `declined` again without showing a card,
+  and the message says so. The person can still ask at once: their own
+  `cmux helper open` typed at a cmux terminal's prompt gets the card. Do not
+  type it for them.
+- `withdrawn`: the question was taken back before they answered (the request
+  ended). Nothing was declined; run it again.
 - `timed_out`: no answer in 3 minutes. Ask whether they still want it.
 - `not_signed`: run `build.sh` again; `helper check` says what is wrong.
+
+A reply with `"parked": true` opened the tab in a pane of a workspace no window
+shows: it is there, unselected, and `--focus` moved nothing. Tell the person
+which workspace holds it.
 
 ## 4. Look at it after every build
 
@@ -333,7 +342,9 @@ DIR=$HOME/cmux-helpers/Counter
 The new build needs no card. It shows in Preview: a strip over the pane says
 so, and none of the person's input reaches it until they click
 **Use This Build** on the strip (a new build could be anyone's code). Tell them
-after each reload. Keep the same `.app` path; a new path is a new helper to add.
+after each reload. A build that is not sealed (`helper state` says
+`"preview_sealed": false`; `build.sh` signs with `--options runtime`, which
+seals it) says on the strip that cmux will go on asking at each start. Keep the same `.app` path; a new path is a new helper to add.
 The tab keeps its key, so the shot block above works again as it is.
 
 More of what the pane shows:
@@ -412,7 +423,7 @@ helper.run()
 | `phase` | What happened | What to do |
 | --- | --- | --- |
 | `blocked: not_signed` | The file has no valid signature (a script, an edited or copied app). | Run `build.sh` again; `codesign --verify --verbose "$APP"` says why. Scripts and interpreters can never be helpers. |
-| `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined). |
+| `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined; their own `cmux helper open` at a cmux terminal's prompt asks at once). |
 | `blocked: not_sealed` | The person added it, but it is not signed with the hardened runtime (or its entitlements turn library checks off), so cmux asks about each start. | The pane offers Show Once. Sign it as `build.sh` does (`--options runtime`, no `disable-library-validation` or `get-task-allow`); `helper check` then says `"sealed":true`. |
 | `starting` that never ends | The app never connected or never drew. | `main.swift` must call `helper.run()` on the main thread. Run `"$APP/Contents/MacOS/Counter"` alone: it should say to start it from cmux and exit with status 64. |
 | `crashed: ...` | It crashed or exited non-zero; the reason follows. | See its output below. `the helper speaks protocol N, cmux M`: cmux was updated since the build; run `build.sh` again (it fetches the new SDK). |

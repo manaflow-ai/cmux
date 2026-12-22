@@ -170,7 +170,7 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        setPreview(handle.preview)
+        setPreview(handle.preview, notSealed: handle.previewNotSealed)
         access.set(handle.standing, facts: handle.facts)
         if let app = handle.app { onApp?(app) }
         let peek = resizing.started()

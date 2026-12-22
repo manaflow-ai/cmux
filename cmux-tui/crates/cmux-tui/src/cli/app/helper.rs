@@ -60,7 +60,9 @@ opens the sample helper cmux carries (`cmux.sample`), an added helper by its
 id, name or path, or one put in the helpers folder (Application Support's
 cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
 being in the folder grants nothing, it asks as a path does. `open` leaves
-your focus alone unless --focus. `remove` asks nothing; the helper's tabs stop
+your focus alone unless --focus; into a pane of a workspace no window shows it
+opens the tab unselected and says `parked` (--focus then moves nothing).
+`remove` asks nothing; the helper's tabs stop
 showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
 input reaches, until you choose Use This Build). `access` prints what an added
@@ -295,6 +297,17 @@ fn access_line(result: &Value) -> Option<String> {
     };
     let same = if changed == Some(false) { " (unchanged)" } else { "" };
     Some(format!("{may}{same}.\n"))
+}
+
+/// The note after `helper open`'s reply when the app parked the tab (`parked: true`): the pane is
+/// in a workspace no window shows, so the tab opened unselected and a `--focus` moved nothing.
+pub(super) fn parked_note(method: &str, result: &Value) -> Option<String> {
+    let parked = result.get("parked").and_then(Value::as_bool) == Some(true);
+    (method == "remoteLayer.open" && parked).then(|| {
+        "Parked: the pane's workspace is in no window, so the tab opened unselected and no focus \
+         moved. It shows when that workspace does."
+            .to_owned()
+    })
 }
 
 /// Keep the report on stdout even on failure, including in machine modes.

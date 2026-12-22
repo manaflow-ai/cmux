@@ -101,12 +101,14 @@ extension RemoteLayerHelperApprovals {
 
 extension RemoteLayerPanes {
     /// Asks the person about `signer` on the approval card and, on Add, adds it, with what it asks to use of cmux
-    /// itself: the card said so, and their one click grants it.
-    public func ask(_ signer: RemoteLayerHelperSigner, changed: Bool, requester: RemoteLayerApprovalRequester) async -> RemoteLayerApprovalAnswer {
+    /// itself: the card said so, and their one click grants it. `owner`: the tab whose pane asked
+    /// (``RemoteLayerApprovalPrompt/withdraw(owner:)``).
+    public func ask(_ signer: RemoteLayerHelperSigner, changed: Bool, requester: RemoteLayerApprovalRequester,
+                    owner: String? = nil) async -> RemoteLayerApprovalAnswer {
         let look = await RemoteLayerHelperLook.read(path: signer.path)
         let access = await grantable(signer)
         let answer = await prompt.ask(RemoteLayerApprovalRequest(signer: signer, name: look.name, changed: changed, requester: requester,
-                                                                 icon: look.iconPNG, access: access))
+                                                                 icon: look.iconPNG, access: access), owner: owner)
         if answer == .added { await approvals.add(signer, name: look.name, access: access) }
         return answer
     }
@@ -168,8 +170,9 @@ extension RemoteLayerPanes {
 
     /// The person pressed Add or Show Once on a pane whose start was refused: cmux asks them on the card, and starts it
     /// again on Add. An added helper whose code is not sealed is asked about for this start alone: on
-    /// Show Once the pane starts it again with the person's word, and the list is unchanged.
-    func blocked(_ block: RemoteLayerHelperBlock, session: RemoteLayerPaneSession) {
+    /// Show Once the pane starts it again with the person's word, and the list is unchanged. The question is tab `key`'s:
+    /// it leaves the card when the tab closes (``close(_:)``).
+    func blocked(_ block: RemoteLayerHelperBlock, key: String, session: RemoteLayerPaneSession) {
         guard let signer = block.signer else { return }
         let onlyThisStart = if case .notSealed = block { true } else { false }
         // task-owner: the person's one question about this pane's helper; the pane starts it again on Add.
@@ -177,8 +180,8 @@ extension RemoteLayerPanes {
             guard let self else { return }
             // Show Once holds for this start alone. An Add is the person's word for this start too, so a helper whose
             // code is not sealed asks nothing more now.
-            let answer = if onlyThisStart { await askOnce(signer, requester: .person) } else {
-                await ask(signer, changed: false, requester: .person)
+            let answer = if onlyThisStart { await askOnce(signer, requester: .person, owner: key) } else {
+                await ask(signer, changed: false, requester: .person, owner: key)
             }
             guard answer == .added, let session else { return }
             session.start(once: signer)
@@ -188,10 +191,10 @@ extension RemoteLayerPanes {
     /// Asks the person on the approval card to show `signer`, a helper they added whose code is not sealed, this one
     /// time. Adds nothing.
     func askOnce(_ signer: RemoteLayerHelperSigner, requester: RemoteLayerApprovalRequester,
-                 access: ControlHelperAccess? = nil) async -> RemoteLayerApprovalAnswer {
+                 access: ControlHelperAccess? = nil, owner: String? = nil) async -> RemoteLayerApprovalAnswer {
         let look = await RemoteLayerHelperLook.read(path: signer.path)
         return await prompt.ask(RemoteLayerApprovalRequest(signer: signer, name: look.name, changed: false, once: true, requester: requester,
-                                                           icon: look.iconPNG, access: access))
+                                                           icon: look.iconPNG, access: access), owner: owner)
     }
 
     /// What cmux would do with the helper at `path` (an app or an executable). Off the main thread.
