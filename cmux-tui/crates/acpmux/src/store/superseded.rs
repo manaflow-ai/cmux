@@ -252,6 +252,14 @@ fn record_parent_message_ids(obj: &Map<String, Value>, out: &mut HashSet<String>
 }
 
 impl Superseded {
+    /// Whether `rec`'s call has an update at or after `rec`, in what the read passed since its
+    /// last prompt, that carries the call's output (`content`): so `rec`'s output so far is in it.
+    pub fn holds_output(&self, rec: &EventRecord) -> bool {
+        call_of(rec)
+            .and_then(|(key, _)| self.calls.get(&key))
+            .is_some_and(|call| call.fields.contains("content"))
+    }
+
     /// Reads `rec`, the next older record of the read, which stays at `slot` of the read; its
     /// superseded content goes when a newer update replaces it. Returns whether to keep `rec`,
     /// drop an older-kept slot (`DropSlot`), or omit `rec` itself (`DropCurrent`).

@@ -59,6 +59,10 @@ nonisolated final class TerminalLinkFilter: Sendable {
         state.withLock { $0.cwd = cwd }
     }
 
+    /// Whether a check is installed: without one every regex link is a link, but nothing says
+    /// whether a path or hash cmux found itself names anything.
+    var hasCheck: Bool { state.withLock { $0.check != nil } }
+
     /// The cached answer for `text`; starts a check when there is none or it is old.
     func isLink(_ text: String) -> Bool {
         let now = ContinuousClock.now

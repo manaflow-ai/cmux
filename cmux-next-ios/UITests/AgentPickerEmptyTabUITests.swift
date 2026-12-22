@@ -114,7 +114,7 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
                       "the Mac's start effort on its own chip: \(effort.label)")
         XCTAssertTrue(app.staticTexts[message].exists == false, "nothing was sent")
         attach(app, "\(shot)-2-empty-mac-values")
-        // The menu: the harness and Mode; the effort is its own chip, not a row here.
+        // The menu: the harness and its models; the effort is its own chip, not a row here.
         picker.tap()
         XCTAssertTrue(row(app, harness).waitForExistence(timeout: 5), "the \(harness) row\n\(app.debugDescription)")
         XCTAssertFalse(row(app, "Effort").exists, "no Effort row in the model menu")
@@ -159,15 +159,12 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         XCTAssertTrue(wait(effort, predicate: NSPredicate(format: "label == %@", "Effort, \(effortName)"), timeout: 15),
                       "the started chat runs the picked effort: \(effort.label)")
         attach(app, "\(shot)-7-started-with-picks")
-        // The started chat's modes: every mode its agent reports (the demo agent: Manual, Accept edits,
-        // Plan, Auto), the ones that do not ask before each change included; a phone showed only the
-        // asking ones before T45.
+        // The model menu lists models only: no Mode row (Aziz, 2026-12-18: "this should just be a
+        // simple list of all models").
         picker.tap()
-        XCTAssertTrue(row(app, "Mode").waitForExistence(timeout: 5), "the Mode row\n\(app.debugDescription)")
-        row(app, "Mode").tap()
-        let shown = ["Manual", "Accept edits", "Plan", "Auto"].filter { app.buttons[$0].firstMatch.waitForExistence(timeout: 5) }
-        attach(app, "\(shot)-8-modes")
-        XCTAssertEqual(shown, ["Manual", "Accept edits", "Plan", "Auto"], "every mode the agent reports\n\(app.debugDescription)")
+        XCTAssertTrue(row(app, pickModel).waitForExistence(timeout: 5), "the picked model is in the menu\n\(app.debugDescription)")
+        XCTAssertFalse(row(app, "Mode").exists, "no Mode row in the model menu\n\(app.debugDescription)")
+        attach(app, "\(shot)-8-menu-started")
         app.terminate()
     }
 

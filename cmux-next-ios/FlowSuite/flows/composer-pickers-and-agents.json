@@ -1,0 +1,19 @@
+{
+  "id": "composer-pickers-and-agents",
+  "title": "Composer: model and effort are two pickers; the agent list shows each agent once by name with its mark, the rest under More Agents; a draft during a turn takes Stop's place.",
+  "source": [
+    "regression:composer-pickers-and-agents"
+  ],
+  "kit": [],
+  "ui": [
+    "ComposerTourUITests",
+    "AgentHarnessSwitchUITests",
+    "SessionInfoContextUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentPickerList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SessionInfoSections.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishScreens.swift"
+  ]
+}
