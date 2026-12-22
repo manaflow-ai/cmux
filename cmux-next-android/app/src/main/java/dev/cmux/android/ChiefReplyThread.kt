@@ -30,8 +30,18 @@ private const val MAX_REPLY_DEPTH = 64
 /** Keep the wire target separate from the loaded root. Neither holds stale
  * message content, and loading older history never changes the open root. */
 internal data class ChiefReplyTarget(val id: String, val rootID: String) {
-    fun valid(indexed: Map<String, ChiefBubble>): Boolean =
-        indexed[id]?.retracted == false && indexed[rootID]?.retracted == false
+    fun valid(indexed: Map<String, ChiefBubble>): Boolean {
+        // An unsend or a history window change can break a nested thread even
+        // when both endpoints are still on screen. Stop at the original root.
+        var next: String? = id
+        repeat(MAX_REPLY_DEPTH) {
+            val row = indexed[next] ?: return false
+            if (row.retracted) return false
+            if (row.id == rootID) return true
+            next = row.replyTo
+        }
+        return false
+    }
 
     fun contains(row: ChiefBubble, indexed: Map<String, ChiefBubble>): Boolean {
         if (row.id == rootID) return true

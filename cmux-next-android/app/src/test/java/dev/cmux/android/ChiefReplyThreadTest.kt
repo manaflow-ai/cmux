@@ -31,6 +31,15 @@ class ChiefReplyThreadTest {
         assertEquals(root.id, chiefReplyTarget(leaf.id, rows + leaf)?.rootID)
     }
 
+    @Test fun losingAnIntermediateReplyInvalidatesTheOpenThread() {
+        val target = requireNotNull(chiefReplyTarget(nested.id, rows))
+        val indexed = rows.associateBy { it.id }
+        assertTrue(target.valid(indexed))
+        assertFalse(target.valid(indexed - child.id))
+        assertFalse(target.valid(indexed + (child.id to child.copy(retracted = true))))
+        assertFalse(target.valid(indexed + (child.id to child.copy(replyTo = other.id))))
+    }
+
     @Test fun circularRepliesDoNotJoinAnotherThreadOrLoop() {
         val cyclic = listOf(root.copy(replyTo = child.id), child, other)
         val target = requireNotNull(chiefReplyTarget(child.id, cyclic))
