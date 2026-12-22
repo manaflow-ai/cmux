@@ -119,6 +119,7 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
         out["n.relayout.scale"] = Double(now.scaleRelayouts - counted.scaleRelayouts)
         out["n.relayout.appearance"] = Double(now.appearanceRelayouts - counted.appearanceRelayouts)
         out["n.relayout.late"] = Double(now.relayoutsAfterFirstFrame - counted.relayoutsAfterFirstFrame)
+        out["n.landingsOffScreen"] = Double(now.landingsOffScreen - counted.landingsOffScreen)
         return out
     }
 }

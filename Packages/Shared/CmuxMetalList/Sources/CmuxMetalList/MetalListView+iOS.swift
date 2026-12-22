@@ -79,6 +79,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         surface.configure(metalView.metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
         engine.onNeedsDisplay = { [weak self] in self?.startLink() }
+        engine.onGeometryChanged = { [weak self] in
+            self?.syncScrollView()
+            self?.accessibilityCache = nil
+        }
         scrollView.delegate = self
         scrollView.backgroundColor = .clear
         scrollView.contentInsetAdjustmentBehavior = .never

@@ -44,6 +44,8 @@ struct CmuxMobileApp: App {
         _resources = State(initialValue: resources)
         // Latency, launch and usage windows follow the app in front (docs/OBSERVABILITY.md).
         ConnectTimeline.followApplicationState()
+        // The Metal Workspaces list (a developer switch) compiles its shaders now, off the main thread.
+        ListRendererPrewarm.start()
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.

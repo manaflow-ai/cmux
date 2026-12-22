@@ -81,6 +81,8 @@ public struct ListEngineCounters: Sendable {
     public var rowsLaidOut = 0
     public var syncLayouts = 0
     public var backgroundLayouts = 0
+    /// Background landings below every drawn row, which drew no frame (`onGeometryChanged`).
+    public var landingsOffScreen = 0
     public var blankFrames = 0
     public var frames = 0
     public var snapshotsApplied = 0
@@ -147,6 +149,10 @@ public final class ListLayoutEngine {
     /// The background laid a row out, or something else changed while no frame was asked for: the host wakes its
     /// display link.
     public var onNeedsDisplay: (() -> Void)?
+    /// Rows laid out in the background landed below every drawn row, so nothing on screen moved and no frame is
+    /// drawn for them: the host follows the new content height (its scroll view) and drops what it cached of the
+    /// rows' frames. Nil: such a landing draws a frame, as any other does.
+    public var onGeometryChanged: (() -> Void)?
 
     // Motion state.
     private var rowMotion: [String: RowMotion] = [:]
@@ -940,6 +946,9 @@ public final class ListLayoutEngine {
 
     private func landBackground(_ displays: [(row: ListRow, display: ListRowDisplay)]) {
         var landed = false
+        // A row at or above the last drawn one can move what is on screen; rows below it cannot.
+        let lastDrawnIndex = lastFrame.rows.compactMap(\.index).max()
+        var onScreen = false
         let anchor = anchorRow()
         defer { if landed { restoreAnchor(anchor) } }
         for (row, display) in displays {
@@ -951,8 +960,17 @@ public final class ListLayoutEngine {
             counters.backgroundLayouts += 1
             install(display, id: row.id, index: index, animated: false)
             landed = true
+            if lastDrawnIndex.map({ index <= $0 }) ?? true { onScreen = true }
         }
-        if landed { setNeedsDisplay() }
+        guard landed else { return }
+        // A frame for rows nobody sees costs a whole frame's build and present (the iPhone list's open: its
+        // second frame, about 1.5 ms of main thread, 2026-12-22).
+        if onScreen || onGeometryChanged == nil {
+            setNeedsDisplay()
+        } else {
+            counters.landingsOffScreen += 1
+            onGeometryChanged?()
+        }
     }
 
     // MARK: Scrolling

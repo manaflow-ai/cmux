@@ -11,10 +11,16 @@ private let theme = CmuxMobileTheme.standard
 let metalListLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-metal")
 
 /// Whether the Workspaces list draws with Metal (`devswitch.workspaces.metal`, or `CMUX_METAL_LIST=1` at launch).
-enum WorkspacesMetalList {
+public enum WorkspacesMetalList {
     static var isOn: Bool {
         if ProcessInfo.processInfo.environment["CMUX_METAL_LIST"] == "1" { return true }
         return DevSwitch.workspacesMetalList.current() == "on"
+    }
+
+    /// At launch: with the switch on, compiles the list's shaders off the main thread (`ListPipeline.prewarm`),
+    /// so the list's first frame does not wait on them.
+    public static func prewarmIfOn() {
+        if isOn { ListPipeline.prewarm() }
     }
 }
 

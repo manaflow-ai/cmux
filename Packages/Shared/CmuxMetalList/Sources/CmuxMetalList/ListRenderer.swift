@@ -13,7 +13,7 @@ import simd
 final class ListRenderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
+    let pipeline: MTLRenderPipelineState
     let atlas: ListGlyphAtlas
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
@@ -86,24 +86,8 @@ final class ListRenderer {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.queue = queue
-        do {
-            let library = try device.makeLibrary(source: ListShaders.source, options: nil)
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "list_vertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "list_fragment")
-            guard let attachment = descriptor.colorAttachments[0] else { return nil }
-            attachment.pixelFormat = .bgra8Unorm
-            attachment.isBlendingEnabled = true
-            attachment.rgbBlendOperation = .add
-            attachment.alphaBlendOperation = .add
-            attachment.sourceRGBBlendFactor = .one
-            attachment.sourceAlphaBlendFactor = .one
-            attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        } catch {
-            return nil
-        }
+        guard let pipeline = try? ListPipeline.state(for: device) else { return nil }
+        self.pipeline = pipeline
         guard let atlas = ListGlyphAtlas(device: device, fonts: fonts, scale: scale) else { return nil }
         self.atlas = atlas
     }
