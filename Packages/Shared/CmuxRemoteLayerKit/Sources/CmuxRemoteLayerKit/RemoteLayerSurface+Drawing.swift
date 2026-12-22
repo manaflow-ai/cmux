@@ -247,8 +247,10 @@ extension RemoteLayerSurface {
             // Not while AppKit may be answering an assistive app. A button the app presses waits 0.1 s in a tracking loop
             // first, AppKit keeps one result for the answer, and reading any element's label can overwrite it: a press
             // that worked was reported as failed (`kAXErrorAttributeUnsupported`), and the app pressed again
-            // (2026-12-22). The end of the loop, and of ``takeHostKeyboard()``'s wait, comes back here.
-            guard self.copyFollows, !self.input.tracking, !self.takingKeyboard else { return }
+            // (2026-12-22). The end of the loop, and of ``takeHostKeyboard()``'s wait, comes back here. Only once cmux
+            // has the elements: a client of cmux's copy asks AppKit nothing here, and an open menu is such a loop too,
+            // whose items the client has to see.
+            guard self.copyFollows, self.stage.host == nil || !self.input.tracking, !self.takingKeyboard else { return }
             if let tree = self.accessibility.treeIfChanged() {
                 self.accessibilitySent = .now()
                 self.send(.accessibilityTree(.init(nodes: tree, stableIDs: true)))

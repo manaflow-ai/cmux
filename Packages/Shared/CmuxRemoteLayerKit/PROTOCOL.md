@@ -460,7 +460,8 @@ cmux's process on your view (`accessibilitySetPresenterProcessIdentifier:`) and 
   app: a Return sent next goes where the keyboard is, a terminal perhaps. A client that submits sets `AXFocused` first.
 - **While you answer.** AppKit waits about 0.1 s in a tracking loop before it answers a press, and keeps one result for
   the answer: reading elements in that time can turn it into an error. Build your `axTree` outside tracking loops, as
-  the SDK does, or a client is told that a press that worked had failed, and may press again.
+  the SDK does, or a client is told that a press that worked had failed, and may press again. Only after `axHost`: a
+  client of cmux's copy asks you nothing, and finds an open menu's items only in an `axTree` sent while it is open.
 - **While cmux's window is covered, minimized or on another desktop.** The elements stay readable, as any app's do; only
   another tab in front of the pane takes them out. Such a pane does not draw, and the SDK's view is hidden then, which
   empties AppKit's tree: the SDK shows it again when a client first reads it. cmux sends a `geometry` before such a read
