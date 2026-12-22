@@ -145,7 +145,12 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
           ? undefined
           : String(harness.name),
     ),
-    models: (harness.models ?? []).map((model: any) => catalogModel(model)),
+    // `models` holds a profile's declared models as ids and names; `modelDetails` holds the same
+    // models with their efforts, family and context window.
+    models: (Array.isArray(harness.modelDetails) && harness.modelDetails.length > 0
+      ? harness.modelDetails
+      : (harness.models ?? [])
+    ).map((model: any) => catalogModel(model)),
     ...(typeof harness.kind === "string" ? { kind: harness.kind } : {}),
     ...(typeof harness.family === "string" && harness.family ? { family: harness.family } : {}),
     ...(typeof harness.icon === "string" && harness.icon ? { icon: harness.icon } : {}),
