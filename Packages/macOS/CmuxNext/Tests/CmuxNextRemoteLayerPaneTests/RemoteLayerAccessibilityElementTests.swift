@@ -42,6 +42,29 @@ struct RemoteLayerAccessibilityElementTests {
         withExtendedLifetime(pane) {}
     }
 
+    /// macOS tells a client that a press worked whatever `accessibilityPerformPress` answers. Told so of a text field, a
+    /// tool typed next, into the terminal that still had the keyboard (2026-12-22). Only an element without the method,
+    /// that refuses AppKit's older call too, is answered with an error, as a text field in a window of its own is.
+    @Test(arguments: [true, false]) func anActionTheControlDoesNotTakeIsAnErrorToTheClient(stableIDs: Bool) throws {
+        let (pane, mirror) = mirror([node(0, -1, "AXGroup", []), node(1, 0),
+                                     node(2, 0, "AXTextField", stableIDs ? [.focus, .setValue] : [.press, .increment, .decrement])], stableIDs: stableIDs)
+        let button = try #require(mirror.element(1)), field = try #require(mirror.element(2))
+        let press = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+        #expect(button.responds(to: press) && !field.responds(to: press))
+        for action in [NSAccessibility.Action.press, .increment, .decrement, .showMenu] {
+            #expect(raises { field.accessibilityPerformAction(action) }, "\(action.rawValue) is answered as done")
+        }
+        // The control left the helper's tree while a client held it.
+        mirror.update([node(0, -1, "AXGroup", [])], stableIDs: stableIDs, in: pane)
+        #expect(!button.responds(to: press) && raises { button.accessibilityPerformAction(.press) })
+    }
+
+    /// Whether `work` raises an Objective-C exception, which is how AppKit's older calls answer with an error. The catch
+    /// is Foundation's: an archive reports an exception from `encode(with:)` as an error.
+    private func raises(_ work: @escaping () -> Void) -> Bool {
+        (try? NSKeyedArchiver.archivedData(withRootObject: RemoteLayerRaisingCoder(work), requiringSecureCoding: false)) == nil
+    }
+
     /// A helper built with an older SDK listed press, increment and decrement for every element.
     @Test func anOlderHelpersActionsFollowEachRole() throws {
         let all: [RemoteLayerMessage.AccessibilityVerb] = [.press, .increment, .decrement]
@@ -155,4 +178,13 @@ struct RemoteLayerAccessibilityElementTests {
         try await Task.sleep(for: .milliseconds(100)) // test: proves nothing arrives
         #expect(sent(helper).isEmpty)
     }
+}
+
+@objc(CmuxNextRemoteLayerRaisingCoder)
+nonisolated private final class RemoteLayerRaisingCoder: NSObject, NSCoding {
+    private let work: () -> Void
+
+    init(_ work: @escaping () -> Void) { self.work = work }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) { work() }
 }
