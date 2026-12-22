@@ -95,9 +95,26 @@ final class TabPageAccessibilityUITests: XCTestCase {
         XCTAssertTrue(composer.isHittable, "\(step): the composer takes touches")
         XCTAssertEqual(cards.allElementsBoundByIndex.filter(\.isHittable).count, 0, "\(step): no grid card takes touches over the page")
         guard tap else { return }
-        composer.tap()
+        composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(step): a tap on the composer brings the keyboard\n\(app.debugDescription)")
         record("\(step)-tapped")
+    }
+
+    /// At launch, before any zoom: a tap on the page's composer brings the keyboard (the page takes
+    /// touches, whatever the accessibility hit test says of it).
+    @MainActor
+    func testTheRestingPageTakesATap() throws {
+        app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launch()
+        screen = app.windows.firstMatch.frame
+        XCTAssertTrue(composer.waitForExistence(timeout: 30) && onScreen(composer), "rest: the composer is read, on screen\n\(app.debugDescription)")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        record("rest-only")
+        composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "rest: a tap on the composer brings the keyboard\n\(app.debugDescription)")
+        record("rest-only-tapped")
     }
 
     @MainActor
