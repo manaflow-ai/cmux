@@ -1,7 +1,7 @@
 //! Event-driven parking helpers for peer path probes and dual-send checks (`peer_carriers.rs`).
 
 use super::Peer;
-use super::paths::Via;
+use crate::peer_paths::Via;
 use std::time::Duration;
 
 impl Peer {
