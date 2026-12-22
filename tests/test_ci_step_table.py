@@ -2687,10 +2687,9 @@ class PipelineTest(unittest.TestCase):
         router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(router["jobs"]["route"]["outputs"]["table"], "${{ steps.route.outputs.table }}")
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
-            "jobs": "${{ needs.route.outputs.table || '' }}",
+            "jobs": "${{ needs.route.outputs.pipeline_jobs || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
             "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}",
-            "android": "${{ needs.route.outputs.android == 'true' }}",
             "kit": "${{ needs.route.outputs.kit == 'true' }}"})
 
     def test_browser_suites_run_on_a_pr_only_with_full_ci(self) -> None:
@@ -2748,10 +2747,10 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("ios-ffi-fleet", wf["jobs"])
         for name, job in wf["jobs"].items():
             if name == "android":
-                self.assertEqual(job["if"], "${{ inputs.android && !inputs.web_browser_only }}")
+                self.assertEqual(job["if"], "${{ !inputs.web_browser_only && contains(fromJSON(inputs.jobs || '[]'), 'android') }}")
                 self.assertEqual(job["uses"], "./.github/workflows/cmux-android-parity.yml")
                 self.assertEqual(job["permissions"], {"contents": "read"})
-                self.assertFalse(on["workflow_call"]["inputs"]["android"]["default"])
+                self.assertNotIn("android", on["workflow_call"]["inputs"])
                 continue
             if name == "mac-fallback":
                 continue  # MacFallbackTest: it runs on a linux step's request, not on the router's

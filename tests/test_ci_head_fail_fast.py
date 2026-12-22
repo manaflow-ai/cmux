@@ -158,14 +158,7 @@ class CheapGateTests(unittest.TestCase):
     @staticmethod
     def ev(cond, fast_gates, event="pull_request", fork=False, labels=(), switch="", ratchet="skipped"):
         """The gate prefix of COND (everything before the router's start-list test), evaluated."""
-        # Most router callees put the start-list check directly after the cheap-gate
-        # prefix.  The Android opt-in adds it inside a parenthesized ``... || ...``
-        # expression, so accept either spelling while keeping the evaluator focused
-        # on the gate itself.
-        match = re.search(r" && \(*contains\(fromJSON\(needs\.route\.outputs\.start", cond)
-        if not match:
-            raise AssertionError(f"router condition has no start-list check: {cond}")
-        gate = cond[:match.start()]
+        gate = cond.split(" && contains(fromJSON(needs.route.outputs.start", 1)[0]
         gate = gate.replace("needs.swift-logic-ratchet.result", repr(ratchet))
         gate = gate.replace("!cancelled()", "True").replace("needs.route.result", "'success'")
         gate = gate.replace("needs.fast-gates.result", repr(fast_gates)).replace("github.event_name", repr(event))

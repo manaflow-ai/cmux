@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -69,8 +71,22 @@ def reaches_android(paths: list[str] | None, root: Path = ROOT) -> bool:
         return True
 
 
+def include_route(raw: str, name: str) -> str:
+    """Add one entry without losing another job or starting a duplicate."""
+    routes = json.loads(raw)
+    if not isinstance(routes, list) or not all(isinstance(item, str) for item in routes):
+        raise ValueError("Expected a JSON list of route names")
+    if name not in routes:
+        routes.append(name)
+    return json.dumps(routes, separators=(",", ":"))
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT / "scripts/ci"))
     from pr_router import changed_files
 
-    print(f"android={str(reaches_android(changed_files())).lower()}")
+    # On an unrelated change emit nothing. The workflow passes through the
+    # original lists in that case and when the selector skips a draft or edit.
+    if reaches_android(changed_files()):
+        print("start=" + include_route(os.environ["ROUTED_WORKFLOWS"], "pr-pipeline.yml"))
+        print("jobs=" + include_route(os.environ["ROUTED_JOBS"], "android"))

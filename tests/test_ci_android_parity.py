@@ -66,6 +66,16 @@ class AndroidRouteTests(unittest.TestCase):
                      "cmux-tui/crates/cmux-tui/src/main.rs", "web/index.html"):
             self.assertFalse(android_route.reaches_android([path]), path)
 
+    def test_android_joins_routed_jobs_once_and_preserves_other_jobs(self):
+        include = android_route.include_route
+        self.assertEqual(include("[]", "pr-pipeline.yml"), '["pr-pipeline.yml"]')
+        self.assertEqual(include("[]", "android"), '["android"]')
+        self.assertEqual(include('["linux","web-browser"]', "android"), '["linux","web-browser","android"]')
+        self.assertEqual(include('["linux","android"]', "android"), '["linux","android"]')
+        for bad in ("", "null", "{}", "[0]"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                include(bad, "android")
+
     def test_router_reaches_native_job_without_starting_it_twice(self):
         router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
         route = router["route"]
@@ -75,14 +85,19 @@ class AndroidRouteTests(unittest.TestCase):
         self.assertEqual(selector["working-directory"], checkout["path"])
         for path in ("ci/android_route.py", *android_route.WORKSPACES):
             self.assertIn(path, checkout["sparse-checkout"].splitlines())
-        self.assertEqual(route["outputs"]["android"], "${{ steps.android.outputs.android }}")
-        self.assertIn("|| needs.route.outputs.android == 'true'", router["pipeline"]["if"])
-        self.assertEqual(router["pipeline"]["with"]["android"], "${{ needs.route.outputs.android == 'true' }}")
-        self.assertNotIn("android", router["web-pipeline"]["with"])
+        steps = [step.get("id") for step in route["steps"]]
+        self.assertLess(steps.index("route"), steps.index("android"))
+        self.assertEqual(selector["env"], {"ROUTED_WORKFLOWS": "${{ steps.route.outputs.start }}",
+                                           "ROUTED_JOBS": "${{ steps.route.outputs.table }}"})
+        self.assertEqual(route["outputs"]["start"], "${{ steps.android.outputs.start || steps.route.outputs.start }}")
+        self.assertEqual(route["outputs"]["pipeline_jobs"], "${{ steps.android.outputs.jobs || steps.route.outputs.table }}")
+        self.assertIn("&& contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')", router["pipeline"]["if"])
+        self.assertEqual(router["pipeline"]["with"]["jobs"], "${{ needs.route.outputs.pipeline_jobs || '' }}")
+        self.assertTrue(router["web-pipeline"]["with"]["web_browser_only"])
         pipeline = yaml.safe_load((ROOT / router["pipeline"]["uses"]).read_text())
         native = pipeline["jobs"]["android"]
         self.assertEqual(native["uses"], "./.github/workflows/cmux-android-parity.yml")
-        self.assertEqual(native["if"], "${{ inputs.android && !inputs.web_browser_only }}")
+        self.assertEqual(native["if"], "${{ !inputs.web_browser_only && contains(fromJSON(inputs.jobs || '[]'), 'android') }}")
         self.assertEqual(native["permissions"], {"contents": "read"})
         self.assertNotIn("secrets", native)
 
