@@ -119,18 +119,26 @@ const PICKER_FIELDS: &[&str] = &[
     "description",
 ];
 
-/// The app-server bridge offers "priority", recent codex-acp "fast",
-/// and older versions "on". Never opt into a different tier such as
-/// "ultrafast". With the default model, session/new can beat model/list.
-/// Request the plain priority tier then, and let the bridge validate it
-/// once the catalog arrives. Only send "on" if explicitly offered.
-pub(super) fn fast_value(session: &Value) -> &'static str {
-    let options = session["configOptions"]
+/// Send only a known speed option. Codex may still be paging model/list:
+/// request priority in that gap, never a guessed boolean or a higher tier.
+pub(super) fn fast_pick(session: &Value) -> (&str, &str) {
+    let row = session["configOptions"].as_array().and_then(|rows| {
+        rows.iter().find(|row| {
+            matches!(
+                row["id"].as_str(),
+                Some("fast-mode" | "service_tier" | "fast" | "fast_mode")
+            )
+        })
+    });
+    let Some(row) = row else {
+        return (super::FAST_MODE_OPTION, "priority");
+    };
+    let options = row["options"]
         .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["id"] == super::FAST_MODE_OPTION))
-        .and_then(|row| row["options"].as_array());
-    ["priority", "fast", "on"]
+        .or_else(|| row["values"].as_array());
+    let value = ["priority", "fast", "on", "true", "enabled"]
         .into_iter()
         .find(|value| options.is_some_and(|rows| rows.iter().any(|row| row["value"] == *value)))
-        .unwrap_or("priority")
+        .unwrap_or("priority");
+    (row["id"].as_str().unwrap_or(super::FAST_MODE_OPTION), value)
 }

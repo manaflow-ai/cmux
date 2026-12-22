@@ -146,14 +146,35 @@ impl Brain {
                 None => choice.compactor_harness.clone(),
             }
             .map_or_else(|| self.family_of(turn_harness), |h| self.family_of(&h));
-            for (value, family) in [
-                (&speed, self.family_of(turn_harness)),
-                (&compactor_speed, compactor_family),
-            ] {
-                if let Some(v) = value.as_deref()
-                    && let Err(reason) = crate::engine::check_speed(v, family)
-                {
-                    return error("invalid_speed", reason);
+            if let Some(v) = compactor_speed.as_deref()
+                && let Err(reason) = crate::engine::check_speed(v, compactor_family)
+            {
+                return error("invalid_speed", reason);
+            }
+            if let Some(v) = speed.as_deref() {
+                let family = self.family_of(turn_harness);
+                let selected = match &model {
+                    Some(_) => set(&model),
+                    None => choice.model.clone(),
+                };
+                let available = if crate::engine::is_fast(Some(v)) {
+                    self.agents
+                        .model_catalog(turn_harness, &[])
+                        .ok()
+                        .and_then(|catalog| {
+                            let id = selected
+                                .clone()
+                                .or_else(|| catalog.default_model(turn_harness));
+                            model_fast(catalog.models(turn_harness), id.as_deref())
+                        })
+                } else {
+                    None
+                };
+                if !available.unwrap_or_else(|| crate::engine::check_speed(v, family).is_ok()) {
+                    return error(
+                        "invalid_speed",
+                        "The selected model does not offer this speed.",
+                    );
                 }
             }
             for h in [
@@ -277,7 +298,7 @@ impl Brain {
         choice: &EngineChoice,
         probe: &[String],
         direct: &crate::compactor::DirectModels,
-        harnesses: Vec<Value>,
+        mut harnesses: Vec<Value>,
     ) -> Value {
         // The reaction classifier this Chief runs now (its engine.json over
         // the user's cmux.json, reaction_wake.rs).
@@ -341,12 +362,25 @@ impl Brain {
                 crate::compactor::opencode_turn_models(&*self.agents, &s.session_dir)
             });
         }
-        // The speeds the turns' harness runs (Fast only on codex), as a set checks.
-        let speeds: Vec<&str> = crate::engine::SPEEDS
-            .iter()
-            .copied()
-            .filter(|speed| crate::engine::check_speed(speed, family).is_ok())
-            .collect();
+        // A model-specific answer takes precedence over the adapter default.
+        let fast = model_fast(&models, effective.map(String::as_str))
+            .unwrap_or_else(|| crate::engine::check_speed("fast", family).is_ok());
+        let speeds = if fast {
+            crate::engine::SPEEDS
+        } else {
+            &["default"]
+        };
+        for row in &mut harnesses {
+            if row["id"] == engine.harness {
+                row["capabilities"]["speeds"] = json!(speeds);
+            } else if catalog
+                .models(row["id"].as_str().unwrap_or_default())
+                .iter()
+                .any(|m| m["fast"] == true)
+            {
+                row["capabilities"]["speeds"] = json!(crate::engine::SPEEDS);
+            }
+        }
         // The summary picker follows its own selection. Expand just one
         // harness's models: individual catalogs can contain hundreds.
         let summary = choice
@@ -547,6 +581,16 @@ fn include_profile_models(
             );
         }
     }
+}
+
+fn model_fast(models: &[Value], selected: Option<&str>) -> Option<bool> {
+    let id = selected.unwrap_or("default");
+    let id = offered_row(id, models).unwrap_or(id);
+    let row = models.iter().find(|m| m["id"] == id)?;
+    row["fast"].as_bool().or_else(|| {
+        let resolved = row["resolvedModel"].as_str()?;
+        models.iter().find(|m| m["id"] == resolved)?["fast"].as_bool()
+    })
 }
 
 /// The offered row for a model id the API named: the row with that id or alias, else the row of

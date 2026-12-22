@@ -183,13 +183,18 @@ pub(crate) const CARRIED_CONFIG_IDS: &[&str] = &[
 /// beside its approval modes: `hub/permission_modes.rs`). Only an approval mode decides
 /// what runs without asking (`session/set_mode`, the `mode` option), which still needs the person (`hub/person.rs`).
 /// A Web connection is still held to its own table (`config_value_asks`).
-pub(crate) const CLI_CONFIG_IDS: &[&str] = &["collaboration_mode", "service_tier"];
+pub(crate) const CLI_CONFIG_IDS: &[&str] = &["collaboration_mode"];
+
+pub(crate) fn speed_id(id: &str) -> bool {
+    matches!(id, "fast-mode" | "service_tier" | "fast" | "fast_mode")
+}
 
 /// Whether the unix socket may set config option `id` to any value (`CLI_CONFIG_IDS`).
 pub(crate) fn cli_config_id(id: &str) -> bool {
     FREE_CONFIG_IDS.contains(&id)
         || CARRIED_CONFIG_IDS.contains(&id)
         || CLI_CONFIG_IDS.contains(&id)
+        || speed_id(id)
 }
 
 fn non_asking(mode: &str) -> bool {

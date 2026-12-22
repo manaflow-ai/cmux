@@ -122,11 +122,11 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
 /// This machine's harnesses in the fake's `_acpmux/models` answer.
 fn catalog() -> Value {
     json!({"harnesses": [
-        {"harness":"nameless","kind":"acp","models":[
-            {"id":"quick","fast":true},{"id":"standard","fast":false}
-        ]},
         {"harness": "codex", "kind": "acp", "catalog": {"modelSource":"catalog"}, "topModels":["gpt-6-sol"], "models": [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol"},
+        ]},
+        {"harness":"nameless","kind":"acp","models":[
+            {"id":"quick","fast":true},{"id":"standard","fast":false}
         ]},
         {"harness": "claude-sr", "kind": "claude-stdio", "models": [
             {"id": "default", "name": "Default (Claude Code's choice)"},
@@ -399,7 +399,11 @@ fn the_offered_speeds_follow_the_turn_harness() {
     let dir = tempfile::tempdir().unwrap();
     let mut brain = brain(
         dir.path(),
-        &[("claude-sr", Family::Claude), ("codex", Family::Codex), ("nameless", Family::Other)],
+        &[
+            ("claude-sr", Family::Claude),
+            ("codex", Family::Codex),
+            ("nameless", Family::Other),
+        ],
     );
     let answer = engine(&mut brain, EngineRequest::Show);
     assert_eq!(
@@ -419,7 +423,11 @@ fn the_offered_speeds_follow_the_turn_harness() {
         reactions: Default::default(),
     };
     let selected = engine(&mut brain, pick("nameless", "quick"));
-    assert_eq!(selected["offered"]["speeds"], json!(["default","fast"]), "{selected}");
+    assert_eq!(
+        selected["offered"]["speeds"],
+        json!(["default", "fast"]),
+        "{selected}"
+    );
     let refused = engine(&mut brain, pick("nameless", "standard"));
     assert_eq!(refused["error"]["code"], "invalid_speed", "{refused}");
     let codex = engine(&mut brain, pick("codex", "gpt-6-sol"));

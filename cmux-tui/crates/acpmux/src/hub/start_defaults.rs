@@ -380,7 +380,7 @@ impl Hub {
         chosen: crate::model_settings::ChatDefaults,
     ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>, Option<String>) {
         let curated = super::models_view::curated_for(&self.catalog, agent, profile);
-        // Share one config read across model, effort and the Codex service tier.
+        // Share one config read across model, effort and speed.
         let read = std::cell::OnceCell::new();
         // Never a capture fixture's harness (`harness_fixture.rs`): this host's config would show.
         let fixture = crate::harness_fixture::active().is_some_and(|f| f.names(agent));
@@ -515,7 +515,7 @@ impl Hub {
                     .filter(fits)
                     .map(|value| StartValue { value, source: StartSource::Catalog })
             });
-        let tier = if codex { own().service_tier.clone() } else { None };
+        let tier = own().service_tier.clone();
         (start_model, start_effort, unfit, tier)
     }
 

@@ -240,8 +240,8 @@ impl Hub {
             retry_effort,
             unfit_effort,
         } = self.resolve_session_start(agent, &profile, &defaults, settings, model, effort);
-        if service_tier.is_some() && (family != "codex" || adopt.is_some()) {
-            return Err(RpcError::invalid_params("serviceTier requires a new Codex chat"));
+        if service_tier.is_some() && adopt.is_some() {
+            return Err(RpcError::invalid_params("serviceTier requires a new chat"));
         }
         // Every model a chat starts on, from any entry point (`new -m`, `exec -m`, ACP and MCP
         // starts, a preset, the defaults, a saved pick), as the catalog names it: `fable-5.2`

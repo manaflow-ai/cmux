@@ -424,7 +424,7 @@ impl AgentTool {
                     ("harness", "The harness: claude, codex or another acpmux profile."),
                     ("model", "The model, as the harness names it."),
                     ("effort", "Thinking effort: default, low, medium, high, xhigh or max."),
-                    ("service_tier", "Codex service tier, such as fast or default."),
+                    ("service_tier", "Chat speed, such as fast or default, on models that offer it."),
                     ("mode", "The harness mode to start in."),
                     ("policy", "ask, approve-reads or deny-all."),
                     ("cwd", "The chat's folder, an absolute path."),

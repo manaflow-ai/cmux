@@ -484,7 +484,13 @@ async fn fast_mode_is_never_web_changeable() {
     let mut web = Client::new(&hub, Origin::Web);
     let r = web.call("session/new", new_session(&cwd, json!({"serviceTier":"fast"}))).await;
     assert!(r.get("error").is_some(), "Web start with an explicit tier: {r}");
-    for (option, value) in [("fast-mode", "on"), ("fast-mode", "off"), ("service_tier", "fast")] {
+    for (option, value) in [
+        ("fast-mode", "on"),
+        ("fast-mode", "off"),
+        ("service_tier", "fast"),
+        ("fast", "true"),
+        ("fast_mode", "on"),
+    ] {
         let p = json!({"sessionId": id, "configId": option, "value": value});
         let r = web.call("session/set_config_option", p.clone()).await;
         assert!(refused_for_web(&r), "Web {option}={value}: {r}");

@@ -84,7 +84,7 @@ pub struct RouteInputs {
 
 impl RouteInputs {
     fn fast(&self, family: Family, saved: Option<&str>) -> bool {
-        family == Family::Codex && crate::engine::is_fast(self.set_speed.as_deref().or(saved))
+        family != Family::Other && crate::engine::is_fast(self.set_speed.as_deref().or(saved))
     }
 
     fn family(&self, harness: &str) -> Family {
