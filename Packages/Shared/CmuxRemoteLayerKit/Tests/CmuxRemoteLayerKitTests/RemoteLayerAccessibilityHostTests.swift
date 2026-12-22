@@ -123,6 +123,35 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(stage.isHidden, "seen and hidden again: it waits for the next reader")
     }
 
+    /// An open menu is a tracking loop, and its items are in the tree only while it is open. cmux's copy got no tree
+    /// then, so a client that opened a menu through the copy found nothing in it (2026-12-22). Once cmux has the
+    /// helper's own elements AppKit may be answering a client in that loop, and the tree waits for its end.
+    @Test func theCopyFollowsAnOpenMenuUnlessCmuxHasTheElements() async throws {
+        let content = NSView()
+        let pane = try Pane(content)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        let surface = try #require(pane.surface)
+        func shows(_ title: String) -> Bool {
+            pane.messages.contains {
+                if case .surface(_, .accessibilityTree(let tree)) = $0 { tree.nodes.contains { $0.label == title } } else { false }
+            }
+        }
+        func add(_ title: String) { content.addSubview(NSButton(title: title, target: nil, action: nil)); surface.contentChanged() }
+        surface.input.tracking = true
+        add("first item")
+        try await pane.until { shows("first item") }
+
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        add("second item")
+        try await Task.sleep(for: .milliseconds(400)) // test: proves nothing is sent; the pacing's wait is shorter
+        #expect(!shows("second item"))
+        surface.input.tracking = false
+        surface.contentChanged()
+        try await pane.until { shows("second item") }
+    }
+
     /// A computer-use tool finds an element's window by number. It got the helper's hidden window, took the elements for
     /// another window's, and pressed a tab of cmux in place of a checkbox (Peekaboo 4.11.0, 2026-12-22).
     @Test func anElementIsInCmuxsWindowByNumber() async throws {
