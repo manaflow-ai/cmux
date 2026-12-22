@@ -41,8 +41,8 @@ enum SidebarSectionHandlers {
             openRight: { services.agentTabs.openRight?($0, $1, $2) ?? false },
             keeps: { [weak services] in await services?.agentTabs.chiefHomes?.keeps(session: $0, host: $1) ?? false },
             openSidePanel: { [weak services] in services.map { $0.chiefSidePanel.open(host: $0) } ?? false },
-            // The Chief item dots exactly when Home dots its conversation (unread or Mark as Unread, never muted).
-            unread: { ChiefSidebar.isUnread(conversation(), in: services.home.groupMuting) })
+            // The Chief item dots exactly when Home dots its conversation (unread or Mark as Unread, never muted); named as its chat header.
+            unread: { ChiefSidebar.isUnread(conversation(), in: services.home.groupMuting) }, name: { conversation().flatMap { services.home.chiefName(of: .init($0)) } })
     }
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
