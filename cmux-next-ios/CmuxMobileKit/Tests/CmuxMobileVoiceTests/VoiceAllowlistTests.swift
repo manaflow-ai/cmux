@@ -81,7 +81,7 @@ struct VoiceAllowlistTests {
 
     /// The help list shows only what works.
     @Test func examplesAreUnderstoodOrRefusedByNone() {
-        for example in VoiceControlText.examples where !example.contains("web") {
+        for example in VoiceControlText.examples.map(\.words) where !example.contains("web") {
             if case .refused = meaning(example) { Issue.record("“\(example)” is refused") }
         }
     }

@@ -139,12 +139,25 @@ public struct VoiceControlBar: View {
         .accessibilityIdentifier("voiceControl.end")
     }
 
+    /// One of the things to pick, by the number to say.
+    private struct Choice: Identifiable {
+        let number: Int
+        let request: VoiceRequest
+        var id: VoiceRequest { request }
+
+        static func numbered(_ requests: [VoiceRequest]) -> [Choice] {
+            requests.enumerated().map { Choice(number: $0.offset + 1, request: $0.element) }
+        }
+    }
+
     private func choices(_ requests: [VoiceRequest]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(requests.enumerated()), id: \.offset) { index, request in
+            // At most six (VoiceControl.offer), all on the bar.
+            ForEach(Choice.numbered(requests)) { choice in
+                let request = choice.request
                 Button { control.choose(request) } label: {
                     HStack(spacing: 10) {
-                        Text(verbatim: "\(index + 1)").foregroundStyle(.secondary).monospacedDigit()
+                        Text(verbatim: "\(choice.number)").foregroundStyle(.secondary).monospacedDigit()
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: request.target?.name ?? "")
                             if let place = request.target?.detail {
@@ -158,7 +171,7 @@ public struct VoiceControlBar: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
-                .accessibilityIdentifier("voiceControl.choice.\(index + 1)")
+                .accessibilityIdentifier("voiceControl.choice.\(choice.number)")
             }
         }
         .padding(.leading, 6)
@@ -166,8 +179,8 @@ public struct VoiceControlBar: View {
 
     private var help: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(VoiceControlText.examples, id: \.self) { example in
-                Text(verbatim: "“\(example)”").font(.footnote).foregroundStyle(.secondary)
+            ForEach(VoiceControlText.examples) { example in
+                Text(verbatim: "“\(example.words)”").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(.leading, 40)
