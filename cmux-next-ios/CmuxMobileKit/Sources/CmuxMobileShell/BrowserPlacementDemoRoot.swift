@@ -13,7 +13,9 @@ import UIKit
 /// browser-events demo transport) lists a new browser tab, the real rule
 /// (`NativeBrowserTabs.listed`, `BrowserPagePlacement`) places it, and the production
 /// TabsKit page shows it, on the phone in WebKit or streamed from the Mac.
-/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`
+/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`,
+/// or a Mac file's card (`BrowserFileOnMacUITests`): `file-loading|file-missing|file-unreadable|file-privacy|
+/// file-notshared|file-offline|file-outdated|file-stalled|file-other|file-mirrorfailed`,
 /// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`. The tabs
 /// screen reads Settings › Horizontal tabs and `shell.toolbarPlacement` as a workspace does, so a
 /// page shows the same bottom row (`BrowserBottomRow`) it shows in the app. `nav-white|nav-dark|nav-black`
@@ -64,9 +66,10 @@ public struct BrowserPlacementDemoRoot: View {
             .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
             .preferredColorScheme(colorScheme)
-            // A `nav-*` frame is the row over the page alone.
-            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-") { caption } }
+            // A `nav-*` or `file-*` frame is the page alone.
+            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-"), !fixture.kind.hasPrefix("file-") { caption } }
             .task { await fixture.walkHistory() }
+            .task { await fixture.failMirror() }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
                 // At once, then again while the stream page comes (or is made again) after the
@@ -136,6 +139,10 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         "private": "http://studio.local:5173/",
         "blank": "about:blank",
         "macfile": "file:///Users/aziz/Desktop/screenshot.png",
+        // A Mac file's card, one per reason (`fileRefusal`): Aziz's proof.html.
+        "file-loading": fileOnMac, "file-missing": fileOnMac, "file-unreadable": fileOnMac, "file-privacy": fileOnMac,
+        "file-notshared": fileOnMac, "file-offline": fileOnMac, "file-outdated": fileOnMac, "file-stalled": fileOnMac,
+        "file-other": fileOnMac, "file-mirrorfailed": fileOnMac,
         // The Mac's `localhost` pages whose dev server is not running (I61), with a Mac that forwards
         // `localhost` and refuses the port as its host does ("Nothing is listening on port …"): a new
         // tab, and a tab the Mac restored after a restart (an update) under a new surface id.
@@ -149,6 +156,34 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         "nav-dark": navAddress("nav-dark", page: 1),
         "nav-black": navAddress("nav-black", page: 1),
     ]
+
+    static let fileOnMac = "file:///Users/aziz/Desktop/proof.html"
+
+    /// The Mac's refusal a `file-*` kind's read ends with, in the words `LinkMacFileReader` gives
+    /// (nil: `file-loading`, which never answers).
+    static func fileRefusal(_ kind: String) -> MacFileRefusal? {
+        let mac = macName
+        return switch kind {
+        case "file-missing": MacFileRefusal(code: "not_found", message: "proof.html isn't on \(mac) anymore.")
+        case "file-unreadable", "file-mirrorfailed": MacFileRefusal(code: "unreadable", message: "cmux on this Mac can't read this file")
+        case "file-privacy": MacFileRefusal(code: "privacy", message: "macOS protects Desktop; allow cmux to access Desktop on this Mac (System Settings > Privacy & Security > Files & Folders) to see it")
+        case "file-notshared": MacFileRefusal(code: "forbidden", message: "path is outside the workspace roots")
+        case "file-offline": MacFileRefusal(code: MacFileRefusal.noLink, message: "Connect to \(mac) to open proof.html.")
+        case "file-outdated": MacFileRefusal(code: "unknown_service", message: "Update cmux on \(mac) to preview this file.")
+        case "file-stalled": MacFileRefusal(code: "timeout", message: "\(mac) stopped sending this file.")
+        case "file-other": MacFileRefusal(code: "bad_request", message: "proof.html isn't a regular file.")
+        default: nil
+        }
+    }
+
+    /// `file-mirrorfailed`: the card after a Mirror from Mac tap that found no link.
+    func failMirror() async {
+        guard kind == "file-mirrorfailed", let model = await pageModel() else { return }
+        for _ in 0..<100 where model.problem == nil {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        model.mirrorFailed = true
+    }
 
     /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
     static let macName = "Aziz's MacBook Pro (NIGHTLY)"
@@ -167,13 +202,25 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         // `loopback` (I61): the Mac's page has history, as Aziz's error page had, so ‹ › are live
         // (the base drew the kit's Thumb Dock for them over the address).
         let transport = BrowserEventsDemoTransport(scene: kind == "loopback" ? "loopback" : "empty")
-        directory.opener = { transport }
+        // `file-offline`: no link to the Mac, so nothing to mirror.
+        if kind != "file-offline" { directory.opener = { transport } }
         let native = NativeBrowserTabs.unsaved()
         native.preference = { preference }
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
         let reportHTML = BrowserPlacementDemoFixture.reportHTML
+        let isFileCard = kind.hasPrefix("file-")
+        let fileRefusal = Self.fileRefusal(kind)
         native.macFiles = ClosureMacFileReader { path in
+            if isFileCard {
+                guard let refusal = fileRefusal else {
+                    // `file-loading`: the Mac never answers (the card's spinner stays).
+                    try await Task.sleep(for: .seconds(3600))
+                    throw CancellationError()
+                }
+                try await Task.sleep(for: .milliseconds(250))
+                throw refusal
+            }
             try await Task.sleep(for: .milliseconds(250))
             if path.hasPrefix("/private/tmp") {
                 throw DemoUnreadable()
@@ -193,7 +240,7 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         let tab = WorkspaceTab(id: "placement-tab", kind: .browser, title: serverDown ? "Heavy" : kind.hasPrefix("nav-") ? "Page 1" : url?.lastPathComponent ?? "New Tab", url: url)
         let workspace = Workspace(id: "placement-workspace", macID: "demo", title: serverDown ? "Heavy" : "Agent report",
                                   directory: "/Users/aziz/artifacts", tabs: [tab], lastActivityAt: Date())
-        let teams = serverDown
+        let teams = serverDown || isFileCard
             ? [Team(id: "personal-demo", name: "Personal", macs: [MacDevice(id: "demo", name: Self.macName, isOnline: true)])]
             : []
         let store = AppStore(teams: teams, activeTeamID: teams.first?.id ?? "", workspaces: [workspace], feed: [], tabMemory: .inMemory())

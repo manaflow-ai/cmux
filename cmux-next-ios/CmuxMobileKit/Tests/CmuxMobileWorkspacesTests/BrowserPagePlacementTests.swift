@@ -447,7 +447,7 @@ import CmuxMobileArtifacts
         let model = native.open(tab: "report", macID: "mac", at: file)
         await until { model.problem != nil }
         #expect(model.problem?.isMacOnly == true)
-        #expect(model.problem?.detail?.contains("couldn't read report.html") == true)
+        #expect(model.problem?.macFile == .other("/private/tmp isn't inside a workspace folder."), "\(String(describing: model.problem))")
     }
 
     struct ProbeError: LocalizedError { var errorDescription: String? { "/private/tmp isn't inside a workspace folder." } }
