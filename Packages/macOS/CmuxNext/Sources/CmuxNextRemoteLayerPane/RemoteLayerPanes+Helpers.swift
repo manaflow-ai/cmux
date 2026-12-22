@@ -324,7 +324,8 @@ extension RemoteLayerPanes {
     static func shot(_ session: RemoteLayerPaneSession, tab: String) async -> [String: Any] {
         guard session.phase == .running else { return noPicture(tab, phase: session.report["phase"] as? String ?? "") }
         // The helper's canvas is clear: its picture is what it drew, over the pane's ground, as the pane shows it.
-        guard let drawn = await session.picture(), let image = composite(drawn, over: session.view.pictureGround),
+        let ground = session.view.pictureGround
+        guard let drawn = await session.picture(), let image = await composite(drawn, over: ground),
               let png = await encoded(image) else {
             return noPicture(tab, phase: session.report["phase"] as? String ?? "")
         }
@@ -342,8 +343,9 @@ extension RemoteLayerPanes {
         return ["error": "tab \(tab) has no picture: \(why)", "code": "no_picture", "tab": tab, "phase": phase]
     }
 
-    /// `image` over a fill of `ground`, the size of `image`: a helper's picture with what cmux draws under its pane.
-    nonisolated static func composite(_ image: CGImage, over ground: CGColor) -> CGImage? {
+    /// `image` over a fill of `ground`, the size of `image`: a helper's picture with what cmux draws under its pane. Off
+    /// the main actor, as ``encoded(_:)``: a pane's picture can be megapixels.
+    @concurrent nonisolated static func composite(_ image: CGImage, over ground: CGColor) async -> CGImage? {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
