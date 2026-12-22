@@ -25,6 +25,12 @@ nonisolated enum KeptWarmup {
         _ = try? await AsyncProcess().run(request)
     }
 
+    /// Silently pre-warms Gatekeeper, then probes the kept bundle's readable store schemas.
+    @concurrent static func probeReadable(bundle: URL, timeout: Duration = .seconds(30)) async -> [String: Int]? {
+        await prewarmGatekeeper(bundle, timeout: timeout)
+        return await StoreSchemaProbe(bundle: bundle, timeout: timeout).readable()
+    }
+
     /// `@concurrent`: the list and the record are file I/O, off the caller's actor.
     /// A build whose code does not run (its team does not check, or its CLI fails) is recorded as
     /// failed by `runningBuild`, and ``warmPending(store:log:runningBuild:running:gatekeeperScan:)``

@@ -422,14 +422,6 @@ nonisolated struct SignedHelperStaging: Sendable {
         _ = try? await AsyncProcess().run(request)
     }
 
-    /// `/usr/bin/ditto --noqtn`: a bundle copy that keeps the signature and drops quarantine.
-    static func ditto(_ source: URL, _ destination: URL) async -> Bool {
-        let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/ditto"), ["--noqtn", source.path, destination.path],
-                                     environment: ["PATH": "/usr/bin:/bin"], timeout: .seconds(60))
-        guard let outcome = try? await AsyncProcess().run(request) else { return false }
-        return outcome.succeeded
-    }
-
     static func readStamp(_ bundle: URL) -> Stamp? {
         guard let data = try? Data(blockingContentsOf: bundle.appending(path: "Contents/Info.plist")),
               let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
