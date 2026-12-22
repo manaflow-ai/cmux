@@ -30,9 +30,12 @@ use super::*;
 #[path = "move_levels.rs"]
 pub(crate) mod move_levels;
 
+use crate::no_panic::LockExt as _;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use std::collections::HashMap;
+use futures::stream::{self, StreamExt as _};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
 /// A round that sent at most this many bytes is the last before the freeze.
@@ -41,6 +44,12 @@ pub(super) const SMALL_ROUND: u64 = 8 << 20;
 pub(super) const MAX_ROUNDS: u32 = 6;
 /// The bytes a page asks the source for (its `MAX_PAGE`).
 pub(super) const PAGE: u64 = 4 << 20;
+/// Concurrent in-flight distinct files during `page_files` and `resume_offsets`. Well below the
+/// daemon's per-connection `REQUEST_WORK_LIMIT` (64), while collapsing N * RTT across bundle files.
+const FILE_PIPELINE: usize = 8;
+/// Offload zstd compression to a blocking thread once a page reaches this size so Tokio I/O
+/// workers stay free to drive sibling pipelined RPCs.
+const OFFLOAD_COMPRESS_OVER: usize = 64 << 10;
 /// zstd's level for the first page, before anything is measured: fast, and about 10x on an
 /// event log.
 const START_LEVEL: i32 = 3;
@@ -182,25 +191,19 @@ impl Pager {
         r
     }
 
-    /// Tells the source (and the console) where the move is, at most every [`REPORT_EVERY`]
-    /// unless `now`; refuses with [`SLOW`] once the estimate is past the move's bound.
-    pub(super) async fn tick(&mut self, src: &mut MoveEnd<'_>, now: bool) -> Result<()> {
+    /// Returns the progress report and any [`SLOW`] bound refusal when a report is due, without
+    /// performing I/O (safe to call under a short synchronous lock).
+    fn take_due_report(&mut self, now: bool) -> Option<(Value, Option<anyhow::Error>)> {
         if !now && self.last_report.is_some_and(|t| t.elapsed() < REPORT_EVERY) {
-            return Ok(());
+            return None;
         }
         self.last_report = Some(Instant::now());
         let report = self.report();
-        // An older source has no progress to show: the move goes on all the same.
-        let _ = src.request("_acpmux/transfer_progress", report.clone()).await;
-        if self.live.verbose {
-            eprintln!("move: {}", progress_text(&report));
-        }
-        // Judged once the rate has had a little time to settle.
-        if let (Some(bound), Some(eta)) = (self.live.max_copy, self.eta())
+        let slow = if let (Some(bound), Some(eta)) = (self.live.max_copy, self.eta())
             && self.round_started.elapsed() >= Duration::from_secs(20)
             && eta > bound.as_secs_f64()
         {
-            anyhow::bail!(
+            Some(anyhow::anyhow!(
                 "{SLOW}: copying {} to {} would take about {} more at {}/s, over this move's \
                  {} bound; the chat kept running, and what was copied stays there for the move \
                  begun again (pass --slow-ok to wait it out, or pick a better-connected machine)",
@@ -209,9 +212,28 @@ impl Pager {
                 duration_text(eta),
                 mb(self.rate().unwrap_or(0.0) as u64),
                 duration_text(bound.as_secs_f64())
-            );
+            ))
+        } else {
+            None
+        };
+        Some((report, slow))
+    }
+
+    /// Tells the source (and the console) where the move is, at most every [`REPORT_EVERY`]
+    /// unless `now`; refuses with [`SLOW`] once the estimate is past the move's bound.
+    pub(super) async fn tick(&mut self, src: &mut MoveEnd<'_>, now: bool) -> Result<()> {
+        let Some((report, slow)) = self.take_due_report(now) else {
+            return Ok(());
+        };
+        // An older source has no progress to show: the move goes on all the same.
+        let _ = src.request("_acpmux/transfer_progress", report.clone()).await;
+        if self.live.verbose {
+            eprintln!("move: {}", progress_text(&report));
         }
-        Ok(())
+        match slow {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     /// The zstd level the next page goes at.
@@ -265,9 +287,232 @@ fn files_bytes(manifest: &Value) -> u64 {
         .sum()
 }
 
+/// Per-file paging state across reconnect waves.
+struct FileState {
+    path: String,
+    size: u64,
+    offset: u64,
+    done: bool,
+}
+
+/// One page read from `src` and optionally zstd-compressed, ready for `_acpmux/transfer_write`.
+struct PreparedPage {
+    offset: u64,
+    next: u64,
+    eof: bool,
+    write: Value,
+    wire: u64,
+    measured: Option<(u64, f64)>,
+}
+
+enum PageSide {
+    Src,
+    Dst,
+}
+
+enum PageErr {
+    Dropped { side: PageSide, error: anyhow::Error },
+    Fatal(anyhow::Error),
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn read_and_prepare(
+    src: &MoveEnd<'_>,
+    transfer_id: &Value,
+    receive_id: &Value,
+    path: &str,
+    offset: u64,
+    epoch: Option<u64>,
+    zstd: bool,
+    level: i32,
+) -> Result<PreparedPage, PageErr> {
+    let mut read =
+        json!({"transferId": transfer_id, "path": path, "offset": offset, "limit": PAGE});
+    let read = stamped(&mut read, epoch);
+    let page = src.call_once("_acpmux/transfer_read", read, Wait::Page).await.map_err(|error| {
+        if super::move_end::dropped(&error) {
+            PageErr::Dropped { side: PageSide::Src, error }
+        } else {
+            PageErr::Fatal(error)
+        }
+    })?;
+    let next = page
+        .get("next")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| PageErr::Fatal(anyhow!("transfer_read: no next")))?;
+    let eof = page.get("eof") == Some(&Value::Bool(true));
+    let data = page.get("data").and_then(Value::as_str).unwrap_or_default();
+    let mut write = json!({"receiveId": receive_id, "path": path, "offset": offset});
+    let mut measured = None;
+    let wire = if zstd && !data.is_empty() {
+        let raw =
+            BASE64.decode(data).map_err(|e| PageErr::Fatal(anyhow!("transfer_read: data: {e}")))?;
+        let raw_len = raw.len() as u64;
+        let started = Instant::now();
+        let packed = if raw.len() >= OFFLOAD_COMPRESS_OVER {
+            tokio::task::spawn_blocking(move || zstd::bulk::compress(&raw, level))
+                .await
+                .map_err(|e| PageErr::Fatal(anyhow!("transfer zstd worker failed: {e}")))?
+                .map_err(|e| PageErr::Fatal(anyhow::Error::from(e)))?
+        } else {
+            zstd::bulk::compress(&raw, level).map_err(|e| PageErr::Fatal(anyhow::Error::from(e)))?
+        };
+        measured = Some((raw_len, started.elapsed().as_secs_f64()));
+        write.set("encoding", json!("zstd"));
+        let packed = BASE64.encode(packed);
+        let len = packed.len() as u64;
+        write.set("data", json!(packed));
+        len
+    } else {
+        write.set("data", json!(data));
+        data.len() as u64
+    };
+    let write = stamped(&mut write, epoch);
+    Ok(PreparedPage { offset, next, eof, write, wire, measured })
+}
+
+async fn write_prepared(dst: &MoveEnd<'_>, write: Value) -> Result<f64, PageErr> {
+    let sending = Instant::now();
+    dst.call_once("_acpmux/transfer_write", write, Wait::Page).await.map_err(|error| {
+        if super::move_end::dropped(&error) {
+            PageErr::Dropped { side: PageSide::Dst, error }
+        } else {
+            PageErr::Fatal(error)
+        }
+    })?;
+    Ok(sending.elapsed().as_secs_f64())
+}
+
+/// Pages one file in strict offset order, overlapping `src` read + compression of page `k + 1`
+/// with `dst`'s `transfer_write` of page `k` on multi-page files.
+#[allow(clippy::too_many_arguments)]
+async fn page_one_file(
+    src: &MoveEnd<'_>,
+    dst: &MoveEnd<'_>,
+    transfer_id: &Value,
+    receive_id: &Value,
+    epoch: Option<u64>,
+    pager: &StdMutex<&mut Pager>,
+    file: &mut FileState,
+) -> Result<(), PageErr> {
+    let (zstd, level) = {
+        let p = pager.lock_or_recover();
+        (p.zstd, p.level())
+    };
+    let mut current =
+        read_and_prepare(src, transfer_id, receive_id, &file.path, file.offset, epoch, zstd, level)
+            .await?;
+    loop {
+        let prefetch_offset = (!current.eof
+            && current.next > current.offset
+            && (file.size == 0 || current.next < file.size))
+            .then_some(current.next);
+        let (sent, prefetched) = if let Some(pf_offset) = prefetch_offset {
+            let pf_level = pager.lock_or_recover().level();
+            let (sent, next_page) = tokio::join!(
+                write_prepared(dst, current.write),
+                read_and_prepare(
+                    src,
+                    transfer_id,
+                    receive_id,
+                    &file.path,
+                    pf_offset,
+                    epoch,
+                    zstd,
+                    pf_level,
+                ),
+            );
+            (sent, Some(next_page))
+        } else {
+            (write_prepared(dst, current.write).await, None)
+        };
+        match sent {
+            Ok(send_secs) => {
+                let moved = current.next.saturating_sub(current.offset);
+                let (due, verbose) = {
+                    let mut p = pager.lock_or_recover();
+                    if let Some((raw, compress_secs)) = current.measured {
+                        p.climb.observe(raw, current.wire, compress_secs, send_secs);
+                    }
+                    p.done = p.done.saturating_add(moved);
+                    p.sent = p.sent.saturating_add(moved);
+                    p.wire = p.wire.saturating_add(current.wire);
+                    (p.take_due_report(false), p.live.verbose)
+                };
+                file.offset = current.next;
+                if let Some((report, slow)) = due {
+                    let _ = src
+                        .call_once("_acpmux/transfer_progress", report.clone(), Wait::Page)
+                        .await;
+                    if verbose {
+                        eprintln!("move: {}", progress_text(&report));
+                    }
+                    if let Some(err) = slow {
+                        return Err(PageErr::Fatal(err));
+                    }
+                }
+                if current.eof {
+                    file.done = true;
+                    return Ok(());
+                }
+                current = match prefetched {
+                    Some(res) => res?,
+                    None => {
+                        let next_level = pager.lock_or_recover().level();
+                        read_and_prepare(
+                            src,
+                            transfer_id,
+                            receive_id,
+                            &file.path,
+                            file.offset,
+                            epoch,
+                            zstd,
+                            next_level,
+                        )
+                        .await?
+                    }
+                };
+            }
+            Err(PageErr::Fatal(e)) => {
+                // A page the target took whose answer was lost (its daemon was swapped), or one
+                // it holds more of: discard any prefetched page and resume from what it holds.
+                match held_after(&e).filter(|held| *held <= file.size && *held != file.offset) {
+                    Some(held) => {
+                        {
+                            let mut p = pager.lock_or_recover();
+                            p.done = p.done.saturating_sub(file.offset).saturating_add(held);
+                        }
+                        file.offset = held;
+                        if held == file.size && file.size > 0 {
+                            file.done = true;
+                            return Ok(());
+                        }
+                        let next_level = pager.lock_or_recover().level();
+                        current = read_and_prepare(
+                            src,
+                            transfer_id,
+                            receive_id,
+                            &file.path,
+                            file.offset,
+                            epoch,
+                            zstd,
+                            next_level,
+                        )
+                        .await?;
+                    }
+                    None => return Err(PageErr::Fatal(e)),
+                }
+            }
+            Err(dropped @ PageErr::Dropped { .. }) => return Err(dropped),
+        }
+    }
+}
+
 /// Pages every file `manifest` lists from `src`'s `transfer_id` into `receive_id` on `dst`,
 /// each from its offset in `from` (what a resumed stage holds), compressed for a target that
-/// takes it.
+/// takes it. Distinct files are pipelined concurrently (up to [`FILE_PIPELINE`]), and multi-page
+/// files overlap reading/compressing the next page with writing the current one while preserving
+/// strict in-order writes per file.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn page_files(
     src: &mut MoveEnd<'_>,
@@ -279,70 +524,83 @@ pub(super) async fn page_files(
     from: &HashMap<String, u64>,
     pager: &mut Pager,
 ) -> Result<()> {
-    let files = manifest.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
-    for file in &files {
+    let raw_files = manifest.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut seen = HashSet::with_capacity(raw_files.len());
+    let mut unique_paths = true;
+    let mut states = Vec::with_capacity(raw_files.len());
+    for file in &raw_files {
         let path = file.get("path").and_then(Value::as_str).unwrap_or_default();
         let size = file.get("size").and_then(Value::as_u64).unwrap_or(0);
-        let mut offset = from.get(path).copied().unwrap_or(0).min(size);
-        pager.done += offset;
-        if offset == size && size > 0 {
-            continue;
+        let offset = from.get(path).copied().unwrap_or(0).min(size);
+        pager.done = pager.done.saturating_add(offset);
+        if !seen.insert(path.to_owned()) {
+            unique_paths = false;
         }
-        loop {
-            let mut read = json!({"transferId": transfer_id, "path": path, "offset": offset,
-                                  "limit": PAGE});
-            let read = stamped(&mut read, epoch);
-            let page = src.call("_acpmux/transfer_read", read, Wait::Page, true).await?;
-            let next = page
-                .get("next")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| anyhow!("transfer_read: no next"))?;
-            let data = page.get("data").and_then(Value::as_str).unwrap_or_default();
-            let mut write = json!({"receiveId": receive_id, "path": path, "offset": offset});
-            let mut measured = None;
-            let wire = if pager.zstd && !data.is_empty() {
-                let raw = BASE64.decode(data).map_err(|e| anyhow!("transfer_read: data: {e}"))?;
-                let started = Instant::now();
-                let packed = zstd::bulk::compress(&raw, pager.level())?;
-                measured = Some((raw.len() as u64, started.elapsed().as_secs_f64()));
-                write.set("encoding", json!("zstd"));
-                let packed = BASE64.encode(packed);
-                let len = packed.len() as u64;
-                write.set("data", json!(packed));
-                len
-            } else {
-                write.set("data", json!(data));
-                data.len() as u64
-            };
-            let write = stamped(&mut write, epoch);
-            let sending = Instant::now();
-            let sent = dst.call("_acpmux/transfer_write", write, Wait::Page, true).await;
-            if let (Ok(_), Some((raw, compress_secs))) = (&sent, measured) {
-                pager.climb.observe(raw, wire, compress_secs, sending.elapsed().as_secs_f64());
-            }
-            if let Err(e) = sent {
-                // A page the target took whose answer was lost (its daemon was swapped), or one
-                // it holds more of: go on from what it holds (`move_end.rs`).
-                match held_after(&e).filter(|held| *held <= size && *held != offset) {
-                    Some(held) => {
-                        pager.done = pager.done.saturating_sub(offset) + held;
-                        offset = held;
-                        continue;
-                    }
-                    None => return Err(e),
-                }
-            }
-            let moved = next.saturating_sub(offset);
-            (pager.done, pager.sent, pager.wire) =
-                (pager.done + moved, pager.sent + moved, pager.wire + wire);
-            pager.tick(src, false).await?;
-            offset = next;
-            if page.get("eof") == Some(&Value::Bool(true)) {
-                break;
-            }
+        let done = offset == size && size > 0;
+        if !done {
+            states.push(FileState { path: path.to_owned(), size, offset, done: false });
         }
     }
-    Ok(())
+    let concurrency = if unique_paths { FILE_PIPELINE } else { 1 };
+    let pager = StdMutex::new(pager);
+    loop {
+        let remaining: Vec<FileState> = states.into_iter().filter(|f| !f.done).collect();
+        if remaining.is_empty() {
+            return Ok(());
+        }
+        let src_ref: &MoveEnd<'_> = &*src;
+        let dst_ref: &MoveEnd<'_> = &*dst;
+        let pager_ref = &pager;
+        let results: Vec<(FileState, Result<(), PageErr>)> = stream::iter(remaining)
+            .map(|mut file| async move {
+                let res = page_one_file(
+                    src_ref,
+                    dst_ref,
+                    transfer_id,
+                    receive_id,
+                    epoch,
+                    pager_ref,
+                    &mut file,
+                )
+                .await;
+                (file, res)
+            })
+            .buffer_unordered(concurrency)
+            .collect()
+            .await;
+        let mut next_states = Vec::new();
+        let mut fatal: Option<anyhow::Error> = None;
+        let mut src_drop: Option<anyhow::Error> = None;
+        let mut dst_drop: Option<anyhow::Error> = None;
+        for (file, res) in results {
+            match res {
+                Ok(()) => {}
+                Err(PageErr::Fatal(e)) => {
+                    if fatal.is_none() {
+                        fatal = Some(e);
+                    }
+                }
+                Err(PageErr::Dropped { side, error }) => {
+                    next_states.push(file);
+                    match side {
+                        PageSide::Src if src_drop.is_none() => src_drop = Some(error),
+                        PageSide::Dst if dst_drop.is_none() => dst_drop = Some(error),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some(e) = fatal {
+            return Err(e);
+        }
+        if let Some(e) = src_drop {
+            src.recover_drop(e).await?;
+        }
+        if let Some(e) = dst_drop {
+            dst.recover_drop(e).await?;
+        }
+        states = next_states;
+    }
 }
 
 /// The size a target's `transfer.offset` refusal says it holds of the file.
@@ -372,21 +630,35 @@ pub(super) async fn resume_offsets(
     prepare_id: &str,
     stage: &Value,
 ) -> HashMap<String, u64> {
-    let mut from = HashMap::new();
-    for held in stage.get("have").and_then(Value::as_array).into_iter().flatten() {
-        let (Some(path), Some(bytes), Some(sha)) = (
-            held.get("path").and_then(Value::as_str),
-            held.get("bytes").and_then(Value::as_u64),
-            held.get("sha256").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let asked = json!({"transferId": prepare_id, "path": path, "length": bytes});
-        let theirs = src.request("_acpmux/transfer_digest", asked).await.ok();
-        let same = theirs.and_then(|t| t.get("sha256").and_then(Value::as_str).map(str::to_owned));
-        from.insert(path.to_owned(), if same.as_deref() == Some(sha) { bytes } else { 0 });
+    let held: Vec<(String, u64, String)> = stage
+        .get("have")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|held| {
+            let path = held.get("path").and_then(Value::as_str)?.to_owned();
+            let bytes = held.get("bytes").and_then(Value::as_u64)?;
+            let sha = held.get("sha256").and_then(Value::as_str)?.to_owned();
+            Some((path, bytes, sha))
+        })
+        .collect();
+    if held.is_empty() {
+        return HashMap::new();
     }
-    from
+    let src_ref: &MoveEnd<'_> = &*src;
+    stream::iter(held)
+        .map(|(path, bytes, sha)| async move {
+            let asked = json!({"transferId": prepare_id, "path": &path, "length": bytes});
+            let theirs =
+                src_ref.call_once("_acpmux/transfer_digest", asked, Wait::Finish).await.ok();
+            let same =
+                theirs.and_then(|t| t.get("sha256").and_then(Value::as_str).map(str::to_owned));
+            let offset = if same.as_deref() == Some(sha.as_str()) { bytes } else { 0 };
+            (path, offset)
+        })
+        .buffer_unordered(FILE_PIPELINE)
+        .collect()
+        .await
 }
 
 fn mb(bytes: u64) -> String {

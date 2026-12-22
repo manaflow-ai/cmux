@@ -73,8 +73,8 @@ pub(super) async fn move_steps(
     // What the move writes on the target: a fresh checkout of the branch (its tracked tree at
     // HEAD); a plain folder is made empty there.
     let need = match &checkout {
-        // Its tree is on the other machine; placement goes by free disk alone.
-        Some(_) if source.ssh().is_some() => 0,
+        // Named targets skip auto placement's disk-floor walk, and remote trees are not local.
+        Some(_) if args.host != "auto" || source.ssh().is_some() => 0,
         Some(c) => tokio::task::spawn_blocking({
             let top = c.top.clone();
             move || tree_bytes(&top)
@@ -245,43 +245,92 @@ pub(super) async fn move_steps(
         target: target.name.clone(),
         verbose: true,
     };
-    let stage = std::time::Instant::now();
-    let staged =
-        super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live).await?;
-    o.stages.add("precopy", stage);
-    if staged.is_none() {
-        super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
-    }
-    // The folder too: made on the target while the chat still runs (`session_move_prestage.rs`).
-    let stage = std::time::Instant::now();
+    // All pre-freeze work is independent (history staging over RPC, target folder pre-staging,
+    // source/target cleanup-tool probes, and lane-data pre-copy): run them concurrently so we do
+    // not pay separate serial SSH handshakes before freezing the chat.
     let of =
         folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
-    let ahead = folder::stage(&of, o).await?;
-    if ahead.is_some() {
-        o.stages.add("prestage", stage);
-    }
-    if args.cwd.is_none() && !args.leave_dirty {
-        data::output(source.ssh(), "command -v python3 >/dev/null && command -v lsof >/dev/null")
-            .await
-            .context("source move cleanup requires Python 3 and lsof; source has not frozen")?;
-        data::output(Some(&target.ssh), "command -v python3 >/dev/null")
-            .await
-            .context("destination checkout readback requires Python 3; source has not frozen")?;
-    }
-    // Registered build/cache data pre-copies before the chat freezes. A checkout root,
-    // rather than its session subfolder, owns the relative lane-data paths.
-    let stage = std::time::Instant::now();
-    let mut lane_data = if let Some(c) = &checkout {
-        waiting(
-            &name,
-            "pre-copying its lane data",
-            data::precopy(source.ssh(), &target.ssh, &c.top),
-        )
-        .await?
-    } else {
-        None
+    let precopy_fut = async {
+        let started = std::time::Instant::now();
+        let staged =
+            super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live).await?;
+        let elapsed = started.elapsed();
+        if staged.is_none() {
+            super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
+        }
+        Ok::<_, anyhow::Error>((staged, elapsed))
     };
-    o.stages.add("data.precopy", stage);
+    let prestage_fut = async {
+        let started = std::time::Instant::now();
+        let ahead = folder::stage(&of, &name).await?;
+        Ok::<_, anyhow::Error>((ahead, started.elapsed()))
+    };
+    let prereqs_fut = async {
+        if args.cwd.is_none() && !args.leave_dirty {
+            let src_check = async {
+                data::output(
+                    source.ssh(),
+                    "command -v python3 >/dev/null && command -v lsof >/dev/null",
+                )
+                .await
+                .context("source move cleanup requires Python 3 and lsof; source has not frozen")
+            };
+            let dst_check = async {
+                data::output(Some(&target.ssh), "command -v python3 >/dev/null").await.context(
+                    "destination checkout readback requires Python 3; source has not frozen",
+                )
+            };
+            tokio::try_join!(src_check, dst_check)?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let lane_data_fut = async {
+        let started = std::time::Instant::now();
+        let data = if let Some(c) = &checkout {
+            waiting(
+                &name,
+                "pre-copying its lane data",
+                data::precopy(source.ssh(), &target.ssh, &c.top),
+            )
+            .await?
+        } else {
+            None
+        };
+        Ok::<_, anyhow::Error>((data, started.elapsed()))
+    };
+    let (precopy_res, prestage_res, prereqs_res, lane_data_res) =
+        tokio::join!(precopy_fut, prestage_fut, prereqs_fut, lane_data_fut);
+    let (mut lane_data, lane_data_err) = match lane_data_res {
+        Ok((data, elapsed)) => {
+            o.stages.add_duration("data.precopy", elapsed);
+            (data, None)
+        }
+        Err(e) => (None, Some(e)),
+    };
+    let settled = (|| {
+        let (staged, precopy_elapsed) = precopy_res?;
+        o.stages.add_duration("precopy", precopy_elapsed);
+        let (ahead, prestage_elapsed) = prestage_res?;
+        if ahead.is_some() {
+            o.stages.add_duration("prestage", prestage_elapsed);
+        }
+        prereqs_res?;
+        if let Some(e) = lane_data_err {
+            return Err(e);
+        }
+        Ok((staged, ahead))
+    })();
+    let (staged, ahead) = match settled {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(mut data) = lane_data.take()
+                && let Err(clean_err) = data.cleanup(&target.ssh).await
+            {
+                tracing::warn!(error = %clean_err, "lane-data stage cleanup failed");
+            }
+            return Err(e);
+        }
+    };
     if let Some(data) = &lane_data {
         o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
         o.data_paths = data.paths();
@@ -421,12 +470,14 @@ pub(super) async fn move_steps(
     if let Some(there) = o.there.clone() {
         o.arrival_key = Some(arrival_key(&target, &there));
     }
+    let mut target_info: Option<Value> = None;
     if retire_source {
         let stage = std::time::Instant::now();
         let verified = async {
             let there = o.there.as_deref().context("committed target has no session id")?;
             let info =
                 dst_end.client().request(method::MUX_INFO, json!({"sessionId": there})).await?;
+            target_info = Some(info.clone());
             if info.get("cwd").and_then(Value::as_str) != o.cwd.as_deref() {
                 bail!("committed target cwd did not read back; source retained");
             }
@@ -450,7 +501,11 @@ pub(super) async fn move_steps(
     {
         // Moved whatever this says: a failed resume leaves the chat there with its queue held.
         let dst = dst_end.client();
-        let resumed = match dst.request(method::MUX_INFO, json!({"sessionId": there})).await {
+        let info = match target_info {
+            Some(info) => Ok(info),
+            None => dst.request(method::MUX_INFO, json!({"sessionId": there})).await,
+        };
+        let resumed = match info {
             Ok(info) => super::extra::resume_held(dst, &there, &info).await,
             Err(e) => Err(e),
         };

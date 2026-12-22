@@ -1541,18 +1541,7 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: a move off one avoids it
-        // (`server/place.rs`). A named one is the caller's choice.
-        let observer = self.observer.as_deref().unwrap_or(src);
-        let verdict = observer
-            .request(
-                "_acpmux/place",
-                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
-            )
-            .await?;
-        let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
-        // The registry's one reader of holds and reservations (`placement::held`); placement
-        // already refuses such a host, and a named one is checked the same way.
+        // Named targets only check registry holds (`placement::held`), skipping `_acpmux/place`.
         let registry = crate::placement::load_registry();
         let held = |name: &str| crate::placement::held(registry.as_ref(), name);
         let target = match &self.named {
@@ -1564,6 +1553,16 @@ impl Targets {
                 t
             }
             None => {
+                // A machine a person works at is never a target (`server/place.rs`).
+                let observer = self.observer.as_deref().unwrap_or(src);
+                let verdict = observer
+                    .request(
+                        "_acpmux/place",
+                        json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
+                    )
+                    .await?;
+                let hosts =
+                    verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
                 let (order, mut skipped) = ranked(&hosts, &self.placed, |n| {
                     auto_refusal(n, self.target(n).is_some(), registry.as_ref())
                 });

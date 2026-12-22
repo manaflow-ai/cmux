@@ -303,17 +303,12 @@ async fn one(
         None => target.remote().await?,
     };
     let (forward, dst) = if target.ssh.is_empty() {
-        (None, Client::connect(Path::new(&remote.socket)).await?)
+        (None, Client::connect_named(Path::new(&remote.socket), "acpmux-move").await?)
     } else {
         let forward = Forward::open(&target.ssh, &remote.socket).await?;
-        let dst = Client::connect(&forward.local).await?;
+        let dst = Client::connect_named(&forward.local, "acpmux-move").await?;
         (Some(forward), dst)
     };
-    dst.request(
-        method::INITIALIZE,
-        json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}}),
-    )
-    .await?;
     let from = json!({"sessionId": qualified, "snapshot": true,
                       "capturedAt": snapshot.get("capturedAt")});
     let sent = send_bundle(&dst, &bundle, from).await;

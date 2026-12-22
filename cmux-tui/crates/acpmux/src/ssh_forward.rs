@@ -81,6 +81,7 @@ impl Forward {
         // master, the folder and the record removed.
         let mut fwd = Self { local, dir, ssh: Some(ssh), _owner: owner };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut poll = std::time::Duration::from_millis(5);
         while !fwd.local.exists() {
             if let Some(status) = fwd.ssh.as_mut().map(|s| s.try_wait()).transpose()?.flatten() {
                 bail!("ssh to {host} ended ({status}) before forwarding the daemon's socket");
@@ -88,7 +89,8 @@ impl Forward {
             if tokio::time::Instant::now() > deadline {
                 bail!("ssh to {host} did not forward the daemon's socket within 30s");
             }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tokio::time::sleep(poll).await;
+            poll = (poll * 2).min(std::time::Duration::from_millis(50));
         }
         Ok(fwd)
     }
