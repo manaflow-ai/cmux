@@ -46,6 +46,13 @@ final class TabZoomStressUITests: XCTestCase {
 
     /// The same again, in the same simulator after it: the second launch finds the first one's app data.
     @MainActor func testEasyClosesAgain() { testEasyCloses() }
+    @MainActor func testEasyClosesAgain2() { testEasyCloses() }
+    @MainActor func testEasyClosesAgain3() { testEasyCloses() }
+    /// The closes on a launch that first empties the app's data container (`CMUX_MOBILE_BENCH_WIPE`).
+    @MainActor func testEasyClosesWiped() {
+        extraEnv["CMUX_MOBILE_BENCH_WIPE"] = "1"
+        testEasyCloses()
+    }
 
     /// M's closes alone, for a profile: 20 New Terminals from the grid's (+), then T6's ✕ and swipe,
     /// 5 each (the bench's T6 after its T7).
@@ -269,6 +276,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var lines: [String] = []
     /// Fixture settings left out of this launch (`testStressOpenTab*`: which load makes S's zoom cost).
     private var withoutEnv: [String] = []
+    /// Launch environment a test adds (testEasyClosesWiped).
+    private var extraEnv: [String: String] = [:]
     private var results: [Result] = []
     private var consumed = 0
     private var tabsPoint = CGPoint.zero
@@ -461,6 +470,7 @@ final class TabZoomStressUITests: XCTestCase {
             env["CMUX_MOBILE_MOCK_STRIP_TABS"] = "6"
             env["CMUX_MOBILE_MOCK_COLD_TABS"] = "6"
         }
+        for (k, v) in extraEnv { env[k] = v }
         for key in withoutEnv { env[key] = nil }
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",

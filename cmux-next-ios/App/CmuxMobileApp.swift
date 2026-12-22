@@ -28,6 +28,12 @@ struct CmuxMobileApp: App {
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
         LaunchMarks.shared.mark("app_init")
+        #if DEBUG
+        // `CMUX_MOBILE_BENCH_WIPE=1` (the tab grid's stress bench): the app's data container is emptied
+        // before anything reads it, as if the app were installed fresh, so a launch over data an earlier
+        // launch left can be told from one without it.
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_BENCH_WIPE"] == "1" { BenchDataWipe.run() }
+        #endif
         // Crashes, app hangs and out-of-memory terminations to Sentry: first, so the crash handler covers the
         // rest of launch. Starts only with a DSN in the build and the policy's say-so (IOSSentryPolicy); the
         // account and the Share diagnostics choice move it later without a relaunch.
@@ -228,4 +234,26 @@ import CmuxMobileTransport
 
 /// Keeps the Rust link linked into debug builds so FFI breakage shows at build time.
 private let linkDialerProbe: any MacLinkDialer = FFIMacLinkDialer(buildSpace: .success(nil))
+#endif
+
+#if DEBUG
+/// Empties the app's own data container: Documents, Library (Caches, Application Support,
+/// Preferences' persistent domain) and tmp. Prints what it removed.
+enum BenchDataWipe {
+    static func run() {
+        let fm = FileManager.default
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        var files = 0
+        for dir in ["Documents", "Library/Caches", "Library/Application Support", "tmp"] {
+            let url = home.appendingPathComponent(dir)
+            for item in (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [] {
+                if let e = fm.enumerator(at: item, includingPropertiesForKeys: nil) { files += e.allObjects.count }
+                files += 1
+                try? fm.removeItem(at: item)
+            }
+        }
+        if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        print("TABZOOM_BENCH_WIPE removed \(files) items")
+    }
+}
 #endif
