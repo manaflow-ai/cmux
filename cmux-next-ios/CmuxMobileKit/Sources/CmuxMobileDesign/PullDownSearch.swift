@@ -6,21 +6,53 @@ import UIKit
 /// them as it does over a UICollectionView.
 @MainActor
 public enum PullDownSearchLists {
-    private static let lists = NSHashTable<UIScrollView>.weakObjects()
-
-    /// Makes `scroll` a list the search drawer tucks over.
-    public static func register(_ scroll: UIScrollView) {
-        lists.add(scroll)
+    private final class Emptiness {
+        let isEmpty: @MainActor () -> Bool
+        init(_ isEmpty: @escaping @MainActor () -> Bool) { self.isEmpty = isEmpty }
     }
 
-    static func contains(_ scroll: UIScrollView) -> Bool { lists.contains(scroll) }
+    private static let lists = NSMapTable<UIScrollView, Emptiness>.weakToStrongObjects()
 
-    /// Whether the tuck can hide the field over `scroll`: its content fills the screen with the field hidden. A
-    /// UICollectionView too short for that puts its offset back on its next layout and the drawer stays open (the
-    /// empty Workspaces list shows Search); a registered list skips the tuck instead, to the same end.
-    static func canHide(_ field: CGFloat, over scroll: UIScrollView) -> Bool {
-        let inset = scroll.adjustedContentInset
-        return scroll.contentSize.height + inset.top - field + inset.bottom >= scroll.bounds.height
+    /// Makes `scroll` a list the search drawer tucks over; `isEmpty` says when it shows no rows (its empty screen).
+    public static func register(_ scroll: UIScrollView, isEmpty: @escaping @MainActor () -> Bool) {
+        lists.setObject(Emptiness(isEmpty), forKey: scroll)
+    }
+
+    static func contains(_ scroll: UIScrollView) -> Bool { lists.object(forKey: scroll) != nil }
+
+    /// Whether the registered `scroll` shows no rows. Over an empty list the drawer stays open, as over the
+    /// UICollectionView list's empty screen (Search shows); over any list with rows, however short, the tuck hides
+    /// the field, as the collection view's does (the mock list at launch: 553 pt in an 874 pt screen, tucked;
+    /// WorkspacesMetalParityUITests.testLaunchDrawer). The first rule, "the content must fill the screen with the
+    /// field hidden", left Search showing over the short Metal list at launch.
+    static func isEmpty(_ scroll: UIScrollView) -> Bool { lists.object(forKey: scroll)?.isEmpty() ?? false }
+
+    /// Registered lists that were empty when the screen came up: their tuck waits for their rows.
+    private static let waiting = NSHashTable<UIScrollView>.weakObjects()
+
+    static func waitForRows(_ scroll: UIScrollView) { waiting.add(scroll) }
+
+    /// The registered list's content changed. A tuck held because the list was empty as the screen came up happens
+    /// once its rows arrive and it still rests at its top: a UICollectionView tucks over whatever it shows then, and
+    /// its rows come in under the hidden field.
+    public static func contentChanged(_ scroll: UIScrollView) {
+        guard waiting.contains(scroll), !isEmpty(scroll), scroll.window != nil else { return }
+        waiting.remove(scroll)
+        guard fieldHeight > 0, !isTucked(scroll), !scroll.isTracking, !scroll.isDecelerating,
+              abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 0.5 else {
+            return SearchDrawerLedger.note("tuck.rows.skip")
+        }
+        SearchDrawerLedger.note("tuck.rows:\(Int(scroll.contentSize.height))")
+        tuck(scroll, field: fieldHeight)
+    }
+
+    /// Hides the field: the list starts the field's height down, and UIKit collapses the drawer once its offset
+    /// passes the field; then the list settles on the new top so its first row sits right under the bar.
+    static func tuck(_ scroll: UIScrollView, field: CGFloat) {
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + field), animated: false)
+        DispatchQueue.main.async {
+            scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
+        }
     }
 
     /// The drawer's field height as the tuck measured it (0: no tuck yet).
@@ -35,13 +67,12 @@ public enum PullDownSearchLists {
         openTop > 0 && fieldHeight > 0 && scroll.adjustedContentInset.top < openTop - fieldHeight / 2
     }
 
-    /// Whether a list whose drawer is tucked should open it: it rests at its top (no finger, no fling) and its content
-    /// no longer fills the screen with the field hidden (its rows went). A UICollectionView that short opens the drawer
-    /// again; the empty Workspaces list shows Search.
+    /// Whether a list whose drawer is tucked should open it: it rests at its top (no finger, no fling) and its rows
+    /// went. The UICollectionView list's empty screen shows Search.
     static func needsReveal(_ field: CGFloat, over scroll: UIScrollView, fieldHidden: Bool) -> Bool {
         guard fieldHidden, field > 0, !scroll.isTracking, !scroll.isDecelerating,
               abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 0.5 else { return false }
-        return !canHide(field, over: scroll)
+        return isEmpty(scroll)
     }
 
     /// Opens the tucked drawer over `scroll` when it `needsReveal`: the list is pulled down by the field's height, the
@@ -131,16 +162,12 @@ struct PullDownSearch: UIViewRepresentable {
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else {
                 return SearchDrawerLedger.note("tuck.skip.offset:\(Int(scroll.contentOffset.y)):\(Int(scroll.adjustedContentInset.top))")
             }
-            if !(scroll is UICollectionView), !PullDownSearchLists.canHide(height, over: scroll) {
-                return SearchDrawerLedger.note("tuck.skip.short")
+            if !(scroll is UICollectionView), PullDownSearchLists.isEmpty(scroll) {
+                PullDownSearchLists.waitForRows(scroll)
+                return SearchDrawerLedger.note("tuck.wait.rows")
             }
             SearchDrawerLedger.note("tuck:\(Int(scroll.contentOffset.y)):\(Int(scroll.adjustedContentInset.top)):\(Int(height))")
-            scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)
-            // The collapsed drawer shrinks the top inset; settle on the new top
-            // so the first row sits right under the bar.
-            DispatchQueue.main.async {
-                scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
-            }
+            PullDownSearchLists.tuck(scroll, field: height)
         }
 
         private func owningController() -> UIViewController? {
