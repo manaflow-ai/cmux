@@ -158,7 +158,10 @@ fn effort_value(effort: &str) -> &str {
     }
 }
 
+mod context_usage;
 mod model_ids;
+use context_usage::context_breakdown;
+pub use context_usage::is_context_answer;
 #[cfg(test)]
 pub(crate) use model_ids::init_model;
 pub use model_ids::model_id;
@@ -1404,67 +1407,6 @@ fn tool_title(name: &str, input: &Value) -> String {
         "ExitPlanMode" => "Approve plan".into(),
         _ => name.to_owned(),
     }
-}
-
-/// Whether a raw Claude line answers the `get_context_usage` a turn's result
-/// asked (`ctx-*`); its trimmed breakdown is what acpmux keeps.
-pub fn is_context_answer(line: &Value) -> bool {
-    line.pointer("/response/request_id")
-        .and_then(Value::as_str)
-        .is_some_and(|id| id.starts_with("ctx-"))
-}
-
-/// Claude Code's answer to `get_context_usage` (its `/context`), retaining
-/// every reported category, memory file, MCP tool and skill with token counts.
-/// Detail rows are sorted by size; presentation-only grid and colors are omitted.
-/// None without categories: a
-/// Claude Code too old to answer, or one that answered something else.
-pub(super) fn context_breakdown(usage: &Value) -> Option<Value> {
-    let categories = usage.get("categories")?.as_array()?;
-    let count = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let tokens = |v: &Value| count(v, "tokens");
-    let rows = |list: Option<&Value>, fields: &[&str]| -> Vec<Value> {
-        let mut rows: Vec<Value> = list
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|row| {
-                let mut kept = serde_json::Map::new();
-                for field in fields {
-                    if let Some(v) = row.get(*field).filter(|v| v.is_string()) {
-                        kept.insert((*field).into(), v.clone());
-                    }
-                }
-                kept.insert("tokens".into(), json!(tokens(row)));
-                Value::Object(kept)
-            })
-            .collect();
-        rows.sort_by_key(|row| std::cmp::Reverse(tokens(row)));
-        rows
-    };
-    let categories: Vec<Value> = categories
-        .iter()
-        .map(|c| {
-            let mut kept =
-                json!({"name": c.get("name"), "tokens": tokens(c), "kind": c.get("kind")});
-            if let Some(id) = c.get("id").filter(|id| id.is_string()) {
-                kept.set("id", id.clone());
-            }
-            kept
-        })
-        .collect();
-    let mut breakdown = json!({
-        "categories": categories,
-        "memoryFiles": rows(usage.get("memoryFiles"), &["path", "type"]),
-        "mcpTools": rows(usage.get("mcpTools"), &["name", "serverName"]),
-        "totalTokens": count(usage, "totalTokens"),
-        "maxTokens": count(usage, "maxTokens"),
-    });
-    // Claude Code names its skills only when they take context.
-    if let Some(skills) = usage.pointer("/skills/skillFrontmatter").filter(|s| s.is_array()) {
-        breakdown.set("skills", json!(rows(Some(skills), &["name"])));
-    }
-    Some(breakdown)
 }
 
 /// Claude's permission suggestions as session-only permission updates: each

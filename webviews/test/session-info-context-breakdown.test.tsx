@@ -16,6 +16,8 @@ const { contextBreakdown } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/contextSectionModel"),
 );
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+const { compactingUsage } = await importWithDom(() => import("../src/agent-session/acpmux/usageStats"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
 const { COMPACT_PROMPT, compactThrough } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/turnActions"),
 );
@@ -160,6 +162,35 @@ test("Session Info's Context draws a row per category, deferred ones dimmed with
   ]);
   await act(async () => fold.click());
   expect(container.querySelector('[data-list="mcpTools"] .acpmux-context-breakdown__items')).toBeNull();
+});
+
+// cmux feedback: a 1M Claude chat read "/ 400K" with nothing saying why. Session Info reads the
+// same `compactingUsage` reading as the ring: 400K, with the model's 1M and the setting beside it.
+test("Session Info's Context names the model's window and the setting under a lower compaction window", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const summary = {
+    usage: { used: 171_500, size: 1_000_000 },
+    contextBreakdown: { ...BREAKDOWN, autocompactSource: "env" },
+  };
+  const usage = compactingUsage(summary)!;
+  expect(usage).toEqual({ used: 171_500, size: 400_000, modelWindow: 1_000_000, compactSource: "env" });
+  await act(async () =>
+    root!.render(<ContextSection usage={usage} percent={43} breakdown={summary.contextBreakdown} />),
+  );
+  expect(container.querySelector(".acpmux-session-info-context__tokens")!.textContent).toBe("171.5K / 400K");
+  expect(container.querySelector(".acpmux-session-info-context__compacts-at")!.textContent).toBe(
+    `${translate("context.compactsAt", { size: "400K", window: "1M" })}${translate("context.compactSetBy", { setting: "CLAUDE_CODE_AUTO_COMPACT_WINDOW" })}`,
+  );
+});
+
+test("Session Info's Context at the model's window draws no compaction line", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(<ContextSection usage={{ used: 171_500, size: 400_000 }} percent={43} breakdown={BREAKDOWN} />),
+  );
+  expect(container.querySelector(".acpmux-session-info-context__compacts-at")).toBeNull();
 });
 
 test("without a breakdown Session Info's Context keeps its used and free rows", async () => {

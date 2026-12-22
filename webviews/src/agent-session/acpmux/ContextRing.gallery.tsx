@@ -5,12 +5,15 @@ import type { Play } from "../../gallery/play";
 import { useT } from "./i18n";
 import { ContextRing } from "./ComposerPickers";
 import { openPicker } from "./pickerOpeners";
-import { compactingUsage } from "./usageStats";
+import { compactingUsage, type CompactSource } from "./usageStats";
 import { contextRingLook } from "./contextRingLook.experiment";
 
 type Props = {
   used?: number;
   size?: number;
+  /// The model's window, when the chat compacts below it (`compactingUsage`).
+  modelWindow?: number;
+  compactSource?: CompactSource;
   setup?: number;
   breakdown?: unknown;
   details?: boolean;
@@ -40,6 +43,8 @@ function GalleryContextRing(props: Props) {
       <ContextRing
         used={props.used}
         size={props.size}
+        modelWindow={props.modelWindow}
+        compactSource={props.compactSource}
         setup={props.setup}
         breakdown={props.breakdown}
         cacheExpiresAt={props.cacheLeftMs === undefined ? undefined : GALLERY_NOW + props.cacheLeftMs}
@@ -232,12 +237,16 @@ export default componentEntry<Props>({
       play: hoverCard,
     },
     "card-autocompact-window": {
-      note: "Shipped (Leo, 2026-11-02: \"whatever a user set their compact window to it should be that instead of always showing the defautl (e.g. we should be seieng 400k)\"): a 1M model whose chat compacts at 400K reads 85% · 339.9K / 400K, the window Claude Code's /context names (compactingUsage), not the model's 1M.",
+      note: 'Shipped (Leo, 2026-11-02: "whatever a user set their compact window to it should be that instead of always showing the defautl (e.g. we should be seieng 400k)"): a 1M model whose chat compacts at 400K reads 85% · 339.9K / 400K, the window Claude Code\'s /context names (compactingUsage). Under it the card names the model\'s 1M and the setting that chose 400K (cmux feedback: a 1M chat read / 400K with nothing saying why): Claude Code\'s /context answered autocompactSource "settings" (autoCompactWindow or --autocompact).',
       props: {
-        ...compactingUsage({ used: 339_900, size: 1_000_000 }, undefined, { maxTokens: 400_000 }),
+        ...compactingUsage({
+          usage: { used: 339_900, size: 1_000_000 },
+          contextBreakdown: { maxTokens: 400_000, autocompactSource: "settings" },
+        }),
         details: true,
         breakdown: {
           maxTokens: 400_000,
+          autocompactSource: "settings",
           categories: [
             { name: "Messages", kind: "used", tokens: 280_900 },
             { name: "MCP tools", kind: "used", tokens: 10_600 },
@@ -250,6 +259,27 @@ export default componentEntry<Props>({
         await hoverCard(ctx);
         const line = ctx.document.querySelector(".acpmux-context-card-line")?.textContent ?? "";
         if (!/339\.9K\s*\/\s*400K/.test(line)) throw new Error(`The context card reads "${line}", not / 400K`);
+        const compacts = ctx.document.querySelector(".acpmux-context-card-compacts-at")?.textContent ?? "";
+        if (!/400K.*1M.*autoCompactWindow/.test(compacts))
+          throw new Error(`The context card's compaction line reads "${compacts}"`);
+      },
+    },
+    "card-claude-reports-model-window": {
+      note: "Claude Code's /context names the model's 1M while acpmux's own reading says 400K (as acpmux read CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 before it stopped taking a percentage for a window): Claude Code's report wins, so the ring reads 34% · 339.9K / 1M and no compaction line shows, as /context's own bars read.",
+      props: {
+        ...compactingUsage({
+          usage: { used: 339_900, size: 1_000_000 },
+          usageStats: { autocompact: "capped", autocompactCap: 400_000, updatedAt: 1 },
+          contextBreakdown: { maxTokens: 1_000_000, autocompactSource: "model-default" },
+        }),
+        details: true,
+      },
+      play: async (ctx) => {
+        await hoverCard(ctx);
+        const line = ctx.document.querySelector(".acpmux-context-card-line")?.textContent ?? "";
+        if (!/339\.9K\s*\/\s*1M/.test(line)) throw new Error(`The context card reads "${line}", not / 1M`);
+        if (ctx.document.querySelector(".acpmux-context-card-compacts-at"))
+          throw new Error("A chat at its model's window shows a compaction line");
       },
     },
     ...Object.fromEntries(

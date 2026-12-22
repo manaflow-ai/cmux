@@ -93,9 +93,20 @@ fn a_terminal_claude_gets_the_window_its_cmux_settings_name() {
     assert_eq!(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").map(String::as_str), Some("400000"));
     let env = launched_env(
         root.path(),
+        &[("CMUX_NEXT_CONFIG_FILE", file), ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000")],
+    );
+    assert_eq!(
+        env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").map(String::as_str),
+        Some("300000"),
+        "their own wins: {env:?}"
+    );
+    // A percentage names no window (Claude Code 2.1.353 reports the model's window with it set:
+    // acpmux `usage_stats::autocompact`), so the settings' window still applies.
+    let env = launched_env(
+        root.path(),
         &[("CMUX_NEXT_CONFIG_FILE", file), ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "80")],
     );
-    assert!(!env.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), "their own wins: {env:?}");
+    assert_eq!(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").map(String::as_str), Some("400000"));
 }
 
 #[test]
