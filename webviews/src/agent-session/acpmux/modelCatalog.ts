@@ -92,8 +92,9 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
   return merged;
 }
 
-/// A declared model keeps what its profile says and takes what it leaves out (its efforts, say)
-/// from the probed model of the same id.
+/// A declared model keeps what its profile says and takes what it leaves out from the probed model
+/// of the same id. Its levels and default level come as a pair: the profile's when it lists levels,
+/// else the probe's.
 function withProbedFields(
   declared: Catalog[number]["models"],
   probed: Catalog[number]["models"] | undefined,
@@ -102,7 +103,12 @@ function withProbedFields(
   const byId = new Map(probed.map((model) => [model.id, model]));
   return declared.map((model) => {
     const live = byId.get(model.id);
-    return live ? { ...live, ...model } : model;
+    if (!live) return model;
+    const { efforts, defaultEffort, ...rest } = live;
+    const levels = model.efforts
+      ? {}
+      : { ...(efforts ? { efforts } : {}), ...(defaultEffort ? { defaultEffort } : {}) };
+    return { ...rest, ...levels, ...model };
   });
 }
 
