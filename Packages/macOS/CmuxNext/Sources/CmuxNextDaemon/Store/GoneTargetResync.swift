@@ -13,7 +13,7 @@
     /// The store's last applied event when a gone-target refusal last asked for the tree.
     private var askedAt: UInt64?
 
-    init() {}
+    nonisolated init() {}
 
     /// Whether `error` is the daemon saying the workspace, screen, pane or tab a command named is
     /// gone (`unknown surface 14`, `unknown tab 14`, `unknown workspace ws_...`): when this mirror
