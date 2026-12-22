@@ -223,7 +223,9 @@ theme's background, so glass over a see-through window sampled one flat color.
   pane, focused or not: the material follows the activity of the window the view is really in, and the helper's window
   is never key, so the person's keys stay with cmux. Checked on macOS 27.2: SwiftUI's `controlActiveState`, overriding
   `isKeyWindow` and `NSApplication.isActive`, and AppKit's private active-appearance overrides do not change it. The same
-  view in an inactive window of its own looks the same.
+  view in an inactive window of its own looks the same. Controls lose their accent color with it: `.glassEffect(.regular
+  .tint(.blue))`, `.glassProminent` and `.borderedProminent` with `.tint(.blue)` draw blue in an active window and grey
+  in a pane (the sample's `--glass` row shows them), so a control's accent color alone must not carry meaning.
 - `picture` may be transparent where your view draws nothing. `cmux helper shot` draws the pane's background (the
   theme's, opaque) under it; cmux's window screenshots put it over the window's own drawing. Glass in a picture is
   AppKit's drawing of it (`cacheDisplay`), not the window server's: judge glass on screen.

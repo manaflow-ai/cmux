@@ -43,6 +43,13 @@ struct SampleGlassView: View {
                     }
                 }
             }
+            Text("Accent colors: blue in an active window, grey in a pane").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Text("tint").padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular.tint(.blue), in: Capsule())
+                Text("interactive").padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular.interactive(), in: Capsule())
+                Button("Prominent tint") { }.buttonStyle(.glassProminent).tint(.blue)
+                Button("Filled") { }.buttonStyle(.borderedProminent).tint(.blue)
+            }
             Spacer(minLength: 0)
         }
         .padding(20)
