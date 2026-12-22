@@ -20,8 +20,11 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -183,6 +186,32 @@ class Site:
         return "" if es256_verifies(self.credential[1], signed, unb64(response["signature"])) else "signature does not verify"
 
 
+def reader_state(udid):
+    """What `axe describe-ui` says now: version, exit code, elements, identifiers, its error. For the log."""
+    version = subprocess.run(["axe", "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+    try:
+        ran = subprocess.run(["axe", "describe-ui", "--udid", udid], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return 0, f"axe {version} ({shutil.which('axe')}): no answer in 60 s"
+    idents = re.findall(r'"AXUniqueId"\s*:\s*"([^"]+)"', ran.stdout)
+    count = len(re.findall(r'"AXFrame"\s*:', ran.stdout))
+    return count, (f"axe {version} ({shutil.which('axe')}): exit {ran.returncode}, {count} elements, identifiers {idents[:40]}, "
+                   f"stderr {ran.stderr.strip()[-300:]!r}")
+
+
+def pinned_reader():
+    """Puts the repository's pinned AXe first on PATH: a host's own can be too old for the simulator's iOS."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install-axe-ci.sh")
+    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_PATH", "RUNNER_TEMP")}
+    env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=tempfile.mkdtemp(prefix="passkey-axe."))
+    ran = subprocess.run(["bash", script], env=env, capture_output=True, text=True, timeout=300)
+    where = ran.stdout.strip().splitlines()[-1:] or [""]
+    if ran.returncode or not os.path.isfile(os.path.join(where[0], "axe")):
+        return f"the pinned axe did not install: {ran.stderr.strip()[-300:]}"
+    os.environ["PATH"] = where[0] + os.pathsep + os.environ["PATH"]
+    return ""
+
+
 def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_nodes, ui_tap, screens, phone_shot, mac_shot,
                 setup_done, note):
     site, results = Site(), {}
@@ -219,6 +248,7 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
             if wait(sheet, 15):
                 return ""
             early = site.wait(lambda r: r.get("op") == op and not r.get("ready"), 1)
+            print(f"passkey {op}: {reader_state(udid)[1]}", flush=True)
             print(f"passkey {op}: no sheet yet: click {json.dumps(clicked)[:200]}, page {json.dumps(early)[:200]}", flush=True)
         return f"the phone never showed the sheet ({json.dumps(opened)[:200]})"
 
@@ -260,6 +290,15 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
     try:
         if not launch():
             note("- passkey: FAIL, the phone has no live data")
+            return False
+        count, said = reader_state(udid)
+        print(f"passkey: {said}", flush=True)
+        if count < 2:  # only the app itself, or nothing: every step would fail for the reader's reason
+            print(f"passkey: {pinned_reader() or 'using the pinned axe'}", flush=True)
+            count, said = reader_state(udid)
+            print(f"passkey: {said}", flush=True)
+        if count < 2:
+            note(f"- passkey: NOT JUDGED, the phone's screen could not be read: {said}")
             return False
         step("create", approved("create"))
         step("sign-in", approved("sign-in"))

@@ -12,24 +12,38 @@ struct PasskeyApprovalSheet: View {
     let asked: MacPasskeyApprovals.Waiting
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "person.badge.key")
-                .font(.system(.largeTitle))
-                .accessibilityHidden(true)
-            Text(verbatim: title)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            // The whole host, never cut: it is what the person checks.
-            Text(verbatim: asked.request.host)
-                .font(.headline.monospaced())
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("passkey.site")
-            Text(verbatim: detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer(minLength: 0)
+        // The words scroll when they do not fit (large text, a long host); the answers stay in view.
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "person.badge.key")
+                    .font(.system(.largeTitle))
+                    .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .font(.title2.bold())
+                // The whole host, never cut: it is what the person checks.
+                Text(verbatim: asked.request.host)
+                    .font(.headline.monospaced())
+                    .accessibilityIdentifier("passkey.site")
+                Text(verbatim: detail)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.colors.label.color)
+                    .accessibilityIdentifier("passkey.detail")
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .padding([.horizontal, .top], 24)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 16) { answers }
+        .background(theme.colors.bg.color)
+        .presentationDetents([.medium, .large])
+        // A yes or a no, never a swipe the person did not mean.
+        .interactiveDismissDisabled()
+    }
+
+    private var answers: some View {
+        VStack(spacing: 12) {
             if canAnswer {
                 Button { Task { await approvals.approve(asked.id) } } label: {
                     Text(verbatim: asked.request.kind == .get ? "Sign In" : "Create Passkey").frame(maxWidth: .infinity)
@@ -44,11 +58,9 @@ struct PasskeyApprovalSheet: View {
             .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary, size: .large))
             .accessibilityIdentifier("passkey.decline")
         }
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
         .background(theme.colors.bg.color)
-        .presentationDetents([.medium, .large])
-        // A yes or a no, never a swipe the person did not mean.
-        .interactiveDismissDisabled()
     }
 
     private var canAnswer: Bool { approvals.account != nil }
@@ -62,8 +74,11 @@ struct PasskeyApprovalSheet: View {
     }
 
     private var detail: String {
-        let account = approvals.account.map { $0.isEmpty ? "" : "Account: \($0)\n" } ?? ""
-        return account + "The browser in cmux on \(asked.macName) asks for this. Only continue if you started it. Developer build: this uses a test passkey, not one from iCloud Keychain."
+        guard let name = approvals.account else {
+            return "\(asked.macName) asks for a passkey for this site. This \(CmuxMobileDevice.name) has no test passkey for it."
+        }
+        let account = name.isEmpty ? "" : "Account: \(name)\n"
+        return account + "Only continue if you started this on \(asked.macName).\nTest passkey (developer build), not from iCloud Keychain."
     }
 }
 
