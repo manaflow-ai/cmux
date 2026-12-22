@@ -60,6 +60,7 @@ import Testing
 
         downloads.handle(.started(id: 8, browser: 3, url: "https://example.com/cmux.dmg",
                                  suggestedName: "cmux.dmg", totalBytes: 100))
+        for _ in 0..<10 { await Task.yield() }
         #expect(delivered.count == 2)
         delivered.last?.complete(.cancelled)
     }
