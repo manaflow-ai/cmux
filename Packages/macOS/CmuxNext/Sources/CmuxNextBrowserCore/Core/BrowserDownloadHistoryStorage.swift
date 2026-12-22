@@ -1,4 +1,4 @@
-package import Darwin
+import Darwin
 package import Foundation
 
 /// Descriptor-relative private storage for `downloads.json`.

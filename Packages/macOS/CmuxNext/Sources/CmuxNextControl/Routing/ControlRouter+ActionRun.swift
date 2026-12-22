@@ -1,5 +1,5 @@
 import CmuxNextActions
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 import os
 

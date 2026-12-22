@@ -85,9 +85,8 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
     // The store the chat's agent runs with, from its profile's env as the spawn builds it.
     let (profile, defaults) = {
         let cfg = hub.config.read().await;
-        let profile =
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                .map_err(RpcError::invalid_params)?;
+        let profile = super::resolve::session_profile_for_meta(&cfg, &meta)
+            .map_err(RpcError::invalid_params)?;
         (profile, cfg.defaults_for(&meta.harness))
     };
     let profile = hub.read_profile_for(&meta, &profile, &defaults.env).await?;

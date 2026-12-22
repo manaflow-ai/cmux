@@ -1,5 +1,5 @@
 public import CmuxAgentCursor
-public import CmuxNextDesign
+import CmuxNextDesign
 public import QuartzCore
 
 /// The agent cursor parts for one content area, wired once: the publisher

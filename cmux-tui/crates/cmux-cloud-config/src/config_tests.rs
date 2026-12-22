@@ -177,6 +177,13 @@ fn the_callback_scheme_follows_the_build() {
     assert_eq!(scheme("com.cmuxterm.app.rc", &[], false), "cmux-rc");
     assert_eq!(scheme(NEXT_STABLE_BUNDLE_ID, &[], false), "cmux-next-stable");
     assert_eq!(scheme("com.cmuxterm.app", &[], false), "cmux");
+    // A tagged dev build in the Release configuration registers its own scheme, so it signs in through it.
+    let tagged = [("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev-x")];
+    assert_eq!(scheme("com.cmuxterm.app.debug.x", &tagged, false), "cmux-dev-x");
+    // It takes only its bundle's scheme, never the launching shell's.
+    let inherited =
+        configure(selection("dev", "com.cmuxterm.app.debug.x", "n", true, None), &[], false);
+    assert_eq!(inherited.callback_scheme, "cmux");
     // A valid inherited callback scheme is still ignored by shipped channels.
     assert_eq!(
         scheme("com.cmuxterm.app.nightly", &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),

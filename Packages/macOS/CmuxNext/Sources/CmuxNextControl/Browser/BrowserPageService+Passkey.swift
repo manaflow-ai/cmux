@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.page.passkey` (`cmux browser <tab|right> passkey [SELECTOR]`): an

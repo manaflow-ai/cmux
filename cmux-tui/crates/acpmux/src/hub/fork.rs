@@ -192,14 +192,7 @@ impl Hub {
         self.rediscover_head(Some(retarget.harness.as_str()), None).await;
         let cfg = self.config.read().await;
         let remote = parent.remote_origin || retarget.remote;
-        let r = self.resolve_new(
-            &cfg,
-            Some(retarget.harness.clone()),
-            &None,
-            retarget.model.as_deref(),
-            remote,
-            Some(cwd),
-        )?;
+        let r = self.resolve_retarget(&cfg, parent, &retarget, cwd)?;
         let family = crate::config::derive_family(&r.agent, &r.profile);
         // `${model}` in the profile or in its defaults' env, as `session/new` decides it
         // (`lifecycle.rs`): the model is a spawn parameter there, not a set_model call.

@@ -1,5 +1,5 @@
 import Foundation
-public import WebKit
+import WebKit
 
 /// A web update reloads a chat in sight under a picture of itself (the agent pane's reload cover). Leo, 2026-12-08:
 /// "are there other casees where it'd reload the chat? we basically never want that". That reload was a bare

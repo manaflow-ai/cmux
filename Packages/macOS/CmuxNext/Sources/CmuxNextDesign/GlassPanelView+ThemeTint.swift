@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 extension GlassPanelView {
     /// A theme glass level whose tint (``Palette/glassTint`` scaled by `level`) refreshes whenever

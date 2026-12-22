@@ -1,5 +1,5 @@
 public import CmuxNextControl
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `agent.chat.memory` on the app control socket (`cmux app chat memory`, every build): the process ids the

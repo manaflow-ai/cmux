@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 // The pointer's hold on a toast and the toast's time (``CmuxToastCenter/setHovered(_:_:)``).
 extension CmuxToastCenter {
