@@ -25,7 +25,8 @@ How a sentence is read:
 - A thing's own name counts a little more than its search words, so "open terminal settings" is the Terminal page
   and not a row that lists "terminal". Two equally good names are a question, never a guess.
 - "Open cmux and show the last tab" is two commands. If either half is refused, neither runs.
-- In a chat or a terminal "scroll to transport" looks for the words there, not for a setting.
+- "Scroll to transport" stays on the page: in a chat or a terminal it looks for the words there and says when they
+  are not there. "Open" is the word that goes to another place.
 
 The bar takes its own strip at the top: the app's bars, titles and full-height sheets move below it. A page with
 words typed on it stays open until a finger closes it, so voice never loses a draft.

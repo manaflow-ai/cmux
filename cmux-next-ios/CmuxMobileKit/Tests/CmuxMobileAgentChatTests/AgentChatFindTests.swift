@@ -211,6 +211,25 @@ import UIKit
         #expect(await !surface.openFind("zebra", in: store))
         #expect(surface.find?.matches.isEmpty == true)
     }
+
+    /// The wait is for the search asked for last, and is over though output goes on arriving.
+    @Test func theAnswerDoesNotWaitForAStreamToEnd() async {
+        let find = AgentChatFind()
+        let turns = AgentChatFindTests.turns()
+        find.query = "zebra"
+        find.search(turns)
+        find.query = "build"
+        find.search(turns)
+        let stream = Task {
+            while !Task.isCancelled {
+                find.refresh(turns)
+                await Task.yield()
+            }
+        }
+        await find.answer()
+        stream.cancel()
+        #expect(find.matches.count == 4)
+    }
 }
 
 /// The row holding Find in Chat's current match reads as selected to VoiceOver (the SwiftUI

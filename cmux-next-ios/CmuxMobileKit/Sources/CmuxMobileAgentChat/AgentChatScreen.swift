@@ -289,10 +289,7 @@ public final class AgentChatSurface {
         find.query = words
         find.search(Array(store.shownTurns))
         // A bar that is up already searches the new words too: the newest search is the one that counts.
-        while let search = find.pending {
-            await search.value
-            if search == find.pending { break }
-        }
+        await find.answer()
         guard !find.matches.isEmpty else { return false }
         // The bar follows the matches once it is up, which this search can be ahead of.
         revealFindMatch()
