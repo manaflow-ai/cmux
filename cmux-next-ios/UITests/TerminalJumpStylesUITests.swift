@@ -26,7 +26,7 @@ final class TerminalJumpStylesUITests: XCTestCase {
     @MainActor
     func testATapReturnsToTheNewestRows() throws {
         for style in ["corner", "key", "tab", "scroller"] {
-            let app = launch(style: style, states: "bottom,up", hold: 60, light: false)
+            let app = launch(style: style, states: "up", hold: 60, light: false)
             _ = try wait(app, for: "jump \(style) up dock=")
             let jump = app.buttons["terminal.jumpToBottom"]
             XCTAssertTrue(jump.waitForExistence(timeout: 5), "\(style): shown while scrolled up")
@@ -40,7 +40,7 @@ final class TerminalJumpStylesUITests: XCTestCase {
     /// The flick style: a slow drag stays a scroll, a hard flick runs all the way.
     @MainActor
     func testAHardFlickRunsToTheBottom() throws {
-        let app = launch(style: "flick", states: "bottom,up", hold: 60, light: false)
+        let app = launch(style: "flick", states: "up", hold: 60, light: false)
         _ = try wait(app, for: "jump flick up dock=")
         let mark = app.buttons["terminal.jumpToBottom"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5), "the line says the page is scrolled up")
