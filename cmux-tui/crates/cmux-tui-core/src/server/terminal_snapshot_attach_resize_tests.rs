@@ -113,3 +113,37 @@ fn snapshot_attach_with_initial_size_waits_for_hosted_pty_resize() {
     disconnect_client(&mux, client, false);
     mux.shutdown();
 }
+
+/// A Mac viewer can attach before its first backing cell measurement.
+#[test]
+fn cell_pixel_update_reaches_a_live_kitty_viewer_without_a_grid_resize() {
+    let (mux, surface) = quiet_surface_with_image("snapshot-cell-pixels-live", 24, 12, false);
+    let (writer, outbound, client) = attach_local_history_viewer(&mux, &surface);
+    let first = drain_ready_and_history(&outbound);
+    let update = handle_command(
+        &mux,
+        client,
+        command(json!({"cmd": "set-cell-pixels", "width_px": 17, "height_px": 37})),
+        &writer,
+    )
+    .unwrap();
+    assert_eq!(update["failures"], json!([]));
+    let ready = next_event(&outbound, Duration::from_secs(5)).expect("updated cell geometry");
+    assert_eq!(ready["phase"], "ready");
+    assert_eq!(ready["history"], "local");
+    assert_eq!(ready["generation"], first["generation"].as_u64().unwrap() + 1);
+    for key in ["cols", "rows", "offset"] {
+        assert_eq!(ready[key], first[key], "{key}");
+    }
+    let host = surface.encode_terminal_snapshot(ghostty_vt::SnapshotPhase::Ready).unwrap();
+    assert!(data(&ready) == host, "the viewer gets the new backing dimensions");
+    surface
+        .with_terminal(|term| {
+            let scene = term.kitty_graphics_snapshot().unwrap();
+            let image = scene.placements.first().expect("4 by 2 cell placement");
+            assert_eq!((image.pixel_width, image.pixel_height), (4 * 17, 2 * 37));
+        })
+        .unwrap();
+    disconnect_client(&mux, client, false);
+    mux.shutdown();
+}

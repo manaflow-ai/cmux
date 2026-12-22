@@ -3,7 +3,7 @@
 //!
 //! A snapshot viewer gets a GHOSTSNP READY snapshot instead of the VT replay,
 //! then live output tagged with the grid `generation` and the published byte
-//! `offset`. A grid change, a backlog overflow and a `snapshot-request` all
+//! `offset`. A geometry change, a backlog overflow and a `snapshot-request` all
 //! reach the viewer as a new READY snapshot taken under the terminal lock, so
 //! the snapshot and the live bytes after it never overlap or leave a gap.
 
@@ -427,14 +427,14 @@ impl Surface {
 }
 
 impl PtySurface {
-    /// Publish a grid change of a resize to the attach viewers. The caller
+    /// Publish grid or cell pixel changes to the attached viewers. The caller
     /// holds the terminal lock and has just resized `term`. `frame` is the
     /// replay for replay viewers, or `None` when only snapshot viewers are
     /// attached.
     ///
-    /// The grid change starts a new generation. A snapshot viewer that
+    /// The geometry change starts a new generation. A snapshot viewer that
     /// reflows its own history and is not behind gets one READY of the new
-    /// grid queued after every frame before the resize, at the resize's
+    /// geometry queued after every frame before the resize, at the resize's
     /// generation and offset; every other snapshot viewer gets a READY with
     /// history at a later cut, as before.
     pub(super) fn publish_resize_locked(
