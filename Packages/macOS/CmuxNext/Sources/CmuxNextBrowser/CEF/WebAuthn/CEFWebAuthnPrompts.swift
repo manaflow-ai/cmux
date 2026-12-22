@@ -103,6 +103,13 @@ final class CEFWebAuthnPrompts {
             }
         }
         pending[request.id] = .asking(dialog: dialog)
+        #if DEBUG
+        // pair-e2e's passkey leg (scripts/ci/cmux_next_pair_passkey.py): the dialog takes no click from the control
+        // socket, so this launch chooses "Use iPhone" itself. The phone still asks its person.
+        if offersPhone, ProcessInfo.processInfo.environment["CMUX_NEXT_PASSKEY_E2E"] == "use-iphone" {
+            _ = CmuxDialogCenter.shared.press(dialog, button: "phone")
+        }
+        #endif
         // Never takes focus: the Dock icon asks for attention when cmux is in the background.
         if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         CEFRuntime.shared.logger.notice("WebAuthn request \(request.id) \(request.kind == .create ? "create" : "get", privacy: .public) browser=\(request.browserID) detached=\(request.detached)")
