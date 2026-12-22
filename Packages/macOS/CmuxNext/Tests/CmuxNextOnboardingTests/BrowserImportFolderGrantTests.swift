@@ -95,18 +95,13 @@ import Testing
         let grants = Self.grants(home)
         let fork = home.appending(path: "Library/Application Support/FixtureFork", directoryHint: .isDirectory)
         try FileManager.default.copyItem(at: grants.folder(.chrome), to: fork)
+        let slack = home.appending(path: "Library/Application Support/Slack", directoryHint: .isDirectory)
+        try FileManager.default.copyItem(at: fork, to: slack)
         let services = MockOnboardingServices()
-        var row = try #require(ImportBrowser.chrome.row)
-        row.id = "found.fixturefork"
-        row.name = "FixtureFork"
-        row.dataDirectories = ["Library/Application Support/FixtureFork"]
-        row.profiles = .chromiumLocalState
-        let browser = ImportBrowser(row: row)
-        var embeddedRow = row
-        embeddedRow.id = "found.slack"
-        embeddedRow.name = "Slack"
-        let embedded = ImportBrowser(row: embeddedRow)
-        services.awaitingAccess = grants.awaiting() + [browser, embedded]
+        services.awaitingAccess = grants.awaiting()
+        let browser = try #require(services.awaitingAccess.first { $0.rawValue == "found.fixturefork" })
+        let embedded = try #require(services.awaitingAccess.first { $0.rawValue == "found.slack" })
+        #expect(embedded.kind == .appWithEmbeddedBrowser)
         let model = OnboardingModel(services: services, step: .importData)
         let setup = SetupModalState(model: model)
         defer { setup.stop() }
@@ -114,12 +109,14 @@ import Testing
         let step = model.importer
         await Self.until { step.phase == .ready }
         #expect(step.awaitingAccess.contains(.chrome))
-        #expect(step.awaitingAccess.contains(browser))
+        #expect(step.awaitingAccess.filter { $0 == browser }.count == 1)
         #expect(!step.awaitingAccess.contains(embedded))
         #expect(step.profiles.isEmpty)
 
         try grants.grant(fork, for: browser)
-        services.sources = grants.detect() + [BrowserSource(browser: embedded, appURL: nil, profiles: [Self.profile(embedded, passwords: .absent)])]
+        try grants.grant(slack, for: embedded)
+        services.sources = grants.detect()
+        #expect(services.sources.contains { $0.browser == embedded })
         services.awaitingAccess = grants.awaiting()
         services.grantsAccess = true
         let provider = SetupModalPageProvider(state: setup)
@@ -133,6 +130,51 @@ import Testing
         #expect(step.profiles.map(\.displayName) == ["Work"])
         #expect(services.plans.isEmpty)
         setup.advancePrimary()
+        await Self.until { !services.plans.isEmpty }
+        #expect(services.plans.first?.items.map { $0.profile.browser } == [browser])
+    }
+
+    @Test func discoveryUsesAppIdentityEvenWhenDisplayNamesAreMisleading() throws {
+        let home = try Self.chromeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let chrome = Self.grants(home).folder(.chrome)
+        for (folder, bundle, label) in [("Fork", "example.fork", "Slack"), ("Chat", "com.tinyspeck.slackmacgap", "Fork")] {
+            try FileManager.default.copyItem(at: chrome, to: home.appending(path: "Library/Application Support/\(folder)"))
+            let contents = home.appending(path: "\(folder).app/Contents", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": bundle, "CFBundleDisplayName": label]
+            try PropertyListEncoder().encode(info).write(to: contents.appending(path: "Info.plist"))
+        }
+        let environment = ImportEnvironment(homeDirectory: home, locateApp: { _ in nil },
+                                            locateAppNamed: { home.appending(path: "\($0).app", directoryHint: .isDirectory) })
+        let found = BrowserSourceDiscovery(environment: environment).browsers()
+        let fork = try #require(found.first { $0.rawValue == "found.fork" })
+        let chat = try #require(found.first { $0.rawValue == "found.chat" })
+        #expect(fork.displayName == "Slack")
+        #expect(chat.displayName == "Fork")
+        #expect(ImportStepModel.isSetupBrowser(fork, nil))
+        #expect(!ImportStepModel.isSetupBrowser(chat, nil))
+    }
+
+    @Test func immersiveImportKeepsDiscoveredProfileWithoutAnInstalledApp() async throws {
+        let home = try Self.chromeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let grants = Self.grants(home)
+        let fork = home.appending(path: "Library/Application Support/FixtureFork", directoryHint: .isDirectory)
+        try FileManager.default.copyItem(at: grants.folder(.chrome), to: fork)
+        let browser = try #require(grants.awaiting().first { $0.rawValue == "found.fixturefork" })
+        try grants.grant(fork, for: browser)
+        let services = MockOnboardingServices()
+        services.sources = grants.detect()
+        let model = OnboardingModel(services: services, step: .importData)
+        let state = ImmersiveOnboardingState(model: model, host: nil)
+        state.stage = .importData
+        let provider = ImmersiveOnboardingPageProvider(state: state, surface: .overlay)
+        let context = PageCallContext(page: "cmux.onboarding.immersive", userGesture: true, gestureEvent: 1)
+        _ = try await provider.call("cmux.onboarding.immersive", params: ["action": "importDetect"], context: context)
+        await Self.until { model.importer.phase == .ready }
+        #expect(model.importer.profiles.map(\.browser) == [browser])
+        _ = try await provider.call("cmux.onboarding.immersive", params: ["action": "importStart"], context: context)
         await Self.until { !services.plans.isEmpty }
         #expect(services.plans.first?.items.map { $0.profile.browser } == [browser])
     }
