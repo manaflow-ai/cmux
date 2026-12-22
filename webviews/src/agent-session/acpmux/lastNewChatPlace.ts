@@ -71,10 +71,12 @@ function defaultMachinePlace(
 ): PickedPlace | undefined {
   if (typeof defaultMachine !== "string" || !peers) return undefined;
   const trimmed = defaultMachine.trim();
-  if (!trimmed || RESERVED_DEFAULT_MACHINES.has(trimmed.toLowerCase())) return undefined;
-  const matched =
-    peers.find((peer) => peer === trimmed) ?? peers.find((peer) => peer.toLowerCase() === trimmed.toLowerCase());
-  return matched ? { kind: "machine", peer: matched } : undefined;
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || RESERVED_DEFAULT_MACHINES.has(lower)) return undefined;
+  const exact = peers.find((peer) => peer === trimmed);
+  if (exact) return { kind: "machine", peer: exact };
+  const matches = peers.filter((peer) => peer.toLowerCase() === lower);
+  return matches.length === 1 ? { kind: "machine", peer: matches[0]! } : undefined;
 }
 
 /// The machine a new New Tab page starts on by the last pick (falling back to the daemon's
@@ -90,6 +92,12 @@ export function pickedStartMachine(
 ): string | undefined {
   const effective = place ?? defaultMachinePlace(defaultMachine, peers);
   if (effective?.kind !== "machine" || runDefault === "cloud") return undefined;
-  if (!peers?.includes(effective.peer) || peerConnected?.[effective.peer] === false) return undefined;
+  if (
+    !peers?.includes(effective.peer) ||
+    (peerConnected !== undefined &&
+      Object.hasOwn(peerConnected, effective.peer) &&
+      peerConnected[effective.peer] === false)
+  )
+    return undefined;
   return effective.peer;
 }

@@ -2783,6 +2783,7 @@ export class AcpmuxDirectClient {
     this.origin = "pending";
     this.ownerCloud = false;
     this.peerEvents.configure(undefined);
+    this.defaultMachine = null;
     // Reconnect owns the copy's attach; a back-row waits (`copyBack`), no double.
     if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
     // Earlier copy attaches defer to this on failure.

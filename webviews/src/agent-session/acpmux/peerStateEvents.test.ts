@@ -501,3 +501,39 @@ test("defaultMachine from _acpmux/peers lands on snapshot, clears when omitted/n
     f.client.close();
   }
 });
+
+test("reconnect resets defaultMachine before the new snapshot lands and stays null if omitted", async () => {
+  const f = await fixture("local");
+  let reconnect: (() => void) | undefined;
+  const timer = spyOn(dom.window, "setTimeout").mockImplementation((run) => {
+    if (typeof run === "function") reconnect = () => run();
+    return 1;
+  });
+  try {
+    f.setPeersDefaultMachine("studio-mac");
+    f.setStatusDefaultMachine("studio-mac");
+    await f.readSnapshotAndEmit();
+    expect(f.latest().defaultMachine).toBe("studio-mac");
+
+    // On reconnect, the new daemon omits defaultMachine and its reads are held initially.
+    const old = f.socket();
+    f.setPeersDefaultMachine(undefined);
+    f.setStatusDefaultMachine(undefined);
+    const resumeStatus = f.hold("_acpmux/status");
+    const resumePeers = f.hold("_acpmux/peers");
+    old.onclose?.();
+    expect(reconnect).toBeDefined();
+    reconnect!();
+    // Immediately after reconnect starts, the old connection's defaultMachine is already cleared.
+    expect((f.client as unknown as { defaultMachine: string | null }).defaultMachine).toBeNull();
+
+    f.peers([{ name: "studio-mac", state: "connected", lastSeen: null, error: null }]);
+    resumeStatus();
+    resumePeers();
+    await f.waitForState("connected");
+    expect(f.latest().defaultMachine).toBeNull();
+  } finally {
+    timer.mockRestore();
+    f.client.close();
+  }
+});

@@ -135,4 +135,12 @@ test("pickedStartMachine falls back to a connected defaultMachine peer only when
   expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, undefined)).toBeUndefined();
   expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, null)).toBeUndefined();
   expect(pickedStartMachine(undefined, "local", ["build-box"], { "build-box": true }, "   ")).toBeUndefined();
+
+  // Ambiguous case-insensitive peer names fail closed, while an exact match still wins.
+  expect(pickedStartMachine(undefined, "local", ["Build-Box", "build-box"], undefined, "BUILD-BOX")).toBeUndefined();
+  expect(pickedStartMachine(undefined, "local", ["Build-Box", "build-box"], undefined, "build-box")).toBe("build-box");
+
+  // Prototype properties on peerConnected are ignored (Object.hasOwn guard).
+  const inherited = Object.create({ "build-box": false }) as Record<string, boolean>;
+  expect(pickedStartMachine(undefined, "local", ["build-box"], inherited, "build-box")).toBe("build-box");
 });
