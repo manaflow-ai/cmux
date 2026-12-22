@@ -16,7 +16,9 @@ import Foundation
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, card, footer, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, footer, error
+        /// An edited-files card: its head, or one of its files.
+        case card(file: Bool)
 
         init(_ row: AgentPaneMetalPageRow?) {
             guard let row else { self = .none; return }
@@ -30,8 +32,8 @@ nonisolated struct AgentPaneMetalPageItem {
             case .head: self = .head(open: row.open == true)
             case .note where row.trailing == true: self = .trailing
             case .line, .live, .received, .body, .note: self = .line
-            case .diff: self = row.joins == true ? .card : .file
-            case .edit: self = .card
+            case .diff: self = row.joins == true ? .card(file: true) : .file
+            case .edit: self = .card(file: false)
             case .footer: self = .footer
             case .error: self = .error
             case .end: self = .none
@@ -124,7 +126,7 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     private var file: TranscriptItem {
-        let flags = [(row.open != true, "f"), (row.wrap == true, "w"), (row.wrap == nil, "n"), (row.joins == true, "c"), (row.more == true, "j"), (row.toggle == nil, "s"),
+        let flags = [(row.open != true, "f"), (row.wrap == true, "w"), (row.wrap == nil, "n"), (row.joins == true, "c"), (row.joins == true && above == .card(file: true), "l"), (row.more == true, "j"), (row.toggle == nil, "s"),
                      (row.inset == true, "i")]
         var patch = Array((row.text ?? "").utf8)
         if patch.last == UInt8(ascii: "\n") { patch.removeLast() }

@@ -136,6 +136,10 @@ public final class TranscriptViewport {
         let screen = document.top(of: before) - offset
         edit()
         guard let after = row(id) else { return }
+        // A file in a stack keeps its place there: its name may be held at the stack's top.
+        if let box = document.heights.innermostBox(of: after), box.rule.pins != nil {
+            document.holdInBox(after, at: screen - (box.top - offset))
+        }
         let top = document.top(of: after) - screen
         // Whether the view is still at the bottom is read off laid-out heights, not estimates: from the row to just
         // past the view's foot, what the next frame draws anyway. A replaced row's estimate can be far under its
@@ -257,6 +261,16 @@ public final class TranscriptViewport {
         public var bands: [PageHeights.Band] = []
         /// The thumbs of the boxes this is the last block of on screen, drawn over everything in them.
         public var thumbs: [BoxThumb] = []
+        /// The feet of the cards (``ScrollBoxRule/card``) this is the last block of on screen.
+        public var feet: [CardFoot] = []
+
+        /// A card's foot over what its box shows there: the corners' height of it, `bottom` from the viewport's top, in the
+        /// boxes around the card's.
+        public struct CardFoot {
+            public var card: ScrollBoxRule.Card
+            public var bottom: Double
+            public var bands: [PageHeights.Band]
+        }
 
         public struct BoxThumb {
             /// From the viewport's top.
@@ -317,6 +331,9 @@ public final class TranscriptViewport {
         }
         for index in visible.indices {
             for (depth, band) in visible[index].bands.enumerated() {
+                if let card = band.card, index + 1 == visible.count || !visible[index + 1].bands.contains(where: { $0.card == card && $0.bottom == band.bottom }) {
+                    visible[index].feet.append(.init(card: card, bottom: band.bottom, bands: Array(visible[index].bands[(depth + 1)...])))
+                }
                 guard let thumb = band.thumb,
                       index + 1 == visible.count || !visible[index + 1].bands.contains(where: { $0.thumb?.key == thumb.key }) else { continue }
                 let ink = sideways.ink(of: thumb.key, thumb.bar)

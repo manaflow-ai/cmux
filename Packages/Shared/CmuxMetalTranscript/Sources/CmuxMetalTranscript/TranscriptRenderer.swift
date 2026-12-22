@@ -26,6 +26,9 @@ struct QuadBand: Equatable {
     static let open = SIMD4<Float>(-1e6, 1e6, 0, 0)
     var inner = QuadBand.open
     var outer = QuadBand.open
+    /// The card whose foot the box is (``ScrollBoxRule/Card``), its corners round: left and right edge, radius, foot. Radius 0:
+    /// none.
+    var card = SIMD4<Float>.zero
 }
 
 /// Draws a viewport's visible blocks into a CAMetalLayer: one instanced draw for every rectangle and glyph, one
@@ -292,7 +295,11 @@ final class TranscriptRenderer {
             return SIMD4(((Float(band.top - (fades ? band.over : 0)) + shift) * scale).rounded(), ((Float(band.bottom) + shift) * scale).rounded(),
                          Float(band.fadeTop) * faded, Float(band.fadeBottom) * faded)
         }
-        let band = QuadBand(inner: edges(inner), outer: boxes.dropFirst().first.map(edges) ?? QuadBand.open)
+        var band = QuadBand(inner: edges(inner), outer: boxes.dropFirst().first.map(edges) ?? QuadBand.open)
+        if let box = boxes.prefix(2).first(where: { $0.card != nil }), let card = box.card {
+            let across = Self.pixels(Float(card.left) * scale, Float(card.right) * scale, snaps: true)
+            band.card = SIMD4(across.at, across.at + across.length, Float(card.radius) * scale, ((Float(box.bottom) + shift) * scale).rounded())
+        }
         // A box's blocks come one after another, each with quads that fade and quads that do not.
         for index in stride(from: bands.count - 1, through: max(1, bands.count - 4), by: -1) where bands[index] == band {
             return kind | UInt32(index) << 8
@@ -347,7 +354,8 @@ final class TranscriptRenderer {
             // block's top can differ by a pixel's part. A slice that runs on into the next block (a card's middle,
             // square at its foot) meets that top exactly; it showed the page as a 1 px line through a code card
             // (verify 627660d 3-code-stray-line).
-            let step = position + 1 < visible.count && visible[position + 1].index > block.index
+            // Under a block held at its box's top the lines start at its foot, wherever theirs are.
+            let step = position + 1 < visible.count && visible[position + 1].index > block.index && visible[position + 1].bands.first?.underPin != true
                 ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
             let cut = held(0, in: block, fades: false, shift: shift, scale: scale)
             let faded = held(0, in: block, fades: true, shift: shift, scale: scale)
@@ -356,6 +364,8 @@ final class TranscriptRenderer {
             let slide = block.block.sideways?.shared == nil ? box : Slide()
             let mask = SIMD4(0, box.clip.y, 0, box.clip.w)
             let pointing = overlay.pointing(at: block.index)
+            // A card cut short by its box ends at the box's foot, not where its last line would close it.
+            let cutShort = block.bands.contains { $0.card != nil }
             for rect in block.block.rects where rect.isDrawn(pointing: pointing) {
                 let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
@@ -363,9 +373,19 @@ final class TranscriptRenderer {
                 let down = Self.pixels((top + Float(rect.rect.minY)) * scale, (top + Float(rect.rect.maxY) + (joins ? step : 0)) * scale, snaps: snaps)
                 instances.append(QuadInstance(
                     origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length),
-                    uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
+                    uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: cutShort && rect.corners == 12 ? 0 : UInt32(rect.corners),
                     kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
+            }
+            // Its ring there, around the corners.
+            for foot in block.feet {
+                let card = foot.card, radius = Float(card.radius) * scale, bottom = ((Float(foot.bottom) + shift) * scale).rounded()
+                let across = Self.pixels(Float(card.left) * scale, Float(card.right) * scale, snaps: true)
+                let rows = PageHeights.Band(top: foot.bottom - card.radius * 0.8, bottom: foot.bottom)
+                instances.append(QuadInstance(
+                    origin: SIMD2(across.at, bottom - 3 * radius), size: SIMD2(across.length, 3 * radius), uv: .zero, color: .zero, radius: radius,
+                    corners: 12, kind: held(2, in: ([rows] + foot.bands)[...], fades: false, shift: shift, scale: scale), stroke: scale,
+                    strokeColor: color(card.ring)))
             }
         }
         // What lies over the rectangles, its own block's and any its block hangs over.

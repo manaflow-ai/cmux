@@ -18,10 +18,12 @@ enum TranscriptShaders {
         float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade (below 0: an even one); right 0: none
     };
 
-    // The boxes a run scrolls in: each one's top and bottom edge, and each edge's fade, in pixels.
+    // The boxes a run scrolls in: each one's top and bottom edge, and each edge's fade, in pixels; and the card whose foot
+    // one is: its left and right edge, the radius of its corners there (0: none) and its foot.
     struct Band {
         float4 inner;
         float4 outer;
+        float4 card;
     };
 
     struct Uniforms {
@@ -43,6 +45,7 @@ enum TranscriptShaders {
         float4 clip [[flat]];
         float4 inner [[flat]];
         float4 outer [[flat]];
+        float4 card [[flat]];
     };
 
     vertex Fragment transcript_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -77,6 +80,7 @@ enum TranscriptShaders {
         out.clip = i.clip;
         out.inner = band.inner;
         out.outer = band.outer;
+        out.card = band.card;
         return out;
     }
 
@@ -110,6 +114,12 @@ enum TranscriptShaders {
         float top = band.z > 0 ? clamp((y - band.x) / band.z, 0.0, 1.0) : 1.0;
         float bottom = band.w > 0 ? clamp((band.y - y) / band.w, 0.0, 1.0) : 1.0;
         return top * bottom;
+    }
+
+    // How much shows at `p` in the round corners of a card's foot.
+    float corner_ink(float2 p, float4 card) {
+        float2 q = float2(max(card.x + card.z - p.x, p.x - (card.y - card.z)), p.y - (card.w - card.z));
+        return card.z > 0 && q.x > 0 && q.y > 0 ? clamp(0.5 - (length(q) - card.z), 0.0, 1.0) : 1.0;
     }
 
     float4 quad_ink(Fragment in, texture2d<float> mono, texture2d<float> colorAtlas, texture2d<float> image) {
@@ -157,7 +167,7 @@ enum TranscriptShaders {
                                         texture2d<float> colorAtlas [[texture(1)]],
                                         texture2d<float> image [[texture(2)]]) {
         float4 ink = quad_ink(in, mono, colorAtlas, image);
-        ink *= band_ink(in.position.y, in.inner) * band_ink(in.position.y, in.outer);
+        ink *= band_ink(in.position.y, in.inner) * band_ink(in.position.y, in.outer) * corner_ink(in.position.xy, in.card);
         if (in.clip.y <= 0) return ink;
         return ink * edge_ink(in.position.x - in.clip.x, in.clip.z) * edge_ink(in.clip.y - in.position.x, in.clip.w);
     }

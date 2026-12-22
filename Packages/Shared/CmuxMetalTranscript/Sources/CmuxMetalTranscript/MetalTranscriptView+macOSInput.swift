@@ -26,7 +26,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         let line: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
         let notch = event.phase.isEmpty && event.momentumPhase.isEmpty
         wheel(by: CGVector(dx: event.scrollingDeltaX * line, dy: event.scrollingDeltaY * line), at: point(event),
-              begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]))
+              begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]), notch: notch)
     }
 
     /// What a wheel gesture scrolls.
@@ -36,8 +36,11 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     /// One wheel event at `point`. A gesture scrolls one thing to its end, momentum included, picked by the way it first
     /// moves, as Chromium latches one: a sideways swipe over a table or card with more past its edge scrolls that, one up
-    /// or down over a long output, diff or run of calls with more that way scrolls it, anything else the transcript. `begins`: a new gesture, or a wheel's notch (Shift turns those sideways).
-    func wheel(by delta: CGVector, at point: CGPoint, begins: Bool) {
+    /// or down over a long output, diff or run of calls with more that way scrolls it, anything else the transcript. Over an
+    /// edited-files card's files a gesture moves the transcript until the card is in view, then the files, then the
+    /// transcript again (``TranscriptViewport/splitWheel(_:over:)``). `begins`: a new gesture, or a wheel's `notch` (Shift
+    /// turns those sideways).
+    func wheel(by delta: CGVector, at point: CGPoint, begins: Bool, notch: Bool = false) {
         if begins { wheelTarget = nil }
         if wheelTarget == nil, delta != .zero {
             let box = abs(delta.dx) > abs(delta.dy) ? surface.viewport.sidewaysBox(at: point) : nil
@@ -48,7 +51,15 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.scrollSideways(surface.viewport.sidewaysBox(at: point).flatMap { $0.key == hit.key ? $0 : nil } ?? hit,
                                    by: -delta.dx)
         } else if case .run(let key) = wheelTarget {
-            surface.scrollBox(key, by: -Double(delta.dy))
+            if let split = surface.viewport.splitWheel(-Double(delta.dy), over: key) {
+                // A notch moves one thing.
+                let whole = notch && (split.bring != 0 || split.box == 0)
+                surface.scroll(by: whole ? -Double(delta.dy) : split.bring)
+                if !whole { surface.scrollBox(key, by: split.box) }
+                if !notch { surface.scroll(by: split.after) }
+            } else {
+                surface.scrollBox(key, by: -Double(delta.dy))
+            }
         } else {
             surface.scroll(by: -Double(delta.dy))
         }

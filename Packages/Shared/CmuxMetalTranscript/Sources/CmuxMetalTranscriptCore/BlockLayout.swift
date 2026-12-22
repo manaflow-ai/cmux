@@ -101,6 +101,8 @@ public struct BlockLayoutContext {
     public var runWidth: CGFloat = 0
     /// The block is a line of an output taller than its box (``ScrollBoxRule``), whose scrollbar takes room beside it.
     public var boxed = false
+    /// How tall the page is (CSS `100vh`), which some boxes are a part of; 0: not known.
+    public var pageHeight: CGFloat = 0
     /// The time the block is laid out at (ms since 1970, the document's ``TranscriptDocument/clock``): words that
     /// read the time (a message's age) read this one.
     public var now: Double = 0

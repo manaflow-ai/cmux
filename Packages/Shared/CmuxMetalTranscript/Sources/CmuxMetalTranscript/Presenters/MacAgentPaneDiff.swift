@@ -12,7 +12,7 @@ import Foundation
 ///
 /// The card's title carries what its blocks cannot see (a block is laid out with only its own line), unit-separated:
 /// the words of its row, `+N`, `-M`, the flags (`f`: the reader folded the file to its row; `w`: its lines wrap; `c`: it
-/// goes on in the card of the row above it; `j`: another file follows it there; `s`: it never folds; `i`: it is one of a
+/// goes on in the card of the row above it; `j`: another file follows it there; `l`: another is over it there, and a line between them; `s`: it never folds; `i`: it is one of a
 /// group's; `n`: it has no Wrap lines), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
 /// no line.
 extension MacAgentPanePresenter {
@@ -37,9 +37,10 @@ extension MacAgentPanePresenter {
         func band(_ y: CGFloat, _ height: CGFloat, _ color: MacColor) -> PlacedRect {
             PlacedRect(rect: CGRect(x: frame.left, y: top + head + y, width: frame.right - frame.left, height: height), color: color.index)
         }
-        var rects = [band(-1, 1, .cardRing)]
+        var rects = [band(-1, flags.contains("l") ? 0 : 1, .cardRing)]
         // In the edited-files card the row covers the card's ring.
         if frame.shared, !folded || flags.contains("j") { rects.append(band(0, 32, .editCard)) }
+        if flags.contains("l") { rects.append(band(0, 1, .cardRing)) }
         if !folded { rects.append(band(31, 1, .cardRing)) }
         // A row of its own reads the page's words for the file; an edited-files card of one file, its path.
         let path = Self.editPath(item), name = MacAgentPaneMarks.isFile(item) ? parts.first.map(String.init) ?? path : path

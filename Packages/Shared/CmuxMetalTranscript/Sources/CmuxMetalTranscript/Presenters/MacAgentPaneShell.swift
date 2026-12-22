@@ -225,7 +225,9 @@ extension MacAgentPanePresenter {
     }
 
     /// The box an opened run of calls scrolls in once it is over 224 px tall (conversation.css `.cv-run-scroll`): faded 24 px
-    /// at each edge with more past it, and at its newest line while one of its calls runs.
+    /// at each edge with more past it, and at its newest line while one of its calls runs. An edited-files card's files are
+    /// one stack, 60% of the page tall at most (EditedFilesCard.css `.acpmux-edited-stack`): each file's name stays at its top
+    /// while its lines go clear under it.
     public func runs(_ item: TranscriptItem) -> [String] { MacAgentPaneMarks.runs(item) }
 
     public func runBox(after opening: TranscriptItem?, context: BlockLayoutContext) -> ScrollBoxRule {
@@ -233,10 +235,17 @@ extension MacAgentPanePresenter {
         var rule = ScrollBoxRule(height: 224)
         rule.left = Double(col.left)
         rule.right = Double(col.right)
+        rule.bar = ScrollBoxRule.Bar(width: 7, right: 3, ends: 3, least: 26, timing: .overlay, color: MacColor.overlayThumb.index)
+        if let opening, MacAgentPaneMarks.isEdit(opening) {
+            rule.height = context.pageHeight > 0 ? 0.6 * Double(context.pageHeight) : .infinity
+            rule.pins = 12
+            rule.card = .init(left: rule.left, right: rule.right, radius: 10, ring: MacColor.editCardEdge.index,
+                              head: Double(Self.editHead(col.right - col.left)))
+            return rule
+        }
         rule.fadeTop = 24
         rule.fadeBottom = 24
         rule.fadesAll = true
-        rule.bar = ScrollBoxRule.Bar(width: 7, right: 3, ends: 3, least: 26, timing: .overlay, color: MacColor.overlayThumb.index)
         rule.follows = opening.flatMap(MacAgentPanePageRow.init)?.follows == true
         return rule
     }

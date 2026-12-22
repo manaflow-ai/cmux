@@ -13,6 +13,8 @@ struct PageHeightsTests {
         var heights: [Int] = []
         /// Each call's lines, and the runs of calls around them.
         var lines: [ScrollBox] = [], runs: [ScrollBox] = []
+        /// Each call's first block.
+        var starts: [Int] = []
 
         func rows(_ offset: (String) -> Double?) -> [Row] {
             let plain = heights.indices.flatMap { block in (0..<heights[block]).map { Row(block: block, within: $0) } }
@@ -25,7 +27,14 @@ struct PageHeightsTests {
                     let head = Int(box.rule.head), foot = Int(box.rule.foot), height = Int(box.rule.height)
                     guard at - start - head - foot > height else { out += rows[start..<at]; continue }
                     let from = start + head + Int(offset(box.key) ?? 0)
-                    out += rows[start..<start + head] + rows[from..<from + height] + rows[(at - foot)..<at]
+                    var shown = Array(rows[from..<from + height])
+                    // A section that began over the box keeps its first block at the top, up to its own end.
+                    if box.rule.pins != nil, let section = box.sections.first(where: { $0.contains(rows[from].block) }) {
+                        let inside = rows.indices.filter { section.contains(rows[$0].block) }
+                        let block = section.lowerBound, held = min(from, inside.last! + 1 - heights[block])
+                        if held > inside.first! { for index in from..<min(from + height, held + heights[block]) { shown[index - from] = Row(block: block, within: index - held) } }
+                    }
+                    out += rows[start..<start + head] + shown + rows[(at - foot)..<at]
                 }
                 return out + rows[at...]
             }
@@ -50,11 +59,17 @@ struct PageHeightsTests {
             guard let start = run else { return }
             var rule = ScrollBoxRule(height: 60)
             rule.fadesAll = true
-            page.runs.append(ScrollBox(key: "run-\(start)", blocks: start..<page.heights.count, rule: rule))
+            // Every other run holds its calls' first blocks in view, as an edited-files card its files' names.
+            if start % 2 == 0 { rule.pins = 12 }
+            var box = ScrollBox(key: "run-\(start)", blocks: start..<page.heights.count, rule: rule)
+            let starts = page.starts.filter { $0 >= start }
+            box.sections = starts.indices.map { starts[$0]..<($0 + 1 < starts.count ? starts[$0 + 1] : page.heights.count) }
+            page.runs.append(box)
             run = nil
         }
         for _ in 0..<calls {
             if Int.random(in: 0..<4, using: &random) == 0 { close(&page) } else if run == nil, Bool.random(using: &random) { run = page.heights.count }
+            page.starts.append(page.heights.count)
             page.heights.append([0, 12, 32].randomElement(using: &random)!)
             guard Bool.random(using: &random) else { continue }
             let first = page.heights.count
@@ -127,8 +142,13 @@ struct PageHeightsTests {
                 let keep = max(1, count - Int.random(in: 1...6, using: &random))
                 page.heights.removeLast(count - keep)
                 func cut(_ boxes: [ScrollBox]) -> [ScrollBox] {
-                    boxes.filter { $0.blocks.lowerBound < keep }.map { ScrollBox(key: $0.key, blocks: $0.blocks.clamped(to: 0..<keep), rule: $0.rule) }
+                    boxes.filter { $0.blocks.lowerBound < keep }.map { box in
+                        var cut = ScrollBox(key: box.key, blocks: box.blocks.clamped(to: 0..<keep), rule: box.rule)
+                        cut.sections = box.sections.filter { $0.lowerBound < keep }.map { $0.clamped(to: 0..<keep) }
+                        return cut
+                    }
                 }
+                page.starts.removeAll { $0 >= keep }
                 page.lines = cut(page.lines)
                 page.runs = cut(page.runs)
                 heights.removeLast(count - keep)

@@ -27,6 +27,8 @@ public final class TranscriptDocument {
     var lineRuns = LineRuns()
     /// The outputs taller than their boxes, by item (``TranscriptPresenter/overflowsBox(_:lines:context:)``).
     private var boxed: Set<String> = []
+    /// Whether a box holds its sections' first blocks (``ScrollBoxRule/pins``), as tall as a part of the page.
+    private(set) var hasStacks = false
     /// The time layout reads (ms since 1970; a test sets its own).
     public var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 
@@ -239,9 +241,18 @@ public final class TranscriptDocument {
 
     // MARK: Boxes
 
+    /// How tall the page is (CSS `100vh`): boxes that are a part of it are fitted again. Whether there are any.
+    func setPageHeight(_ height: CGFloat) {
+        guard height != context.pageHeight else { return }
+        context.pageHeight = height
+        if hasStacks { foldBoxes(from: 0) }
+    }
+
     /// Folds the runs that show in a box of their own height, from the first block an edit touched. Every edit ends here.
-    func foldBoxes() {
-        var from = blocks.count, first = items.count
+    /// `start`: from there at least.
+    func foldBoxes(from start: Int = .max) {
+        var from = min(start, blocks.count), first = items.count
+        if from == 0 { hasStacks = false }
         while true {
             from = heights.unfold(from: from)
             guard from < blocks.count else { break }
@@ -266,6 +277,11 @@ public final class TranscriptDocument {
                     let rule = presenter.runBox(after: index > 0 ? items[index - 1] : nil, context: context)
                     runs[depth].append(ScrollBox(key: key, blocks: range, rule: rule))
                 }
+                // Each file of an edited-files card keeps its name in view.
+                let last = runs[depth].count - 1
+                guard runs[depth][last].rule.pins != nil else { continue }
+                hasStacks = true
+                if item.kind == .diff, !range.isEmpty { runs[depth][last].sections.append(range) }
             }
         }
         heights.fold([lines] + runs.reversed())
@@ -291,6 +307,9 @@ public final class TranscriptDocument {
     /// Scrolls box `key` (``PageHeights/boxes(at:x:)``) by `delta`. Returns whether it moved.
     @discardableResult
     public func scrollBox(_ key: String, by delta: Double) -> Bool { heights.scroll(key, by: delta) }
+
+    /// Scrolls the box around block `index` so it stands `y` under the box's top.
+    func holdInBox(_ index: Int, at y: Double) { heights.hold(index, at: y) }
 
     /// Scrolls the boxes block `index` is in just far enough to show it.
     @discardableResult

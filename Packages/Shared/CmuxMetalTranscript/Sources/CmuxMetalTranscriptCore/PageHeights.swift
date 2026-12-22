@@ -23,6 +23,25 @@ public struct ScrollBoxRule: Sendable, Equatable {
     public var left = 0.0, right = Double.infinity
     /// The thumb that shows while the box scrolls.
     public var bar: Bar?
+    /// Each of the run's sections (``ScrollBox/sections``) keeps its first block at the box's top while the rest passes under
+    /// it (`position: sticky`), going clear there over this many points. nil: the box has none.
+    public var pins: Double?
+    /// The card the box fills to its foot.
+    public var card: Card?
+
+    /// A card whose foot a box is: while more lies past it, what shows is cut to the card's round corners and the card's
+    /// ring drawn over it there.
+    public struct Card: Sendable, Equatable {
+        public var left: Double, right: Double, radius: Double
+        public var ring: ColorIndex
+        /// How much of the card stands over the box. A wheel over the box first moves the transcript until the whole card is
+        /// in view, and goes on to it past the box's end (stackWheel.ts).
+        public var head: Double
+
+        public init(left: Double, right: Double, radius: Double, ring: ColorIndex, head: Double) {
+            self.left = left; self.right = right; self.radius = radius; self.ring = ring; self.head = head
+        }
+    }
 
     /// A scrollbar's thumb at a box's right edge.
     public struct Bar: Sendable, Equatable {
@@ -47,6 +66,18 @@ public struct ScrollBox: Sendable, Equatable {
     public var key: String
     public var blocks: Range<Int>
     public var rule: ScrollBoxRule
+    /// The parts of the run whose first block stays at the box's top (``ScrollBoxRule/pins``), in order.
+    public var sections: [Range<Int>] = []
+
+    /// The section block `block` is in.
+    func section(holding block: Int) -> Range<Int>? {
+        var low = 0, high = sections.count
+        while low < high {
+            let middle = (low + high) / 2
+            if sections[middle].upperBound <= block { low = middle + 1 } else { high = middle }
+        }
+        return low < sections.count && sections[low].contains(block) ? sections[low] : nil
+    }
 
     public init(key: String, blocks: Range<Int>, rule: ScrollBoxRule) {
         self.key = key; self.blocks = blocks; self.rule = rule
@@ -116,6 +147,25 @@ public struct PageHeights: Sendable {
     public var total: Double { page.total }
 
     private var page: HeightIndex { levels.last?.index ?? own }
+
+    /// A section's first block held at its box's top, in the space the box's level folds.
+    private struct Pin {
+        var section: Range<Int>
+        /// Where it stands now, and where it would unheld.
+        var top: Double, own: Double
+        var height: Double
+        var foot: Double { top + height }
+    }
+
+    /// The block held at the top of `placed`: its section's, once it has scrolled past there, and no lower than its end.
+    private func pin(_ placed: Placed, _ level: Int) -> Pin? {
+        guard placed.scrolls, placed.box.rule.pins != nil else { return nil }
+        let index = under(level), edge = index.top(placed.box.blocks.lowerBound) + placed.box.rule.head + placed.offset
+        guard let section = placed.box.section(holding: index.block(at: edge).index) else { return nil }
+        let own = index.top(section.lowerBound), height = index.height(section.lowerBound)
+        let top = min(edge, index.top(section.upperBound) - height)
+        return top > own ? Pin(section: section, top: top, own: own, height: height) : nil
+    }
 
     /// The index box level `level` folds: the blocks' own for the innermost.
     private func under(_ level: Int) -> HeightIndex { level == 0 ? own : levels[level - 1].index }
@@ -267,6 +317,7 @@ public struct PageHeights: Sendable {
                 y = to.top(entry) + y - from.top(entry)
                 continue
             }
+            if let pin = pin(placed, level), pin.section.lowerBound == entry { y += pin.top - pin.own }
             entry = placed.box.blocks.lowerBound
             let within = y - from.top(entry)
             // The first block's own top is the box's; one further in shows as far down as the box is scrolled to it.
@@ -291,7 +342,9 @@ public struct PageHeights: Sendable {
             let y = entry == blocks.lowerBound ? within : within + placed.shown
             if y < rule.head { return (blocks.lowerBound, y) }
             if y >= rule.head + rule.height { return (last, own.height(last) - rule.foot + y - rule.head - rule.height) }
-            return locate(under(level).top(blocks.lowerBound) + y + placed.offset, depth: level)
+            let inside = under(level).top(blocks.lowerBound) + y + placed.offset
+            if let pin = pin(placed, level), inside < pin.foot { return (pin.section.lowerBound, inside - pin.top) }
+            return locate(inside, depth: level)
         }
         return (entry, within)
     }
@@ -305,6 +358,10 @@ public struct PageHeights: Sendable {
         public var fadesAll = false
         /// The box's thumb, where the box is scrolled now.
         public var thumb: Thumb?
+        /// The card whose foot this is, while more lies past it.
+        public var card: ScrollBoxRule.Card?
+        /// Its top is the foot of a block held at the box's top (``ScrollBoxRule/pins``); the box is the next band.
+        public var underPin = false
     }
 
     /// A box's thumb (``ScrollBoxRule/Bar``), from the box's top.
@@ -373,12 +430,31 @@ public struct PageHeights: Sendable {
         if top - over < to, bottom > from {
             let band = Band(top: top, bottom: bottom, over: over, fadeTop: placed.offset > 1 ? rule.fadeTop : 0,
                             fadeBottom: placed.offset < placed.reach - 1 ? rule.fadeBottom : 0, fadesAll: rule.fadesAll,
-                            thumb: placed.thumb)
-            walk(level, blocks, shift: y - under(level).top(blocks.lowerBound) - placed.offset, max(from, top - over), min(to, bottom),
-                 [band] + bands, into: &out)
+                            thumb: placed.thumb, card: placed.offset < placed.reach - 0.5 ? rule.card : nil)
+            let shift = y - under(level).top(blocks.lowerBound) - placed.offset, low = max(from, top - over), high = min(to, bottom)
+            if let pin = pin(placed, level) {
+                show(pin, placed, level, shift: shift, low, high, band, bands, into: &out)
+            } else {
+                walk(level, blocks, shift: shift, low, high, [band] + bands, into: &out)
+            }
         }
         if rule.foot > 0, bottom < to, bottom + rule.foot > from {
             out.append(Piece(index: last, top: bottom + rule.foot - own.height(last), bands: [Band(top: bottom, bottom: bottom + rule.foot)] + bands))
+        }
+    }
+
+    /// What shows between `low` and `high` in a box that holds a block at its top: that block, the rest of its section from
+    /// its foot on, then what follows the section.
+    private func show(_ pin: Pin, _ placed: Placed, _ level: Int, shift: Double, _ low: Double, _ high: Double, _ band: Band, _ bands: [Band],
+                      into out: inout [Piece]) {
+        let section = pin.section, held = pin.foot + shift, end = under(level).top(section.upperBound) + shift
+        if held > low { out.append(Piece(index: section.lowerBound, top: pin.top + shift, bands: [band] + bands)) }
+        if end > max(low, held), held < high {
+            let edge = Band(top: held, bottom: band.bottom, fadeTop: min((pin.top - pin.own).rounded(), placed.box.rule.pins ?? 0), underPin: true)
+            walk(level, (section.lowerBound + 1)..<section.upperBound, shift: shift, max(low, held), high, [edge, band] + bands, into: &out)
+        }
+        if section.upperBound < placed.box.blocks.upperBound, end < high {
+            walk(level, section.upperBound..<placed.box.blocks.upperBound, shift: shift, low, high, [band] + bands, into: &out)
         }
     }
 
@@ -428,6 +504,21 @@ public struct PageHeights: Sendable {
         return true
     }
 
+    /// Box `key` while it scrolls.
+    public func box(_ key: String) -> Hit? {
+        place(of: key).flatMap { hit(levels[$0.level].boxes[$0.at].box.blocks.lowerBound, $0.level) }
+    }
+
+    /// Scrolls the innermost box around `block`, as far as it goes, so the block stands `y` under the box's top.
+    mutating func hold(_ block: Int, at y: Double) {
+        for level in levels.indices {
+            guard block < folded, let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls else { continue }
+            let within = top(block, under: level) - under(level).top(placed.box.blocks.lowerBound) - placed.box.rule.head
+            levels[level].boxes[at].offset = min(max(0, within - y), placed.reach)
+            return
+        }
+    }
+
     /// How far box `key` is scrolled; nil when it shows whole.
     func offset(of key: String) -> Double? { place(of: key).map { levels[$0.level].boxes[$0.at].offset } }
 
@@ -448,8 +539,12 @@ public struct PageHeights: Sendable {
         for level in levels.indices {
             guard let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls else { continue }
             let rule = placed.box.rule, within = top(block, under: level) - under(level).top(placed.box.blocks.lowerBound) - rule.head
-            let height = min(own.height(block), rule.height)
-            var offset = min(placed.offset, max(0, within))
+            // A block held at the box's top shows already, and the others show from its foot on.
+            let section = rule.pins == nil ? nil : placed.box.section(holding: block)
+            if let section, section.lowerBound == block, pin(placed, level)?.section == section { continue }
+            let held = section.map { $0.lowerBound == block ? 0 : own.height($0.lowerBound) } ?? 0
+            let height = min(own.height(block), max(0, rule.height - held))
+            var offset = min(placed.offset, max(0, within - held))
             offset = min(max(offset, within + height - rule.height), placed.reach)
             if offset != placed.offset { levels[level].boxes[at].offset = offset; moved = true }
         }
