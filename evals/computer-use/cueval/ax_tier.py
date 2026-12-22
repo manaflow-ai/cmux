@@ -208,6 +208,21 @@ class App:
         return {"active": d.get("app_active"), "terminal": (d.get("context") or {}).get("terminal_focused"),
                 "pane": self.layer().get("focused") if self.tab else None}
 
+    def tabs(self) -> list[str]:
+        """The tab each cmux pane shows: an action that lands on cmux's own controls changes this."""
+        return sorted(p["selected_tab"] for w in self.rpc("debug.surfaces").get("windows") or [] for p in w["panes"]) if self.in_pane else []
+
+    def show(self) -> None:
+        """Brings the helper's tab back when a trial has switched it away."""
+        if self.in_pane and not any(self.tab in t for t in self.tabs()):
+            e = next((e for e in self.raw.ask("find", pid=self.pid, role="AXRadioButton")["found"] if self.tab in str(e.get("AXIdentifier"))), None)
+            if e is None:
+                raise Invalid(f"the helper's tab is gone: {self.tabs()}")
+            self.raw.ask("action", h=e["h"], name="AXPress")
+            if not wait(lambda: any(self.tab in t for t in self.tabs()), 4):
+                raise Invalid(f"the helper's tab did not come back: {self.tabs()}")
+            time.sleep(1.0)
+
     # ------------------------------------------------------------ state
     def state(self, pane: int | None = None) -> dict:
         try:
@@ -267,11 +282,12 @@ class App:
 
     def ready(self, place: str = "front") -> None:
         """The state every trial starts from: the app reset, the keyboard in the terminal (a pane) or in no field."""
+        self.show()
         self.command(op="reset")
         if self.state().get("counts"):
             raise Invalid(f"reset not confirmed: {self.state()['counts']}")
         # In a window of its own, a value set through accessibility is shown and never reaches the app, so its reset leaves it.
-        for id, want in (("detail-title", self.state()["values"]["title"]), ("kit-field", self.state()["values"]["kit"]["field"])):
+        for id, want in () if self.in_pane else (("detail-title", self.state()["values"]["title"]), ("kit-field", self.state()["values"]["kit"]["field"])):
             e = self.raw.ask("find", pid=self.pid, id=id, first=True)["found"]
             if e and e[0].get("AXValue") != want:
                 self.raw.ask("set", h=e[0]["h"], name="AXValue", value=want)
@@ -637,13 +653,14 @@ def scroll_and_press(c, a):
     middle, top = y + h / 2, y + h / 2 - 90
     a.list_at = (x + 20, middle)
     refused = 0
-    while time.monotonic() - t < 45:
+    while time.monotonic() - t < 25:
         e, by, _ = c.locate(*target)
         if e and e.get("frame") and top - 5 < box(e)[1] + box(e)[3] / 2 < top + 220:
             c.by, c.locate_ms = by, (time.monotonic() - t) * 1000
             return c.press(e)
         c.wheel(spot, 200)
-        refused = refused + 1 if c.scrolled.get("said_ok") is False else 0
+        gone = c.scrolled.get("said_ok") is False and c.scrolled.get("effect") in (None, "not_delivered", "refused")
+        refused = refused + 1 if gone else 0
         if refused == 3:
             raise NotFound(f"scrolling refused: {c.scrolled.get('err')} {c.scrolled.get('reply')}")
         time.sleep(0.15)
@@ -826,7 +843,7 @@ def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
     started = False
     try:
         app.ready(task.place)
-        terminal, recorded = app.leaked_terminal(), len(app.recorded())
+        terminal, recorded, tabs = app.leaked_terminal(), len(app.recorded()), app.tabs()
         if task.before:
             task.before(client, app)
         started = True
@@ -846,8 +863,11 @@ def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
         time.sleep(0.5)  # a second effect of one action comes within this (0.33 s was seen)
         leaks = app.leaked_terminal()[len(terminal):] + "".join(e["value"] for e in app.recorded()[recorded:] if e["kind"] == "key")
         app.command(op="touch")  # a control changed behind the app's back shows in the values too
-        row.update(judge(task, app, want, app.state(), reply, leaks), want=want, reply=reply, by=client.by, locate_ms=client.locate_ms,
-                   look=client.last,
+        verdict = judge(task, app, want, app.state(), reply, leaks)
+        if app.tabs() != tabs:
+            verdict.update(ok=False, wrong={**verdict["wrong"], "cmux tab": 1})
+        row.update(verdict, want=want, reply=reply, by=client.by, locate_ms=client.locate_ms,
+                   look=client.last, scrolled=client.scrolled,
                    values=app.state()["values"])
     except Invalid as e:
         row.update(ok=False, invalid=str(e))

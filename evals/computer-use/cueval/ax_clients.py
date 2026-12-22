@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 
-from .ax_tier import Invalid, Listing
+from .ax_tier import Invalid, Listing, box
 from .mcp import McpClient
 
 
@@ -38,9 +38,12 @@ class McpTool:
         self.c.close()
 
 
-def window_number(app) -> int:
-    """The CoreGraphics number of the app's big window, as each tool's own window list gives it."""
-    return app.window_number()
+def around(e, areas) -> dict | None:
+    """The smallest of these that has the element's corner in it."""
+    x, y, *_ = box(e)
+    hold = [a for a in areas if a["frame"] and a["frame"]["x"] <= x <= a["frame"]["x"] + a["frame"]["w"]
+            and a["frame"]["y"] <= y <= a["frame"]["y"] + a["frame"]["h"]]
+    return min(hold, key=lambda a: a["frame"]["w"] * a["frame"]["h"]) if hold else None
 
 
 class AgentDesktop(Listing):
@@ -56,7 +59,7 @@ class AgentDesktop(Listing):
 
     @property
     def window(self) -> str:
-        return f"w-{window_number(self.app)}"
+        return f"w-{self.app.window_number()}"
 
     def snapshot(self, **more) -> list[dict]:
         args = more or {"window_id": self.window}
@@ -107,15 +110,9 @@ class AgentDesktop(Listing):
         return self._act(self.headed, "desktop_type", ref_id=e["ref"], text=text)
 
     def wheel(self, e, dy):
-        areas = [a for a in self.snapshot() if "Scroll" in a["actions"] and a["frame"]
-                 and a["frame"]["x"] <= e["frame"]["x"] <= a["frame"]["x"] + a["frame"]["w"]
-                 and a["frame"]["y"] <= e["frame"]["y"] <= a["frame"]["y"] + a["frame"]["h"]]
-        if areas:
-            small = min(areas, key=lambda a: a["frame"]["w"] * a["frame"]["h"])
-            self.scrolled = self._act(self.quiet, "desktop_scroll", ref_id=small["ref"], direction="down" if dy > 0 else "up",
-                                      amount=max(1, abs(dy) // 40))
-        else:
-            self.scrolled = {"reply": "no scroll area with a ref"}
+        area = around(e, [a for a in self.snapshot() if "Scroll" in a["actions"]])  # a unit is a tenth of the way, about five rows
+        self.scrolled = self._act(self.quiet, "desktop_scroll", ref_id=area["ref"], direction="down" if dy > 0 else "up",
+                                  amount=1) if area else {"said_ok": False, "reply": "no scroll area with a ref"}
 
     def choose(self, e, item):
         return self._act(self.headed, "desktop_select", ref_id=e["ref"], value=item)
@@ -151,7 +148,7 @@ class Peekaboo(Listing):
         return data, text, (time.monotonic() - t) * 1000
 
     def target(self) -> list[str]:
-        return ["--pid", str(self.app.pid), "--window-id", str(window_number(self.app))]
+        return ["--pid", str(self.app.pid), "--window-id", str(self.app.window_number())]
 
     def snapshot(self, *target) -> list[dict]:
         data, text, _ = self.cli("see", *(target or self.target()), "--tree", "--no-screenshot", "--fresh", "--max-elements", "2000")
@@ -198,9 +195,9 @@ class Peekaboo(Listing):
                 "reply": (first["reply"] + " | " + r["reply"])[:400]}
 
     def wheel(self, e, dy):
-        x, y = self.center(e)
-        self.scrolled = self._act("scroll", "--foreground", "--global", "--at", f"{x:.0f},{y:.0f}", "--pid", str(self.app.pid),
-                                  "--direction", "down" if dy > 0 else "up", "--amount", str(max(1, abs(dy) // 40)))
+        area = around(e, [a for a in self.snapshot() if a["role"] == "AXScrollArea"])
+        self.scrolled = self._act("scroll", "--direction", "down" if dy > 0 else "up", "--amount", "1", *self._on(area)) if area else {
+            "said_ok": False, "reply": "no scroll area"}
 
     def choose(self, e, item):
         first = self.press(e)
@@ -271,8 +268,8 @@ class MacosUse(Listing):
         return {**r, "err": [first["err"], r["err"]], "ms": first["ms"] + r["ms"]}
 
     def wheel(self, e, dy):
-        x, y = self.center(e)
-        self.scrolled = self._act("macos-use_scroll_and_traverse", x=x, y=y, deltaY=max(1, abs(dy) // 20) * (1 if dy > 0 else -1))
+        x, y = self.center(e)  # its docs say positive is down; it scrolled up on macOS 27.2
+        self.scrolled = self._act("macos-use_scroll_and_traverse", x=x, y=y, deltaY=-max(1, abs(dy) // 40) * (1 if dy > 0 else -1))
 
     def choose(self, e, item):
         first = self.click(e)
