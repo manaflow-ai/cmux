@@ -104,7 +104,8 @@ public enum AuthEnvironment: Sendable {
         bundleIdentifier: String?,
         isDebugBuild: Bool
     ) -> String {
-        if let overridden = environment["CMUX_AUTH_CALLBACK_SCHEME"]?
+        if isDebugBuild,
+           let overridden = environment["CMUX_AUTH_CALLBACK_SCHEME"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !overridden.isEmpty {
             return overridden
@@ -733,9 +734,22 @@ public enum AuthEnvironment: Sendable {
     }
 
     public static var stackBaseURL: URL {
-        resolvedURL(
+        #if DEBUG
+        return resolvedStackBaseURL(environment: runtimeEnvironment, isDebugBuild: true)
+        #else
+        return resolvedStackBaseURL(environment: ProcessInfo.processInfo.environment, isDebugBuild: false)
+        #endif
+    }
+
+    public static func resolvedStackBaseURL(
+        environment: [String: String],
+        isDebugBuild: Bool
+    ) -> URL {
+        guard isDebugBuild else { return URL(string: "https://api.stack-auth.com")! }
+        return resolvedURL(
             environmentKey: "CMUX_STACK_BASE_URL",
-            fallback: "https://api.stack-auth.com"
+            fallback: "https://api.stack-auth.com",
+            environment: environment
         )
     }
 

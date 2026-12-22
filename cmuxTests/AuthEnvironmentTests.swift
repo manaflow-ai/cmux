@@ -206,6 +206,21 @@ struct AuthEnvironmentTests {
                 isDebugBuild: false
             ) == "cmux-nightly"
         )
+        #expect(
+            AuthEnvironment.callbackScheme(
+                environment: ["CMUX_AUTH_CALLBACK_SCHEME": "cmux-staging"],
+                bundleIdentifier: "com.cmuxterm.app",
+                isDebugBuild: false
+            ) == "cmux"
+        )
+    }
+
+    @Test("release Stack origin ignores ambient override")
+    func releaseStackOriginIgnoresAmbientOverride() {
+        #expect(AuthEnvironment.resolvedStackBaseURL(
+            environment: ["CMUX_STACK_BASE_URL": "https://cmux-staging.vercel.app"],
+            isDebugBuild: false
+        ).absoluteString == "https://api.stack-auth.com")
     }
 
     @Test("sign-in URL enters native wrapper")
