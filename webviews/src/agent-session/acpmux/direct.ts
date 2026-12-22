@@ -7008,8 +7008,21 @@ export class AcpmuxDirectClient {
     // Never awaited: silence its refusal.
     early.sent.attaching.catch(() => undefined);
     this.earlyAttach = early;
-    // Draft read rides along (`earlyDraft`); read-only, so safe early.
-    const read = this.request("_acpmux/draft_get", { sessionId });
+    // The speculative read can reach the host before attach grants this pane the
+    // session. Retry just that race once, after attach, on the same selection and socket.
+    const socket = this.socket;
+    const read = this.request("_acpmux/draft_get", { sessionId }).catch(async (error) => {
+      if (error?.code !== "transport.session_not_in_pane") throw error;
+      await early.sent.attaching;
+      if (
+        early.sent.unsent ||
+        socket !== this.socket ||
+        generation !== this.selectionGeneration ||
+        sessionId !== this.selectedSessionId
+      )
+        throw error;
+      return this.request("_acpmux/draft_get", { sessionId });
+    });
     read.catch(() => undefined);
     this.earlyDraft = { sessionId, socket: this.socket, read, at: Date.now() };
     return early;

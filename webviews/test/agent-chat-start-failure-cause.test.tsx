@@ -200,3 +200,27 @@ test("a start with no connection to acpmux draws no card, keeps starting, and lo
   expect(logged.some((entry) => entry.includes("code native.not_connected"))).toBe(true);
   harnessSwitch.disconnect();
 });
+
+test("a private folder creation failure keeps its underlying cause under Details", async () => {
+  const { client, harnessSwitch } = await startPath((method) =>
+    method === "session/new"
+      ? Object.assign(new Error("Refused by the cmux host"), {
+          data: {
+            code: "transport.path_invalid",
+            reason: "path.agent_home_unmade",
+            detail: "permission denied",
+            method,
+          },
+        })
+      : undefined,
+  );
+  captureLog();
+  try {
+    const card = await failedCard(harnessSwitch);
+    expect(card.sentence).toContain("cmux couldn’t create this chat’s private folder.");
+    expect(card.details).toContain("permission denied");
+    expect(card.details).toContain("path.agent_home_unmade");
+  } finally {
+    client.close();
+  }
+});

@@ -469,3 +469,42 @@ fn on_exit_shell_drops_the_tab_into_a_shell_after_the_command() {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+
+/// A command can finish before a new workspace even reaches the sidebar. Its
+/// first tab must still explain the exit, including after a failed shell hook.
+#[test]
+fn a_workspace_created_with_a_command_keeps_its_exit_and_output() {
+    let harness = RecoveryHarness::start("workspace-command-exit");
+    for (key, field, command, code) in [
+        ("argv", "argv", serde_json::json!(["/bin/sh", "-c", "printf argv-finished; exit 0"]), 0),
+        ("script", "shell", serde_json::json!("printf script-finished; exit 17"), 17),
+    ] {
+        let mut params = serde_json::json!({
+            "machine":"current", "session":"current", "initial_content":"terminal", "name":key,
+        });
+        params[field] = command;
+        let created = resource_request(&harness.socket, key, "workspace.create", params, Some(key));
+        let terminal = &created["value"]["terminal_id"];
+        let wait = resource_request(
+            &harness.socket,
+            &format!("{key}-wait"),
+            "terminal.wait_exit",
+            serde_json::json!({
+                "machine":"current", "session":"current", "terminal":terminal, "timeout_ms":"10000",
+            }),
+            None,
+        );
+        assert_eq!(wait["outcome"], serde_json::json!({"kind":"exit","code":code}));
+        let tab = tab_named(&harness, key);
+        assert_eq!(tab["tab_resource_id"], created["value"]["tab_id"]);
+        assert_eq!(tab["dead"], true, "{tab}");
+        let screen = resource_request(
+            &harness.socket,
+            &format!("{key}-read"),
+            "terminal.screen.read",
+            serde_json::json!({"machine":"current", "session":"current", "terminal":terminal}),
+            None,
+        );
+        assert!(screen["text"].as_str().unwrap().contains(&format!("{key}-finished")));
+    }
+}

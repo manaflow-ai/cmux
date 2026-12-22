@@ -1127,6 +1127,9 @@ export function NewTabScreen(props: Props) {
       setStartError({
         harness: args[0],
         error: startErrorMessage(error) || t("switch.unknownError"),
+        ...((error as { errorKind?: unknown } | null)?.errorKind === "auth.expired" && {
+          signInExpired: true as const,
+        }),
         ...(code ? { code } : {}),
         ...(cause ? { cause } : {}),
         // A chat on another machine installs nothing here: its agent is set up there.
