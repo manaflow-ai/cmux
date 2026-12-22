@@ -29,6 +29,25 @@ import Testing
         for (slot, early) in zip(slots, mid) { #expect(abs(slot.minY - early.minY) < 0.01) }
     }
 
+    /// A row just inserted has no layout until a frame lays it out, but its slot is there: the slots stay edge to edge
+    /// right after the apply. They took the height from the layout cache, so the new row read 0 pt and the iPhone
+    /// bench counted a blank run on every insert (n50 insert-remove: 20 frames, none drawn with a gap, 2026-12-22).
+    @MainActor @Test func aRowNotLaidOutYetStillHasItsSlot() {
+        let fixture = ListFixture.make(count: 50)
+        let engine = makeEngine(fixture, height: 2_000)
+        _ = engine.frame(at: 1)
+        var snapshot = fixture.snapshot()
+        let section = snapshot.sections.firstIndex { $0.rows.count > 3 }!
+        var fresh = snapshot.sections[section].rows[1]
+        fresh.id = "fresh.row"
+        snapshot.sections[section].rows.insert(fresh, at: 1)
+        engine.apply(snapshot, animated: true)
+        let slots = engine.targetSlots()
+        #expect(slots.count > 3)
+        for slot in slots { #expect(slot.height > 0, "a slot at \(slot.minY) has no height") }
+        for (above, below) in zip(slots, slots.dropFirst()) { #expect(abs(below.minY - above.maxY) < 0.01) }
+    }
+
     /// An apply finds rows where they were (a row went, one moved far) and keeps their heights without looking them
     /// up: the list's heights are still the rows' laid-out heights, and no row is estimated again.
     @MainActor @Test func rowsWhereTheyWereKeepTheirLaidOutHeights() {

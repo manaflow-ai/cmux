@@ -710,9 +710,9 @@ public final class ListLayoutEngine {
     /// report mid-animation, for a bench that compares the two. A row with no layout yet has an empty slot.
     public func targetSlots() -> [CGRect] {
         let offset = scroller.offset
+        // The list's own heights: a row not laid out yet (just inserted, or patched off screen) still has its slot.
         return visibleRange(offset: offset, overscanFraction: 0).map { index in
-            let height = cache[items[index].row.id].map { Double($0.height) } ?? 0
-            return CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: height)
+            CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: geometry.heights.height(index))
         }
     }
 
