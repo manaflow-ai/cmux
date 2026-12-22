@@ -8,7 +8,8 @@ public import Foundation
 /// Shared classic-VM wiring used by the App composition root. Keeping the lifecycle and action plumbing here keeps
 /// the App target focused on injecting platform services.
 @MainActor
-public enum CloudClassicAppWiring {
+public struct CloudClassicAppWiring {
+    public init() {}
     public static func sessionFactory(
         vms: CloudClassicVMs, binary: URL?, paths: CloudPaths,
         deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String,
