@@ -129,12 +129,21 @@ struct ReplyQuoteRepliesLabelTests {
                 ]),
                 meID: "me", lagged: false
             ))
-            let deadline = ContinuousClock.now + .seconds(5)
+            // A whole-target run starts every suite at once on a busy simulator; give the first page time.
+            let deadline = ContinuousClock.now + .seconds(30)
             while !(store.hasLoadedNewest && cells().count == messages.count), ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
                 controller.view.layoutIfNeeded()
             }
-            try #require(cells().count == messages.count, "the transcript shows the messages")
+            guard cells().count == messages.count else {
+                close()
+                try #require(cells().count == messages.count, "the transcript shows the messages")
+                return
+            }
+            // The theme's owners are the whole process's and the wait above awaits: another suite's
+            // conversation may have come to the front meanwhile. This one is the front one from here.
+            ConversationThemeOwners.appeared(controller)
+            controller.view.layoutIfNeeded()
         }
 
         /// Gives the theme back: the size this test asked for is global while this conversation is in
