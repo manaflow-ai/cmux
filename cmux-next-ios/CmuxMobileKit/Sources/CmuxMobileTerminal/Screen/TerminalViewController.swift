@@ -1629,6 +1629,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// pill's glass, CMUX-10 review).
     private func updateBottomBacking() {
         bottomBacking.isHidden = !dock.showsKeyRow && !dock.showsComposer && jumpRowHeight == 0
+        updateBottomFade()
     }
 
     private var composerGrowth: CGFloat {
@@ -3508,7 +3509,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func updateBottomFade() {
         // Only when rows are really under the composer (following rests on
         // the bottom, whatever the insets did mid-animation).
-        let under = !model.isTUI && !following && scrollView.contentOffset.y < maxOffsetY - 1
+        // Nor with no dock at all (Hide Toolbar): the rows run to the page's end, and a fade at the
+        // empty dock's edge dimmed one row in the middle of the text.
+        let under = !bottomBacking.isHidden && !model.isTUI && !following && scrollView.contentOffset.y < maxOffsetY - 1
         let alpha: CGFloat = under ? 1 : 0
         if bottomFade.alpha != alpha { bottomFade.alpha = alpha }
         // The soft scroll edge blurs what is under the composer. At the

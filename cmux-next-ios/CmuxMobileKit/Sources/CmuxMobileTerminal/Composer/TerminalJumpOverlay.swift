@@ -39,6 +39,14 @@ struct TerminalJumpOverlay: View {
     }
 }
 
+extension TerminalModel {
+    /// Light or dark as the terminal theme is, whatever the dock's glass or the system wears.
+    var themeColorScheme: ColorScheme {
+        let theme = hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: hostMacID)
+        return (theme?.interfaceStyle ?? CmuxMobileGhosttyApp.interfaceStyle) == .light ? .light : .dark
+    }
+}
+
 extension View {
     /// The names every style's control shares, whatever it looks like.
     func jumpToBottomAccessibility(_ badge: String?) -> some View {
@@ -75,7 +83,11 @@ private struct TerminalJumpCorner: View {
                 .frame(width: 32, height: 32)
                 .glassSurface(in: .circle)
                 .overlay(alignment: .topTrailing) {
-                    if let badge { TerminalJumpCount(label: badge).offset(x: 5, y: -6) }
+                    // Its accent is for the page it stands on: the dark glass' white pill is lost on a light one.
+                    if let badge {
+                        TerminalJumpCount(label: badge).offset(x: 5, y: -6)
+                            .environment(\.colorScheme, model.themeColorScheme)
+                    }
                 }
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
@@ -150,6 +162,7 @@ private struct TerminalJumpHairline: View {
             .fill(Color.cmuxMobileAccent.opacity(badge == nil ? 0.3 : 0.95))
             .frame(width: 72, height: 2)
             .frame(maxWidth: .infinity)
+            .environment(\.colorScheme, model.themeColorScheme)
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
