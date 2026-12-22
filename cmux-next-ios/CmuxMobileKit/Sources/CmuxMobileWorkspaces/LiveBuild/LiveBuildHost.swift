@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxMobileDesign
 import CmuxMobileModel
 import Observation
 public import SwiftUI
@@ -39,8 +38,7 @@ public final class LiveBuildHost {
     }
 }
 
-/// Presents Live Build. Put it on the shell's root: a fold swaps what is inside a tab's page, and a
-/// screen presented from there does not go when Live Build closes.
+/// Presents Live Build. Put it outside whatever a fold swaps.
 public struct LiveBuildCover: ViewModifier {
     let host: LiveBuildHost
 
@@ -51,7 +49,6 @@ public struct LiveBuildCover: ViewModifier {
                                 onDismiss: { host.left() }) { model in
             LiveBuildScreen(model: model, voice: host.voice, close: { host.close() })
                 .onDisappear { host.left() }
-                .cmuxMobileTint()
         }
     }
 }
