@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5100712861401",
+  "notes": "notes/5100712861401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86775,
+      "title": "Link: a direct LAN route's bulk window tolerates Wi-Fi jitter",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86775/hv-10ea1c04a85c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87766,
+      "title": "Worktree care: automatic passes act only on worktrees cmux made, and keep every clone",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87766/hv-8b041682f66b-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
