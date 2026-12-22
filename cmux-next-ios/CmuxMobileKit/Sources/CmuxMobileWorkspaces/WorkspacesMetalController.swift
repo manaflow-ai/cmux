@@ -132,6 +132,11 @@ final class WorkspacesMetalController: NSObject {
     private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
     private var hosted: [String: UIHostingController<AnyView>] = [:]
+    /// The item each hosted view was measured for, and the list's width then.
+    private var hostedItems: [String: WorkspacesListItem] = [:]
+    private var hostedWidth: CGFloat = 0
+    /// SwiftUI items measured (tests).
+    private(set) var hostedMeasures = 0
     private var bottomRoom: CGFloat = 0
     private var bannerInset: CGFloat = 0
     private var keyboardEnd: CGRect?
@@ -417,6 +422,9 @@ final class WorkspacesMetalController: NSObject {
     /// inset, `usesSystemInsets`) and the banner, and end above the tab bar and the New Task button (or the keyboard).
     func applyInsets() {
         guard let container, let list else { return }
+        // The list's first width (or a new one): the SwiftUI items over it are measured in this layout pass, so the
+        // rows under them have their heights before the first frame, not a frame later.
+        if list.bounds.width > 0, list.bounds.width != hostedWidth, !hosted.isEmpty { updateHosted() }
         let bottom = Double(container.safeAreaInsets.bottom + max(bottomRoom, keyboardOverlap()))
         let engine = list.engine
         if abs(list.extraTopInset - Double(bannerInset)) > 0.25 { list.extraTopInset = Double(bannerInset) }
@@ -523,6 +531,9 @@ final class WorkspacesMetalController: NSObject {
         let width = list.bounds.width
         for (id, item) in items where WorkspacesMetalSnapshotBuilder.isHosted(item) {
             keep.insert(id)
+            // The same item at the same width: its view and height stand (as the UIKit list reconfigures only the
+            // cells whose items changed). Measuring a SwiftUI view again is most of a whole update's time.
+            if hosted[id] != nil, hostedItems[id] == item, hostedWidth == width, width > 0 { continue }
             let view = actions.content(id, item)
             let host: UIHostingController<AnyView>
             if let known = hosted[id] {
@@ -536,6 +547,8 @@ final class WorkspacesMetalController: NSObject {
                 hosted[id] = host
             }
             guard width > 0 else { continue }
+            hostedItems[id] = item
+            hostedMeasures += 1
             let margins = WorkspacesListController.margins(item)
             let fitted = host.sizeThatFits(in: CGSize(width: width - margins.leading - margins.trailing, height: .greatestFiniteMagnitude))
             let height = Double(ceil(fitted.height + margins.top + margins.bottom))
@@ -547,8 +560,10 @@ final class WorkspacesMetalController: NSObject {
         for (id, host) in hosted where !keep.contains(id) {
             host.view.removeFromSuperview()
             hosted[id] = nil
+            hostedItems[id] = nil
             snapshots.hostedHeights[id] = nil
         }
+        if width > 0 { hostedWidth = width }
         if changed {
             list.apply(snapshots.snapshot(shownSections, items: items, now: SurfaceMinuteClock.workspaces.now), animated: false)
         }
