@@ -430,6 +430,14 @@ fn the_offered_speeds_follow_the_turn_harness() {
     );
     let refused = engine(&mut brain, pick("nameless", "standard"));
     assert_eq!(refused["error"]["code"], "invalid_speed", "{refused}");
+    // Changing just the model must not strand the next turn on a stale Fast pick.
+    let mut switch = pick("nameless", "standard");
+    if let EngineRequest::Set { speed, .. } = &mut switch {
+        *speed = None;
+    }
+    let standard = engine(&mut brain, switch);
+    assert_eq!(standard["engine"]["speed"], "default", "{standard}");
+    assert_eq!(standard["offered"]["speeds"], json!(["default"]));
     let codex = engine(&mut brain, pick("codex", "gpt-6-sol"));
     assert_eq!(
         codex["offered"]["speeds"],
