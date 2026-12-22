@@ -100,7 +100,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     }
 
     /// A time as the page writes it (turns.ts `formatDuration`): "13s", "1m 30s", "1h", "0s".
-    static func duration(_ ms: Double) -> String {
+    public static func duration(_ ms: Double) -> String {
         let total = Int(max(0, ms) / 1000)
         let parts = [(total / 3600, "h"), (total % 3600 / 60, "m"), (total % 60, "s")]
         let words = parts.filter { $0.0 > 0 }.map { "\($0.0)\($0.1)" }

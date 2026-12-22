@@ -53,10 +53,47 @@ nonisolated enum AgentPaneMetalPlace {
         }
     }
 
+    /// Where the reader is among the records path's rows, to put them back on the same record's row once the page's rows
+    /// take their place (``AgentPaneMetalPageRows``): the item at the view's top and those above it, by the page's ids, each
+    /// with how far its top is from the view's. nil for a reader at the bottom, who stays there.
+    struct Reader {
+        private let marks: [(id: String, top: Double)]
+
+        init?(_ viewport: TranscriptViewport) {
+            let document = viewport.document
+            guard !viewport.followsBottom, document.blockCount > 0 else { return nil }
+            let top = Int(document.blocks[viewport.anchorBlock].item)
+            marks = stride(from: top, through: max(0, top - 40), by: -1).map { index in
+                (AgentPaneMetalPlace.pageRow(document.items[index].id),
+                 document.top(of: document.firstBlock(ofItem: index)) - viewport.offset)
+            }
+        }
+
+        func restore(among items: [TranscriptItem], in viewport: TranscriptViewport) {
+            let places = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            guard let mark = marks.first(where: { places[$0.id] != nil }), let index = places[mark.id] else { return }
+            let document = viewport.document
+            viewport.followsBottom = false
+            viewport.setOffset(document.top(of: document.firstBlock(ofItem: index)) - mark.top, byReader: false)
+        }
+    }
+
+    /// The page's row for a records path item (the table above, the other way).
+    static func pageRow(_ item: String) -> String {
+        for (mark, prefix) in [("u", "user-"), ("a", "assistant-"), ("t", "activity-")] where item.hasPrefix(mark) {
+            let rest = item.dropFirst()
+            if rest.first?.isNumber == true { return prefix + rest }
+        }
+        return item.hasPrefix("c") ? String(item.dropFirst()) : item
+    }
+
     static func find(_ anchor: AgentPaneScrollAnchor, in items: [TranscriptItem]) -> Found {
+        // The page's own rows (``AgentPaneMetalRowSource/page``) are by the ids React keeps places by.
+        if let index = items.firstIndex(where: { $0.id == anchor.rowId }) { return .row(index) }
         if let index = row(anchor.rowId, in: items) { return .row(index) }
         guard let seq = anchor.seq else { return .notYet }
         let seqs = items.map { item -> Int? in
+            for prefix in ["user-", "assistant-"] where item.id.hasPrefix(prefix) { return Int(item.id.dropFirst(prefix.count)) }
             guard let first = item.id.first, "uat".contains(first) else { return nil }
             return Int(item.id.dropFirst())
         }

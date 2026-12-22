@@ -36,6 +36,10 @@ nonisolated struct AgentPaneMetalRecords {
         case appendText([UInt8])
         case replace(Int, TranscriptItem)
         case image(id: String, base64: String)
+        /// The page's rows (``AgentPaneMetalPageList``): items put in the place of others anywhere, and text put on the end
+        /// of any reply.
+        case splice(Range<Int>, [TranscriptItem])
+        case text(Int, [UInt8])
         /// The items changed in ways the other ops do not say: the feed rebuilds them from every record.
         case rebuild
     }

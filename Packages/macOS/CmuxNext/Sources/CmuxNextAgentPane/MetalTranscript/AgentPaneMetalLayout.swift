@@ -62,7 +62,7 @@ nonisolated extension AgentPaneTunables {
     /// The Metal transcript prototype's tunables: registered in the builds that have the prototype.
     static var metalTranscript: [TunableDescriptor] {
         #if DEBUG || CMUX_BENCH_HOOKS
-        [AgentPaneMetalLayout.tunable.descriptor]
+        [AgentPaneMetalLayout.tunable.descriptor, AgentPaneMetalRowSource.tunable.descriptor]
         #else
         []
         #endif

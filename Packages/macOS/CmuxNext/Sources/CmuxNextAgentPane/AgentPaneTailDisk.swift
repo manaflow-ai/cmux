@@ -99,6 +99,17 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         }
     }
 
+    /// Saves what `encode` returns for `sessionId` when the save runs, on this disk's queue (nil removes the file): a
+    /// store whose value changes many times in a save's window encodes it once.
+    func write(for sessionId: String, encode: @escaping @Sendable () -> Data?) {
+        let limitBytes = limitBytes, directory = directory
+        writer.save(to: url(for: sessionId), then: { [self] in trim() }) {
+            guard let data = encode(), data.count <= limitBytes else { return nil }
+            try? FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true)
+            return data
+        }
+    }
+
     /// The tail kept for `sessionId` once the saves queued before this call have run; nil when
     /// there is none, or the file is over the bound or is no tail.
     public func read(_ sessionId: String) async -> JSONValue? {
