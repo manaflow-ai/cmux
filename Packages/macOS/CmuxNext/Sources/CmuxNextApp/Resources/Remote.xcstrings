@@ -658,137 +658,6 @@
         }
       }
     },
-    "remote.recovery.copyError": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy Error"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "نسخ الخطأ"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiraj grešku"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiér fejl"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fehler kopieren"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar error"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copier l’erreur"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copia errore"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "エラーをコピー"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ចម្លងកំហុស"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오류 복사"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopier feil"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiuj błąd"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar erro"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скопировать ошибку"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "คัดลอกข้อผิดพลาด"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hatayı kopyala"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Копіювати помилку"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sao chép lỗi"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制错误"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "複製錯誤"
-          }
-        }
-      }
-    },
     "remote.recovery.retry": {
       "extractionState": "manual",
       "localizations": {
@@ -12978,127 +12847,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux on %1$@ stopped: %2$@."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "توقف cmux على %1$@: %2$@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux na %1$@ je stao: %2$@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux på %1$@ stoppede: %2$@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux auf %1$@ wurde beendet: %2$@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux en %1$@ se detuvo: %2$@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux sur %1$@ s’est arrêté : %2$@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux su %1$@ si è fermato: %2$@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "%1$@ の cmux が停止しました: %2$@。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux នៅលើ %1$@ បានឈប់៖ %2$@។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "%1$@의 cmux가 중지됨: %2$@."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux på %1$@ stoppet: %2$@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux na %1$@ zatrzymał się: %2$@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "O cmux em %1$@ parou: %2$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux на %1$@ остановился: %2$@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux บน %1$@ หยุดทำงาน: %2$@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "%1$@ üzerindeki cmux durdu: %2$@."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux на %1$@ зупинився: %2$@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "cmux trên %1$@ đã dừng: %2$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "%1$@ 上的 cmux 已停止：%2$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Retry to connect again."
+            "value": "%1$@ 上的 cmux 已停止：%2$@。"
           }
         }
       }
@@ -13109,127 +12978,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Another cmux on %1$@ holds this session. Update cmux on %1$@, then choose Retry."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "نسخة أخرى من cmux على %1$@ تستخدم هذه الجلسة. حدّث cmux على %1$@ ثم اختر «إعادة المحاولة»."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Drugi cmux na %1$@ koristi ovu sesiju. Ažurirajte cmux na %1$@, pa odaberite Pokušaj ponovo."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "En anden cmux på %1$@ bruger denne session. Opdater cmux på %1$@, og vælg derefter Prøv igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Ein anderes cmux auf %1$@ belegt diese Sitzung. Aktualisiere cmux auf %1$@ und wähle dann „Erneut versuchen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Otro cmux en %1$@ está usando esta sesión. Actualiza cmux en %1$@ y luego elige Reintentar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Un autre cmux sur %1$@ utilise cette session. Mettez à jour cmux sur %1$@, puis choisissez Réessayer."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Un altro cmux su %1$@ sta usando questa sessione. Aggiorna cmux su %1$@, poi scegli Riprova."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "%1$@ の別の cmux がこのセッションを使用しています。%1$@ の cmux をアップデートしてから「再試行」を選んでください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "cmux ផ្សេងទៀតនៅលើ %1$@ កំពុងប្រើវគ្គនេះ។ ធ្វើបច្ចុប្បន្នភាព cmux នៅលើ %1$@ រួចជ្រើស ព្យាយាមម្ដងទៀត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "%1$@의 다른 cmux가 이 세션을 사용 중입니다. %1$@의 cmux를 업데이트한 다음 재시도를 선택하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "En annen cmux på %1$@ bruker denne økten. Oppdater cmux på %1$@, og velg deretter Prøv igjen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Inny cmux na %1$@ używa tej sesji. Zaktualizuj cmux na %1$@, a następnie wybierz Ponów."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Outro cmux em %1$@ está usando esta sessão. Atualize o cmux em %1$@ e escolha Tentar novamente."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Другой cmux на %1$@ занял этот сеанс. Обновите cmux на %1$@, затем выберите «Повторить»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "cmux อีกตัวบน %1$@ กำลังใช้เซสชันนี้ อัปเดต cmux บน %1$@ แล้วเลือก ลองอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "%1$@ üzerindeki başka bir cmux bu oturumu kullanıyor. %1$@ üzerindeki cmux'u güncelleyin, ardından Yeniden Dene'yi seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Інший cmux на %1$@ використовує цей сеанс. Оновіть cmux на %1$@, потім виберіть «Повторити»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "Một cmux khác trên %1$@ đang dùng phiên này. Cập nhật cmux trên %1$@, rồi chọn Thử lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "%1$@ 上的另一个 cmux 正在使用此会话。请更新 %1$@ 上的 cmux，然后选择“重试”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry."
+            "value": "%1$@ 上的另一個 cmux 正在使用此工作階段。請更新 %1$@ 上的 cmux，然後選擇「重試」。"
           }
         }
       }
@@ -13240,127 +13109,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux on %@ stopped."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "توقف cmux على %@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux na %@ je stao."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux på %@ stoppede."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux auf %@ wurde beendet."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux en %@ se detuvo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux sur %@ s’est arrêté."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux su %@ si è fermato."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "%@ の cmux が停止しました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux នៅលើ %@ បានឈប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "%@의 cmux가 중지되었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux på %@ stoppet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux na %@ zatrzymał się."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "O cmux em %@ parou."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux на %@ остановился."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux บน %@ หยุดทำงาน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "%@ üzerindeki cmux durdu."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux на %@ зупинився."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "cmux trên %@ đã dừng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "%@ 上的 cmux 已停止。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Retry to connect again."
+            "value": "%@ 上的 cmux 已停止。"
           }
         }
       }
@@ -13371,127 +13240,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Reconnect Machine."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "فشل تسجيل الدخول عبر SSH إلى %@. تحقّق من المفتاح أو الوكيل ثم اختر إعادة الاتصال بالجهاز."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "SSH prijava na %@ nije uspjela. Provjerite ključ ili agent, pa odaberite Ponovo poveži mašinu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "SSH-login på %@ mislykkedes. Tjek din nøgle eller agent, og vælg derefter Genforbind maskine."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Die SSH-Anmeldung bei %@ ist fehlgeschlagen. Prüfe deinen Schlüssel oder Agent und wähle dann „Maschine erneut verbinden“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Falló el inicio de sesión SSH en %@. Revisa tu clave o agente y elige Reconectar máquina."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Échec de la connexion SSH à %@. Vérifiez votre clé ou votre agent, puis choisissez Reconnecter la machine."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Accesso SSH a %@ non riuscito. Controlla la chiave o l’agente, poi scegli Riconnetti macchina."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "%@ への SSH サインインに失敗しました。キーまたはエージェントを確認してから「マシンに再接続」を選んでください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "ការចូល SSH ទៅ %@ បានបរាជ័យ។ ពិនិត្យកូនសោ ឬ agent រួចជ្រើស ភ្ជាប់ម៉ាស៊ីនឡើងវិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "%@에 SSH 로그인하지 못했습니다. 키 또는 에이전트를 확인한 뒤 머신 다시 연결을 선택하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "SSH-pålogging til %@ mislyktes. Sjekk nøkkelen eller agenten, og velg deretter Koble til maskin på nytt."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Logowanie SSH do %@ nie powiodło się. Sprawdź klucz lub agenta, a potem wybierz Połącz ponownie z maszyną."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "O login SSH em %@ falhou. Verifique sua chave ou agente e escolha Reconectar máquina."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Вход по SSH на %@ не удался. Проверьте ключ или агент, затем выберите «Переподключить машину»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "ลงชื่อเข้าใช้ SSH ไปยัง %@ ไม่สำเร็จ ตรวจคีย์หรือเอเจนต์ แล้วเลือก เชื่อมต่อเครื่องอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "%@ için SSH oturum açma başarısız oldu. Anahtarınızı veya ajanınızı denetleyin, sonra Makineye yeniden bağlan’ı seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Вхід через SSH на %@ не вдався. Перевірте ключ або агент, потім виберіть «Перепід’єднати машину»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "Đăng nhập SSH vào %@ thất bại. Kiểm tra khóa hoặc agent rồi chọn Kết nối lại máy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "SSH 登录 %@ 失败。请检查你的密钥或代理，然后选择“重新连接机器”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Retry."
+            "value": "SSH 登入 %@ 失敗。請檢查你的金鑰或代理程式，然後選擇「重新連線機器」。"
           }
         }
       }
@@ -13502,127 +13371,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it. cmux never skips host key checks."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "مفتاح المضيف لـ %1$@ غير موثوق. شغّل ssh %2$@ في طرفية للتحقق منه. لا يتخطى cmux فحص مفتاح المضيف أبدًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Ključ hosta za %1$@ nije pouzdan. Pokrenite ssh %2$@ u terminalu da ga provjerite. cmux nikad ne preskače provjeru ključa hosta."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Værtsnøglen for %1$@ er ikke betroet. Kør ssh %2$@ i en terminal for at kontrollere den. cmux springer aldrig kontrol af værtsnøgler over."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Dem Host-Schlüssel von %1$@ wird nicht vertraut. Führe ssh %2$@ in einem Terminal aus, um ihn zu prüfen. cmux überspringt die Host-Schlüssel-Prüfung nie."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "La clave del host de %1$@ no es de confianza. Ejecuta ssh %2$@ en una terminal para comprobarla. cmux nunca omite la comprobación de claves de host."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "La clé d’hôte de %1$@ n’est pas approuvée. Exécutez ssh %2$@ dans un terminal pour la vérifier. cmux ne saute jamais la vérification des clés d’hôte."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "La chiave host di %1$@ non è attendibile. Esegui ssh %2$@ in un terminale per verificarla. cmux non salta mai il controllo delle chiavi host."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "%1$@ のホストキーが信頼されていません。ターミナルで ssh %2$@ を実行して確認してください。cmux がホストキーの確認を省くことはありません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "កូនសោម៉ាស៊ីនរបស់ %1$@ មិនត្រូវបានទុកចិត្តទេ។ រត់ ssh %2$@ ក្នុង terminal ដើម្បីពិនិត្យវា។ cmux មិនដែលរំលងការពិនិត្យកូនសោម៉ាស៊ីនទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "%1$@의 호스트 키를 신뢰할 수 없습니다. 터미널에서 ssh %2$@를 실행해 확인하세요. cmux는 호스트 키 확인을 건너뛰지 않습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Vertsnøkkelen til %1$@ er ikke klarert. Kjør ssh %2$@ i en terminal for å sjekke den. cmux hopper aldri over kontroll av vertsnøkler."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Klucz hosta %1$@ nie jest zaufany. Uruchom ssh %2$@ w terminalu, aby go sprawdzić. cmux nigdy nie pomija sprawdzania kluczy hosta."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "A chave do host de %1$@ não é confiável. Rode ssh %2$@ em um terminal para conferi-la. O cmux nunca pula a verificação de chaves de host."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Ключ хоста %1$@ не доверенный. Выполните ssh %2$@ в терминале, чтобы проверить его. cmux никогда не пропускает проверку ключей хоста."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "ไม่เชื่อถือคีย์โฮสต์ของ %1$@ เรียก ssh %2$@ ในเทอร์มินัลเพื่อตรวจสอบ cmux ไม่เคยข้ามการตรวจคีย์โฮสต์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "%1$@ ana makine anahtarına güvenilmiyor. Denetlemek için bir terminalde ssh %2$@ çalıştırın. cmux ana makine anahtarı denetimini asla atlamaz."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Ключ хоста %1$@ не довірений. Виконайте ssh %2$@ у терміналі, щоб перевірити його. cmux ніколи не пропускає перевірку ключів хоста."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "Khóa máy chủ của %1$@ không được tin cậy. Chạy ssh %2$@ trong terminal để kiểm tra. cmux không bao giờ bỏ qua kiểm tra khóa máy chủ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "%1$@ 的主机密钥不受信任。请在终端中运行 ssh %2$@ 进行核对。cmux 从不跳过主机密钥检查。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks."
+            "value": "%1$@ 的主機金鑰不受信任。請在終端機中執行 ssh %2$@ 進行核對。cmux 從不略過主機金鑰檢查。"
           }
         }
       }
@@ -13633,127 +13502,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux cannot reach %@. It tries again when the network changes."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "لا يستطيع cmux الوصول إلى %@. سيحاول مجددًا عند تغيّر الشبكة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux ne može doći do %@. Pokušava ponovo kada se mreža promijeni."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux kan ikke nå %@. Den prøver igen, når netværket ændres."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux erreicht %@ nicht. Es versucht es erneut, wenn sich das Netzwerk ändert."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux no puede acceder a %@. Lo reintenta cuando cambia la red."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux ne peut pas joindre %@. Il réessaie quand le réseau change."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux non riesce a raggiungere %@. Riprova quando cambia la rete."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux は %@ に到達できません。ネットワークが変わると再試行します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux មិនអាចទៅដល់ %@ បានទេ។ វាព្យាយាមម្ដងទៀតនៅពេលបណ្ដាញផ្លាស់ប្ដូរ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux가 %@에 연결할 수 없습니다. 네트워크가 바뀌면 다시 시도합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux kan ikke nå %@. Den prøver igjen når nettverket endres."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux nie może połączyć się z %@. Spróbuje ponownie po zmianie sieci."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "O cmux não consegue alcançar %@. Ele tenta de novo quando a rede muda."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux не может связаться с %@. Он повторит попытку при смене сети."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux เข้าถึง %@ ไม่ได้ จะลองอีกครั้งเมื่อเครือข่ายเปลี่ยน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux %@ makinesine ulaşamıyor. Ağ değiştiğinde yeniden dener."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux не може зв’язатися з %@. Він спробує знову, коли зміниться мережа."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux không thể kết nối tới %@. Nó sẽ thử lại khi mạng thay đổi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux 无法访问 %@。网络变化时会重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network."
+            "value": "cmux 無法連到 %@。網路變化時會重試。"
           }
         }
       }

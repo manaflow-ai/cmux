@@ -145,6 +145,19 @@ public actor SSHMachineLink {
         adminExchanged = observer
     }
 
+    /// Updates a machine whose own cmux-tui fails to start the link; true when it took over the
+    /// machine's status (an install ran, or failed and said so). See ``repairFailedRemote(_:reason:)``.
+    private var repair: (@Sendable () async -> Bool)?
+    /// The repair ran for the attempt under way; a person's next open or Reconnect allows one more.
+    private var repaired = false
+    private var repairing = false
+
+    /// Sets what runs when ssh reaches the machine but its cmux-tui ends the link before it
+    /// connects: a build too old to link may need the update that otherwise runs on connect.
+    public func onRemoteFailure(_ repair: @escaping @Sendable () async -> Bool) {
+        self.repair = repair
+    }
+
     private struct PersonWait {
         var until: ContinuousClock.Instant
         var inFlight = false
@@ -292,6 +305,7 @@ public actor SSHMachineLink {
     public func awaitReady(within deadline: Duration) async {
         let until = ContinuousClock.now + deadline
         guard socket == nil, machine.mayAttempt else { return }
+        if !repairing { repaired = false }
         personWait = PersonWait(until: max(personWait?.until ?? until, until), inFlight: personWait?.inFlight ?? false)
         guard let child, child.isRunning, admin != nil else { return }
         await forwardPersonWait(of: child)
@@ -525,10 +539,51 @@ public actor SSHMachineLink {
 
     /// A first dial that failed and goes on shows its reason as unreachable (the link redials it).
     private func reportFirstDial(_ state: SSHLinkState?, of reading: ChildProcess) {
-        guard child === reading, socket == nil, let reason = state?.redialReason else { return }
+        guard child === reading, socket == nil, machine.mayAttempt, let reason = state?.redialReason else { return }
+        if SSHFailure.remoteCommandFailed(reason) {
+            repairFailedRemote(reading, reason: reason)
+            return
+        }
         let text: String
         if case .unreachable(let line)? = SSHFailure.classifyLink(stderr: reason) { text = line } else { text = reason }
         handle(.failed(.unreachable(text)))
+    }
+
+    /// ssh works and the machine's own cmux-tui ended the link. An older build does so when another
+    /// daemon there holds the session, on every dial, and says why only in its own log. The update
+    /// that runs on connect never comes, so it runs here, once per attempt; until it answers the
+    /// machine reads as connecting. The link goes on redialing and reaches the new build itself.
+    private func repairFailedRemote(_ reading: ChildProcess, reason: String) {
+        guard !repairing else { return }
+        guard let repair, !repaired else {
+            reportRemoteFailure(reading, reason: reason)
+            return
+        }
+        repairing = true
+        repaired = true
+        // task-owner: one bounded install or check; its answer is dropped once the link connected or was replaced
+        Task { [weak self] in
+            let handled = await repair()
+            await self?.repairEnded(reading, reason: reason, handled: handled)
+        }
+    }
+
+    private func repairEnded(_ reading: ChildProcess, reason: String, handled: Bool) {
+        repairing = false
+        guard !handled, child === reading, socket == nil, machine.mayAttempt else { return }
+        reportRemoteFailure(reading, reason: reason)
+    }
+
+    /// Shows the machine's own error, never "cannot reach". A session in use cannot pass by
+    /// redialing: the link ends, and ``linkExitedBeforeReady(_:_:generation:)`` closes the gate.
+    private func reportRemoteFailure(_ reading: ChildProcess, reason: String) {
+        let said = reading.stderrText.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("remote connect: ") }
+        let failure = SSHFailure.classifyLink(stderr: said.isEmpty ? reason : said.joined(separator: "\n")) ?? .remoteFailed(reason)
+        if failure.kind == .sessionInUse {
+            reading.terminateProcessOnly()
+            return
+        }
+        handle(.failed(.remoteFailed(failure.message)))
     }
 
     /// A link that exits (it crashed, or its session is gone) reports it; the

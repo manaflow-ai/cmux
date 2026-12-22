@@ -72,6 +72,15 @@ public enum SSHFailure: Error, Hashable, Sendable {
         return .remoteFailed(lines.suffix(linkCauseLines).joined(separator: "\n"))
     }
 
+    /// A redial reason that says ssh reached and signed in to the machine and the remote command then
+    /// failed (`the ssh link ended (ssh exit 1)`, cmux-remote `provider/ssh.rs`). 255 is ssh's own
+    /// failure, 126 and 127 a missing cmux-tui.
+    public static func remoteCommandFailed(_ reason: String) -> Bool {
+        guard let mark = reason.range(of: "the ssh link ended (ssh exit ", options: .backwards) else { return false }
+        guard let status = Int32(reason[mark.upperBound...].prefix { $0.isNumber }) else { return false }
+        return ![0, 126, 127, 255].contains(status)
+    }
+
     /// cmux-tui's words for a session another daemon owns (`remote_cli.rs` `exit_cause`).
     static let sessionInUseNeedles = ["in use by another cmux daemon", "already owned by another daemon"]
     static let hostKeyNeedles = ["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "host key is known for",

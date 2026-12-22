@@ -21,7 +21,7 @@ import Testing
                                 cancel: "Cancel", check: "Check Machine", retry: "Retry")
     }
 
-    @Test func copyKeepsRecoveryOpenAndRetryUsesTheSameSessionAction() throws {
+    @Test func repeatedFailuresKeepOneSheetAndRetryUsesTheSameSessionAction() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -59,7 +59,7 @@ import Testing
         #expect(recovery.isPresented && center.records.count == 1)
     }
 
-    @Test func failureOffersRetryDiagnosticsAndFullErrorCopy() {
+    @Test func failureOffersOnlyCancelCheckAndRetry() {
         let spec = Self.spec()
         #expect(spec.lines == ["Could not resolve hostname"])
         #expect(spec.buttons.map(\.id) == ["cancel", "check", "retry"])

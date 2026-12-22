@@ -48,11 +48,27 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         #""$b" acp --json daemon status </dev/null"#,
     ].joined(separator: "; ")
 
-    public static func read(_ host: SSHHost, environment: [String: String]) async -> RemoteAgentDaemonStatus? {
-        guard let status = try? await SSHProcessRunner.run(
+    /// Whether an answer to `acp daemon status` comes from a cmux-tui with no `acp` command: it is
+    /// older than the agent daemon and cannot run one, which is a readable answer.
+    static func predatesAgentDaemon(_ answer: String) -> Bool {
+        answer.contains("unknown resource scope") && answer.contains("acp")
+    }
+
+    /// ``mayUpdateAutomatically(ownInstance:)`` for the machine's daemon; an unreadable status is false.
+    public static func mayUpdateAutomatically(_ host: SSHHost, ownInstance: String?, environment: [String: String]) async -> Bool {
+        guard let result = await run(host, environment: environment) else { return false }
+        if result.status != 0 { return predatesAgentDaemon(result.stdout + result.stderr) }
+        return RemoteAgentDaemonStatus(json: result.stdout)?.mayUpdateAutomatically(ownInstance: ownInstance) == true
+    }
+
+    private static func run(_ host: SSHHost, environment: [String: String]) async -> SSHProcessResult? {
+        try? await SSHProcessRunner.run(
             SSHCommandLine().command(host, "\(host.remoteBinary) acp --json daemon status </dev/null"),
-            environment: environment, deadline: .seconds(10), label: "acpmux status \(host.destination)"),
-            status.status == 0 else { return nil }
+            environment: environment, deadline: .seconds(10), label: "acpmux status \(host.destination)")
+    }
+
+    public static func read(_ host: SSHHost, environment: [String: String]) async -> RemoteAgentDaemonStatus? {
+        guard let status = await run(host, environment: environment), status.status == 0 else { return nil }
         return RemoteAgentDaemonStatus(json: status.stdout)
     }
 

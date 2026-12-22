@@ -35,6 +35,9 @@ import Testing
         print('remote connect: the remote cmux-tui is older than this client [remote-protocol-older]', file=sys.stderr, flush=True)
         sys.exit(1)
     REFUSED = 'ssh: connect to host drill port 22: Connection refused'
+    if os.path.exists(p('remote-fails')):
+        REFUSED = 'all remote route candidates failed: ssh://drill: link transport failed: the ssh link ended (ssh exit 1)'
+        print(open(p('remote-fails')).read() or 'cmux-tui: remote mux owner exited exit status: 1; inspect /h/daemon.log', file=sys.stderr, flush=True)
     state = {'state': 'connecting', 'reason': None}
     lock = threading.Condition()
     def reachable(): return os.path.exists(p('reachable'))
@@ -208,6 +211,43 @@ import Testing
         #expect(fixture.spawns == 1)
         #expect(fixture.session.linkStatus == .connected)
         #expect(!fixture.lines("admin.log").contains { $0.contains("await-ready") }, "nothing but the link redialed")
+    }
+
+    /// ssh reaches the machine, but its older cmux-tui ends every link (another daemon there holds the
+    /// session, a refusal it writes only to its own log). The app said "cannot reach" and redialed for
+    /// good, because the update that fixes it ran only on connect. Now it runs once for the attempt,
+    /// the machine reads as connecting meanwhile, and the same link reaches the updated build.
+    @Test func aRemoteThatCannotStartTheLinkIsUpdatedOnceAndConnects() async throws {
+        let fixture = try Fixture(["remote-fails"])
+        defer { fixture.close() }
+        let updates = Mutex(0), gate = AsyncStream.makeStream(of: Void.self)
+        await fixture.session.link.onRemoteFailure {
+            updates.withLock { $0 += 1 }
+            for await _ in gate.stream { break }
+            return true
+        }
+        await fixture.open()
+        try await Self.waitUntil("the update ran") { updates.withLock { $0 } == 1 }
+        #expect(!fixture.session.linkStatus.needsRecovery, "no failure shows while the update runs: \(fixture.session.linkStatus)")
+        fixture.mark("reachable")
+        gate.continuation.yield()
+        try await Self.waitUntil("the updated machine connected") { fixture.connected }
+        #expect(updates.withLock { $0 } == 1)
+        #expect(fixture.spawns == 1)
+    }
+
+    /// With nothing to update, the machine's own failure shows, never "cannot reach".
+    @Test func aRemoteFailureWithNothingToUpdateIsNotUnreachable() async throws {
+        let fixture = try Fixture(["remote-fails"])
+        defer { fixture.close() }
+        await fixture.session.link.onRemoteFailure { false }
+        await fixture.open()
+        try await Self.waitUntil("the failure shows") { fixture.session.linkStatus.needsRecovery }
+        guard case .failed(let text) = fixture.session.linkStatus else {
+            Issue.record("status is \(fixture.session.linkStatus), not failed")
+            return
+        }
+        #expect(text.contains("remote mux owner exited"))
     }
 
     /// A person's Reconnect while the link is still on its first dial passes the person's deadline down

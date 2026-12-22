@@ -325,6 +325,7 @@ final class SSHService {
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText
         session.onStatusChange = { [weak self] session, status in self?.statusChanged(session, status) }
+        session.onRemoteFailure = { [weak self] session in await self?.updateToConnect(session) ?? false }
         machines.add(session)
         return session
     }
@@ -388,12 +389,35 @@ final class SSHService {
         }
     }
 
+    /// The same update for a machine whose older cmux-tui cannot start the link (it refuses a session
+    /// another daemon there holds; newer builds keep the link's own session beside it): without it
+    /// the machine never connects, so ``updateIfOlder(_:)`` never runs. It has no connection to keep,
+    /// so the install shows. False: nothing to update, or the update is left to the person.
+    func updateToConnect(_ session: SSHMachineSession) async -> Bool {
+        guard !policyDisabled, let binary, !installing.contains(session.machineID),
+              let (probe, answer) = await session.host.updateCheck(binary: binary, environment: await Self.environment()),
+              answer.need == "older" else { return false }
+        guard await agentDaemonAllowsAutomaticUpdate(session) else {
+            session.updateOffered = true
+            return false
+        }
+        logger.info("\(session.host.destination.description, privacy: .public) cannot start the link and runs an older cmux-tui: updating it")
+        do { return try await install(session, automatic: probe.buildIdentity ?? "", toConnect: true) } catch {
+            logger.error("update of \(session.host.destination.description, privacy: .public) to connect failed: \(error.localizedDescription, privacy: .public)")
+            return true // the install's own failure shows
+        }
+    }
+
     // MARK: Install
 
     /// Installs the app's cmux-tui build on the machine and reconnects.
     /// `automatic` (cx-3r9mt): the remote `build_identity` the update was decided for; that build
     /// is skipped, a changed binary refused, and the link never shown as failed.
-    func install(_ session: SSHMachineSession, automatic: String? = nil) async throws {
+    /// `toConnect`: an automatic update of a machine that cannot connect, shown as a person's install is.
+    /// False when it installed nothing (the machine already runs the build).
+    @discardableResult
+    func install(_ session: SSHMachineSession, automatic: String? = nil, toConnect: Bool = false) async throws -> Bool {
+        let quiet = automatic != nil && !toConnect
         if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
         guard let binary else { throw ActionFailure(message: RemoteStrings.noClient) }
         guard let commit = await BundledCmuxTUI.commit(binary: binary) else { throw ActionFailure(message: RemoteStrings.noPinnedBuild) }
@@ -418,12 +442,17 @@ final class SSHService {
             var plan = try await installer.plan(commit: commit, treeKey: BundledCmuxTUI.treeKey(binary: binary), platform: platform,
                                                 remoteBinary: host.remoteBinary)
             if let automatic {
-                session.installPhase = nil
+                if quiet { session.installPhase = nil }
                 guard plan.commit != automatic.lowercased() else {
                     logger.info("update of \(host.destination.description, privacy: .public) skipped: it already runs \(plan.commit, privacy: .public), the build this app installs")
-                    return
+                    session.installPhase = nil
+                    return false
                 }
                 plan.expectedRemoteIdentity = automatic
+            }
+            if toConnect {
+                await link.handle(.installStarted)
+                session.lastError = nil
             }
             // Turned off while planning: refuse before the remote work starts (never mid-install).
             if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
@@ -435,16 +464,18 @@ final class SSHService {
             session.installPhase = nil
             logger.info("installed cmux-tui \(plan.commit, privacy: .public) on \(host.destination.description, privacy: .public)")
             session.updateOffered = false
-            if automatic == nil { await link.handle(.installFinished(.success)) }
+            if !quiet { await link.handle(.installFinished(.success)) }
             // The machine's agent daemon still runs the replaced binary (cx-brq9m): hand it over to
             // the new one, keeping its agents, before the next chat needs it.
             await handOffAgentDaemonAfterInstall(session)
             await installer.releaseLock(plan, on: host, environment: environment)
-            reconnect(session)
+            // Disconnected while its update to connect ran: it stays disconnected.
+            if !toConnect || session.autoConnect { reconnect(session) }
+            return true
         } catch {
             if let lockedPlan { await installer.releaseLock(lockedPlan, on: host, environment: environment) }
             session.installPhase = nil
-            if automatic != nil {
+            if quiet {
                 // The machine keeps its old build and its link; the restart may have run, so link again.
                 reconnect(session)
                 throw error

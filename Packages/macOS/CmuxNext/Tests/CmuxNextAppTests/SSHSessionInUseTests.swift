@@ -1,4 +1,4 @@
-import CmuxNextRemote
+@testable import CmuxNextRemote
 import Testing
 
 /// A link whose session on the machine is owned by another cmux daemon (the
@@ -25,6 +25,23 @@ import Testing
         let failure = try #require(SSHFailure.classifyLink(stderr: "cmux-tui: workspace session is already owned by another daemon: /home/tiny/lock"))
         #expect(failure.kind == .sessionInUse)
         #expect(failure.message.contains("already owned by another daemon"))
+    }
+
+    @Test func onlyTheRemoteCommandsOwnExitCountsAsARemoteFailure() {
+        func ended(_ status: Int) -> String {
+            "all remote route candidates failed: ssh://box: link transport failed: the ssh link ended (ssh exit \(status))"
+        }
+        #expect(SSHFailure.remoteCommandFailed(ended(1)))
+        for status in [0, 126, 127, 255] { #expect(!SSHFailure.remoteCommandFailed(ended(status)), "\(status)") }
+        #expect(!SSHFailure.remoteCommandFailed("ssh: connect to host box port 22: Connection refused"))
+    }
+
+    /// A cmux-tui with no `acp` command runs no agent daemon, so an update has none to lose; any
+    /// other failed answer stays unreadable and leaves the machine to the person.
+    @Test func aBuildOlderThanTheAgentDaemonMayBeUpdated() {
+        #expect(RemoteAgentDaemonStatus.predatesAgentDaemon(#"{"code":"usage.invalid","message":"unknown resource scope \"acp\".","retryable":false}"#))
+        #expect(!RemoteAgentDaemonStatus.predatesAgentDaemon("bash: cmux-tui: Permission denied"))
+        #expect(!RemoteAgentDaemonStatus.predatesAgentDaemon(""))
     }
 
     @Test func theMachineWaitsForReconnectNotATimerOrANetworkChange() throws {
