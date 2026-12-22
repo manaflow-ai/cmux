@@ -461,7 +461,11 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                     let skippedBefore = index > 1 && frames[index - 1].t - frames[index - 2].t > period * 1.5
                     let before = index > 1 ? (skippedBefore ? abs(edges[index - 1] - edges[index - 2]) : rate(index - 1)) : 0
                     let after = index + 1 < edges.count ? rate(index + 1) : 0
-                    if step > 10, step > 2 * max(before, after) {
+                    // A frame shown late, then one on time: the late one was drawn for an earlier moment, so its
+                    // step is short and the next one long. The two are the bar's speed over the time of both.
+                    let paced = skippedBefore ? abs(edges[index] - edges[index - 2])
+                        / max(1, ((frames[index].t - frames[index - 2].t) / period).rounded()) : step
+                    if step > 10, paced > 10, step > 2 * max(before, after) {
                         jumps += 1
                         jumped.append(String(format: "t=%.3f %.1f->%.1f", frames[index].t, edges[index - 1], edges[index]))
                     }
