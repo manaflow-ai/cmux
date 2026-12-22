@@ -76,6 +76,30 @@ struct SidebarMetalRereadTests {
         run.drop()
     }
 
+    /// Whether the Metal list draws a header depends on whether it is stuck (`hides`): any change of the stuck header,
+    /// on any path, lays out the header that let go and the one that sticks. Regression: a fold of the stuck group
+    /// (`keepStuckHeaderForFold`) let the stuck header go without a word to the Metal list.
+    @Test func aStuckHeaderThatLetsGoLaysOutAgain() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        let g = GroupID("g")
+        run.list.stuckHeader = SidebarStuckHeader(key: .group(g), group: g, frame: .zero, restY: 0)
+        #expect(metal.needsFlush, "a header that sticks scheduled no Metal flush")
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        #expect(metal.hides(.group(g), in: run.list), "the Metal list draws the stuck header under its view")
+        run.list.stuckHeader = nil
+        #expect(metal.needsFlush, "a stuck header that let go scheduled no Metal flush")
+        let before = metal.view.engine.counters.rowsLaidOut
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        #expect(!metal.hides(.group(g), in: run.list), "the Metal list still leaves the header that let go to its view")
+        #expect(metal.view.engine.counters.rowsLaidOut > before, "the header that let go kept the empty drawing it had while stuck")
+    }
+
     @Test func aListWideChangeLaysOutEveryRow() throws {
         let run = Run(metal: true, height: 520)
         defer { run.close() }

@@ -171,7 +171,11 @@ final class SidebarListView: NSView {
     /// The brief highlight Reveal Workspace in Sidebar draws over the row it revealed (`SidebarListView+RevealInSidebar`).
     var revealFlash: SidebarRevealFlash?
     /// The project header stuck at the top of the visible rows (`SidebarListView+StickyHeader`), nil when none is.
-    var stuckHeader: SidebarStuckHeader?
+    /// A change reaches the Metal list on every path (a fold's `keepStuckHeaderForFold` let the stuck header go without
+    /// it, so its view kept drawing over the Metal list's header: the bench's collapsed still, dark).
+    var stuckHeader: SidebarStuckHeader? {
+        didSet { if stuckHeader?.key != oldValue?.key { metal?.rowsChanged([oldValue?.key, stuckHeader?.key]) } }
+    }
     /// Whether an open group's header sticks at the top while its rows scroll under it (a bench compares off and on).
     /// Off: a header scrolls away with its rows, as before #40401 (Leo, 2026-11-12, on the stuck header: "it's showing me
     /// the topmost project im in... well that's nice but it doesn't look congruent with the regular look. so we can prob
