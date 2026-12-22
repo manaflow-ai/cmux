@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-21",
+  "row": "app_lines",
+  "allow": 24,
+  "why": "#86330: Classic Cloud sidebar wiring must bridge the App-owned WindowController services and the Sidebar-owned view. The new extension keeps the entitlement observation and CloudPageService action together at the existing window composition boundary. Moving this into a domain target would require a new host protocol and would duplicate the AppServices wiring. Follow-up owner is the cmux-next sidebar lane.",
+  "author": "classic-cloud sidebar lane",
+  "owner": "cmux-next sidebar lane",
+  "receipt": "Review (classic-cloud-icon implementation agent): SHIP at 33435292907412b6f96a05743f80e88e19c4927e",
+  "expiry": "2027-01-21",
+  "applied_sha": "33435292907412b6f96a05743f80e88e19c4927e"
+}
