@@ -14,6 +14,8 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     /// Resolved theme colours for one appearance.
     struct Palette {
         var bg, label, label2, label3, fillSelected, fillPressed, warning, separator, tint: ListColor
+        /// CmuxSpinner's ink when its host gives none (`UIColor.secondaryLabel`): the working mark's dots.
+        var spinner: ListColor
     }
 
     /// The fonts and the scaled metrics of one Dynamic Type size.
@@ -49,7 +51,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
                     bg: color(theme.colors.bg), label: color(theme.colors.label), label2: color(theme.colors.label2),
                     label3: color(theme.colors.label3), fillSelected: color(theme.colors.fillSelected),
                     fillPressed: color(theme.colors.fillPressed), warning: color(theme.colors.warning),
-                    separator: color(UIColor.separator), tint: color(UIColor.tintColor))
+                    separator: color(UIColor.separator), tint: color(UIColor.tintColor), spinner: color(UIColor.secondaryLabel))
             }
         }
         self.palettes = palettes
@@ -190,9 +192,21 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     /// A SwiftUI `Text`'s height: its lines' height rounded up to the screen's pixels, as SwiftUI sizes a text's frame
     /// (17 pt body: 20.29 → 20.33 at 3x). Unrounded, every row came out a sixth of a point short of the UIKit list's.
-    static func textHeight(_ font: UIFont, lines: Int = 1, scale: CGFloat) -> CGFloat {
+    /// `extra`: what an inline icon adds to its line, past the font's ascender and descender.
+    static func textHeight(_ font: UIFont, lines: Int = 1, scale: CGFloat, extra: CGFloat = 0) -> CGFloat {
         let pixels = max(scale, 1)
-        return ((font.lineHeight * CGFloat(max(1, lines)) * pixels) - 0.001).rounded(.up) / pixels
+        return (((font.lineHeight * CGFloat(max(1, lines)) + extra) * pixels) - 0.001).rounded(.up) / pixels
+    }
+
+    /// How far inline pieces reach past a font's line: above its ascender and below its descender. A line holding
+    /// them is that much taller (its ascent and descent are its tallest run's).
+    static func overhang(of pieces: [(ascent: CGFloat, descent: CGFloat)], font: UIFont) -> (above: CGFloat, below: CGFloat) {
+        var above: CGFloat = 0, below: CGFloat = 0
+        for piece in pieces {
+            above = max(above, piece.ascent - font.ascender)
+            below = max(below, piece.descent + font.descender)
+        }
+        return (above, below)
     }
 
     /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
@@ -257,14 +271,28 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         }
         let scale = context.scale
         let bodyLine = type.body.lineHeight
-        let nameHeight = Self.textHeight(type.body, lines: nameLines.count, scale: scale)
-            + (timeBelow ? 3 + Self.textHeight(type.footnote, scale: scale) : 0)
+        // At accessibility sizes the pin and icon are inline in the name's text (`nameText(holdingIcon:)`): a symbol
+        // reaching past the title font's line makes line 1 taller (SF's speech bubble at AX-L: 2 pt more, below).
+        var inline: [(ascent: CGFloat, descent: CGFloat)] = []
+        if type.isAccessibility {
+            for symbol in [pin, iconSymbol].compactMap({ $0 }) {
+                let metrics = symbolMetrics(symbol)
+                inline.append((metrics.size.height - metrics.baseline, metrics.baseline))
+            }
+            if let iconLine { inline.append((iconLine.ascent, iconLine.descent)) }
+        }
+        let overhang = Self.overhang(of: inline, font: type.bodySemibold)
+        let nameTextHeight = Self.textHeight(type.body, lines: nameLines.count, scale: scale, extra: overhang.above + overhang.below)
+        let nameHeight = nameTextHeight + (timeBelow ? 3 + Self.textHeight(type.footnote, scale: scale) : 0)
         let statusHeight = statusLines.isEmpty ? 0 : 3 + Self.textHeight(type.subheadline, lines: statusLines.count, scale: scale)
         let contentHeight = nameHeight + statusHeight
         let inner = max(contentHeight, statusLines.isEmpty ? 32 : 40)
         let height = 20 + inner
-        let contentTop = top + 10 + (inner - contentHeight) / 2
-        let baseline = contentTop + type.bodySemibold.ascender
+        // A row held at its minimum height centres its content on a whole pixel, as SwiftUI places a view: half the
+        // room in whole pixels, a half rounded down the screen. In points, XS's 17/6 pt (8.5 px) came out 8.4999999 px
+        // and sat a pixel high.
+        let contentTop = top + 10 + Self.centred(room: inner - contentHeight, scale: scale)
+        let baseline = contentTop + type.bodySemibold.ascender + overhang.above
 
         // The cell's background, then the press or selection fill over the whole cell (`RowPressStyle`).
         builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.bg)
@@ -285,9 +313,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             builder.rect(CGRect(x: markX - d / 2, y: markY - d / 2, width: d, height: d), fill: palette.label, radius: d / 2,
                          opacity: glyph, tag: "mark")
         case .working:
-            let side: CGFloat = 12
-            builder.spinner(in: CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side), color: palette.label2,
-                            lineWidth: 1.5, tag: "mark")
+            // `CmuxSpinner(role: .thinking).controlSize(.mini)`: the dots style, 10 pt, moving only while on screen.
+            let side: CGFloat = 10
+            builder.dots(in: CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side), color: palette.spinner,
+                         opacity: glyph, tag: "mark")
         case let .color(stored):
             if let swatch = Self.swatch(stored, dark: context.appearance.isDark) {
                 let w = type.doneDisc / 2, h = type.doneDisc * 2
@@ -315,13 +344,13 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             x += iconLine.width + 5
         }
         for (index, line) in nameLines.enumerated() {
-            builder.text(line, at: CGPoint(x: index == 0 ? x : gutter, y: baseline + bodyLine * CGFloat(index)), color: titleColor,
+            builder.text(line, at: CGPoint(x: index == 0 ? x : gutter, y: baseline + (index == 0 ? 0 : bodyLine * CGFloat(index) + overhang.below)), color: titleColor,
                          opacity: alpha, name: index == 0 ? "title" : nil)
         }
         if let time {
             let timeColor = row.timeStrong ? palette.label : palette.label2
             if timeBelow {
-                let y = contentTop + Self.textHeight(type.body, lines: nameLines.count, scale: scale) + 3 + type.footnoteDigits.ascender
+                let y = contentTop + nameTextHeight + 3 + type.footnoteDigits.ascender
                 builder.text(time, at: CGPoint(x: gutter, y: y), color: timeColor, opacity: glyph, tag: "time")
             } else {
                 builder.text(time, at: CGPoint(x: trailing - time.width, y: baseline), color: timeColor, opacity: glyph, tag: "time")
@@ -332,8 +361,11 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         if !statusLines.isEmpty {
             let first = contentTop + nameHeight + 3 + type.subheadline.ascender
             for (index, line) in statusLines.enumerated() {
-                builder.text(line, at: CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index)), color: palette.label2,
-                             opacity: CGFloat(row.lineOpacity) * alpha, tag: index == 0 ? "line" : "line2")
+                let origin = CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index))
+                builder.text(line, at: origin, color: palette.label2, opacity: CGFloat(row.lineOpacity) * alpha,
+                             tag: index == 0 ? "line" : "line2")
+                // `ShimmerText`: the "is working" line in `label`, seen through a band sweeping across it.
+                if row.lineShimmers { builder.shimmer(line, at: origin, color: palette.label, opacity: CGFloat(row.lineOpacity) * alpha) }
             }
         }
 
@@ -383,23 +415,65 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         wrapAttributed(attributed, widths: [width], maxLines: maxLines, fonts: fonts)
     }
 
+    /// Lines of the given widths (the last repeats), at most `maxLines`, the last truncated. As SwiftUI's `Text`
+    /// breaks them (`NSLineBreakStrategy.standard`, its push-out): a paragraph that fits never ends on a lone word
+    /// when the line before can give it one ("Metal / workspace badge", not "Metal workspace / badge").
     private func wrapAttributed(_ attributed: NSAttributedString, widths: [CGFloat], maxLines: Int, fonts: ListFontRegistry) -> [ListTextLine] {
+        let ranges = Self.lineRanges(attributed, widths: widths, maxLines: maxLines)
+        return ranges.enumerated().map { index, range in
+            let width = max(1, widths[min(index, widths.count - 1)])
+            let trimmed = NSMutableAttributedString(attributedString: attributed.attributedSubstring(from: range))
+            while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
+            return ListTextLine.make(trimmed, maxWidth: width, truncation: .tail, fonts: fonts)
+        }
+    }
+
+    /// Where `wrapAttributed` breaks: greedy lines, then the push-out of a lone last word, then the lines past
+    /// `maxLines` joined into the last (which truncates).
+    /// The offset that centres content in `room` points of slack on whole pixels, a half pixel rounded down the screen.
+    static func centred(room: CGFloat, scale: CGFloat) -> CGFloat {
+        let pixels = Int((room * scale).rounded())
+        return CGFloat((pixels + (pixels >= 0 ? 1 : 0)) / 2) / scale
+    }
+
+    static func lineRanges(_ attributed: NSAttributedString, widths: [CGFloat], maxLines: Int) -> [NSRange] {
         let typesetter = CTTypesetterCreateWithAttributedString(attributed as CFAttributedString)
         let length = attributed.length
+        func width(_ index: Int) -> CGFloat { max(1, widths[min(index, widths.count - 1)]) }
+        var ranges: [NSRange] = []
         var start = 0
-        var lines: [ListTextLine] = []
-        while start < length, lines.count < maxLines {
-            let width = max(1, widths[min(lines.count, widths.count - 1)])
-            let isLast = lines.count == maxLines - 1
-            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
-            let range = NSRange(location: start, length: isLast ? length - start : max(1, count))
-            let piece = attributed.attributedSubstring(from: range)
-            let trimmed = NSMutableAttributedString(attributedString: piece)
-            while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
-            lines.append(ListTextLine.make(trimmed, maxWidth: width, truncation: .tail, fonts: fonts))
-            start += range.length
+        while start < length {
+            let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, Double(width(ranges.count))))
+            ranges.append(NSRange(location: start, length: min(count, length - start)))
+            start += count
         }
-        return lines
+        let text = attributed.string as NSString
+        if ranges.count >= 2, ranges.count <= maxLines {
+            let last = ranges[ranges.count - 1], before = ranges[ranges.count - 2]
+            let lastText = text.substring(with: last).trimmingCharacters(in: .whitespaces)
+            // The line before without its trailing spaces, in UTF-16 units as the ranges are.
+            var end = before.length
+            while end > 0, text.character(at: before.location + end - 1) == 0x20 { end -= 1 }
+            let space = (text.substring(with: NSRange(location: before.location, length: end)) as NSString)
+                .range(of: " ", options: .backwards)
+            if !lastText.contains(" "), space.location != NSNotFound, space.location > 0 {
+                let movedStart = before.location + space.location + 1
+                let moved = NSRange(location: movedStart, length: last.location + last.length - movedStart)
+                let line = attributed.attributedSubstring(from: moved)
+                let trimmed = NSMutableAttributedString(attributedString: line)
+                while trimmed.string.hasSuffix(" ") { trimmed.deleteCharacters(in: NSRange(location: trimmed.length - 1, length: 1)) }
+                let movedWidth = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(trimmed), nil, nil, nil)
+                if CGFloat(movedWidth) <= width(ranges.count - 1) {
+                    ranges[ranges.count - 2] = NSRange(location: before.location, length: moved.location - before.location)
+                    ranges[ranges.count - 1] = moved
+                }
+            }
+        }
+        if ranges.count > maxLines, maxLines > 0 {
+            let from = ranges[maxLines - 1].location
+            ranges = Array(ranges.prefix(maxLines - 1)) + [NSRange(location: from, length: length - from)]
+        }
+        return ranges
     }
 
     // MARK: Headers

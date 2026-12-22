@@ -39,6 +39,10 @@ public protocol ListDragDelegate: AnyObject {
     func listPerformDrop(_ row: ListRow, at target: ListDropTarget)
     /// The drag ended without a drop (cancelled, or over a refused place): the row settles back.
     func listDragCancelled(_ row: ListRow)
+    /// The middle of `row` (a row that accepts drops into it) that proposes `.into`, as fractions of its height;
+    /// `holding`: the drop targets it now, so a host can widen the band once the pointer is in (the gap opening
+    /// under a header then does not flip the target at its edge). Default: 25% to 75% either way.
+    func listIntoBand(for row: ListItem, holding: Bool) -> ClosedRange<CGFloat>
 }
 
 public extension ListDragDelegate {
@@ -47,16 +51,20 @@ public extension ListDragDelegate {
         proposal
     }
     func listDragCancelled(_ row: ListRow) {}
+    func listIntoBand(for row: ListItem, holding: Bool) -> ClosedRange<CGFloat> { ListDragMath.intoBand }
 }
 
 /// The arithmetic of drags, separate from any view so tests can check it.
 public enum ListDragMath {
+    /// The default `into` band: a row's middle half.
+    public static let intoBand: ClosedRange<CGFloat> = 0.25...0.75
+
     /// The region of a row at `fraction` (0 top ... 1 bottom) of its height: halves, or for a row that accepts
-    /// drops into it, the top and bottom quarters around an `into` middle.
-    public static func region(fraction: CGFloat, acceptsInto: Bool) -> ListDropRegion {
+    /// drops into it, `band` (the middle half by default) as `into` with what is above and below it.
+    public static func region(fraction: CGFloat, acceptsInto: Bool, band: ClosedRange<CGFloat> = intoBand) -> ListDropRegion {
         if acceptsInto {
-            if fraction < 0.25 { return .before }
-            if fraction > 0.75 { return .after }
+            if fraction < band.lowerBound { return .before }
+            if fraction > band.upperBound { return .after }
             return .into
         }
         return fraction < 0.5 ? .before : .after

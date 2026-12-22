@@ -82,13 +82,15 @@ final class WorkspacesMetalContainerView: UIView {
         onWindowChange?()
         guard window != nil, let scroll = list?.scrollView else { return }
         var responder: UIResponder? = self
-        while let next = responder?.next {
-            if let controller = next as? UIViewController {
-                controller.setContentScrollView(scroll, for: .top)
-                controller.setContentScrollView(scroll, for: .bottom)
-                break
-            }
-            responder = next
+        while let next = responder?.next, !(next is UIViewController) { responder = next }
+        // The navigation bar reads its top view controller's content scroll view; SwiftUI hosts this view in
+        // controllers under it, so every one up to the navigation controller's child names the list.
+        var controller = responder?.next as? UIViewController
+        while let current = controller {
+            current.setContentScrollView(scroll, for: .top)
+            current.setContentScrollView(scroll, for: .bottom)
+            if current.parent is UINavigationController { break }
+            controller = current.parent
         }
     }
 }
@@ -122,6 +124,12 @@ final class WorkspacesMetalController: NSObject {
     var rowDropCount = 0
     private var applyScheduled = false
     private var membershipKey: Int?
+    /// The model whose rows are shown (its `version`); -1: none, or an order no model has (a drop the list made).
+    private var shownVersion = -1
+    /// Of the models waiting since the shown one, when each was patched from the one before (same sections): the
+    /// items they changed, and those that moved within their section. Nil: the next apply compares the whole list.
+    private var pendingItems: Set<String>?
+    private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
     private var hosted: [String: UIHostingController<AnyView>] = [:]
     private var bottomRoom: CGFloat = 0
@@ -173,6 +181,10 @@ final class WorkspacesMetalController: NSObject {
         list.backgroundColor = .clear
         list.engine.dragDelegate = self
         list.engine.overscan = 1
+        // The top inset is UIKit's, as the UICollectionView list's: the navigation bar's scroll-edge look and its
+        // search drawer (the pull that reveals it, the field over an empty list) follow the list.
+        list.usesSystemInsets = true
+        PullDownSearchLists.register(list.scrollView)
         list.onSelect = { [weak self] id in self?.tapped(id) }
         list.contextMenu = { [weak self] id in self?.menu(for: id) }
         list.onAccessibilityAction = { [weak self] id, name in self?.accessibilityAction(id, name) }
@@ -222,6 +234,16 @@ final class WorkspacesMetalController: NSObject {
            let whole = actions.modelForPages?(0..<WorkspacesListPages.wholeListPages) {
             model = whole
         }
+        // A model updated from the one shown (or from the one already waiting), with the same sections: only its
+        // changed items convert and draw again (`show(changed:)`). Anything else compares the whole list.
+        let base = pending?.version ?? shownVersion
+        if let from = model.patchedFrom, from == base, pending == nil || pendingItems != nil {
+            pendingItems = (pendingItems ?? []).union(model.patchedItems)
+            pendingMoves.formUnion(model.patchedMoves)
+        } else {
+            pendingItems = nil
+            pendingMoves = []
+        }
         pending = model
         if shownSections.isEmpty, !model.sections.isEmpty {
             // The list's first rows show in the update that brought them (as the UIKit list's).
@@ -236,9 +258,13 @@ final class WorkspacesMetalController: NSObject {
         }
     }
 
-    /// The order shown is no model's (a drop the list made itself). The Metal list compares every model whole,
-    /// so nothing is patched from it; kept for the drag code both lists share.
-    func forgetShownModel() {}
+    /// The order shown is no model's (a drop the list made itself): the next model is compared whole, never
+    /// patched from it.
+    func forgetShownModel() {
+        shownVersion = -1
+        pendingItems = nil
+        pendingMoves = []
+    }
 
     func applyPending() {
         applyScheduled = false
@@ -251,22 +277,81 @@ final class WorkspacesMetalController: NSObject {
         if UIAccessibility.isReduceMotionEnabled { animated = false }
         if animated { animatedApplyCount += 1 }
         applyCount += 1
+        let changed = pendingItems
+        let moved = !pendingMoves.isEmpty
+        pendingItems = nil
+        pendingMoves = []
         items = next.items
         shownSections = next.sections
-        show(animated: animated)
+        show(animated: animated, changed: changed, moved: moved)
+        shownVersion = next.version
+        // Rows went and the rest no longer fill the screen with the search field tucked: the drawer opens, as over
+        // the UICollectionView list (its content size is the engine's once this turn's layout ran).
+        if let scroll = list?.scrollView {
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { PullDownSearchLists.revealIfShort(scroll) } }
+        }
     }
 
-    /// Draws `shownSections` and `items`.
-    func show(animated: Bool) {
+    /// Draws `shownSections` and `items`. `changed`: the only items that differ from the ones shown (a patched
+    /// model), `moved`: and some of them moved. Without moves those rows alone convert and draw again, found by id
+    /// (`MetalListView.update(rows:)`); with moves the sections are rebuilt from the ids, the rest of the rows reused
+    /// as converted; without `changed` every item is compared.
+    func show(animated: Bool, changed: Set<String>? = nil, moved: Bool = false) {
         guard let list else { return }
-        let snapshot = snapshots.snapshot(shownSections, items: items, now: SurfaceMinuteClock.workspaces.now)
-        list.apply(snapshot, animated: animated)
-        let selected = Set(items.compactMap { id, item -> String? in
-            if case let .row(model) = item, model.isSelected { return id }
-            return nil
-        })
+        let now = SurfaceMinuteClock.workspaces.now
+        if let changed, !moved,
+           let rows = timed("ws.metal.patch", { snapshots.patch(changed, items: items, now: now) }),
+           rows.isEmpty || timed("ws.metal.update", { list.update(rows: rows, animated: animated) }) {
+            count("ws.metal.patched")
+            timed("ws.metal.select") { updateSelection(changed) }
+            if changed.contains(where: { items[$0].map(WorkspacesMetalSnapshotBuilder.isHosted) == true }) {
+                timed("ws.metal.hosted") { updateHosted() }
+            }
+            return
+        }
+        count(changed == nil ? "ws.metal.whole" : "ws.metal.moved")
+        let snapshot = timed("ws.metal.snap") { snapshots.snapshot(shownSections, items: items, now: now, changed: changed) }
+        timed("ws.metal.apply") { list.apply(snapshot, animated: animated) }
+        timed("ws.metal.select") { updateSelection(changed) }
+        // The SwiftUI items over the list: measured again when one of them may have changed, came or went.
+        if changed.map({ ids in ids.contains { items[$0].map(WorkspacesMetalSnapshotBuilder.isHosted) == true }
+                                || hosted.keys.contains { items[$0] == nil } }) ?? true {
+            timed("ws.metal.hosted") { updateHosted() }
+        }
+    }
+
+    /// The engine's selection from the items' `isSelected`: of `ids` only (the rest kept), or of every item.
+    private func updateSelection(_ ids: Set<String>?) {
+        guard let list else { return }
+        var selected: Set<String>
+        if let ids {
+            // A row that went is no longer selected (the selection is a row or two: each looked up).
+            selected = list.engine.selection.filter { items[$0] != nil }
+            for id in ids {
+                if case let .row(model)? = items[id], model.isSelected { selected.insert(id) } else { selected.remove(id) }
+            }
+        } else {
+            selected = Set(items.compactMap { id, item -> String? in
+                if case let .row(model) = item, model.isSelected { return id }
+                return nil
+            })
+        }
         if selected != list.engine.selection { list.setSelection(selected, animated: false) }
-        updateHosted()
+    }
+
+    /// A named step of an update, timed for the list bench (`ListApplyProbe`, DEBUG).
+    private func timed<T>(_ name: String, _ body: () -> T) -> T {
+        #if DEBUG
+        return ListApplyProbe.shared.phase(name, body)
+        #else
+        return body()
+        #endif
+    }
+
+    private func count(_ name: String) {
+        #if DEBUG
+        ListApplyProbe.shared.count(name)
+        #endif
     }
 
     func shownItemIDs(inSection section: String) -> [String] {
@@ -324,19 +409,18 @@ final class WorkspacesMetalController: NSObject {
         return max(0, bottom - frame.minY - container.safeAreaInsets.bottom)
     }
 
-    /// The list runs under the bars (its screen ignores the safe area): its rows start under the top bar and the
-    /// banner, and end above the tab bar and the New Task button (or the keyboard).
+    /// The list runs under the bars (its screen ignores the safe area): its rows start under the top bar (UIKit's
+    /// inset, `usesSystemInsets`) and the banner, and end above the tab bar and the New Task button (or the keyboard).
     func applyInsets() {
         guard let container, let list else { return }
-        let top = Double(container.safeAreaInsets.top + bannerInset)
         let bottom = Double(container.safeAreaInsets.bottom + max(bottomRoom, keyboardOverlap()))
         let engine = list.engine
-        guard abs(engine.contentInsetTop - top) > 0.25 || abs(engine.contentInsetBottom - bottom) > 0.25 else { return }
-        let atTop = engine.offset <= 0.5
-        engine.contentInsetTop = top
+        if abs(list.extraTopInset - Double(bannerInset)) > 0.25 { list.extraTopInset = Double(bannerInset) }
+        guard abs(engine.contentInsetBottom - bottom) > 0.25 else { return }
         engine.contentInsetBottom = bottom
-        list.scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: CGFloat(top), left: 0, bottom: CGFloat(bottom), right: 0)
-        if atTop { engine.setOffset(0) }
+        list.scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: bannerInset, left: 0,
+                                                                     bottom: max(0, CGFloat(bottom) - container.safeAreaInsets.bottom),
+                                                                     right: 0)
         list.setNeedsRedraw()
     }
 

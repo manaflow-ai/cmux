@@ -70,6 +70,8 @@ public struct ListFrame {
     public var syncLayouts = 0
     /// Whether a spinner is on screen (the frame loop keeps running).
     public var hasSpinner = false
+    /// Reduce Motion: dots hold still and breathe, shimmers do not draw.
+    public var reducedMotion = false
 
     public init() {}
 }
@@ -82,6 +84,10 @@ public struct ListEngineCounters: Sendable {
     public var blankFrames = 0
     public var frames = 0
     public var snapshotsApplied = 0
+    /// Rows a keyed `update(rows:)` changed in place (the rest of the list untouched).
+    public var rowsUpdated = 0
+    /// Heights the presenter estimated (rows not laid out, whose content the list had not measured before).
+    public var heightsEstimated = 0
 
     public init() {}
 }
@@ -99,6 +105,8 @@ public final class ListLayoutEngine {
     public private(set) var snapshot = ListSnapshot()
     public private(set) var items: [ListItem] = []
     private var indexByID: [String: Int] = [:]
+    /// Each section's first row's index in `items` (after its header): where a keyed update finds a row in `snapshot`.
+    private var sectionRowStarts: [Int] = []
     private var geometry = Geometry()
     private var cache: [String: ListRowDisplay] = [:]
 
@@ -233,6 +241,7 @@ public final class ListLayoutEngine {
             if let display = cache[item.row.id], display.key == key {
                 heights.append(Double(display.height))
             } else {
+                counters.heightsEstimated += 1
                 heights.append(Double(presenter.estimatedHeight(for: item.row, context: context(for: item.row))))
             }
         }
@@ -324,11 +333,13 @@ public final class ListLayoutEngine {
         }
 
         self.snapshot = snapshot
+        let oldItems = items
         items = snapshot.flattened()
         var newIndex: [String: Int] = [:]
         newIndex.reserveCapacity(items.count)
         for (index, item) in items.enumerated() { newIndex[item.row.id] = index }
         indexByID = newIndex
+        sectionRowStarts = Self.rowStarts(of: snapshot)
         if let lifted = drag {
             if let index = newIndex[lifted.id] { drag?.index = index } else { drag = nil }
         }
@@ -343,7 +354,12 @@ public final class ListLayoutEngine {
             if let display = cache[item.row.id], display.key.width == width, display.key.scale == scale,
                display.key.appearance == appearance {
                 heights.append(Double(display.height))
+            } else if let old = oldIndex[item.row.id], old < oldItems.count, old < oldGeometry.heights.count,
+                      oldItems[old].row.contentHash == item.row.contentHash {
+                // The same content as before: the height it had (an estimate, or a layout dropped from the cache).
+                heights.append(oldGeometry.heights.height(old))
             } else {
+                counters.heightsEstimated += 1
                 heights.append(Double(presenter.estimatedHeight(for: item.row, context: context(for: item.row))))
             }
         }
@@ -431,6 +447,71 @@ public final class ListLayoutEngine {
         }
         if drag != nil { updateDropTarget() }
         setNeedsDisplay()
+    }
+
+    /// Rows whose content changed in place, found by id: the same rows in the same order (a publication that changed
+    /// a few rows' titles or statuses). O(rows given): nothing else in the list is looked at. A changed row on screen
+    /// lays out now (its height moves its neighbours, its tagged primitives animate); one off screen keeps its height
+    /// until it shows. False, with nothing changed, when a row is not shown: apply a snapshot instead.
+    @discardableResult
+    public func update(rows: [ListRow], animated: Bool) -> Bool {
+        var indices: [Int] = []
+        indices.reserveCapacity(rows.count)
+        for row in rows {
+            guard let index = indexByID[row.id] else { return false }
+            indices.append(index)
+        }
+        let anchor = anchorRow()
+        var changedHeight = false
+        var sync = 0
+        for (row, index) in zip(rows, indices) {
+            let section = items[index].sectionIndex
+            let old = items[index].row
+            items[index].row = row
+            if items[index].isHeader {
+                snapshot.sections[section].header = row
+            } else if section < sectionRowStarts.count {
+                snapshot.sections[section].rows[index - sectionRowStarts[section]] = row
+            }
+            guard old.contentHash != row.contentHash else { continue }
+            counters.rowsUpdated += 1
+            guard let cached = cache[row.id] else { continue }
+            if lastDrawn[row.id] != nil || drag?.id == row.id {
+                let display = Self.layout(row, presenter: presenter, context: context(for: row))
+                counters.rowsLaidOut += 1
+                sync += 1
+                cache[row.id] = display
+                if animated, !motion.reducedOrNone { animatePrimitives(id: row.id, from: cached, to: display) }
+                if Double(display.height) != geometry.heights.height(index) {
+                    geometry.heights.set(index, Double(display.height))
+                    changedHeight = true
+                }
+            } else {
+                // Off screen: laid out again when it shows; its height until then is the old one.
+                cache[row.id] = nil
+            }
+        }
+        counters.syncLayouts += sync
+        if changedHeight {
+            scroller.contentHeight = contentHeight
+            restoreAnchor(anchor)
+        }
+        if drag != nil { updateDropTarget() }
+        setNeedsDisplay()
+        return true
+    }
+
+    /// Each section's first row's index in the flattened rows (`ListSnapshot.flattened`).
+    private static func rowStarts(of snapshot: ListSnapshot) -> [Int] {
+        var starts: [Int] = []
+        starts.reserveCapacity(snapshot.sections.count)
+        var index = 0
+        for section in snapshot.sections {
+            if section.header != nil { index += 1 }
+            starts.append(index)
+            if !section.isCollapsed { index += section.rows.count }
+        }
+        return starts
     }
 
     private func dropRemovedFromCache(_ index: [String: Int]) {
@@ -609,6 +690,16 @@ public final class ListLayoutEngine {
         drag?.step(to: now)
     }
 
+    /// The viewport's row slots on the target layout, motion left out: what a UICollectionView's `visibleCells`
+    /// report mid-animation, for a bench that compares the two. A row with no layout yet has an empty slot.
+    public func targetSlots() -> [CGRect] {
+        let offset = scroller.offset
+        return visibleRange(offset: offset, overscanFraction: 0).map { index in
+            let height = cache[items[index].row.id].map { Double($0.height) } ?? 0
+            return CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: height)
+        }
+    }
+
     /// The visible rows' indices for an offset (viewport plus overscan), on the target layout.
     func visibleRange(offset: Double, overscanFraction: Double? = nil) -> Range<Int> {
         guard !items.isEmpty, viewportHeight > 0 else { return 0..<0 }
@@ -628,6 +719,7 @@ public final class ListLayoutEngine {
         counters.frames += 1
         var frame = ListFrame()
         frame.time = now
+        frame.reducedMotion = motion.reduced
         frame.viewportSize = CGSize(width: width, height: viewportHeight)
         var sync = 0
 
@@ -996,7 +1088,10 @@ public final class ListLayoutEngine {
         let height = max(1, geometry.heights.height(index))
         let fraction = CGFloat((original - top) / height)
         let item = items[index]
-        let region = ListDragMath.region(fraction: fraction, acceptsInto: item.row.acceptsInto)
+        let band = item.row.acceptsInto
+            ? dragDelegate?.listIntoBand(for: item, holding: state.target?.intoRowID == item.row.id) ?? ListDragMath.intoBand
+            : ListDragMath.intoBand
+        let region = ListDragMath.region(fraction: fraction, acceptsInto: item.row.acceptsInto, band: band)
         let remaining = index < state.index ? index : index - 1
         return (ListDropProposal(rowID: item.row.id, region: region), remaining)
     }

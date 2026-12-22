@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileModel
+import CoreGraphics
 import Foundation
 
 /// The list's half of a drop (cmux-next-ios/docs/workspace-drag-reorder.md): which places a dragged row may land
@@ -8,6 +9,13 @@ import Foundation
 /// drag (`WorkspacesCollection+Drag.swift`) and the Metal list's (`WorkspacesMetalController+Drag.swift`); each
 /// gives its own geometry for the half of a gap the finger is in (`inner`).
 enum WorkspaceDropGapNaming {
+    /// The part of a group header (as a fraction of its height) where a drop goes into the group: the Mac's band,
+    /// 25% to 75%; once in (`holding`), it holds to 10% and 90% so the gap opening under the header does not flip
+    /// the target back and forth at its edge. Both lists use it.
+    static func intoBand(holding: Bool) -> ClosedRange<CGFloat> {
+        holding ? 0.1...0.9 : 0.25...0.75
+    }
+
     /// Whether `id` (an item of `section`) is a place the dragged row may land next to: a row of its Mac in its tier
     /// (Pinned or the list), or, in the list, a group header of its Mac.
     static func inLane(_ id: String, of drag: RowDrag, section: String, items: [String: WorkspacesListItem]) -> Bool {

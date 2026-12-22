@@ -5,7 +5,10 @@ import UIKit
 /// pull-down search list's rows and its search field were drawn, every frame, read as the
 /// accessibility value of one element on the window, `search.ledger`:
 ///
-/// `frames=N trace=MS,ROWS,FIELD,OFFSET,TOP,LIST,DRAWN,PARENT,SAFE,BOTTOM;...`
+/// `frames=N list=CLASS,CONTENT,HEIGHT notes=NOTE,... trace=MS,ROWS,FIELD,OFFSET,TOP,LIST,DRAWN,PARENT,SAFE,BOTTOM;...`
+///
+/// - `list`: the watched list's class, its content height and its height now; `notes`: what the tuck did
+///   (`tuck`, `tuck.skip.short`: a list too short to hide the field, `tuck.skip.offset`: already scrolled).
 ///
 /// - `MS`: ms since the readout started.
 /// - `ROWS`: the window y of the list's content top (its first row or header), as drawn
@@ -41,8 +44,16 @@ final class SearchDrawerLedger {
         #endif
     }
 
+    /// Notes a step of the pull-down search (the tuck's choice) on the list being read.
+    static func note(_ text: String) {
+        #if DEBUG
+        current?.notes.append(text)
+        #endif
+    }
+
     #if DEBUG
     private static weak var current: SearchDrawerLedger?
+    private var notes: [String] = []
     private weak var scroll: UIScrollView?
     private var link: CADisplayLink?
     private let start = CACurrentMediaTime()
@@ -95,7 +106,10 @@ final class SearchDrawerLedger {
         if frames.count > 240 { frames.removeFirst(frames.count - 240) }
     }
 
-    var readout: String { "frames=\(count) trace=\(frames.joined(separator: ";"))" }
+    var readout: String {
+        let list = scroll.map { "\(type(of: $0)),\(Int($0.contentSize.height.rounded())),\(Int($0.bounds.height.rounded()))" } ?? "none"
+        return "frames=\(count) list=\(list) notes=\(notes.joined(separator: ",")) trace=\(frames.joined(separator: ";"))"
+    }
 
     private func install(on window: UIWindow) {
         guard !window.subviews.contains(where: { $0 is Probe }) else { return }

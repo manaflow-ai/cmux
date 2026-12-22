@@ -102,9 +102,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
               let section = dataSource?.sectionIdentifier(for: path.section), case .group? = items[id],
               inLane(id, of: drag, section: section), let frame = view.cellForItem(at: path)?.frame, frame.height > 0 else { return nil }
         let fraction = (location.y - frame.minY) / frame.height
-        // The Mac's band, 25% to 75%; once in, it holds to 10% and 90% so the gap opening under the
-        // header does not flip the target back and forth at its edge.
-        let band: ClosedRange<CGFloat> = drag.intoHeader == id ? 0.1...0.9 : 0.25...0.75
+        let band = WorkspaceDropGapNaming.intoBand(holding: drag.intoHeader == id)
         return band.contains(fraction) ? id : nil
     }
 
