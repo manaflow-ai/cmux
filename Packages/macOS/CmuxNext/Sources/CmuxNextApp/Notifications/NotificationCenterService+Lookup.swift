@@ -185,7 +185,7 @@ extension NotificationCenterService {
                 if readsOnSight(shown) { continue }
                 // A chat whose turn runs, on any machine, rings nothing (Leo, 2026-11-06; one left only background work rings, cmux#74457).
                 // One whose turn ended rings until the person goes into it, only with the opt-in ring (`notifications.attention.agentChats`).
-                if let chat = shown.agentSession, AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == key.machine }) { continue }
+                if let chat = shown.agentSession, AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { self.services?.machines.peer($0, isMachine: key.machine) == true }) { continue }
                 let agentChatLook = shown.agentSession != nil && attention.rings(agentChat: true)
                 if agentChatLook, key.machine == MachineRegistry.localID, let finished = agentFinished[shown.id] {
                     marks[LayoutPaneID(pane.id)] = AttentionMark(color: preferences.sources[.agent]?.color, generation: finished,

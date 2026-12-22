@@ -69,6 +69,19 @@ import Testing
         #expect(rules.terminalHere(direction: nil, sameMachine: true, cwd: false) == .newSurface)
     }
 
+    /// One name that is an SSH machine and a server: both, SSH first; a name two of one kind share means none of it.
+    @Test func machineIDsResolveEachKindInOrder() {
+        let ssh = [WindowRules.Machine(id: "ssh-1", names: ["devdesk"])]
+        let server = [WindowRules.Machine(id: "server-1", names: ["devdesk"])]
+        #expect(MachineNames.ids(" DevDesk. ", kinds: ["ssh": ssh, "server": server]) == ["ssh-1", "server-1"])
+        #expect(MachineNames.ids("server:devdesk", kinds: ["ssh": ssh, "server": server]) == ["server-1"])
+        #expect(MachineNames.ids("SSH: devdesk", kinds: ["ssh": ssh, "server": server]) == ["ssh-1"])
+        #expect(MachineNames.ids("server-1", kinds: ["ssh": ssh, "server": server]) == ["server-1"])
+        #expect(MachineNames.ids("devdesk", kinds: ["ssh": ssh + [.init(id: "ssh-2", names: ["devdesk"])], "server": server]) == ["server-1"])
+        #expect(MachineNames.ids("server:", kinds: ["ssh": ssh, "server": server]).isEmpty)
+        #expect(MachineNames.ids("other", kinds: ["ssh": ssh, "server": server]).isEmpty)
+    }
+
     @Test func browserFitDeviceAndPictureInPicture() {
         let fit = rules.fit(fixed: "1280", asked: nil, current: "1280")
         #expect(fit?.fit == nil && fit?.capability == "browserFit")

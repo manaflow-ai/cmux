@@ -67,6 +67,75 @@ struct MachineRegistryLookupTests {
         #expect(machines.daemon(forTab: orphan) === machines.local)
     }
 
+    @Test func actionMachineNamesResolveLikePickerMachineIDs() throws {
+        let fixture = try Fixture(remotes: 1, tabs: 1)
+        let machines = fixture.services.machines
+        let remote = try #require(fixture.remotes.first)
+        let names = [remote.machineID, remote.host.label, remote.host.destination.displayName,
+                     remote.host.destination.description, remote.host.destination.sshArgument, " LOOKUP-0.INVALID. "]
+        for name in names {
+            #expect(machines.machineID(peer: name) == remote.machineID, "\(name) did not resolve")
+            #expect(machines.machineID(peer: name).flatMap { machines.daemon(machine: $0) } === remote.daemon, "\(name) did not reach its daemon")
+        }
+        #expect(machines.machineID(peer: "missing-machine") == nil)
+        #expect(machines.machineID(peer: " ") == nil)
+        let source = PaletteSourcesBridge.targetSource(fixture.services)
+        #expect(source.targets(of: .machine, for: "workspace.newOnMachine").map(\.id) == [MachineRegistry.localID])
+        #expect(source.targets(of: .machine, for: "remote.newWorkspace").map(\.id) == [remote.machineID])
+    }
+
+    @Test func aSharedMachineNameNeverSelectsTheFirstHost() throws {
+        let fixture = try Fixture(remotes: 2, tabs: 1)
+        let machines = fixture.services.machines
+        let first = fixture.remotes[0], second = fixture.remotes[1]
+        second.host = second.host.named(first.host.destination.displayName)
+        #expect(machines.machineID(peer: first.host.destination.displayName) == nil)
+        #expect(machines.machineID(peer: first.host.destination.host) == first.machineID)
+        second.host = second.host.named(first.machineID)
+        #expect(machines.machineID(peer: first.machineID) == first.machineID)
+    }
+
+    /// One computer that is both an SSH machine and a paired server under one name (the reported `devdesk`): every
+    /// caller that names a peer resolves it, SSH first (the sidebar Priority tag and session link host: the SSH
+    /// machine's name; the Priority origin with neither connected: the SSH machine), and the notification ring takes
+    /// either id as that peer. A name two machines of one kind share means none of that kind; `ssh:` and `server:`
+    /// pick a kind.
+    @Test func aNameThatIsBothAnSSHMachineAndAServerResolvesSSHFirst() throws {
+        let fixture = try Fixture(remotes: 2, tabs: 1)
+        let machines = fixture.services.machines
+        let ssh = fixture.remotes[0], other = fixture.remotes[1]
+        let name = ssh.host.label
+        func server(_ id: String, named: String) throws -> ServerMachineSession {
+            let reach = try ServerReach(hostID: "host_\(id)", installID: "inst_\(id)", name: named, route: .overlay(linkSocket: "/tmp/cmux-lookup-\(id).sock"))
+            let session = ServerMachineSession(reach: reach, binary: nil, paths: .init(root: URL(fileURLWithPath: "/tmp/cmux-lookup-unused")),
+                                               environment: { [:] }, localIdentity: { nil }, mainWork: fixture.services.mainWork)
+            machines.add(session)
+            return session
+        }
+        let paired = try server("lookupshared01", named: name)
+        #expect(machines.machineIDs(peer: name) == [ssh.machineID, paired.machineID])
+        #expect(machines.machineID(peer: name) == ssh.machineID)
+        #expect(machines.machineID(peer: " \(name.lowercased()). ") == ssh.machineID)
+        #expect(machines.machineName(peer: name) == name, "Priority tag and session link host")
+        #expect(machines.connectedMachineID(peer: name) == ssh.machineID, "Priority origin, neither connected")
+        #expect(machines.peer(name, isMachine: ssh.machineID) && machines.peer(name, isMachine: paired.machineID), "notification ring")
+        #expect(!machines.peer(name, isMachine: other.machineID))
+        #expect(machines.daemon(named: name) === ssh.daemon)
+        #expect(machines.machineID(peer: "server:\(name)") == paired.machineID)
+        #expect(machines.machineID(peer: "SSH: \(name)") == ssh.machineID)
+        #expect(machines.daemon(named: paired.machineID) === paired.daemon)
+        #expect(machines.machineID(peer: "server:\(ssh.machineID)") == nil)
+
+        // Two SSH machines share the name: the server is the one machine it means.
+        other.host = other.host.named(name)
+        #expect(machines.machineIDs(peer: name) == [paired.machineID])
+        #expect(machines.machineName(peer: name) == name)
+        // And two servers too: none.
+        _ = try server("lookupshared02", named: name)
+        #expect(machines.machineID(peer: name) == nil)
+        #expect(machines.daemon(named: name) == nil)
+    }
+
     /// Duress: an observation state closure that resolves every tab's daemon, as the agent tab
     /// keys do, with 8 remote machines and 2,000 tabs, 20 rounds. Before: every ask built
     /// `remoteDaemons`; after: none does. Both run here, in one harness.

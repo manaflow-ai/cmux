@@ -1,41 +1,44 @@
 import CmuxNextAgentLanes
+import CmuxNextWindowRules
 import Foundation
 
 extension MachineRegistry {
     /// The sidebar name (``machineName(_:)``) of the machine an acpmux peer is (``machineID(peer:)``).
     func machineName(peer: String) -> String? { machineID(peer: peer).flatMap { machineName($0) } }
 
-    /// The machine an acpmux peer is: the SSH machine whose host, short host or sidebar name is the peer's name, else
-    /// the Cloud machine or server of that name. Nil when no machine the app shows matches.
-    func machineID(peer: String) -> String? {
-        let wanted = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !wanted.isEmpty else { return nil }
-        let matches = { (names: [String]) in names.contains { $0.lowercased() == wanted } }
-        return sshMachine(named: [wanted])?.machineID ?? servers.first { matches([$0.name]) }?.machineID
+    /// The machine an acpmux peer is: ``machineIDs(peer:)``'s first, so an SSH machine wins over a server of the same name.
+    func machineID(peer: String) -> String? { machineIDs(peer: peer).first }
+
+    /// The machines a name means, SSH machine first, then server (one computer is often both); `ssh:` or `server:` asks one.
+    func machineIDs(peer: String) -> [String] {
+        MachineNames.ids(peer, kinds: ["ssh": sshTargets, "server": servers.map { .init(id: $0.machineID, names: [MachineNames.normalized($0.name)]) }])
     }
 
-    /// The SSH machine whose host, short host or sidebar name is one of `names` (any case, a
-    /// trailing dot ignored), as ``machineName(peer:)`` matches a peer.
-    func sshMachine(named names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name.hasSuffix(".") ? String(name.dropLast()) : name
-        }
-        let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
-        guard !wanted.isEmpty else { return nil }
-        return ssh.first { session in
-            [session.host.destination.host, session.host.destination.displayName, session.host.label]
-                .contains { wanted.contains(normalize($0)) }
+    /// Of ``machineIDs(peer:)``, the first whose daemon is connected, else the first.
+    func connectedMachineID(peer: String) -> String? {
+        let ids = machineIDs(peer: peer)
+        return ids.first { anyDaemon(machine: $0)?.connection != nil } ?? ids.first
+    }
+
+    /// Whether acpmux `peer` is machine `machineID`: any machine the name means (``machineIDs(peer:)``).
+    func peer(_ peer: String, isMachine machineID: String) -> Bool { machineIDs(peer: peer).contains(machineID) }
+
+    /// The daemon a `--machine` argument names: a machine id's, else ``connectedMachineID(peer:)``'s.
+    func daemon(named machine: String) -> DaemonService? {
+        daemon(machine: machine) ?? connectedMachineID(peer: machine).flatMap { daemon(machine: $0) }
+    }
+
+    var sshTargets: [WindowRules.Machine] {
+        ssh.map { session in
+            let host = session.host, destination = host.destination
+            return WindowRules.Machine(id: session.machineID, names: [host.label, destination.host, destination.displayName,
+                                                                     destination.description, destination.sshArgument].map(MachineNames.normalized))
         }
     }
 
-    /// The SSH machine whose route host or short display host is one of `names`. This intentionally
-    /// ignores a custom sidebar label: tailnet discovery must match the route, not a person's title.
+    /// Tailnet discovery matches the route, ignoring a custom sidebar label.
     func sshMachine(routeNames names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name.hasSuffix(".") ? String(name.dropLast()) : name
-        }
+        let normalize = { (name: String) in MachineNames.normalized(name).lowercased() }
         let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
         guard !wanted.isEmpty else { return nil }
         return ssh.first { session in
