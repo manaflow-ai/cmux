@@ -23,6 +23,7 @@ import { onMetalPress } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { RowSource } from "./RowSource";
+import { useOverTranscriptReport } from "./overTranscript";
 import { pressCaptured } from "./press";
 import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
 import { useWraps } from "./wraps";
@@ -37,6 +38,8 @@ export type SourceProps = {
   onLoadFold?: (fold: number) => Promise<void>;
   onOpenDiff?: OpenDiff;
   githubRepository?: string;
+  /// The prompts this pane sent to the chat (VirtualTranscript's `sends`).
+  sends?: number;
   /// The chat's client, which knows the record each row was made by.
   client?: { readonly current: { rowSeq(id: string): number | undefined } | undefined };
 };
@@ -88,6 +91,12 @@ export default function Source(props: SourceProps) {
   useLayoutEffect(() => update(), [source, rows, env, expanded, onToggleActivity]);
   useLayoutEffect(() => subscribeDrawnNow(() => update()), []);
   const pulse = useSyncExternalStore(subscribeDrawnNow, drawnPulse);
+  const { sends = 0 } = props;
+  const [opened] = useState({ sends });
+  useLayoutEffect(() => {
+    if (sends > opened.sends) source.promptSent();
+  }, [source, sends, opened]);
+  useOverTranscriptReport();
   useEffect(() => {
     source.resume();
     const quiet = subscribeDisclosure(() => source.disclosed());

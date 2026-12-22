@@ -400,3 +400,49 @@ test("an opened call, run or thought opens in the app as it does in the transcri
   }
   expect(wrong.join("\n")).toBe("");
 }, 120_000);
+
+test("a prompt the reader sends takes the app to the chat's end at once, and only then", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  expect(pane.app.batches.some((batch) => batch.sent)).toBe(false);
+  const before = pane.app.batches.length;
+  await pane.send();
+  expect(pane.app.batches.slice(before).map(({ sent, ops }) => ({ sent, ops }))).toEqual([{ sent: true, ops: [] }]);
+  await pane.press(pane.app.rows[1]!.id);
+  expect(pane.app.batches.slice(before + 1).some((batch) => batch.sent)).toBe(false);
+});
+
+test("while the app draws over the transcript, it is told where the page's find bar and menus are", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  const { document: page } = pane.dom.window;
+  const show = (className: string, box: { left: number; top: number; right: number; bottom: number }) => {
+    const element = page.createElement("div");
+    element.className = className;
+    element.getBoundingClientRect = () => ({ ...box, width: box.right - box.left, height: box.bottom - box.top }) as DOMRect;
+    page.body.append(element);
+    return element;
+  };
+  const until = async (count: number) => {
+    for (let turn = 0; turn < 100 && pane.app.over?.length !== count; turn += 1) await pane.settle();
+    return pane.app.over?.map(({ left, top, right, bottom }) => [left, top, right, bottom]);
+  };
+  const find = show("acpmux-find__bar", { left: 500, top: 10, right: 790, bottom: 44 });
+  // Side by side, the page's own transcript is there: nothing is over the app's.
+  await pane.settle();
+  expect(pane.app.over).toBeUndefined();
+
+  page.documentElement.dataset.metalTranscript = "solo";
+  expect(await until(1)).toEqual([[500, 10, 790, 44]]);
+  show("ui-popup", { left: 20, top: 300, right: 260, bottom: 480 });
+  expect(await until(2)).toEqual([
+    [500, 10, 790, 44],
+    [20, 300, 260, 480],
+  ]);
+  find.remove();
+  expect(await until(1)).toEqual([[20, 300, 260, 480]]);
+  page.documentElement.dataset.metalTranscript = "split";
+  expect(await until(0)).toEqual([]);
+});

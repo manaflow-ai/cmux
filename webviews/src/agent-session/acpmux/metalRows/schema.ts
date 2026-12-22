@@ -125,6 +125,8 @@ export type MetalBatch = {
   /** Rows in the list once applied. */
   count: number;
   ops: MetalOp[];
+  /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
+  sent?: true;
 };
 
 export type MetalReply = { resync?: boolean };

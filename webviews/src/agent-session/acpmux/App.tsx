@@ -12132,6 +12132,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                               )}
                                                               <MetalRowSource
                                                                 rows={rowsWithQueue}
+                                                                sends={childRows ? undefined : sends}
                                                                 expanded={folds}
                                                                 sessionId={
                                                                   childRows

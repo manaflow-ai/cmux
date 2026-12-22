@@ -8,6 +8,7 @@ import { teardownDom } from "./domTeardown";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
+import type { OverlayRect } from "../../src/agent-session/acpmux/session-info/native/overlays";
 import type { SimScenario } from "../../src/agent-session/acpmux/sim/script";
 
 const scope = globalThis as Record<string, unknown>;
@@ -63,8 +64,16 @@ export async function metalRowsHarness(scenario: SimScenario) {
   const { isBubble } = await import("../../src/agent-session/acpmux/metalRows/projectRow");
   const { rowKind } = await import("../../src/agent-session/acpmux/virtualTranscriptModel");
 
-  const app = { rows: [] as MetalRow[], batches: [] as MetalBatch[], held: [] as MetalBatch["ops"], generation: 0 };
+  const app = {
+    rows: [] as MetalRow[],
+    batches: [] as MetalBatch[],
+    held: [] as MetalBatch["ops"],
+    generation: 0,
+    /** What the page last said it draws over the transcript. */
+    over: undefined as OverlayRect[] | undefined,
+  };
   setNativeHost((method, params) => {
+    if (method === "pane.sessionInfo.overlays") app.over = params.rects as OverlayRect[];
     if (method !== "pane.metalRows") return Promise.resolve(undefined);
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
@@ -85,6 +94,7 @@ export async function metalRowsHarness(scenario: SimScenario) {
   let snapshot: AcpmuxSnapshot | undefined;
   const client = AcpmuxDirectClient.replay(scenario.sessionId, [...scenario.events], (next) => (snapshot = next));
   let folds = new Set<string>();
+  let sends = 0;
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
   let step = -1;
@@ -120,6 +130,7 @@ export async function metalRowsHarness(scenario: SimScenario) {
       <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
         <MetalRowSource
           rows={rows}
+          sends={sends}
           expanded={folds}
           sessionId={scenario.sessionId}
           registry={defaultRegistry}
@@ -176,6 +187,12 @@ export async function metalRowsHarness(scenario: SimScenario) {
       return app.rows;
     },
     settle,
+    /** The reader sends a prompt from the composer; its row is not in the chat yet. */
+    async send() {
+      sends += 1;
+      await act(async () => draw());
+      await settle();
+    },
     /** The components last drawn (`drawn`), as `drawnShape` says the app's rows. */
     shape: () => shape,
     /** Every row as its own component draws it, read off the page (readRow.ts), in drawnWords' form. */

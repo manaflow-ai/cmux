@@ -87,6 +87,8 @@ export class RowSource {
   /** A list has gone, and whether its last part still has to. */
   private started = false;
   private open = false;
+  /** The reader sent a prompt the app was not told of. */
+  private sent = false;
 
   constructor(
     private readonly session: string,
@@ -117,6 +119,13 @@ export class RowSource {
     this.env = env;
     this.rows = rows;
     this.work();
+  }
+
+  /** The reader sent a prompt: the transcript goes to its end now, before the prompt's row comes (VirtualTranscript.tsx
+      `sendMoves`), so the app is told at once. */
+  promptSent(): void {
+    this.sent = true;
+    this.flushSoon();
   }
 
   /** An open state changed: only the rows it names are projected again. */
@@ -430,7 +439,7 @@ export class RowSource {
     // The first list waits for the cards near its end; older ones go in as they are read.
     if (!this.started && this.pieces.slice(-MOUNTED_CAPTURES).some((piece) => piece.waits)) return;
     const ops = this.list.take();
-    if (!ops.length && !(this.open && this.whole)) return;
+    if (!ops.length && !(this.open && this.whole) && !(this.sent && this.started)) return;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
@@ -440,6 +449,8 @@ export class RowSource {
   /** `open`: older rows follow (`work`), so the app waits to show these. */
   private async deliver(ops: MetalOp[], count: number, open: boolean): Promise<void> {
     const parts = split(ops);
+    const sent = this.sent || undefined;
+    this.sent = false;
     let reply: MetalReply | undefined;
     for (const [at, part] of parts.entries()) {
       const more = open || at < parts.length - 1;
@@ -451,6 +462,7 @@ export class RowSource {
           ...(more && { part: true as const }),
           count,
           ops: part,
+          ...(sent && at === 0 && { sent }),
         });
       } catch {
         reply = { resync: true };
