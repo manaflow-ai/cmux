@@ -103,7 +103,7 @@ public final class ListSurface {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
         let frame = engine.frame(at: now)
-        renderer.draw(frame, layer: layer, scale: scale, started: started, active: inMotion)
+        renderer.draw(frame, layer: layer, scale: scale, started: started, laidOut: CACurrentMediaTime(), active: inMotion)
         onFrame?(frame)
         return true
     }

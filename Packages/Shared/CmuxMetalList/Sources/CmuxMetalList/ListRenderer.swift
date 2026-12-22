@@ -108,11 +108,16 @@ final class ListRenderer {
 
     /// Builds and presents one frame. Returns false when no drawable was available (the frame is skipped).
     @discardableResult
-    func draw(_ frame: ListFrame, layer: CAMetalLayer, scale: CGFloat, started: CFTimeInterval, active: Bool) -> Bool {
+    func draw(_ frame: ListFrame, layer: CAMetalLayer, scale: CGFloat, started: CFTimeInterval, laidOut: CFTimeInterval,
+              active: Bool) -> Bool {
         if scale != atlas.scale { atlas.reset(scale: scale) }
         build(frame, scale: Float(scale))
+        let built = CACurrentMediaTime()
         inFlight.wait()
-        guard let drawable = layer.nextDrawable(), let commands = queue.makeCommandBuffer() else {
+        let waited = CACurrentMediaTime()
+        let drawable = layer.nextDrawable()
+        let drew = CACurrentMediaTime()
+        guard let drawable, let commands = queue.makeCommandBuffer() else {
             inFlight.signal()
             return false
         }
@@ -140,7 +145,10 @@ final class ListRenderer {
         #endif
         commands.present(drawable)
         commands.commit()
-        stats.recordFrame(started: started, cpuMs: (encoded - started) * 1000, frame: frame, quads: quadCount)
+        let steps = ListFrameSteps(layout: (laidOut - started) * 1000, build: (built - laidOut) * 1000,
+                                   gpuWait: (waited - built) * 1000, drawableWait: (drew - waited) * 1000,
+                                   encode: (encoded - drew) * 1000)
+        stats.recordFrame(started: started, cpuMs: (encoded - started) * 1000, frame: frame, quads: quadCount, steps: steps)
         return true
     }
 

@@ -587,7 +587,11 @@ final class WorkspacesMetalController: NSObject {
 
     private func frameDrawn(_ frame: ListFrame) {
         #if DEBUG
-        if ListApplyProbe.shared.keepsFrameSteps, let list { ListApplyProbe.shared.record("metal.frame", ms: list.surface.stats.lastCpuMs) }
+        if ListApplyProbe.shared.keepsFrameSteps, let list {
+            let stats = list.surface.stats
+            ListApplyProbe.shared.record("metal.frame", ms: stats.lastCpuMs)
+            for (name, ms) in stats.lastSteps.named where ms >= 0.05 { ListApplyProbe.shared.record("metal.\(name)", ms: ms) }
+        }
         frameWhy.drawn(frame)
         #endif
         realizeNearRows()
