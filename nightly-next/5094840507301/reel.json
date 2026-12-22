@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "build": "5094840507301",
+  "notes": "notes/5094840507301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86659,
+      "title": "ci: recover interrupted iOS output downloads without rebuilding",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87498,
+      "title": "ios-live: probe for a commit without a lazy fetch of its whole history",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87735,
+      "title": "fix(browser): keep the omnibar on top when a browser opens in a pane with no size yet",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87735/hv-831a4de29b76-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87716,
+      "title": "Rust profiles: dependency globs keep proc-macro dylibs unstripped (app FFI release E0463)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87716/hv-f75eaf3870f4-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87743,
+      "title": "Composer: one model button again, effort inside it",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87749,
+      "title": "Model menu: picking Opus 5.6 back in a Claude chat switches back, instead of holding a fork",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87749/hv-e1f24625f73f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87713,
+      "title": "agent-preflight: a file that is not UTF-8 does not crash the check",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86297,
+      "title": "cmux-next-ios: cursor knob reads as a knob: ship Bloom on touch, other looks behind a switch",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87666,
+      "title": "iPhone: every New Agent Chat trio tile is the same square, with room for its logo",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87666/hv-a56a84881b5c-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87703,
+      "title": "iOS chats: a reply to a reply shows in the open reply thread",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87703/reply-thread-duo-folded.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87715,
+      "title": "Remote-layer panes: park a helper's tab hidden and step no frames for a pane nobody sees",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87715/hv-e768e9a1c303-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87679,
+      "title": "Terminal links: open paths a program broke across rows, commit hashes, and OSC 8 taps on iPhone",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87679/hv-5e3c57dd9d74-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85597,
+      "title": "iOS: a simpler, calmer agent chat composer",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85597/hv-c601e5510c06-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86088,
+      "title": "iOS: offer Share diagnostics as an optional choice in first-run setup",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86088/hv-79e46873357c-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85621,
+      "title": "iOS: stream large videos to the native player in byte ranges",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86755,
+      "title": "iOS agent chat: older pages in about 1 s, long turns load on demand, lean and zstd-compressed history",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86755/hv-8de6402b59f1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86827,
+      "title": "Let helper apps run in the background and share a process across panes",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86827/hv-118bedc50732-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87493,
+      "title": "iOS: a Mac's local pages open whole on the phone, with every image, video and file they reference",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87669,
+      "title": "Cmd-Shift-T reopens the tab you just closed in this window",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87669/hv-e0673941ce98-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86403,
+      "title": "iOS tabs: a terminal with nothing to show yet draws a loading mark, not a made-up prompt",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
