@@ -50,7 +50,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public var onAccessibilityAction: ((_ rowID: String, _ action: String) -> Void)?
     /// Runs on every display-link tick before drawing (a bench drives scrolling and updates from it).
     public var onTick: ((CADisplayLink) -> Void)? { didSet { if onTick != nil { startLink() } } }
-    /// Whether a long press then a move lifts a draggable row (the context menu still shows for a still press).
+    /// Whether a long press then a move lifts a draggable row, through the system's drag (`+SystemDrag`): the context
+    /// menu shows for a still press.
     public var dragEnabled = true
     /// What VoiceOver calls the list.
     public var accessibilityListLabel = "List"
@@ -64,8 +65,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private var settingOffset = false
     private var accessibilityCache: [UIAccessibilityElement]?
     private lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
-    private let longPress = UILongPressGestureRecognizer()
-    private var longPressStart: (rowID: String, point: CGPoint)?
+    /// The row a system drag is lifting, and where the press was (`+SystemDrag`).
+    var systemDragStart: (rowID: String, point: CGPoint)?
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
@@ -95,12 +96,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         scrollView.addGestureRecognizer(tap)
-        longPress.addTarget(self, action: #selector(longPressed(_:)))
-        longPress.minimumPressDuration = 0.3
-        longPress.allowableMovement = .greatestFiniteMagnitude
-        longPress.delegate = self
-        scrollView.addGestureRecognizer(longPress)
         scrollView.addInteraction(menuInteraction)
+        installSystemDrag()
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         scrollView.addGestureRecognizer(hover)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self,
@@ -207,7 +204,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         startLink()
     }
 
-    private func touch() { engine.advance(to: CACurrentMediaTime()) }
+    func touch() { engine.advance(to: CACurrentMediaTime()) }
 
     // MARK: Rename
 
@@ -237,7 +234,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         startLink()
     }
 
-    private func startLink() {
+    func startLink() {
         if link == nil, window != nil {
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
@@ -317,7 +314,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// The scroll view follows the engine: its content size is the list's height; an offset the engine moved on
     /// its own (anchoring, an animated scroll to a row, autoscroll) moves the scroll view, keeping a fling's
     /// momentum by moving it by the same amount.
-    private func syncScrollView() {
+    func syncScrollView() {
         // With system insets UIKit adds them around the content: the engine's height includes them.
         let height = CGFloat(max(0, engine.contentHeight - systemTop - systemBottom))
         settingOffset = true
@@ -358,48 +355,11 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         startLink()
     }
 
-    /// A long press arms a drag; moving past a few points lifts the row (and closes the context menu). A still press
-    /// leaves the menu to UIKit.
-    @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
-        let point = gesture.location(in: self)
-        touch()
-        switch gesture.state {
-        case .began:
-            longPressStart = engine.row(at: point).map { ($0.id, point) }
-        case .changed:
-            if engine.isDragging {
-                engine.moveDrag(to: point)
-            } else if dragEnabled, let start = longPressStart,
-                      hypot(point.x - start.point.x, point.y - start.point.y) > 8 {
-                menuInteraction.dismissMenu()
-                if engine.beginDrag(rowID: start.rowID, at: start.point) {
-                    scrollView.panGestureRecognizer.isEnabled = false
-                    engine.moveDrag(to: point)
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
-            }
-        case .ended:
-            if engine.isDragging { engine.endDrag(drop: true) }
-            finishLongPress()
-        case .cancelled, .failed:
-            if engine.isDragging { engine.endDrag(drop: false) }
-            finishLongPress()
-        default:
-            break
-        }
-        startLink()
-    }
-
-    private func finishLongPress() {
-        longPressStart = nil
-        scrollView.panGestureRecognizer.isEnabled = true
-        syncScrollView()
-    }
-
     public func cancelDrag() {
         touch()
         engine.endDrag(drop: false)
-        finishLongPress()
+        systemDragStart = nil
+        syncScrollView()
         startLink()
     }
 

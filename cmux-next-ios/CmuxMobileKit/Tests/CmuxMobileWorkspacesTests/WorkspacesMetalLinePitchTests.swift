@@ -34,7 +34,7 @@ import UIKit
             .environment(\.dynamicTypeSize, size)
             .environment(\.displayScale, 3)
         let host = UIHostingController(rootView: text)
-        host.overrideTraitCollection = UITraitCollection(displayScale: 3)
+        host.traitOverrides.displayScale = 3
         return host.sizeThatFits(in: CGSize(width: 400, height: 2000)).height
     }
 
