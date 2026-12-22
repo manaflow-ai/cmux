@@ -28,8 +28,13 @@ public struct ListDropTarget: Hashable, Sendable {
 
 /// The host's drag rules: which rows lift, which drops are allowed (group boundaries), and what a drop does.
 public protocol ListDragDelegate: AnyObject {
-    /// Whether `row` may be lifted. Default: `row.isDraggable`.
+    /// Whether `row` may be lifted. Default: `row.isDraggable`. Asked as the row lifts (`beginDrag`): a host may
+    /// take the lift here (hold its models, close a swipe).
     func listCanDrag(_ row: ListRow) -> Bool
+    /// Whether `row` would lift, asked before a lift (the system drag's items, as the finger rests): the same answer
+    /// as `listCanDrag` with nothing taken. A host whose `listCanDrag` takes the lift answers this on its own; asked
+    /// `listCanDrag` first, it would refuse the lift that follows. Default: `listCanDrag`'s answer.
+    func listMayDrag(_ row: ListRow) -> Bool
     /// The drop to show for a proposal, or nil to refuse it (no gap moves; dropping there cancels). A host may
     /// redirect it: "before group B's header" becoming "after the last row of group A", a group header dragged
     /// over a member becoming "before that member's header". Default: the proposal unchanged.
@@ -47,6 +52,7 @@ public protocol ListDragDelegate: AnyObject {
 
 public extension ListDragDelegate {
     func listCanDrag(_ row: ListRow) -> Bool { row.isDraggable }
+    func listMayDrag(_ row: ListRow) -> Bool { listCanDrag(row) }
     func listValidateDrop(_ proposal: ListDropProposal, dragging: ListItem, over: ListItem) -> ListDropProposal? {
         proposal
     }

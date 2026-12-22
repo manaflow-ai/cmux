@@ -21,6 +21,13 @@ public final class ListFrameStats: @unchecked Sendable {
     private var startCounters = ListEngineCounters()
     private var endCounters = ListEngineCounters()
 
+    /// The last frame's main-thread build and encode, ms, whether or not a phase records (a host's profiler).
+    public private(set) var lastCpuMs = 0.0
+    /// Where the last frame's `lastCpuMs` went (a host's profiler): wall time, waits included.
+    public private(set) var lastSteps = ListFrameSteps()
+    /// Frames laid out but not drawn: they placed exactly what the screen showed (`ListSurface.drawsAlike`).
+    public private(set) var framesSkipped = 0
+
     public init() {}
 
     public var isRecording: Bool {
@@ -42,9 +49,12 @@ public final class ListFrameStats: @unchecked Sendable {
     }
 
     /// One frame built and encoded on the main thread.
-    public func recordFrame(started: Double, cpuMs: Double, frame: ListFrame, quads quadCount: Int) {
+    public func recordFrame(started: Double, cpuMs: Double, frame: ListFrame, quads quadCount: Int,
+                            steps: ListFrameSteps = ListFrameSteps()) {
         lock.lock()
         defer { lock.unlock() }
+        lastCpuMs = cpuMs
+        lastSteps = steps
         guard recording else { return }
         drawn.append(started)
         cpu.append(cpuMs)
@@ -52,6 +62,15 @@ public final class ListFrameStats: @unchecked Sendable {
         quads.append(quadCount)
         syncLayouts += frame.syncLayouts
         if frame.blankRows > 0 { blankFrames += 1 }
+    }
+
+    /// A frame laid out and not drawn: the last frame's numbers are zero.
+    public func recordSkipped() {
+        lock.lock()
+        lastCpuMs = 0
+        lastSteps = ListFrameSteps()
+        framesSkipped += 1
+        lock.unlock()
     }
 
     public func recordGPU(_ ms: Double) {
@@ -133,4 +152,28 @@ public func listFootprintMB() -> Double {
     }
     guard result == KERN_SUCCESS else { return 0 }
     return Double(info.phys_footprint) / 1_048_576
+}
+
+/// One frame's main-thread time by step, ms, wall clock: the engine's layout (`ListLayoutEngine.frame(at:)`), building
+/// the quads (glyphs rasterized into the atlas included), the wait for a frame in flight on the GPU, the wait for a
+/// drawable, and encoding. The waits block the thread without using its CPU.
+public struct ListFrameSteps: Equatable, Sendable {
+    public var layout = 0.0
+    public var build = 0.0
+    public var gpuWait = 0.0
+    public var drawableWait = 0.0
+    public var encode = 0.0
+
+    public init(layout: Double = 0, build: Double = 0, gpuWait: Double = 0, drawableWait: Double = 0, encode: Double = 0) {
+        self.layout = layout
+        self.build = build
+        self.gpuWait = gpuWait
+        self.drawableWait = drawableWait
+        self.encode = encode
+    }
+
+    /// Named as a host's profiler records them.
+    public var named: [(String, Double)] {
+        [("layout", layout), ("build", build), ("gpuWait", gpuWait), ("drawableWait", drawableWait), ("encode", encode)]
+    }
 }
