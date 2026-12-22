@@ -2948,3 +2948,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_sealed_checkpoint_rerun.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_appstore_promote.py"
+lane = "linux-guard"

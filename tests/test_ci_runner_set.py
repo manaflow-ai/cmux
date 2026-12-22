@@ -161,6 +161,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'records'}),
     'ios-asc-ops.yml': ('holds the App Store Connect API key (release environment): the fork-routing secret rule forbids a variable-movable runner',
      {'op'}),
+    'ios-app-store-promote.yml': ('holds the App Store Connect API key (release environment) for submit/release promotion: the fork-routing secret rule requires the one-job secret JIT label',
+     {'promote'}),
     'ios-screenshots.yml': ('App Store upload with signing keys',
      {'app-store-upload'}),
     'stable-next-rollback.yml': ('holds the stable feed R2 token: an ephemeral label the secret-runner rule (test_ci_fork_runner_routing) checks literally',

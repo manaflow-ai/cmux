@@ -1818,6 +1818,10 @@ jobs:
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_appstore_lane_identity.py
 
+      - name: Validate iOS App Store promotion lane
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_appstore_promote.py
+
       - name: Validate public iOS VPN signing
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 ios/tests/test_cloud_vpn_distribution.py
