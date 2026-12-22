@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxRemoteLayerWire
 
@@ -27,6 +28,23 @@ extension RemoteLayerPaneView {
     func takeHelperElement(_ element: RemoteLayerMessage.AccessibilityElement?, of pid: pid_t?) {
         helperElement = element.flatMap { element in pid.flatMap { RemoteLayerRemoteElement(token: element.token, of: $0) } }
         NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    /// An assistive app asks the helper itself for an element's place, and cmux does not hear of it. So the helper is
+    /// told whenever the pane is somewhere else on screen, while it has an element in cmux's tree: with the window
+    /// moved, a click at the place it still answered with pressed another control (2026-12-22).
+    ///
+    /// The window, a split, the sidebar and a spring can all move the pane with no callback to it. Whichever did, it was
+    /// in a pass of the main run loop, so the pane compares its place at the end of each, after the layout and before
+    /// the commit. The pass wakes nothing, and sends nothing for a pane that is where it was.
+    func followPlace() {
+        guard helperElement != nil else { return placePass = nil }
+        guard placePass == nil else { return }
+        placePass = MainRunLoopObserver(activities: .beforeWaiting, order: 1_999_999) { [weak self] _ in
+            guard let self, ownElement != nil else { return }
+            reportGeometry()
+            placeWhileHidden()
+        }
     }
 
     /// An assistive app focused one of the helper's own elements: what it types next is for that element, so the

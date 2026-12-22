@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextScreenshots
 import CmuxTheme
@@ -20,7 +21,7 @@ public final class RemoteLayerPaneView: NSView {
     var textState = RemoteLayerMessage.TextState(accepts: false)
     let accessibility = RemoteLayerAccessibilityMirror()
     /// The helper's own element for its view (``ownElement`` says when assistive apps get it).
-    var helperElement: RemoteLayerRemoteElement?
+    var helperElement: RemoteLayerRemoteElement? { didSet { followPlace() } }
     /// The helper's cursor over the pane.
     var cursor: NSCursor = .arrow
     var cursorName = RemoteLayerCursorName.arrow.rawValue
@@ -63,6 +64,8 @@ public final class RemoteLayerPaneView: NSView {
     private var lastActive: Bool?
     /// The window whose key look the pane follows (``KeyFamilyFollowing``).
     private weak var followedWindow: NSWindow?
+    /// Reads where the pane is on screen, while the helper has an element in cmux's tree (``followPlace()``).
+    var placePass: MainRunLoopObserver?
     private var tracking: NSTrackingArea?
 
     public override init(frame: NSRect) {
@@ -230,11 +233,6 @@ public final class RemoteLayerPaneView: NSView {
                      accent: Self.hex(tokens.accent))
     }
 
-    /// What `helper shot` draws under the helper's picture: the pane's background, opaque. Under a running helper the
-    /// pane's own layers are clear and the content area behind them paints the ground (or, in a see-through window, the
-    /// window's glass or picture shows), which the helper's clear canvas lets show through.
-    var pictureGround: CGColor { themeScope.tokens.contentBackground.withAlpha(1).cgColor }
-
     /// `#rrggbb` (a theme color's description, without its alpha suffix).
     static func hex(_ color: ThemeRGB) -> String { String(color.description.prefix(7)) }
 
@@ -245,6 +243,7 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
+    /// An assistive app reads the helper's own elements with no input: ``followPlace()`` is for that.
     func pauseDrawing(_ hidden: Bool) {
         frameNudge.host(hidden ? nil : remote)
         sizePacer.discard()
