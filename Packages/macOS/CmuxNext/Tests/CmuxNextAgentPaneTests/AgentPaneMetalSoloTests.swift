@@ -1,4 +1,6 @@
 import AppKit
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextAgentPane
@@ -47,6 +49,13 @@ struct AgentPaneMetalSoloTests {
         if let page = pane.page { return page.liveDocumentAttributes[AgentPaneMetalSolo.attribute] }
         return scripts.last { $0.contains("data-\(AgentPaneMetalSolo.attribute)") }
             .map { $0.contains("'solo'") ? "solo" : $0.contains("'split'") ? "split" : "?" }
+    }
+
+    /// The room the chat keeps under its last row's buttons, to the end of what the Metal view scrolls.
+    static func footRoom(_ side: AgentPaneMetalSide) throws -> CGFloat {
+        let document = side.view.surface.document
+        let last = document.laidBlock(try #require(document.blocks.indices.last)).block
+        return last.height - (try #require(last.controls.map(\.rect.maxY).max()))
     }
 
     /// Runs `body` with the panes reading `store` in a build that is (`prototype`) or is not the prototype's, and puts the
@@ -111,7 +120,13 @@ struct AgentPaneMetalSoloTests {
             #expect(registry.descriptor(for: id)?.isPaletteVisible == true)
             let (pane, side, scripts) = try Self.pane()
             pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
+            let footer = MacAgentPaneMarks.card + ["footer-end", "copy=action.copy"].joined(separator: MacAgentPaneMarks.field)
+            side.view.setItems([TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Four beds, one table."),
+                                TranscriptItem(id: "reply-footer-1", role: .assistant, kind: .tool, title: footer, text: [])])
             #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
+            // The last row stands over the composer as it does on React's page: the composer's 88 px band is under the
+            // Metal view here, and in its right half side by side.
+            let soloRoom = try Self.footRoom(side)
 
             #expect(registry.perform(id))
             #expect(AgentPaneMetalLayout.current == .sideBySide)
@@ -120,12 +135,14 @@ struct AgentPaneMetalSoloTests {
             #expect(side.view.frame == NSRect(x: 400, y: 0, width: 400, height: 600))
             #expect(Self.pageMark(pane, scripts: scripts()) == "split", "React's transcript stayed hidden")
             #expect(pane.metalNativeRects(in: pane.pageContent).isEmpty)
+            #expect(try Self.footRoom(side) - soloRoom == 88)
 
             #expect(registry.perform(id))
             #expect(AgentPaneMetalLayout.current == .metalOnly)
             #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
             #expect(side.view.frame == NSRect(x: 0, y: 120, width: 800, height: 480))
             #expect(Self.pageMark(pane, scripts: scripts()) == "solo")
+            #expect(try Self.footRoom(side) == soloRoom)
 
             // A layout by name; a name it does not know is refused and changes nothing.
             #expect(registry.perform(id, argument: "side-by-side"))

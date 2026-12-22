@@ -44,6 +44,10 @@ final class AgentPaneMetalSolo {
 
     static var isOn: Bool { AgentPaneMetalLayout.current == .metalOnly }
 
+    /// The room under the chat's last row: Metal only ends at the composer's top, so the composer's band is not in it
+    /// (verify on 5f1bf72: counted twice, the last row stood 90 px too high).
+    static var footRoom: CGFloat { isOn ? MacAgentPanePresenter.roomOverComposer : MacAgentPanePresenter.roomOverPageFoot }
+
     // MARK: The layout pass
 
     /// The Metal view's frame for a pane laid out at `frame`, or nil to keep `current` (the same frame, or no room): side

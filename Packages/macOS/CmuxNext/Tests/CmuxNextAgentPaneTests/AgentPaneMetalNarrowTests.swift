@@ -36,7 +36,7 @@ struct AgentPaneMetalNarrowTests {
         let toggle = try #require(head.controls.first { $0.action == "toggle" })
         #expect(titleRight <= toggle.rect.minX)
         // Under 297.5 of content the row reaches 8 past the column (`--cv-lead-outset`).
-        let cardWidth = width - (width - 35 < 297.5 ? 22 : 30) - 17.5
+        let cardWidth = width - (width - 32 < 297.5 ? 22 : 30) - 16
         if cardWidth >= 360 {
             #expect(undo.rect.minY < title.bottom && titleRight <= undo.rect.minX)
         } else {

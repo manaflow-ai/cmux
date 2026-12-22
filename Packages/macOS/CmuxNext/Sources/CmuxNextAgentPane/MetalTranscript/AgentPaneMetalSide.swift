@@ -160,6 +160,7 @@ final class AgentPaneMetalSide {
         side.seed(pane)
         if side.matchSelection(pane) { side.view.refreshPalette() }
         // Side by side the right half; Metal only the page's frame above its composer (``AgentPaneMetalSolo``).
+        side.presenter.footRoom = AgentPaneMetalSolo.footRoom
         if let half = AgentPaneMetalSolo.metalFrame(pane, frame, current: side.view.frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }
             side.step("half \(Int(half.width))x\(Int(half.height))")
