@@ -130,6 +130,13 @@ jobs:
           ref: ${{ env.BUILD_SHA }}
           persist-credentials: false
           submodules: false
+      - name: Lay the reviewed Golden compile owner
+        if: runner.environment == 'self-hosted'
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Select the SDK of the selected Xcode
