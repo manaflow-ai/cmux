@@ -29,11 +29,11 @@ extension AccountsStrings {
         return "\(count.formatted()) / \(limit.formatted())"
     }
     static var teamsPlan: String { text("accounts.teams.fact.plan", "Plan") }
-    /// No plan reads Free; a paid plan shows its tier name (``CloudPlanName/tier(_:)``: Plus for classic `go`, Pro,
+    /// No plan reads Free; a paid plan shows its tier name (``CloudPlanName/tier``: Plus for classic `go`, Pro,
     /// Max, Team, Founders, NEXT Pro), which is not translated.
     static func plan(_ id: String?) -> String {
         guard let id, !id.isEmpty, id.lowercased() != "free" else { return text("accounts.teams.plan.free", "Free") }
-        return CloudPlanName.tier(id)
+        return CloudPlanName(id).tier
     }
     static var teamsMembers: String { text("accounts.teams.members", "Members") }
     static var teamsYou: String { text("accounts.teams.you", "You") }

@@ -18,9 +18,9 @@ import CmuxNextCompat
         subtitle = row.plan.map { "\(who) · \(CloudStrings.teamPlan(Self.planName($0)))" } ?? who
     }
 
-    /// A plan id as its tier name (``CloudPlanName/tier(_:)``): "pro" is "Pro", classic "go" is "Plus", "next_pro" is
+    /// A plan id as its tier name (``CloudPlanName/tier``): "pro" is "Pro", classic "go" is "Plus", "next_pro" is
     /// "NEXT Pro".
-    static func planName(_ id: String) -> String { CloudPlanName.tier(id) }
+    static func planName(_ id: String) -> String { CloudPlanName(id).tier }
 
     /// The account's teams as the values of Switch Active Team's `team` argument.
     public static func suggestions(_ auth: CloudAuth) -> [ActionEnumCase] {
