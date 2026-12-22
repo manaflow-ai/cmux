@@ -127,7 +127,7 @@ enum RemoteStrings {
 
     static func plainFailure(_ raw: String, machine: String) -> String {
         switch RemoteFailureCause(raw) {
-        case .sessionInUse: String(format: String(localized: "remote.failure.sessionInUse", defaultValue: "Another cmux daemon on %1$@ owns this session. Use a different session name, then choose Retry.", table: "Remote", bundle: .module.inAppLanguage), machine)
+        case .sessionInUse: String(format: String(localized: "remote.failure.sessionInUse", defaultValue: "Another cmux daemon on %1$@ owns this session. Start a new connection with `cmux ssh %1$@ --session <name>`, then choose Retry.", table: "Remote", bundle: .module.inAppLanguage), machine)
         case let .cause(cause): String(format: String(localized: "remote.failure.cause", defaultValue: "cmux on %1$@ stopped: %2$@. Choose Retry to connect again.", table: "Remote", bundle: .module.inAppLanguage), machine, cause)
         case .unknown: String(format: String(localized: "remote.failure.unknown", defaultValue: "cmux on %@ stopped. Choose Retry to connect again.", table: "Remote", bundle: .module.inAppLanguage), machine)
         }
