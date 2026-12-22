@@ -249,6 +249,80 @@ pub fn known_to_ask(reads: &Reads, tabs: &[ProgramFacts], warnings: Warnings) ->
         || reads.others.iter().any(|&index| tabs.get(index).is_some_and(runs_known_program))
 }
 
+/// `app.closeAgentChat`: what a close of an agent chat tab does to its acpmux
+/// session. The chat's record and history stay whichever it is: Reopen Closed
+/// and Chats resume an ended session on its next prompt (acpmux kill without
+/// purge). Unknown values read as the default, `keep` (design-propose
+/// dp-c1de3b0fe3: closes never ask by default, Lawrence 2026-10-07).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatSessionClose {
+    /// The close ends the session's agent.
+    End,
+    /// A person's close asks which, idle chats included.
+    Ask,
+    /// The session keeps running with no tab (its agent hibernates once idle).
+    #[default]
+    #[serde(other)]
+    Keep,
+}
+
+/// One closing agent chat tab, as its close reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClosingChat {
+    /// It shows an acpmux session this app can end (a new chat has none yet).
+    pub session: bool,
+    /// Its agent is working or waits on the person.
+    pub at_work: bool,
+    /// That agent's name (`claude`), when it has one.
+    pub agent: Option<String>,
+}
+
+/// What closing agent chat tabs does to their sessions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ChatClose {
+    /// Close; every session keeps running.
+    Keep,
+    /// Close and end the closing chats' sessions.
+    End,
+    /// Ask Keep Running or End Session first (`ask`). `working`: a closing chat's agent is at
+    /// work, named by `agent` (None: unnamed), so ending it stops that work.
+    Choose { count: usize, working: bool, agent: Option<String> },
+    /// `end` with a working agent and `app.warnBeforeClosingAgentSession` on: confirm that the
+    /// close stops its work. None names an unnamed agent.
+    ConfirmEnd { agent: Option<String> },
+}
+
+/// The chat part of a close of `chats` (every closing agent chat tab). Only chats with a
+/// session count; with none the close keeps. `user`: a person's close, the only one that asks
+/// (automation never does: `ask` keeps for it, `end` ends).
+pub fn chat_close(
+    chats: &[ClosingChat],
+    setting: ChatSessionClose,
+    warn_agent: bool,
+    user: bool,
+) -> ChatClose {
+    let live: Vec<&ClosingChat> = chats.iter().filter(|chat| chat.session).collect();
+    if live.is_empty() {
+        return ChatClose::Keep;
+    }
+    let working = live.iter().find(|chat| chat.at_work);
+    let agent = working.and_then(|chat| display_name(chat.agent.as_deref()));
+    match (setting, user) {
+        (ChatSessionClose::Keep, _) | (ChatSessionClose::Ask, false) => ChatClose::Keep,
+        (ChatSessionClose::End, false) => ChatClose::End,
+        (ChatSessionClose::End, true) if warn_agent && working.is_some() => {
+            ChatClose::ConfirmEnd { agent }
+        }
+        (ChatSessionClose::End, true) => ChatClose::End,
+        (ChatSessionClose::Ask, true) => {
+            ChatClose::Choose { count: live.len(), working: working.is_some(), agent }
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "close_tests.rs"]
 mod tests;
