@@ -2794,6 +2794,27 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || fling != nil
     }
 
+    /// Holds the screen at its full rate while a gesture or its coast moves the page.
+    private var rateHold: CADisplayLink?
+
+    /// iOS lowers a ProMotion screen's rate as a scroll slows, unless something asks for more.
+    /// Output does (`scheduleOutput`'s link); an idle session has nothing that does. In phone
+    /// recordings the frames that were dropped are in the slow part of a coast, most of them in
+    /// an idle session (verify/terminal-scroll-flood.md). The link draws nothing: it asks for
+    /// the rate from the drag's start and ends itself on the first frame the page is at rest.
+    private func holdFullRate() {
+        guard rateHold == nil else { return }
+        let link = CADisplayLink(target: DisplayLinkProxy(owner: self) { [weak self] in
+            guard let self, !gestureOwnsPage else { return }
+            rateHold?.invalidate()
+            rateHold = nil
+        }, selector: #selector(DisplayLinkProxy.step(_:)))
+        let rate = Float(view.window?.screen.maximumFramesPerSecond ?? 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+        link.add(to: .main, forMode: .common)
+        rateHold = link
+    }
+
     /// History rows the mirror holds above the terminal's screen.
     private var heldHistoryRows: Int {
         max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows) - originRow)
@@ -5060,6 +5081,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         self.scrollView.gestureBegan()
+        holdFullRate()
         if rebuild != nil { rebuildTouched = true }
         // A reader who already scrolled up keeps scrolling normally.
         // Pinned only once the touch reaches the keyboard (R3-1).
