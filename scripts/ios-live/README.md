@@ -239,7 +239,11 @@ Run it from your cmux checkout. "Your change" is that checkout against its merge
 The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
 host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the
 merge base with `origin/feat-cmux-next`), and the host reads host.sh at that commit from the fleet's
-git mirror (else fetches that one commit) and caches it as `~/ios-live/bin/SHA/host.sh`. An
+git mirror (else fetches that one commit) and caches it as `~/ios-live/bin/SHA/host.sh`. No probe
+for a commit on a host (that read, a checkout's `--ref`, `pair up SHA`) lets git fetch on its own:
+in a blobless checkout git fetches a commit it lacks with no haves, potentially transferring
+its entire history. They run with
+`GIT_NO_LAZY_FETCH=1` (host.sh's `commit_here`), and a miss is fetched by name. An
 unpushed host.sh edit is not used, and stderr says so: push it to try it. A `swift` or `swap` patch
 rides in the command, so it must fit there (a diff of about 11 KB); a bigger one is refused with
 its size: commit and push it, then `ios-live up SHA`.
