@@ -85,7 +85,7 @@ fn wal_db_and_allowlisted_brain_export_and_restore_without_secrets() {
     // Numbered profile `antigravity-6` normalizes to `antigravity`.
     let meta = agy_meta("antigravity-6", Some("antigravity-6"), Some(SID));
     let native_dir = bundle.path().join("native");
-    let exported = export(&meta, &[src_store.clone()], &native_dir).unwrap();
+    let exported = export(&meta, std::slice::from_ref(&src_store), &native_dir).unwrap();
     let paths: Vec<&str> = exported.iter().map(|(_, p)| p.as_str()).collect();
     assert!(paths.contains(&format!("{CONVERSATION_LABEL}/{SID}.db").as_str()), "{paths:?}");
     assert!(paths.contains(&format!("{BRAIN_LABEL}/{SID}/plan.md").as_str()), "{paths:?}");
@@ -149,7 +149,7 @@ fn round_trip_replace_updates_db_and_removes_stale_wal_sidecars() {
     let meta = agy_meta("antigravity", Some("antigravity"), Some(SID));
     export(&meta, &[src_store], &bundle.path().join("native")).unwrap();
 
-    let plan = guarded_plan(bundle.path(), &meta, &dst_store).unwrap();
+    assert_eq!(guarded_plan(bundle.path(), &meta, &dst_store).unwrap().len(), 1);
     assert!(
         restore_into(bundle.path(), &meta, &dst_store, false, true).is_err(),
         "!replace must never clobber"

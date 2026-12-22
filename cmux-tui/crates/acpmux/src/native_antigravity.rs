@@ -116,7 +116,7 @@ fn walk_files(root: &Path, max: usize, strict: bool) -> Result<Vec<PathBuf>, Str
 }
 
 fn copy_private_bounded(src: &Path, dest: &Path, max: u64) -> Result<u64> {
-    let mut r = open_nofollow_read(src)?;
+    let r = open_nofollow_read(src)?;
     anyhow::ensure!(r.metadata()?.len() <= max, "exceeds size bound");
     let mut opts = home_fs::OpenOptions::new();
     opts.write(true).create_new(true).mode(0o600);
