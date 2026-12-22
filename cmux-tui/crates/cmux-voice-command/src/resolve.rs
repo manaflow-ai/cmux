@@ -111,9 +111,10 @@ fn decide(readings: &[Reading], rest: Option<String>) -> Outcome {
             other.priority == best.priority && best.found.score - other.found.score < TIE
         })
         .collect();
-    // The exact name wins over names that only contain it, whatever the margin.
-    let exact = best.found.score >= 0.999
-        && equals.iter().filter(|other| other.found.score >= 0.999).count() == 1;
+    // The exact name wins over names that only contain it and over the same words as an alias,
+    // whatever the margin.
+    let exact = best.found.score >= WORD_FOR_WORD
+        && equals.iter().filter(|other| best.found.score - other.found.score < 1e-4).count() == 1;
     if equals.len() > 1 && !exact {
         return Outcome::Choose {
             candidates: equals.into_iter().take(CHOICES).map(|one| one.found.clone()).collect(),

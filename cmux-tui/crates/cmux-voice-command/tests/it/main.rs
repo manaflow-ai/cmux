@@ -252,6 +252,35 @@ fn a_name_wins_over_an_alias() {
     }
 }
 
+/// What a thing is also called is as sure as its name: never refused for a harmful word in it, never a
+/// question because a longer name holds it.
+#[test]
+fn an_alias_said_word_for_word_is_certain() {
+    let mut catalog = catalog();
+    catalog.actions.push(action("setting.page", 0, &["{setting} settings"]));
+    let one = |id: &str, name: &str, alias: &str| Entity {
+        id: id.into(),
+        name: name.into(),
+        aliases: vec![alias.into()],
+    };
+    catalog.entities.insert(
+        "setting".into(),
+        vec![
+            one("composer", "Composer", "message"),
+            one("task", "Claude", "refactor transport layer"),
+            one("tests", "refactor transport layer tests", "codex"),
+        ],
+    );
+    let said =
+        [("message settings", "composer"), ("open refactor transport layer settings", "task")];
+    for (said, wanted) in said {
+        let outcome = resolve(said, &catalog);
+        let Outcome::Run { found, .. } = &outcome else { panic!("{said}: {outcome:?}") };
+        let Argument::Entity { id, .. } = &found.arguments["setting"] else { panic!("{said}") };
+        assert_eq!(id, wanted, "{said}");
+    }
+}
+
 #[test]
 fn json_in_and_out() {
     let sent = serde_json::to_string(&catalog()).unwrap();

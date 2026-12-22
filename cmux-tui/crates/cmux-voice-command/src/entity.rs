@@ -8,8 +8,8 @@ use crate::lexicon::{self, Token};
 
 /// Below this, some words do not name the thing.
 pub const NAMES_IT: f32 = 0.74;
-/// What an alias counts for beside a name.
-const ALIAS: f32 = 0.97;
+/// The most an alias counts: word for word, yet behind the same words as a name.
+const ALIAS: f32 = 0.9995;
 
 /// Some spoken words, ready to be compared.
 pub struct Spoken<'t> {
@@ -74,12 +74,12 @@ impl<'a> Named<'a> {
         Argument::Entity { id: self.entity.id.clone(), name: self.entity.name.clone() }
     }
 
-    /// How well `spoken` names it, 0 to 1: its best over the name and the aliases. An alias counts a
-    /// little less, so "terminal" is the thing called Terminal and not one that only lists the word.
+    /// How well `spoken` names it, 0 to 1: its best over the name and the aliases. "Terminal" is the
+    /// thing called Terminal, and not one that only lists the word.
     pub fn similarity(&self, spoken: &Spoken) -> f32 {
         self.names
             .iter()
-            .map(|name| if name.is_alias { ALIAS } else { 1.0 } * name.similarity(spoken))
+            .map(|name| name.similarity(spoken).min(if name.is_alias { ALIAS } else { 1.0 }))
             .fold(0.0, f32::max)
     }
 }

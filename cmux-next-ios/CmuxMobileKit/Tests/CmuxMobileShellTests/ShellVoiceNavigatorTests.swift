@@ -63,6 +63,24 @@ import UIKit
         #expect(place("scroll to transport") == "text")
     }
 
+    #if DEBUG
+    /// The strip voice's bar took is given back when it ends, by a page a full-screen one covers as well.
+    @Test func theBarsRoomIsGivenBack() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        root.view.layoutIfNeeded()
+        let own = root.view.safeAreaInsets.top
+        VoiceControlBarController.keep(root, below: own + 60) {}
+        #expect(root.additionalSafeAreaInsets.top == 60)
+        root.view.removeFromSuperview()
+        VoiceControlBarController.keep(root, below: nil) {}
+        #expect(root.additionalSafeAreaInsets.top == 0)
+    }
+    #endif
+
     @Test func aHiddenFeedIsNotOffered() async {
         let shell = shell()
         shell.feedEnabled = false

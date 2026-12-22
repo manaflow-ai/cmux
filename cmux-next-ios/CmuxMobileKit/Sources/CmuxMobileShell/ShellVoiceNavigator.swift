@@ -31,8 +31,12 @@ final class ShellVoiceNavigator: VoiceNavigating {
         guard let shell else { return VoiceOffers(commands: []) }
         var commands = Set(VoiceCommand.allCases).subtracting([.pick, .showHelp, .cancel, .end])
         if !shell.feedEnabled { commands.subtract([.showFeed, .filterFeed]) }
-        // "Scroll to transport" in a conversation looks for the words there; it does not leave for the setting.
-        if showing != nil || shell.tab == .chief { commands.subtract([.scrollToSetting, .scrollToWorkspace]) }
+        // "Scroll to transport" in a conversation or a terminal looks for the words there; it does not leave for
+        // the setting. A list beside it (a wide screen) still scrolls.
+        if shell.tab == .chief || hasWords(shell) {
+            commands.remove(.scrollToSetting)
+            if shell.tab == .chief || screen()?.root.traitCollection.horizontalSizeClass != .regular { commands.remove(.scrollToWorkspace) }
+        }
         let store = shell.store
         var named: [VoiceSlot: [VoiceNamed]] = [:]
         let macs = MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
@@ -119,6 +123,12 @@ final class ShellVoiceNavigator: VoiceNavigating {
         guard let shell, shell.tab == .workspaces, let source = page.source,
               shell.workspacesPath.contains(where: { (shell.store.workspace(id: $0.id)?.id ?? $0.id) == source.workspaceID }) else { return nil }
         return (source, source.workspaceID)
+    }
+
+    /// The page on screen is a chat or a terminal, whose words can be found: not a web page, the grid or a panel.
+    private func hasWords(_ shell: ShellModel) -> Bool {
+        guard let source = showing?.source, !source.isGridShown, source.route == nil else { return false }
+        return source.showsChat || source.activeTabID.flatMap { shell.terminalTabs.model(forTabID: $0) } != nil
     }
 
     // MARK: Doing it

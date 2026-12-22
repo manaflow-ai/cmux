@@ -88,7 +88,7 @@ final class VoiceControlWindow {
 }
 
 /// The bar at the top of a clear page, as tall as its content.
-private final class VoiceControlBarController: UIViewController {
+final class VoiceControlBarController: UIViewController {
     private let bar: UIHostingController<VoiceControlBar>
     private let control: VoiceControl
     /// UIKit adds each page it presents to the app's window, a moment after the command that asked for it.
@@ -149,28 +149,46 @@ private final class VoiceControlBarController: UIViewController {
         if view.window != nil { makeRoom(true) }
     }
 
+    /// The app's own window may turn or fold after this one.
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self, self.pages != nil else { return }
+            self.makeRoom(true)
+        }
+    }
+
     /// Moves the app's own bars below this one, so Back and the page's title stay in reach.
     func makeRoom(_ made: Bool) {
         if !made { pages = nil }
         var room = VoiceControlBar.room(for: traitCollection)
         // A failure stays until it is answered, however many lines it takes.
         if case .failed = control.phase { room = max(room, bar.sizeThatFits(in: view.bounds.size).height + 4) }
-        let bottom = view.safeAreaInsets.top + gap + room
-        var page = under
+        Self.keep(under, below: made ? view.safeAreaInsets.top + gap + room : nil) { [weak self] in
+            guard let self, self.pages != nil else { return }
+            self.makeRoom(true)
+        }
+    }
+
+    /// Insets `root` and every page over it to start below `bottom`, or takes that back (nil), from a page another
+    /// one covers too. `arrived` is called when a page on its way in is in place.
+    static func keep(_ root: UIViewController?, below bottom: CGFloat?, arrived: @escaping @MainActor () -> Void) {
+        var page = root
         while let shown = page {
             page = shown.presentedViewController
             // On its way in it is not where it will be.
             if shown.isBeingPresented, let move = shown.transitionCoordinator {
-                move.animate(alongsideTransition: nil) { [weak self] _ in
-                    guard let self, self.pages != nil else { return }
-                    self.makeRoom(true)
-                }
+                move.animate(alongsideTransition: nil) { _ in arrived() }
+            }
+            guard let bottom else {
+                if shown.additionalSafeAreaInsets.top != 0 { shown.additionalSafeAreaInsets.top = 0 }
+                continue
             }
             // A question sits in the middle of the screen, and its layout is its own.
             guard !(shown is UIAlertController), let window = shown.viewIfLoaded?.window else { continue }
             // What reaches under this bar: the app itself, a page over all of it, a sheet at its full height.
             let own = shown.view.safeAreaInsets.top - shown.additionalSafeAreaInsets.top
-            let top = made ? max(0, bottom - shown.view.convert(shown.view.bounds, to: window).minY - own) : 0
+            let top = max(0, bottom - shown.view.convert(shown.view.bounds, to: window).minY - own)
             guard abs(shown.additionalSafeAreaInsets.top - top) > 0.5 else { continue }
             UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {
                 shown.additionalSafeAreaInsets.top = top
