@@ -56,5 +56,44 @@ public protocol ListBenchSubject: AnyObject {
     func drawnRows() -> Int
     /// Work counters since the last call (rows configured, laid out, model sets...); each call resets them.
     func takeCounters() -> [String: Double]
+
+    /// What the screen shows now: the visible slots no shown view or presented Metal row fills, the rows both draw,
+    /// and whether the presented Metal frame sits at another scroll offset than the views (`ListBenchScreen`).
+    func screenCheck() -> ListBenchScreen
+    /// Whether a frame the list owes the screen is still not drawn (the Metal list's next frame is due).
+    var frameDue: Bool { get }
+    /// The serial of the newest frame the list made (`ListSurface.frameSerial`), 0 for a list of views.
+    var madeSerial: Int { get }
+    /// Starts and ends logging the frames that reached the screen (a Metal list's presents); nil for a list of views,
+    /// whose frames reach the screen with the main thread's commits.
+    func beginPresents()
+    func endPresents() -> ListPresentLog.Taken?
+}
+
+/// One check of what the screen shows (``ListBenchSubject/screenCheck()``).
+public struct ListBenchScreen: Equatable, Sendable {
+    /// Visible row slots that show nothing: no shown row view and no row in the frame on screen.
+    public var blank = 0
+    /// Visible rows drawn twice: by a shown row view and by the frame on screen.
+    public var doubled = 0
+    /// The frame on screen sits at another scroll offset than the list's views.
+    public var lagging = false
+    /// ... while a row view shows in the viewport, so the two are visibly apart.
+    public var viewLagging = false
+
+    public init(blank: Int = 0, doubled: Int = 0, lagging: Bool = false, viewLagging: Bool = false) {
+        self.blank = blank
+        self.doubled = doubled
+        self.lagging = lagging
+        self.viewLagging = viewLagging
+    }
+}
+
+public extension ListBenchSubject {
+    func screenCheck() -> ListBenchScreen { ListBenchScreen(blank: blankSlots()) }
+    var frameDue: Bool { false }
+    var madeSerial: Int { 0 }
+    func beginPresents() {}
+    func endPresents() -> ListPresentLog.Taken? { nil }
 }
 #endif

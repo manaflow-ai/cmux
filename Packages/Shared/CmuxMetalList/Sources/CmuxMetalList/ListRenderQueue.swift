@@ -41,7 +41,9 @@ final class ListRenderQueue: @unchecked Sendable {
 
     private func drain() {
         while let next = take() {
+            let cpu = ListPresentLog.threadCPUNanos()
             let shown = renderer.draw(next.job, layer: next.layer)
+            if let cpu, let now = ListPresentLog.threadCPUNanos() { renderer.presents.renderCpu(ms: Double(now &- cpu) / 1_000_000) }
             let quads = renderer.quads.count
             lock.lock()
             if !shown { lost += 1 }

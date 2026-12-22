@@ -42,5 +42,66 @@ struct ListBenchFramesSummaryTests {
         none.take(ListBenchFrames.Summary())
         #expect(none.counters["actionCpu0"] == nil, "a phase with no timed actions writes no action frames")
     }
+
+    /// Frame times come from what reached the screen, alike for both lists: a list of views shows at the refresh after
+    /// each commit; a Metal list at each present. With frames drawn on a render thread, a fold on cmux23 (r19) showed
+    /// no new frame for 450 to 490 ms while the main thread's ticks, which the bench timed, were on time.
+    @Test func screenFramesComeFromCommitsAndPresents() {
+        let r = 1.0 / 120
+        // Views: a commit each refresh, one 30 ms late (it shows at the fourth refresh after its tick).
+        let views = [0.001, r + 0.001, 2 * r + 0.030, 6 * r + 0.001].map { ListBenchFrames.Commit(time: $0, due: false, serial: 0) }
+        let viewSlots = ListBenchFrames.screenSlots(commits: views, presents: [], grid: 0, refresh: r, until: 1)
+        #expect(viewSlots == [1, 2, 6, 7], "\(viewSlots)")
+
+        // Metal: the main thread's commits are on time, but a frame due at each one is presented at refreshes 1, 2,
+        // then nothing until 60 (a stalled present): a 58-refresh gap, which the ticks never showed.
+        let metal = (0..<60).map { ListBenchFrames.Commit(time: Double($0) * r + 0.001, due: true, serial: $0) }
+        let presents = [ListPresentLog.Present(serial: 1, time: r, reported: true),
+                        ListPresentLog.Present(serial: 2, time: 2 * r + 0.0005, reported: false),
+                        ListPresentLog.Present(serial: 3, time: 60 * r + 0.002, reported: false)]
+        let metalSlots = ListBenchFrames.screenSlots(commits: metal, presents: presents, grid: 0, refresh: r, until: 1)
+        #expect(metalSlots == [1, 2, 60], "\(metalSlots)")
+        let gaps = zip(metalSlots.dropFirst(), metalSlots).map { Double($0 - $1) * r * 1000 }
+        let screen = ListBenchFrames.Intervals(gaps, refreshMs: r * 1000)
+        #expect(screen.hitches == 1)
+        #expect(screen.max > 480)
+
+        // A commit with no frame due shows once its newest frame was presented, and never for a frame not presented.
+        let idle = [ListBenchFrames.Commit(time: 3 * r + 0.001, due: false, serial: 7),
+                    ListBenchFrames.Commit(time: 4 * r + 0.001, due: false, serial: 8)]
+        let shown = ListBenchFrames.screenSlots(commits: idle, presents: [.init(serial: 7, time: 6 * r, reported: true)],
+                                                grid: 0, refresh: r, until: 1)
+        #expect(shown == [6], "\(shown)")
+    }
+
+    /// The screen's numbers are the record's frame numbers; the ticks' own stay beside them, with the screen checks and
+    /// the CPU besides the main thread's.
+    @Test func aRecordCarriesTheScreensFramesAndTheTicksApart() {
+        var summary = ListBenchFrames.Summary()
+        summary.p95 = 41.7
+        summary.tick = ListBenchFrames.Intervals([8.3, 8.4, 8.3], refreshMs: 8.33)
+        summary.screenSource = 2
+        summary.doubledFrames = 3
+        summary.viewLagFrames = 2
+        summary.procCpuTotalMs = 900
+        summary.renderFrames = 10
+        summary.renderCpuTotalMs = 12
+        summary.gpuFrames = 10
+        summary.gpuTotalMs = 4
+        var record = ListBenchRecord(platform: "mac", renderer: "metal", fixture: "n50", appearance: "light", phase: "collapse")
+        record.take(summary)
+        #expect(record.p95 == 41.7)
+        #expect(record.counters["tickP95"] == 8.4)
+        #expect(record.counters["tickHitches"] == 0)
+        #expect(record.counters["screenSource"] == 2)
+        #expect(record.counters["doubledFrames"] == 3)
+        #expect(record.counters["viewLagFrames"] == 2)
+        #expect(record.counters["procCpuTotalMs"] == 900)
+        #expect(record.counters["renderCpuTotalMs"] == 12)
+        #expect(record.counters["gpuTotalMs"] == 4)
+        var views = ListBenchRecord(platform: "mac", renderer: "old", fixture: "n50", appearance: "light", phase: "collapse")
+        views.take(ListBenchFrames.Summary())
+        #expect(views.counters["gpuTotalMs"] == nil, "a list of views has no GPU time of its own to report")
+    }
 }
 #endif

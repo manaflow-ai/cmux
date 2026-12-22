@@ -1,6 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
 import CmuxMetalListCore
+import CmuxNextCompat
 import CmuxNextWakeups
 import Darwin
 import QuartzCore
@@ -9,14 +10,20 @@ import QuartzCore
 /// list's own springs and autoscroll tick on), so the driver's steps run once per display refresh of the screen the
 /// list is on, and each refresh's numbers are taken where a person sees them. No stall ticks: only real refreshes.
 ///
-/// - Interval: between the display-link ticks the main thread ran (`timestamp`). A tick runs only when the main thread
-///   is free at that refresh, so a frame the list's work held past its refresh shows as a long interval. This is the
-///   Metal transcript's `drawn` source (`FrameStats`), which it used on the same 120 Hz virtual display, whose
-///   drawables report no present time: the old and the Metal list compare on one clock.
+/// - Interval (`p50` ... `max`, `hitches`): between the refreshes at which the screen showed the list current, on the
+///   display's refresh grid (the ticks' target times). A list of views reaches the screen with the main thread's
+///   commit: the refresh after the commit that followed a tick (`commits`). A Metal list reaches it with its present:
+///   the refresh its frame was presented at (the drawable's `presentedTime`, or the present callback's time where the
+///   display reports none), and at a commit with no frame due, the refresh its newest frame was presented at or the
+///   commit's, the later. With frames drawn on a render thread, the main thread's ticks stayed on time through a fold
+///   whose screen showed no new frame for 450 to 490 ms (cmux23, r19); the ticks' own intervals stay as `tick*`.
 /// - Main-thread CPU: the main thread's own CPU (`thread_info` user + system) between two ticks: the frame's work. The
 ///   meter's own reads (the blank check) are taken out.
-/// - Blank: at each tick, the list's visible row slots with no drawn row (``ListBenchSubject/blankSlots()``), read
-///   after the previous frame's work committed: what that frame showed.
+/// - Blank, doubled, lagging: at each tick, the visible slots the screen fills with nothing, with a row twice, or the
+///   Metal frame on screen at another offset than the views (``ListBenchSubject/screenCheck()``), read after the
+///   previous frame's work committed: what that frame showed.
+/// - CPU besides the main thread's: every thread of the process between two ticks (`procCpu*`), the render thread's
+///   per frame drawn and the GPU's per frame (`renderCpu*`, `gpu*`, a Metal list's).
 @MainActor
 final class ListBenchFrames {
     struct Summary {
@@ -35,6 +42,50 @@ final class ListBenchFrames {
         var actionCpu: [Double] = [], actionCpuMax = 0.0
         var blankFrames = 0
         var refreshMs = 0.0
+        /// The display-link ticks' own intervals (the numbers before the screen's).
+        var tick = Intervals()
+        /// Where the intervals came from: 0 commits (a list of views), 1 the display's present times, 2 the present
+        /// callbacks' times; -1 too few screen frames, so the ticks' numbers stand in.
+        var screenSource = 0
+        var doubledFrames = 0, lagFrames = 0, viewLagFrames = 0
+        var procCpuP50 = 0.0, procCpuP95 = 0.0, procCpuMax = 0.0, procCpuTotalMs = 0.0
+        var renderCpuP95 = 0.0, renderCpuTotalMs = 0.0, renderFrames = 0
+        var gpuP95 = 0.0, gpuMax = 0.0, gpuTotalMs = 0.0, gpuFrames = 0
+    }
+
+    /// One series of frame intervals' numbers.
+    struct Intervals: Equatable {
+        var frames = 0
+        var p50 = 0.0, p95 = 0.0, p99 = 0.0, max = 0.0
+        var over8ms = 0, over16ms = 0, hitches = 0
+        var hitchRatioMsPerS = 0.0
+
+        init() {}
+
+        init(_ intervals: [Double], refreshMs: Double) {
+            var hitches = 0, hitchMs = 0.0
+            for interval in intervals where interval > refreshMs * 1.5 {
+                hitches += 1
+                hitchMs += interval - refreshMs
+            }
+            let seconds = intervals.reduce(0, +) / 1000
+            frames = intervals.count
+            (p50, p95, p99) = (ListBenchFrames.percentile(intervals, 0.5), ListBenchFrames.percentile(intervals, 0.95),
+                                ListBenchFrames.percentile(intervals, 0.99))
+            max = intervals.max() ?? 0
+            // The baseline thresholds (reports/metal-transcript/baseline-mac.md, FrameStats).
+            over8ms = intervals.filter { $0 > 8.83 }.count
+            over16ms = intervals.filter { $0 > 17.2 }.count
+            self.hitches = hitches
+            hitchRatioMsPerS = seconds > 0 ? hitchMs / seconds : 0
+        }
+    }
+
+    /// A main-thread commit after a tick: when it ended, whether the list still owed a frame, and its newest frame.
+    struct Commit: Equatable {
+        var time: Double
+        var due: Bool
+        var serial: Int
     }
 
     private let view: NSView
@@ -54,10 +105,21 @@ final class ListBenchFrames {
     /// The index in `cpu` of each timed action's frame (`markAction`).
     private var actionFrames: [Int] = []
     private var blankFrames = 0
+    private var doubledFrames = 0, lagFrames = 0, viewLagFrames = 0
+    private var lastProcCPU: UInt64 = 0
+    private var procCpu: [Double] = []
+    private var commits: [Commit] = []
+    /// The first recorded tick's target time (a refresh of the display: the grid's origin) and the last tick's.
+    private var gridStart: CFTimeInterval?
+    private var gridEnd: CFTimeInterval = 0
+    /// A tick ran in this turn: the commit observer notes the turn's commit.
+    private var tickTurn = false
+    private var commitObserver: MainRunLoopObserver?
     /// The refresh interval the link reports (`targetTimestamp - timestamp`), seconds.
     private(set) var refresh: Double = 1.0 / 120.0
-    /// Read each tick while recording: the visible slots with no row (0 when the subject draws every visible row).
-    var blankCheck: (() -> Int)?
+    /// The list measured: read each tick while recording (`screenCheck`), at each commit (`frameDue`, `madeSerial`),
+    /// and around each recording (`beginPresents`, `endPresents`).
+    weak var subject: (any ListBenchSubject)?
     /// Read each tick while recording until it first holds (the meter's time, not the frame's): `open`'s rows shown.
     var readyCheck: (() -> Bool)?
     /// The target display time of the first recorded tick at which `readyCheck` held: the frame that showed it.
@@ -69,11 +131,26 @@ final class ListBenchFrames {
 
     func start() {
         client.activate()
+        guard commitObserver == nil else { return }
+        // After Core Animation's commit (order 2,000,000) in the turn a tick ran: when the frame's changes left.
+        commitObserver = MainRunLoopObserver(activities: [.beforeWaiting, .exit], order: 2_000_001,
+                                             drawsNothingAfterCommit: true) { [weak self] _ in
+            self?.committed()
+        }
     }
 
     func stop() {
         client.deactivate()
         lastTimestamp = nil
+        commitObserver?.invalidate()
+        commitObserver = nil
+    }
+
+    private func committed() {
+        guard tickTurn else { return }
+        tickTurn = false
+        guard recording else { return }
+        commits.append(Commit(time: CACurrentMediaTime(), due: subject?.frameDue ?? false, serial: subject?.madeSerial ?? 0))
     }
 
     /// Runs `step` once per tick (elapsed seconds since the first tick it ran on, and the tick's timestamp) until it
@@ -97,35 +174,73 @@ final class ListBenchFrames {
         cpu.removeAll(keepingCapacity: true)
         actionFrames.removeAll(keepingCapacity: true)
         blankFrames = 0
+        (doubledFrames, lagFrames, viewLagFrames) = (0, 0, 0)
+        procCpu.removeAll(keepingCapacity: true)
+        commits.removeAll(keepingCapacity: true)
+        gridStart = nil
         firstReady = nil
+        subject?.beginPresents()
         // The last tick's timestamp stays: work done before the next tick (a load, a lift) is that tick's interval.
         lastCPU = Self.mainThreadCPUNanos()
+        lastProcCPU = ListPresentLog.processCPUNanos()
         recording = true
     }
 
     func endRecording() -> Summary {
         recording = false
         let refreshMs = refresh * 1000
-        var hitches = 0
-        var hitchMs = 0.0
-        for interval in intervals where interval > refreshMs * 1.5 {
-            hitches += 1
-            hitchMs += interval - refreshMs
-        }
-        let seconds = intervals.reduce(0, +) / 1000
+        let ticks = Intervals(intervals, refreshMs: refreshMs)
+        let taken = subject?.endPresents()
+        let presents = taken?.presents ?? []
+        let slots = Self.screenSlots(commits: commits, presents: presents, grid: gridStart ?? 0, refresh: refresh,
+                                     until: gridEnd + refresh)
+        let screenIntervals = zip(slots.dropFirst(), slots).map { Double($0 - $1) * refreshMs }
+        let screen = screenIntervals.count >= 2 ? Intervals(screenIntervals, refreshMs: refreshMs) : ticks
+        let source = screenIntervals.count < 2 ? -1 : presents.isEmpty ? 0 : presents.contains { !$0.reported } ? 2 : 1
+        let gpu = taken?.gpuMs ?? [], render = taken?.renderCpuMs ?? []
         return Summary(
-            frames: intervals.count,
-            p50: Self.percentile(intervals, 0.5), p95: Self.percentile(intervals, 0.95),
-            p99: Self.percentile(intervals, 0.99), max: intervals.max() ?? 0,
-            // The baseline thresholds (reports/metal-transcript/baseline-mac.md, FrameStats).
-            over8ms: intervals.filter { $0 > 8.83 }.count, over16ms: intervals.filter { $0 > 17.2 }.count,
-            hitches: hitches, hitchRatioMsPerS: seconds > 0 ? hitchMs / seconds : 0,
+            frames: screen.frames, p50: screen.p50, p95: screen.p95, p99: screen.p99, max: screen.max,
+            over8ms: screen.over8ms, over16ms: screen.over16ms, hitches: screen.hitches,
+            hitchRatioMsPerS: screen.hitchRatioMsPerS,
             cpuP50: Self.percentile(cpu, 0.5), cpuP95: Self.percentile(cpu, 0.95),
             cpuP99: Self.percentile(cpu, 0.99), cpuMax: cpu.max() ?? 0,
             cpuTotalMs: cpu.reduce(0, +), cpuOver16: cpu.filter { $0 > 16 }.count,
             actionCpu: Self.afterActions(cpu, actionFrames, frames: 4),
             actionCpuMax: actionFrames.compactMap { $0 < cpu.count ? cpu[$0] : nil }.max() ?? 0,
-            blankFrames: blankFrames, refreshMs: refreshMs)
+            blankFrames: blankFrames, refreshMs: refreshMs, tick: ticks, screenSource: source,
+            doubledFrames: doubledFrames, lagFrames: lagFrames, viewLagFrames: viewLagFrames,
+            procCpuP50: Self.percentile(procCpu, 0.5), procCpuP95: Self.percentile(procCpu, 0.95),
+            procCpuMax: procCpu.max() ?? 0, procCpuTotalMs: procCpu.reduce(0, +),
+            renderCpuP95: Self.percentile(render, 0.95), renderCpuTotalMs: render.reduce(0, +), renderFrames: render.count,
+            gpuP95: Self.percentile(gpu, 0.95), gpuMax: gpu.max() ?? 0, gpuTotalMs: gpu.reduce(0, +), gpuFrames: gpu.count)
+    }
+
+    /// The refreshes (as indices on the grid from `grid`, one each `refresh` seconds) at which the screen showed the list
+    /// current, sorted and distinct, up to `until`. A commit shows at the first refresh after it; one that left a frame
+    /// due shows nothing new. A present shows at its refresh: the display's own time is on the grid (rounded), the
+    /// callback's comes just after it (floored). A commit with no frame due shows once its newest frame was presented
+    /// (`serial` 0, a list of views, needs no present); a frame never presented never shows.
+    static func screenSlots(commits: [Commit], presents: [ListPresentLog.Present], grid: Double, refresh: Double,
+                            until: Double) -> [Int] {
+        guard refresh > 0 else { return [] }
+        func position(_ time: Double) -> Double { (time - grid) / refresh }
+        var presentedAt: [Int: Int] = [:]
+        var slots = Set<Int>()
+        for present in presents where present.time >= grid, present.time <= until {
+            let x = position(present.time)
+            let slot = Int(present.reported ? x.rounded() : (x + 1e-6).rounded(.down))
+            presentedAt[present.serial] = min(presentedAt[present.serial] ?? .max, slot)
+            slots.insert(slot)
+        }
+        for commit in commits where !commit.due && commit.time >= grid && commit.time <= until {
+            let shown = Int((position(commit.time) - 1e-6).rounded(.up))
+            if commit.serial == 0 {
+                slots.insert(shown)
+            } else if let present = presentedAt[commit.serial] {
+                slots.insert(max(shown, present))
+            }
+        }
+        return slots.sorted()
     }
 
     private func tick(_ tick: FrameTick) {
@@ -135,14 +250,24 @@ final class ListBenchFrames {
             let cpuNow = Self.mainThreadCPUNanos()
             if let lastTimestamp { intervals.append((now - lastTimestamp) * 1000) }
             if let lastCPU, let cpuNow { cpu.append(Double(cpuNow &- lastCPU) / 1_000_000) }
-            if let blankCheck {
-                if blankCheck() > 0 { blankFrames += 1 }
+            if gridStart == nil { gridStart = tick.targetTimestamp }
+            gridEnd = tick.targetTimestamp
+            let procNow = ListPresentLog.processCPUNanos()
+            procCpu.append(Double(procNow &- lastProcCPU) / 1_000_000)
+            if let subject {
+                let screen = subject.screenCheck()
+                if screen.blank > 0 { blankFrames += 1 }
+                if screen.doubled > 0 { doubledFrames += 1 }
+                if screen.lagging { lagFrames += 1 }
+                if screen.viewLagging { viewLagFrames += 1 }
             }
             if firstReady == nil, let readyCheck, readyCheck() { firstReady = tick.targetTimestamp }
             // The check is the meter's work, not the frame's: the next frame's CPU starts after it.
             lastCPU = Self.mainThreadCPUNanos()
+            lastProcCPU = ListPresentLog.processCPUNanos()
         }
         lastTimestamp = now
+        tickTurn = true
         guard let step else { return }
         let start = stepStart ?? now
         stepStart = start
@@ -214,6 +339,32 @@ extension ListBenchRecord {
         (mainCpuP50, mainCpuP95, mainCpuP99, mainCpuMax) = (summary.cpuP50, summary.cpuP95, summary.cpuP99, summary.cpuMax)
         blankFrames = summary.blankFrames
         counters["refreshMs"] = summary.refreshMs
+        counters["screenSource"] = Double(summary.screenSource)
+        let tick = summary.tick
+        counters["tickP50"] = tick.p50
+        counters["tickP95"] = tick.p95
+        counters["tickP99"] = tick.p99
+        counters["tickMax"] = tick.max
+        counters["tickFrames"] = Double(tick.frames)
+        counters["tickOver8ms"] = Double(tick.over8ms)
+        counters["tickOver16ms"] = Double(tick.over16ms)
+        counters["tickHitches"] = Double(tick.hitches)
+        counters["doubledFrames"] = Double(summary.doubledFrames)
+        counters["lagFrames"] = Double(summary.lagFrames)
+        counters["viewLagFrames"] = Double(summary.viewLagFrames)
+        counters["procCpuP50"] = summary.procCpuP50
+        counters["procCpuP95"] = summary.procCpuP95
+        counters["procCpuMax"] = summary.procCpuMax
+        counters["procCpuTotalMs"] = summary.procCpuTotalMs
+        if summary.renderFrames > 0 {
+            counters["renderCpuP95"] = summary.renderCpuP95
+            counters["renderCpuTotalMs"] = summary.renderCpuTotalMs
+        }
+        if summary.gpuFrames > 0 {
+            counters["gpuP95"] = summary.gpuP95
+            counters["gpuMax"] = summary.gpuMax
+            counters["gpuTotalMs"] = summary.gpuTotalMs
+        }
         counters["mainCpuTotalMs"] = summary.cpuTotalMs
         counters["mainCpuOver16"] = Double(summary.cpuOver16)
         for (offset, ms) in summary.actionCpu.enumerated() { counters["actionCpu\(offset)"] = ms }

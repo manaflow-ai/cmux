@@ -12,6 +12,12 @@ public final class ListSurface {
     public let engine: ListLayoutEngine
     let renderer: ListRenderer
     public var stats: ListFrameStats { renderer.stats }
+    /// What reached the screen: each presented frame's serial and time, GPU and render-thread times (a bench's).
+    public var presents: ListPresentLog { renderer.presents }
+    /// The serial of the newest frame made (`drawIfNeeded`), 0 before any; the present log names frames by it.
+    public private(set) var frameSerial = 0
+    /// After each frame is made and handed to the renderer, with its serial (a bench keeps what each frame showed).
+    public var onFrameMade: ((Int, ListFrame) -> Void)?
     /// Frames that waited a tick because every drawable was in use (`ListDrawableGate`).
     public private(set) var framesDeferred = 0
     /// What every frame is drawn with (the renderer takes it with each frame, on whichever thread draws it).
@@ -148,15 +154,17 @@ public final class ListSurface {
             return true
         }
         let frame = engine.frame(at: now)
+        frameSerial += 1
+        onFrameMade?(frameSerial, frame)
         if let renderQueue {
             let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
-                                    started: started, active: inMotion, recordsFrame: false)
+                                    started: started, active: inMotion, recordsFrame: false, serial: frameSerial)
             renderQueue.submit(job, layer: layer)
             if synchronously { renderQueue.waitUntilIdle() }
             stats.recordFrame(started: started, cpuMs: (CACurrentMediaTime() - started) * 1000, frame: frame,
                               quads: renderQueue.quadCount)
         } else if !renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
-                                               active: inMotion), layer: layer) {
+                                               active: inMotion, serial: frameSerial), layer: layer) {
             frameLost(frame)
         }
         onFrame?(frame)

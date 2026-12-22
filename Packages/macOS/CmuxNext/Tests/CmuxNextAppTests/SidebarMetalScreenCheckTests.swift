@@ -1,0 +1,76 @@
+import AppKit
+import CmuxMetalListCore
+@testable import CmuxNextSidebar
+import Metal
+import QuartzCore
+import Testing
+
+/// The bench's blank frames come from what the screen shows, the frame made for it and the row views shown over it,
+/// not from the frame the main thread built.
+///
+/// Regression: in the r19 over-list fling a slot under the pointer showed nothing and the row "unread menu" showed
+/// twice (media/overlist-hover-n5000-light-r19.png), while the bench counted no blank frame: it read only the built
+/// frame's `blankRows`.
+@MainActor @Suite(.serialized, .closesItsWindows, .enabled(if: MTLCreateSystemDefaultDevice() != nil, "the Metal list needs a GPU"))
+struct SidebarMetalScreenCheckTests {
+    @Test func aSlotNothingFillsIsBlankAndARowDrawnTwiceIsDoubled() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        let bench = try #require(SidebarMetalListBenchSubject.wrapping(subject))
+        subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        let list = subject.list
+        let id = try #require(subject.visibleWorkspaces().first { !$0.pinned }?.id, "no workspace on screen")
+        let key = SidebarRowKey.workspace(WorkspaceID(id))
+        // The selected row keeps its view, hidden while the Metal list draws it.
+        subject.model.click(WorkspaceID(id))
+        list.reload(animated: false)
+        settle(metal, subject)
+        let layer = try #require(metal.view.layer as? CAMetalLayer)
+        func draw() {
+            metal.view.setNeedsRedraw()
+            metal.view.surface.drawIfNeeded(layer: layer, now: max(metal.view.engine.now, CACurrentMediaTime()))
+        }
+        draw()
+        let still = bench.screenCheck()
+        #expect(still == ListBenchScreen(), "a settled list: \(still)")
+
+        let view = try #require(list.rowViews[key]?.layer, "the selected row has no view")
+        #expect(view.isHidden, "the Metal list draws the selected row with its view hidden")
+        view.isHidden = false
+        let twice = bench.screenCheck()
+        #expect(twice.doubled == 1, "the row's view shows over the Metal row: \(twice)")
+        view.isHidden = true
+
+        // The Metal list leaves the row to its view (live), and the view is hidden: the slot shows nothing.
+        metal.liveRows.insert(key)
+        draw()
+        let empty = bench.screenCheck()
+        #expect(empty.blank == 1, "a slot neither fills: \(empty)")
+        metal.liveRows.remove(key)
+        draw()
+        #expect(bench.screenCheck().blank == 0)
+
+        // The clip moved and no frame was made for it yet: the frame on screen lags the views.
+        subject.scrollOffset = 40
+        #expect(bench.screenCheck().lagging, "the frame on screen at the old offset does not lag")
+        draw()
+        #expect(!bench.screenCheck().lagging)
+    }
+
+    private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
+        SidebarMetalPinTests.show(subject)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        metal.flush()
+        metal.view.engine.advance(to: CACurrentMediaTime())
+        _ = metal.view.surface.renderImage()
+        metal.flush()
+    }
+}
