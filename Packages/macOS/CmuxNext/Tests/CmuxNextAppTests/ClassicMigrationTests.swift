@@ -47,6 +47,8 @@ struct ClassicMigrationTests {
         var home: ClassicTestHome { ClassicTestHome(root: root) }
         var session: URL { home.session() }
         var settingsImportCalls = 0
+        /// The daemon's login shell.
+        var shell = "/bin/sh"
         /// The app's bundle id, which names the migration's folder (set at launch).
         var bundleID = "com.cmuxterm.app.next"
         var migration: URL { home.migration(bundleID) }
@@ -89,7 +91,7 @@ struct ClassicMigrationTests {
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: "cn-migrate-\(UUID().uuidString.prefix(8).lowercased())",
                                  stateDirectory: mac.root.appendingPathComponent(state), installKey: key),
-            environment: { [home = mac.home] in home.daemonEnvironment() })
+            environment: { [home = mac.home, shell = mac.shell] in home.daemonEnvironment(shell: shell) })
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -441,6 +443,26 @@ struct ClassicMigrationTests {
         #expect(tree.names.filter { $0 == "pinned one" }.count == 1, "\(tree.names)")
         let resumed = try mac.readLedger()
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
+    }
+
+    /// A terminal whose shell ends at once (a broken login file) costs its own tab, never the workspace: the import
+    /// used to fail on the changed layout and leave the workspace half made, and the next launch closed it, ending
+    /// whatever the person had started in it since.
+    @Test func aTerminalThatExitsWhileImportingLeavesNothingForTheNextLaunchToClose() async throws {
+        let mac = try Mac()
+        let shell = mac.root.appendingPathComponent("shell")
+        try Data("#!/bin/sh\ncase \"$PWD\" in */proj/api/logs) exit 0;; esac\nexec /bin/sh \"$@\"\n".utf8).write(to: shell)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        mac.shell = shell.path
+        let tree = try await launch(mac) { services in
+            let before = Set(services.daemon.store.workspaces.map(\.id))
+            let again = try await Self.relaunch(services)
+            #expect(again.opened.isEmpty && again.decision != .resume, "\(again)")
+            #expect(before.isSubset(of: Set(services.daemon.store.workspaces.map(\.id))))
+        }
+        #expect(tree.names.contains("split api"), "\(tree.names)")
+        let ledger = try mac.readLedger()
+        #expect(ledger.state == "completed" && !ledger.workspaces.values.contains { $0.stage == "created" }, "\(ledger)")
     }
 
     /// The launch's import failing (here the daemon refuses an app it cannot verify, as it refused an ad-hoc signed
