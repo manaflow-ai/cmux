@@ -223,7 +223,7 @@ final class WorkspacesMetalSnapshotBuilder {
         }
     }
 
-    static func isHosted(_ item: WorkspacesListItem) -> Bool {
+    nonisolated static func isHosted(_ item: WorkspacesListItem) -> Bool {
         switch item {
         case .fold, .asleep, .loading: true
         default: false
