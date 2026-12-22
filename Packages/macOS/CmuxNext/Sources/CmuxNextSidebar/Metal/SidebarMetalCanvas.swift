@@ -12,7 +12,17 @@ final class SidebarMetalCanvas: NSView {
 /// Where the row view templates the Metal list draws from stand (`SidebarMetalTemplates`): inside the list, so they
 /// resolve the list's appearance and theme scope as its rows do, invisible, out of hit testing and VoiceOver.
 final class SidebarMetalShelf: NSView {
+    /// A theme repaint reached the shelf (`ThemeRepaint` runs every view's `viewDidChangeEffectiveAppearance`, as it
+    /// does the list's row views): its palette, accent or appearance changed (`SidebarMetalList.themeChanged`).
+    var onThemeChange: (() -> Void)?
+
     nonisolated override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onThemeChange?()
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { [] }
