@@ -359,10 +359,12 @@ if grep -q "^FAST-TIER FAIL build:Pkg" < <(printf '%s\n' "$out"); then echo "FAI
 
 # --changed-files (a pull request's diff) runs only the entries, and builds only the packages, the change
 # reaches; the post-merge batch runs the rest (note-559). These read the repository's own registry and graphs.
+# Use fixture labels so a full-ci run of this test also exercises diff-based routing.
+printf '%s\n' '{"pull_request":{"labels":[]}}' > "$tmp/event.json"
 scoped() {
   printf '%s\n' "$@" > "$tmp/changed.txt"
   set +e
-  out="$(cd "$ROOT_DIR" && python3 -I "$RUNNER" --dry-run --kind cargo --kind script --changed-files "$tmp/changed.txt" 2>&1)"
+  out="$(cd "$ROOT_DIR" && GITHUB_EVENT_PATH="$tmp/event.json" python3 -I "$RUNNER" --dry-run --kind cargo --kind script --changed-files "$tmp/changed.txt" 2>&1)"
   status=$?
   set -e
 }
@@ -382,5 +384,10 @@ set +e
 out="$(cd "$ROOT_DIR" && python3 -I "$RUNNER" --dry-run --kind cargo --changed-files "$tmp/missing-list" 2>&1)"; status=$?
 set -e
 expect "an unreadable change list runs every entry" 0 "^RUN matrix core: cargo test"
+
+printf '%s\n' '{"pull_request":{"labels":[{"name":"full-ci"}]}}' > "$tmp/event.json"
+scoped README.md
+expect "full-ci runs cargo even for docs" 0 "^RUN matrix core: cargo test"
+expect "full-ci runs scripts even for docs" 0 "^RUN perf completeness: "
 
 echo "fast-tier.test: ok"
