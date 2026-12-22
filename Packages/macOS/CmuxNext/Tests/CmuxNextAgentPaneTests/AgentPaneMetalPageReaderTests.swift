@@ -25,13 +25,11 @@ struct AgentPaneMetalPageReaderTests {
         func line(_ id: String, _ label: String) -> [String: Any] {
             ["id": id, "v": 1, "k": "line", "row": run, "seq": seq + 2, "label": label, "icon": "tool.read", "toggle": "toggle"]
         }
-        return [
-            ["id": "user-\(seq)", "v": 1, "k": "prompt", "seq": seq, "text": "Prompt \(seq)"],
-            ["id": "worked-user-\(seq)", "v": 1, "k": "head", "label": "Worked for 2s", "toggle": "toggle", "open": true],
-            line("run:bed-\(seq)", "Read 3 files"),
-        ] + (1 ... 3).map { line("row:bed-\(seq)-\($0)", "Read bed-\($0).md") } + [
-            ["id": "assistant-\(seq + 3)", "v": 1, "k": "text", "seq": seq + 3, "text": reply],
-        ]
+        let prompt: [String: Any] = ["id": "user-\(seq)", "v": 1, "k": "prompt", "seq": seq, "text": "Prompt \(seq)"]
+        let head: [String: Any] = ["id": "worked-user-\(seq)", "v": 1, "k": "head", "label": "Worked for 2s", "toggle": "toggle", "open": true]
+        let text: [String: Any] = ["id": "assistant-\(seq + 3)", "v": 1, "k": "text", "seq": seq + 3, "text": reply]
+        return [prompt, head, line("run:bed-\(seq)", "Read 3 files"), line("row:bed-\(seq)-1", "Read bed-1.md"),
+                line("row:bed-\(seq)-2", "Read bed-2.md"), line("row:bed-\(seq)-3", "Read bed-3.md"), text]
     }
 
     static var end: [String: Any] { ["id": "end", "v": 0, "k": "end"] }

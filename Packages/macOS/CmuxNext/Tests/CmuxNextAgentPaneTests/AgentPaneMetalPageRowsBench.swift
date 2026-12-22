@@ -46,10 +46,11 @@ struct AgentPaneMetalPageRowsBench {
             out.append(["id": "assistant-\(turn)", "v": 0, "k": "text", "text": prose])
             out.append(["id": "footer-\(turn)", "v": 0, "k": "footer", "buttons": [["id": "copy", "icon": "action.copy", "label": "Copy"]]])
         }
-        return out + [["id": "user-last", "v": 0, "k": "prompt", "text": "And the last one?"],
-                      ["id": "reply", "v": 0, "k": "text", "text": "It starts"],
-                      ["id": "live", "v": 0, "k": "live", "label": "Thinking", "state": "running"],
-                      ["id": "end", "v": 0, "k": "end"]]
+        out.append(["id": "user-last", "v": 0, "k": "prompt", "text": "And the last one?"])
+        out.append(["id": "reply", "v": 0, "k": "text", "text": "It starts"])
+        out.append(["id": "live", "v": 0, "k": "live", "label": "Thinking", "state": "running"])
+        out.append(["id": "end", "v": 0, "k": "end"])
+        return out
     }
 
     static func ms(_ duration: Duration) -> Double {
