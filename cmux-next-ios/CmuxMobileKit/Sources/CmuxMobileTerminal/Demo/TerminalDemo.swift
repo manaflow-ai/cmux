@@ -170,12 +170,70 @@ final class TerminalDemoDriver {
         }
     }
 
+    /// The `jump` phase: each `TerminalJumpStyle` (`-CmuxMobileTerminalDemoJumpStyles corner,key`,
+    /// default all) through every state it has, `-CmuxMobileTerminalDemoJumpHold` seconds each
+    /// (default 3), or only `-CmuxMobileTerminalDemoJumpStates up,new`. The step label reads
+    /// `jump STYLE STATE dock=Y rows=N` once the state stands: the dock's top edge in the page (what
+    /// a style that takes no height never moves) and the new rows counted.
+    private func jumpStyles() async {
+        let defaults = UserDefaults.standard
+        let hold = defaults.double(forKey: "CmuxMobileTerminalDemoJumpHold")
+        let seconds = hold > 0 ? hold : 3
+        func list(_ key: String) -> [String]? {
+            defaults.string(forKey: key)?.split(separator: ",").map(String.init)
+        }
+        let styles = list("CmuxMobileTerminalDemoJumpStyles")?.compactMap(TerminalJumpStyle.init(rawValue:)) ?? TerminalJumpStyle.allCases
+        let states = list("CmuxMobileTerminalDemoJumpStates") ?? ["bottom", "up", "new", "select", "keyboard", "hidden", "back"]
+        func stream(_ command: String) { model.session.send(Data((command + "\r").utf8)) }
+        stream("stream 240 0")
+        await wait(3)
+        for style in styles {
+            defaults.set(style.rawValue, forKey: TerminalJumpStyle.defaultsKey)
+            for state in states {
+                model.demoNote = "jump \(style.rawValue) \(state) going"
+                switch state {
+                case "bottom":
+                    model.scrollToBottom()
+                case "up":
+                    model.controller?.fling(velocity: -2600)
+                    await wait(2)
+                case "new":
+                    // Straight to the shell: sent from the composer it would take the reader down.
+                    stream("stream 24 60")
+                    await wait(2.4)
+                case "select":
+                    model.controller?.demoSelectWords()
+                case "keyboard":
+                    model.controller?.selection.clear()
+                    if !model.keyboardVisible { model.toggleKeyboard() }
+                    await wait(1.2)
+                    if !model.isScrolledUp { model.controller?.fling(velocity: -2600); await wait(2) }
+                case "hidden":
+                    if model.keyboardVisible { model.toggleKeyboard() }
+                    await wait(1)
+                    model.setChromeHidden(true)
+                    await wait(0.6)
+                default:
+                    model.setChromeHidden(false)
+                    await wait(0.6)
+                    model.scrollToBottom()
+                }
+                await wait(0.8)
+                let dock = Int(model.controller?.dockView.frame.minY ?? 0)
+                model.demoNote = "jump \(style.rawValue) \(state) dock=\(dock) rows=\(model.jumpBadge ?? "0")"
+                mark(model.demoNote)
+                await wait(seconds)
+            }
+        }
+        model.demoNote = "jump done"
+    }
+
     func run(phases: [String]?) async {
         let all = ["scroll", "keyboard", "tui", "vim", "attachments", "artifacts", "follow", "kbcodex", "rowprobe"]
         let selected = phases ?? all
         mark("start")
         // The knob looks need no settled terminal, only its key row.
-        for _ in 0..<(selected == ["knob"] ? 2 : 10) {
+        for _ in 0..<(selected == ["knob"] || selected == ["jump"] ? 2 : 10) {
             await wait(1)
             mark("state " + (model.controller?.debugState ?? "-"))
         }
@@ -198,6 +256,8 @@ final class TerminalDemoDriver {
         }
         // Opt-in only (not in `all`): every cursor knob look at rest, pressed and dragged.
         if selected.contains("knob") { await knobLooks() }
+        // Opt-in only: every Jump to bottom style in every state.
+        if selected.contains("jump") { await jumpStyles() }
         // Opt-in only (not in `all`): the keyboard reversed mid-animation.
         if selected.contains("kbinterrupt") { await keyboardInterrupt() }
         if selected.contains("kbtui") { await keyboardOverTUI() }

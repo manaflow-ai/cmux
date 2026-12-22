@@ -15,8 +15,11 @@ struct TerminalJumpToBottomRow: View {
     @AppStorage(CmuxMobilePreferences.Key.terminalJumpToBottom)
     private var jumpToBottomEnabled = CmuxMobilePreferences.defaultTerminalJumpToBottom
 
+    @AppStorage(TerminalJumpStyle.defaultsKey) private var stored = ""
+
+    /// Only the `row` style takes a row; the others are `TerminalJumpOverlay` and `KeyBarTrailingKey`.
     private var showsJumpToBottom: Bool {
-        JumpToBottomVisibility.showsInTerminal(scrolledUp: model.isScrolledUp, isTUI: model.isTUI, enabled: jumpToBottomEnabled)
+        TerminalJumpStyle(stored: stored) == .row && JumpToBottomVisibility.showsInTerminal(scrolledUp: model.isScrolledUp, isTUI: model.isTUI, enabled: jumpToBottomEnabled)
     }
 
     var body: some View {

@@ -252,7 +252,10 @@ final class TerminalJumpToBottomUITests: XCTestCase {
     private func launch(extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"] + extraArguments
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                // The row above the keys, the look these tests are about (`TerminalJumpStyle.row`);
+                                // the others are TerminalJumpStylesUITests.
+                                "-devswitch.terminal.jump", "row"] + extraArguments
         app.launch()
         XCTAssertTrue(app.textViews["terminal.composer.field"].waitForExistence(timeout: 20), "composer field\n\(app.debugDescription)")
         return app
