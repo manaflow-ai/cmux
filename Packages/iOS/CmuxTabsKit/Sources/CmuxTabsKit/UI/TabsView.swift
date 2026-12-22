@@ -516,6 +516,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .background { ContentPagingInstaller(handlers: contentPagingHandlers) }
         // The rect the dock copies the tab on screen from (`QuickSlidePreviewStore.captureActive`).
         .background { QuickSlideScreenAnchor(store: quickPreviews) }
+        // The touches that hold costly drawings back (`TabsKitTouchQuiet`).
+        .background { TouchQuietAnchor() }
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture(onTouchDown: { pinchTouchDown() }) { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
