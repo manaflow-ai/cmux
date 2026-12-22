@@ -146,6 +146,7 @@ public final class RemoteLayerHelperRuntime {
         var greeting = RemoteLayerMessage.Hello(version: 1, geometry: zero, appearance: look, focused: false,
                                                 active: active, canvas: true, cmux: grant.hello)
         greeting.versions = supportedRemoteLayerProtocolVersions.sorted()
+        greeting.links = true
         return greeting
     }
 
@@ -169,6 +170,7 @@ public final class RemoteLayerHelperRuntime {
             greeting.version = ready?.version ?? 1
             greeting.versions = supportedRemoteLayerProtocolVersions.sorted()
             greeting.cmux = grant.hello
+            greeting.links = true
             sentHello = channel.send(.hello(greeting))
             guard sentHello else { return false }
         }

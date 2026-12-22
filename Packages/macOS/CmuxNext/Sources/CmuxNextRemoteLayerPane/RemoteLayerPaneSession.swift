@@ -56,6 +56,9 @@ public final class RemoteLayerPaneSession {
     public let view: RemoteLayerPaneView
     /// The tab's title changed (the helper named itself or set a title).
     public var onTitle: ((String) -> Void)?
+    /// The helper asked to open a web link (`link.open`): the link, whether its tab opens in the background, and the
+    /// pane's view, the place it was clicked.
+    var onOpenLink: ((URL, Bool, NSView) -> Void)?
     /// A helper started or was reached, and its code is an app (``RemoteLayerHelperHandle/app``): its icon is the tab's.
     public var onApp: ((String) -> Void)?
     /// The person pressed Add or Show Once on the pane of a refused start (``Phase/blocked``): the app asks them on the
@@ -316,6 +319,9 @@ public final class RemoteLayerPaneSession {
         case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame: if !surfaceHidden { view.helperCommitted() }
         case .accessRequest(let request): access.onRequest?(request)
+        case .openLink(let link):
+            // Only a web link, opened as a link clicked in this pane opens; any other scheme is skipped.
+            if let url = link.webURL { onOpenLink?(url, link.background ?? false, view) }
         case .error(let report):
             lastError = report.message
             view.showError(report.message)

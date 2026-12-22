@@ -66,6 +66,11 @@ public final class RemoteLayerHelper {
     public var onPicture: (() -> CGImage?)? { didSet { legacy.onPicture = onPicture } }
     public var backgroundColor: NSColor? { didSet { legacy.backgroundColor = backgroundColor } }
     public private(set) var title: String?
+    /// Whether the connected cmux opens this app's web links (`hello.links`): false with an older cmux and while
+    /// disconnected, when ``open(_:background:)`` opens them itself (RemoteLayerHelper+Links.swift).
+    var cmuxOpensLinks = false
+    /// Opens a link outside cmux: the default browser, or the app for the URL's scheme. Tests replace it.
+    var openOutside: @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
 
     public convenience init(name: String, view: NSView) {
         self.init(name: name, view: view, makeSurface: nil)
@@ -183,6 +188,7 @@ public final class RemoteLayerHelper {
 
     private func disconnected() {
         channel = nil
+        cmuxOpensLinks = false
         isActive = false
         isIdle = false
         cmux.disconnected()
@@ -231,6 +237,7 @@ public final class RemoteLayerHelper {
         switch message {
         case .hello(let hello):
             cmux.apply(hello.cmux)
+            cmuxOpensLinks = hello.links == true
             isActive = hello.active
             if makeSurface == nil { NSApp.appearance = NSAppearance(named: hello.appearance.dark ? .darkAqua : .aqua) }
             if makeSurface == nil { legacy.handle(message); theme = legacy.theme }
@@ -281,6 +288,12 @@ public final class RemoteLayerHelper {
                 theme = legacy.theme
             }
         }
+    }
+
+    /// The pane a link the app opens belongs to: a one-view helper's pane, else the focused surface, else any open one.
+    var linkSurface: RemoteLayerSurface? {
+        if makeSurface == nil { return legacy }
+        return surfaces.values.first { $0.window.hostFocused } ?? surfaces.values.first
     }
 
     private func close(_ request: RemoteLayerMessage.SurfaceClose) {

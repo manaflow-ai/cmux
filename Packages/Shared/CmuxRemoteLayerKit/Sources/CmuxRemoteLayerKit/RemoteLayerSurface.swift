@@ -144,6 +144,9 @@ public final class RemoteLayerSurface {
 
     func send(_ message: RemoteLayerMessage) { emit?(message) }
 
+    /// Whether this surface reaches cmux now (a pane is connected and showing it).
+    var isConnected: Bool { emit != nil }
+
     /// The tab's title the helper set last (nil: none, the tab shows ``name``): each pane that connects gets it, so a
     /// title set before ``run()`` or between panes is not lost.
     public private(set) var title: String?

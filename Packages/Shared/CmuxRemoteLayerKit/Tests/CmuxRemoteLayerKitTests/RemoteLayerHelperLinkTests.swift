@@ -1,0 +1,66 @@
+import AppKit
+import CmuxRemoteLayerWire
+import SwiftUI
+import Testing
+@testable import CmuxRemoteLayerKit
+
+/// A helper's links open in cmux (``RemoteLayerHelper/open(_:background:)``, the hosted view's `openURL`): a web link
+/// goes to cmux as `link.open` when cmux said it opens links; anything else opens as it would outside cmux.
+@MainActor @Suite("Links a helper opens", .serialized)
+struct RemoteLayerHelperLinkTests {
+    final class Record {
+        var sent: [RemoteLayerMessage] = []
+        var outside: [URL] = []
+    }
+
+    /// A one-view helper whose pane is connected to a cmux that opens links (`links`), and what it did with each link.
+    static func helper(links: Bool = true, connected: Bool = true) -> (RemoteLayerHelper, Record) {
+        let helper = RemoteLayerHelper(name: "link-test", view: NSView())
+        let record = Record()
+        helper.openOutside = { record.outside.append($0) }
+        helper.cmuxOpensLinks = links
+        if connected { helper.linkSurface?.bind { record.sent.append($0) } }
+        record.sent.removeAll()
+        return (helper, record)
+    }
+
+    @Test func aWebLinkOpensInCmux() throws {
+        let (helper, record) = Self.helper()
+        helper.open(try #require(URL(string: "https://cmux.com/docs")))
+        helper.open(try #require(URL(string: "http://localhost:3000")), background: true)
+        #expect(record.sent == [.openLink(.init(url: "https://cmux.com/docs")),
+                                .openLink(.init(url: "http://localhost:3000", background: true))])
+        #expect(record.outside.isEmpty)
+    }
+
+    @Test func anyOtherSchemeOpensOutsideCmux() throws {
+        let (helper, record) = Self.helper()
+        let links = ["file:///tmp/report.html", "mailto:a@b.c", "x-apple.systempreferences:x"].compactMap(URL.init(string:))
+        for url in links { helper.open(url) }
+        #expect(record.sent.isEmpty)
+        #expect(record.outside == links)
+    }
+
+    @Test func anOlderOrDisconnectedCmuxLeavesTheLinkToTheSystem() throws {
+        let url = try #require(URL(string: "https://cmux.com"))
+        for (links, connected) in [(false, true), (true, false)] {
+            let (helper, record) = Self.helper(links: links, connected: connected)
+            helper.open(url)
+            #expect(record.sent.isEmpty)
+            #expect(record.outside == [url])
+        }
+    }
+
+    @Test func theHostedViewsOpenURLGoesToCmux() throws {
+        let (helper, record) = Self.helper()
+        let action = RemoteLayerHelper.openURLAction { helper }
+        action(try #require(URL(string: "https://github.com/manaflow-ai/cmux/pull/1")))
+        #expect(record.sent == [.openLink(.init(url: "https://github.com/manaflow-ai/cmux/pull/1"))])
+        #expect(record.outside.isEmpty)
+    }
+
+    @Test func aSwiftUIHelperHostsItsViewSizedByThePane() {
+        let helper = RemoteLayerHelper(name: "swiftui-link-test", rootView: Text("Hi"))
+        #expect(String(describing: type(of: helper.view)).hasPrefix("NSHostingView"))
+    }
+}

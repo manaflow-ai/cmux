@@ -1,0 +1,56 @@
+public import AppKit
+public import SwiftUI
+import CmuxRemoteLayerWire
+
+/// Links the app opens go to cmux (PROTOCOL.md, "Links"): an `http` or `https` link opens as a link clicked in the
+/// helper's pane does, by the person's link settings (a cmux browser tab beside the pane, or the default browser).
+extension RemoteLayerHelper {
+    /// A SwiftUI helper: hosts `rootView` in an `NSHostingView` sized by the pane, with `openURL` set so every `Link`
+    /// and `openURL` call in it opens through ``open(_:background:)``.
+    ///
+    /// ```swift
+    /// RemoteLayerHelper(name: "Dashboard", rootView: ContentView()).run()
+    /// ```
+    public convenience init<Content: View>(name: String, rootView: Content) {
+        _ = RemoteLayerApplication.shared  // the SDK's application, before any view
+        let box = HelperBox()
+        let view = NSHostingView(rootView: rootView.environment(\.openURL, Self.openURLAction { box.helper }))
+        view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
+        self.init(name: name, view: view)
+        box.helper = self
+    }
+
+    /// Opens `url` as a link clicked in the helper's pane: an `http` or `https` link in cmux, by the person's link
+    /// settings; any other link, or any link while cmux is not connected (or is older and does not open links), with
+    /// the system (`NSWorkspace`). `background` opens a cmux browser tab without selecting it, as a Command-click does.
+    /// Use it instead of `NSWorkspace.shared.open` in AppKit code.
+    public func open(_ url: URL, background: Bool = false) {
+        if !sendLink(url, background: background) { openOutside(url) }
+    }
+
+    /// The hosted view's `openURL`: a link cmux opens is handled; any other goes to the system, as SwiftUI would.
+    static func openURLAction(_ helper: @escaping @MainActor () -> RemoteLayerHelper?) -> OpenURLAction {
+        OpenURLAction { url in
+            MainActor.assumeIsolated { helper()?.sendLink(url, background: clickOpensInBackground) == true ? .handled : .systemAction }
+        }
+    }
+
+    /// Sends `link.open` when cmux opens this link; false when the app must open it itself.
+    func sendLink(_ url: URL, background: Bool) -> Bool {
+        let link = RemoteLayerMessage.OpenLink(url: url.absoluteString, background: background ? true : nil)
+        guard cmuxOpensLinks, link.webURL != nil, let surface = linkSurface, surface.isConnected else { return false }
+        surface.send(.openLink(link))
+        return true
+    }
+
+    /// Command without Shift on the click being replayed: its tab opens in the background, as in cmux.
+    static var clickOpensInBackground: Bool {
+        let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+        return flags.contains(.command) && !flags.contains(.shift)
+    }
+}
+
+/// Lets the hosted view's `openURL` reach the helper made after it.
+@MainActor private final class HelperBox {
+    weak var helper: RemoteLayerHelper?
+}

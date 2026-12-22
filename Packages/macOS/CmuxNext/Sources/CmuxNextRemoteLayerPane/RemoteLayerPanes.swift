@@ -22,6 +22,9 @@ public final class RemoteLayerPanes {
     private var openingOnce: RemoteLayerHelperSigner?
     /// A tab's title or icon changed (by its key).
     public var onTabChange: ((String) -> Void)?
+    /// Opens a web link a helper asked for (`link.open`) as a link clicked in its pane: the link, whether its tab
+    /// opens in the background, and the pane's view. The App routes it as it routes a terminal's link.
+    public var openLink: ((URL, Bool, NSView) -> Void)?
     /// The id `cmux tab` commands know tab `key` by, its store tab's (the App's; nil for an app-only tab, whose key is
     /// its id, or before the daemon made it). `remoteLayer.state` prints it as `store_tab`, and every `tab` parameter
     /// takes it, so `cmux tab <store_tab> close` closes the tab `helper open` opened.
@@ -132,6 +135,7 @@ public final class RemoteLayerPanes {
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
                                              launcher: launcher, once: start?.once, owner: self)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
+        session.onOpenLink = { [weak self] url, background, view in self?.openLink?(url, background, view) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
             guard let self, let session else { return }

@@ -26,6 +26,10 @@ final class RemoteLayerPageService: InternalPageProvider {
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)
         }
+        // A helper's web link opens as one clicked in its pane does: the link settings, beside that pane.
+        panes.openLink = { url, background, view in
+            LinkRouter.shared.open(url, background: background, source: LinkRouter.shared.sourceTab(view))
+        }
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
         panes.storeTabID = { [weak services] key in

@@ -48,6 +48,8 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case frame
     /// Asks cmux to show the person its card for an access level (RemoteLayerAccessRequestMessage.swift).
     case accessRequest(AccessRequest)
+    /// Asks cmux to open a web link the way a link clicked in cmux opens (RemoteLayerOpenLinkMessage.swift).
+    case openLink(OpenLink)
 
     // MARK: v2 helper runtime
     /// A message addressed to one surface of a shared helper process. The
@@ -104,6 +106,7 @@ extension RemoteLayerMessage {
         case .picture: "picture"
         case .frame: "frame"
         case .accessRequest: "accessRequest"
+        case .openLink: "link.open"
         case .surface: "surface.message"
         case .surfaceOpen: "surface.open"
         case .surfaceClose: "surface.close"
@@ -150,6 +153,9 @@ extension RemoteLayerMessage {
         public var active: Bool
         public var canvas: Bool?
         public var cmux: CmuxAccess?
+        /// True when this cmux opens a helper's web links (``OpenLink``); an older cmux leaves it out, and a helper then
+        /// opens them itself.
+        public var links: Bool?
         public init(version: Int = remoteLayerProtocolVersion, geometry: Geometry, appearance: Appearance, focused: Bool, active: Bool,
                     canvas: Bool? = nil, cmux: CmuxAccess? = nil) {
             self.version = version
