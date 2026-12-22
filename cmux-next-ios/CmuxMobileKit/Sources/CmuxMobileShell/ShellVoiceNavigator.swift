@@ -31,6 +31,8 @@ final class ShellVoiceNavigator: VoiceNavigating {
         guard let shell else { return VoiceOffers(commands: []) }
         var commands = Set(VoiceCommand.allCases).subtracting([.pick, .showHelp, .cancel, .end])
         if !shell.feedEnabled { commands.subtract([.showFeed, .filterFeed]) }
+        // "Scroll to transport" in a conversation looks for the words there; it does not leave for the setting.
+        if showing != nil || shell.tab == .chief { commands.subtract([.scrollToSetting, .scrollToWorkspace]) }
         let store = shell.store
         var named: [VoiceSlot: [VoiceNamed]] = [:]
         let macs = MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
@@ -59,13 +61,19 @@ final class ShellVoiceNavigator: VoiceNavigating {
         named[.team] = store.teams.map { VoiceNamed(id: $0.id, name: $0.name) }
         named[.mac] = store.activeTeam.map { team in MacRoster(team.macs).visible.map { VoiceNamed(id: $0.id, name: macName[$0.id] ?? $0.name) } } ?? []
         named[.chief] = ChiefPlaces.conversations().map { VoiceNamed(id: $0.id, name: $0.title, detail: $0.preview.isEmpty ? nil : $0.preview) }
-        named[.setting] = places(shell).map { VoiceNamed(id: $0.id, name: $0.title, aliases: $0.keywords, detail: $0.page) }
+        named[.setting] = places(shell).map { VoiceNamed(id: $0.id, name: $0.title, aliases: Self.shortNames($0) + $0.keywords, detail: $0.page) }
         return VoiceOffers(commands: commands, named: named)
     }
 
     /// Settings' places. A row whose title is another's too ("Open New Pages") carries its page's name as well.
     private func places(_ shell: ShellModel) -> [SettingsPlace] {
         SettingsPlaces.all(store: shell.store, screenSharing: shell.screenSharing != nil, cloud: shell.live != nil)
+    }
+
+    /// "Privacy & Security" is also called by either half; its rows ("Privacy Policy") are not.
+    private static func shortNames(_ place: SettingsPlace) -> [String] {
+        let halves = place.title.components(separatedBy: " & ")
+        return place.page == nil && halves.count > 1 ? halves : []
     }
 
     private static func named(_ kind: WorkspaceTabsSource.NewTab) -> VoiceNamed {

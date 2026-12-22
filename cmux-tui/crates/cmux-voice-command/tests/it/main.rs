@@ -234,6 +234,24 @@ fn equal_names_are_a_choice() {
     assert_eq!(candidates.len(), 2);
 }
 
+/// A setting's search words name it, but never over the setting that is called that.
+#[test]
+fn a_name_wins_over_an_alias() {
+    let mut catalog = catalog();
+    let settings = [("start", "New tasks start", "terminal"), ("terminal", "Terminal", "font")];
+    let settings = settings.map(|(id, name, alias)| Entity {
+        id: id.into(),
+        name: name.into(),
+        aliases: vec![alias.into()],
+    });
+    catalog.entities.insert("setting".into(), settings.to_vec());
+    for (said, wanted) in [("open terminal settings", "terminal"), ("show font", "terminal")] {
+        let Outcome::Run { found, .. } = resolve(said, &catalog) else { panic!("{said}") };
+        let Argument::Entity { id, .. } = &found.arguments["setting"] else { panic!("{said}") };
+        assert_eq!(id, wanted, "{said}");
+    }
+}
+
 #[test]
 fn json_in_and_out() {
     let sent = serde_json::to_string(&catalog()).unwrap();

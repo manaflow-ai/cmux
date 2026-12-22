@@ -45,6 +45,24 @@ import UIKit
         #expect(shell.workspacesSearchRequest == 1)
     }
 
+    /// Said to the real matcher with everything the shell offers.
+    @Test func whatIsSaidGoesToTheThingCalledThat() async {
+        let shell = shell()
+        let voice = navigator(shell)
+        func place(_ said: String) -> String? {
+            guard case .run(let request, _) = VoiceUnderstanding().meaning(of: said, offers: voice.offers()) else { return nil }
+            return request.command == .scrollToText ? "text" : request.target?.name
+        }
+        _ = await voice.perform(VoiceRequest(.showSettings))
+        await shell.navigationSettled()
+        #expect(place("open terminal settings") == "Terminal")
+        #expect(place("open privacy settings") == "Privacy & Security")
+        #expect(place("scroll to font size") == "Font size")
+        _ = await voice.perform(VoiceRequest(.showChief))
+        await shell.navigationSettled()
+        #expect(place("scroll to transport") == "text")
+    }
+
     @Test func aHiddenFeedIsNotOffered() async {
         let shell = shell()
         shell.feedEnabled = false

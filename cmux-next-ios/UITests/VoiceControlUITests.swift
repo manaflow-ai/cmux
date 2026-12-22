@@ -101,7 +101,7 @@ final class VoiceControlUITests: XCTestCase {
     @MainActor
     func testEverySettingsPage() {
         let pages = ["Appearance", "Notifications", "Terminal", "Devices", "Account", "Help", "About", "Privacy"]
-        say(pages.map { "open \($0.lowercased()) settings" }, name: "settings-pages", expect: pages.map { "done:\($0)" }).terminate()
+        say(pages.map { "open \($0.lowercased()) settings" }, name: "settings-pages", expect: pages.map { "done:\($0 == "Privacy" ? "Privacy & Security" : $0)" }).terminate()
     }
 
     @MainActor
