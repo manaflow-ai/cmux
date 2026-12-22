@@ -323,7 +323,9 @@ extension RemoteLayerPanes {
     /// ``shot(tab:)`` of `session`: the picture with the pane's size in points and its scale, or why there is none.
     static func shot(_ session: RemoteLayerPaneSession, tab: String) async -> [String: Any] {
         guard session.phase == .running else { return noPicture(tab, phase: session.report["phase"] as? String ?? "") }
-        guard let image = await session.picture(), let png = await encoded(image) else {
+        // The helper's canvas is clear: its picture is what it drew, over the pane's ground, as the pane shows it.
+        guard let drawn = await session.picture(), let image = composite(drawn, over: session.view.pictureGround),
+              let png = await encoded(image) else {
             return noPicture(tab, phase: session.report["phase"] as? String ?? "")
         }
         return ["tab": tab, "png_base64": png, "width": image.width, "height": image.height,
@@ -341,6 +343,18 @@ extension RemoteLayerPanes {
     }
 
     /// `image` as a PNG, in base64, made off the main actor: a pane's picture can be megapixels.
+    /// `image` over a fill of `ground`, the size of `image`: a helper's picture with what cmux draws under its pane.
+    nonisolated static func composite(_ image: CGImage, over ground: CGColor) -> CGImage? {
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(ground)
+        context.fill(rect)
+        context.draw(image, in: rect)
+        return context.makeImage()
+    }
+
     @concurrent nonisolated static func encoded(_ image: CGImage) async -> String? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }

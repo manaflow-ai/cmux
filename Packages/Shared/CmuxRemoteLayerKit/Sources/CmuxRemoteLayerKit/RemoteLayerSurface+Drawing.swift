@@ -148,8 +148,12 @@ extension RemoteLayerSurface {
         layer.sublayers?.forEach(display)
     }
 
+    /// Clear unless the app sets ``backgroundColor``: the helper's picture is composited over what cmux draws under the
+    /// pane (the theme's background, or the window's glass or picture in a see-through window), so Liquid Glass and
+    /// other backdrop materials in the view sample that, as in a window of cmux. An opaque canvas here made every glass
+    /// surface a flat fill of the theme's background.
     func paintCanvas() {
-        canvas.layer?.backgroundColor = (backgroundColor ?? theme?.background)?.cgColor
+        canvas.layer?.backgroundColor = backgroundColor?.cgColor
     }
 
     /// A new size: the live resize starts, or goes on for another 0.15 s.

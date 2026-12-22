@@ -9,6 +9,8 @@ import CmuxRemoteLayerKit
 //                           `debug.remote_layer {op: "ring"}`)
 //   --draw-delay MS         take MS milliseconds more to lay out each new size, as a heavy app does (how a slow helper
 //                           paces a live resize, and how cmux stops waiting for one that falls too far behind)
+//   --glass                 Liquid Glass over the helper's own content and over the pane's background, instead of the
+//                           input sample (SampleGlass.swift)
 //   Crash / Hang / Quit     end the process with a signal / block its main thread / exit cleanly
 // It is a v2 helper: one process serves every pane opened on it (Open Another Pane asks cmux for one more), declares
 // CMUXHelperBackground in its embedded Info.plist (Info.plist beside Package.swift), and logs its lifecycle to
@@ -28,6 +30,7 @@ enum SampleMain {
         weak var running: RemoteLayerHelper?
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
             panes += 1
+            if open.args.contains("--glass") || arguments.contains("--glass"), let glass = SampleGlass.surface() { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
             view.showPane(open.id, number: panes)
             view.onOpenAnother = { running?.requestSurface(args: ["--from", open.id]) }
