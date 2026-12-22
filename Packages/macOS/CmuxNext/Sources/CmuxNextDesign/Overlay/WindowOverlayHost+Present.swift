@@ -273,8 +273,7 @@ extension WindowOverlayHost {
         updateMouseRouting()
     }
 
-    /// Where an overlay of `size` goes, clamped inside `bounds` (8 pt inset). A dialog takes no inset: its view fills its
-    /// region (the window, or the tab) and centers the card in it, so an inset pushed every dialog 8 pt off center.
+    /// Where an overlay of `size` goes, clamped inside `bounds` (8 pt inset; none for a dialog, whose view fills its region).
     nonisolated static func origin(for size: NSSize, options: OverlayOptions, in bounds: NSRect) -> NSPoint {
         if options.kind == .attached || options.pinsToAnchor, let anchor = options.anchor { return anchor.origin }
         let inset: CGFloat = options.kind == .dialog ? 0 : 8

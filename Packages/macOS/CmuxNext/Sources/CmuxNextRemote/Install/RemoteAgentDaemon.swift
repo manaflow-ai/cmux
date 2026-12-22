@@ -117,28 +117,7 @@ public struct RemotePersonHoldsReply: Sendable {
     public let instance: String?
 }
 
-/// What the app does about a machine's own cmux-tui by itself.
-public enum RemoteAutomaticUpdate: Hashable, Sendable {
-    /// Not older than the app's.
-    case none
-    /// The machine did not say which build it runs.
-    case unreadable
-    /// Older, and left to the person (Update available): another client holds its agent daemon's key.
-    case offer
-    /// Older and free to update; its `build_identity` (empty when it names none).
-    case install(String)
-}
-
 extension SSHHost {
-    /// The automatic update this machine may get now: ``updateCheck(binary:environment:)``, then
-    /// ``RemoteAgentDaemonStatus/mayUpdateAutomatically(_:ownInstance:environment:)``.
-    public func automaticUpdate(binary: URL, ownInstance: String?, environment: [String: String]) async -> RemoteAutomaticUpdate {
-        guard let (probe, answer) = await updateCheck(binary: binary, environment: environment) else { return .unreadable }
-        guard answer.need == "older" else { return .none }
-        guard await RemoteAgentDaemonStatus.mayUpdateAutomatically(self, ownInstance: ownInstance, environment: environment) else { return .offer }
-        return .install(probe.buildIdentity ?? "")
-    }
-
     /// Stops the machine's agent daemon for a handoff and starts it with the key `writeKey` writes to the
     /// start command's stdin (never argv, env, a file or a log). `instance`: the run that took it, else nil
     /// and the start's last error line.
