@@ -21,6 +21,9 @@ public final class ListFrameStats: @unchecked Sendable {
     private var startCounters = ListEngineCounters()
     private var endCounters = ListEngineCounters()
 
+    /// The last frame's main-thread build and encode, ms, whether or not a phase records (a host's profiler).
+    public private(set) var lastCpuMs = 0.0
+
     public init() {}
 
     public var isRecording: Bool {
@@ -45,6 +48,7 @@ public final class ListFrameStats: @unchecked Sendable {
     public func recordFrame(started: Double, cpuMs: Double, frame: ListFrame, quads quadCount: Int) {
         lock.lock()
         defer { lock.unlock() }
+        lastCpuMs = cpuMs
         guard recording else { return }
         drawn.append(started)
         cpu.append(cpuMs)

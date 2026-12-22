@@ -18,7 +18,12 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
     /// Frames whose drawn rows left a 24 pt run uncovered mid-animation (`benchSlots`), since the last take.
     private var animatedGapFrames = 0
 
-    private init(_ controller: WorkspacesMetalController) { self.controller = controller }
+    /// Under the bench (`CMUX_LIST_BENCH`) it probes from the list's mount, so the open phase has its step timings
+    /// as the old list's surface does.
+    private init(_ controller: WorkspacesMetalController) {
+        self.controller = controller
+        if ProcessInfo.processInfo.environment["CMUX_LIST_BENCH"].map({ !$0.isEmpty }) == true { probe() }
+    }
 
     /// The bench finds the Metal list mounted last.
     static func register(_ controller: WorkspacesMetalController) {
