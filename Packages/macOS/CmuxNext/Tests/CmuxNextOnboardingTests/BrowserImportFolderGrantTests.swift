@@ -89,6 +89,49 @@ import Testing
                              availability: [.bookmarks: .available, .history: .available, .passwords: passwords])
     }
 
+    @Test func setupOffersDiscoveredFolderThenImportsOnlyItsSelectedProfile() async throws {
+        let home = try Self.chromeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let grants = Self.grants(home)
+        let fork = home.appending(path: "Library/Application Support/FixtureFork", directoryHint: .isDirectory)
+        try FileManager.default.copyItem(at: grants.folder(.chrome), to: fork)
+        let services = MockOnboardingServices()
+        var row = try #require(ImportBrowser.chrome.row)
+        row.id = "found.slack"
+        row.name = "Slack"
+        let embedded = ImportBrowser(row: row)
+        services.awaitingAccess = grants.awaiting() + [embedded]
+        let browser = try #require(services.awaitingAccess.first { $0.isFoundOnDisk && grants.folder($0) == fork })
+        let model = OnboardingModel(services: services, step: .importData)
+        let setup = SetupModalState(model: model)
+        defer { setup.stop() }
+        setup.selectStep(.importData)
+        let step = model.importer
+        await Self.until { step.phase == .ready }
+        #expect(step.awaitingAccess.contains(.chrome))
+        #expect(step.awaitingAccess.contains(browser))
+        #expect(!step.awaitingAccess.contains(embedded))
+        #expect(step.profiles.isEmpty)
+
+        try grants.grant(fork, for: browser)
+        services.sources = grants.detect() + [BrowserSource(browser: embedded, appURL: nil, profiles: [Self.profile(embedded, passwords: .absent)])]
+        services.awaitingAccess = grants.awaiting()
+        services.grantsAccess = true
+        let provider = SetupModalPageProvider(state: setup)
+        let context = PageCallContext(page: "cmux.onboarding", userGesture: true, gestureEvent: 1)
+        _ = try await provider.call("cmux.onboarding.import.askAccess", params: ["browser": .string(browser.rawValue)], context: context)
+        await Self.until { services.detections == 2 && step.phase == .ready }
+        #expect(services.accessRequests == [browser])
+        #expect(step.awaitingAccess.contains(.chrome))
+        #expect(!step.awaitingAccess.contains(browser))
+        #expect(step.profiles.map(\.browser) == [browser])
+        #expect(step.profiles.map(\.displayName) == ["Work"])
+        #expect(services.plans.isEmpty)
+        setup.advancePrimary()
+        await Self.until { !services.plans.isEmpty }
+        #expect(services.plans.first?.items.map { $0.profile.browser } == [browser])
+    }
+
     @Test func setupOpensOnePanelFromTheListAndKeepsSelectionOnCancel() async throws {
         let services = MockOnboardingServices()
         let firefox = Self.profile(.firefox, passwords: .absent)
@@ -98,7 +141,6 @@ import Testing
         let model = OnboardingModel(services: services, step: .importData)
         let state = SetupModalState(model: model)
         let step = model.importer
-        step.browserFilter = nil // The test uses fixture profiles regardless of installed browsers.
         state.selectStep(.importData)
         await Self.until { step.phase == .ready }
         let provider = SetupModalPageProvider(state: state)
@@ -187,7 +229,6 @@ import Testing
         let model = OnboardingModel(services: services, step: .importData)
         let setup = SetupModalState(model: model)
         defer { setup.stop() }
-        model.importer.browserFilter = nil
         setup.selectStep(.importData)
         await Self.until { model.importer.phase == .ready }
         setup.advancePrimary()

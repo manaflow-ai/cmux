@@ -70,9 +70,7 @@ public final class SetupModalState {
         self.mobileQRDataURI = qrGenerator.dataURI(for: self.mobileQRURL)
 
         model.importer.excludeBlockedProfiles = true
-        // Show every readable browser profile, including folders discovered on
-        // disk and profiles whose app bundle is no longer registered.
-        model.importer.browserFilter = { browser, _ in browser.listsForBookmarks }
+        model.importer.browserFilter = ImportStepModel.isSetupBrowser
         LaunchAtLoginItem.readOffMain { [weak self] enabled in
             if let self, !self.didToggleLaunchAtLogin {
                 self.launchAtLogin = enabled

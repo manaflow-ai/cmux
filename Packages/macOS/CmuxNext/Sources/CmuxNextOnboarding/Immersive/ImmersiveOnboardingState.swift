@@ -255,7 +255,6 @@ public final class ImmersiveOnboardingState {
 
     @ObservationIgnored public let sound = OnboardingSoundEngine()
     @ObservationIgnored public let model: OnboardingModel
-    let importImages = OnboardingPageImages()
     @ObservationIgnored public weak var host: (any ImmersiveOnboardingHost)?
     @ObservationIgnored public var onStageChange: ((ImmersiveStage, TourBeat) -> Void)?
     @ObservationIgnored public var onSpotlightRefresh: (() -> Void)?
@@ -307,10 +306,7 @@ public final class ImmersiveOnboardingState {
         self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.isSplashAudioReady = sound.isReadyForSplash
-        // Keep every browser profile that the detector can read. A profile can
-        // outlive its app bundle, and discovered browser folders may not have a
-        // resolvable application URL yet. The generic icon handles those rows.
-        model.importer.browserFilter = { browser, _ in browser.listsForBookmarks }
+        model.importer.browserFilter = ImportStepModel.isSetupBrowser
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready

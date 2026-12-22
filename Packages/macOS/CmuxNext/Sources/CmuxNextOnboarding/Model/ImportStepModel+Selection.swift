@@ -1,7 +1,20 @@
 public import CmuxNextBrowserImport
+import Foundation
 
 /// Derive the offered choices, consent list and import plan from the current scan.
 extension ImportStepModel {
+    // Some embedded apps also have Chromium profile subfolders. Exclude them
+    // before auto-selection so every selected profile has a visible row.
+    private static let embeddedAppNames: Set<String> = [
+        "chatgpt", "chatgpt classic", "claude", "capy", "cursor", "discord", "slack",
+        "visual studio code", "vs code", "code", "notion", "linear", "figma", "spotify",
+        "obsidian", "windsurf", "codex", "electron",
+    ]
+
+    static func isSetupBrowser(_ browser: ImportBrowser, _: URL?) -> Bool {
+        browser.listsForBookmarks && !embeddedAppNames.contains(browser.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     /// The kinds every profile row is shown for.
     public static let offeredKinds: [ImportDataKind] = [.bookmarks, .history, .openTabs, .extensions, .cookies, .searchEngines]
     /// Offered unchecked: the search engine is one setting for every profile, and open tabs and
