@@ -46,6 +46,12 @@ extension RemoteLayerPanes {
         build.appSupport(NextSupport(applicationSupport: applicationSupport).folder).appending(path: "helpers", directoryHint: .isDirectory)
     }
 
+    /// Makes `folder` (``helpersFolder(build:applicationSupport:)``) when it is missing, off the main actor: Show
+    /// Helpers Folder's `remoteLayer.helpers.folder` answers its path. It stays empty; cmux never writes a helper into it.
+    @concurrent public static func makeHelpersFolder(_ folder: URL) async throws {
+        try FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
     /// The folder's helpers by name: each `NAME.app` by its bundle's executable, each other executable file as it is,
     /// a folder `NAME/` by its one `.app` or executable inside. Hidden entries are skipped. Reads only; no folder, none.
     public nonisolated static func inFolder(_ folder: URL) -> [FolderHelper] {

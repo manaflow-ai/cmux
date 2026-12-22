@@ -72,7 +72,7 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.helpers.folder") { _ in
                 guard let helpersFolder else { return try answer(["error": "this build has no helpers folder", "code": "not_found"]) }
                 do {
-                    try FileManager.checked.createDirectory(at: helpersFolder, withIntermediateDirectories: true)
+                    try await RemoteLayerPanes.makeHelpersFolder(helpersFolder)
                 } catch { return try answer(["error": "\(error)"]) }
                 return try answer(["path": helpersFolder.path])
             },
