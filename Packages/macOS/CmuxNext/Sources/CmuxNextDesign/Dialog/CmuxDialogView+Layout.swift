@@ -29,7 +29,8 @@ extension CmuxDialogView {
         buttons.reduce(0) { $0 + $1.intrinsicContentSize.width } + Metrics.space2 * CGFloat(max(buttons.count - 1, 0))
     }
 
-    /// The column of a card whose buttons span it, under the icon and the text.
+    /// The column of a card whose buttons stack, or need more than the text's column: as wide as the card, under the
+    /// icon and the text. Stacked in the column beside the icon, they sat off the card's center.
     static func footer() -> NSStackView {
         let foot = NSStackView()
         foot.orientation = .vertical
@@ -101,17 +102,21 @@ extension CmuxDialogView {
         for button in trailing { row.addArrangedSubview(button) }
     }
 
-    /// A stacked dialog's buttons (``CmuxDialogSpec/Layout/stacked``): one under another, each `width` wide.
-    static func fillStack(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) {
+    /// A stacked dialog's buttons (``CmuxDialogSpec/Layout/stacked``): one under another, each `width` wide; the default
+    /// first, the other answers in the spec's order, the cancel answer last. Returned as drawn.
+    static func fillStack(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) -> [CmuxDialogButtonView] {
+        let order: (CmuxDialogButtonView) -> Int = { $0.button.role == .default ? 0 : $0.button.role == .cancel ? 2 : 1 }
+        let stack = buttons.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
         row.translatesAutoresizingMaskIntoConstraints = false
         row.orientation = .vertical
         row.alignment = .leading
         row.spacing = Metrics.space2
-        for button in buttons {
+        for button in stack {
             row.addArrangedSubview(button)
             button.widthAnchor.constraint(equalToConstant: width).isActive = true
         }
         row.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return stack
     }
 
     /// A safe-default dialog's destructive choices: quiet text buttons, leading, on one line when they fit in

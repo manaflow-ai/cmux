@@ -295,17 +295,11 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             body.setCustomSpacing(CmuxDialogMetrics.buttonsGap, after: body.arrangedSubviews.last ?? title)
         }
         let main = buttonViews.filter { !$0.isQuiet }
-        // Buttons that stack, or need more than the text's column, take the card's width under the icon and the text:
-        // stacked in the column beside the icon, they sat off the card's center.
         let spans = icon != nil && !neutralSheet && (stacked || Self.lineWidth(main) > contentWidth)
-        let foot = spans ? Self.footer() : body
-        let footWidth = spans ? cardWidth - padding * 2 : contentWidth
+        let foot = spans ? Self.footer() : body, footWidth = spans ? cardWidth - padding * 2 : contentWidth
         let card = spans ? Self.card(outer, over: foot, padding: padding) : outer
         if stacked {
-            // The default first, the other answers in the spec's order, the cancel answer last (``CmuxDialogSpec/Layout/stacked``).
-            let order: (CmuxDialogButtonView) -> Int = { $0.button.role == .default ? 0 : $0.button.role == .cancel ? 2 : 1 }
-            let stack = buttonViews.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
-            Self.fillStack(row, stack, width: footWidth)
+            let stack = Self.fillStack(row, buttonViews, width: footWidth)
             foot.addArrangedSubview(row)
             focusables += stack
             chainKeyViews()

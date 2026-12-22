@@ -93,6 +93,25 @@ extension SSHService {
         await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
     }
 
+    /// The same update for a machine whose older cmux-tui cannot start the link (it refuses a session
+    /// another daemon there holds; newer builds keep the link's own session beside it): without it
+    /// the machine never connects, so ``updateIfOlder(_:)`` never runs. It has no connection to keep,
+    /// so the install shows. False: nothing to update, or the update is left to the person.
+    func updateToConnect(_ session: SSHMachineSession) async -> Bool {
+        guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
+        // task-owner: one update check, turned away while this one planned: the link redials and may connect by itself
+        defer { if session.linkStatus == .connected { Task { await updateIfOlder(session) } } }
+        switch await automaticUpdate(session, binary: binary) {
+        case .none, .unreadable: return false
+        case .offer: session.updateOffered = true; return false
+        case .install(let identity):
+            // A failed install shows its own reason; one refused before it began shows none.
+            do { return try await install(session, automatic: identity, toConnect: true) } catch {
+                if case .installFailed = await session.link.status { return true } else { return false }
+            }
+        }
+    }
+
     /// The fallback for a cmux-tui without `agent-session-start-keyed-reason-v1` (remove with
     /// `.checkStatus`; see ``restartWithApprovalsIfIdle``).
     private func idleAgentDaemon(_ session: SSHMachineSession) async -> Bool {
