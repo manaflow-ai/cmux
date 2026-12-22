@@ -32,12 +32,15 @@ public final class LaidBlock {
     /// nil for words that never do. A frame lays such a block out again once its time has come
     /// (``TranscriptDocument/expire(_:)``).
     public let changesAt: Double?
+    /// The box its lines, rectangles and links scroll sideways in (its controls and icons stay put).
+    public let sideways: SidewaysBox?
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
-                glyphClipRight: CGFloat = .infinity) {
+                glyphClipRight: CGFloat = .infinity, sideways: SidewaysBox? = nil) {
+        self.sideways = sideways
         self.controls = controls; self.glyphClipRight = glyphClipRight; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines

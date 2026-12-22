@@ -23,13 +23,38 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     /// Wheel and trackpad, momentum included (the system sends the momentum phase as more events). A line-based
     /// wheel moves 16 pt a line. Content moves under a still pointer, so the hovered control follows it.
     override public func scrollWheel(with event: NSEvent) {
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
-        surface.scroll(by: -Double(delta))
-        pointer = point(event)
+        let line: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+        let notch = event.phase.isEmpty && event.momentumPhase.isEmpty
+        wheel(by: CGVector(dx: event.scrollingDeltaX * line, dy: event.scrollingDeltaY * line), at: point(event),
+              begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]))
+    }
+
+    /// What a wheel gesture scrolls.
+    enum WheelTarget {
+        case transcript, box(TranscriptViewport.SidewaysHit)
+    }
+
+    /// One wheel event at `point`. A gesture scrolls one thing to its end, momentum included, picked by the way it first
+    /// moves, as Chromium latches one: a sideways swipe over a table or card with more past its edge scrolls that,
+    /// anything else the transcript. `begins`: a new gesture, or a wheel's notch (Shift turns those sideways).
+    func wheel(by delta: CGVector, at point: CGPoint, begins: Bool) {
+        if begins { wheelTarget = nil }
+        if wheelTarget == nil, delta != .zero {
+            let box = abs(delta.dx) > abs(delta.dy) ? surface.viewport.sidewaysBox(at: point) : nil
+            wheelTarget = box.map { .box($0) } ?? .transcript
+        }
+        if case .box(let hit) = wheelTarget {
+            surface.viewport.sideways.glides = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            surface.scrollSideways(surface.viewport.sidewaysBox(at: point).flatMap { $0.key == hit.key ? $0 : nil } ?? hit,
+                                   by: -delta.dx)
+        } else {
+            surface.scroll(by: -Double(delta.dy))
+        }
+        pointer = point
         if pressedControl == nil {
-            let control = surface.viewport.control(at: point(event))
+            let control = surface.viewport.control(at: point)
             if control != surface.hoveredControl { surface.hoveredControl = control }
-            surface.hoveredItem = surface.viewport.item(at: point(event))
+            surface.hoveredItem = surface.viewport.item(at: point)
         }
         if let dragging = dragPointer { surface.extendSelection(to: dragging) }
         setNeedsRedraw()

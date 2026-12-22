@@ -5,7 +5,7 @@ import MetalKit
 import QuartzCore
 import simd
 
-/// One quad, as the shader reads it (80 bytes; `TranscriptShaders.Instance`).
+/// One quad, as the shader reads it (96 bytes; `TranscriptShaders.Instance`).
 struct QuadInstance {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
@@ -16,6 +16,8 @@ struct QuadInstance {
     var kind: UInt32
     var stroke: Float = 0
     var strokeColor: SIMD4<Float> = .zero
+    /// The sideways box it scrolls in (``TranscriptRenderer/scrolled(_:scale:)``); zero: none.
+    var clip: SIMD4<Float> = .zero
 }
 
 /// Draws a viewport's visible blocks into a CAMetalLayer: one instanced draw for every rectangle and glyph, one
@@ -235,6 +237,15 @@ final class TranscriptRenderer {
 
     func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
 
+    /// How far left a block's sideways content draws, in pixels, and its box: the left and right edges and each one's
+    /// fade. On whole pixels, as a browser scrolls, so text keeps its shapes at every offset.
+    private func scrolled(_ block: TranscriptViewport.VisibleBlock, scale: Float) -> (by: Float, clip: SIMD4<Float>) {
+        guard let box = block.block.sideways, let look = block.sideways else { return (0, .zero) }
+        return ((Float(look.offset) * scale).rounded(),
+                SIMD4((Float(box.rect.minX) * scale).rounded(), (Float(box.rect.maxX) * scale).rounded(),
+                      Float(look.left) * scale, Float(look.right) * scale))
+    }
+
     func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
@@ -248,14 +259,15 @@ final class TranscriptRenderer {
             // square at its foot) meets that top exactly; it showed the page as a 1 px line through a code card
             // (verify 627660d 3-code-stray-line).
             let step = position + 1 < visible.count ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
+            let slide = scrolled(block, scale: scale)
             for rect in block.block.rects {
                 let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
                 instances.append(QuadInstance(
-                    origin: SIMD2(Float(rect.rect.minX) * scale, (top + Float(rect.rect.minY)) * scale),
+                    origin: SIMD2(Float(rect.rect.minX) * scale - slide.by, (top + Float(rect.rect.minY)) * scale),
                     size: SIMD2(Float(rect.rect.width) * scale, (Float(rect.rect.height) + (joins ? step : 0)) * scale),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
-                    kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor)))
+                    kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor), clip: slide.clip))
             }
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
                 let control = block.block.controls[active.index]
@@ -315,11 +327,13 @@ final class TranscriptRenderer {
                 if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block.index) { continue }
                 let length = (block.block.text as NSString).length
                 guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
+                let slide = scrolled(block, scale: scale)
                 for rect in block.block.selectionRects(lower, upper, contentWidth: CGFloat(width)) {
                     instances.append(QuadInstance(
-                        origin: SIMD2(Float(rect.minX) * scale, (Float(block.y) + shift + Float(rect.minY)) * scale),
+                        origin: SIMD2(Float(rect.minX) * scale - slide.by, (Float(block.y) + shift + Float(rect.minY)) * scale),
                         size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
-                        uv: .zero, color: selectionColor, radius: 0, corners: 0, kind: 2)) // square, as a web page's
+                        uv: .zero, color: selectionColor, radius: 0, corners: 0, kind: 2, // square, as a web page's
+                        clip: slide.clip))
                 }
             }
         }
@@ -332,11 +346,14 @@ final class TranscriptRenderer {
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             // A cut line's last glyph draws up to the cut, on the whole pixel at or before it (LaidBlock.glyphClipRight).
             let clip = (Float(block.block.glyphClipRight) * scale).rounded(.down)
+            let slide = scrolled(block, scale: scale), box = slide.clip
             for glyph in block.block.glyphs {
                 if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
                 let ink = hovered == nil ? nil
                     : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
-                let penX = glyph.x * scale
+                let penX = glyph.x * scale - slide.by
+                // Scrolled out of its box: most of a wide table's glyphs, not looked up.
+                if box.y > 0, penX > box.y || penX < box.x - 64 * scale { continue }
                 let whole = penX.rounded(.down)
                 let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
                 guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
@@ -349,7 +366,16 @@ final class TranscriptRenderer {
                     size: SIMD2(inked, Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), inked, Float(entry.height)),
                     color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
-                    radius: 0, corners: 0, kind: entry.color ? 1 : 0))
+                    radius: 0, corners: 0, kind: entry.color ? 1 : 0, clip: box))
+            }
+            // The box's thumb, while it scrolls and a moment after, under the same fades (they mask the whole box).
+            if let look = block.sideways, look.ink > 0 {
+                var ink = color(.scrollIndicator)
+                ink.w *= Float(look.ink)
+                instances.append(QuadInstance(
+                    origin: SIMD2(Float(look.thumb.minX) * scale, (top + Float(look.thumb.minY)) * scale),
+                    size: SIMD2(Float(look.thumb.width) * scale, Float(look.thumb.height) * scale),
+                    uv: .zero, color: ink, radius: Float(look.thumb.height) * scale / 2, corners: 15, kind: 2, clip: box))
             }
         }
         roleColors.removeAll()

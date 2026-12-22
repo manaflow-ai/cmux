@@ -33,9 +33,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let code = MacAgentPanePresenter.mono(12)
     private let codeItalic = MacAgentPanePresenter.italic(MacAgentPanePresenter.mono(12))
     // `.cv-table`: 0.875 of the chat font; its inline code 0.875 of prose code's 13.
-    private let tableFont = MacAgentPanePresenter.system(12.25, bold: false)
-    private let tableBold = MacAgentPanePresenter.system(12.25, bold: true)
+    /// A table's digits are all one width (`font-variant-numeric: tabular-nums`).
+    private let tableFont = MacAgentPanePresenter.tabular(12.25, bold: false)
+    private let tableBold = MacAgentPanePresenter.tabular(12.25, bold: true)
     private let tableCode = MacAgentPanePresenter.mono(11.375)
+    private let tableBoldCode = MacAgentPanePresenter.mono(11.375, bold: true)
     private let headings: [(CTFont, CGFloat)] = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75), (14, 22.75), (14, 22.75)]
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
     let prose: LineHeight = .fixed(22.75)
@@ -202,7 +204,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     private func tableStyle(bold: Bool) -> MarkdownTextStyle {
         let base = bold ? tableBold : tableFont
         return MarkdownTextStyle(body: base, bold: tableBold, italic: Self.italic(base), boldItalic: Self.italic(tableBold),
-                                 code: tableCode, text: MacColor.text.index, secondary: MacColor.text.index,
+                                 code: bold ? tableBoldCode : tableCode, text: MacColor.text.index, secondary: MacColor.text.index,
                                  link: MacColor.link.index, codeText: MacColor.text.index)
     }
 
@@ -224,17 +226,17 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
                 imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear,
                 changesAt: Double? = nil, clip: CGFloat = .infinity) -> LaidBlock {
-        LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
+        LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text.linkRanges, text.lines), icons: icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
                   imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
                   imageOutline: imageOutline, changesAt: changesAt, glyphClipRight: clip)
     }
 
     /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
-    private func underlines(_ text: TextLayout) -> [PlacedRect] {
+    private func underlines(_ links: [(NSRange, Int)], _ lines: [LaidLine]) -> [PlacedRect] {
         var rects: [PlacedRect] = []
-        for (range, _) in text.linkRanges {
-            for line in text.lines {
+        for (range, _) in links {
+            for line in lines {
                 let from = max(range.location, line.range.location)
                 let to = min(NSMaxRange(range), NSMaxRange(line.range))
                 guard from < to else { continue }
@@ -317,14 +319,15 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                                                           radius: 4, padX: 3, padY: 0.5),
                                               fonts: context.fonts)
                     .layout(bytes, range, left: col.proseLeft, width: col.proseWidth, top: top + 6.5)
-                return LaidBlock(height: table.bottom + 14 + gap, glyphs: table.glyphs, rects: table.rects,
+                return LaidBlock(height: table.bottom + 14 + gap, glyphs: table.glyphs,
+                                 rects: table.rects + underlines(table.linkRanges, table.lines),
                                  lines: table.lines, text: table.text, links: table.links, linkRanges: table.linkRanges,
-                                 imageFrame: nil)
+                                 imageFrame: nil, sideways: table.sideways)
             default:
                 InlineMarkdown.append(bytes, range, style: markdownStyle, color: MacColor.text.index, into: &builder)
             }
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: width,
-                                               lineHeight: lineHeight, wrap: true, inlineCode: inlineCodeStyle)
+                                               lineHeight: lineHeight, wrap: true, inlineCode: inlineCodeStyle, asPage: true)
             if block.kind == .quote {
                 rects.append(PlacedRect(rect: CGRect(x: col.proseLeft, y: top, width: 3.5, height: text.bottom - top),
                                         color: MacColor.strongRule.index, radius: 2))
@@ -363,7 +366,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             }
         }
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: bubbleLeft + 16, top: top + padTop,
-                                           width: textWidth + 1, lineHeight: prose, inlineCode: inlineCodeStyle)
+                                           width: textWidth + 1, lineHeight: prose, inlineCode: inlineCodeStyle, asPage: true)
         // A blank line between blocks of the prompt's text (pre-wrap); none between lines of one list or fence.
         let joined = block.kind == .codeLine || block.kind == .listItem || block.kind == .table
         let bottom = text.bottom + (last ? 10 : (joined ? 0 : 22.75))
@@ -620,16 +623,25 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         #endif
     }
 
+    private static func tabular(_ size: CGFloat, bold: Bool) -> CTFont {
+        #if os(macOS)
+        return NSFont.monospacedDigitSystemFont(ofSize: size, weight: bold ? .semibold : .regular) as CTFont
+        #else
+        return UIFont.monospacedDigitSystemFont(ofSize: size, weight: bold ? .semibold : .regular) as CTFont
+        #endif
+    }
+
     /// The pane's code face (`--cv-mono`): the terminal's family the host sends, which is "Menlo" when it names none
     /// (appearance.ts `codeFontFamily`); SF Mono is only a fallback there, so Menlo's advances set where lines wrap
     /// (verifier on 558bb23: SF Mono drew 61 characters 450 px wide where React drew 439).
-    static func mono(_ size: CGFloat) -> CTFont {
-        let menlo = CTFontCreateWithName("Menlo-Regular" as CFString, size, nil)
-        if (CTFontCopyPostScriptName(menlo) as String) == "Menlo-Regular" { return menlo }
+    static func mono(_ size: CGFloat, bold: Bool = false) -> CTFont {
+        let name = bold ? "Menlo-Bold" : "Menlo-Regular"
+        let menlo = CTFontCreateWithName(name as CFString, size, nil)
+        if (CTFontCopyPostScriptName(menlo) as String) == name { return menlo }
         #if os(macOS)
-        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont
+        return NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular) as CTFont
         #else
-        return UIFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont
+        return UIFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular) as CTFont
         #endif
     }
 
