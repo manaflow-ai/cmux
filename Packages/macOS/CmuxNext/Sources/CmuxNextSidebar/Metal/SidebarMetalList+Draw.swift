@@ -77,6 +77,8 @@ extension SidebarMetalList {
     /// walked the window's layers a second time each frame (n500 stream on cmux19: its display cycle 1,114 samples
     /// against 465 for today's views; CPU p95 old 5.2 ms, Metal 11.7).
     func drawAhead() {
+        // A title change's start is for the views this turn realizes (`realizeKept`), in this turn's flushes.
+        defer { if !titlesBefore.isEmpty { titlesBefore.removeAll() } }
         stockSparesWhenIdle()
         // One owner per slot in every commit: a row view something showed since the last flush (a dequeue, a reload)
         // hides before this turn's commit, whether or not the Metal list draws this turn. Regression: a flush runs only
@@ -84,6 +86,7 @@ extension SidebarMetalList {
         // drew (a row drawn twice).
         if let list { hideRowViews(list) }
         guard view.surface.wantsFrame else { return }
+        if let list { pruneShownTitles(list) }
         matchOverscan()
         counters.rowsDrawnAhead += view.engine.layOutVisible()
         // A row that turned live or stopped: its view shows or hides in this turn, with the rows drawn.
@@ -152,8 +155,10 @@ extension SidebarMetalList {
         }
         let followed = list.hoverFollowsScroll
         list.hoverFollowsScroll = followed || list.hoverSetByScroll
+        let before = templateTitle(view, row.key, in: list)
         list.configure(view, row: row, animated: false)
         list.hoverFollowsScroll = followed
+        titleDrawn(view, row.key, before: before)
         drawnInputs[row.key] = inputs(of: row.key, in: list)
         if drawnListInputs == nil { drawnListInputs = listInputs(list) }
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.

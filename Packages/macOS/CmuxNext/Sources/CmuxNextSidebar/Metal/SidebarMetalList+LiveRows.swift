@@ -33,6 +33,7 @@ extension SidebarMetalList {
     /// comes back draws again and turns live again, as it did the first time it came near.
     func pruneLiveRows(_ list: SidebarListView) {
         let layout = list.displayed
+        titlesPrunedFor = nil // rows moved: the titles shown are looked at again (`pruneShownTitles`)
         if !redrawsFresh.isEmpty {
             redrawsFresh = redrawsFresh.filter { layout.position(of: $0).map(held.rows.contains) ?? false }
         }
@@ -50,7 +51,18 @@ extension SidebarMetalList {
     /// `.infinity` for a repeating one; nil when nothing moves.
     func liveUntil(_ key: SidebarRowKey, template: NSView, in list: SidebarListView, now: CFTimeInterval) -> CFTimeInterval? {
         if isLit(key, in: list) { return .infinity }
-        let own = list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now, skipsRowMotion: true) }
+        // A first title over the loading bar starts its crossfade once the turn commits (`startTitleArrival`), after
+        // this draw: the row is live from now, so its own view takes the arrival as today's view does.
+        if let arriving = Self.titleArrival(template, now: now) ?? list.rowViews[key].flatMap({ Self.titleArrival($0, now: now) }) {
+            let rest = Self.liveUntil(key, own: list.rowViews[key], template: template, now: now)
+            return max(arriving, rest ?? arriving)
+        }
+        return Self.liveUntil(key, own: list.rowViews[key], template: template, now: now)
+    }
+
+    private static func liveUntil(_ key: SidebarRowKey, own view: SidebarRowView?, template: NSView,
+                                  now: CFTimeInterval) -> CFTimeInterval? {
+        let own = view.flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now, skipsRowMotion: true) }
         let drawn = template.layer.flatMap { Self.liveUntil($0, now: now) }
         switch (own, drawn) {
         case let (own?, drawn?): return max(own, drawn)

@@ -46,6 +46,10 @@ final class SidebarMetalList {
     /// Live rows the Metal list drew itself because their own view was not shown whole at their slot (`viewOwns`):
     /// their views stay hidden until a flush finds them ready, and the row draws again, left to its view.
     var drawnByMetal: Set<SidebarRowKey> = []
+    /// The title each workspace row showed last while within the rows the list would realize, and, for a row whose
+    /// title changed in this turn, the one before (`SidebarMetalList+Titles`): a row's view starts its title change from it.
+    var titlesShown: [SidebarRowKey: String] = [:], titlesBefore: [SidebarRowKey: String] = [:]
+    var titlesPrunedFor: CGRect?
     let liveTimer = DemandTimer(owner: "SidebarMetalList.liveEnds")
     /// The row being drawn's configure, settle and compile, milliseconds (`Counters.drawMaxConfigureMs`).
     var rowStages: (configure: Double, settle: Double, compile: Double) = (0, 0, 0)
@@ -385,6 +389,8 @@ final class SidebarMetalList {
             // fade and no marquee (`drawRow`). The hovered row's own view draws it (`drawsHoverWithItsView`).
             let followed = list.hoverFollowsScroll
             list.hoverFollowsScroll = followed || (key == list.hoveredKey && list.hoverSetByScroll)
+            // Its title changes from the one the row showed, as the row's view in today's list does (a roll, an arrival).
+            startTitle(of: view, key)
             list.configure(view, row: row, animated: false)
             list.hoverFollowsScroll = followed
             if view.superview !== list { list.addSubview(view, positioned: .above, relativeTo: list.decorations) }
