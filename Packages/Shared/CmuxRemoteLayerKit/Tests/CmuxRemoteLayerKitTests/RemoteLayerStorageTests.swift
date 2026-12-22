@@ -185,7 +185,7 @@ struct RemoteLayerStorageTests {
                                            focus: .init(focused: false), instance: tab, link: tab.map { "cmux://tab/\($0)" },
                                            storage: tab == nil ? nil : .init(values: ["count": count]))
             let surface = RemoteLayerSurface(view: NSView(), open: open)
-            #expect(surface.storage["count"] == (tab == nil ? nil : count))
+            #expect(surface.storage["count"] == tab.map { _ in count })
             surface.opened(open, shared: shared)
             #expect(surface.shared.storage === shared)
             return surface
