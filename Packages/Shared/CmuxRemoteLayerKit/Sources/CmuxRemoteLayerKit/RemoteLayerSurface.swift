@@ -217,7 +217,9 @@ public final class RemoteLayerSurface {
             window.hostActive = activation.active
             refreshKeyState()
         case .mouse(let mouse):
+            RemoteLayerLatencyTrace.mark("helper.recv", seq: mouse.seq)
             input.mouse(mouse)
+            RemoteLayerLatencyTrace.mark("helper.posted", seq: mouse.seq)
             acknowledge(mouse.seq)
         case .scroll(let scroll):
             input.scroll(scroll)

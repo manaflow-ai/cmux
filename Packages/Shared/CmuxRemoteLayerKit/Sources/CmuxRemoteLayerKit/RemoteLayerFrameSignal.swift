@@ -1,3 +1,4 @@
+import CmuxRemoteLayerWire
 import CoreFoundation
 import Foundation
 
@@ -60,9 +61,11 @@ final class RemoteLayerFrameSignal {
             trailing?.invalidate()
             trailing = nil
             signal()
+            RemoteLayerLatencyTrace.mark("helper.signal")
             return
         }
         guard trailing == nil else { return }
+        RemoteLayerLatencyTrace.mark("helper.deferred")
         let timer = Timer(timeInterval: due - time, repeats: false) { [weak self] _ in
             // main-proof: the timer is added to the main run loop only (below), so it fires on the main thread
             MainActor.assumeIsolated { self?.intervalEnded() }

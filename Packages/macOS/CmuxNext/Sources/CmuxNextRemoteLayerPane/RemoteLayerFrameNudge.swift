@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextWakeups
+import CmuxRemoteLayerWire
 import QuartzCore
 
 /// Puts each frame a helper commits on screen (PROTOCOL.md, "Showing each frame"). The window server shows a helper's
@@ -111,6 +112,7 @@ final class RemoteLayerFrameNudge {
     /// while `frame`s do (a drag sends one a refresh); the first refresh with none since lets the client idle, so an
     /// idle helper costs cmux nothing.
     func refreshed() -> Bool {
+        RemoteLayerLatencyTrace.mark("cmux.refresh")
         steppedSinceRefresh = false
         guard trailingDue, layer != nil, isShown() else {
             trailingDue = false
@@ -128,5 +130,6 @@ final class RemoteLayerFrameNudge {
         // explicit one here would only nest in it). The host layer's actions leave opacity out, so it never animates.
         layer.opacity = Self.opacities[index]
         steps += 1
+        RemoteLayerLatencyTrace.mark("cmux.step")
     }
 }
