@@ -76,8 +76,14 @@ extension SidebarMetalLayerCompiler {
         }
         texts += 1
         let baseline = frame.minY + font.ascender.rounded()
+        var inked: (key: String, rect: CGRect)?
+        if let layer = label.layer { inked = inkedPicture(of: layer, line: line, frame: frame, fonts: b.fonts) }
         b.clip(frame) { b in
-            b.text(line, at: CGPoint(x: x, y: baseline), color: ink, opacity: opacity, tag: tag ?? .none)
+            if let inked {
+                b.image(inked.key, in: inked.rect, opacity: opacity, tag: tag ?? .none)
+            } else {
+                b.text(line, at: CGPoint(x: x, y: baseline), color: ink, opacity: opacity, tag: tag ?? .none)
+            }
         }
     }
 
@@ -105,14 +111,63 @@ extension SidebarMetalLayerCompiler {
                           y: frame.minY + (font.ascender * scale).rounded() / scale)
         texts += 1
         let color = ListColor(cgColor: ink)
+        let inked = inkedPicture(of: layer, line: line, frame: frame, fonts: b.fonts)
         let draw = { (b: inout ListDisplayBuilder) in
-            b.clip(frame) { b in b.text(line, at: pen, color: color, opacity: opacity, tag: tag ?? .none) }
+            b.clip(frame) { b in
+                if let inked {
+                    b.image(inked.key, in: inked.rect, opacity: opacity, tag: tag ?? .none)
+                } else {
+                    b.text(line, at: pen, color: color, opacity: opacity, tag: tag ?? .none)
+                }
+            }
         }
         if let fade = Self.fade(of: layer, frame: frame) {
             b.clip(fade.clip, fadeTrailing: fade.trailing, fadeLeading: fade.leading) { draw(&$0) }
         } else {
             draw(&b)
         }
+    }
+
+    /// Whether `line` draws a glyph of a color font (an emoji, through font fallback).
+    static func hasColorGlyphs(_ line: ListTextLine, fonts: ListFontRegistry) -> Bool {
+        var seen = Set<UInt16>()
+        for run in line.runs {
+            for glyph in run.glyphs where seen.insert(glyph.font).inserted {
+                if CTFontGetSymbolicTraits(fonts.font(glyph.font)).contains(.traitColorGlyphs) { return true }
+            }
+        }
+        return false
+    }
+
+    /// A ``ChromeLabel`` or a ``ChromeTextLayer`` shows its ink through its glyphs' coverage (`GlyphMask`), so a color
+    /// glyph (an emoji) shows as a silhouette in the ink, which the list's text draws in the glyph's own colors: a line
+    /// with one draws as a picture of what the layer shows. Nil for a line without one, or a layer with no coverage.
+    mutating func inkedPicture(of layer: CALayer, line: ListTextLine, frame: CGRect,
+                               fonts: ListFontRegistry) -> (key: String, rect: CGRect)? {
+        guard Self.hasColorGlyphs(line, fonts: fonts),
+              let picture = Self.inkedGlyphs(of: layer, size: frame.size, scale: scale),
+              let key = images.key(for: picture) else { return nil }
+        pictures += 1
+        return (key, CGRect(x: frame.minX, y: frame.minY,
+                            width: CGFloat(picture.width) / scale, height: CGFloat(picture.height) / scale))
+    }
+
+    /// What `layer` shows of its glyph-masked fill (a fill of its ink masked by its glyphs' coverage, the coverage's
+    /// top row on the fill's top edge, at its own pixels), `size` points at `scale`.
+    static func inkedGlyphs(of layer: CALayer, size: CGSize, scale: CGFloat) -> CGImage? {
+        guard let fill = layer.sublayers?.first(where: { $0.mask != nil && $0.backgroundColor != nil }), !fill.isHidden,
+              let glyphs = fill.mask, let ink = fill.backgroundColor else { return nil }
+        if glyphs.contents == nil { glyphs.displayIfNeeded() }
+        guard let contents = glyphs.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID,
+              let context = SidebarMetalImages.context(size: size, scale: scale) else { return nil }
+        let coverage = unsafeBitCast(contents as AnyObject, to: CGImage.self) // a CGImage: its type id says so
+        let height = CGFloat(context.height)
+        context.draw(coverage, in: CGRect(x: 0, y: height - CGFloat(coverage.height),
+                                          width: CGFloat(coverage.width), height: CGFloat(coverage.height)))
+        context.setBlendMode(.sourceIn)
+        context.setFillColor(ink)
+        context.fill(CGRect(x: 0, y: 0, width: CGFloat(context.width), height: height))
+        return context.makeImage()
     }
 
     /// A horizontal gradient mask whose alpha rises from clear to opaque and falls back (`TitleFade`'s

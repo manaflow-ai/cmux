@@ -26,7 +26,7 @@ struct SidebarMetalRenderParityTests {
         var testDescription: String { "\(name)-\(dark ? "dark" : "light")" }
     }
 
-    nonisolated static let names = ["groups", "selection", "hover", "badges", "middrag", "rename", "empty", "n5000"]
+    nonisolated static let names = ["groups", "selection", "hover", "badges", "middrag", "rename", "empty", "n5000", "emoji"]
     nonisolated static let states: [State] = names.flatMap { [State(name: $0, dark: false), State(name: $0, dark: true)] }
 
     static func nodes(_ name: String) -> [SidebarNode] {
@@ -43,6 +43,8 @@ struct SidebarMetalRenderParityTests {
             default: break
             }
         }
+        // A title with a color glyph: the row views show the ink's silhouette (`SidebarMetalColorGlyphTests`).
+        case "emoji": Run.fixture { id, ws in if id == "w2" { ws.title = "nightly rename \u{2705}" } }
         default: Run.fixture()
         }
     }
