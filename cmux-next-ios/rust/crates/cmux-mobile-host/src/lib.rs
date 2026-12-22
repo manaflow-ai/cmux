@@ -10,6 +10,7 @@
 //! link the phone may open a WebRTC media session for browser video
 //! (`media_session.rs`).
 
+pub mod acpmux_framing;
 pub mod acpmux_lean;
 pub mod acpmux_list_follow;
 pub mod acpmux_policy;
@@ -71,6 +72,7 @@ pub mod standby_helper;
 pub mod standby_setup;
 pub mod surface;
 pub mod surface_input;
+pub mod tab_folders;
 pub mod timeline;
 pub mod traffic;
 pub mod upload;

@@ -15,6 +15,12 @@ import QuartzCore
 /// commit of the window a refresh, eight with eight panes, which cost the drag 6 points of missed frames (19% against
 /// 16% with no `frame`s, fences off, 2026-12-13 on cmux21). The step waits for the next refresh, and none is made when
 /// a resize step's commit came after the `frame`.
+///
+/// A pane nobody sees steps nothing: its tab is not selected (the pane is parked hidden), it left the window, or the
+/// window is minimized or covered. A helper animating in a hidden tab (a repeating SF Symbol pulse, 58 `frame`s a
+/// second) made cmux's window commit twice a refresh for it, 25,168 steps in 5 minutes, alongside the tab switch
+/// back to it (2026-12-21). Showing the pane again commits cmux's window, and that commit shows the helper's newest
+/// picture, so nothing is owed then.
 @MainActor
 final class RemoteLayerFrameNudge {
     /// The opacities the hosted layer cycles through. 2/10,000 is under half of one step of a 10-bit display, so all
@@ -32,6 +38,8 @@ final class RemoteLayerFrameNudge {
     private(set) var framesSeen = 0
     private(set) var steps = 0
     private(set) var waits = 0
+    /// `frame`s that came while the pane was not shown (``isShown``) and stepped nothing.
+    private(set) var unseen = 0
     /// In a live resize a `frame` waits for the refresh; false steps at once, as outside one (`debug.remote_layer`
     /// compares the two).
     var waitsInLiveResize = true
@@ -39,14 +47,24 @@ final class RemoteLayerFrameNudge {
     private weak var view: NSView?
     /// The window is in a live resize, read at each `frame`.
     private let inLiveResize: @MainActor () -> Bool
+    /// The pane is on screen, read at each `frame` and refresh.
+    private let isShown: @MainActor () -> Bool
     private lazy var frames = FrameClient(owner: "remoteLayer.frame", isAnimation: false, scheduler: { [weak self] in
         self?.view.map(FrameScheduler.forView) ?? .app
     }) { [weak self] _ in self?.refreshed() ?? false }
 
-    /// `inLiveResize`: the view's window is in a live resize (``NSView/inLiveResize``, the default).
-    init(view: NSView, inLiveResize: (@MainActor () -> Bool)? = nil) {
+    /// `inLiveResize`: the view's window is in a live resize (``NSView/inLiveResize``, the default). `isShown`: the
+    /// pane is on screen (``isShown(_:)``, the default).
+    init(view: NSView, inLiveResize: (@MainActor () -> Bool)? = nil, isShown: (@MainActor () -> Bool)? = nil) {
         self.view = view
         self.inLiveResize = inLiveResize ?? { [weak view] in view?.inLiveResize ?? false }
+        self.isShown = isShown ?? { [weak view] in view.map(Self.isShown) ?? false }
+    }
+
+    /// `view` is in a window that is on screen, and neither it nor a view around it is hidden.
+    static func isShown(_ view: NSView) -> Bool {
+        guard let window = view.window, window.occlusionState.contains(.visible) else { return false }
+        return !view.isHiddenOrHasHiddenAncestor
     }
 
     /// The layer showing the helper's context (nil: none). A new one starts opaque, with nothing due.
@@ -63,6 +81,10 @@ final class RemoteLayerFrameNudge {
     func helperCommitted() {
         framesSeen += 1
         guard layer != nil else { return }
+        guard isShown() else {
+            unseen += 1
+            return
+        }
         trailingDue = true
         frames.activate()
         if waitingInLiveResize {
@@ -90,7 +112,7 @@ final class RemoteLayerFrameNudge {
     /// idle helper costs cmux nothing.
     func refreshed() -> Bool {
         steppedSinceRefresh = false
-        guard trailingDue, layer != nil else {
+        guard trailingDue, layer != nil, isShown() else {
             trailingDue = false
             return false
         }

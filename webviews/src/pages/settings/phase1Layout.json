@@ -15,7 +15,7 @@
     {
       "id": "tools",
       "label": "Tools",
-      "categories": ["terminal", "editor", "browser"]
+      "categories": ["terminal", "editor", "browser", "extensions"]
     },
     {
       "id": "ai",
@@ -480,6 +480,11 @@
               "key": "appearance.mode",
               "title": "Interface theme",
               "summary": "Follow macOS appearance or lock cmux to Light or Dark."
+            },
+            {
+              "key": "app.appIcon",
+              "title": "App icon",
+              "summary": "Follow macOS or choose a fixed Dock icon."
             },
             {
               "key": "appearance.theme",

@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxRemoteLayerWire
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the
@@ -11,6 +12,9 @@ public final class RemoteLayerPanes {
     }
 
     public private(set) var sessions: [String: RemoteLayerPaneSession] = [:]
+    /// One process/socket per helper route. Pane sessions register surfaces on
+    /// this runtime instead of launching a helper for every tab.
+    var runtimes: [String: RemoteLayerHelperRuntime] = [:]
     /// Tabs about to be made, with their helper: restored ones wait for the person. `once`: the person's word, on the
     /// card `remoteLayer.open` showed, for the first start of an added helper whose code is not sealed.
     private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool, once: RemoteLayerHelperSigner?)] = [:]
@@ -35,6 +39,10 @@ public final class RemoteLayerPanes {
     /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``): only this app's code may show
     /// it (``ownCode``).
     public let embedded: RemoteLayerEmbeddedApp
+    /// Surface requests are surfaced to the app's tab host, which chooses the
+    /// workspace and tab that should contain the requested pane.
+    public var onSurfaceRequest: ((RemoteLayerHelperSource) -> Void)?
+    var requesting: (runtime: RemoteLayerHelperRuntime, request: RemoteLayerMessage.SurfaceRequest)?
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: CGImage)] = [:]
@@ -49,6 +57,8 @@ public final class RemoteLayerPanes {
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
     }
 
+    let lifecycle = RemoteLayerLifecycle()
+    var shuttingDown = false
     public var defaultTitle: String { RemoteLayerStrings.tabTitle }
 
     /// The sample helper a DEV build carries (scripts/cmux-next/bundle-remote-layer-sample.sh); cmux checks the file
@@ -72,6 +82,9 @@ public final class RemoteLayerPanes {
         pending[key] = (source, false, openingOnce)
         openingOnce = nil
         readIcon(key, source: source)
+        // A requested tab may be unselected. Register its surface immediately,
+        // even if the tab host will not mount its view until first selection.
+        if requesting != nil { _ = session(for: key) }
     }
 
     /// Runs `open`, which opens one tab (``prepare(_:source:)``); that tab's first start carries `once`, the person's word
@@ -117,10 +130,9 @@ public final class RemoteLayerPanes {
     public func session(for key: String) -> RemoteLayerPaneSession {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
+        let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: standInLauncher ?? RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode,
-                                                                                 sourcePolicy: sourcePolicy),
-                                             once: start?.once)
+                                             launcher: standInLauncher ?? launcher, once: start?.once, owner: self)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in

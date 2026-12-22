@@ -6,6 +6,7 @@ nonisolated enum RemoteLayerStrings {
         String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 
+    static var openAtLaunch: String { t("remoteLayer.openAtLaunch", "Open at Launch") }
     static var forcedToQuit: String { t("remoteLayer.forcedToQuit", "forced to quit") }
     static var didNotConnect: String {
         t("remoteLayer.didNotConnect", "it never connected to cmux; it may not support cmux panes")
@@ -28,6 +29,10 @@ nonisolated enum RemoteLayerStrings {
     static func crashed(_ name: String) -> String { String(format: t("remoteLayer.crash.title", "%@ quit unexpectedly"), name) }
     static func crashedDetail(_ reason: String) -> String {
         String(format: t("remoteLayer.crash.detail", "The helper ended (%@). cmux and your other panes are unaffected."), reason)
+    }
+    /// Why a second pane of a version 1 helper ends: that helper shows one pane at a time.
+    static var legacyOneSurface: String {
+        t("remoteLayer.crash.legacyOneSurface", "this version of the helper shows one pane at a time")
     }
     static func quit(_ name: String) -> String { String(format: t("remoteLayer.quit.title", "%@ quit"), name) }
     static var quitDetail: String { t("remoteLayer.quit.detail", "The helper closed its window.") }

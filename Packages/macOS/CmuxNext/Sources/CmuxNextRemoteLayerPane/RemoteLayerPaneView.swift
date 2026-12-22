@@ -4,6 +4,7 @@ package import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
+import CmuxNextWakeups
 import QuartzCore
 
 /// An any-content pane: the helper's Core Animation context shown through a `CALayerHost` in cmux's own layer tree (it
@@ -112,7 +113,7 @@ public final class RemoteLayerPaneView: NSView {
             contextID = id
             placePicture()
         }
-        frameNudge.host(remote)
+        frameNudge.host(session?.surfaceHidden == true ? nil : remote)
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
@@ -239,7 +240,15 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
+    func pauseDrawing(_ hidden: Bool) {
+        frameNudge.host(hidden ? nil : remote)
+        sizePacer.discard()
+        seenGeometry = nil
+        if !hidden { lastGeometry = nil; reportGeometry() }
+    }
+
     func reportGeometry() {
+        guard session?.surfaceHidden != true else { return }
         guard let geometry = currentGeometry(), geometry != seenGeometry else { return }
         seenGeometry = geometry
         // The pane moved or resized: cmux's window commits this turn, over the helper's pictures so far.
@@ -286,13 +295,19 @@ public final class RemoteLayerPaneView: NSView {
         sizePacer.flush()
     }
 
+    public override func viewDidHide() { super.viewDidHide(); session?.reportVisibility() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); session?.reportVisibility() }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if followedWindow !== window {
             followedWindow?.unfollowKeyFamily(self)
+            if let followedWindow { FrameScheduler.unfollowSight(of: followedWindow, owner: self) }
             window?.followKeyFamily(self)
+            // Hiding the app, minimizing and covering the window all change its occlusion: the app's one observer.
+            if let window { FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.session?.reportVisibility() } }
             followedWindow = window
         }
+        session?.reportVisibility()
         guard window != nil else { return }
         reportGeometry()
         reportActivation()
@@ -307,6 +322,9 @@ public final class RemoteLayerPaneView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        reportAppearance()
+    }
+    func reportAppearance() {
         let appearance = currentAppearance()
         guard appearance != lastAppearance else { return }
         lastAppearance = appearance
@@ -375,16 +393,4 @@ public final class RemoteLayerPaneView: NSView {
         "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "contents": NSNull(), "hidden": NSNull(),
         "opacity": NSNull(),
     ]
-}
-
-extension RemoteLayerPaneView: KeyFamilyFollowing {
-    /// The window gained or lost the keyboard (another window, another app): the helper draws active or inactive.
-    public func keyFamilyChanged(inactive: Bool) { reportActivation() }
-}
-
-extension RemoteLayerPaneView: PanePointerFollowing {
-    public func panePointerCursor(at point: NSPoint) -> NSCursor? { contextID == 0 ? nil : cursor }
-    public func panePointerEntered(with event: NSEvent) { pointerEntered(event) }
-    public func panePointerMoved(with event: NSEvent) { mouseMoved(with: event) }
-    public func panePointerExited(with event: NSEvent) { mouseExited(with: event) }
 }
