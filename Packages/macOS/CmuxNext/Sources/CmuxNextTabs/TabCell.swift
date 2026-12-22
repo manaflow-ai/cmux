@@ -382,7 +382,7 @@ final class TabCell {
         themeScope.perform {
             backgroundLayer.shadowColor = Palette.shadow.cgColor
             let multi = isMultiSelected && !isSelected
-            let selection = (isWindowMain || isLifted ? Palette.selectionFill
+            let selection = Palette.stripToneSelectedTabFill ?? (isWindowMain || isLifted ? Palette.selectionFill
                 : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)).onByteAlpha
             // On Subtle Tone's ink frame every state is one theme step over the frame (`Metrics.frameStateFills`,
             // `FrameTone`), the same ink and the same transparency as the frame, the goo and the folder.

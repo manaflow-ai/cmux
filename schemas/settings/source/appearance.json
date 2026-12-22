@@ -3046,11 +3046,11 @@
           },
           "help": {
             "key": "settings.appearance.chromeStyle.help",
-            "text": "Flat keeps panes edge to edge with dividers and a sidebar line. Shell wraps rounded content cards in a recessed frame with floating tabs. Connected Tab Sheet joins the active tab into the rounded card."
+            "text": "Flat keeps panes edge to edge with dividers and a sidebar line. Shell wraps rounded content cards in a recessed frame with floating tabs. Connected Tab Sheet joins the active tab into the rounded card. Classic gives the sidebar and each tab bar a quieter, darker tone, with a line under the tabs."
           },
           "summary": {
             "key": "settings.appearance.chromeStyle.summary",
-            "text": "Flat, Shell or Connected Tab Sheet"
+            "text": "Flat, Shell, Connected Tab Sheet or Classic"
           },
           "kind": "choice",
           "swift_owner": "ChromeStyleSetting",
@@ -3066,6 +3066,7 @@
             "window",
             "style",
             "chrome",
+            "classic",
             "flat",
             "shell",
             "connected",
