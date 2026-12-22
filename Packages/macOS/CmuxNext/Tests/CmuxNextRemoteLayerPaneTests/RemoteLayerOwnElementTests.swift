@@ -90,6 +90,36 @@ struct RemoteLayerOwnElementTests {
         #expect(!isOwn(session))
     }
 
+    /// A tool that holds an element asks the helper for its place, and cmux hears nothing: with the window moved, it
+    /// got the old place until something read the pane again, and its click pressed another control (2026-12-22).
+    @Test(arguments: [false, true]) func aMovedPaneTellsTheHelperItsPlaceWithNobodyReading(covered: Bool) async throws {
+        let (session, helper, window) = try await running()
+        defer { window.close() }
+        helper.send(try element())
+        try await Session.until { isOwn(session) }
+        let box = NSView(frame: window.contentView?.bounds ?? .zero)
+        window.contentView?.addSubview(box)
+        box.addSubview(session.view)
+        session.surfaceHidden = covered
+        func told() -> Bool {
+            let place = helper.messages.compactMap {
+                switch $0 {
+                case .geometry(let place), .surface(_, .geometry(let place)): place
+                default: nil
+                }
+            }.last
+            let now = window.convertToScreen(session.view.convert(session.view.bounds, to: nil))
+            return place.map { abs($0.screenX - now.minX) < 0.01 && abs($0.screenY - now.minY) < 0.01 } ?? false
+        }
+        try await Session.until { told() }
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + 30, y: window.frame.minY + 20))
+        #expect(!told())
+        try await Session.until { told() }
+        box.setFrameOrigin(NSPoint(x: 40, y: 0))  // as a sidebar that opens moves it, its size the same
+        #expect(!told())
+        try await Session.until { told() }
+    }
+
     @Test func anElementOfAThirdProcessIsNotShown() async throws {
         let (session, helper, window) = try await running()
         defer { window.close() }
