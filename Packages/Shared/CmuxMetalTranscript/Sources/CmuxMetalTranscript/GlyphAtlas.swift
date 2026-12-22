@@ -59,10 +59,28 @@ final class GlyphAtlas {
     var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
     private var icons: [String: Entry] = [:]
 
+    /// A done task's tick (`TaskBox.tsx`: `M3 7.2 5.7 10 11 4.3` in a 14 px box, 2 wide, round): the page's own path.
+    static let tick = "cmux-mark:tick"
+
+    private static func drawTick(_ size: CGSize, _ scale: CGFloat) -> CGImage? {
+        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Down is up in the path's box.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: size.width * scale / 14, y: -size.height * scale / 14)
+        context.addLines(between: [CGPoint(x: 3, y: 7.2), CGPoint(x: 5.7, y: 10), CGPoint(x: 11, y: 4.3)])
+        context.setLineWidth(2)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.strokePath()
+        return context.makeImage()
+    }
+
     func icon(named name: String, size: CGSize) -> Entry? {
         let key = "\(name)@\(Int(size.width * 4))x\(Int(size.height * 4))"
         if let entry = icons[key] { return entry.width == 0 ? nil : entry }
-        guard let image = iconSource?(name, size, scale) else {
+        guard let image = name == Self.tick ? Self.drawTick(size, scale) : iconSource?(name, size, scale) else {
             icons[key] = Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: true)
             return nil
         }

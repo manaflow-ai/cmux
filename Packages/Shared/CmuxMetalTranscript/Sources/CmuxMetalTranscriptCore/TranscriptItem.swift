@@ -30,6 +30,8 @@ public struct TranscriptItem: Sendable {
     public var status: Status
     public var text: [UInt8]
     public var imageSize: CGSize
+    /// A `.text` item read already, by leaf; nil: its `text` is Markdown.
+    public var leaves: [RichLeaf]?
 
     public init(
         id: String,

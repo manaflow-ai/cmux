@@ -88,6 +88,7 @@ enum BlockScanner {
     /// closed fence's last line is left out when it is empty (``TranscriptPresenter/trimsFences``).
     static func scan(item: TranscriptItem, itemIndex: Int32, from: Int, fence startFence: FenceState?,
                      foldLines: Int, trims: Bool = false, into blocks: inout [Block]) {
+        if let leaves = item.leaves { return scan(leaves, item.text, itemIndex: itemIndex, from: 0, into: &blocks) }
         switch item.kind {
         case .image:
             blocks.append(Block(item: itemIndex, kind: .image, start: 0, end: Int32(item.text.count)))
@@ -256,7 +257,9 @@ enum BlockScanner {
 
         func closeOpen() {
             if let kind = openKind {
-                blocks.append(Block(item: itemIndex, kind: kind, start: Int32(openStart), end: Int32(openEnd)))
+                // A table's place names its sideways box, so two of one message scroll apart.
+                blocks.append(Block(item: itemIndex, kind: kind, start: Int32(openStart), end: Int32(openEnd),
+                                    extra: kind == .table ? Int32(openStart) : 0))
                 openKind = nil
             }
         }

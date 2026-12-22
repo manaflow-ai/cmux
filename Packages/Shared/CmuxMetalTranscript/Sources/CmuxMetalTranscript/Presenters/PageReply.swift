@@ -1,0 +1,348 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import Foundation
+
+/// A message's blocks (``PageBlock``) and the leaves they are drawn from, kept together so that an edit costs the blocks it
+/// touches. Each leaf's place comes from the page's own rules (`conversation.css` from `.cv-md` on): the message is a column
+/// with 12 between its blocks, whose margins count only for a card or a table with a block on both sides; a list is such a
+/// column too; in a list item or a quote blocks flow and their margins collapse.
+public struct PageReply: Sendable {
+    public private(set) var blocks: [PageBlock] = []
+    /// Every block's leaves.
+    public private(set) var rich = RichText()
+    /// By block: its first leaf.
+    private var tops: [Int] = []
+
+    /// What an edit changed: the leaves `range` were are `text` now.
+    public struct Change: Sendable {
+        public var range: Range<Int>
+        public var text: RichText
+    }
+
+    public init(_ blocks: [PageBlock]) { _ = replace(0..<0, with: blocks) }
+
+    /// Puts `new` in the place of blocks `range`.
+    @discardableResult
+    public mutating func replace(_ range: Range<Int>, with new: [PageBlock]) -> Change {
+        // The room over a block depends on the one before it and on whether either ends the message; a block's place, which
+        // its buttons name, on how many are before it.
+        let old = range.lowerBound > 0 && blocks[range.lowerBound - 1].isTable ? range.lowerBound - 1 : range.lowerBound
+        let end = new.count != range.count ? blocks.count : min(range.upperBound + 1, blocks.count)
+        let kept = end - range.upperBound
+        blocks.replaceSubrange(range, with: new)
+        let made = old..<(range.lowerBound + new.count + kept)
+        let first = old < tops.count ? tops[old] : rich.leaves.count
+        let last = end < tops.count ? tops[end] : rich.leaves.count
+        var text = RichText(), starts: [Int] = []
+        for index in made {
+            starts.append(first + text.leaves.count)
+            var maker = PageLeaves()
+            maker.top(blocks[index], at: index)
+            guard !maker.text.leaves.isEmpty else { continue }
+            maker.text.leaves[0].above += gap(over: index)
+            text.append(maker.text)
+        }
+        let moved = text.leaves.count - (last - first)
+        rich.replace(first..<last, with: text)
+        tops.replaceSubrange(old..<end, with: starts)
+        if moved != 0 { for index in (old + starts.count)..<max(old + starts.count, tops.count) { tops[index] += moved } }
+        return Change(range: first..<last, text: text)
+    }
+
+    /// Adds to the last block's code (a fence still open). nil: the last block is no code.
+    public mutating func addCode(_ add: String) -> Change? {
+        guard case .code(var code)? = blocks.last else { return nil }
+        // The block lets go of its text first, so it grows in place.
+        blocks[blocks.count - 1] = .rule
+        code.code += add
+        let last = blocks.count - 1
+        return replace(last..<(last + 1), with: [.code(code)])
+    }
+
+    /// The room over block `index`: the column's gap and the margins of a card or a table (0 for the first and the last block).
+    private func gap(over index: Int) -> CGFloat {
+        guard index > 0 else { return 0 }
+        var room: CGFloat = 12
+        if index > 1 { room += blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : 0 }
+        if index < blocks.count - 1, blocks[index].isTable { room += 6.5 }
+        return room
+    }
+
+    /// Whether its last block ends in a code card.
+    public var endsInCode: Bool { blocks.last?.isCard == true }
+}
+
+extension PageReply: Equatable {
+    public static func == (a: PageReply, b: PageReply) -> Bool { a.blocks == b.blocks }
+}
+
+extension PageReply: Codable {
+    public init(from decoder: Decoder) throws { self.init(try [PageBlock](from: decoder)) }
+    public func encode(to encoder: Encoder) throws { try blocks.encode(to: encoder) }
+}
+
+private extension PageBlock {
+    var isTable: Bool { if case .table = self { true } else { false } }
+    var isCard: Bool { if case .code = self { true } else { false } }
+    var isList: Bool { if case .list = self { true } else { false } }
+    var isMath: Bool { if case .math = self { true } else { false } }
+    /// A `<p>`: words, or a row of pictures.
+    var isParagraph: Bool { switch self { case .paragraph, .pictures: true; default: false } }
+}
+
+/// Lays one block of the message out as leaves: a pass over the tree with the room still to be given to the next leaf.
+private struct PageLeaves {
+    var text = RichText()
+
+    /// Room that stands already, and the margins still collapsing into one.
+    private var fixed: CGFloat = 0, high: CGFloat = 0, low: CGFloat = 0
+    /// The quotes the next leaf is in: where each one's top lies in the room over it (nil: not settled yet).
+    private var bars: [(x: CGFloat, start: CGFloat?, first: Bool)] = []
+    /// List items whose first leaf is still to come.
+    private var marks: [(kind: RichLeaf.Mark.Kind, x: CGFloat, start: CGFloat)] = []
+
+    private enum Parent { case item, quote }
+
+    mutating func top(_ block: PageBlock, at index: Int) {
+        add(block, at: "\(index)", left: 0, depth: 0, margins: (0, 0))
+        close()
+    }
+
+    /// The room left over ends inside the block's box.
+    private mutating func close() {
+        settle()
+        if fixed != 0, !text.leaves.isEmpty { text.leaves[text.leaves.count - 1].tail += fixed; fixed = 0 }
+    }
+
+    // MARK: Room
+
+    private mutating func margin(_ room: CGFloat) { high = max(high, room); low = min(low, room) }
+
+    private mutating func settle() {
+        fixed += high + low
+        high = 0
+        low = 0
+        for index in bars.indices where bars[index].start == nil { bars[index].start = fixed }
+    }
+
+    private mutating func room(_ points: CGFloat) { settle(); fixed += points }
+
+    private mutating func emit(_ kind: RichLeaf.Kind, left: CGFloat, _ words: (inout RichLeaf, inout [UInt8]) -> Void = { _, _ in }) {
+        settle()
+        var leaf = RichLeaf(kind)
+        leaf.left = left
+        leaf.above = fixed
+        leaf.start = text.text.count
+        words(&leaf, &text.text)
+        leaf.end = text.text.count
+        for index in bars.indices {
+            leaf.bars.append(.init(x: bars[index].x, rise: fixed - (bars[index].start ?? fixed), first: bars[index].first, last: false))
+            bars[index].start = 0
+            bars[index].first = false
+        }
+        leaf.marks = marks.map { .init($0.kind, x: $0.x, rise: fixed - $0.start) }
+        marks = []
+        fixed = 0
+        text.leaves.append(leaf)
+    }
+
+    // MARK: Blocks
+
+    /// The margins of `block` in a list item or a quote, over it and under it.
+    private static func margins(_ block: PageBlock, in parent: Parent, depth: Int, after last: PageBlock?, before next: PageBlock?) -> (CGFloat, CGFloat) {
+        var (over, under): (CGFloat, CGFloat)
+        switch block {
+        case .paragraph, .pictures:
+            (over, under) = (0, parent == .quote || next.map { $0.isList || $0.isMath } == true ? 0 : 12)
+        case .heading(let level, _): (over, under) = [(20, 12), (15, 3.5), (15, 5), (16, 4)][max(1, min(4, level)) - 1]
+        case .rule: (over, under) = (24.5, 25)
+        case .quote: (over, under) = (0, 21.5)
+        // A list in a list has none (`.cv-list .cv-list`), one under a paragraph of a quote 3.5.
+        case .list: (over, under) = depth > 0 ? (0, 0) : (last?.isParagraph == true ? 3.5 : 0, next?.isList == true ? 0 : 6.5)
+        case .table: (over, under) = (6.5, 14)
+        case .code: (over, under) = (0, 19)
+        case .math: (over, under) = (last?.isParagraph == true ? 12 : last?.isMath == true ? -1 : 0, 13.5)
+        case .notes: (over, under) = (0, 0)
+        }
+        return (over, parent == .quote && next == nil ? 0 : under)
+    }
+
+    private mutating func flow(_ blocks: [PageBlock], at place: String, left: CGFloat, depth: Int, in parent: Parent) {
+        for (index, block) in blocks.enumerated() {
+            add(block, at: "\(place).\(index)", left: left, depth: depth,
+                margins: Self.margins(block, in: parent, depth: depth, after: index > 0 ? blocks[index - 1] : nil,
+                                      before: index + 1 < blocks.count ? blocks[index + 1] : nil))
+        }
+    }
+
+    /// `place`: the block's indexes from the message's top, joined by dots, as its buttons name it to the page.
+    private mutating func add(_ block: PageBlock, at place: String, left: CGFloat, depth: Int, margins: (over: CGFloat, under: CGFloat)) {
+        margin(margins.over)
+        switch block {
+        case .paragraph(let words): emit(.paragraph, left: left) { $0.runs = PageLeaves.runs(words, into: &$1) }
+        case .heading(let level, let words):
+            emit(.heading(max(1, min(4, level))), left: left) { $0.runs = PageLeaves.runs(words, into: &$1) }
+        case .rule: emit(.rule, left: left)
+        case .quote(let blocks): quote(blocks, at: place, left: left, depth: depth)
+        case .list(let first, let items): list(first, items, at: place, left: left, depth: depth)
+        case .table(let table): self.table(table, at: place, left: left)
+        case .code(let code):
+            let card = RichCode(tag: code.lang, label: code.label, plain: code.open == true || code.as == "plain", diagram: code.as == "tree",
+                                wraps: code.wrap, panel: code.panel == true, place: place)
+            emit(.code(card), left: left) { $1 += Array(code.code.utf8) }
+        case .math(let tex):
+            emit(.paragraph, left: left) { leaf, text in
+                text += Array(tex.utf8)
+                leaf.runs = [RichRun(length: tex.utf8.count, style: .math)]
+            }
+        case .pictures(let items, _):
+            emit(.paragraph, left: left) { leaf, text in
+                for (index, item) in items.enumerated() {
+                    leaf.runs += PageLeaves.runs(PageWords((index > 0 ? [PageSpan("  ")] : []) + [PageLeaves.name(item)]), into: &text)
+                }
+            }
+        case .notes(let notes): self.notes(notes, left: left)
+        }
+        margin(margins.under)
+    }
+
+    /// `.cv-quote`: 21 in, its bar from its first leaf's top to its last one's foot. A child's margin runs out through its
+    /// ends.
+    private mutating func quote(_ blocks: [PageBlock], at place: String, left: CGFloat, depth: Int) {
+        let made = text.leaves.count
+        bars.append((left, nil, true))
+        let own = bars.count - 1
+        flow(blocks, at: place, left: left + 21, depth: depth, in: .quote)
+        bars.removeLast()
+        guard text.leaves.count > made else { return }
+        if fixed != 0 { text.leaves[text.leaves.count - 1].tail += fixed; fixed = 0 }
+        text.leaves[text.leaves.count - 1].bars[own].last = true
+    }
+
+    /// `.cv-list`: a column of items 12 apart, each a box its children's margins stay in.
+    private mutating func list(_ first: Int?, _ items: [PageListItem], at place: String, left: CGFloat, depth: Int) {
+        // A top-level list of tasks alone lines its boxes up with nested items (`.cv-tasks[data-depth="0"]`).
+        let left = left + (depth == 0 && !items.isEmpty && items.allSatisfy { $0.task != nil } ? 28 : 0)
+        // Numbers of three digits or more make room for themselves (`listNumberStyle`).
+        let digits = first.map { String($0 + items.count - 1).count } ?? 0
+        let indent: CGFloat = digits > 2 ? CGFloat(digits) * 0.6 * 14 + 1.4 * 14 : 28
+        settle()
+        for (index, item) in items.enumerated() {
+            if index > 0 { room(12) }
+            if let first { marks.append((.number("\(first + index)."), left, fixed)) }
+            else if item.task == nil { marks.append((.bullet(depth), left, fixed)) }
+            if let done = item.task { marks.append((.task(done: done), left, fixed)) }
+            let inner = left + (item.task == nil ? indent : 22), waiting = marks.count
+            if !item.i.isEmpty { emit(.paragraph, left: inner) { $0.runs = PageLeaves.runs(item.i, into: &$1) } }
+            flow(item.c ?? [], at: "\(place).\(index)", left: inner, depth: depth + 1, in: .item)
+            // An item with nothing in it still has its mark.
+            if marks.count >= waiting, waiting > 0 { emit(.paragraph, left: inner) }
+            settle()
+        }
+    }
+
+    private mutating func table(_ table: PageTable, at place: String, left: CGFloat) {
+        let rows = (table.head.map { [$0] } ?? []) + table.rows
+        var cells: [[[RichRun]]] = [], bytes: [UInt8] = []
+        for (r, row) in rows.enumerated() {
+            if r > 0 { bytes.append(10) }
+            cells.append(row.enumerated().map { c, words in
+                if c > 0 { bytes.append(9) }
+                return PageLeaves.runs(words, into: &bytes)
+            })
+        }
+        let aligns = (table.align ?? []).map { side -> CGFloat in side == "c" ? 0.5 : side == "r" ? 1 : 0 }
+        emit(.table(RichTable(header: table.head != nil, aligns: aligns, rows: cells, place: place)), left: left) { $1 += bytes }
+    }
+
+    /// `.cv-footnotes`: a line over them, then the notes 4 apart, their numbers in the 20 px before the words.
+    private mutating func notes(_ notes: [PageNote], left: CGFloat) {
+        for (index, note) in notes.enumerated() {
+            room(index == 0 ? 11 : 4)
+            marks.append((.note("\(note.n ?? index + 1)."), left, fixed))
+            emit(.note(first: index == 0), left: left + 20) { $0.runs = PageLeaves.runs(note.i, into: &$1) }
+        }
+    }
+
+    // MARK: Words
+
+    /// A picture by its name, until it is drawn itself.
+    private static func name(_ picture: PagePicture) -> PageSpan {
+        let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") ? "Image" : (picture.src as NSString).lastPathComponent)
+        return PageSpan(name, href: picture.src.hasPrefix("http") ? picture.src : nil, chip: "image", press: picture.press)
+    }
+
+    /// The runs of `words`, whose bytes go on the end of `text`.
+    static func runs(_ words: PageWords, into text: inout [UInt8]) -> [RichRun] {
+        var runs: [RichRun] = []
+        func add(_ words: String, _ style: RichRun.Style, _ link: RichLink? = nil) {
+            guard !words.isEmpty else { return }
+            let bytes = Array(words.utf8)
+            text += bytes
+            if let last = runs.last, last.style == style, last.link == link { runs[runs.count - 1].length += bytes.count }
+            else { runs.append(RichRun(length: bytes.count, style: style, link: link)) }
+        }
+        for span in words.spans {
+            let style = RichRun.Style(span.f)
+            if let picture = span.pic {
+                let name = name(picture)
+                add(name.t, style.subtracting([.bold, .code]).union(.regular), PageChip.link(name))
+            } else if span.tex != nil {
+                add(span.t, .math)
+            } else if let link = PageChip.link(span) {
+                for (words, style) in PageChip.words(span, style) { add(words, style, link) }
+                if let after = span.after { add(after, .quiet, link) }
+            } else {
+                add(span.t, style)
+            }
+        }
+        return runs
+    }
+}
+
+private extension RichRun.Style {
+    /// A span's `f`.
+    init(_ flags: Int?) { self.init(rawValue: UInt16(truncatingIfNeeded: (flags ?? 0) & 15)) }
+}
+
+/// How the page draws each kind of chip (`LinkChips.tsx`, `chips.css`, and each chip's own component).
+private enum PageChip {
+    static func link(_ span: PageSpan) -> RichLink? {
+        guard span.chip != nil || span.href != nil || span.press != nil else { return nil }
+        // A time is plain words with a tooltip, a link to a file no path names its own words.
+        if span.chip == "time" { return nil }
+        var link = RichLink(href: span.href, press: span.press, icon: span.icon.map(icon), title: span.title, copy: span.copy)
+        switch span.chip {
+        case "path", "outside": link.look = .place
+        case "elsewhere": link.look = .away
+        case "ref": link.look = .reference
+        case "note": link.look = .note
+        case "file", "sha": link.look = .words
+        case "foreign": link.look = .quiet
+        case "session", "helper", "place", "annotation", "ask", "tool": link.look = .badge
+        case "skill": link.look = .command
+        default: link.look = .link
+        }
+        return link
+    }
+
+    /// The label's words by style. A chip's own label is regular text whatever is around it or written in it
+    /// (`.cv-chip__label :is(.cv-code, strong) { font: inherit }`).
+    static func words(_ span: PageSpan, _ style: RichRun.Style) -> [(String, RichRun.Style)] {
+        switch span.chip {
+        case "path", "outside", "elsewhere", "web", "ref": return [(span.t, style.subtracting([.bold, .code]).union(.regular))]
+        case "note": return [(span.t, [.raised, .regular])]
+        case "sha", "foreign": return [(span.t, [.mono, .regular])]
+        default: return (span.l ?? []).isEmpty ? [(span.t, style)] : (span.l ?? []).map { ($0.t, style.union(.init($0.f))) }
+        }
+    }
+
+    /// The icon pack's name of a page icon.
+    private static func icon(_ name: String) -> String {
+        switch name {
+        case "github", "arxiv": MacAgentPaneMarks.icon("brand." + name)
+        case _ where name.hasPrefix("agent:"): MacAgentPaneMarks.icon("task.ai")
+        default: MacAgentPaneMarks.icon(name)
+        }
+    }
+}

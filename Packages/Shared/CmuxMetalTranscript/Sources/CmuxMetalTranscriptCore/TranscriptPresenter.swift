@@ -102,6 +102,8 @@ public struct TextLayout {
     public var glyphs: [PlacedGlyph] = []
     /// Inline code backgrounds.
     public var rects: [PlacedRect] = []
+    /// Icons among the words (``InlineRoom/icon``).
+    public var icons: [PlacedIcon] = []
     /// The bottom of the last line.
     public var bottom: CGFloat
     /// The widest line's width.
@@ -118,6 +120,7 @@ public struct TextLayout {
         }
         for i in glyphs.indices { glyphs[i].x += Float(dx); glyphs[i].y += Float(dy) }
         for i in rects.indices { rects[i].rect = rects[i].rect.offsetBy(dx: dx, dy: dy) }
+        for i in icons.indices { icons[i].rect = icons[i].rect.offsetBy(dx: dx, dy: dy) }
         bottom += dy
     }
 }
@@ -128,8 +131,10 @@ public struct InlineCodeStyle: Sendable {
     public var radius: CGFloat
     public var padX: CGFloat
     public var padY: CGFloat
-    public init(background: ColorIndex, radius: CGFloat = 4, padX: CGFloat = 3, padY: CGFloat = 2) {
-        self.background = background; self.radius = radius; self.padX = padX; self.padY = padY
+    /// The room beside a span's letters is characters of its own (``InlineRoom``), which stay with them where a line ends.
+    public var led = false
+    public init(background: ColorIndex, radius: CGFloat = 4, padX: CGFloat = 3, padY: CGFloat = 2, led: Bool = false) {
+        self.background = background; self.radius = radius; self.padX = padX; self.padY = padY; self.led = led
     }
 }
 
@@ -141,21 +146,23 @@ public enum TextLayoutEngine {
     /// (``PageLineBreaks``), not where CoreText would.
     public static func layout(_ builder: DisplayBuilder, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
-                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, asPage: Bool = false) -> TextLayout {
+                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, asPage: Bool = false,
+                              strut: CTFont? = nil) -> TextLayout {
         let text = TypesetText(builder, inlineCode: inlineCode)
         return layout(text, range: NSRange(location: 0, length: text.length), fonts: fonts, left: left, top: top,
                       width: width, lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCode, hanging: hanging,
-                      breaks: asPage && wrap ? PageLineBreaks(builder.string) : nil)
+                      breaks: asPage && wrap ? PageLineBreaks(builder.string) : nil, strut: strut)
     }
 
     /// Lays out `range` of `text` alone at its own place (a table's cell): its lines keep their indices into the
     /// whole string, so one display text covers every piece, as a page's table is one run of text to select.
     /// `breaks`: where its lines may end (nil: CoreText's own choice). `align`: how far across the room left on its line
-    /// each one starts (0 left, 0.5 center, 1 right). `codeLine`: how much taller a line with inline code is.
+    /// each one starts (0 left, 0.5 center, 1 right). `strut`: the block's own font, which every line has room for; each is
+    /// then as tall as the page makes it for that and the fonts on it (``PageLineBox``).
     public static func layout(_ text: TypesetText, range: NSRange, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
                               inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, breaks: PageLineBreaks? = nil,
-                              align: CGFloat = 0, codeLine: CGFloat = 0) -> TextLayout {
+                              align: CGFloat = 0, strut: CTFont? = nil) -> TextLayout {
         let builder = text.builder
         var result = TextLayout(bottom: top, string: builder.string, links: builder.links)
         let end = min(NSMaxRange(range), text.length)
@@ -172,8 +179,13 @@ public enum TextLayoutEngine {
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
                 - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let height = lineHeight.height(ascent: ascent, descent: descent)
-            let baseline = cursorY + lineHeight.baseline(height: height, ascent: ascent, descent: descent)
+            var height = lineHeight.height(ascent: ascent, descent: descent)
+            var baseline = cursorY + lineHeight.baseline(height: height, ascent: ascent, descent: descent)
+            if let strut {
+                let box = PageLineBox.line(builder.string, NSRange(location: start, length: count), height: height, font: strut)
+                height = box.above + box.below
+                baseline = cursorY + box.above
+            }
             let x = left + indent + max(0, width - indent - lineWidth) * align
             let laid = LaidLine(origin: CGPoint(x: x, y: baseline), ascent: ascent, descent: descent, top: cursorY,
                                 bottom: cursorY + height, line: line, range: NSRange(location: start, length: count))
@@ -182,8 +194,8 @@ public enum TextLayoutEngine {
             BlockLayout.appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &result.glyphs,
                                      rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
                                      inlineCode: inlineCode, wholePixels: lineHeight.isPage)
+            if builder.hasRooms { result.icons += BlockLayout.icons(of: line, origin: laid.origin) }
             cursorY += height
-            if codeLine != 0, hasInlineCode(builder.string, NSRange(location: start, length: count)) { cursorY += codeLine }
             start += count
         }
         result.bottom = cursorY
@@ -194,14 +206,6 @@ public enum TextLayoutEngine {
             }
         }
         return result
-    }
-
-    private static func hasInlineCode(_ string: NSAttributedString, _ range: NSRange) -> Bool {
-        var found = false
-        string.enumerateAttribute(TranscriptAttribute.inlineCode, in: range) { value, _, stop in
-            if value != nil { found = true; stop.pointee = true }
-        }
-        return found
     }
 
     /// Lines a block of `bytes` characters takes at `columns` characters a line, plus its hard line breaks.
@@ -256,7 +260,7 @@ public struct TypesetText {
 
     public init(_ builder: DisplayBuilder, inlineCode: InlineCodeStyle?) {
         self.builder = builder
-        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.padX ?? 0) as CFAttributedString
+        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.led == true ? 0 : inlineCode?.padX ?? 0) as CFAttributedString
         length = CFAttributedStringGetLength(attributed)
         typesetter = length > 0 ? CTTypesetterCreateWithAttributedString(attributed) : nil
     }

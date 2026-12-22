@@ -7,6 +7,8 @@ import Foundation
 public struct PlacedControl: Sendable {
     /// Block coordinates.
     public var rect: CGRect
+    /// The rest of a control a line cut in pieces (a chip's words).
+    public var others: [CGRect] = []
     /// What the host runs, e.g. "retry", "sign-in", "toggle", "approve:<id>".
     public var action: String
     /// What VoiceOver says; empty: part of the row's other control, no button of its own.
@@ -34,17 +36,34 @@ public struct TranscriptControlRef: Equatable, Sendable {
     public init(block: Int, index: Int) { self.block = block; self.index = index }
 }
 
+extension PlacedControl {
+    public var rects: [CGRect] { [rect] + others }
+    func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
+}
+
+/// A link in the document: which block, and which of its links.
+public struct TranscriptLinkRef: Equatable, Sendable {
+    public var block: Int
+    public var index: Int
+    public init(block: Int, index: Int) { self.block = block; self.index = index }
+}
+
+extension PlacedRect {
+    /// Whether it draws with the pointer on `target` (nil: on none of its block's).
+    public func isDrawn(pointing target: PointerTarget?) -> Bool { pointed.map { ($0.on == target) == $0.shows } ?? true }
+}
+
 extension LaidBlock {
     /// The index of the control under `point` (block coordinates), the topmost when they overlap.
     public func controlIndex(at point: CGPoint) -> Int? {
-        controls.lastIndex { $0.rect.contains(point) }
+        controls.lastIndex { $0.contains(point) }
     }
 
     /// The ink a glyph or icon at `point` takes while control `hovered` of this block is hovered: the control's
     /// `hoverInk` when the point is inside it, else nil (its own colour).
     public func hoverInk(at point: CGPoint, hovered: Int?) -> ColorIndex? {
         guard let hovered, hovered < controls.count, controls[hovered].hoverInk != TranscriptPalette.clear,
-              controls[hovered].rect.contains(point) else { return nil }
+              controls[hovered].contains(point) else { return nil }
         return controls[hovered].hoverInk
     }
 }
@@ -63,6 +82,13 @@ extension TranscriptViewport {
         return TranscriptControlRef(block: hit.index, index: index)
     }
 
+    /// The link under a viewport point.
+    public func linkRef(at point: CGPoint) -> TranscriptLinkRef? {
+        guard let hit = hit(point), let laid = document.cachedBlock(hit.index) else { return nil }
+        let on = onContent(hit.index, laid, hit.local)
+        return on.shows ? laid.linkIndex(at: on.point).map { TranscriptLinkRef(block: hit.index, index: $0) } : nil
+    }
+
     /// The index of the item under a viewport point (its icons that reveal on hover show).
     public func item(at point: CGPoint) -> Int? {
         hit(point).map { Int(document.blocks[$0.index].item) }
@@ -75,6 +101,7 @@ extension TranscriptViewport {
         let block = document.blocks[hit.index]
         switch block.kind {
         case .codeLine: return rects.last?.rect.contains(hit.local) == true ? document.lineRun(hit.index) : nil
+        case .table: return rects.contains { $0.color == TranscriptPalette.clear && $0.rect.contains(hit.local) } ? hit.index..<(hit.index + 1) : nil
         case .toolHeader, .toolLine: return rects.first?.rect.contains(hit.local) == true ? document.itemRange(ofItem: Int(block.item)) : nil
         default: return nil
         }

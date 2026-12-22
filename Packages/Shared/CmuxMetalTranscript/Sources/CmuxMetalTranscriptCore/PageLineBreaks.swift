@@ -8,17 +8,52 @@ import Foundation
 /// - a word of 24 characters or more, unless it names a file (a path chip or its plain text has no breaks of its own,
 ///   `LinkChips.tsx`), also breaks after the marks a path or a range has (`softBreaksModel.tsx`
 ///   `softBreaks`), so a long one wraps at its folders and a short one never does;
-/// - inline code never breaks at a hyphen, unless the hyphenated piece is over 40 characters (`codeBreaks`).
+/// - inline code never breaks at a hyphen, unless the hyphenated piece is over 40 characters (`codeBreaks`);
+/// - a file's or a pull request's chip is one box: a line may end before it whatever stands there, and one wider than its
+///   line takes lines of its own (verify on 26550e7, K-e).
 public struct PageLineBreaks {
     /// `may[i]`: a line may end before UTF-16 index `i`.
     private let may: [Bool]
+    /// The chips that are one box, and where a line may end inside one that has to.
+    private let boxes: [NSRange], within: Set<Int>
     private let text: NSString
 
     public init(_ string: NSAttributedString) {
+        text = string.string as NSString
+        // Room that belongs to a letter is no character to break at: the places are those of the text without it, and none
+        // lies between the two.
+        var held: [(index: Int, keeps: InlineRoom.Keeps)] = []
+        string.enumerateAttribute(TranscriptAttribute.room, in: NSRange(location: 0, length: string.length)) { room, range, _ in
+            guard let room = room as? InlineRoom, room.keeps != .neither else { return }
+            held += (range.location..<NSMaxRange(range)).map { ($0, room.keeps) }
+        }
+        guard !held.isEmpty else { (may, boxes, within) = Self.places(string); return }
+        let clean = NSMutableAttributedString(attributedString: string)
+        for room in held.reversed() { clean.deleteCharacters(in: NSRange(location: room.index, length: 1)) }
+        let places = Self.places(clean)
+        // By place in the text without room: the place in the whole one.
+        var may = [Bool](repeating: false, count: string.length + 1), whole = [Int](repeating: 0, count: clean.length + 1), passed = 0
+        for index in may.indices {
+            if passed < held.count, held[passed].index == index - 1 { passed += 1 }
+            whole[index - passed] = index
+            let next = passed < held.count && held[passed].index == index ? held[passed].keeps : nil
+            let last = passed > 0 && held[passed - 1].index == index - 1 ? held[passed - 1].keeps : nil
+            may[index] = places.may[index - passed] && next != .last && last != .next
+        }
+        self.may = may
+        boxes = places.boxes.map { box in
+            // From the room before its first letter to the last after its last one.
+            let start = box.location == 0 ? 0 : whole[box.location - 1] + 1
+            return NSRange(location: start, length: whole[NSMaxRange(box)] - start)
+        }
+        within = Set(places.within.map { whole[$0] })
+    }
+
+    private static func places(_ string: NSAttributedString) -> (may: [Bool], boxes: [NSRange], within: Set<Int>) {
         let text = string.string as NSString, length = text.length
-        self.text = text
         var may = [Bool](repeating: false, count: length + 1)
-        guard length > 0 else { self.may = may; return }
+        var boxes: [NSRange] = [], within: Set<Int> = []
+        guard length > 0 else { return (may, boxes, within) }
         let tokens = CFStringTokenizerCreate(nil, text as CFString, CFRange(location: 0, length: length),
                                              kCFStringTokenizerUnitLineBreak, nil)
         while !CFStringTokenizerAdvanceToNextToken(tokens).isEmpty {
@@ -27,13 +62,28 @@ public struct PageLineBreaks {
         }
         for index in stride(from: 1, to: length, by: 1) {
             let last = text.character(at: index - 1), next = text.character(at: index)
-            guard Self.isPrintable(last), Self.isPrintable(next) else { continue }
-            may[index] = Self.breaks(index > 1 ? text.character(at: index - 2) : 0, last, next)
+            guard isPrintable(last), isPrintable(next) else { continue }
+            may[index] = breaks(index > 1 ? text.character(at: index - 2) : 0, last, next)
         }
-        string.enumerateAttribute(TranscriptAttribute.inlineCode, in: NSRange(location: 0, length: length)) { code, range, _ in
-            Self.words(text, range) { Self.breakWord(text, $0, code: code != nil, into: &may) }
+        string.enumerateAttributes(in: NSRange(location: 0, length: length)) { attributes, range, _ in
+            guard attributes[TranscriptAttribute.breaks] == nil else { return }
+            words(text, range) { breakWord(text, $0, code: attributes[TranscriptAttribute.inlineCode] != nil, into: &may) }
         }
-        self.may = may
+        string.enumerateAttribute(TranscriptAttribute.breaks, in: NSRange(location: 0, length: length)) { value, range, _ in
+            guard (value as? NSNumber)?.intValue == DisplayBuilder.Breaks.never.rawValue else { return }
+            boxes.append(range)
+            for index in stride(from: range.location + 1, to: NSMaxRange(range), by: 1) where may[index] {
+                within.insert(index)
+                may[index] = false
+            }
+            // Beside a box a line ends as beside a picture: before it always, after it but for a closing mark or a quote.
+            may[range.location] = range.location > 0
+            let end = NSMaxRange(range)
+            guard end < length else { return }
+            let next = text.character(at: end)
+            if !isSpace(next) { may[end] = !staysWithLast.contains(next) && next != 0x22 && next != 0x27 }
+        }
+        return (may, boxes, within)
     }
 
     private static func isPrintable(_ c: unichar) -> Bool { c > 0x20 && c < 0x7F }
@@ -136,8 +186,13 @@ public struct PageLineBreaks {
         var fit = min(end, start + max(1, CTTypesetterSuggestClusterBreak(typesetter, start, width)))
         while fit < end, text.character(at: fit) == 0x20 { fit += 1 }
         for index in start..<fit where text.character(at: index) == 0x0A { return index + 1 - start }
-        if fit >= end { return end - start }
+        if fit >= end, !boxes.contains(where: { $0.location < start && start < NSMaxRange($0) }) { return end - start }
+        // The rest of a box that took lines of its own: nothing but what stays with it goes on its last one.
+        if let box = boxes.first(where: { $0.location < start && start < NSMaxRange($0) }) {
+            if let after = (NSMaxRange(box)...end).first(where: { $0 == end || may[$0] }), after <= fit { return after - start }
+        }
         for index in stride(from: fit, to: start, by: -1) where may[index] { return index - start }
+        if !within.isEmpty { for index in stride(from: fit, to: start, by: -1) where within.contains(index) { return index - start } }
         return fit - start
     }
 }

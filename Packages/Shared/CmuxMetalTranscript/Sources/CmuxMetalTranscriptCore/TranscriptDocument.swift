@@ -391,7 +391,7 @@ public final class TranscriptDocument {
         return prefetchToken
     }
 
-    private static func same(_ a: Block, _ b: Block) -> Bool {
+    static func same(_ a: Block, _ b: Block) -> Bool {
         a.item == b.item && a.kind == b.kind && a.flags == b.flags && a.start == b.start && a.end == b.end
             && a.meta == b.meta && a.extra == b.extra
     }
@@ -415,7 +415,10 @@ public final class TranscriptDocument {
         let index = Int(block.item)
         if index > 0 { context.previous = (items[index - 1].role, items[index - 1].kind) }
         context.itemLength = items[index].text.count
-        if items[index].role == .user, items[index].text.count <= 65_536 { context.itemText = items[index].text }
+        if items[index].role == .user, items[index].text.count <= 65_536 {
+            context.itemText = items[index].text
+            context.itemLeaves = items[index].leaves
+        }
         return context
     }
 
@@ -444,6 +447,7 @@ public final class TranscriptDocument {
         let start = Int(block.start)
         let end = min(Int(block.end), source.text.count)
         item.text = start < end ? Array(source.text[start..<end]) : []
+        if source.leaves != nil { item.leaves = source.leaf(of: block).map { [$0] } ?? [] }
         block.start = 0
         block.end = Int32(item.text.count)
         return (block, item)

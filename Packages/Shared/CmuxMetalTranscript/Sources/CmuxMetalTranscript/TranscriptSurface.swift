@@ -12,6 +12,8 @@ public final class TranscriptSurface {
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
     /// The control under the pointer, and whether the press is on it (TranscriptControls.swift).
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
+    /// The link under the pointer.
+    public var hoveredLink: TranscriptLinkRef? { didSet { if hoveredLink != oldValue { needsDraw = true } } }
     /// The item under the pointer (``PlacedIcon/revealsOnHover``).
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
     /// The code card under the pointer (its lines' blocks).
@@ -20,6 +22,7 @@ public final class TranscriptSurface {
     /// The pointer is at `point` now (nil: off the transcript).
     func hover(at point: CGPoint?) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
+        hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
     }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
@@ -109,6 +112,7 @@ public final class TranscriptSurface {
         let oldBlocks = document.itemRange(ofItem: index)
         document.replaceItem(at: index, with: item)
         hoveredControl = nil // block indices after the edit moved
+        hoveredLink = nil
         controlPressed = false
         // Keep a selection on its text: blocks after the edit move by the change in the item's block count.
         if let current = selection {
@@ -178,6 +182,7 @@ public final class TranscriptSurface {
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
+        overlay.link = hoveredLink
         overlay.hoveredItem = hoveredItem
         overlay.hoveredCard = hoveredCard
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }

@@ -47,7 +47,7 @@ public struct TranscriptSelection: Sendable {
             if text.length == 0, !document.blocks[block].isLine { continue }
             if let previousItem { out += previousItem == item ? "\n" : "\n\n" }
             previousItem = item
-            if to > from { out += text.substring(with: NSRange(location: from, length: to - from)) }
+            if to > from { out += InlineRoom.words(text.substring(with: NSRange(location: from, length: to - from))) }
         }
         return out
     }
@@ -91,7 +91,13 @@ extension TranscriptDocument {
         guard granularity != .character, position.block < blockCount else { return (position, position) }
         let text = displayText(position.block) as NSString
         guard text.length > 0 else { return (position, position) }
-        let index = max(0, min(position.index, text.length - 1))
+        var index = max(0, min(position.index, text.length - 1))
+        // On an icon or beside inline code: the word it belongs to.
+        if text.character(at: index) == InlineRoom.unit {
+            let near = [index + 1, index - 1].filter { (0..<text.length).contains($0) }
+            index = near.first { !CharacterSet.whitespacesAndNewlines.contains(Unicode.Scalar(text.character(at: $0)) ?? " ")
+                && text.character(at: $0) != InlineRoom.unit } ?? index
+        }
         let range: NSRange
         switch granularity {
         case .character:

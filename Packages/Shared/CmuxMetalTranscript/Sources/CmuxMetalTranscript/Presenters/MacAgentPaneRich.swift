@@ -1,0 +1,193 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// A reply drawn from the page's own parsed Markdown (``PageReply``): each leaf at the place the page's rules gave it, its words
+/// and chips as the page draws them (``RichWords``). No Markdown is read here.
+extension MacAgentPanePresenter {
+    /// The faces of each kind of leaf (`conversation.css` `.cv-md`, `.cv-h1` to `.cv-h4`, `.cv-table`, `.cv-footnotes`).
+    struct RichFaces: Sendable {
+        let prose = MacFaces(14, line: 22.75, code: 13)
+        let table = MacFaces(12.25, line: MacAgentPaneTable.line, code: 11.375, figures: true)
+        let notes = MacFaces(12.5, line: 19, code: 13, ink: .muted)
+        let headings = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75)].map { MacFaces($0.0, line: $0.1, code: 13, heavy: true) }
+        /// A quote's words in a prompt.
+        let quiet = MacFaces(14, line: 22.75, code: 13, ink: .muted)
+    }
+
+    /// Lays out `block`, a leaf or a line of its code card, from `top` in `col`. In a prompt a quote's words are muted.
+    func rich(_ block: Block, _ leaf: RichLeaf, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        // A leaf's room over it is its first block's, the room under it its last one's.
+        let opens = block.kind != .codeLine || block.flags.contains(.firstInGroup), closes = block.kind != .codeLine || block.flags.contains(.lastInGroup)
+        let y = top + (opens ? leaf.above : 0), left = col.left + leaf.left, width = max(20, col.right - left)
+        let laid: LaidBlock
+        switch leaf.kind {
+        case .code:
+            laid = codeLine(block, item: item, top: y, col: Column(left: left, right: col.right), context: context, after: 0)
+        case .rule:
+            laid = LaidBlock(height: y + 1, glyphs: [], rects: [PlacedRect(rect: CGRect(x: left, y: y, width: width, height: 1), color: MacColor.rule.index)],
+                             lines: [], text: "", links: [], linkRanges: [], imageFrame: nil)
+        case .table(let table):
+            laid = item.text.withUnsafeBufferPointer { bytes in
+                richTable(table, bytes, from: Int(block.start), key: block.extra, top: y, left: left, width: width, context: context)
+            }
+        case .paragraph, .heading, .note:
+            laid = item.text.withUnsafeBufferPointer { richWords(leaf, $0, from: Int(block.start), y: y, left: left, width: width, asked: item.role == .user, context: context) }
+        }
+        let foot = laid.height
+        var under: [PlacedRect] = []
+        for bar in leaf.bars {
+            // From the quote's top, or on from the leaf before, to its foot or the leaf after.
+            let from = opens ? y - bar.rise : 0, first = opens && bar.first, last = closes && bar.last
+            under.append(PlacedRect(rect: CGRect(x: col.left + bar.x, y: from, width: 3.5, height: foot - from),
+                                    color: (item.role == .user ? MacColor.askedBar : .strongRule).index,
+                                    radius: first || last ? 2 : 0, corners: (first ? 3 : 0) | (last ? 12 : 0)))
+        }
+        let height = foot + (closes ? leaf.tail : 0)
+        guard opens, !leaf.marks.isEmpty else { return laid.with(height: height, under: under) }
+        let marks = richMarks(leaf, y: y, left: col.left, width: col.right - col.left, context: context)
+        return laid.with(height: height, under: under + marks.rects, glyphs: marks.glyphs, icons: marks.icons)
+    }
+
+    /// A paragraph, a heading, a list item's words or a note.
+    private func richWords(_ leaf: RichLeaf, _ bytes: UnsafeBufferPointer<UInt8>, from start: Int, y: CGFloat, left: CGFloat, width: CGFloat,
+                           asked: Bool, context: BlockLayoutContext) -> LaidBlock {
+        let faces = asked && !leaf.bars.isEmpty && leaf.kind == .paragraph ? self.faces.quiet : richFaces(leaf.kind)
+        guard leaf.end > leaf.start else { return Self.empty.with(height: y) }
+        var words = RichWords(faces)
+        words.append(leaf.runs[...], bytes, from: start, heavy: faces.heavy)
+        let style = words.codeStyle, text = TypesetText(words.builder, inlineCode: style)
+        let laid = TextLayoutEngine.layout(text, range: NSRange(location: 0, length: text.length), fonts: context.fonts, left: left, top: y, width: width,
+                                           lineHeight: .page(faces.line), inlineCode: style, breaks: PageLineBreaks(words.builder.string), strut: faces.own)
+        var rects: [PlacedRect] = [], controls: [PlacedControl] = []
+        words.decorate(laid.lines, into: &rects, controls: &controls)
+        return finish(laid, height: laid.bottom, rects: rects, icons: laid.icons, controls: controls, plain: true)
+    }
+
+    /// How wide `leaves` run unwrapped, up to `most`: a prompt's bubble is as wide as its longest line (CSS shrink-to-fit).
+    func richWidth(_ leaves: [RichLeaf], _ text: [UInt8], most: CGFloat, fonts: TranscriptFonts) -> CGFloat {
+        text.withUnsafeBufferPointer { bytes in
+            var widest: CGFloat = 0
+            for leaf in leaves {
+                guard widest < most else { return most }
+                switch leaf.kind {
+                case .rule: break
+                // A table and a code card take the room there is.
+                case .table: return most
+                case .code:
+                    for line in bytes[leaf.start..<min(leaf.end, bytes.count)].split(separator: 10) {
+                        widest = max(widest, leaf.left + codeWidth(UnsafeBufferPointer(rebasing: line), tab: 2) + 34)
+                    }
+                case .paragraph, .heading, .note:
+                    let faces = richFaces(leaf.kind)
+                    var words = RichWords(faces)
+                    words.append(leaf.runs[...], bytes, from: leaf.start, heavy: faces.heavy)
+                    let laid = TextLayoutEngine.layout(words.builder, fonts: fonts, left: 0, top: 0, width: most, lineHeight: .page(faces.line), wrap: false,
+                                                       inlineCode: words.codeStyle)
+                    widest = max(widest, leaf.left + laid.maxLineWidth)
+                }
+            }
+            return min(most, ceil(widest))
+        }
+    }
+
+    func richFaces(_ kind: RichLeaf.Kind) -> MacFaces {
+        switch kind {
+        case .heading(let level): self.faces.headings[max(1, min(4, level)) - 1]
+        case .note: faces.notes
+        case .table: faces.table
+        case .paragraph, .rule, .code: faces.prose
+        }
+    }
+
+    /// What stands before an item's words, by its own top (`.cv-li::before`, `.cv-task`, `.cv-footnotes`).
+    private func richMarks(_ leaf: RichLeaf, y: CGFloat, left: CGFloat, width: CGFloat, context: BlockLayoutContext)
+        -> (rects: [PlacedRect], glyphs: [PlacedGlyph], icons: [PlacedIcon]) {
+        var rects: [PlacedRect] = [], glyphs: [PlacedGlyph] = [], icons: [PlacedIcon] = []
+        func number(_ text: String, _ font: CTFont, _ ink: MacColor, at x: CGFloat, top: CGFloat, line: CGFloat) {
+            var words = DisplayBuilder()
+            words.append(text, font: font, color: ink.index)
+            glyphs += TextLayoutEngine.layout(words, fonts: context.fonts, left: x, top: top, width: 200, lineHeight: .page(line), wrap: false).glyphs
+        }
+        for mark in leaf.marks {
+            let x = left + mark.x, top = y - mark.rise
+            switch mark.kind {
+            case .bullet(let depth):
+                let dot = CGRect(x: x + 10, y: top + 9, width: 5, height: 5)
+                switch depth % 3 {
+                case 0: rects.append(PlacedRect(rect: dot, color: MacColor.text.index, radius: 2.5))
+                case 1: rects.append(PlacedRect(rect: dot, color: TranscriptPalette.clear, radius: 2.5, strokeWidth: 1, strokeColor: MacColor.text.index))
+                default: rects.append(PlacedRect(rect: dot, color: MacColor.text.index))
+                }
+            case .number(let text): number(text, faces.prose.bold, .text, at: x + 7, top: top, line: faces.prose.line)
+            case .task(let done):
+                let box = CGRect(x: x + 0.5, y: top + 4.8, width: 14, height: 14)
+                if done {
+                    rects.append(PlacedRect(rect: box, color: MacColor.text.index, radius: 3.92))
+                    icons.append(PlacedIcon(rect: box.insetBy(dx: 1.95, dy: 1.95), name: GlyphAtlas.tick, color: ColorRole.background.rawValue))
+                } else {
+                    rects.append(PlacedRect(rect: box, color: MacColor.taskFill.index, radius: 3.92, strokeWidth: 1, strokeColor: MacColor.taskLine.index))
+                }
+            case .note(let text):
+                // "1. " ends where the words start; the section's line lies over its first note.
+                let room = Self.lineWidth(text + " ", faces.notes.regular)
+                number(text, faces.notes.regular, .muted, at: x + 20 - room, top: top, line: faces.notes.line)
+                if case .note(first: true) = leaf.kind {
+                    rects.append(PlacedRect(rect: CGRect(x: x, y: top - 11, width: width - mark.x, height: 1), color: MacColor.notesRule.index))
+                }
+            }
+        }
+        return (rects, glyphs, icons)
+    }
+
+    private func richTable(_ table: RichTable, _ bytes: UnsafeBufferPointer<UInt8>, from start: Int, key: Int32, top: CGFloat, left: CGFloat, width: CGFloat,
+                           context: BlockLayoutContext) -> LaidBlock {
+        var words = RichWords(faces.table), cells: [[NSRange]] = [], at = start
+        for (r, row) in table.rows.enumerated() {
+            if r > 0 { words.plain("\n"); at += 1 }
+            cells.append(row.enumerated().map { c, runs in
+                if c > 0 { words.plain("\t"); at += 1 }
+                let begins = words.builder.utf16Length
+                words.append(runs[...], bytes, from: at, heavy: table.header && r == 0 || c == 0)
+                at += runs.reduce(0) { $0 + $1.length }
+                return NSRange(location: begins, length: words.builder.utf16Length - begins)
+            })
+        }
+        let laid = MacAgentPaneTable(font: faces.table.regular, inlineCode: words.codeStyle, fonts: context.fonts)
+            .layout(words.builder, cells: cells, header: table.header, aligns: table.aligns, left: left, width: width, top: top, key: key)
+        var rects = laid.rects, controls: [PlacedControl] = [], icons = laid.icons
+        words.decorate(laid.lines, into: &rects, controls: &controls)
+        // `.cv-table-tools`: Open table and Copy in its corner, over the first row's room, while the pointer is on it.
+        let box = laid.box
+        for (index, tool) in [("action.copy", "copy", "Copy table"), ("view.expand", "panel", "Open table")].enumerated() {
+            let button = CGRect(x: box.maxX - 26 - 24 * CGFloat(index), y: box.minY + 4, width: 24, height: 24)
+            icons.append(PlacedIcon(rect: button.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon(tool.0), color: MacColor.codeActions.index, revealsOnHover: true))
+            controls.append(PlacedControl(rect: button, action: "block:\(table.place):\(tool.1)", label: tool.2, radius: 6,
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+        }
+        // First, the table's own box: the pointer is on the table while it is in it (`viewport.card(at:)`).
+        return LaidBlock(height: laid.bottom, glyphs: laid.glyphs, rects: [PlacedRect(rect: box, color: TranscriptPalette.clear)] + rects, icons: icons,
+                         lines: laid.lines, text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: nil, controls: controls,
+                         sideways: laid.sideways)
+    }
+
+    /// A leaf's height before it is laid out.
+    func estimate(_ leaf: RichLeaf, _ block: Block, item: TranscriptItem, width: CGFloat) -> Double {
+        let faces = richFaces(leaf.kind), room = Double(leaf.above + leaf.tail)
+        switch leaf.kind {
+        case .code(let code):
+            let line = code.diagram ? 13.8 : 20.0
+            return line + (block.flags.contains(.firstInGroup) ? Double(leaf.above) + (code.label == nil ? 13 : 45.5) : 0)
+                + (block.flags.contains(.lastInGroup) ? Double(leaf.tail) + 13 : 0)
+        case .rule: return room + 1
+        case .table(let table): return room + Double(table.rows.count) * 41 - (table.header ? 4.25 : 0)
+        case .paragraph, .heading, .note:
+            guard leaf.end > leaf.start else { return room }
+            // An average letter of the reading face at its size (7.4 px at 14).
+            let columns = Int(max(8, Double(width - leaf.left) / (0.529 * Double(faces.size))))
+            return room + Double(TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: TextLayoutEngine.newlines(in: block, item: item),
+                                                                 columns: columns)) * Double(faces.line)
+        }
+    }
+}

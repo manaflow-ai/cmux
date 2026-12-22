@@ -120,6 +120,13 @@ final class TranscriptRenderer {
         /// The control under the pointer, and whether it is held down (its hover or pressed fill).
         var control: TranscriptControlRef?
         var controlPressed = false
+        /// The link under the pointer.
+        var link: TranscriptLinkRef?
+        /// What of block `block` the pointer is on: its control first, as a press goes to it.
+        func pointing(at block: Int) -> PointerTarget? {
+            if let control, control.block == block { return .control(control.index) }
+            return link.flatMap { $0.block == block ? .link($0.index) : nil }
+        }
         /// The item under the pointer: its icons that reveal on hover draw.
         var hoveredItem: Int?
         /// The code card under the pointer (its lines' blocks): its corner buttons draw.
@@ -348,7 +355,8 @@ final class TranscriptRenderer {
             let box = scrolled(block, scale: scale, veiled: false)
             let slide = block.block.sideways?.shared == nil ? box : Slide()
             let mask = SIMD4(0, box.clip.y, 0, box.clip.w)
-            for rect in block.block.rects {
+            let pointing = overlay.pointing(at: block.index)
+            for rect in block.block.rects where rect.isDrawn(pointing: pointing) {
                 let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
                 let across = Self.pixels(Float(rect.rect.minX) * scale - slide.by, Float(rect.rect.maxX) * scale - slide.by, snaps: snaps)
@@ -370,10 +378,12 @@ final class TranscriptRenderer {
                 let control = block.block.controls[active.index]
                 let fill = overlay.controlPressed ? control.pressed : control.hover
                 if fill != TranscriptPalette.clear {
-                    instances.append(QuadInstance(
-                        origin: SIMD2(Float(control.rect.minX) * scale, (top + Float(control.rect.minY)) * scale),
-                        size: SIMD2(Float(control.rect.width) * scale, Float(control.rect.height) * scale),
-                        uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
+                    for rect in control.rects {
+                        instances.append(QuadInstance(
+                            origin: SIMD2(Float(rect.minX) * scale, (top + Float(rect.minY)) * scale),
+                            size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
+                            uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
+                    }
                 }
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil

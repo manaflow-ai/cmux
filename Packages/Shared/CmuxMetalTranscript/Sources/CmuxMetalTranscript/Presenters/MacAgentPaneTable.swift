@@ -15,25 +15,29 @@ import Foundation
 /// verifier on 558bb23: React copied the rows as TSV), each cell laid out at its own place from that one string, so
 /// a drag highlights the cells it crosses and copy and VoiceOver read them.
 struct MacAgentPaneTable {
-    var regular: MarkdownTextStyle
-    var bold: MarkdownTextStyle
+    /// The cells' own font, which every line has room for (a line with inline code is a pixel taller).
+    var font: CTFont
     var inlineCode: InlineCodeStyle
     var fonts: TranscriptFonts
 
     struct Result {
         var glyphs: [PlacedGlyph] = []
         var rects: [PlacedRect] = []
+        var icons: [PlacedIcon] = []
         var lines: [LaidLine] = []
         var text = ""
         var links: [String] = []
         var linkRanges: [(NSRange, Int)] = []
         var bottom: CGFloat
+        /// Where it shows: as wide as it is, or the column it scrolls in.
+        var box = CGRect.zero
         /// The box it scrolls in, when it is wider than the column.
         var sideways: SidewaysBox?
     }
 
-    func layout(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, left: CGFloat, width: CGFloat,
-                top: CGFloat) -> Result {
+    /// A Markdown table's one string (a tab between cells, a newline between rows), and where its cells are in it.
+    static func read(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, regular: MarkdownTextStyle,
+                     bold: MarkdownTextStyle) -> (builder: DisplayBuilder, cells: [[NSRange]], header: Bool, aligns: [CGFloat]) {
         var rows = Self.rows(bytes, range)
         var header = rows.count > 1 && rows[1].separator
         let aligns = header ? rows[1].cells.map { Self.align(bytes, $0) } : []
@@ -42,12 +46,7 @@ struct MacAgentPaneTable {
             rows.remove(at: 0)
             header = false
         }
-        let columns = rows.map { $0.cells.count }.max() ?? 0
-        var result = Result(bottom: top)
-        guard columns > 0 else { return result }
-        // The table's one string: each cell's text, a tab between cells, a newline between rows.
-        var builder = DisplayBuilder()
-        var cells: [[NSRange]] = []
+        var builder = DisplayBuilder(), cells: [[NSRange]] = []
         for (r, row) in rows.enumerated() {
             if r > 0 { builder.append("\n", font: regular.body, color: MacColor.text.index) }
             var ranges: [NSRange] = []
@@ -60,12 +59,20 @@ struct MacAgentPaneTable {
             }
             cells.append(ranges)
         }
+        return (builder, cells, header, aligns)
+    }
+
+    /// `cells`: where each one is in `builder`'s string, by row. `key`: the box's among the document's.
+    func layout(_ builder: DisplayBuilder, cells: [[NSRange]], header: Bool, aligns: [CGFloat], left: CGFloat, width: CGFloat,
+                top: CGFloat, key: Int32) -> Result {
+        let columns = cells.map(\.count).max() ?? 0
+        var result = Result(bottom: top)
+        guard columns > 0 else { return result }
         let text = TypesetText(builder, inlineCode: inlineCode), breaks = PageLineBreaks(builder.string)
-        let codeLine = Self.lineHeight(of: [regular.body, regular.code]) - Self.line
         func cell(_ range: NSRange, left: CGFloat, top: CGFloat, width: CGFloat, align: CGFloat = 0) -> TextLayout {
             TextLayoutEngine.layout(text, range: range, fonts: fonts, left: left, top: top, width: width,
                                     lineHeight: .page(Self.line), wrap: true, inlineCode: inlineCode, breaks: breaks,
-                                    align: align, codeLine: codeLine)
+                                    align: align, strut: font)
         }
         // A cell's right padding: 22; the last column's cells none, but its first row the corner buttons' room (Open,
         // Copy: `data-actions="corner"`, `--cv-table-tools-width` and 4).
@@ -100,6 +107,7 @@ struct MacAgentPaneTable {
                                     align: aligns.indices.contains(c) ? aligns[c] : 0)
                     result.glyphs += laid.glyphs
                     result.rects += laid.rects
+                    result.icons += laid.icons
                     result.lines += laid.lines
                     result.linkRanges += laid.linkRanges
                     bottom = max(bottom, laid.bottom)
@@ -116,28 +124,15 @@ struct MacAgentPaneTable {
         if tableWidth > width + 0.5 {
             y += SidewaysBox.Thumb.page.lane
             result.sideways = SidewaysBox(rect: CGRect(x: left, y: top, width: width, height: y - top), content: tableWidth,
-                                          key: Int32(range.lowerBound), edges: .fade(24), thumb: .page)
+                                          key: key, edges: .fade(24), thumb: .page)
         }
+        result.box = CGRect(x: max(left, x0), y: top, width: min(width, tableWidth), height: y - top)
         result.bottom = y
         return result
     }
 
     /// The table's line height (`--cv-table-line-height`: the reading size's 23/14).
-    private static let line: CGFloat = 23
-
-    /// How tall the page makes a line holding text in each of `fonts`, all at ``line``: each sits by its own whole-pixel
-    /// ascent and descent with the room left split above and below it (Chromium `FontHeight::AddLeading`), so a line of
-    /// 12.25 px text with 11.375 px code in it is 24 (verify on c6a88ce: rows with code 42 px in React, 41 in Metal).
-    private static func lineHeight(of fonts: [CTFont]) -> CGFloat {
-        var above: CGFloat = 0, below: CGFloat = 0
-        for font in fonts {
-            let ascent = CTFontGetAscent(font).rounded(), descent = CTFontGetDescent(font).rounded()
-            let top = ascent + ((line - ascent - descent) / 2).rounded(.down)
-            above = max(above, top)
-            below = max(below, line - top)
-        }
-        return above + below
-    }
+    static let line: CGFloat = 23
 
     /// Where a separator cell puts its column's text: 0 left, 0.5 center, 1 right.
     private static func align(_ bytes: UnsafeBufferPointer<UInt8>, _ cell: Range<Int>) -> CGFloat {

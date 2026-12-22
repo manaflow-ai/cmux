@@ -109,7 +109,7 @@ extension TranscriptSelection {
             let item = document.blocks[block].item
             if let previous { plain += Self.pageBreak(after: previous, before: document.blocks[block]) }
             previous = document.blocks[block]
-            var piece = to > from ? text.substring(with: NSRange(location: from, length: to - from)) : ""
+            var piece = to > from ? InlineRoom.words(text.substring(with: NSRange(location: from, length: to - from))) : ""
             if block != lower.block, let prefix = document.presenter.pageCopyPrefix(document.blocks[block],
                                                                          item: document.items[Int(item)]) {
                 // The card's header row, then the code (verifier on cfda91f: React's page copy writes
@@ -191,7 +191,7 @@ private struct CopyWriter {
         case .listItem where !prefix && !whole:
             html += inline
         case .table:
-            html += Self.tableHTML(laid.map { ($0.text as NSString).substring(with: NSRange(location: from, length: to - from)) } ?? "")
+            html += Self.tableHTML(laid.map { InlineRoom.words(($0.text as NSString).substring(with: NSRange(location: from, length: to - from))) } ?? "")
         case .listItem:
             let tag = block.flags.contains(.ordered) ? "ol" : "ul"
             if openList != tag { closeList(); html += "<\(tag)>"; openList = tag }
@@ -220,7 +220,7 @@ private struct CopyWriter {
         separate(first.item, first.kind)
         let lines = (begin...end).map { source(blocks[$0]) }
         if first.kind == .codeLine {
-            let fence = Self.fence(document.items[Int(first.item)].text, at: Int(first.extra))
+            let fence = Self.fence(document.items[Int(first.item)], at: Int(first.extra))
             markdown += "\(fence.open)\n\(lines.joined(separator: "\n"))\n\(fence.close)"
             if wantsHTML {
                 let language = fence.language.isEmpty ? "" : " class=\"language-\(Self.escape(fence.language))\""
@@ -265,7 +265,10 @@ private struct CopyWriter {
     }
 
     /// The opening and closing fence lines and the language tag of the fence that opens at `offset`.
-    static func fence(_ bytes: [UInt8], at offset: Int) -> (open: String, close: String, language: String) {
+    static func fence(_ item: TranscriptItem, at offset: Int) -> (open: String, close: String, language: String) {
+        // `richClipboard.htmlMarkdown`: the tag alone, which the page's own block carries.
+        if item.leaves != nil { return ("```" + item.fenceTag(at: offset), "```", item.fenceTag(at: offset)) }
+        let bytes = item.text
         let start = min(max(0, offset), bytes.count)
         var end = start
         while end < bytes.count, bytes[end] != 0x0A { end += 1 }
@@ -321,7 +324,9 @@ private struct CopyWriter {
             cursor = NSMaxRange(range)
         }
         if cursor < to { add(text.substring(with: NSRange(location: cursor, length: to - cursor)), Style()) }
-        return merged.map { string, style in
+        return merged.compactMap { string, style in
+            let string = InlineRoom.words(string)
+            guard !string.isEmpty else { return nil }
             var markdown = style.code ? "`\(string)`" : string
             var html = escape(string)
             if style.code { html = "<code>\(html)</code>" }

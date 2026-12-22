@@ -31,6 +31,14 @@ enum MacColor: UInt8, CaseIterable {
     case editCardEdge
     /// The thumb of an output's box (the muted ink at 38%), and the browser's own on an opened run's.
     case outputThumb, overlayThumb
+    /// Translucent, as the page draws them: a link's underline at rest (40 % of the link), a path's dots (55 % of the text; of the
+    /// muted ink on another machine's) and what a dot leaves over and under it, a chip's wash under the pointer.
+    case linkLine, dots, halo, mutedDots, mutedHalo, badgeHover
+    /// A chip's quieter words (78 % of the text), a footnote's number (79 %) and the line over the notes (4.5 %); a task's
+    /// open box (the muted ink at 10 % and 45 %).
+    case quietInk, noteInk, notesRule, taskFill, taskLine
+    /// A quote's bar in a prompt (the muted ink at 58 %).
+    case askedBar
 
     var index: ColorIndex { rawValue }
 }
@@ -74,7 +82,8 @@ enum MacAgentPanePalette {
             : [(.diffAddLine, 0x177C26, 0.14), (.diffDeleteLine, 0xC93426, 0.14), (.diffAddGutter, 0x1F8439, 0.08),
                (.diffDeleteGutter, 0xCE3939, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006),
                (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5)]
-        for (color, hex, alpha) in tints { colors[Int(color.rawValue)] = RGBA(hex: hex, alpha: alpha) }
+        let around = dark ? words(text: 0xFFFFFF, muted: 0xAAAAAA, link: 0x53A0FF) : words(text: 0x000000, muted: 0x616161, link: 0x0A66D7)
+        for (color, hex, alpha) in tints + around { colors[Int(color.rawValue)] = RGBA(hex: hex, alpha: alpha) }
         // `--cv-chip-bg`: the text at 7% over the page; `--cv-chip-ink`: 53% text, 47% muted. A tone's ink: the
         // pane's terminal colour (`--agent-ansi-N`, lifted to read on the code card: slots 2, 5, 3, 6 are the syntax
         // roles' above, 13 lifted the same way) mixed toward the text, 72% of it on dark, 58% on light. React's
@@ -100,6 +109,13 @@ enum MacAgentPanePalette {
             colors[Int(selectionIndex(set))] = fill
         }
         return TranscriptPalette(colors: colors, background: page)
+    }
+
+    /// What a reply's words have around them, each a share of an ink (chips.css, startedSessions.css, conversation.css).
+    private static func words(text: UInt32, muted: UInt32, link: UInt32) -> [(MacColor, UInt32, Float)] {
+        [(.linkLine, link, 0.4), (.dots, text, 0.55), (.halo, text, 0.14), (.mutedDots, muted, 0.55), (.mutedHalo, muted, 0.14),
+         (.badgeHover, text, 0.087), (.quietInk, text, 0.78), (.noteInk, text, 0.79), (.notesRule, text, 0.045), (.taskFill, muted, 0.1),
+         (.taskLine, muted, 0.45), (.askedBar, muted, 0.58)]
     }
 
     /// The palette entry of the selection fill over surface set `set` (bit 0 page, 1 bubble, 2 card).

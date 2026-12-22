@@ -8,11 +8,18 @@ public struct CodeFence: Sendable {
     /// Its lines, and their size in bytes.
     public var lines: Int
     public var bytes: Int
+    /// The card as its host read it (an item with leaves).
+    public var rich: RichCode?
 }
 
 public extension TranscriptItem {
     /// The tag, as typed, of the fence that opens at byte `offset` (``Block/extra`` of its lines).
-    func fenceTag(at offset: Int) -> String { BlockScanner.fenceTag(text, at: offset) }
+    /// Of an item with leaves, `offset` is the card's leaf.
+    func fenceTag(at offset: Int) -> String {
+        guard let leaves else { return BlockScanner.fenceTag(text, at: offset) }
+        guard leaves.indices.contains(offset), case .code(let code) = leaves[offset].kind else { return "" }
+        return code.tag
+    }
 }
 
 /// How wide the lines that scroll sideways as one box run: a code card's, a Shell card's output, an edit's. Each line is
@@ -109,8 +116,10 @@ extension TranscriptDocument {
     func fence(_ index: Int) -> CodeFence? {
         let block = blocks[index]
         guard block.kind == .codeLine else { return nil }
-        let run = lineRun(index)
-        return CodeFence(tag: items[Int(block.item)].fenceTag(at: Int(block.extra)), lines: run.count,
-                         bytes: Int(blocks[run.upperBound - 1].end) - Int(blocks[run.lowerBound].start))
+        let run = lineRun(index), item = items[Int(block.item)]
+        var fence = CodeFence(tag: item.fenceTag(at: Int(block.extra)), lines: run.count,
+                              bytes: Int(blocks[run.upperBound - 1].end) - Int(blocks[run.lowerBound].start))
+        if case .code(let code) = item.leaf(of: block)?.kind { fence.rich = code }
+        return fence
     }
 }

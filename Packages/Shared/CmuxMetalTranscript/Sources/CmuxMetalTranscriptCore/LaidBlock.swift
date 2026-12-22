@@ -79,27 +79,40 @@ public final class LaidBlock {
     }
 
     /// The link under `point`, if any.
-    public func link(at point: CGPoint) -> String? {
+    public func link(at point: CGPoint) -> String? { linkIndex(at: point).map { links[$0] } }
+
+    func linkIndex(at point: CGPoint) -> Int? {
         guard !linkRanges.isEmpty else { return nil }
         guard let line = line(near: point), point.y >= line.top, point.y < line.bottom else { return nil }
         let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
         guard point.x >= line.origin.x, point.x <= line.origin.x + width else { return nil }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         for (range, link) in linkRanges where NSLocationInRange(index, range) || index == NSMaxRange(range) - 1 {
-            return links[link]
+            return links.indices.contains(link) ? link : nil
         }
         return nil
     }
 
     /// Selection rectangles for the UTF-16 range `lower..<upper`, block coordinates.
     public func selectionRects(_ lower: Int, _ upper: Int, contentWidth: CGFloat) -> [CGRect] {
+        // An icon, or the room beside inline code, is no text to highlight: a page paints its letters alone.
+        let words = text as NSString
+        let rooms = words.range(of: InlineRoom.character).location != NSNotFound
         var rects: [CGRect] = []
         for line in lines {
             let lineStart = line.range.location
             let lineEnd = line.range.location + line.range.length
             guard upper > lineStart, lower < lineEnd || (lower == lineEnd && lineEnd == lineStart) else { continue }
-            let from = max(lower, lineStart)
+            var from = max(lower, lineStart)
             let to = min(upper, lineEnd)
+            if rooms {
+                for index in from..<to where words.character(at: index) == InlineRoom.unit {
+                    if index > from { rects.append(rect(line, from, index)) }
+                    from = index + 1
+                }
+                if from < to { rects.append(rect(line, from, to)) }
+                continue
+            }
             let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
             // A line the selection runs past ends at its text, as the pane's Chromium paints it: never out to
             // the content's edge (a bubble's line would spill past the bubble).
@@ -107,5 +120,18 @@ public final class LaidBlock {
             rects.append(CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top))
         }
         return rects
+    }
+
+    private func rect(_ line: LaidLine, _ from: Int, _ to: Int) -> CGRect {
+        let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil), x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
+        return CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top)
+    }
+
+    /// The same block `height` tall, over `under` and with more over it.
+    public func with(height: CGFloat, under: [PlacedRect] = [], glyphs more: [PlacedGlyph] = [], icons moreIcons: [PlacedIcon] = [],
+                     controls moreControls: [PlacedControl] = []) -> LaidBlock {
+        LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
+                  linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
+                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways)
     }
 }

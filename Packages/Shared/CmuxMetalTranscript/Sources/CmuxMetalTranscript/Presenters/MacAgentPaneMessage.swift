@@ -18,8 +18,7 @@ extension MacAgentPanePresenter {
         let inner = Column(left: left + pad, right: col.right - pad)
         let cardTop: CGFloat = first ? 12 : 0
         let top = cardTop + (first ? pad : 0)
-        let laid = block.kind == .codeLine ? codeLine(block, item: item, top: top, col: inner, context: context)
-            : markdown(block, item: item, top: top, col: inner, context: context)
+        let laid = reply(block, item: item, top: top, col: inner, context: context)
         // Whole pixels, so the card's slices meet on a pixel edge (no seam) and its ring lands crisp.
         let bottom = (laid.height + (last ? pad : 0)).rounded(.up)
         let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)

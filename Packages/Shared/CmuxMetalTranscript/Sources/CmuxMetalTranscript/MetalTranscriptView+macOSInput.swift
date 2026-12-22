@@ -295,9 +295,9 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     }
 
     private func hover(at point: CGPoint?) {
-        let (item, card) = (surface.hoveredItem, surface.hoveredCard)
+        let (item, card, link) = (surface.hoveredItem, surface.hoveredCard, surface.hoveredLink)
         surface.hover(at: point)
-        if surface.hoveredItem != item || surface.hoveredCard != card { setNeedsRedraw() }
+        if surface.hoveredItem != item || surface.hoveredCard != card || surface.hoveredLink != link { setNeedsRedraw() }
     }
 
     private func updateCursor(at point: CGPoint) {

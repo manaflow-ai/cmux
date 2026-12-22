@@ -193,6 +193,10 @@ public final class MetalTranscriptNSView: NSView {
         rehover()
     }
     public func appendText(_ text: [UInt8], toItem index: Int) { surface.appendText(text, toItem: index); setNeedsRedraw() }
+    public func replaceLeaves(ofItem index: Int, _ range: Range<Int>, with new: RichText) {
+        surface.replaceLeaves(ofItem: index, range, with: new)
+        rehover()
+    }
 
     /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row where it is on screen
     /// (``TranscriptViewport/keeping(itemID:_:)``).
@@ -271,7 +275,7 @@ public final class MetalTranscriptNSView: NSView {
                     guard let frame = visible.shown(place.offsetBy(dx: 0, dy: CGFloat(visible.y))) else { continue }
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.link)
-                    element.setAccessibilityLabel((laid.text as NSString).substring(with: range))
+                    element.setAccessibilityLabel(InlineRoom.words((laid.text as NSString).substring(with: range)))
                     element.setAccessibilityURL(url)
                     element.setAccessibilityParent(self)
                     element.setAccessibilityFrameInParentSpace(

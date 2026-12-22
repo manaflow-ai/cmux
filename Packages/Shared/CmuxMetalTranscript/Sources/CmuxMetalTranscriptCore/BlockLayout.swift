@@ -34,6 +34,8 @@ public struct PlacedRect: Sendable {
     public var strokeColor: ColorIndex
     /// Whether it fades out with the edge of its line's sideways box, though it does not scroll (an edit's line tint).
     public var fades = false
+    /// Drawn only while that link or control is under the pointer, or only while it is not (a link's underline).
+    public var pointed: (on: PointerTarget, shows: Bool)?
 
     public init(rect: CGRect, color: ColorIndex, radius: Float = 0, corners: UInt8 = 15, strokeWidth: Float = 0,
                 strokeColor: ColorIndex = 0) {
@@ -45,6 +47,9 @@ public struct PlacedRect: Sendable {
         self.init(rect: rect, color: role.rawValue, radius: radius, corners: corners)
     }
 }
+
+/// What the pointer can be on in a block: one of its controls, or of its links (``LaidBlock/links``).
+public enum PointerTarget: Sendable, Equatable { case control(Int), link(Int) }
 
 /// A one-color icon (an SF Symbol by name, or any name the host's icon source knows), tinted. `revealsOnHover`: drawn
 /// only while the pointer is over its item (a web pane's button shown on its block's `:hover`).
@@ -85,6 +90,8 @@ public struct BlockLayoutContext {
     public var previous: (role: TranscriptItem.Role, kind: TranscriptItem.Kind)?
     /// A user item's whole text when it is short (a bubble's width spans its blocks); nil otherwise.
     public var itemText: [UInt8]?
+    /// Its leaves, when it has some.
+    public var itemLeaves: [RichLeaf]?
     /// The block's item's whole text length in bytes. A tool header is laid out without the output (snapshot), so
     /// a presenter reads this to know whether the call has output to open.
     public var itemLength = 0
@@ -377,7 +384,8 @@ enum BlockLayout {
                              inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue),
                              wholePixels: Bool = false) {
         let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
-        var codeSpans: [(start: Int, end: Int, font: CTFont, minX: CGFloat, maxX: CGFloat)] = []
+        // `cut`: the corners at the ends a line cut (square, with no room beside the letters: `box-decoration-break: slice`).
+        var codeSpans: [(start: Int, end: Int, font: CTFont, minX: CGFloat, maxX: CGFloat, corners: UInt8)] = []
         for run in runs {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
@@ -389,38 +397,59 @@ enum BlockLayout {
             var positions = [CGPoint](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(location: 0, length: count), &runGlyphs)
             CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
-            for index in 0..<count {
-                glyphs.append(PlacedGlyph(x: Float(origin.x + positions[index].x), y: Float(origin.y - positions[index].y),
-                                          glyph: runGlyphs[index], font: fontID, color: color))
+            let raise = (attributes[TranscriptAttribute.raise.rawValue] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+            // A character that stands for room draws nothing (its icon: ``icons(of:origin:)``).
+            if attributes[TranscriptAttribute.room.rawValue] == nil {
+                for index in 0..<count {
+                    glyphs.append(PlacedGlyph(x: Float(origin.x + positions[index].x), y: Float(origin.y - raise - positions[index].y),
+                                              glyph: runGlyphs[index], font: fontID, color: color))
+                }
             }
             if lineHeight > 0, inlineCode != nil, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
                 let range = CTRunGetStringRange(run)
                 var advances = [CGSize](repeating: .zero, count: count)
                 CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
                 let minX = positions[0].x, maxX = positions[count - 1].x + advances[count - 1].width
-                if let last = codeSpans.last, last.end == range.location {
+                let keeps = inlineCode?.led == true ? (attributes[TranscriptAttribute.room.rawValue] as? InlineRoom)?.keeps : nil
+                if let last = codeSpans.last, last.end == range.location, keeps != .next {
                     codeSpans[codeSpans.count - 1].end = range.location + range.length
                     codeSpans[codeSpans.count - 1].maxX = max(last.maxX, maxX)
+                    if keeps == .last { codeSpans[codeSpans.count - 1].corners |= 6 }
                 } else {
-                    codeSpans.append((range.location, range.location + range.length, font, minX, maxX))
+                    let corners: UInt8 = inlineCode?.led == true ? (keeps == .next ? 9 : 0) : 15
+                    codeSpans.append((range.location, range.location + range.length, font, minX, maxX, corners))
                 }
             }
         }
         // One chip per code span on the line, from its glyphs: the layout gave the span its padding as kern
         // (``paddingInlineCode``), so the chip spans the text plus that room, between the neighbours. Not from string
         // offsets: CoreText puts an index's caret halfway into the kern before it, which drew the chip half a pad left.
-        guard let inlineCode else { return }
+        guard let inlineCode, !codeSpans.isEmpty else { return }
         let lineStart = CTLineGetStringRange(line).location
+        // A space a line ends at hangs past its edge: no fill under it.
+        let inked = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
         for span in codeSpans {
-            let startX = span.minX, endX = span.maxX
+            let startX = span.minX, endX = inlineCode.led ? min(span.maxX, inked) : span.maxX
             // A span that starts on an earlier line has no room before it here (CSS `box-decoration-break: slice`).
-            let left = startX - (span.start > lineStart ? inlineCode.padX : 0)
+            let left = startX - (span.start > lineStart && !inlineCode.led ? inlineCode.padX : 0)
             // A page's inline box is as tall as its font's whole-pixel ascent and descent.
             let round = { (side: CGFloat) in wholePixels ? side.rounded() : side }
             let ascent = round(CTFontGetAscent(span.font)), descent = round(CTFontGetDescent(span.font))
             rects.append(PlacedRect(rect: CGRect(x: origin.x + left, y: origin.y - ascent - inlineCode.padY,
                                                  width: endX - left, height: ascent + descent + 2 * inlineCode.padY),
-                                    color: inlineCode.background, radius: Float(inlineCode.radius), corners: 15))
+                                    color: inlineCode.background, radius: Float(inlineCode.radius), corners: span.corners))
+        }
+    }
+
+    /// The icons among a line's words, each in the room its character stands for.
+    static func icons(of line: CTLine, origin: CGPoint) -> [PlacedIcon] {
+        ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).compactMap { run in
+            guard let room = (CTRunGetAttributes(run) as NSDictionary)[TranscriptAttribute.room.rawValue] as? InlineRoom,
+                  let icon = room.icon else { return nil }
+            var at = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
+            return PlacedIcon(rect: CGRect(x: origin.x + at.x, y: origin.y + icon.drop - icon.side, width: icon.side, height: icon.side),
+                              name: icon.name, color: icon.color)
         }
     }
 

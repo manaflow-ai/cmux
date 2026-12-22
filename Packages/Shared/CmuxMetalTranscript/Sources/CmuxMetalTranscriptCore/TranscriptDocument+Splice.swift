@@ -78,6 +78,109 @@ extension TranscriptDocument {
         foldBoxes()
     }
 
+    /// Leaves `range` of item `index` are `new` now: the host that read the reply (``TranscriptItem/leaves``) says what changed
+    /// in it. Blocks drawn as they were keep their layouts and heights, so a chunk of a streamed reply costs its own words,
+    /// and an answer about one paragraph that paragraph. Returns the blocks that went and how many came for them.
+    @discardableResult
+    public func replaceLeaves(ofItem index: Int, _ range: Range<Int>, with new: RichText) -> (blocks: Range<Int>, count: Int)? {
+        guard items.indices.contains(index), let leaves = items[index].leaves?.count, range.upperBound <= leaves else { return nil }
+        let own = itemRange(ofItem: index), still = Self.unchanged(items[index], range, new), level = new.leaves.count == range.count
+        let first = range.lowerBound + (still.leaves.firstIndex(of: false) ?? still.leaves.count)
+        if level, first == range.upperBound { return nil }
+        // The first block of leaf `first`, found by halves, and past its lines that stay.
+        var low = own.lowerBound, high = own.upperBound
+        while low < high {
+            let middle = (low + high) / 2
+            if Int(blocks[middle].extra) >= first { high = middle } else { low = middle + 1 }
+        }
+        defer { foldBoxes() }
+        let start = low + still.lines, old = Array(blocks[start..<own.upperBound])
+        Self.replace(&items[index], range, new)
+        var fresh: [Block] = []
+        BlockScanner.scan(items[index].leaves ?? [], items[index].text, itemIndex: Int32(index), from: first, into: &fresh)
+        fresh.removeFirst(min(still.lines, fresh.count))
+        if fresh.isEmpty, start == own.lowerBound { fresh.append(Block(item: Int32(index), kind: .paragraph, start: 0, end: 0)) }
+        if start == own.lowerBound { fresh[0].flags.insert(.firstInItem) }
+        if !fresh.isEmpty { fresh[fresh.count - 1].flags.insert(.lastInItem) }
+        // By new block: the old one it is drawn the same as.
+        var kept = [Int?](repeating: nil, count: fresh.count), from = 0
+        if level {
+            for (offset, block) in fresh.enumerated() {
+                let leaf = Int(block.extra)
+                while from < old.count, old[from].extra < block.extra { from += 1 }
+                guard from < old.count, old[from].extra == block.extra, leaf >= range.upperBound || still.leaves[leaf - range.lowerBound] else { continue }
+                if old[from].flags == block.flags { kept[offset] = start + from }
+                from += 1
+            }
+        }
+        // A layout under way in the background was of the old words: it does not land on a block that looks the same.
+        if zip(old, fresh).enumerated().contains(where: { kept[$0.offset] != start + $0.offset && Self.same($0.element.0, $0.element.1) }) {
+            revisions[Int32(index), default: 0] &+= 1
+        }
+        lineRuns.forget(item: index, from: max(0, start - 1 - own.lowerBound))
+        let delta = fresh.count - old.count
+        let laid = kept.map { $0.flatMap { cache[$0] } }, was = kept.map { $0.map { (exact: exact[$0], height: heights.height($0)) } }
+        blocks.replaceSubrange(start..<own.upperBound, with: fresh)
+        exact.replaceSubrange(start..<own.upperBound, with: was.map { $0?.exact ?? false })
+        moveLayouts(from: start, oldEnd: own.upperBound, delta: delta)
+        for (offset, laid) in laid.enumerated() { if let laid { cache[start + offset] = laid } }
+        setHeights(start..<own.upperBound, count: fresh.count)
+        for (offset, was) in was.enumerated() { if let was { heights.set(start + offset, was.height) } }
+        if delta != 0 { for later in (index + 1)..<max(index + 1, itemStarts.count) { itemStarts[later] += delta } }
+        // The block before: the item's last no more, or its last now.
+        var touched = start
+        if start > own.lowerBound, blocks[start - 1].flags.contains(.lastInItem) != fresh.isEmpty {
+            touched -= 1
+            if fresh.isEmpty { blocks[touched].flags.insert(.lastInItem) } else { blocks[touched].flags.remove(.lastInItem) }
+            markStale(touched)
+            heights.set(touched, estimate(touched))
+        }
+        var tail = 0
+        while tail < kept.count, kept[kept.count - 1 - tail] == own.upperBound - 1 - tail { tail += 1 }
+        return (touched..<(own.upperBound - tail), start - touched + fresh.count - tail)
+    }
+
+    /// By leaf of `range`, whether `new` has the same one in its place (only as far as the first that differs when their
+    /// number does); and how many lines of the first one that differs stay (a fence that grew).
+    private static func unchanged(_ item: TranscriptItem, _ range: Range<Int>, _ new: RichText) -> (leaves: [Bool], lines: Int) {
+        guard let leaves = item.leaves else { return ([], 0) }
+        return item.text.withUnsafeBufferPointer { old in
+            new.text.withUnsafeBufferPointer { fresh in
+                /// How many bytes both start with.
+                func common(_ a: RichLeaf, _ b: RichLeaf) -> Int {
+                    let count = min(a.end - a.start, b.end - b.start)
+                    guard count > 0, let left = old.baseAddress, let right = fresh.baseAddress else { return 0 }
+                    if memcmp(left + a.start, right + b.start, count) == 0 { return count }
+                    return (0..<count).first { old[a.start + $0] != fresh[b.start + $0] } ?? count
+                }
+                var same: [Bool] = [], lines = 0, met = false
+                for (offset, place) in range.enumerated() where offset < new.leaves.count {
+                    let a = leaves[place], b = new.leaves[offset], frames = a.frames(as: b), length = a.end - a.start
+                    let equal = frames && length == b.end - b.start && common(a, b) == length
+                    same.append(equal)
+                    guard !equal, !met else { continue }
+                    met = true
+                    if frames, case .code = a.kind {
+                        for byte in old[a.start..<a.start + common(a, b)] where byte == 0x0A { lines += 1 }
+                    }
+                    if new.leaves.count != range.count { break }
+                }
+                return (same, lines)
+            }
+        }
+    }
+
+    /// Puts `new` in the place of `item`'s leaves, moving its words rather than copying them.
+    private static func replace(_ item: inout TranscriptItem, _ range: Range<Int>, _ new: RichText) {
+        var rich = RichText()
+        swap(&rich.text, &item.text)
+        rich.leaves = item.leaves ?? []
+        item.leaves = nil
+        rich.replace(range, with: new)
+        item.leaves = rich.leaves
+        swap(&rich.text, &item.text)
+    }
+
     /// The kept layouts at their blocks' new places; those of blocks `start ..< oldEnd` are dropped.
     private func moveLayouts(from start: Int, oldEnd: Int, delta: Int) {
         if delta == 0 {
