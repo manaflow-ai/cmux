@@ -31,7 +31,7 @@ extension MacAgentPanePresenter {
         let closes = !open || !joined && (folded || context.itemLength == 0)
         let outer = CGRect(x: col.left, y: top, width: width, height: (file?.height ?? top + head) - top)
         let inner = CGRect(x: col.left + 1, y: top + 1, width: outer.width - 2, height: outer.height - (closes ? 2 : 1))
-        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: 10, corners: closes ? 15 : 3),
+        var rects = [PlacedRect(rect: outer, color: MacColor.cardRing.index, radius: 10, corners: closes ? 15 : 3),
                      PlacedRect(rect: inner, color: MacColor.editCard.index, radius: 9, corners: closes ? 15 : 3)]
         rects += file?.rects ?? []
         let mid = top + head / 2

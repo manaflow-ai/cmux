@@ -86,6 +86,28 @@ struct ShellCardWordsTests {
         #expect(try #require(beside.lines.map(PaneTableTests.right).max()) < corner.minX)
     }
 
+    /// Another call's card in a 612 px column, as measured on the page: its lines 12 in and wrapping before 536, hanging 14.45;
+    /// Wrap lines from 548 to 574, 4 under the card's top; unwrapped, the lines are cut at 548.
+    @Test func anotherCallsCardIsThePages() throws {
+        let long = String(repeating: "oak ash elm ", count: 60), width: CGFloat = 658, left: CGFloat = 30
+        let head = try Self.header(Self.call(output: long, command: nil), width: width)
+        let card = try #require(head.rects.first { $0.color == MacColor.cardRing.index }).rect
+        #expect(card.minX == left && card.width == 612)
+        #expect(head.controls.first { $0.action == "wrap" }?.rect == CGRect(x: left + 548, y: card.minY + 4, width: 26, height: 26))
+        func line(wraps: Bool) throws -> LaidBlock {
+            let document = TranscriptDocument(metrics: .mac, width: width, presenter: MacAgentPanePresenter())
+            document.setItems([Self.call(output: long, command: nil, wraps: wraps)])
+            return document.laidBlock(try #require((0..<document.blockCount).first { document.blocks[$0].kind == .toolLine })).block
+        }
+        let wrapped = try line(wraps: true), rows = Dictionary(grouping: wrapped.glyphs) { $0.y.rounded() }.sorted { $0.key < $1.key }
+        let starts = rows.compactMap { $0.value.map(\.x).min().map(CGFloat.init) }
+        #expect(starts.count > 2 && abs(starts[0] - (left + 12)) < 2)
+        #expect(starts.dropFirst().allSatisfy { abs($0 - starts[0] - 14.45) < 0.5 }, "\(starts)")
+        #expect(try #require(wrapped.lines.map(PaneTableTests.right).max()) <= left + 536.5)
+        let box = try #require(try line(wraps: false).sideways).rect
+        #expect(box.minX == left && box.maxX == left + 548)
+    }
+
     /// Wrap lines shows while the pointer is on the card, its row over it aside, and takes a press over the lines under it.
     @Test(arguments: ["measure oak", nil])
     func wrapLinesShowsOnTheCard(command: String?) throws {

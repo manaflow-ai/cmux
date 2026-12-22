@@ -37,10 +37,10 @@ extension MacAgentPanePresenter {
         func band(_ y: CGFloat, _ height: CGFloat, _ color: MacColor) -> PlacedRect {
             PlacedRect(rect: CGRect(x: frame.left, y: top + head + y, width: frame.right - frame.left, height: height), color: color.index)
         }
-        var rects = [band(-1, 1, .editCardRing)]
+        var rects = [band(-1, 1, .cardRing)]
         // In the edited-files card the row covers the card's ring.
         if frame.shared, !folded || flags.contains("j") { rects.append(band(0, 32, .editCard)) }
-        if !folded { rects.append(band(31, 1, .editCardRing)) }
+        if !folded { rects.append(band(31, 1, .cardRing)) }
         // A row of its own reads the page's words for the file; an edited-files card of one file, its path.
         let path = Self.editPath(item), name = MacAgentPaneMarks.isFile(item) ? parts.first.map(String.init) ?? path : path
         func laid(_ string: String, _ color: MacColor) -> TextLayout {
@@ -127,7 +127,7 @@ extension MacAgentPanePresenter {
         let corners: UInt8 = (opens ? 3 : 0) | (closes ? 12 : 0), radius: Float = frame.shared ? 10 : 12
         let inner = CGRect(x: outer.minX + 1, y: top + (opens ? 1 : 0), width: outer.width - 2,
                            height: height - (opens ? 1 : 0) - (closes ? 1 : 0))
-        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: corners == 0 ? 0 : radius, corners: corners),
+        var rects = [PlacedRect(rect: outer, color: MacColor.cardRing.index, radius: corners == 0 ? 0 : radius, corners: corners),
                      PlacedRect(rect: inner, color: MacColor.editCard.index, radius: corners == 0 ? 0 : radius - 1, corners: corners)]
         if let line = frame.hairline {
             // Down the room over and under the card too.

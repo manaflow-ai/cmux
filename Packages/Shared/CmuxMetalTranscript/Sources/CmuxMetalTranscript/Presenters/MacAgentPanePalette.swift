@@ -4,10 +4,11 @@ import CmuxMetalTranscriptCore
 /// `AgentPaneTheme.swift` over cmux's default "Apple System Colors" themes), resolved over the page background.
 /// Indices start after `ColorRole` so the renderer's own roles (selection, scroll indicator) keep theirs.
 enum MacColor: UInt8, CaseIterable {
+    /// `cardRing`: every card's 1 px ring and the rules inside it (`--ds-surface-card-line`: the ink at 10% over the fill).
     case text = 64, muted, activity, inlineCodeBackground, card, cardRing, codeText, codeActions, bubble, link
     case rule, strongRule, tableRule, diffAddLine, diffDeleteLine, diffAddText, diffDeleteText, diffAddCount, diffDeleteCount
     case failure, comment, string, constant, keyword, function, type, tag, imageOutline
-    case editCard, editCardRing, editBox, editAdd, editDelete, controlHover, controlPressed
+    case editCard, editBox, editAdd, editDelete, controlHover, controlPressed
     /// An error card's buttons: the primary's fill, its hover, its ink; the others' 1 px line.
     case actionFill, actionFillHover, actionInk, controlLine
     /// The selection fill fit to the surfaces under its ends (MacAgentPaneSelection), by surface set: bit 0 the page,
@@ -15,8 +16,6 @@ enum MacColor: UInt8, CaseIterable {
     case selection2, selection3, selection4, selection5, selection6, selection7
     /// Shiki's `list` role (`punctuation.definition.list`, ANSI slot 9: #FF453A reads on both cards unlifted).
     case listMark
-    /// A Shell card's ring and its command's rule (`--cv-look-card-ring`, `--ds-surface-card-line`; measured).
-    case shellLine
     /// Another agent's name chip (`--cv-chip-bg`, `--cv-chip-ink`) and the five sender tones' ink (agentTones.ts,
     /// subagents.css `--agent-tone-ink`).
     case agentTag, agentTagInk, tone0, tone1, tone2, tone3, tone4
@@ -45,26 +44,26 @@ enum MacAgentPanePalette {
         colors[Int(ColorRole.imageFill.rawValue)] = dark ? RGBA(hex: 0x272727) : RGBA(hex: 0xF4F5F5)
         let table: [MacColor: UInt32] = dark ? [
             .text: 0xFFFFFF, .muted: 0xAAAAAA, .activity: 0xA1A1A1, .inlineCodeBackground: 0x303030, .card: 0x272727,
-            .cardRing: 0x353535, .codeText: 0xE9E9E9, .codeActions: 0xCECECE, .bubble: 0x3E3E3E, .link: 0x53A0FF,
+            .cardRing: 0x3D3D3D, .codeText: 0xE9E9E9, .codeActions: 0xCECECE, .bubble: 0x3E3E3E, .link: 0x53A0FF,
             .rule: 0x303030, .strongRule: 0x424242, .tableRule: 0x323232, .diffDeleteGap: 0x563D3B,
             .diffAddText: 0x33A945, .diffDeleteText: 0xDD7B75, .diffAddCount: 0x47DB5D, .diffDeleteCount: 0xFF6F67,
             .failure: 0xFF5F56, .comment: 0x979797, .string: 0x33A945, .constant: 0xCDAC08, .keyword: 0xB882D3,
             .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3A3A3A,
-            .editCard: 0x272727, .editCardRing: 0x3D3D3D, .editBox: 0x383838, .editAdd: 0x47B258, .editDelete: 0xE08882,
+            .editCard: 0x272727, .editBox: 0x383838, .editAdd: 0x47B258, .editDelete: 0xE08882,
             .controlHover: 0x2F2F2F, .controlPressed: 0x3A3A3A,
             .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF453A,
-            .shellLine: 0x3D3D3D, .messageRing: 0x414141, .messageCopy: 0x626262,
+            .messageRing: 0x414141, .messageCopy: 0x626262,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
-            .cardRing: 0xE5E6E6, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
+            .cardRing: 0xDBDCDC, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
             .rule: 0xEAEBEB, .strongRule: 0xD5D6D6, .tableRule: 0xE7E8E8, .diffDeleteGap: 0xECD1D0,
             .diffAddText: 0x1E832E, .diffDeleteText: 0xCC372E, .diffAddCount: 0x1B7429, .diffDeleteCount: 0xBC332B,
             .failure: 0xD13930, .comment: 0x464646, .string: 0x1E832E, .constant: 0x877205, .keyword: 0x9647BF,
             .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xE0E1E1,
-            .editCard: 0xF4F5F5, .editCardRing: 0xDBDCDC, .editBox: 0xE0E1E1, .editAdd: 0x1B752A, .editDelete: 0xB83129,
+            .editCard: 0xF4F5F5, .editBox: 0xE0E1E1, .editAdd: 0x1B752A, .editDelete: 0xB83129,
             .controlHover: 0xEFF0F0, .controlPressed: 0xE0E1E1,
             .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xFF453A,
-            .shellLine: 0xE0E1E1, .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
+            .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // Solved from the page's pixels over the card and over its ring (verify on 26550e7).

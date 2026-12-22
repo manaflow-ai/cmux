@@ -117,9 +117,7 @@ extension MacAgentPanePresenter {
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + 12, top: first ? 8 : 0,
                                            width: col.right - left - 24, lineHeight: .fixed(18), wrap: true)
         let bottom = (text.bottom + (last ? 8 : 0)).rounded(.up)
-        var slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
-        // `.cv-tool-output`'s ring is the card line (the ink at 10% over the card), as a Shell card's: 61 on dark.
-        slice[0].color = MacColor.shellLine.index
+        let slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
         return finish(text, height: bottom + (last ? 7 : 0), rects: slice)
     }
 }

@@ -75,10 +75,10 @@ extension MacAgentPanePresenter {
         }
         let foot = exit?.bottom ?? (hasOutput ? ruleY : commandLine.bottom)
         let bottom = foot + (hasOutput ? 8 : 12)
-        var rects = shellSlice(CGRect(x: col.left, y: cardTop, width: col.right - col.left, height: bottom - cardTop),
-                               top: true, bottom: !hasOutput)
+        var rects = card(CGRect(x: col.left, y: cardTop, width: col.right - col.left, height: bottom - cardTop),
+                         top: true, bottom: !hasOutput)
         if hasOutput || exit != nil {
-            rects.append(PlacedRect(rect: CGRect(x: left, y: ruleY, width: width, height: 1), color: MacColor.shellLine.index))
+            rects.append(PlacedRect(rect: CGRect(x: left, y: ruleY, width: width, height: 1), color: MacColor.cardRing.index))
         }
         return (hasOutput ? bottom : bottom + 8, title.glyphs + beside + commandLine.glyphs + (exit?.glyphs ?? []), rects, icons,
                 controls)
@@ -99,7 +99,7 @@ extension MacAgentPanePresenter {
         let top = rowBottom + 8
         // Deep enough for its round corners: the lines' own slices go on over it.
         let rects = card(CGRect(x: col.left, y: top, width: col.right - col.left, height: 24), top: true, bottom: false)
-        return (top + 8, rects, MacAgentPaneMarks.output(item).wraps.map { wrapButton(at: CGPoint(x: col.right - 52, y: top + 17), wraps: $0) })
+        return (top + 8, rects, MacAgentPaneMarks.output(item).wraps.map { wrapButton(at: CGPoint(x: col.right - 51, y: top + 17), wraps: $0) })
     }
 
     public func keepsLane(_ item: TranscriptItem) -> Bool {
@@ -113,12 +113,12 @@ extension MacAgentPanePresenter {
     }
 
     /// A Shell card's lines run between its paddings; any other output's to its card's edges, short of its corner button's
-    /// column (32 of padding, then 26 of button and 7 beside it). One taller than its box (`boxed`) keeps 8 more at its right
+    /// column (32 of padding, then 26 of button and 6 beside it). One taller than its box (`boxed`) keeps 8 more at its right
     /// for the scrollbar, which takes them whether it shows or not (scrollers.ts `::-webkit-scrollbar`).
     static func outputFrame(shell: Bool, wraps: Bool?, boxed: Bool, col: Column) -> OutputFrame {
         let bar: CGFloat = boxed ? 8 : 0
         if shell { return OutputFrame(left: col.left + 12, right: col.right - 12 - bar, pad: 0) }
-        return OutputFrame(left: col.left, right: col.right - (wraps == nil ? 0 : 65) - bar, pad: 12)
+        return OutputFrame(left: col.left, right: col.right - (wraps == nil ? 0 : 64) - bar, pad: 12)
     }
 
     /// One line of an output, 12/18 mono muted: `.cv-line`, hanging 2ch under itself where it wraps.
@@ -155,8 +155,7 @@ extension MacAgentPanePresenter {
             foot = shell ? foot + lane : lane
         }
         let outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + foot)
-        return finish(text, height: outer.height + (last ? 8 : 0), rects: shell ? shellSlice(outer, top: false, bottom: last) : card(outer, top: false, bottom: last),
-                      sideways: box)
+        return finish(text, height: outer.height + (last ? 8 : 0), rects: card(outer, top: false, bottom: last), sideways: box)
     }
 
     /// The room under a shell's unwrapped output for the thumb: while a line runs past the box, and all the while its command
@@ -283,15 +282,6 @@ extension MacAgentPanePresenter {
             tabs = 0
         }
         return false
-    }
-
-    /// A slice of the card: `.cv-shell`'s 1 px inset ring (`--cv-look-card-ring`) around the card fill, radius 12.
-    private func shellSlice(_ outer: CGRect, top: Bool, bottom: Bool) -> [PlacedRect] {
-        let corners: UInt8 = (top ? 3 : 0) | (bottom ? 12 : 0)
-        let inner = CGRect(x: outer.minX + 1, y: outer.minY + (top ? 1 : 0), width: outer.width - 2,
-                           height: outer.height - (top ? 1 : 0) - (bottom ? 1 : 0))
-        return [PlacedRect(rect: outer, color: MacColor.shellLine.index, radius: corners == 0 ? 0 : 12, corners: corners),
-                PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : 11, corners: corners)]
     }
 
     /// A wrapped command or output line's hang (`.cv-line`: `padding-inline-start: 2ch; text-indent: -2ch`): two of
