@@ -200,9 +200,12 @@ impl Brain {
                         .model_catalog(turn_harness, &[])
                         .ok()
                         .and_then(|catalog| {
-                            let id = choice
-                                .model
-                                .clone()
+                            // A speed-only edit inherits the same host model as the next
+                            // turn. Switching harnesses drops that model in resolve_engine.
+                            let engine = self.resolve_engine(&choice);
+                            let id = self
+                                .configured_turn_model(&engine)
+                                .cloned()
                                 .or_else(|| catalog.default_model(turn_harness));
                             model_fast(catalog.models(turn_harness), id.as_deref())
                         })
@@ -302,6 +305,18 @@ impl Brain {
         self.engine_answer(&choice, &probe, &direct, harnesses)
     }
 
+    fn configured_turn_model<'a>(
+        &'a self,
+        engine: &'a crate::engine::TurnEngine,
+    ) -> Option<&'a String> {
+        engine.model.as_ref().or_else(|| {
+            self.settings
+                .codex_default_model
+                .as_ref()
+                .filter(|_| self.family_of(&engine.harness) == crate::acpmux::Family::Codex)
+        })
+    }
+
     fn engine_answer(
         &self,
         choice: &EngineChoice,
@@ -341,7 +356,6 @@ impl Brain {
         // until a turn runs on it.
         let family = self.family_of(&engine.harness);
         let codex_default = family == crate::acpmux::Family::Codex && engine.model.is_none();
-        let profile = s.codex_default_model.as_ref().filter(|_| codex_default);
         // Each host installs a fresh private profile. A previous host's
         // receipt or one before a model-less answer cannot name its default.
         // Keep the full turn history in the recent list above.
@@ -360,7 +374,9 @@ impl Brain {
         };
         let served_model =
             served_model(receipts, &engine.harness, engine.model.as_deref(), &models);
-        let effective = served_model.as_ref().or(engine.model.as_ref()).or(profile);
+        let effective = served_model
+            .as_ref()
+            .or_else(|| self.configured_turn_model(&engine));
         if choice.model.is_none()
             && let Some(model) = effective
         {
