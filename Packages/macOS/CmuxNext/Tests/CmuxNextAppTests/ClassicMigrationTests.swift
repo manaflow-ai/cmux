@@ -450,6 +450,28 @@ struct ClassicMigrationTests {
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
     }
 
+    /// A half-made workspace the person has started something in since is never closed: the next launch makes the
+    /// workspace again beside it.
+    @Test func aHalfMadeWorkspaceSomeoneWorksInIsNotClosed() async throws {
+        let mac = try Mac()
+        let key = ClassicTestHome.pinnedKey
+        _ = try await launch(mac) { services in
+            var ledger = try mac.readLedger()
+            let half = try #require(ledger.workspaces[key]?.nextWorkspace)
+            ledger.state = "inProgress"
+            ledger.workspaces[key]?.stage = "created"
+            try ledger.write(mac.migration)
+            let store = services.daemon.store
+            let tab = try #require(store.workspace(id: half)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            tab.applyState(nil, progress: nil, commandSinceMs: 1_000)
+            let resume = try await Self.relaunch(services)
+            #expect(resume.decision == .resume && resume.opened.count == 1 && resume.opened != [half], "\(resume)")
+            #expect(store.workspace(id: half) != nil, "the workspace in use was closed")
+        }
+        let ledger = try mac.readLedger()
+        #expect(ledger.state == "completed" && ledger.workspaces[key]?.stage == "done", "\(ledger)")
+    }
+
     /// A terminal whose shell ends at once (a broken login file) costs its own tab, never the workspace: the import
     /// used to fail on the changed layout and leave the workspace half made, and the next launch closed it, ending
     /// whatever the person had started in it since.

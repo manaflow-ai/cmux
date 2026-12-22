@@ -359,6 +359,15 @@ fn a_crashed_classics_scrollback_comes_from_its_checkpoints_and_a_quit_saves_own
     let tabs =
         snapshot.windows[0].workspaces[0].layout.tabs().into_iter().cloned().collect::<Vec<_>>();
     assert_eq!((tabs[0].scrollback.as_deref(), tabs[1].scrollback.as_deref()), (None, Some("own")));
+
+    // A quit save whose only scrollback is too big to bring is still a quit save: no older text returns.
+    let quit = session(json!([{"stableId": "w", "panels": [
+        terminal(PANEL_A, json!({})),
+        terminal(PANEL_B, json!({"scrollback": "x".repeat(4 * 1024 * 1024 + 1)})),
+    ]}]));
+    std::fs::write(&file, &quit).unwrap();
+    let snapshot = decode::read_file(&file, "/h").unwrap().unwrap();
+    assert!(snapshot.windows[0].workspaces[0].layout.tabs().iter().all(|t| t.scrollback.is_none()));
     assert_eq!(
         decode::checkpoint_folder(
             &root.path().join("cmux/session-history/session-com.cmuxterm.app-1-w1.json")

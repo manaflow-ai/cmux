@@ -34,6 +34,8 @@ pub struct Budget {
     layout_nodes: usize,
     json_nodes: usize,
     scrollback_bytes: usize,
+    /// Whether a scrollback was too big to bring: the save carried its own all the same.
+    pub dropped_scrollback: bool,
 }
 
 impl Budget {
@@ -47,6 +49,7 @@ impl Budget {
         if fits {
             self.scrollback_bytes += length;
         }
+        self.dropped_scrollback |= !fits;
         fits
     }
 }

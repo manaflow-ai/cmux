@@ -167,7 +167,9 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     let mut all_containers = all.clone();
     all_containers.extend(docks.iter().flatten().copied());
     let mut scrollback = Checkpoints {
-        folder: checkpoints.filter(|_| !carries_scrollback(&all_containers)).map(Path::to_path_buf),
+        folder: checkpoints
+            .filter(|_| !budget.dropped_scrollback && !carries_scrollback(&all_containers))
+            .map(Path::to_path_buf),
         spent: 0,
     };
     let clues: Vec<names::Clues> =
