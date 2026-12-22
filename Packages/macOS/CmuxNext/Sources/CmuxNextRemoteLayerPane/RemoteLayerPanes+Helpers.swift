@@ -342,18 +342,19 @@ extension RemoteLayerPanes {
         return ["error": "tab \(tab) has no picture: \(why)", "code": "no_picture", "tab": tab, "phase": phase]
     }
 
-    /// `image` as a PNG, in base64, made off the main actor: a pane's picture can be megapixels.
     /// `image` over a fill of `ground`, the size of `image`: a helper's picture with what cmux draws under its pane.
     nonisolated static func composite(_ image: CGImage, over ground: CGColor) -> CGImage? {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.setFillColor(ground)
         context.fill(rect)
         context.draw(image, in: rect)
         return context.makeImage()
     }
+
+    /// `image` as a PNG, in base64, made off the main actor: a pane's picture can be megapixels.
 
     @concurrent nonisolated static func encoded(_ image: CGImage) async -> String? {
         let data = NSMutableData()
