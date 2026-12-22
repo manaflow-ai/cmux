@@ -1,19 +1,5 @@
 import Foundation
 
-/// What one scope of storage takes (PROTOCOL.md, "Instances and storage"). cmux refuses a write past them; the SDK
-/// refuses it first, so one large value never undoes others saved with it.
-public struct RemoteLayerStorageLimits {
-    public init() {}
-    /// Bytes of one key (UTF-8), at least 1.
-    public static let key = 256
-    /// Bytes of one value, as JSON.
-    public static let value = 64 * 1024
-    /// Bytes of all keys and values of one tab.
-    public static let instance = 256 * 1024
-    /// Bytes of all keys and values a helper's tabs share.
-    public static let shared = 1024 * 1024
-}
-
 extension RemoteLayerMessage {
     /// Whose values they are: one tab's (``instance``), or every tab's of the helper (``shared``).
     public enum StorageScope: String, Codable, Sendable, CaseIterable {
@@ -24,7 +10,8 @@ extension RemoteLayerMessage {
     ///
     /// `directory`: a folder of the scope's own for larger data, already made. `persistent` false: nothing is kept
     /// (`values` is empty, there is no folder, and cmux answers a write as refused); `reason` then says why: `preview`
-    /// (a new build the person has not chosen to use), `no_instance` (the tab has no lasting identity) or `unavailable`.
+    /// (a new build the person has not chosen to use), `no_instance` (the tab has no lasting identity), `incognito` (a tab
+    /// of an incognito workspace) or `unavailable`.
     public struct StorageContents: Codable, Equatable, Sendable {
         public var values: [String: RemoteLayerJSON]
         public var directory: String?

@@ -16,20 +16,28 @@ public import Foundation
 ///
 /// Reads and writes are local and immediate. Writes go to cmux together at the end of the run loop's turn, all or
 /// none, and what is not sent yet goes when cmux ends the helper; one refused is undone and told to ``onError``. A value
-/// is at most 64 KiB of JSON, a tab's together 256 KiB and the shared ones 1 MiB (``RemoteLayerStorageLimits``): keep
+/// is at most 64 KiB of JSON, a tab's together 256 KiB and the shared ones 1 MiB (``capacity``): keep
 /// images, databases and other large data in ``directory``.
 ///
 /// Without a cmux that keeps it (``isPersistent`` false: an older cmux, a new build in Preview) everything works in
 /// memory and is gone with the process.
 @MainActor
 public final class RemoteLayerStorage: ObservableObject {
+    /// Bytes of one key (UTF-8), at least 1. cmux refuses a write past its limits; this refuses it first, so one large
+    /// value never undoes others saved with it.
+    public static let maxKeyBytes = 256
+    /// Bytes of one value, as JSON.
+    public static let maxValueBytes = 64 * 1024
+    /// Bytes of all keys and values here.
+    public var capacity: Int { (scope == .shared ? 1024 : 256) * 1024 }
+
     public let scope: RemoteLayerMessage.StorageScope
     /// Whether cmux keeps what is saved here. False until cmux said what the scope holds.
     public private(set) var isPersistent = false
     /// cmux said what the scope holds. A view made before that (``RemoteLayerHelper/init(name:view:)`` makes its one
     /// before cmux connects) hears it by ``observe(_:_:)``.
     public private(set) var isLoaded = false
-    /// Why nothing is kept, when it is not: `preview`, `no_instance` or `unavailable`.
+    /// Why nothing is kept, when it is not: `preview`, `no_instance`, `incognito` or `unavailable`.
     public private(set) var temporaryReason: String?
     /// A write was refused, and undone. `code`: `value_too_large`, `storage_full`, `key_invalid`, `value_invalid`, or
     /// cmux's own.
@@ -133,21 +141,20 @@ public final class RemoteLayerStorage: ObservableObject {
 
     private func put(_ value: CmuxJSON, for key: String) {
         guard (values[key] ?? .null) != value else { return }
-        guard !key.isEmpty, key.utf8.count <= RemoteLayerStorageLimits.key else {
-            return refuse("key_invalid", "a key is 1 to \(RemoteLayerStorageLimits.key) bytes")
+        guard !key.isEmpty, key.utf8.count <= Self.maxKeyBytes else {
+            return refuse("key_invalid", "a key is 1 to \(Self.maxKeyBytes) bytes")
         }
         var size = 0
         if !value.isNull {
             guard let bytes = Self.data(value)?.count else { return refuse("value_invalid", "the value of \(key) cannot be written as JSON") }
-            guard bytes <= RemoteLayerStorageLimits.value else {
+            guard bytes <= Self.maxValueBytes else {
                 return refuse("value_too_large", "the value of \(key) is larger than 64 KiB; keep it in the storage's folder")
             }
             size = key.utf8.count + bytes
         }
-        let limit = scope == .shared ? RemoteLayerStorageLimits.shared : RemoteLayerStorageLimits.instance
         let old = sizes[key] ?? 0
-        guard size <= old || used - old + size <= limit else {
-            return refuse("storage_full", "this storage is full (\(limit / 1024) KiB); keep larger data in its folder")
+        guard size <= old || used - old + size <= capacity else {
+            return refuse("storage_full", "this storage is full (\(capacity / 1024) KiB); keep larger data in its folder")
         }
         objectWillChange.send()
         hold(value, for: key)
