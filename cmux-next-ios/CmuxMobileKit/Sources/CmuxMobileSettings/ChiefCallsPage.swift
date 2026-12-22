@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxMobileRealtime
 import CmuxSpinner
 import SwiftUI
@@ -19,6 +20,8 @@ struct ChiefCallsPage: View {
     let preferences: VoiceCallPreferences
     /// Starts a call (the shell's launcher); nil where calls can't start.
     let callChief: (() -> Void)?
+    /// Calls from Chief; nil where they can't ring.
+    var incoming: ChiefIncomingCallSettings?
     @State private var draft = ""
     @State private var replacing = false
     @State private var confirmsRemove = false
@@ -58,6 +61,27 @@ struct ChiefCallsPage: View {
                         .foregroundStyle(theme.colors.success)
                     }
                     .accessibilityIdentifier("settings.chiefCalls.call")
+                }
+            }
+
+            if let incoming {
+                Section {
+                    Toggle(isOn: $preferences.callsWhenNeeded) { SettingsLabel("Calls from Chief") }
+                        .accessibilityIdentifier("settings.chiefCalls.incoming")
+                        .onChange(of: preferences.callsWhenNeeded) { _, on in
+                            // A Lock Screen can't ask for the microphone: ask now.
+                            guard on else { return }
+                            Task { if await !incoming.allowMicrophone() { preferences.callsWhenNeeded = false } }
+                        }
+                    Button {
+                        Task { if await incoming.allowMicrophone() { incoming.tryIt() } }
+                    } label: { SettingsLabel("Call Me in 5 Seconds", action: "phone.arrow.down.left") }
+                        .disabled(!keys.hasKey)
+                        .accessibilityIdentifier("settings.chiefCalls.tryIncoming")
+                } header: {
+                    Text("Incoming calls")
+                } footer: {
+                    Text(incomingFooter)
                 }
             }
 
@@ -103,6 +127,12 @@ struct ChiefCallsPage: View {
             Text("Chief calls stop working on this \(CmuxMobileDevice.name) until you add a key again.")
         }
         .accessibilityIdentifier("settings.chiefCalls")
+    }
+
+    private var incomingFooter: String {
+        let what = String(localized: "Chief calls this \(CmuxMobileDevice.name) when an agent asks a question or needs permission, at most every 5 minutes. A Focus silences it.")
+        guard !BuildCapabilities.current.push else { return what }
+        return what + " " + String(localized: "This build can’t get calls after iOS suspends cmux, shortly after you leave it.")
     }
 
     private var keyField: some View {
@@ -205,6 +235,19 @@ struct ChiefCallsPage: View {
                 replacing = false
             }
         }
+    }
+}
+
+/// Calls from Chief, as the app's voice module offers them (Release builds carry none).
+public struct ChiefIncomingCallSettings {
+    /// Asks for the microphone when it was never asked; whether it is allowed.
+    let allowMicrophone: @MainActor () async -> Bool
+    /// Chief calls this phone in a few seconds.
+    let tryIt: @MainActor () -> Void
+
+    public init(allowMicrophone: @escaping @MainActor () async -> Bool, tryIt: @escaping @MainActor () -> Void) {
+        self.allowMicrophone = allowMicrophone
+        self.tryIt = tryIt
     }
 }
 

@@ -43,6 +43,17 @@ public final class ChiefLiveCall {
     /// Chief messages already passed to (or present before) the call.
     @ObservationIgnored private var seenChiefMessages: Set<String> = []
     @ObservationIgnored private var toolbox: ChiefCallToolbox?
+    /// Shows a workspace or a screen (the signed-in shell).
+    @ObservationIgnored public var navigator: ChiefCallNavigator?
+    #if DEBUG
+    /// The call in the phone's own call system (CallKit).
+    @ObservationIgnored private lazy var provider = CallKitCallProvider()
+    @ObservationIgnored private lazy var phone = makePhone()
+    /// The Chief being called, from the tap to the system's go-ahead.
+    @ObservationIgnored private var dialing: ChiefSession?
+    /// What an incoming call is about, told to Chief's voice when it is answered.
+    @ObservationIgnored private var ringingAbout: String?
+    #endif
 
     public init(sources: ChiefSources = .shared, keys: OpenAIKeyModel = .shared,
                 preferences: VoiceCallPreferences = .shared) {
@@ -58,10 +69,7 @@ public final class ChiefLiveCall {
         if accountID != self.accountID {
             self.accountID = accountID
             keys.selectAccount(accountID)
-            if let session, !session.hasEnded { session.hangUp() }
-            session = nil
-            chief = nil
-            toolbox = nil
+            close()
             #if DEBUG
             // Simulator verification: CMUX_MOBILE_CALL_SEED_KEY stores that key unchecked (the real
             // WebRTC path against OpenAI); the scripted demo call stores a placeholder that only
@@ -96,19 +104,54 @@ public final class ChiefLiveCall {
             chief = nil
             toolbox = nil
         }
+        guard store != nil, keys.hasKey else { return false }
+        // Asked for already: the system is about to start it, or it is ringing.
+        guard phone.call == nil, dialing == nil else { return true }
         let target = requested ?? sources.primary
+        dialing = target
+        let name = ChiefCallToolbox.name(of: target)
+        // task-owner: one request to the phone's call system, answered at once
+        Task { [weak self] in
+            guard let self else { return }
+            let placed = await self.phone.place(name: name)
+            // The system won't take the call (or has no call system): it runs in the app alone.
+            if !placed, self.dialing === target { self.begin(target, system: nil) }
+            self.dialing = nil
+        }
+        return true
+        #else
+        // Release has no microphone (``VoiceBuild``): no call, no microphone prompt, no Settings page.
+        return true
+        #endif
+    }
+
+    #if DEBUG
+    /// Opens the call to `target`. `system` is the phone's call it belongs to; nil without one.
+    @discardableResult
+    private func begin(_ target: ChiefSession, system: SystemCallCoordinator.Call?) -> Bool {
         guard let store, let key = keys.key() else { return false }
         // One audio line at a time: a call ends voice mode.
         AgentVoiceMode.shared.stop()
-        let toolbox = ChiefCallToolbox(chief: target, store: store, userName: userName)
+        let incoming = system?.direction == .incoming
+        if system != nil { ChiefCallAudio.shared.begin(startedInApp: !incoming) }
+        let toolbox = ChiefCallToolbox(chief: target, store: store, userName: userName, navigator: navigator)
+        let opening = ringingAbout.map(VoiceCallSessionConfig.calledAbout) ?? VoiceCallSessionConfig.greeting
+        ringingAbout = nil
         let config = VoiceCallSessionConfig(model: preferences.modelID, voice: preferences.voiceID,
-                                            instructions: toolbox.briefing().instructions(now: Date()))
-        let session = VoiceCallSession(link: makeLink(apiKey: key), toolbox: toolbox, config: config)
+                                            instructions: toolbox.briefing().instructions(now: Date()), opening: opening)
+        let session = VoiceCallSession(link: makeLink(apiKey: key, systemCall: system != nil), toolbox: toolbox, config: config)
+        session.onLive = { [weak self] in self?.phone.connected() }
         session.onEnd = { [weak self, weak session] failure in
-            guard let self, let session, self.session === session, self.isMinimized else { return }
+            ChiefCallAudio.shared.finish()
+            guard let self, let session, self.session === session else { return }
+            self.phone.ended(failed: failure != nil)
+            guard self.isMinimized else { return }
             // Ended while minimized: a failure comes back on screen (what happened, Try Again);
             // a goodbye just closes, and the pill goes away.
             if failure != nil { self.isMinimized = false } else { self.close() }
+        }
+        if system != nil {
+            ChiefCallAudio.shared.onSpeakerRoute = { [weak session] in session?.speakerMoved($0) }
         }
         self.session = session
         self.toolbox = toolbox
@@ -126,10 +169,79 @@ public final class ChiefLiveCall {
             self?.watchChief(for: session, toolbox: toolbox)
         }
         return true
-        #else
-        // Release has no microphone (``VoiceBuild``): no call, no microphone prompt, no Settings page.
-        return true
+    }
+
+    private func makePhone() -> SystemCallCoordinator {
+        let phone = SystemCallCoordinator(provider: provider)
+        phone.onBegin = { [weak self] call in
+            guard let self else { return false }
+            return self.begin(self.dialing ?? self.sources.primary, system: call)
+        }
+        phone.onEnd = { [weak self] _ in
+            // Hung up here, on the Lock Screen or on AirPods; or declined.
+            self?.ringingAbout = nil
+            self?.session?.hangUp()
+        }
+        phone.onMute = { [weak self] in self?.session?.setMuted($0) }
+        phone.onHold = { [weak self] in self?.session?.setHeld($0) }
+        phone.onAudio = { ChiefCallAudio.shared.systemChanged(active: $0) }
+        return phone
+    }
+
+    /// Chief calls the person about `reason`. False when it can't: no key, no microphone (neither
+    /// can be asked for on a Lock Screen), a call already up, or the system won't ring (a Focus).
+    @discardableResult
+    public func ring(about reason: String?, id: UUID = UUID()) async -> Bool {
+        guard canRing, phone.call == nil else { return false }
+        ringingAbout = reason
+        let rang = await phone.ring(name: ChiefCallToolbox.name(of: sources.primary), id: id)
+        if !rang { ringingAbout = nil }
+        return rang
+    }
+
+    /// A VoIP push arrived: iOS requires a call for each one. One that can't be answered (signed
+    /// out, no key, a call already up) rings nobody: it is reported and ended at once.
+    func ringForPush(_ push: ChiefRingPush?) async {
+        let reason = push.map { $0.kind == .question ? "an agent has a question" : "an agent needs permission to go on" }
+        if canRing, await ring(about: reason) { return }
+        let refused = UUID()
+        try? await provider.ring(refused, name: chiefName)
+        provider.reportEnded(refused, .failed)
+    }
+
+    /// Whether an incoming call could be answered now.
+    public var canRing: Bool {
+        store != nil && keys.hasKey && dialing == nil && (session?.hasEnded ?? true)
+            && AVAudioApplication.shared.recordPermission == .granted
+    }
+
+    /// A call is ringing, starting or running.
+    public var isOnCall: Bool { phone.call != nil || dialing != nil || session.map { !$0.hasEnded } == true }
+
+    /// What it was ringing about was answered on the Mac or in the app.
+    public func stopRinging() { phone.stopRinging(.answeredElsewhere) }
+    #endif
+
+    /// Hangs up, as the End button on the Lock Screen does.
+    public func hangUp() {
+        #if DEBUG
+        if phone.call != nil {
+            Task { [phone] in await phone.hangUp() }
+            return
+        }
         #endif
+        if let session, !session.hasEnded { session.hangUp() }
+    }
+
+    /// Mutes here and on the system's call screen together.
+    public func setMuted(_ muted: Bool) {
+        #if DEBUG
+        if phone.call != nil {
+            Task { [phone] in await phone.setMuted(muted) }
+            return
+        }
+        #endif
+        session?.setMuted(muted)
     }
 
     /// The account signed out: hang up, close the screen, forget the account's key.
@@ -140,6 +252,7 @@ public final class ChiefLiveCall {
 
     /// Closes an ended call's screen, or hangs up and closes.
     public func close() {
+        hangUp()
         if let session, !session.hasEnded { session.hangUp() }
         session = nil
         chief = nil
@@ -167,9 +280,9 @@ public final class ChiefLiveCall {
     }
 
     #if DEBUG
-    private func makeLink(apiKey: String) -> any VoiceCallLink {
+    private func makeLink(apiKey: String, systemCall: Bool) -> any VoiceCallLink {
         if let script = ScriptedVoiceCallLink.requested() { return script }
-        return WebRTCVoiceCallLink(apiKey: apiKey, safetyIdentifier: accountID.map(Self.safetyIdentifier))
+        return WebRTCVoiceCallLink(apiKey: apiKey, safetyIdentifier: accountID.map(Self.safetyIdentifier), systemCall: systemCall)
     }
     #endif
 

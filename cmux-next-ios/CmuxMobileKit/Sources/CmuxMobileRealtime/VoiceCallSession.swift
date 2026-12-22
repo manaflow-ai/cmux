@@ -80,6 +80,8 @@ public final class VoiceCallSession: Identifiable {
     @ObservationIgnored private let now: @Sendable () -> Date
     /// Called once when the call ends (the controller brings a minimized call's failure back).
     @ObservationIgnored public var onEnd: (@MainActor (VoiceCallFailure?) -> Void)?
+    /// Called once when the call connects.
+    @ObservationIgnored public var onLive: (@MainActor () -> Void)?
     @ObservationIgnored private var listener: Task<Void, Never>?
     /// A response is being generated (between `response.created` and `response.done`).
     @ObservationIgnored private var activeResponse = false
@@ -151,6 +153,11 @@ public final class VoiceCallSession: Identifiable {
         link.setMicrophoneEnabled(!isMuted && !onHold)
         phase = .live
         connectedAt = now()
+        onLive?()
+        if let opening = config.opening {
+            link.send(RealtimeClientEvent.systemNote(opening).data)
+            requestResponse()
+        }
     }
 
     /// The user hung up.
@@ -168,9 +175,24 @@ public final class VoiceCallSession: Identifiable {
         link.setMicrophoneEnabled(!muted && !onHold)
     }
 
+    /// The call is on hold (another call took over) or back. On hold the microphone is off and
+    /// Chief is quiet; what arrives meanwhile is said when the call comes back.
+    public func setHeld(_ held: Bool) {
+        guard held != onHold else { return }
+        if held { interrupt() }
+        onHold = held
+        link.setMicrophoneEnabled(!isMuted && !held)
+        if !held { flushNotes() }
+    }
+
     public func setSpeaker(_ speaker: Bool) {
         usesSpeaker = speaker
         link.setSpeakerOutput(speaker)
+    }
+
+    /// The sound moved to the speaker or off it on its own (AirPods, the system's Audio button).
+    public func speakerMoved(_ speaker: Bool) {
+        usesSpeaker = speaker
     }
 
     /// Stops Chief mid-sentence (a tap on Chief's avatar).
@@ -210,8 +232,7 @@ public final class VoiceCallSession: Identifiable {
             guard let event = RealtimeServerEvent(data: data) else { return }
             handle(event)
         case let .audioInterrupted(began):
-            onHold = began
-            link.setMicrophoneEnabled(!isMuted && !began)
+            setHeld(began)
         case .closed:
             if !hasEnded { finish(isLive ? .dropped : .network(String(localized: "The connection closed."))) }
         }
@@ -298,10 +319,6 @@ public final class VoiceCallSession: Identifiable {
             guard isLive else { return }
             let result: VoiceCallToolResult
             switch VoiceCallTool.Name(rawValue: call.name) {
-            case .sendToChief:
-                let message = call.argumentObject["message"] as? String ?? ""
-                result = await toolbox.sendToChief(message)
-                needsResponse = true
             case .readChiefMessages:
                 let count = (call.argumentObject["count"] as? Int).map { min(max($0, 1), 20) } ?? 6
                 result = toolbox.readChiefMessages(count: count)
@@ -311,6 +328,13 @@ public final class VoiceCallSession: Identifiable {
                 needsResponse = true
             case .listNeedsAttention:
                 result = toolbox.listNeedsAttention()
+                needsResponse = true
+            case .openWorkspace:
+                result = toolbox.openWorkspace(named: call.argumentObject["name"] as? String ?? "")
+                needsResponse = true
+            case .openScreen:
+                let screen = (call.argumentObject["screen"] as? String).flatMap(VoiceCallScreen.init(rawValue:))
+                result = screen.map(toolbox.openScreen) ?? VoiceCallToolResult(object: ["error": "no such screen"])
                 needsResponse = true
             case .endCall:
                 hangUpAfterSpeech = true
@@ -341,7 +365,7 @@ public final class VoiceCallSession: Identifiable {
     }
 
     private func flushNotes() {
-        guard isLive, !responding, !userSpeaking, !pendingNotes.isEmpty else { return }
+        guard isLive, !onHold, !responding, !userSpeaking, !pendingNotes.isEmpty else { return }
         let notes = pendingNotes
         pendingNotes.removeAll()
         for note in notes {

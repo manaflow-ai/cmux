@@ -7,9 +7,8 @@ import Foundation
 /// OpenAI key or a microphone. `CMUX_MOBILE_CALL_DEMO=1` turns it on;
 /// `CMUX_MOBILE_CALL_DEMO=hold` keeps the call open at the end instead of
 /// saying goodbye. The server events are the Realtime API's own (same JSON
-/// shapes); the tool outputs come from the app's real toolbox, and a
-/// send_to_chief really sends to Chief, whose reply comes back through the
-/// app's Chief watcher. Release and Production builds don't contain it.
+/// shapes); the tool outputs come from the app's real toolbox, and
+/// open_workspace really opens the workspace. Release and Production builds don't contain it.
 @MainActor
 final class ScriptedVoiceCallLink: VoiceCallLink {
     let events: AsyncStream<VoiceCallLinkEvent>
@@ -33,7 +32,6 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
     func open(session: Data) async throws {
         try await pause(.milliseconds(1400)) // the HTTPS offer/answer and DTLS, as a real call takes
         emit(["type": "session.created"])
-        Task { [weak self] in await self?.userTurn() }
     }
 
     func send(_ data: Data) {
@@ -65,10 +63,12 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
     private var lastToolOutput: String?
     private var lastNote: String?
     private var lastTyped: String?
+    /// The most recent workspace's name, from list_workspaces.
+    private var newest: String?
 
     private let userLines = [
         "Hey Chief, what's going on across my workspaces right now?",
-        "Ask Chief to run the simulator tests on the call branch and tell me when they pass.",
+        "Open the most recent one for me.",
     ]
 
     /// The user's next scripted turn: speech, its transcript, then the model's first move.
@@ -90,8 +90,8 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
         try? await pause(.milliseconds(700))
         let call: [String: Any] = turn == 1
             ? ["type": "function_call", "call_id": "call_ws", "name": "list_workspaces", "arguments": "{}"]
-            : ["type": "function_call", "call_id": "call_send", "name": "send_to_chief",
-               "arguments": #"{"message":"Run the iOS simulator tests on the feat-cmux-next-call-chief branch and tell me when they pass."}"#]
+            : ["type": "function_call", "call_id": "call_open", "name": "open_workspace",
+               "arguments": String(decoding: (try? JSONSerialization.data(withJSONObject: ["name": newest ?? ""])) ?? Data(), as: UTF8.self)]
         emit(["type": "response.done", "response": ["status": "completed", "output": [call]]])
     }
 
@@ -103,7 +103,17 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
         var then: (() async -> Void)?
         if let typed = lastTyped {
             lastTyped = nil
-            text = "Got it. You wrote: \(typed). Want me to send that to Chief?"
+            text = "You wrote: \(typed). I can't send that from a call, but I can open the chat for you."
+        } else if let note = lastNote, note.hasPrefix("The call just") {
+            lastNote = nil
+            step = 0
+            text = "Hey, it's Chief. What would you like to know?"
+            then = { [weak self] in await self?.userTurn() }
+        } else if let note = lastNote, note.hasPrefix("You called") {
+            lastNote = nil
+            step = 0
+            text = note.contains("Why you called") ? "Hi, it's Chief. Claude needs you. Want me to open it?" : "Hi, it's Chief."
+            then = { [weak self] in await self?.userTurn() }
         } else if let note = lastNote {
             lastNote = nil
             let reply = note.replacingOccurrences(of: "Chief replied: ", with: "")
@@ -113,7 +123,8 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
             text = workspaceSummary()
             then = { [weak self] in await self?.userTurn() }
         } else {
-            text = "Done. I've asked Chief to run the simulator tests on that branch. I'll tell you as soon as it answers."
+            text = "It's open on your phone."
+            if !holdAtEnd { then = { [weak self] in await self?.goodbye() } }
         }
         try? await speak(text, itemID: "item_chief_\(step)")
         await then?()
@@ -161,8 +172,9 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
         let total = object?["total"] as? Int ?? lines.count
         guard let first = lines.first else { return "I don't see any workspaces on your Macs yet." }
         let name = first.split(separator: ";").first.map(String.init) ?? first
+        newest = name
         let busy = lines.filter { $0.contains("working") }.count
-        return "You have \(total) workspaces. \(busy) of them have agents working, and the most recent is \(name). Want me to have Chief do anything?"
+        return "You have \(total) workspaces. \(busy) of them have agents working, and the most recent is \(name). Want me to open one?"
     }
 
     private func words(_ text: String) -> [String] {

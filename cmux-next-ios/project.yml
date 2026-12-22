@@ -444,7 +444,8 @@ targets:
           plutil -replace NSMicrophoneUsageDescription -string "Record audio messages for Chief and your agents." "$plist"
           plutil -replace NSSpeechRecognitionUsageDescription -string "Turn your voice notes for Chief into text on this device. Audio is not sent for recognition." "$plist"
           # The Action Button Chief call keeps recording while the phone is locked.
-          plutil -replace UIBackgroundModes -json '["audio"]' "$plist"
+          # A Chief call is a CallKit call: iOS rings only for an app with the voip mode.
+          plutil -replace UIBackgroundModes -json '["audio","voip"]' "$plist"
     info:
       path: App/Info.plist
       properties:

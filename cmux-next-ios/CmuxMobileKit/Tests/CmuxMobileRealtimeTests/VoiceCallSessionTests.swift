@@ -44,20 +44,23 @@ final class FakeLink: VoiceCallLink {
 
 @MainActor
 final class FakeToolbox: VoiceCallToolbox {
-    var sentToChief: [String] = []
+    var opened: [String] = []
 
     func briefing() -> VoiceCallBriefing {
         VoiceCallBriefing(chiefName: "Chief", chiefStatus: "Runs on Studio")
     }
 
-    func sendToChief(_ message: String) async -> VoiceCallToolResult {
-        sentToChief.append(message)
-        return VoiceCallToolResult(object: ["status": "sent"], activity: "Sent to Chief: \(message)")
-    }
-
     func readChiefMessages(count: Int) -> VoiceCallToolResult { VoiceCallToolResult(object: ["messages": []]) }
     func listWorkspaces() -> VoiceCallToolResult { VoiceCallToolResult(object: ["workspaces": [["name": "cmux"]]], activity: "Checked workspaces") }
     func listNeedsAttention() -> VoiceCallToolResult { VoiceCallToolResult(object: ["waiting": []]) }
+    func openWorkspace(named name: String) -> VoiceCallToolResult {
+        opened.append(name)
+        return VoiceCallToolResult(object: ["status": "open"], activity: "Opened \(name)")
+    }
+    func openScreen(_ screen: VoiceCallScreen) -> VoiceCallToolResult {
+        opened.append(screen.rawValue)
+        return VoiceCallToolResult(object: ["status": "open"])
+    }
 }
 
 /// Lets the session's listener task and tool tasks run.
@@ -151,21 +154,69 @@ func liveCall(_ link: FakeLink = FakeLink(), toolbox: FakeToolbox = FakeToolbox(
         #expect(!session.chiefSpeaking)
     }
 
-    @Test func sendToChiefRunsAndTheModelContinues() async {
+    @Test func openWorkspaceRunsAndTheModelContinues() async {
         let link = FakeLink()
         let toolbox = FakeToolbox()
         let session = await liveCall(link, toolbox: toolbox)
         link.deliver(#"""
-        {"type":"response.done","response":{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"send_to_chief","arguments":"{\"message\":\"Run the iOS tests\"}"}]}}
+        {"type":"response.done","response":{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"open_workspace","arguments":"{\"name\":\"api\"}"}]}}
         """#)
         await settle()
-        #expect(toolbox.sentToChief == ["Run the iOS tests"])
+        #expect(toolbox.opened == ["api"])
         let output = link.sent.first { $0["type"] as? String == "conversation.item.create" }?["item"] as? [String: Any]
         #expect(output?["type"] as? String == "function_call_output")
         #expect(output?["call_id"] as? String == "c1")
         #expect(link.sentTypes.last == "response.create")
         #expect(session.lines.last?.role == .activity)
-        #expect(session.lines.last?.text == "Sent to Chief: Run the iOS tests")
+        #expect(session.lines.last?.text == "Opened api")
+    }
+
+    /// Aziz, 2026-12-22: voice may only navigate, open, show or scroll; never close, delete, merge
+    /// or message. The tools are all a spoken word can cause, so the list itself is the rule.
+    @Test func voiceOnlyLooksAndNavigates() async {
+        #expect(Set(VoiceCallTool.Name.allCases.map(\.rawValue)) == [
+            "read_chief_messages", "list_workspaces", "list_needs_attention", "open_workspace", "open_screen", "end_call",
+        ])
+        let link = FakeLink()
+        let toolbox = FakeToolbox()
+        let session = await liveCall(link, toolbox: toolbox)
+        for name in ["send_to_chief", "close_workspace", "merge_pull_request", "approve"] {
+            link.deliver(#"{"type":"response.done","response":{"status":"completed","output":[{"type":"function_call","call_id":"x","name":"\#(name)","arguments":"{}"}]}}"#)
+        }
+        await settle()
+        #expect(session.isLive)
+        #expect(toolbox.opened.isEmpty)
+        #expect(session.lines.isEmpty)
+    }
+
+    @Test func chiefSpeaksFirstWhenToldWhy() async {
+        let link = FakeLink()
+        let session = VoiceCallSession(link: link, toolbox: FakeToolbox(), config: VoiceCallSessionConfig(
+            model: "gpt-realtime-2.1", voice: "marin", instructions: "", opening: VoiceCallSessionConfig.calledAbout("Claude has a question")))
+        await session.start()
+        #expect(link.sentTypes == ["conversation.item.create", "response.create"])
+        let content = ((link.sent.first?["item"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        #expect(content?.contains("Claude has a question") == true)
+    }
+
+    @Test func aHeldCallIsQuietAndSaysWhatItMissedAfter() async {
+        let link = FakeLink()
+        let session = await liveCall(link)
+        link.deliver(#"{"type":"response.created"}"#)
+        link.deliver(#"{"type":"output_audio_buffer.started"}"#)
+        await settle()
+        session.setHeld(true)
+        #expect(!link.microphoneEnabled)
+        #expect(!session.chiefSpeaking)
+        #expect(link.sentTypes.contains("output_audio_buffer.clear"))
+        link.deliver(#"{"type":"response.done","response":{"status":"cancelled","output":[]}}"#)
+        await settle()
+        session.chiefReplied("Tests passed.")
+        #expect(!link.sentTypes.contains("response.create"))
+        session.setMuted(true)
+        session.setHeld(false)
+        #expect(!link.microphoneEnabled, "the mute set on hold stays")
+        #expect(link.sentTypes.last == "response.create")
     }
 
     @Test func endCallHangsUpAfterTheGoodbyePlays() async {

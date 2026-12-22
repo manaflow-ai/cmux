@@ -1,3 +1,4 @@
+import CmuxMobileRealtime
 import Foundation
 
 /// Every user-facing string of the live call screen. Keys live in
@@ -16,7 +17,7 @@ enum LiveCallText {
     static var thinking: String { String(localized: "chiefLive.status.thinking", defaultValue: "Thinking…", bundle: .module) }
     static var muted: String { String(localized: "chiefLive.status.muted", defaultValue: "Muted", bundle: .module) }
     static var yourTurn: String { String(localized: "chiefLive.status.yourTurn", defaultValue: "Go ahead", bundle: .module) }
-    static var hint: String { String(localized: "chiefLive.hint", defaultValue: "Ask Chief what your agents are doing or start work on your Macs.", bundle: .module) }
+    static var hint: String { String(localized: "chiefLive.hint", defaultValue: "Ask Chief what your agents are doing, or ask it to open a workspace.", bundle: .module) }
     static var typePlaceholder: String { String(localized: "chiefLive.typePlaceholder", defaultValue: "Type to Chief", bundle: .module) }
     static var send: String { String(localized: "chiefLive.button.send", defaultValue: "Send", bundle: .module) }
     static var tryAgain: String { String(localized: "chiefLive.button.tryAgain", defaultValue: "Try Again", bundle: .module) }
@@ -45,4 +46,12 @@ enum LiveCallText {
     static func requestID(_ id: String) -> String { String(localized: "chiefLive.requestID", defaultValue: "Request ID: \(id)", bundle: .module) }
     static var failDropped: String { String(localized: "chiefLive.fail.dropped", defaultValue: "The call dropped", bundle: .module) }
     static var failDroppedDetail: String { String(localized: "chiefLive.fail.droppedDetail", defaultValue: "The connection to OpenAI was lost. Try again when you have a better connection.", bundle: .module) }
+    static func opened(_ what: String) -> String { String(localized: "chiefLive.activity.opened", defaultValue: "Opened \(what)", bundle: .module) }
+    static func screen(_ screen: VoiceCallScreen) -> String {
+        switch screen {
+        case .chief: String(localized: "chiefLive.screen.chief", defaultValue: "Chief", bundle: .module)
+        case .workspaces: String(localized: "chiefLive.screen.workspaces", defaultValue: "Workspaces", bundle: .module)
+        case .settings: String(localized: "chiefLive.screen.settings", defaultValue: "Settings", bundle: .module)
+        }
+    }
 }
