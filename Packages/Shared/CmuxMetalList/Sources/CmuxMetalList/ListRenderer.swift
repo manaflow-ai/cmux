@@ -267,7 +267,8 @@ final class ListRenderer {
             var place = Placement(row: row, scale: scale)
             for item in row.under { emit(item, display: row.display, place: &place, override: nil, opacity: 1, time: frame.time) }
             for fading in row.fadingOut where fading.display.items.indices.contains(fading.item) {
-                emit(fading.display.items[fading.item], display: fading.display, place: &place, override: nil,
+                emit(fading.display.items[fading.item], display: fading.display, place: &place,
+                     override: fading.scale == 1 ? nil : ListPrimitiveOverride(scale: fading.scale),
                      opacity: Float(fading.opacity), time: frame.time)
             }
             for item in row.display.items {
@@ -402,7 +403,7 @@ final class ListRenderer {
         case .symbol:
             guard let symbol = item.symbol, let entry = atlas.symbol(symbol) else { return }
             let center = topLeft + size / 2
-            let entrySize = SIMD2(Float(entry.width), Float(entry.height)) * s
+            let entrySize = SIMD2(Float(entry.width), Float(entry.height)) * s * Float(override?.scale ?? 1)
             var origin = center - entrySize / 2
             if s == 1 { origin = origin.rounded(.toNearestOrAwayFromZero) }
             var quad = ListQuad(origin: origin, size: entrySize, color: Self.rgba(item.color, opacity: opacity), kind: .mask)

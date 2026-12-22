@@ -123,6 +123,9 @@ public struct ListRowAccessibility: Sendable {
     public var isExpanded: Bool
     /// A header (VoiceOver's headings rotor).
     public var isHeading: Bool
+    /// Activating it does something (a row that opens, a header that folds): VoiceOver says "button". A section's
+    /// title is only a header.
+    public var isButton = true
     /// The element's accessibility identifier (UI tests find rows by it); nil: none.
     public var identifier: String?
 

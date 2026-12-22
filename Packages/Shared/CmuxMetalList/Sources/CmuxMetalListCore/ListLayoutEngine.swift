@@ -35,6 +35,12 @@ public struct ListPrimitiveOverride: Sendable {
     public var rotation: CGFloat = 0
     /// Multiplies the primitive's opacity.
     public var opacity: CGFloat = 1
+    /// Scales the primitive about its centre (symbols; `ListMotion.appearScales`).
+    public var scale: CGFloat = 1
+
+    public init(dx: CGFloat = 0, dy: CGFloat = 0, rotation: CGFloat = 0, opacity: CGFloat = 1, scale: CGFloat = 1) {
+        (self.dx, self.dy, self.rotation, self.opacity, self.scale) = (dx, dy, rotation, opacity, scale)
+    }
 }
 
 /// A primitive of an earlier layout fading out.
@@ -42,6 +48,8 @@ public struct ListFadingPrimitive {
     public var display: ListRowDisplay
     public var item: Int
     public var opacity: CGFloat
+    /// Scales it about its centre as it goes (`ListMotion.appearScales`).
+    public var scale: CGFloat = 1
 }
 
 /// A highlight placed in the viewport.
@@ -653,8 +661,7 @@ public final class ListLayoutEngine {
     // MARK: Per-primitive motion
 
     private func animatePrimitives(id: String, from old: ListRowDisplay, to new: ListRowDisplay) {
-        let curve = motion.primitive
-        guard old.key.width == new.key.width, old.key.scale == new.key.scale, curve != .none else { return }
+        guard old.key.width == new.key.width, old.key.scale == new.key.scale else { return }
         var oldTagged: [ListTag: Int] = [:]
         for (index, item) in old.items.enumerated() where item.tag != .none && oldTagged[item.tag] == nil {
             oldTagged[item.tag] = index
@@ -666,9 +673,18 @@ public final class ListLayoutEngine {
         guard !oldTagged.isEmpty || !newTagged.isEmpty else { return }
         var state = rowMotion[id] ?? RowMotion()
         for (tag, newItem) in newTagged {
+            let curve = motion.primitiveCurves[tag] ?? motion.primitive
+            guard curve != .none else { continue }
             var primitive = state.primitives[tag] ?? PrimitiveMotion()
             let target = new.items[newItem]
-            if let oldItem = oldTagged[tag] {
+            if let oldItem = oldTagged[tag], motion.crossfades.contains(tag),
+               !Self.sameContent(old, old.items[oldItem], new, target) {
+                // New content: the old fades out where it was as the new fades in.
+                var fading = FadingPrimitive(display: old, item: oldItem)
+                fading.opacity.animate(to: 0, curve: curve, now: now)
+                state.fading.append(fading)
+                primitive.opacity.animate(from: 0, curve: curve, now: now)
+            } else if let oldItem = oldTagged[tag] {
                 let source = old.items[oldItem]
                 let dx = Double(source.frame.minX - target.frame.minX) + primitive.dx.value
                 let dy = Double(source.frame.minY - target.frame.minY) + primitive.dy.value
@@ -680,15 +696,28 @@ public final class ListLayoutEngine {
                 if abs(fade - 1) > 0.001, target.opacity > 0 { primitive.opacity.animate(from: min(1, fade), curve: curve, now: now) }
             } else {
                 primitive.opacity.animate(from: 0, curve: curve, now: now)
+                if let scale = motion.appearScales[tag] { primitive.scale.animate(from: Double(scale), curve: curve, now: now) }
             }
             if primitive.isAnimating { state.primitives[tag] = primitive }
         }
         for (tag, oldItem) in oldTagged where newTagged[tag] == nil {
+            let curve = motion.primitiveCurves[tag] ?? motion.primitive
+            guard curve != .none else { continue }
             var fading = FadingPrimitive(display: old, item: oldItem)
             fading.opacity.animate(to: 0, curve: curve, now: now)
+            if let scale = motion.appearScales[tag] { fading.scale.animate(to: Double(scale), curve: curve, now: now) }
             state.fading.append(fading)
         }
         rowMotion[id] = state
+    }
+
+    /// Whether two primitives show the same thing (a status line's words), wherever they sit.
+    static func sameContent(_ a: ListRowDisplay, _ x: ListDrawItem, _ b: ListRowDisplay, _ y: ListDrawItem) -> Bool {
+        guard x.kind == y.kind, x.symbol == y.symbol, x.imageKey == y.imageKey else { return false }
+        guard x.kind == .glyphs else { return true }
+        let first = a.glyphs[x.glyphRange.clamped(to: 0..<a.glyphs.count)]
+        let second = b.glyphs[y.glyphRange.clamped(to: 0..<b.glyphs.count)]
+        return first.elementsEqual(second) { $0.glyph == $1.glyph && $0.font == $1.font }
     }
 
     // MARK: Frames
@@ -812,10 +841,12 @@ public final class ListLayoutEngine {
                 for (tag, primitive) in state.primitives {
                     visible.overrides[tag] = ListPrimitiveOverride(
                         dx: CGFloat(primitive.dx.value), dy: CGFloat(primitive.dy.value),
-                        rotation: CGFloat(primitive.rotation.value), opacity: CGFloat(primitive.opacity.value))
+                        rotation: CGFloat(primitive.rotation.value), opacity: CGFloat(primitive.opacity.value),
+                        scale: CGFloat(primitive.scale.value))
                 }
                 visible.fadingOut = state.fading.map {
-                    ListFadingPrimitive(display: $0.display, item: $0.item, opacity: CGFloat($0.opacity.value))
+                    ListFadingPrimitive(display: $0.display, item: $0.item, opacity: CGFloat($0.opacity.value),
+                                        scale: CGFloat($0.scale.value))
                 }
             }
             if display.hasSpinner { frame.hasSpinner = true }
@@ -1019,6 +1050,12 @@ public final class ListLayoutEngine {
     // MARK: Hit testing
 
     public func index(of id: String) -> Int? { indexByID[id] }
+
+    /// A row's slot in viewport coordinates, drawn or not: where VoiceOver finds a row off screen.
+    public func slotFrame(_ index: Int) -> CGRect? {
+        guard items.indices.contains(index) else { return nil }
+        return CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: geometry.heights.height(index))
+    }
 
     /// The rows from `above` points over the viewport's top to `below` points under its bottom, by index (a drag's
     /// gap not counted): what a host makes ready ahead of the screen.
@@ -1257,14 +1294,18 @@ struct PrimitiveMotion {
     var dy = ListAnimatedValue(0)
     var rotation = ListAnimatedValue(0)
     var opacity = ListAnimatedValue(1)
+    var scale = ListAnimatedValue(1)
 
-    var isAnimating: Bool { dx.isAnimating || dy.isAnimating || rotation.isAnimating || opacity.isAnimating }
+    var isAnimating: Bool {
+        dx.isAnimating || dy.isAnimating || rotation.isAnimating || opacity.isAnimating || scale.isAnimating
+    }
 
     mutating func step(to now: Double) -> Bool {
         dx.step(to: now)
         dy.step(to: now)
         rotation.step(to: now)
         opacity.step(to: now)
+        scale.step(to: now)
         return isAnimating
     }
 }
@@ -1273,6 +1314,7 @@ struct FadingPrimitive {
     var display: ListRowDisplay
     var item: Int
     var opacity = ListAnimatedValue(1)
+    var scale = ListAnimatedValue(1)
 }
 
 struct RowMotion {
