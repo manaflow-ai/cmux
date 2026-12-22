@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5098821202801",
+  "notes": "notes/5098821202801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87797,
+      "title": "Remote-layer panes: trace each hop of a click, on one clock for cmux and the helper",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87797/hv-8098ccd3b30c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87788,
+      "title": "fix(acpmux): harden ownershipEpoch fencing and afterHash delta pagination",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87788/hv-3315af5ef6d4-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
