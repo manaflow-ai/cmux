@@ -148,7 +148,8 @@ import Testing
         rows.removeSubrange(100..<130)
         let built = Self.build(reuse, rows, selected: nil, version: 2)
         #expect(built.got.map(\.0) == built.want.map(\.0))
-        #expect(reuse.made - made <= 6, "rows modelled: \(reuse.made - made)")
+        // The first row after the gap, and the ends of the Move Up / Down runs the gap cut into.
+        #expect(reuse.made - made <= 12, "rows modelled: \(reuse.made - made)")
     }
 
     /// A build that reused rows names what changed from the owner's last model: the rows it modelled, the rows the

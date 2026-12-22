@@ -63,12 +63,15 @@ final class WorkspacesListRowReuse {
         }
 
         /// Whether this row is the one a new build would make for `ws` now.
-        func holds(_ ws: Workspace, inbox: WorkspaceInbox, selected: String?, ends: Set<String>, pinnedChanged: Bool,
-                   canArchive: (Workspace) -> Bool) -> Bool {
+        func holds(_ ws: Workspace, inbox: WorkspaceInbox, selected: String?, ends: Set<String>,
+                   flipped: Set<WorkspaceInbox.MoveRunKey>, pinnedChanged: Bool, canArchive: (Workspace) -> Bool) -> Bool {
             guard model.workspace == ws, model.isSelected == (ws.id == selected),
                   model.status == inbox.status(ws) else { return false }
             if ws.isPinned, pinnedChanged, model.canArrange { return false }
             if !ends.isEmpty, model.canArrange, ends.contains(ws.id) { return false }
+            // A row of the run's Mac and group outside it (one needing you) moves when the run has two rows or more.
+            if !flipped.isEmpty, !ws.isPinned, model.canArrange,
+               flipped.contains(WorkspaceInbox.MoveRunKey(macID: ws.macID, groupID: ws.group?.id)) { return false }
             // The Mac's sidebar document is not part of any input: read again for the rows that ask it.
             if model.canArrange, model.canArchive != canArchive(ws) { return false }
             return true
@@ -85,6 +88,8 @@ final class WorkspacesListRowReuse {
     private var usable = false
     /// Rows whose Move Up / Down may differ: the ends of every run that changed, before and after.
     private var ends: Set<String> = []
+    /// The runs that went from one row or none to two or more, or back: every row of their Mac and group.
+    private var flipped: Set<WorkspaceInbox.MoveRunKey> = []
     /// The pinned rows changed: a pinned row's Move Up / Down reads them all.
     private var pinnedChanged = false
     /// Where the next kept row is expected.
@@ -116,7 +121,9 @@ final class WorkspacesListRowReuse {
         madeKeys = []
         others = []
         if usable {
-            ends = inbox.moveRuns == keptRuns ? [] : Self.ends(keptRuns, inbox.moveRuns)
+            let same = inbox.moveRuns == keptRuns
+            ends = same ? [] : Self.ends(keptRuns, inbox.moveRuns)
+            flipped = same ? [] : Self.flipped(keptRuns, inbox.moveRuns)
             pinnedChanged = pinned != keptPinned
         }
         keptBasis = basis
@@ -134,7 +141,7 @@ final class WorkspacesListRowReuse {
              make: () -> WorkspaceRowModel) -> (String, WorkspacesListItem) {
         if usable, let at = find(ws.id) {
             let entry = kept[at]
-            if entry.holds(ws, inbox: inbox, selected: selected, ends: ends, pinnedChanged: pinnedChanged,
+            if entry.holds(ws, inbox: inbox, selected: selected, ends: ends, flipped: flipped, pinnedChanged: pinnedChanged,
                            canArchive: canArchive) {
                 reused += 1
                 next.append(entry)
@@ -221,6 +228,16 @@ final class WorkspacesListRowReuse {
         guard let found = places?[id] else { return nil }
         if found >= cursor { cursor = found + 1 }
         return found
+    }
+
+    /// The runs with two rows or more in one of `a` and `b` and not in the other.
+    static func flipped(_ a: [WorkspaceInbox.MoveRunKey: WorkspaceInbox.MoveRun],
+                        _ b: [WorkspaceInbox.MoveRunKey: WorkspaceInbox.MoveRun]) -> Set<WorkspaceInbox.MoveRunKey> {
+        var keys: Set<WorkspaceInbox.MoveRunKey> = []
+        for key in Set(a.keys).union(b.keys) where ((a[key]?.count ?? 0) > 1) != ((b[key]?.count ?? 0) > 1) {
+            keys.insert(key)
+        }
+        return keys
     }
 
     /// The ids at the ends of every run that is not the same in `a` and `b`.
