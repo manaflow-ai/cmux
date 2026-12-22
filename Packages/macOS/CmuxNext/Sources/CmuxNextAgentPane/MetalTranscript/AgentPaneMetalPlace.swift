@@ -80,26 +80,35 @@ nonisolated enum AgentPaneMetalPlace {
         }
 
         /// `rows`: what each of the page's `items` draws. A call is a line of its run's row there, by its own name.
-        func restore(among items: [TranscriptItem], rows: [String: Row], in viewport: TranscriptViewport) {
+        /// False when it has none of them.
+        func restore(among items: [TranscriptItem], rows: [String: Row], in viewport: TranscriptViewport) -> Bool {
             let wanted = Set(marks.map(\.row))
             var places: [String: Int] = [:]
             for (index, item) in items.enumerated() {
                 let call = item.id.hasPrefix("row:") ? String(item.id.dropFirst("row:".count)) : item.id
                 for name in [call, rows[item.id]?.row ?? call] where wanted.contains(name) && places[name] == nil { places[name] = index }
             }
-            guard let mark = marks.first(where: { places[$0.row] != nil }), let index = places[mark.row] else { return }
+            guard let mark = marks.first(where: { places[$0.row] != nil }), let index = places[mark.row] else { return false }
             let document = viewport.document
             viewport.followsBottom = false
             viewport.setOffset(document.top(of: document.firstBlock(ofItem: index)) - mark.top, byReader: false)
+            return true
         }
     }
 
     /// `rows`: what each of the page's own rows draws, by its id; empty for the records path's items.
     static func find(_ anchor: AgentPaneScrollAnchor, in items: [TranscriptItem], rows: [String: Row] = [:]) -> Found {
-        let index = rows.isEmpty ? row(anchor.rowId, in: items) : items.firstIndex { rows[$0.id]?.row == anchor.rowId }
-        if let index { return .row(index) }
-        guard let seq = anchor.seq else { return .notYet }
-        let seqs = items.map { rows.isEmpty ? self.seq($0) : rows[$0.id]?.seq }
+        guard rows.isEmpty else { return find(anchor, among: items.map { rows[$0.id] }) }
+        return row(anchor.rowId, in: items).map { .row($0) } ?? find(anchor.seq, among: items.map(seq))
+    }
+
+    /// Among the page's rows, by what each stands for.
+    static func find(_ anchor: AgentPaneScrollAnchor, among rows: [Row?]) -> Found {
+        rows.firstIndex { $0?.row == anchor.rowId }.map { .row($0) } ?? find(anchor.seq, among: rows.map { $0?.seq })
+    }
+
+    private static func find(_ seq: Int?, among seqs: [Int?]) -> Found {
+        guard let seq else { return .notYet }
         var best: (index: Int, seq: Int)?
         for (index, own) in seqs.enumerated() {
             // The first line of a row that draws several: the distance is from its top.

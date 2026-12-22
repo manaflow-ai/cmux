@@ -174,7 +174,8 @@ extension AgentPaneView {
     /// Cuts the page's open popups out of the panel (``AgentPaneSessionInfoOverlay``): the panel steps
     /// behind each one where they overlap and is whole again when they close.
     func applySessionInfoOverlays() {
-        guard let panel = model.sessionInfo.panel else { return }
+        cutMetalOverlays() // DEBUG: the Metal transcript over the page, Metal only
+        guard let panel = model.sessionInfo.panel else { return applyNativeRects() }
         let page = page?.frame ?? webView.frame
         panel.holes = model.sessionInfo.overlays.compactMap { overlay in
             let zoom = pageBoxZoom(overlay.zoom)

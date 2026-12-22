@@ -21,6 +21,8 @@ actor AgentPaneMetalPageFeed {
         var asks: Set<String> = []
         /// What each of its rows stands for in the page's transcript.
         var rows: [String: AgentPaneMetalPlace.Row] = [:]
+        /// The reader sent a prompt (``AgentPaneMetalPageBatch/sent``).
+        var sent = false
         /// When it was made, off the main thread.
         var made = Date()
     }
@@ -31,6 +33,10 @@ actor AgentPaneMetalPageFeed {
     private var list = AgentPaneMetalPageList()
     /// Whether the view was given the whole of ``list``: only then do its later changes mean anything there.
     private var given = false
+    /// The row the reader is on in what the view draws, which the page's list does not have yet (``hold(_:list:)``).
+    private var wanted: AgentPaneScrollAnchor?
+    /// The reader sent a prompt that the view was not told of yet.
+    private var sent = false
 
     init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void) {
         self.snapshots = snapshots
@@ -46,17 +52,20 @@ actor AgentPaneMetalPageFeed {
             return false
         }
         if batch.g != list.number || batch.s != list.session { given = false }
+        if batch.s != list.session { wanted = nil; sent = false }
+        if batch.sent == true { sent = true; wanted = nil }
         switch list.take(batch) {
         case .lost: return true
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty { send(.ops(ops), rows: rows) }
-            } else if list.draws {
+                if !ops.isEmpty || sent { send(.ops(ops), rows: rows) }
+            } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
             }
-            if keeps, list.draws { snapshots.keep(list.rows, for: list.session, streaming: ops.allSatisfy(\.isText)) }
+            // Nor are the first rows of a chat still loading kept over the whole of it.
+            if keeps, given, list.draws { snapshots.keep(list.rows, for: list.session, streaming: ops.allSatisfy(\.isText)) }
             return false
         }
     }
@@ -83,8 +92,29 @@ actor AgentPaneMetalPageFeed {
         given = true
     }
 
+    /// The view goes on drawing what it has: the page's list `number` starts under the row the reader is on, `place` (a page
+    /// loads a chat from its end). It is given again once it has that row.
+    func hold(_ place: AgentPaneScrollAnchor, list number: Int) {
+        guard list.number == number else { return }
+        given = false
+        wanted = place
+        // Its older rows may have come since it was given.
+        if reaches { giveWhole() }
+    }
+
+    /// The view takes the page's list as it is.
+    func release() {
+        wanted = nil
+        if !given, list.draws { giveWhole() }
+    }
+
+    private var reaches: Bool {
+        wanted.map { AgentPaneMetalPlace.find($0, among: list.rows.map(\.made)) != .notYet } ?? true
+    }
+
     private func giveWhole() {
         given = true
+        wanted = nil
         let whole = list.whole
         send(.reset(whole.items, images: whole.images), rows: list.rows)
     }
@@ -95,7 +125,8 @@ actor AgentPaneMetalPageFeed {
             for case .leaves(_, let change) in ops { icons.formUnion(MacAgentPaneMarks.packIcons(in: change.text)) }
         }
         apply(Update(session: list.session, number: list.number, change: change, icons: icons,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows)))
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent))
+        sent = false
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {

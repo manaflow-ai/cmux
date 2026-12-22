@@ -109,6 +109,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var part: Bool?
     var count: Int
     var ops: [Op]
+    /// The reader sent a prompt from the page's composer: the view goes to the chat's end, even from far up.
+    var sent: Bool?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {

@@ -31,6 +31,10 @@ public final class MetalTranscriptNSView: NSView {
     /// What the wheel gesture in progress scrolls, picked where it began (nil: not picked yet).
     var wheelTarget: WheelTarget?
     private var accessibilityCache: [NSAccessibilityElement] = []
+    /// Where what lies under the view shows (MetalTranscriptView+macOSOpenings.swift).
+    public var openings: [Opening] = [] {
+        didSet { if openings != oldValue { cutOpenings() } }
+    }
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
         guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
@@ -60,7 +64,7 @@ public final class MetalTranscriptNSView: NSView {
     override public func makeBackingLayer() -> CALayer { metalLayer }
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
-    override public var isOpaque: Bool { true }
+    override public var isOpaque: Bool { openings.isEmpty }
 
     // MARK: Frame loop
 
@@ -153,6 +157,7 @@ public final class MetalTranscriptNSView: NSView {
         let scale = metalLayer.contentsScale
         metalLayer.drawableSize = CGSize(width: max(1, newSize.width * scale), height: max(1, newSize.height * scale))
         surface.resize(width: newSize.width, height: newSize.height)
+        if !openings.isEmpty { cutOpenings() }
         setNeedsRedraw()
         // A live resize draws in the same pass, so the transcript never shows a stretched frame.
         if inLiveResize { surface.drawIfNeeded(layer: metalLayer, showsIndicator: false) }

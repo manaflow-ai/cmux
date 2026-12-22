@@ -38,6 +38,11 @@ final class AgentPaneMetalPageRows {
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
+    /// How long the page's list may take to have the row the reader is on, before it is drawn without it.
+    private static let patience: Duration = .seconds(10)
+    private let patienceEnds = DemandTimer(owner: "agent-pane.metal.page-rows")
+    /// The page's list that waits for that row, and the last one that was drawn without it.
+    private var waiting: Int?, waited: Int?
 
     init(side: AgentPaneMetalSide) { self.side = side }
 
@@ -85,6 +90,9 @@ final class AgentPaneMetalPageRows {
         drawn = nil
         pressed = nil
         otherwise = nil
+        waiting = nil
+        waited = nil
+        patienceEnds.cancel()
         guard asked == true, let feed else { return false }
         if let ready = AgentPaneTailCache.shared.metalRows.take(session) {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
@@ -133,28 +141,70 @@ final class AgentPaneMetalPageRows {
         AgentPaneMetalSide.register(update.icons)
         switch change {
         case .reset(let items, _):
+            let viewport = side.view.surface.viewport
+            // Another list of the chat takes the place of what the view draws, with the reader on their row.
+            let moves = drawn != update.number && !side.awaitingReset && side.place == nil && !viewport.followsBottom
+            let place = moves ? AgentPaneMetalPlace.anchor(in: viewport, rows: drawnRows) : nil
+            let found = place.map { AgentPaneMetalPlace.find($0, in: items, rows: update.rows) }
+            if let place, found == .notYet, waited != update.number, !update.sent { return wait(for: place, in: update.number) }
+            waiting = nil
+            patienceEnds.cancel()
+            let document = side.view.surface.document
+            let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
             if drawn != update.number { told = [] }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
-            let reader = drawn == nil && !side.awaitingReset && side.place == nil
-                ? AgentPaneMetalPlace.Reader(side.view.surface.viewport) : nil
+            let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
             if drawn != update.number { side.step("rows \(how)") }
             drawn = update.number
             side.apply(change, newest: side.newestSeq, made: update.made)
-            reader?.restore(among: items, rows: made, in: side.view.surface.viewport)
+            if reader?.restore(among: items, rows: made, in: viewport) != true, let place, let found, !items.contains(where: { $0.id == top }) {
+                switch found {
+                case .row(let index), .seq(let index): viewport.setTop(item: index, within: place.offset)
+                case .notYet: viewport.setOffset(0, byReader: false) // the list starts under the reader's row
+                }
+            }
         case .ops(let ops, let kept):
-            guard drawn == update.number else { return }
+            guard drawn == update.number else {
+                // Sent while the list waits for the row they were on: they are not going back to it.
+                if update.sent, waiting == update.number { side.followEnd(); takeAsItIs() }
+                return
+            }
             made.merge(update.rows) { $1 }
             side.apply(.ops(ops, kept: kept ?? taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
+        // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
+        if update.sent { side.followEnd() }
         // Rows kept from the last opening are not in the page's list: it is asked about its own.
         if update.number != 0 { asking.formUnion(update.asks.subtracting(told)) }
+    }
+
+    /// The page's list `number` does not have the row the reader is on yet: a page loads a chat from its end, so a reader at
+    /// its top was put near the end by the list's first part (verify 768eb1fe). What the view draws stays until the list has
+    /// it, the reader goes to the end, or ``patience`` ends.
+    private func wait(for place: AgentPaneScrollAnchor, in number: Int) {
+        guard let feed else { return }
+        if waiting != number {
+            waiting = number
+            side?.step("rows wait")
+            patienceEnds.schedule(after: Self.patience) { @MainActor [weak self] in self?.takeAsItIs() }
+        }
+        Task { await feed.hold(place, list: number) } // task-owner: one answer to the feed; the list comes again as an update
+    }
+
+    private func takeAsItIs() {
+        guard let number = waiting, let feed else { return }
+        waiting = nil
+        waited = number
+        patienceEnds.cancel()
+        Task { await feed.release() } // task-owner: one answer to the feed; the list comes as an update
     }
 
     /// After a frame: tells the page which of the rows that wait for it are within a screen of the view, once each. It then
     /// asks what they need, and posts what the answers change.
     func drew() {
+        if waiting != nil, side?.view.surface.viewport.followsBottom == true { takeAsItIs() }
         guard !asking.isEmpty, let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         guard document.blockCount > 0 else { return }

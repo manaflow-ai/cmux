@@ -77,6 +77,7 @@ extension AgentPaneMetalSide {
         let solo = isSolo
         mark(pane, solo: solo)
         if solo { keepAbovePage(pane) }
+        cutOverlays(pane)
         pane.applyNativeRects()
         guard !solo else { return frame }
         return NSRect(x: frame.minX, y: frame.minY, width: (frame.width / 2).rounded(.down), height: frame.height)
@@ -133,6 +134,24 @@ extension AgentPaneMetalSide {
         pane.needsLayout = true
     }
 
+    /// Leaves what the page draws over the transcript to it: its menus and pickers, the find bar, the picture viewer
+    /// (`pane.sessionInfo.overlays`, webviews metalRows/overTranscript.ts). Verify on 768eb1fe: the find bar was all under
+    /// Metal, and the slash menu's and the model picker's first 9 px.
+    func cutOverlays(_ pane: AgentPaneView) {
+        guard on, isSolo, view.superview === pane else {
+            view.openings = []
+            return
+        }
+        guard !pane.holdsPageAway else { return }
+        let page = pane.page?.frame ?? pane.webView.frame
+        view.openings = pane.model.sessionInfo.overlays.compactMap { overlay in
+            let zoom = pane.pageBoxZoom(overlay.zoom)
+            let box = AgentPaneView.sessionInfoOverlayRect(overlay.rect, page: page, zoom: zoom, flipped: pane.isFlipped)
+            let rect = view.convert(box, from: pane).intersection(view.bounds)
+            return rect.isEmpty ? nil : .init(rect: rect, radius: overlay.radius * zoom)
+        }
+    }
+
     /// The live panes and their Metal and page frames, in pane points (`debug.metal_transcript` `state`).
     static var frames: [(metal: NSRect, page: NSRect)] {
         panes.compactMap { pane in
@@ -169,6 +188,13 @@ extension AgentPaneMetalSide {
         }
     }
 
+    /// The reader sent a prompt: they go to the chat's end and follow it, their place let go.
+    func followEnd() {
+        if place != nil, !awaitingReset { decide(at: nil, how: "end") }
+        view.surface.viewport.followEnd()
+        view.setNeedsRedraw()
+    }
+
     // MARK: Previous and Next Turn
 
     /// Previous and Next Turn (Ctrl-Opt-Up and Down, wherever the pane's keyboard is, its composer too) in Metal only:
@@ -199,9 +225,20 @@ extension AgentPaneView {
         // A page held out of the window leaves the rect Metal has over it once it is back: left for then, the page's window
         // came back whole and showed its empty view over the transcript for a frame (verify on 26550e7).
         let home = holdsPageAway ? topBar.pageFrame(in: bounds) : page.frame
-        return [page.convert(side.view.frame.offsetBy(dx: page.frame.minX - home.minX, dy: page.frame.minY - home.minY), from: self)]
+        let away = CGVector(dx: page.frame.minX - home.minX, dy: page.frame.minY - home.minY)
+        let covered = side.view.openings.reduce([side.view.bounds]) { pieces, opening in
+            pieces.flatMap { AgentPaneSessionInfoPanel.subtract(opening.rect, from: $0) }
+        }
+        return covered.map { page.convert(convert($0, from: side.view).offsetBy(dx: away.dx, dy: away.dy), from: self) }
         #else
         return []
+        #endif
+    }
+
+    /// The page's popups moved: the Metal transcript over the page leaves them their places (DEBUG, Metal only).
+    func cutMetalOverlays() {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        AgentPaneMetalSide.side(of: self, create: false)?.cutOverlays(self)
         #endif
     }
 

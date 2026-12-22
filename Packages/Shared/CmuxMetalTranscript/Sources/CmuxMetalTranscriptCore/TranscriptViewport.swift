@@ -111,6 +111,13 @@ public final class TranscriptViewport {
         offset = maxOffset
     }
 
+    /// The reader goes to the end and follows it (they sent a prompt), a jump under way let go.
+    public func followEnd() {
+        jump = nil
+        readerMoves &+= 1
+        scrollToBottom()
+    }
+
     public func scrollToTop() {
         followsBottom = false
         offset = 0
@@ -182,10 +189,12 @@ public final class TranscriptViewport {
         /// Nearest first: the item at the top of the viewport, the others on screen below it, then those above.
         /// Each with a block of the item and the distance from that block's top to the viewport's top.
         let marks: [(id: String, block: Int, within: Double)]
+        /// Where they stay when none of those is left.
+        let offset: Double
     }
 
     public var readingAnchor: ReadingAnchor {
-        guard !followsBottom, document.blockCount > 0 else { return ReadingAnchor(followsBottom: followsBottom, marks: []) }
+        guard !followsBottom, document.blockCount > 0 else { return ReadingAnchor(followsBottom: followsBottom, marks: [], offset: offset) }
         let items = document.items
         // Lines of a box scroll there: the box holds the place.
         let top = document.heights.entry(of: anchorBlock)
@@ -203,7 +212,7 @@ public final class TranscriptViewport {
         for above in stride(from: topItem - 1, through: max(0, topItem - 8), by: -1) {
             marks.append((items[above].id, 0, offset - document.top(of: document.firstBlock(ofItem: above))))
         }
-        return ReadingAnchor(followsBottom: false, marks: marks)
+        return ReadingAnchor(followsBottom: false, marks: marks, offset: offset)
     }
 
     /// Puts the reader back after `document.setItems`: at the bottom if they followed it, else on the first of
@@ -224,7 +233,7 @@ public final class TranscriptViewport {
             offset = min(max(0, document.top(of: block) + mark.within), maxOffset)
             return
         }
-        offset = min(offset, maxOffset)
+        offset = min(anchor.offset, maxOffset)
     }
 
     /// A new width keeps the block at the top of the viewport, and how far into it the reader was (as a fraction).
