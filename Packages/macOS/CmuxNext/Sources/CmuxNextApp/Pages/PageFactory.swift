@@ -155,7 +155,7 @@ struct PageFactory {
         } else {
             classicMachineList = nil
         }
-        CloudPageProvider(op: account.appOps,
+        return CloudPageProvider(op: account.appOps,
                           signIn: { [weak account] in await account?.auth.signIn() ?? false },
                           signOut: { [weak account] in await account?.signOut() },
                           account: { [weak account] in
