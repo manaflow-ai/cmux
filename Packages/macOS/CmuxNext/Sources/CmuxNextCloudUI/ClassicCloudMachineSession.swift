@@ -1,6 +1,6 @@
 import CmuxNextCloud
 import CmuxNextDaemon
-import CmuxNextDaemonService
+public import CmuxNextDaemonService
 import CmuxNextRemote
 import CmuxNextWakeups
 public import Foundation
