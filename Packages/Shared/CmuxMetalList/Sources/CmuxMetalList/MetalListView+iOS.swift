@@ -155,11 +155,17 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func systemInsetsChanged() {
         guard usesSystemInsets else { return }
         let top = systemTop + extraTopInset
+        let resting = abs(engine.offset) < 0.5 && !scrollView.isTracking && !scrollView.isDecelerating
         if abs(engine.contentInsetTop - top) > 0.25 { engine.contentInsetTop = top }
-        // The offset UIKit keeps (a drawer opening moves it by its height) is the engine's from the room's top.
-        settingOffset = true
-        engine.setOffset(Double(scrollView.contentOffset.y) + systemTop)
-        settingOffset = false
+        // A list resting at its top stays there as the insets change (the bars and a search drawer arriving), as a
+        // UICollectionView's does: read from the offset UIKit had, the first insets put it under the drawer, which
+        // then closed over a list too short to reopen it (the empty Workspaces screen had no Search). Else the
+        // offset UIKit keeps (a drawer opening moves it by its height) is the engine's from the room's top.
+        if !resting {
+            settingOffset = true
+            engine.setOffset(Double(scrollView.contentOffset.y) + systemTop)
+            settingOffset = false
+        }
         syncScrollView()
         setNeedsRedraw()
     }

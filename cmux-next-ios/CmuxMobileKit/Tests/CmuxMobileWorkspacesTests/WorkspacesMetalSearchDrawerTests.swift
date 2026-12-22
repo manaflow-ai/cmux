@@ -60,6 +60,25 @@ import UIKit
                 "content \(list.contentSize.height) in \(list.bounds.height)")
     }
 
+    /// The bars and the drawer arrive as insets after the list is up: a list resting at its top stays at its top,
+    /// under none of them, as a UICollectionView does. Read from the old offset, it sat 170 pt under the drawer, which
+    /// closed and stayed closed over the empty list.
+    @Test(arguments: [0, 50])
+    func aRestingListStaysAtItsTopAsTheInsetsArrive(_ rows: Int) throws {
+        let (window, scroll) = shown(rows: rows)
+        defer { window.isHidden = true }
+        let list = try #require(scroll)
+        #expect(abs(list.contentOffset.y + list.adjustedContentInset.top) < 0.5)
+        list.contentInset.top += 170
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        #expect(abs(list.contentOffset.y + list.adjustedContentInset.top) < 0.5,
+                "offset \(list.contentOffset.y), top \(list.adjustedContentInset.top)")
+        list.contentInset.top -= 170
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        #expect(abs(list.contentOffset.y + list.adjustedContentInset.top) < 0.5,
+                "offset \(list.contentOffset.y), top \(list.adjustedContentInset.top)")
+    }
+
     /// The rule alone: the content plus the insets left with the field hidden must fill the scroll view.
     @Test func theRuleIsTheContentFillingTheScreenWithTheFieldHidden() {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
