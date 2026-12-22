@@ -415,9 +415,9 @@ enum TwoFingers {
     private typealias Synthesize = @convention(c) (AnyObject, Selector, AnyObject, @escaping @convention(block) @Sendable () -> Void) -> Unmanaged<AnyObject>?
 
     /// Fingers down at `a` and `b`, closing on their midpoint to `scale` of their distance over
-    /// `duration`, then up. Returns whether XCTest took and ran the gesture.
+    /// `duration`, held still `hold` seconds, then up. Returns whether XCTest took and ran the gesture.
     @MainActor
-    static func pinch(_ a: CGPoint, _ b: CGPoint, to scale: CGFloat, duration: TimeInterval) -> Bool {
+    static func pinch(_ a: CGPoint, _ b: CGPoint, to scale: CGFloat, duration: TimeInterval, hold: TimeInterval = 0) -> Bool {
         let device = XCUIDevice.shared
         let synthesizerName = NSSelectorFromString("eventSynthesizer")
         guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
@@ -446,13 +446,13 @@ enum TwoFingers {
                 let point = CGPoint(x: mid.x + (start.x - mid.x) * s, y: mid.y + (start.y - mid.y) * s)
                 move(path, moveName, point, settle + duration * Double(t))
             }
-            lift(path, liftName, settle + duration)
+            lift(path, liftName, settle + duration + hold)
             add(record, addName, path)
         }
 
         let done = XCTestExpectation(description: "pinch sent")
         _ = synthesize(synthesizer, synthesizeName, record) { done.fulfill() }
-        return XCTWaiter.wait(for: [done], timeout: 10 + duration) == .completed
+        return XCTWaiter.wait(for: [done], timeout: 10 + duration + hold) == .completed
     }
 
     private static func method<T>(_ cls: AnyClass, _ name: String, as _: T.Type) -> (T, Selector)? {
