@@ -201,7 +201,6 @@ public final class RemoteLayerPanes {
         for (path, badge) in shared.values { sums[path, default: 0] += badge }
         return sums
     }
-}
 
     public func route(for key: String) -> String? { (sessions[key]?.source ?? pending[key]?.source)?.route }
 
