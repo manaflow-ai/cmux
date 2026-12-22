@@ -4831,7 +4831,7 @@ class AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest(unittest.TestCase):
                 "agent-brands-swift",
                 "agent-brands.yml",
                 ("Packages/Shared/CmuxAgentBrands/Sources/CmuxAgentBrands/Brand.swift", "design/agent-icons/manifest.json"),
-                "swift build --package-path Packages/Shared/CmuxAgentBrands",
+                "swift test --package-path Packages/Shared/CmuxAgentBrands",
             ),
             (
                 "auth-refresh-tests",

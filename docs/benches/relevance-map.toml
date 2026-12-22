@@ -7125,6 +7125,10 @@ name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
 
 [[unit]]
+name = "cmux-next-ios:ShareExtension"
+paths = ["cmux-next-ios/ShareExtension/**"]
+
+[[unit]]
 name = "cmux-next-ios:Symbols"
 paths = ["cmux-next-ios/Symbols/**"]
 
