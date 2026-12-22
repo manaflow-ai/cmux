@@ -44,6 +44,48 @@ final class TabZoomStressUITests: XCTestCase {
     @MainActor func testEasySafari() { bench(.easy, shape: "safari", appearance: "dark") }
     @MainActor func testEasyViewport() { bench(.easy, shape: "viewport", appearance: "light") }
 
+    /// M's closes alone, for a profile: 20 New Terminals from the grid's (+), then T6's ✕ and swipe,
+    /// 5 each (the bench's T6 after its T7).
+    @MainActor func testEasyCloses() {
+        fixture = .easy
+        shape = "safari"
+        launch(appearance: "dark")
+        addTeardownBlock { @MainActor [weak self] in
+            guard let self else { return }
+            self.noteIfGone()
+            self.report()
+            self.app.terminate()
+        }
+        guard openStrip() else { return }
+        calibrate()
+        measure("T1", "tabs-before-new", 0, toOverview: true) { tap(tabsPoint) }
+        for rep in 0..<(2 * Self.reps) {
+            tap(plusPoint)
+            let item = app.buttons.matching(NSPredicate(format: "label == 'New Terminal'")).firstMatch
+            guard item.waitForExistence(timeout: 8) else {
+                undriven("T7", "new-terminal", rep, "the (+) menu's New Terminal\n\(app.debugDescription)")
+                continue
+            }
+            let frame = item.frame
+            measure("T7", "new-terminal", rep, toOverview: false) { tap(CGPoint(x: frame.midX, y: frame.midY)) }
+            measure("T1", "tabs-after-new", rep, toOverview: true) { tap(tabsPoint) }
+        }
+        for rep in 0..<5 {
+            guard let card = pickCard(nil, avoid: "Terminal 1", requireClose: true, inactive: true), let close = card.close else {
+                undriven("T6", "x", rep, "no inactive card with its ✕ on screen")
+                continue
+            }
+            measure("T6", "x", rep, toOverview: true, phase: "grid") { tap(close) }
+        }
+        for rep in 0..<5 {
+            guard let card = pickCard(nil, avoid: "Terminal 1", inactive: true) else {
+                undriven("T6", "swipe", rep, "no inactive card on screen")
+                continue
+            }
+            measure("T6", "swipe", rep, toOverview: true, phase: "grid") { swipeLeft(card.point) }
+        }
+    }
+
     /// A card tapped while the grid arrives, alone on M: each tap opens its card, and Done brings
     /// the page back after it. The bench's M runs from 434ca472 on lost these taps and then every
     /// Done after them: the screen sat on the grid under a keyboard that covered Done ("reset to
