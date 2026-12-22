@@ -128,7 +128,9 @@ final class SSHMachineSession {
         connectPresentationTask = nil
         connectRecovery?.stop()
         connectRecovery = nil
-        disconnect(keepAutoConnect: true)
+        // Forgetting a session must also prevent an in-flight remote repair from
+        // reconnecting it after the install finishes.
+        disconnect(keepAutoConnect: false)
         statusTask?.cancel()
         startupTask?.cancel()
     }
