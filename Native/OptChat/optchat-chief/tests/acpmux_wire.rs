@@ -122,6 +122,12 @@ fn serve_with(
                             let mut answer = json!({"sessionId": "s-1"});
                             let harness = &req["params"]["_meta"]["acpmux"]["harness"];
                             let speed = match harness.as_str() {
+                                Some("codex" | "codex-sr2")
+                                    if req["params"]["_meta"]["acpmux"]["model"]
+                                        == "gpt-6-astra" =>
+                                {
+                                    "priority"
+                                }
                                 Some("codex-app-server") => "priority",
                                 Some("codex-acp") => "fast",
                                 Some("codex-old") => "on",
@@ -807,9 +813,18 @@ fn codex_fast_uses_the_value_the_session_offers() {
     );
     let acpmux = Acpmux::new(socket, None, vec![]);
     connect(&acpmux);
-    for harness in ["codex-app-server", "codex-acp", "codex-old", "legacy"] {
+    for (harness, model) in [
+        ("codex-app-server", None),
+        ("codex-acp", None),
+        ("codex-old", None),
+        ("codex", None),
+        ("codex-sr2", None),
+        ("codex", Some("gpt-6-astra")),
+        ("codex-sr2", Some("gpt-6-astra")),
+    ] {
         let spec = SessionSpec {
             name: format!("fast-{harness}"),
+            model: model.map(str::to_owned),
             cwd: dir.path().to_owned(),
             harness: harness.into(),
             fast: true,
@@ -832,5 +847,10 @@ fn codex_fast_uses_the_value_the_session_offers() {
         })
         .map(|r| r["params"]["value"].as_str().unwrap())
         .collect();
-    assert_eq!(speeds, ["priority", "fast", "on", "on"]);
+    assert_eq!(
+        speeds,
+        [
+            "priority", "fast", "on", "priority", "priority", "priority", "priority"
+        ]
+    );
 }
