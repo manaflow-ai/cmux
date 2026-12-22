@@ -49,7 +49,6 @@ const REVIEW_POST_REASON: &str = "Posting a pull request review publishes under 
 /// chats and write as the person. Home, `cmux chief` and the person's own
 /// scripts (`cmux-tui conversation`) use the operations instead.
 const CONVERSATION_REASON: &str = "A conversation belongs to the person: MCP clients act as the local user, so conversations stay with Home, cmux chief and cmux-tui conversation.";
-
 /// The Chief's engine and turn are the owner's (the daemon refuses an
 /// agent-bound connection); an MCP client is an agent acting as the user.
 const CHIEF_REASON: &str = "The Chief's engine and turn are the owner's: cmux chief, Home and the owner's scripts control them, never an agent.";
@@ -235,6 +234,7 @@ pub(super) const EXCLUDED: &[(&str, &str)] = &[
     ("cloud.owner.slack", CLOUD_API_REASON),
     ("cloud.owner.slack_awake", CLOUD_API_REASON),
     ("cloud.owner.account", CLOUD_API_REASON),
+    ("cloud.classic.vm", CLOUD_API_REASON),
     ("cloud.owner.flags", CLOUD_API_REASON),
     ("cloud.owner.turn_checkpoint", CLOUD_API_REASON),
     ("cloud.owner.turn_rewind", CLOUD_API_REASON),

@@ -15,16 +15,15 @@ const CLOUD_PROVIDER: Argument = Argument { name: "provider", title: t("Accounts
 /// the App lists the accounts of `~/.config/cmux/cloud-secrets.json`, which holds no value.
 #[rustfmt::skip]
 const CLOUD_SECRET: Argument = Argument { name: "secret", title: t("CloudSessionActions", "argument.cloud.secret", "Secret"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "cloudSecrets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
-
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
     Action {
         id: "newCloudWorkspace",
         group: GROUP,
         title: t("ActionCatalog", "action.newCloudWorkspace", "New Cloud Workspace"),
-        description: Some("Opens a Cloud workspace on a new small machine of its own, never a listed one (another workspace's, a teammate's or a fleet one). Returns machine_id, title, status and target once the server has it (workspace_id once open); after 30 s, pending: true while the create goes on. A refused create fails with its reason. --target machine:<id> opens on that machine: a connected one returns workspace_id, another connects (a paused one resumes) and answers pending. In the app, the person's own gesture opens on the machine their window shows."),
+        description: Some("Opens a new workspace whose first chat starts on a Cloud machine: --target machine:<id>, else the last usable one of the active team (the most recently active machine that has not failed), else a new one as New Cloud Machine makes it. Returns machine_id, title, status, target and created (true when it made the machine)."),
         keywords: &["vm", "remote", "create"],
-        default_shortcut: Some(Shortcut { key: "y", modifiers: SHIFT | CMD }),
+        default_shortcut: Some(Shortcut { key: "y", modifiers: CMD }),
         category: "cloud",
         symbol: "cloud",
         surfaces: KEYBOARD | MENU | CONTEXT_MENU,
@@ -39,8 +38,9 @@ pub static ACTIONS: &[Action] = &[
         id: "newCloudMachine",
         group: GROUP,
         title: t("ActionCatalog", "action.newCloudMachine", "New Cloud Machine…"),
-        description: Some("Creates a Cloud machine; returns machine_id, title, status, target, bootstrap, machine_config and enrollment once the server has it. After 30 s, pending: true while it goes on; check `cmux cloud list-machines` before another. Options: --provider gcp|own-host|freestyle (else the server's), --size small|medium|large|xlarge or VCPUxGIB (6x12: vCPUs x GiB in plan; 2 vCPU floor), --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane: a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in it). An agent's create may ask the person first."),
+        description: Some("Creates a Cloud machine for the active team and returns machine_id, title, status and target once the server has it; the machine list shows it. Options: --size sm|md|lg|xl|2xl (or small|medium|large|xlarge; else Settings > Cloud > Default Machine Size), --name, --provider cloud (the default). The other options (--persistent, --bootstrap, --bootstrap-script, --machine-config, --repo, --environment) are refused: Cloud machines do not take them. An agent's or a script's create asks the person first."),
         keywords: &["vm", "remote", "create"],
+        default_shortcut: Some(Shortcut { key: "y", modifiers: SHIFT | CMD }),
         category: "cloud",
         symbol: "server.rack",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
