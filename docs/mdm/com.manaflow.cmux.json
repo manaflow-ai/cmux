@@ -1408,6 +1408,17 @@
       "title" : "Capture Screenshot to Chat from Any App",
       "type" : "boolean"
     },
+    "app.closeAgentChat" : {
+      "default" : "keep",
+      "description" : "What closing a chat tab does to its agent. An ended chat stays in Chats and resumes on its next message.",
+      "enum" : [
+        "keep",
+        "end",
+        "ask"
+      ],
+      "title" : "When Closing an Agent Chat",
+      "type" : "string"
+    },
     "app.confirmQuit" : {
       "default" : true,
       "description" : "Ask before Cmd-Q ends agents or terminals.",

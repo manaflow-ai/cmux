@@ -221,3 +221,63 @@ fn known_to_ask_needs_a_working_agent_with_its_warning_or_a_known_program() {
     // An index past the tabs sent is no known program.
     assert!(!known_to_ask(&Reads { agents: vec![], others: vec![2] }, &[running, running], both));
 }
+
+fn chat(at_work: bool) -> ClosingChat {
+    ClosingChat { session: true, at_work, agent: at_work.then(|| "claude".to_owned()) }
+}
+
+#[test]
+fn keep_is_the_default_and_never_asks() {
+    assert_eq!(
+        serde_json::from_str::<ChatSessionClose>("\"keep\"").unwrap(),
+        ChatSessionClose::Keep
+    );
+    assert_eq!(
+        serde_json::from_str::<ChatSessionClose>("\"later\"").unwrap(),
+        ChatSessionClose::Keep
+    );
+    assert_eq!(ChatSessionClose::default(), ChatSessionClose::Keep);
+    for user in [true, false] {
+        assert_eq!(
+            chat_close(&[chat(false), chat(true)], ChatSessionClose::Keep, true, user),
+            ChatClose::Keep
+        );
+    }
+}
+
+#[test]
+fn ask_asks_a_person_for_an_idle_chat_too_and_never_a_script() {
+    assert_eq!(
+        chat_close(&[chat(false)], ChatSessionClose::Ask, true, true),
+        ChatClose::Choose { count: 1, working: false, agent: None }
+    );
+    assert_eq!(
+        chat_close(&[chat(false), chat(true)], ChatSessionClose::Ask, false, true),
+        ChatClose::Choose { count: 2, working: true, agent: Some("Claude".to_owned()) }
+    );
+    assert_eq!(chat_close(&[chat(true)], ChatSessionClose::Ask, true, false), ChatClose::Keep);
+}
+
+#[test]
+fn end_ends_and_confirms_only_a_working_agent_with_its_warning_on() {
+    assert_eq!(chat_close(&[chat(false)], ChatSessionClose::End, true, true), ChatClose::End);
+    assert_eq!(
+        chat_close(&[chat(false), chat(true)], ChatSessionClose::End, true, true),
+        ChatClose::ConfirmEnd { agent: Some("Claude".to_owned()) }
+    );
+    assert_eq!(chat_close(&[chat(true)], ChatSessionClose::End, false, true), ChatClose::End);
+    // `cmux tab close` and other scripted closes end without asking.
+    assert_eq!(chat_close(&[chat(true)], ChatSessionClose::End, true, false), ChatClose::End);
+}
+
+#[test]
+fn chats_without_a_session_never_ask_or_end() {
+    let new_chat = ClosingChat::default();
+    for setting in [ChatSessionClose::Keep, ChatSessionClose::End, ChatSessionClose::Ask] {
+        assert_eq!(
+            chat_close(std::slice::from_ref(&new_chat), setting, true, true),
+            ChatClose::Keep
+        );
+        assert_eq!(chat_close(&[], setting, true, true), ChatClose::Keep);
+    }
+}
