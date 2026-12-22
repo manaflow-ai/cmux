@@ -13,7 +13,6 @@ import { BrowserImportView } from "../BrowserImportView";
 import {
   IMPORT_KIND_LABELS,
   formatImmersiveCounts,
-  isActualWebBrowserRow,
   useDarkTemplateIcons,
   type BrowserImportCounts,
 } from "../browserImportModel";
@@ -888,7 +887,7 @@ function localizedCountsLine(strings: Strings, counts: BrowserImportCounts | nul
 function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const imp = state.importer;
   const phase = imp?.phase ?? "detecting";
-  const rows = (imp?.rows ?? []).filter(isActualWebBrowserRow);
+  const rows = imp?.rows ?? [];
   const darkTemplateSrcs = useDarkTemplateIcons(rows);
   // Several profiles of one browser share one count ("Google Chrome (4 profiles)"); the static
   // lead stays for the single-profile case.
