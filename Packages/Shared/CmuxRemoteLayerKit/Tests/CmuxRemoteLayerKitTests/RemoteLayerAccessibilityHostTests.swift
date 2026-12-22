@@ -53,10 +53,10 @@ struct RemoteLayerAccessibilityHostTests {
 
         var focusAsked: Int { messages.filter { $0 == .surface(id: "a", message: .accessibilityFocus) }.count }
 
-        func until(_ condition: @MainActor () -> Bool) async throws {
+        func until(sourceLocation: SourceLocation = #_sourceLocation, _ condition: @MainActor () -> Bool) async throws {
             let limit = ContinuousClock.now + .seconds(5)
             while !condition(), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) } // test: bounded wait for the socket
-            try #require(condition())
+            try #require(condition(), sourceLocation: sourceLocation)
         }
 
         func close() { host?.close(); window.close() }
