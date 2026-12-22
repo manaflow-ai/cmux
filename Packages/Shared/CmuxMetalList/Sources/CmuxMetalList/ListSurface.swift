@@ -12,6 +12,8 @@ public final class ListSurface {
     public let engine: ListLayoutEngine
     let renderer: ListRenderer
     public var stats: ListFrameStats { renderer.stats }
+    /// Frames that waited a tick because every drawable was in use (`ListDrawableGate`).
+    public private(set) var framesDeferred = 0
     /// Set while a bench or a gesture moves the list, so frame statistics count presented frames.
     public var inMotion = false
     /// After each drawn frame (accessibility, the host's overlays).
@@ -101,6 +103,12 @@ public final class ListSurface {
     public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
+        // Every drawable in use: the layer's next one would block until the screen lets one go. The frame waits a tick
+        // (still due, so the frame loop keeps running) and the main thread takes its events meanwhile.
+        guard renderer.drawables.isOpen(now: started) else {
+            framesDeferred += 1
+            return true
+        }
         let frame = engine.frame(at: now)
         renderer.draw(frame, layer: layer, scale: scale, started: started, active: inMotion)
         onFrame?(frame)

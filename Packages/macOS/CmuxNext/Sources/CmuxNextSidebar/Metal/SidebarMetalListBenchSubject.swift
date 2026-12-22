@@ -11,6 +11,7 @@ public import CmuxMetalListCore
 public final class SidebarMetalListBenchSubject: ListBenchSubject {
     let base: SidebarListBenchSubject
     private var engineSeen = ListEngineCounters()
+    private var deferredSeen = 0
 
     /// The Metal subject over `base`'s list, or nil when that list draws with views.
     public static func wrapping(_ base: SidebarListBenchSubject) -> SidebarMetalListBenchSubject? {
@@ -80,6 +81,8 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.looksReplayed"] = Double(own.looksReplayed)
         counters["metal.looksRecorded"] = Double(own.looksRecorded)
         counters["metal.linesReplayed"] = Double(own.linesReplayed)
+        counters["metal.framesDeferred"] = Double(metal.view.surface.framesDeferred - deferredSeen)
+        deferredSeen = metal.view.surface.framesDeferred
         counters["metal.flushMs"] = own.flushMs
         counters["metal.flushMsMax"] = own.flushMsMax
         counters["metal.drawMs"] = own.drawMs

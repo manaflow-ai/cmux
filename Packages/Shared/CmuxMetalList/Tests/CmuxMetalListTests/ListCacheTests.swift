@@ -120,3 +120,31 @@ import Testing
         #expect(recording.cost > 0)
     }
 }
+
+/// The drawables in use: a frame waits a tick when every one is (it would block the main thread in `nextDrawable`), and
+/// a present that never comes cannot stop the frames. Regression: the Mac sidebar's over-list fling waited in
+/// `nextDrawable` for 344 of its main thread's 2,630 busy samples (n500 on cmux19).
+@Suite struct ListDrawableGateTests {
+    @Test func aFrameWaitsWhileEveryDrawableIsInUse() {
+        let gate = ListDrawableGate(limit: 2, patience: 0.1)
+        #expect(gate.isOpen(now: 0))
+        gate.took(now: 0)
+        #expect(gate.isOpen(now: 0.001), "one drawable queued: the next one is free")
+        gate.took(now: 0.002)
+        #expect(!gate.isOpen(now: 0.003), "two queued: the next one would wait for the screen")
+        gate.shown()
+        #expect(gate.isOpen(now: 0.004), "one reached the screen: one is free again")
+        #expect(gate.count == 1)
+    }
+
+    @Test func aPresentThatNeverComesOpensTheGateAgain() {
+        let gate = ListDrawableGate(limit: 2, patience: 0.1)
+        gate.took(now: 1)
+        gate.took(now: 1.01)
+        #expect(!gate.isOpen(now: 1.05))
+        #expect(gate.isOpen(now: 1.2), "no present came for 0.19 s: the gate opened")
+        #expect(gate.count == 0)
+        gate.shown()
+        #expect(gate.count == 0, "a late present does not go below zero")
+    }
+}

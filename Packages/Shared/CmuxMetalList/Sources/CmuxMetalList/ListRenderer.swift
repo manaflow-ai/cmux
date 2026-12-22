@@ -22,6 +22,8 @@ final class ListRenderer {
     /// The clear colour; nil clears to transparent (a list over a translucent sidebar material).
     var background: ListColor?
     let stats = ListFrameStats()
+    /// The drawables handed out and not on screen yet: a frame waits a tick when every one is in use (`ListSurface`).
+    let drawables = ListDrawableGate()
     /// Draws row bounds and marks rows laid out on the main thread this frame (`CMUX_METAL_LIST_DEBUG=1`).
     var debugOverlay = false
 
@@ -81,6 +83,8 @@ final class ListRenderer {
         let encoded = CACurrentMediaTime()
         let stats = stats
         let semaphore = inFlight
+        let drawables = drawables
+        drawables.took(now: encoded)
         let quadCount = quads.count
         #if targetEnvironment(simulator)
         let recordsPresent = active
@@ -90,11 +94,15 @@ final class ListRenderer {
             #if targetEnvironment(simulator)
             // The simulator's drawables have no present callback: the GPU's end time stands in.
             if recordsPresent { stats.recordPresented(buffer.gpuEndTime) }
+            drawables.shown()
             #endif
             semaphore.signal()
         }
         #if !targetEnvironment(simulator)
-        if active { drawable.addPresentedHandler { stats.recordPresented($0.presentedTime) } }
+        drawable.addPresentedHandler { shown in
+            if active { stats.recordPresented(shown.presentedTime) }
+            drawables.shown()
+        }
         #endif
         commands.present(drawable)
         commands.commit()
