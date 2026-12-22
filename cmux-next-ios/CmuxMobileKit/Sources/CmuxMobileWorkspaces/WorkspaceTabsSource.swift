@@ -240,6 +240,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         refreshTabs(preparingCards: false)
         Task { @MainActor [weak self] in self?.prepareTerminalCards(self?.workspaceSnapshot?.tabs ?? []) }
         terminal.observeOutput(self) { [weak self] tab, macID in self?.terminalOutput(tab, macID: macID) }
+        DebugLive.note("Source", self)
+        DebugLive.note("Rasterizer", rasterizer)
     }
 
     public var workspace: Workspace? { store.workspace(id: workspaceID) }

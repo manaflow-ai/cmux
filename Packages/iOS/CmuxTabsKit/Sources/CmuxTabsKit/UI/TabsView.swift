@@ -2309,6 +2309,7 @@ final class ContentPagingBox {
 /// grid, which runs less often, calls this run's closures.
 @MainActor
 final class OverviewActions {
+    init() { DebugLive.note("OverviewActions", self) }
     var select: (String) -> Void = { _ in }
     var close: (String) async -> Bool = { _ in false }
     var newTab: (TabsKitNewTabOption) -> Void = { _ in }

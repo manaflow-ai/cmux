@@ -9,6 +9,7 @@ import UIKit
 @MainActor
 @Observable
 final class CardSwipeState {
+    init() { DebugLive.note("CardSwipeState", self) }
     /// Horizontal offset per card key, following the finger from touch-down.
     private(set) var offsets: [String: CGFloat] = [:]
     /// The part of the touch slop not caught up yet (animated to 0 over

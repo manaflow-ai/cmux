@@ -25,6 +25,7 @@ final class PageStage {
     }
 
     let controller = PageStageController()
+    init() { DebugLive.note("PageStage", self); DebugLive.note("PageStageController", controller) }
     /// The flight's geometry at the moment it is asked for: the screen's state now (its layout,
     /// the card the zoom aims at), read through the screen's last body. Set on every body run.
     var geometry: () -> PageFrameGeometry? = { nil }

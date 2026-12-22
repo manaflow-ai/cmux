@@ -144,6 +144,7 @@ final class TabZoomDriver {
     @ObservationIgnored private var renderRetargets: [Double] = []
 
     init() {
+        DebugLive.note("TabZoomDriver", self)
         if Self.logsFrames { TransitionProbe.install() }
     }
 

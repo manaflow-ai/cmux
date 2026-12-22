@@ -77,18 +77,18 @@ import UIKit
         return shown
     }
 
-    /// Diagnostic: which page stays held, for how long, and whether the window's teardown frees it.
+    /// Diagnostic: which page stays held, for how long, and what of it outlives the window and the store.
     @Test func diagWhichPageIsHeld() async throws {
-        for round in 0 ..< 3 {
-            let store = AppStore.mock(tabMemory: .inMemory())
+        for round in 0 ..< 4 {
+            var store: AppStore? = AppStore.mock(tabMemory: .inMemory())
             let path = Path()
             let canaries = Canaries()
-            var window: UIWindow? = host(Stack(store: store, path: path, canaries: canaries))
-            let ids = Array(store.workspaces.filter { store.openingTab(for: $0) != nil }.prefix(3).map(\.id))
-            var steps: [String] = []
+            var window: UIWindow? = host(Stack(store: store!, path: path, canaries: canaries))
+            let ids = Array(store!.workspaces.filter { store!.openingTab(for: $0) != nil }.prefix(3).map(\.id))
+            var steps: [String] = ["before \(DebugLive.alive())"]
             for id in ids {
                 path.ids = [id]
-                await settle(window!) { store.lastTabByWorkspace[id] != nil }
+                await settle(window!) { store!.lastTabByWorkspace[id] != nil }
                 steps.append("open \(id) \(canaries.mask)")
                 path.ids = []
                 let start = ContinuousClock.now
@@ -96,16 +96,26 @@ import UIKit
                 steps.append("close \(canaries.mask) \(ContinuousClock.now - start)")
             }
             let held = ContinuousClock.now
-            for _ in 0 ..< 3000 where canaries.alive > 0 {
+            for _ in 0 ..< 1000 where canaries.alive > 0 {
                 window!.rootViewController?.view.layoutIfNeeded()
                 try? await Task.sleep(for: .milliseconds(10)) // diagnostic
             }
-            steps.append("waited \(ContinuousClock.now - held) \(canaries.mask)")
+            steps.append("waited \(ContinuousClock.now - held) \(canaries.mask) \(DebugLive.alive())")
             window!.isHidden = true
             window!.rootViewController = nil
             window = nil
             for _ in 0 ..< 100 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
-            steps.append("windowGone \(canaries.mask)")
+            steps.append("windowGone \(canaries.mask) \(DebugLive.alive())")
+            store = nil
+            for _ in 0 ..< 100 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
+            steps.append("storeGone \(canaries.mask) \(DebugLive.alive())")
+            if canaries.alive > 0 {
+                let sources = DebugLive.living("Source").compactMap { $0 as? WorkspaceTabsSource }
+                steps.append("sources \(sources.map { "\($0.workspaceID) rc \(CFGetRetainCount($0))" })")
+                for source in sources { source.openWorkspace = nil }
+                for _ in 0 ..< 50 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
+                steps.append("sourceLetGo \(canaries.mask)")
+            }
             Issue.record("DIAG round \(round): \(steps.joined(separator: " | "))")
         }
     }
