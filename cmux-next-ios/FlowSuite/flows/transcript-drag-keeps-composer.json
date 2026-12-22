@@ -1,0 +1,19 @@
+{
+  "id": "transcript-drag-keeps-composer",
+  "title": "Dragging an agent chat's messages down over the keyboard takes the composer and the messages' edge with the finger, in a pushed chat and in a workspace tab, long and streaming, and in Chief: no jump under the finger or at the let-go, none on a flick, and the keyboard called back up docks at the same gap",
+  "source": [
+    "regression:transcript-drag-keeps-composer"
+  ],
+  "kit": [],
+  "ui": [
+    "TranscriptPullDownFramesUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardRelease.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/KeyboardPopCarry.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/UITests/TranscriptPullDownFramesUITests.swift"
+  ]
+}
