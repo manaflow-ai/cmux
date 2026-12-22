@@ -1422,6 +1422,7 @@ pub struct Hub {
     /// None: every harness.
     pub(super) probe_only: StdMutex<Option<std::collections::BTreeSet<String>>>,
     pub(super) idle_wake: Arc<Notify>,
+    pub(super) owner_return_wake: Arc<Notify>,
     /// Paces the host's background capacity continuations (`auto_resume/capacity_gate.rs`).
     pub(super) capacity_gate: auto_resume::CapacityGate,
     pub(super) idle_reaper: AtomicBool,

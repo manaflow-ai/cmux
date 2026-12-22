@@ -357,6 +357,7 @@ impl Hub {
         // Reads of peer chats ahead of an open end too, before the last flush (`peer_snapshot/warm.rs`).
         self.peer_snapshots.stop_warming();
         self.idle_wake.notify_one();
+        self.owner_return_wake.notify_one();
     }
 
     /// The agent of `session` restarts once nothing runs in it (`Session::respawn_when_quiet`):

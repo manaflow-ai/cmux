@@ -263,20 +263,7 @@ pub(crate) async fn dial_link(_socket: &Path, _host: &str) -> Result<BoxDuplex, 
     Err("the cmux link runs on Unix only".to_owned())
 }
 
-/// The next copy queued for the shadow; never, without one.
-/// The probe's next dual-send check: `check`'s tick, or `doubt_at` (wall-clock ms) when that
-/// comes first, which restarts `check` from then.
-async fn doubt_or_check(check: &mut tokio::time::Interval, doubt_at: Option<u64>) {
-    let Some(at) = doubt_at else {
-        check.tick().await;
-        return;
-    };
-    let wait = Duration::from_millis(at.saturating_sub(crate::store::now_ms()));
-    tokio::select! {
-        _ = check.tick() => {}
-        () = tokio::time::sleep(wait) => check.reset(),
-    }
-}
+use super::probe_wake::doubt_or_check;
 
 async fn next_copy(shadow: &mut Option<super::dual::ShadowRun>) -> Option<String> {
     match shadow.as_mut() {
@@ -389,6 +376,7 @@ impl Peer {
         *self.serving.lock_or_recover() = via;
         self.switch_wanted.store(false, Ordering::SeqCst);
         self.with_paths(|paths| paths.serving(via, crate::store::now_ms()));
+        self.wake_probes();
     }
 
     /// When the link's path falls in doubt, while that is still ahead and the probe on `via`
@@ -401,14 +389,22 @@ impl Peer {
 
     /// A pong on `via`.
     pub(super) fn path_pong(&self, via: Via, rtt: Duration) {
-        let switch = self.with_paths(|paths| paths.pong(via, rtt, crate::store::now_ms()));
+        let (switch, wake) = self.with_paths(|paths| {
+            let was_active = paths.active();
+            let switch = paths.pong(via, rtt, crate::store::now_ms());
+            (switch, switch.is_some() || paths.active() != was_active)
+        });
         self.after_switch(switch);
+        if wake {
+            self.wake_probes();
+        }
     }
 
     /// `via`'s connection failed or ended.
     pub(super) fn path_failed(&self, via: Via) {
         let switch = self.with_paths(|paths| paths.failed(via, crate::store::now_ms()));
         self.after_switch(switch);
+        self.wake_probes();
     }
 
     /// The ssh path's standby (`peer_paths.rs`: ssh is the path of last resort): stand it by
@@ -432,8 +428,20 @@ impl Peer {
 
     /// The clock moved (a ping tick): paths whose trust ran out are dead.
     pub(super) fn paths_tick(&self) {
-        let switch = self.with_paths(|paths| paths.tick(crate::store::now_ms()));
+        let (switch, wake) = self.with_paths(|paths| {
+            let (was_active, was_standby) = (paths.active(), paths.standing_by(Via::Ssh));
+            let switch = paths.tick(crate::store::now_ms());
+            (
+                switch,
+                switch.is_some()
+                    || paths.active() != was_active
+                    || paths.standing_by(Via::Ssh) != was_standby,
+            )
+        });
         self.after_switch(switch);
+        if wake {
+            self.wake_probes();
+        }
     }
 
     /// The selector moved the session to `to`: the live link moves there at its next quiet
@@ -975,7 +983,10 @@ impl Peer {
     /// Whether path `via`'s current connection is the daemon's peer principal, as that
     /// daemon's `initialize` answer on it said (`token_paths`); false until it answers.
     pub(super) fn note_token_path(&self, via: Via, principal: bool) {
-        self.token_paths.lock_or_recover().insert(via, principal);
+        let prev = self.token_paths.lock_or_recover().insert(via, principal);
+        if prev != Some(principal) {
+            self.wake_probes();
+        }
     }
 
     /// The `initialize` a probe sends on its own connection: only to learn whether the daemon
@@ -1015,30 +1026,23 @@ impl Peer {
     /// pinged each [`PROBE_EVERY`]; a dead one is dialed again on its recovery backoff.
     pub(super) async fn probe(self: Arc<Self>, via: Via) {
         let mut stopped = self.stop_changed.subscribe();
+        let mut paths_changed = self.paths_changed.subscribe();
         loop {
             if *stopped.borrow() {
                 return;
             }
+            paths_changed.borrow_and_update();
             if !self.with_paths(|paths| paths.has(via)) {
                 return; // taken out of the live set (a tailnet path no longer offered)
             }
-            if via == Via::Ssh && self.ssh_standing_by() {
-                tokio::select! {
-                    () = tokio::time::sleep(PROBE_EVERY) => continue,
-                    _ = stopped.changed() => return,
-                }
-            }
-            let now = crate::store::now_ms();
-            let serving = self.serving() == Some(via);
-            if serving || !self.with_paths(|paths| paths.recovery_due(via, now)) {
-                let wait = self
-                    .with_paths(|paths| paths.recover_at(via))
-                    .filter(|_| !serving)
-                    .map_or(PROBE_EVERY, |at| Duration::from_millis(at.saturating_sub(now)))
-                    .min(PROBE_EVERY);
-                tokio::select! {
-                    () = tokio::time::sleep(wait) => continue,
-                    _ = stopped.changed() => return,
+            if let Some(keep_going) = self
+                .wait_probe_idle(via, crate::store::now_ms(), &mut stopped, &mut paths_changed)
+                .await
+            {
+                if keep_going {
+                    continue;
+                } else {
+                    return;
                 }
             }
             crate::gauges::bump(&crate::gauges::links().probe_dials);
@@ -1073,9 +1077,10 @@ impl Peer {
         // Held while this probe's connection is: `gauges.links.probesOpen`.
         let _open = crate::gauges::Held::on(&crate::gauges::links().probes_open);
         let mut stopped = self.stop_changed.subscribe();
+        let mut paths_changed = self.paths_changed.subscribe();
         let mut ping = tokio::time::interval(PROBE_EVERY);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut check = tokio::time::interval(super::dual::DOUBT_CHECK);
+        let mut check: Option<tokio::time::Interval> = None;
         // Whether the daemon takes this connection as the peer principal: only its answer on
         // this connection qualifies the path for dual send, read again on each probe.
         self.note_token_path(via, false);
@@ -1085,12 +1090,14 @@ impl Peer {
             self.path_failed(via);
             return;
         }
-        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut shadow: Option<super::dual::ShadowRun> = None;
         loop {
-            // Without a shadow, the check also wakes the moment the link's path falls in doubt,
-            // so dual send starts then and not up to a whole `DOUBT_CHECK` later.
-            let doubt_at = if shadow.is_none() { self.doubt_ahead(via) } else { None };
+            paths_changed.borrow_and_update();
+            // Without a shadow, wake at the exact moment the link's path falls in doubt or when
+            // path/capability state changes, instead of polling every DOUBT_CHECK (500 ms).
+            let shadow_active = shadow.is_some();
+            let dual_now = !shadow_active && self.dual_wanted(via);
+            let doubt_at = if !shadow_active && !dual_now { self.doubt_ahead(via) } else { None };
             tokio::select! {
                 _ = stopped.changed() => break,
                 _ = ping.tick() => {
@@ -1109,7 +1116,7 @@ impl Peer {
                         break;
                     }
                 }
-                () = doubt_or_check(&mut check, doubt_at) => {
+                () = doubt_or_check(&mut check, &mut paths_changed, shadow_active, dual_now, doubt_at) => {
                     let done = shadow.as_mut().is_some_and(|run| self.shadow_done(run));
                     let frames = match shadow.take() {
                         None if self.dual_wanted(via) => {

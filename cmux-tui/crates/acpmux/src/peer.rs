@@ -30,6 +30,8 @@ mod dual;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
+#[path = "peer_probe_wake.rs"]
+mod probe_wake;
 pub(crate) use carriers::paired_install;
 #[path = "peer_carrier.rs"]
 mod carrier;
@@ -607,6 +609,7 @@ pub struct Peer {
     stop_signal: Notify,
     /// Broadcasts explicit stop/replacement to callers waiting for a reconnect.
     stop_changed: tokio::sync::watch::Sender<bool>,
+    paths_changed: tokio::sync::watch::Sender<u64>,
     /// This computer's network changes (`peer_network.rs`), read only by `run`'s task: a live link
     /// is probed at once, a backoff wait ends at once. One receiver for the peer's life, so a change
     /// made while a link was being dialed still reaches it.

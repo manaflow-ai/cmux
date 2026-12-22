@@ -211,6 +211,7 @@ impl Peer {
             let listed = init.pointer("/_meta/acpmux/features").and_then(Value::as_array);
             let listed = listed.into_iter().flatten().filter_map(Value::as_str);
             *me.features.lock_or_recover() = listed.map(str::to_owned).collect();
+            me.wake_probes();
             // Whether this daemon takes this link as its peer principal (`peer_dual.rs`):
             // its own answer on this connection, read again on each link.
             if let Some(via) = me.serving() {
@@ -295,6 +296,7 @@ impl Peer {
                 let live = me.link_epoch() == link;
                 if live {
                     me.connected.store(true, Ordering::SeqCst);
+                    me.wake_probes();
                     me.linked_once.store(true, Ordering::SeqCst);
                     me.slow_banner.store(false, Ordering::SeqCst);
                     let now = crate::store::now_ms();
@@ -306,6 +308,7 @@ impl Peer {
             });
             if !live || me.link_epoch() != link {
                 me.connected.store(false, Ordering::SeqCst);
+                me.wake_probes();
                 return Ok(());
             }
             let (frames, text) = me.received.read();
