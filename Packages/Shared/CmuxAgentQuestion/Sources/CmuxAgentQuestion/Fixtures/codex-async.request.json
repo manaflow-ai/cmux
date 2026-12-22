@@ -1,0 +1,40 @@
+{
+  "permissionId": "perm_codex_async_1",
+  "session": "sess_codex_1",
+  "request": {
+    "sessionId": "sess_codex_1",
+    "toolCall": {
+      "toolCallId": "call_season",
+      "title": "Question: What's your favorite season?",
+      "kind": "other",
+      "status": "pending",
+      "rawInput": {
+        "questions": [
+          {
+            "id": "q0",
+            "question": "What's your favorite season?",
+            "isOther": true,
+            "isSecret": false,
+            "options": [
+              { "label": "Spring" },
+              { "label": "Summer" },
+              { "label": "Autumn" },
+              { "label": "Winter" }
+            ]
+          }
+        ]
+      },
+      "_meta": {
+        "codexAppServer": {
+          "question": true,
+          "delivery": "async",
+          "itemId": "call_season"
+        }
+      }
+    },
+    "options": [
+      { "optionId": "answer", "name": "Answer", "kind": "allow_once" },
+      { "optionId": "skip", "name": "Skip", "kind": "reject_once" }
+    ]
+  }
+}

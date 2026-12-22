@@ -7,6 +7,7 @@ import answeredCollapsed from "../../../../../Packages/Shared/CmuxAgentQuestion/
 import answeredRemote from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/answered-remote-device.json";
 import cancelled from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json";
 import chiefAsks from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/chief-asks.json";
+import codexAsync from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/codex-async.json";
 import codexUserInput from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/codex-user-input.json";
 import pending4 from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/pending-4-questions.json";
 import pendingMulti from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/pending-multi.json";
@@ -313,6 +314,15 @@ const moveToCloud: AgentQuestion = {
 };
 
 /// Puts the pointer on option `row`.
+/// Codex's `request_user_input_async` card (cmux-codex-acp `async_questions.rs`, cmux#86578) in each
+/// state it reaches: the agent goes on working while it waits, and a new message expires it.
+const asyncAsk = codexAsync as unknown as AgentQuestion;
+const asyncAnswered = (selection: { optionIDs: string[]; other?: string }): AgentQuestion => ({
+  ...asyncAsk,
+  state: { kind: "answered", answer: { selections: { q0: selection } } },
+});
+const asyncExpired: AgentQuestion = { ...asyncAsk, state: { kind: "cancelled", reason: "expired" } };
+
 const hoverRow =
   (row: number): Play =>
   (ctx) =>
@@ -367,6 +377,31 @@ export default componentEntry({
     ],
   },
   variants: {
+    "codex-async-unanswered": variant(
+      asyncAsk,
+      "Codex's async question (cmux#86578), unanswered: four options and a typed answer, while Codex keeps working.",
+    ),
+    "codex-async-option-selected": {
+      ...variant(asyncAsk, "Codex's async question with Summer highlighted (arrow keys), before it is sent."),
+      play: hoverRow(1),
+    },
+    "codex-async-custom-answer": variant(
+      asyncAsk,
+      "Codex's async question with a typed custom answer, before it is sent.",
+      "Late autumn, when it rains",
+    ),
+    "codex-async-answered-option": variant(
+      asyncAnswered({ optionIDs: ["Summer"] }),
+      "Codex's async question answered with an option; Codex gets it in its running turn, or as a new turn.",
+    ),
+    "codex-async-answered-custom": variant(
+      asyncAnswered({ optionIDs: [], other: "Late autumn, when it rains" }),
+      "Codex's async question answered in the person's own words.",
+    ),
+    "codex-async-expired": variant(
+      asyncExpired,
+      "Codex's async question that a new message moved past before an answer: Expired.",
+    ),
     // cmux#38886 review: the pending card's first estimate in each Interface Font of a shared stack.
     ...Object.fromEntries(
       PAIRED_UI_FONTS.map((font) => [

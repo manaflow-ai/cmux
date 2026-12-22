@@ -987,7 +987,9 @@ function CancelledQuestion({ question }: { question: AgentQuestion }) {
         ? "question.outcome.stopped"
         : reason === "answeredInChat"
           ? "question.outcome.answeredInChat"
-          : "question.outcome.none";
+          : reason === "expired"
+            ? "question.outcome.expired"
+            : "question.outcome.none";
   return (
     <div className="acpmux-question-cancelled" data-reason={reason}>
       {question.items.map((item) => (
