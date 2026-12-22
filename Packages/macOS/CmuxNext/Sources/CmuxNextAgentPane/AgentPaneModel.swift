@@ -160,7 +160,7 @@ public final class AgentPaneModel {
     /// A chat on another machine (set by the host when it makes the page, and by a handshake that
     /// gives a remote connection; never cleared): the page's folder tools (project list, Browse,
     /// Choose Folder, Use Folder, the shell box) act there or are refused, never on this Mac (cx-k21v).
-    @ObservationIgnored public var remoteChat = false
+    @ObservationIgnored public var remoteChat = false; @ObservationIgnored public var remotePeer: String?
     @ObservationIgnored var repositoryClone = AgentPaneRepositoryClone()
     /// The origin the pane's page is served from, which its granted media URLs use (the page's CSP
     /// plays media only from its own origin): the pane's own host, or the shared page host's
@@ -226,10 +226,10 @@ public final class AgentPaneModel {
     /// Opens a file of a Cloud chat's machine (an absolute path there) in cmux's file pages, read through that machine's
     /// daemon with no symlink followed, or a folder there in the Files tree; never this Mac's of the same path. False
     /// when it could not, or when the path reaches through a symlink there.
-    @ObservationIgnored public var onOpenMachineFile: (@MainActor (String) async -> Bool)?
-    /// Opens a turn's local web page in a browser tab beside the agent;
-    /// false when it could not.
+    @ObservationIgnored public var onOpenMachineFile: (@MainActor (String, Int?) async -> Bool)?
+    /// Opens a turn's local web page in a browser tab beside the agent; `onOpenMachinePreview` opens a remote chat's loopback preview.
     @ObservationIgnored public var onOpenPreview: (@MainActor (URL) -> Bool)?
+    @ObservationIgnored public var onOpenMachinePreview: (@MainActor (URL) -> Bool)?
     /// Opens an authenticated Cloud preview for this chat's machine.
     @ObservationIgnored public var onOpenCloudPreview: (@MainActor (Int) async throws -> Bool)?
     /// Reads the Mac-local Cloud repository catalog through the local cmux daemon frame protocol.
@@ -899,15 +899,7 @@ public final class AgentPaneModel {
         case .openFile(let path, let target): return await openFile(path, target: target)
         case .quickDismiss, .quickSetOnTop, .quickSetCollapsed, .quickFloatingState, .quickContext, .quickOpenInWindow, .quickStartInBackground:
             return await quick?.respond(to: request, in: self) ?? Self.unsupported(String(describing: request))
-        case .openPreview(let url):
-            guard !chatIsElsewhere, url.isAgentPanePreview else {
-                return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
-            }
-            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
-            guard let onOpenPreview, onOpenPreview(url) else {
-                return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
-            }
-            return AgentPaneReply.success()
+        case .openPreview(let url): return AgentPaneMachinePreview.open(url, in: self)
         case .openCloudPreview(let port):
             guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             guard let onOpenCloudPreview else { return Self.unsupported("cloud.preview.open") }

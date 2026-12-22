@@ -13,7 +13,7 @@ extension URL {
     /// links or confirmed generative UI `openUrl` actions.
     nonisolated static let deniedPreviewPorts: Set<Int> = [17320, 17321, 17322, 31415]
 
-    nonisolated var isAgentPanePreview: Bool {
+    public nonisolated var isAgentPanePreview: Bool {
         guard let scheme = scheme?.lowercased(), scheme == "http" || scheme == "https",
               user == nil, password == nil,
               let host = host(percentEncoded: false)?.lowercased(),

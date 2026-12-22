@@ -9,14 +9,18 @@ extension AgentTabStore {
         AgentPaneHostKind(record, localHost: localHost, chiefHost: chiefHost, listedHere: listedHere, formerLocalHosts: resolveFormerLocalHosts())
     }
 
-    /// The machine tab `key`'s chat runs on when that is another machine: the tab's pane attaches
-    /// there (``view(for:)``'s `.remote`), through the daemon whose tree lists it. Nil for a chat on
-    /// this Mac or its Chief home, whichever tree lists the tab: the composer strip's machine link
-    /// and its Reconnect name this machine.
+    /// Acpmux peer hosting tab `key` (from live lanes or handshake), nil for local chats.
+    func peerName(of key: String, machine: String? = nil) -> String? {
+        let scoped = resolvedKey(tabKey(key, machine: machine))
+        if let s = session(of: scoped.key, machine: scoped.machine), let p = machineLink.events.peerOf(s), !p.isEmpty { return p }
+        return views[scoped]?.model.remotePeer.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    /// Remote machine ID for `key`: its remote daemon, or its acpmux peer via ``MachineRegistry/machineID(peer:)``.
     func remoteMachineID(of key: String, machine: String? = nil) -> String? {
-        let scoped = tabKey(key, machine: machine)
-        guard let (record, _) = record(for: scoped), let daemon = daemon(for: scoped), !daemon.isLocal, hostKind(record, listedHere: false) == .remote else { return nil }
-        return daemon.machineID
+        let scoped = tabKey(key, machine: machine); guard let (record, _) = record(for: scoped), let daemon = daemon(for: scoped) else { return nil }
+        if !daemon.isLocal, hostKind(record, listedHere: false) == .remote { return daemon.machineID }
+        guard hostKind(record, listedHere: daemon.isLocal) != .chief, let peer = peerName(of: scoped.key, machine: scoped.machine) else { return nil }
+        return peerMachineID(peer)
     }
 
     /// The pane host of a Chief subagent tab whose record names `host` (`chief:<home id>`): the

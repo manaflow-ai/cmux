@@ -1,4 +1,8 @@
 import CmuxNextAgentLanes
+import CmuxNextAgentPane
+import CmuxNextDaemon
+import CmuxNextDaemonService
+import CmuxNextHomeEngine
 import Foundation
 
 extension MachineRegistry {
@@ -14,34 +18,34 @@ extension MachineRegistry {
         return sshMachine(named: [wanted])?.machineID ?? servers.first { matches([$0.name]) }?.machineID
     }
 
-    /// The SSH machine whose host, short host or sidebar name is one of `names` (any case, a
-    /// trailing dot ignored), as ``machineName(peer:)`` matches a peer.
-    func sshMachine(named names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name.hasSuffix(".") ? String(name.dropLast()) : name
-        }
-        let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
-        guard !wanted.isEmpty else { return nil }
-        return ssh.first { session in
-            [session.host.destination.host, session.host.destination.displayName, session.host.label]
-                .contains { wanted.contains(normalize($0)) }
+    /// The non-local daemon of an acpmux peer whose name matches a registered SSH/Cloud machine.
+    func peerDaemon(peer: String) -> DaemonService? { machineID(peer: peer).flatMap { daemon(machine: $0) }.flatMap { $0.isLocal ? nil : $0 } }
+
+    /// The non-local daemon for chat tab `chat` on `machine` (remote tree or matched acpmux peer).
+    func remoteDaemon(forChat chat: String, machine: String, tabs: AgentTabStore) -> DaemonService? {
+        guard let id = tabs.remoteMachineID(of: chat, machine: machine) else { return nil }
+        return daemon(machine: id).flatMap { $0.isLocal ? nil : $0 } ?? tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))).flatMap { $0.isLocal ? nil : $0 }
+    }
+
+    /// Git/diff link for `tab`: local, remote-tree/peer daemon, or nil (refused; never local fallback).
+    func gitLink(for tab: TabModel, tabs: AgentTabStore, agentGit: AgentPaneGitLinks) -> AgentPaneGitLink? {
+        guard let record = tab.agentSession else { return agentGit.local }
+        let listed = daemon(forTab: tab), peer = tabs.peerName(of: tab.id, machine: listed.machineID)
+        switch AgentPeerGitRoute.resolve(hostKind: tabs.hostKind(record, listedHere: listed.isLocal), peer: peer) {
+        case .local: return agentGit.local
+        case .remoteTree: return ((try? agentDaemon(forTab: tab)) ?? peer.flatMap { peerDaemon(peer: $0) }).map { agentGit.link(for: $0) }
+        case .peer(let name): return peerDaemon(peer: name).map { agentGit.link(for: $0) }
         }
     }
 
-    /// The SSH machine whose route host or short display host is one of `names`. This intentionally
-    /// ignores a custom sidebar label: tailnet discovery must match the route, not a person's title.
+    private static func normalizeHost(_ name: String) -> String { let s = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(); return s.hasSuffix(".") ? String(s.dropLast()) : s }
+    func sshMachine(named names: [String]) -> SSHMachineSession? {
+        let wanted = Set(names.map(Self.normalizeHost).filter { !$0.isEmpty }); guard !wanted.isEmpty else { return nil }
+        return ssh.first { [$0.host.destination.host, $0.host.destination.displayName, $0.host.label].contains { wanted.contains(Self.normalizeHost($0)) } }
+    }
     func sshMachine(routeNames names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name.hasSuffix(".") ? String(name.dropLast()) : name
-        }
-        let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
-        guard !wanted.isEmpty else { return nil }
-        return ssh.first { session in
-            [session.host.destination.host, session.host.destination.displayName]
-                .contains { wanted.contains(normalize($0)) }
-        }
+        let wanted = Set(names.map(Self.normalizeHost).filter { !$0.isEmpty }); guard !wanted.isEmpty else { return nil }
+        return ssh.first { [$0.host.destination.host, $0.host.destination.displayName].contains { wanted.contains(Self.normalizeHost($0)) } }
     }
 
     /// The other machines whose agent chats the sidebar's Priority view ranks: each reachable

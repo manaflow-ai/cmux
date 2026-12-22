@@ -113,6 +113,25 @@ nonisolated struct AgentPaneReplyPaths {
         expand(text, home: nil, base: cwd, onThisMac: false)
     }
 
+    /// Extracts a 1-based line number from a `#L<n>` or `#L<n>-L<m>` fragment in `text`, bounded
+    /// to `1...10_000_000` (matching `link.openPath`'s `line` check). Nil for any other fragment.
+    static func lineFragment(of text: String) -> Int? {
+        guard let hash = text.lastIndex(of: "#") else { return nil }
+        let fragment = text[text.index(after: hash)...]
+        guard fragment.first == "L" || fragment.first == "l" else { return nil }
+        let digits = fragment.dropFirst().prefix(while: \.isWholeNumber)
+        guard !digits.isEmpty else { return nil }
+        let rest = fragment.dropFirst(1 + digits.count)
+        if !rest.isEmpty {
+            guard rest.first == "-" else { return nil }
+            let end = rest.dropFirst()
+            let endDigits = (end.first == "L" || end.first == "l") ? end.dropFirst() : end
+            guard !endDigits.isEmpty, endDigits.allSatisfy(\.isWholeNumber) else { return nil }
+        }
+        guard let line = Int(digits), (1...10_000_000).contains(line) else { return nil }
+        return line
+    }
+
     /// Whether a path of another machine is on the deny list, by its spelling: a secret's name, or
     /// a credentials folder (``deniedFolders``) anywhere in it, as that machine's home is not known.
     static func isDeniedOnMachine(_ path: String) -> Bool {

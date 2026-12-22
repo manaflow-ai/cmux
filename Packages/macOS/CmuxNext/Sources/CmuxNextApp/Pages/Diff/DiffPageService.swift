@@ -95,16 +95,11 @@ final class DiffPageService: InternalPageProvider {
         link.isLocal ? runtime : DiffPageRuntime(git: link)
     }
 
-    /// A missing link for a remote chat is a routing refusal, never permission to read the same
-    /// path through this Mac's checkout.
+    /// A missing link for a remote or peer chat is a routing refusal, never a local fallback.
     func gitLink(for tab: TabModel?) -> AgentPaneGitLink? {
-        guard let tab, let record = tab.agentSession else { return services.agentGit.local }
+        guard let tab, tab.agentSession != nil else { return services.agentGit.local }
         guard services.locateTab(model: tab) != nil else { return nil }
-        guard services.agentTabs.hostKind(record, listedHere: services.machines.daemon(forTab: tab).isLocal) == .remote else {
-            return services.agentGit.local
-        }
-        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
-        return services.agentGit.link(for: daemon)
+        return services.machines.gitLink(for: tab, tabs: services.agentTabs, agentGit: services.agentGit)
     }
 
     init(services: AppServices, runtime: DiffPageRuntime? = nil, recents: DiffRecents? = nil, stores: DiffPageStores? = nil) {
@@ -382,7 +377,7 @@ final class DiffPageService: InternalPageProvider {
         guard let pane = services.linkOpener.source(tab: key) else { return false }
         // A Cloud workspace's repository (#25581): the file's page reads it there. The provider
         // sends only `.tab` for one.
-        if let machine = tabs[key]?.machine {
+        if let machine = tabs[key]?.machine ?? tabs[key]?.gitLink.flatMap({ $0.isLocal ? nil : services.machines.daemon(machine: $0.machineID) }) {
             guard target == .tab else { return false }
             return services.linkOpener.openFile(file, on: machine, from: pane, at: line.map { FilePosition(line: $0) })
         }
