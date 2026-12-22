@@ -10,18 +10,7 @@ extension HomeChiefSettingsView {
 
     /// The avatar's menu: a picture of your own, or the bundled one again (backgrounds plan phase 4).
     @objc func showPictureMenu() {
-        let menu = NSMenu()
-        let actions = ActionRegistry()
-        let choose: ActionID = "chief.picture.choose", reset: ActionID = "chief.picture.reset"
-        actions.register(Action(id: choose, title: HomeEngineStrings.choosePicture) { [weak self] in self?.choosePicture() })
-        actions.register(Action(id: reset, title: HomeEngineStrings.useDefaultPicture) { [weak self] in self?.useDefaultPicture() })
-        for id in [choose, reset] {
-            if let item = actions.makeMenuItem(for: id) { menu.addItem(item) }
-        }
-        // The menu items hold their target weakly through this synchronous popup.
-        withExtendedLifetime(actions) {
-            _ = menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: avatarButton), in: avatarButton)
-        }
+        presentPictureMenu(for: self)
     }
 
     @objc func choosePicture() {
@@ -67,5 +56,21 @@ extension HomeChiefSettingsView {
                 self?.usePicture(picture)
             }
         }
+    }
+}
+
+@MainActor
+private func presentPictureMenu(for view: HomeChiefSettingsView) {
+    let menu = NSMenu()
+    let actions = ActionRegistry()
+    let choose: ActionID = "chief.picture.choose", reset: ActionID = "chief.picture.reset"
+    actions.register(Action(id: choose, title: HomeEngineStrings.choosePicture) { [weak view] in view?.choosePicture() })
+    actions.register(Action(id: reset, title: HomeEngineStrings.useDefaultPicture) { [weak view] in view?.useDefaultPicture() })
+    for id in [choose, reset] {
+        if let item = actions.makeMenuItem(for: id) { menu.addItem(item) }
+    }
+    // The menu items hold their target weakly through this synchronous popup.
+    withExtendedLifetime(actions) {
+        _ = menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view.avatarButton), in: view.avatarButton)
     }
 }
