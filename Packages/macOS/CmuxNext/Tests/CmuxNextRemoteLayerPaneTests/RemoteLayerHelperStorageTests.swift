@@ -392,11 +392,15 @@ extension RemoteLayerHelperStorageTests {
         func performAction(_ request: ControlActionRequest) -> ControlActionOutcome { .ran }
     }
 
-    private static func remove(_ panes: RemoteLayerPanes, _ params: [String: JSONValue]) async throws -> JSONValue {
+    /// The command's reply, or the refusal's code: the router throws a reply that carries an error.
+    private static func remove(_ panes: RemoteLayerPanes, _ params: [String: JSONValue]) async -> JSONValue {
         let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
                                    executor: NoActions(), configuration: .init(requestDeadline: .seconds(30)))
         router.register(RemoteLayerControlMethods.make(panes, appBundle: URL(filePath: "/none"), caller: { _ in nil }, open: { _, _ in [:] }))
-        return try await router.handle(ControlRequest(id: "1", method: "remoteLayer.helpers.remove", params: params)).get()
+        switch await router.handle(ControlRequest(id: "1", method: "remoteLayer.helpers.remove", params: params)) {
+        case .success(let reply): return reply
+        case .failure(let refusal): return .object(["code": .string(refusal.code)])
+        }
     }
 
     /// Removing a helper keeps what it saved, for the day it is added again; only the person's choice in Settings
@@ -411,18 +415,18 @@ extension RemoteLayerHelperStorageTests {
             }
         }
         // A command says `delete`: refused, and the helper is still added.
-        #expect(try await Self.remove(panes, ["helper": "Watch", "data": "delete"])["code"] == "person_only")
+        #expect(await Self.remove(panes, ["helper": "Watch", "data": "delete"])["code"] == "person_only")
         #expect(await panes.approvals.all().count == 1)
-        #expect(try await Self.remove(panes, ["helper": "Watch"])["data"] == "kept")
+        #expect(await Self.remove(panes, ["helper": "Watch"])["data"] == "kept")
         #expect(kept[watch.storageKey, "tab_one"] == ["a": 1])
 
         #expect(await panes.approvals.add(Self.signer("bb"), name: "Watch").storageKey == watch.storageKey)
         // No daemon to delete it: the helper stays in the list, where the person can ask again.
         kept.goAway(for: 1)
         panes.storage.setRetries([])
-        #expect(try await Self.remove(panes, ["helper": "Watch", "data": "delete", "origin": "user"])["code"] == "unavailable")
+        #expect(await Self.remove(panes, ["helper": "Watch", "data": "delete", "origin": "user"])["code"] == "unavailable")
         #expect(await panes.approvals.all().count == 1)
-        #expect(try await Self.remove(panes, ["helper": "Watch", "data": "delete", "origin": "user"])["data"] == "deleted")
+        #expect(await Self.remove(panes, ["helper": "Watch", "data": "delete", "origin": "user"])["data"] == "deleted")
         #expect(kept[watch.storageKey, "tab_one"] == nil && kept[watch.storageKey, nil] == nil)
         #expect(kept["other", "tab_one"] == ["a": 1] && kept["other", nil] == ["a": 1])
     }
