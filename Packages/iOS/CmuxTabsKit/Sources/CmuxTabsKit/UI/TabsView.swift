@@ -449,10 +449,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 PageMenu(groups: menuGroups,
                          origin: CGRect(x: anchor.minX, y: anchor.minY, width: theme.metrics.control, height: theme.metrics.control),
                          capsule: menuCapsule, topLimit: safeTop + 8,
-                         // A top bar's menu drops down from it, as does one a page's row under the bar
-                         // opened (a browser's address row on a wide window); one from a bottom row grows up.
-                         bottomLimit: theme.metrics.barEdge == .top && PageMenu.dropsDown(from: menuAnchor, height: size.height)
-                             ? size.height - max(keyboard, safeBottom) - 8 : nil,
+                         // A top bar's menu drops down from it; one a page's bottom row opened grows up.
+                         bottomLimit: theme.metrics.barEdge == .top && menuAnchor == nil ? size.height - max(keyboard, safeBottom) - 8 : nil,
                          expanded: menuExpanded && pageMenuOpen, contentVisible: menuContent && pageMenuOpen,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()

@@ -1,6 +1,5 @@
 #if os(iOS)
 import CmuxTabsKit
-import CmuxMobileDesign
 import CoreGraphics
 import SwiftUI
 import Testing
@@ -102,24 +101,22 @@ import Testing
         #expect(controls.size == 48 && controls.side == 34)
     }
 
-    /// iPhone Duo's inner display (and iPad): Safari keeps its address field and ‹ › in a toolbar
-    /// at the top there, so the row goes under the tab strip, lined up with the strip's 20 pt sides,
-    /// with no room under it for a home indicator; a phone keeps it at the bottom.
-    @Test func aWideWindowPutsTheRowUnderTheStrip() {
-        #expect(WorkspaceTabAccessory.browserRowAtTop(.wide))
-        #expect(!WorkspaceTabAccessory.browserRowAtTop(.phone))
-        let top = BrowserBottomRow.Metrics(TabsKitTheme.mobile.metrics, safeBottom: 0, atTop: true)
-        #expect(top.side == TabsKitTheme.mobile.metrics.topSideInset && top.bottom == 0 && top.control == 48)
-        // The bottom row is unchanged.
-        #expect(BrowserBottomRow.Metrics(TabsKitTheme.mobile.metrics, safeBottom: 0).side == 34)
-    }
-
-    /// Under the top row the page starts 8 pt below it and keeps the screen's bottom: nothing of
-    /// it hides under the row, and no bottom row's room is taken.
-    @Test func theTopRowMovesThePageDownNotUp() {
-        let insets = EdgeInsets(top: 70, leading: 0, bottom: 20, trailing: 60)
-        let top = BrowserBottomRow.topPageInsets(insets, metrics: TabsKitTheme.mobile.metrics)
-        #expect(top.top == 70 + 48 + 8 && top.bottom == 20 && top.trailing == 60)
+    /// Aziz, iPhone Duo unfolded upright (2026-12-21): the row sat on the safe area's edge, against
+    /// the floating tab bar, below the Workspaces list's + button and New task bar beside it. On a
+    /// wide window it rides their center line: the + (56 pt) rests 12 pt over the edge, center 40 pt
+    /// up; the 48 pt row's center is there too, and the page ends 8 pt above the row.
+    @Test func aWideWindowLinesTheRowUpWithTheComposeButton() {
+        let m = TabsKitTheme.mobile.metrics
+        for safeBottom: CGFloat in [0, 20, 34, 90] {
+            let wide = BrowserBottomRow.Metrics(m, safeBottom: safeBottom, wide: true)
+            #expect(wide.bottom + wide.control / 2 == WorkspaceComposeButton.gap + WorkspaceComposeButton.size / 2)
+            let insets = BrowserBottomRow.pageInsets(EdgeInsets(top: 0, leading: 0, bottom: safeBottom, trailing: 0), metrics: m, wide: true)
+            #expect(insets.bottom == safeBottom + wide.bottom + wide.control + 8)
+        }
+        // A phone's row is unchanged: 20 pt over the screen's bottom at most.
+        #expect(BrowserBottomRow.Metrics(m, safeBottom: 0).bottom == 20)
+        #expect(BrowserBottomRow.Metrics(m, safeBottom: 34).bottom == 0)
+        #expect(BrowserBottomRow.pageInsets(EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0), metrics: m).bottom == 34 + 48 + 8)
     }
 }
 #endif
