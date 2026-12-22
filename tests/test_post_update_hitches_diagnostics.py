@@ -1,8 +1,12 @@
 """post-update-hitches' timeout diagnostics (hq#11994): which replies take them and how the main-thread stack is read."""
 import ast
 import json
+import os
 from pathlib import Path
 import re
+import socket
+import stat
+import subprocess
 import tempfile
 import unittest
 
@@ -23,13 +27,29 @@ Call graph:
 """
 
 
-def helpers(names):
+def helpers(names, assign_names=(), extra_ns=None):
     path = ROOT / "scripts/measure/post-update-hitches.py"
     tree = ast.parse(path.read_text())
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-    if {node.name for node in nodes} != set(names):
-        raise AssertionError(f"missing helpers in {path}")
-    namespace = {"json": json, "re": re, "Path": Path}
+    nodes = []
+    found = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in names:
+            nodes.append(node)
+            found.add(node.name)
+        elif isinstance(node, ast.ClassDef) and node.name in names:
+            nodes.append(node)
+            found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if any(t in assign_names for t in targets):
+                nodes.append(node)
+                found.update(t for t in targets if t in assign_names)
+    want = set(names) | set(assign_names)
+    if found != want:
+        raise AssertionError(f"missing helpers in {path}: {sorted(want - found)}")
+    namespace = {"json": json, "os": os, "re": re, "stat": stat, "subprocess": subprocess, "Path": Path}
+    if extra_ns:
+        namespace.update(extra_ns)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
     return namespace
 
@@ -68,6 +88,118 @@ class DiagnosticsTests(unittest.TestCase):
     def test_missing_sample(self):
         self.assertEqual(self.api["main_thread_stack"](Path("/nonexistent/sample.txt")), [])
 
+
+
+class IsolationExclusionTests(unittest.TestCase):
+    NIGHTLY = "/Applications/cmux NIGHTLY.app"
+    EPHEMERAL = "/var/tmp/cmux-puh-old/cmux NIGHTLY.app"
+
+    def setUp(self):
+        self.api = helpers(
+            [
+                "CannotRun",
+                "bundle_of",
+                "under",
+                "is_socket",
+                "_has_cmd_prefix",
+                "_flag_value",
+                "_normalize_socket_path",
+                "is_non_gui_bundled_cli",
+                "is_fleet_nightly_cu_daemon",
+                "is_fleet_acpmux_launch_agent",
+                "is_non_interfering_bundled_daemon",
+                "_fleet_cu_daemon_sockets",
+                "_is_fleet_cu_daemon_socket",
+                "other_copies",
+                "preflight",
+            ],
+            assign_names=("BUNDLE_ID", "NIGHTLY_BUNDLE_ID", "CANONICAL_NIGHTLY_APP", "NON_GUI_BUNDLED_CLI_PREFIXES"),
+        )
+
+    def test_non_gui_cli_and_fleet_daemons_excluded_from_other_copies(self):
+        uid = os.getuid()
+        rows = [
+            (101, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux host git-cache serve --listen 127.0.0.1:47380 --tenant mac"),
+            (102, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux inference gateway --api https://example.com"),
+            (103, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux machine broker-forward ovh-1"),
+            (104, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux machine broker-forward datapacket-1"),
+            (105, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly --socket /var/folders/x/T/cmux-tui-{uid}/cmux-app-nightly.sock"),
+            (106, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session=cmux-app-nightly"),
+            (107, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run"),
+        ]
+        self.api["bundle_id_of"] = lambda b: self.api["NIGHTLY_BUNDLE_ID"] if b.endswith("cmux NIGHTLY.app") else None
+        copies = self.api["other_copies"](self.api["NIGHTLY_BUNDLE_ID"], Path("/var/tmp/puh-current"), rows=rows)
+        self.assertEqual(copies, [])
+
+    def test_interfering_gui_and_stray_daemons_still_flagged(self):
+        uid = os.getuid()
+        self.api["bundle_id_of"] = lambda b: self.api["NIGHTLY_BUNDLE_ID"] if b.endswith("cmux NIGHTLY.app") else None
+        interfering = [
+            f"{self.NIGHTLY}/Contents/MacOS/cmux",
+            f"{self.NIGHTLY}/Contents/Frameworks/cmux Helper.app/Contents/MacOS/cmux Helper",
+            f"{self.NIGHTLY}/Contents/Resources/bin/cmux --session cmux-app-nightly",
+            f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-cmux-next",
+            f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session cmux-chief-abc",
+            f"{self.EPHEMERAL}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --ready-fd 12",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --take-over",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __agent-host",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/cmux/.acpmux/pipe-host-dial.sock",
+            f"{self.EPHEMERAL}/Contents/Resources/bin/acpmux daemon run",
+        ]
+        for idx, cmd in enumerate(interfering, start=200):
+            with self.subTest(cmd=cmd):
+                rows = [(idx, 1, uid, 0.1, 1000, cmd)]
+                copies = self.api["other_copies"](self.api["NIGHTLY_BUNDLE_ID"], Path("/var/tmp/puh-current"), rows=rows)
+                self.assertEqual(len(copies), 1, f"expected {cmd} to be flagged")
+
+    def test_preflight_allows_live_fleet_cu_remembered_socket_and_rejects_stale_or_scoped(self):
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="puh-iso-") as tmpdir:
+            tui = Path(tmpdir) / f"cmux-tui-{uid}"
+            tui.mkdir(parents=True)
+            cu_sock = tui / "cmux-app-nightly.sock"
+            scoped_dir = Path(tmpdir) / f"cmux-tui-{uid}-deadbeef"
+            scoped_dir.mkdir(parents=True)
+            scoped_sock = scoped_dir / "cmux-app-nightly.sock"
+            srv1 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                srv1.bind(str(cu_sock))
+                srv2.bind(str(scoped_sock))
+
+                class FakeSubprocess:
+                    def __init__(self, stdout):
+                        self.stdout = stdout
+
+                    def run(self, *_a, **_kw):
+                        return type("R", (), {"stdout": self.stdout})()
+
+                self.api["bundle_id_of"] = lambda b: self.api["NIGHTLY_BUNDLE_ID"] if b.endswith("cmux NIGHTLY.app") else None
+                self.api["account_temp_dir"] = lambda: tmpdir
+
+                cu_row = (
+                    301, 1, uid, 0.1, 1000,
+                    f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly --socket /private{cu_sock}",
+                )
+                self.api["ps_rows"] = lambda: [cu_row]
+                self.api["subprocess"] = FakeSubprocess(f'"cmuxNext.daemonSocket.default" = "{cu_sock}";')
+                # Live fleet CU daemon + remembered unscoped socket -> preflight passes.
+                self.api["preflight"](self.api["NIGHTLY_BUNDLE_ID"], Path(tmpdir) / "run")
+
+                # No fleet CU daemon running -> remembered socket fails preflight.
+                self.api["ps_rows"] = lambda: []
+                with self.assertRaises(self.api["CannotRun"]):
+                    self.api["preflight"](self.api["NIGHTLY_BUNDLE_ID"], Path(tmpdir) / "run")
+
+                # Scoped remembered socket still fails preflight even when fleet CU daemon runs.
+                self.api["ps_rows"] = lambda: [cu_row]
+                self.api["subprocess"] = FakeSubprocess(f'"cmuxNext.daemonSocket.scoped" = "{scoped_sock}";')
+                with self.assertRaises(self.api["CannotRun"]):
+                    self.api["preflight"](self.api["NIGHTLY_BUNDLE_ID"], Path(tmpdir) / "run")
+            finally:
+                srv1.close()
+                srv2.close()
 
 if __name__ == "__main__":
     unittest.main()
