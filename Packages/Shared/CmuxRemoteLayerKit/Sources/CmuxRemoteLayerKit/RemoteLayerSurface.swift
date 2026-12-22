@@ -126,7 +126,7 @@ public final class RemoteLayerSurface {
     func pause(_ paused: Bool) {
         guard paused != drawingPaused else { return }
         drawingPaused = paused
-        stage.isHidden = paused
+        if paused { window.hideKeepingFocus(stage) } else { stage.isHidden = false }
         if paused {
             // The loop's end callback dies with its observer: a menu still open when the pane hides would otherwise
             // leave hover frozen and keys raw after the pane shows again.
