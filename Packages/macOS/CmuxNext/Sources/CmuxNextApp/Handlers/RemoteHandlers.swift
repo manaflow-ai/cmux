@@ -161,11 +161,8 @@ enum RemoteHandlers {
     /// The SSH machine an invocation acts on.
     static func machine(_ invocation: ActionInvocation, _ context: AppActionContext) throws -> SSHMachineSession {
         let sessions = context.services.machines.ssh
-        let target = invocation.target.flatMap { $0.kind == .machine ? $0.id : nil }
-        let machines = sessions.map { session in
-            WindowRules.Machine(id: session.machineID, names: [session.host.label, session.host.destination.description,
-                                                               session.host.destination.displayName, session.host.destination.sshArgument])
-        }
+        let target = invocation.target.flatMap { $0.kind == .machine ? MachineNames.normalized($0.id) : nil }
+        let machines = context.services.machines.sshTargets
         // The target's machine by id or one name, else the active window's, else the only one (cmux-window-rules `remote::machine`).
         switch WindowRules().machine(target: target, machines: machines, active: context.services.windows.active?.state.machineID) {
         case .success(let index)? where sessions.indices.contains(index): return sessions[index]
