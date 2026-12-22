@@ -13,13 +13,18 @@ public final class PushRegistration {
 
     /// The PushKit token Chief calls this phone with (PROTOCOL.md "Ringing the phone"): the same
     /// registration, kept under its own row. No token until Calls from Chief is on in a build signed for push.
-    public static let voip = PushRegistration(topic: Bundle.main.bundleIdentifier, register: { @MainActor registration in
-        try await registration.api.putVoIP(deviceID: registration.deviceID, token: registration.token,
-                                           environment: registration.environment, topic: registration.topic,
-                                           mutedMacs: registration.preferences.mutedMacs)
-    }, delete: { @MainActor api, deviceID in
-        try await api.deleteVoIP(deviceID: deviceID)
-    })
+    public static let voip = makeVoIP()
+
+    // A function, not the property's initial value: Swift refuses async closures on the main actor there.
+    private static func makeVoIP() -> PushRegistration {
+        PushRegistration(register: { registration in
+            try await registration.api.putVoIP(deviceID: registration.deviceID, token: registration.token,
+                                               environment: registration.environment, topic: registration.topic,
+                                               mutedMacs: registration.preferences.mutedMacs)
+        }, delete: { api, deviceID in
+            try await api.deleteVoIP(deviceID: deviceID)
+        })
+    }
 
     /// Event kinds the Mac reports: `question`, `permission`, `completed`, `failed`, `chief`, `terminal`.
     public static let allKinds = ["question", "permission", "completed", "failed", "chief", "terminal"]
