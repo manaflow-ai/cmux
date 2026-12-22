@@ -7107,7 +7107,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks each time it starts."
+            "value": "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks at each start."
           }
         },
         "ar": {
