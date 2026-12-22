@@ -41,4 +41,38 @@ struct SidebarMetalTemplatesTests {
         #expect(metal.counters.templatesRetaken > 0, "a scroll past the limit made a template for every row")
         print("METALTEMPLATES held=\(metal.templates.count) made=\(metal.counters.templatesMade) kept=\(metal.counters.templatesKept) retaken=\(metal.counters.templatesRetaken)")
     }
+
+    /// A hover a scroll moved under a still pointer draws as the list's views take it: at once, with no marquee.
+    /// Regression: a template sits on the Metal list's shelf and is configured in the Metal frame, after the scroll's
+    /// tick, so its `hoverChanged` found no list and no scroll, and started a marquee (and a synchronous layout) on every
+    /// row the hover crossed in a fling over the list (n5000 over-list fling, CPU p95 old 6.9 ms, Metal 10.3).
+    @Test func aHoverAScrollMovedStartsNoMarquee() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = true }
+        let long = String(repeating: "a title far too long for its row ", count: 3)
+        let run = Run(metal: true, height: 520, nodes: Run.fixture { id, ws in if id == "w5" || id == "w6" { ws.title = long } })
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        let w5 = SidebarRowKey.workspace(WorkspaceID("w5")), w6 = SidebarRowKey.workspace(WorkspaceID("w6"))
+
+        run.list.hoverFollowsScroll = true
+        run.list.hoveredKey = w5
+        run.list.hoverFollowsScroll = false
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        let scrolled = try #require(metal.templates.existing(w5) as? WorkspaceRowView, "w5 drew from no workspace template")
+        #expect(scrolled.hostList === run.list, "a template on the shelf does not find its list")
+        #expect(!scrolled.title.isMarqueeActive, "a hover a scroll moved started the row's marquee")
+
+        run.list.hoveredKey = w6
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        let pointed = try #require(metal.templates.existing(w6) as? WorkspaceRowView, "w6 drew from no workspace template")
+        print("METALHOVER scrolled=\(scrolled.title.isMarqueeActive) pointed=\(pointed.title.isMarqueeActive) truncated=\(pointed.title.isTruncated)")
+        if pointed.title.isTruncated {
+            #expect(pointed.title.isMarqueeActive, "a pointer's own hover on a clipped title started no marquee")
+        }
+    }
 }

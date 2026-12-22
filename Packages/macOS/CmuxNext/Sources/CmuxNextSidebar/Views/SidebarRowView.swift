@@ -6,6 +6,9 @@ import QuartzCore
 /// handling, hover, and drag, so rows return nil from hit testing except for
 /// their own buttons.
 class SidebarRowView: NSView {
+    /// The list this row draws for: its superview, or the list over the Metal list's shelf a template row sits on
+    /// (`SidebarMetalShelf`). Read for the list's hover state (`hoverFollowsScroll`) when the hover changes.
+    var hostList: SidebarListView? { (superview as? SidebarListView) ?? (superview?.superview as? SidebarListView) }
     var key: SidebarRowKey
     var isHovered = false { didSet { if isHovered != oldValue { hoverChanged() } } }
     /// The row is the sidebar's selected item and paints the selection fill.

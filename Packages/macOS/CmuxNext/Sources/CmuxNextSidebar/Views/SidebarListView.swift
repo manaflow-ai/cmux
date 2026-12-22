@@ -118,7 +118,16 @@ final class SidebarListView: NSView {
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).
     var afterFrameCommit: (@escaping @MainActor () -> Void) -> Void = { AfterFrameCommit().run($0) }
-    var hoveredKey: SidebarRowKey? { didSet { if hoveredKey != oldValue { metal?.rowsChanged([oldValue, hoveredKey]) } } }
+    var hoveredKey: SidebarRowKey? {
+        didSet {
+            guard hoveredKey != oldValue else { return }
+            hoverSetByScroll = hoverFollowsScroll
+            metal?.rowsChanged([oldValue, hoveredKey])
+        }
+    }
+    /// Whether the hover last moved under a still pointer in a scroll (`hoverFollowsScroll`): the Metal list draws its
+    /// rows later, in its frame, and configures them as the list's views were when the hover moved.
+    private(set) var hoverSetByScroll = false
     /// True while a scroll moves the hover to the row under a still pointer: that row's hover
     /// shows at once instead of fading, so a scroll does not start a fade on every row it passes.
     var hoverFollowsScroll = false

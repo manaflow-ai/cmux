@@ -53,7 +53,7 @@ extension WorkspaceRowView {
         // During a scroll the pointer is stationary while rows pass under it.
         // A synchronous layout and a marquee for every crossing turn
         // realization into a main-thread hitch, so those wait for real hover.
-        let list = superview as? SidebarListView
+        let list = hostList
         let suppressEffects = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
         guard isHovered, !renaming, !isPlaceholderRow, !suppressEffects else {
             marqueeOnLayout = false

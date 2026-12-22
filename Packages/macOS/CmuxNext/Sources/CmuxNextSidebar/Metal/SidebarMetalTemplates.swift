@@ -19,6 +19,9 @@ import AppKit
 
     var count: Int { views.count }
 
+    /// The template `key`'s row drew from last, if it still has one (tests).
+    func existing(_ key: SidebarRowKey) -> SidebarRowView? { views[key] }
+
     /// `key`'s view: its own when it has one, else the least recently drawn one of its class past `limit`, else a new
     /// one (`make`). `retake` makes a view taken from another row stand for `key` (its key and callbacks).
     func view(for key: SidebarRowKey, of rowClass: SidebarRowView.Type, make: () -> SidebarRowView,

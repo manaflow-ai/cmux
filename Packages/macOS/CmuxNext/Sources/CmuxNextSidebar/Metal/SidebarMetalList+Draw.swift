@@ -28,7 +28,13 @@ extension SidebarMetalList {
         let frame = list.frame(for: row)
         if view.frame.size != frame.size { view.frame = CGRect(origin: .zero, size: frame.size) }
         view.targetSize = frame.size
+        // A hover that a scroll moved shows at once, with no marquee or synchronous layout (`hoverChanged`), as on the
+        // list's views, which take it inside the scroll's tick. The fling over the list started a marquee on every row
+        // the hover crossed (n5000 over-list fling: 469 samples in `hoverChanged`, CPU p95 old 6.9 ms, Metal 10.3).
+        let followed = list.hoverFollowsScroll
+        list.hoverFollowsScroll = followed || list.hoverSetByScroll
         list.configure(view, row: row, animated: false)
+        list.hoverFollowsScroll = followed
         drawnInputs[row.key] = inputs(of: row.key, in: list)
         if drawnListInputs == nil { drawnListInputs = listInputs(list) }
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.
