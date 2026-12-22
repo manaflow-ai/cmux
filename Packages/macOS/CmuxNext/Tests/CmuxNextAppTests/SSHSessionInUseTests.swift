@@ -36,6 +36,21 @@ import Testing
         #expect(!SSHFailure.remoteCommandFailed("ssh: connect to host box port 22: Connection refused"))
     }
 
+    /// The link's stderr spans every redial: a dial that failed while the machine booted, or before an
+    /// update, says nothing about why its cmux-tui ended the last one.
+    @Test func aRemoteFailureIsReadFromTheLastDialsOnly() {
+        let refused = "ssh: connect to host box port 22: Connection refused"
+        let ended = "remote connect: the ssh link ended (ssh exit 1); redialing"
+        let booted = SSHFailure.classifyRemoteCommand(
+            stderr: [refused, "remote connect: \(refused); redialing", "cmux-tui: cannot open the session db", ended].joined(separator: "\n"), reason: "ssh exit 1")
+        #expect(booted == .remoteFailed("cmux-tui: cannot open the session db"))
+        let inUse = "cmux-tui: this session on the machine is in use by another cmux daemon"
+        #expect(SSHFailure.classifyRemoteCommand(stderr: [refused, inUse, ended].joined(separator: "\n"), reason: "ssh exit 1").kind == .sessionInUse)
+        let updated = SSHFailure.classifyRemoteCommand(stderr: [inUse, ended, "cmux-tui: no space left", ended].joined(separator: "\n"), reason: "ssh exit 1")
+        #expect(updated == .remoteFailed("cmux-tui: no space left"))
+        #expect(SSHFailure.classifyRemoteCommand(stderr: ended, reason: "ssh exit 1") == .remoteFailed("ssh exit 1"))
+    }
+
     /// A cmux-tui with no `acp` command runs no agent daemon, so an update has none to lose; any
     /// other failed answer stays unreadable and leaves the machine to the person.
     @Test func aBuildOlderThanTheAgentDaemonMayBeUpdated() {

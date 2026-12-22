@@ -35,6 +35,8 @@ public final class CmuxDialogButtonView: ClickableButton {
     let keycapStyle: CmuxDialogKeycapStyle
     /// Draws the button in this state whatever the pointer does (the Keycap Playground's hover and pressed rows).
     var previewState: CmuxDialogButtonLook.State? { didSet { refresh() } }
+    /// A keycap button's title without the keycap's room.
+    private var plainTitle = NSAttributedString()
     /// The button's height constraint (updated by ``setButtonHeight(_:)``).
     private var heightConstraint: NSLayoutConstraint?
     /// The button's corner: rounder with a keycap, so the plate inside keeps one inset all round.
@@ -163,7 +165,7 @@ public final class CmuxDialogButtonView: ClickableButton {
     }
 
     public override var intrinsicContentSize: NSSize {
-        let size = attributedTitle.size()
+        let size = titleSize
         let defaultHeight = keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight
         let height = heightConstraint?.constant ?? defaultHeight
         if keycapView != nil {
@@ -187,6 +189,7 @@ public final class CmuxDialogButtonView: ClickableButton {
     public override func mouseExited(with event: NSEvent) { isHovering = false }
 
     public override func layout() {
+        centerTitle()
         super.layout()
         // AppKit may replace a button's backing layer after init: the ring follows the current one.
         if let layer, focusRing.superlayer !== layer {
@@ -263,10 +266,8 @@ public final class CmuxDialogButtonView: ClickableButton {
             if let keycapView {
                 keycapView.paint(ink: look.title.nsColor, glyph: look.keyHint.nsColor)
                 let title = NSMutableAttributedString(string: button.title, attributes: [.foregroundColor: look.title.nsColor, .font: font])
-                if title.length > 0 {
-                    title.addAttribute(.kern, value: keycapRoom(keycapView), range: NSRange(location: title.length - 1, length: 1))
-                }
-                attributedTitle = title
+                plainTitle = title
+                attributedTitle = keyedTitle(title, room: titleRoom(keycapView))
                 invalidateIntrinsicContentSize()
                 needsLayout = true
                 return
@@ -279,6 +280,32 @@ public final class CmuxDialogButtonView: ClickableButton {
 }
 
 extension CmuxDialogButtonView {
+    /// The title with the keycap's room, whether or not this width needs it: the size the button asks for.
+    private var titleSize: NSSize {
+        keycapView.map { keyedTitle(plainTitle, room: keycapRoom($0)).size() } ?? attributedTitle.size()
+    }
+
+    /// The room the title leaves for the keycap at this width: none where a centered title already clears it (a button
+    /// as wide as its card), or the title would sit left of the button's center.
+    private func titleRoom(_ keycap: CmuxDialogKeycapView) -> CGFloat {
+        let side = (bounds.width - ceil(plainTitle.size().width)) / 2
+        return side >= keycapRoom(keycap) + CmuxDialogMetrics.keycapLeading ? 0 : keycapRoom(keycap)
+    }
+
+    private func keyedTitle(_ title: NSAttributedString, room: CGFloat) -> NSAttributedString {
+        guard title.length > 0, room > 0 else { return title }
+        let keyed = NSMutableAttributedString(attributedString: title)
+        keyed.addAttribute(.kern, value: room, range: NSRange(location: title.length - 1, length: 1))
+        return keyed
+    }
+
+    /// Places the title for the width the button was given.
+    private func centerTitle() {
+        guard let keycapView else { return }
+        let title = keyedTitle(plainTitle, room: titleRoom(keycapView))
+        if title != attributedTitle { attributedTitle = title }
+    }
+
     /// The room after the title for the gap and the keycap, less the leading inset: the title and this room,
     /// centered in the button, leave the leading inset before the title and the keycap's inset after the plate.
     fileprivate func keycapRoom(_ keycap: CmuxDialogKeycapView) -> CGFloat {

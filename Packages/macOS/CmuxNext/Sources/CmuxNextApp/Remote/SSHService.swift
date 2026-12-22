@@ -385,6 +385,8 @@ final class SSHService {
     /// so the install shows. False: nothing to update, or the update is left to the person.
     func updateToConnect(_ session: SSHMachineSession) async -> Bool {
         guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
+        // task-owner: one update check, turned away while this one planned: the link redials and may connect by itself
+        defer { if session.linkStatus == .connected { Task { await updateIfOlder(session) } } }
         switch await automaticUpdate(session, binary: binary) {
         case .none, .unreadable: return false
         case .offer: session.updateOffered = true; return false
@@ -430,16 +432,15 @@ final class SSHService {
             var plan = try await installer.plan(commit: commit, treeKey: BundledCmuxTUI.treeKey(binary: binary), platform: platform,
                                                 remoteBinary: host.remoteBinary)
             if let automatic {
-                if quiet { session.installPhase = nil }
+                session.installPhase = nil
                 guard plan.commit != automatic.lowercased() else {
                     logger.info("update of \(host.destination.description, privacy: .public) skipped: it already runs \(plan.commit, privacy: .public), the build this app installs")
-                    session.installPhase = nil
                     return false
                 }
                 plan.expectedRemoteIdentity = automatic
             }
             if toConnect {
-                await link.handle(.installStarted)
+                guard await link.startInstallToConnect() else { return false }
                 session.lastError = nil
             }
             // Turned off while planning: refuse before the remote work starts (never mid-install).
@@ -457,8 +458,8 @@ final class SSHService {
             // the new one, keeping its agents, before the next chat needs it.
             await handOffAgentDaemonAfterInstall(session)
             await installer.releaseLock(plan, on: host, environment: environment)
-            // Disconnected while its update to connect ran: it stays disconnected.
-            if !toConnect || session.autoConnect { reconnect(session) }
+            // Disconnected, forgotten or replaced while its update to connect ran: it stays so.
+            if !toConnect || (session.autoConnect && machines.sshSession(session.machineID) === session) { reconnect(session) }
             return true
         } catch {
             if let lockedPlan { await installer.releaseLock(lockedPlan, on: host, environment: environment) }
@@ -468,6 +469,7 @@ final class SSHService {
                 reconnect(session)
                 throw error
             }
+            if toConnect, await link.status != .installing { throw error } // never began: the link goes on redialing
             let message = RemoteStrings.installFailure(error)
             session.lastError = message
             await link.handle(.installFinished(.failure(message)))

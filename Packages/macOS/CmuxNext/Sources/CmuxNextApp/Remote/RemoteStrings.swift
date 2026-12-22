@@ -48,7 +48,6 @@ enum RemoteStrings {
     static var noPinnedBuild: String { String(localized: "remote.failed.noPinnedBuild", defaultValue: "This build does not know which cmux-tui to install.", table: "Remote", bundle: .module.inAppLanguage) }
     static func unsupportedPlatform(_ name: String) -> String { String(format: String(localized: "remote.failed.unsupportedPlatform", defaultValue: "cmux-tui has no build for %@. It runs on macOS and Linux (x86_64 and arm64).", table: "Remote", bundle: .module.inAppLanguage), name) }
     static var retry: String { String(localized: "remote.recovery.retry", defaultValue: "Retry", table: "Remote", bundle: .module.inAppLanguage) }
-    static var checkMachine: String { String(localized: "remote.recovery.checkMachine", defaultValue: "Check Machine", table: "Remote", bundle: .module.inAppLanguage) }
     static var connectTitle: String { String(localized: "remote.connect.title", defaultValue: "Connect to Machine", table: "Remote", bundle: .module.inAppLanguage) }
     static var notARemoteGroup: String { String(localized: "remote.removeGroup.notAGroup", defaultValue: "This machine is not a remote group.", table: "Remote", bundle: .module.inAppLanguage) }
     static var newGroupTitle: String { String(localized: "remote.newGroup.title", defaultValue: "New Remote Group", table: "Remote", bundle: .module.inAppLanguage) }

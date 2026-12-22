@@ -151,11 +151,22 @@ public actor SSHMachineLink {
     /// The repair ran for the attempt under way; a person's next open or Reconnect allows one more.
     private var repaired = false
     private var repairing = false
+    /// Why this side ended the running link: the machine's session is in use.
+    private var endedInUse: SSHFailure?
 
     /// Sets what runs when ssh reaches the machine but its cmux-tui ends the link before it
     /// connects: a build too old to link may need the update that otherwise runs on connect.
     public func onRemoteFailure(_ repair: @escaping @Sendable () async -> Bool) {
         self.repair = repair
+    }
+
+    /// Shows an install that is needed to connect. False, and nothing changes, once the link connected
+    /// (it redials while the install is planned) or the person disconnected: an install shown over a
+    /// working link would close its gate.
+    public func startInstallToConnect() -> Bool {
+        guard socket == nil, machine.mayAttempt else { return false }
+        handle(.installStarted)
+        return true
     }
 
     private struct PersonWait {
@@ -437,6 +448,7 @@ public actor SSHMachineLink {
                                  environment: env)
         try child.start()
         self.child = child
+        endedInUse = nil
         admin = SSHLinkAdmin(localSocket: path, exchanged: adminExchanged)
         linkAnswers = false
         watchFirstDial(child)
@@ -482,6 +494,11 @@ public actor SSHMachineLink {
         let stderr = child.stderrText.split(whereSeparator: \.isNewline)
             .filter { !$0.hasSuffix("; redialing") && $0 != Self.socketReadyLine }.joined(separator: "\n")
         logger.error("ssh link for \(self.host.destination.description, privacy: .public) ended before it connected: \(stderr, privacy: .public)")
+        if let endedInUse {
+            // Its output may still name an earlier dial's failure, which would keep the gate open.
+            handle(.failed(endedInUse))
+            return .ssh(endedInUse)
+        }
         if let refusal = RemoteRefusal.parse(stderr) {
             // A typed refusal is an install or update state, not a failure (cx-z3zh).
             handle(.probed(.refused(refusal)))
@@ -577,13 +594,13 @@ public actor SSHMachineLink {
     /// Shows the machine's own error, never "cannot reach". A session in use cannot pass by
     /// redialing: the link ends, and ``linkExitedBeforeReady(_:_:generation:)`` closes the gate.
     private func reportRemoteFailure(_ reading: ChildProcess, reason: String) {
-        let said = reading.stderrText.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("remote connect: ") }
-        let failure = SSHFailure.classifyLink(stderr: said.isEmpty ? reason : said.joined(separator: "\n")) ?? .remoteFailed(reason)
+        let failure = SSHFailure.classifyRemoteCommand(stderr: reading.stderrText, reason: reason)
         if failure.kind == .sessionInUse {
+            endedInUse = failure
             reading.terminateProcessOnly()
             return
         }
-        handle(.failed(.remoteFailed(failure.message)))
+        handle(.failed(failure))
     }
 
     /// A link that exits (it crashed, or its session is gone) reports it; the

@@ -182,12 +182,10 @@ enum RemoteHandlers {
                                   createNewWorkspace: Bool = false, focus: Bool = true) {
         session.connectPresentationTask?.cancel()
         session.connectRecovery?.stop()
-        let target = ActionTargetRef(kind: .machine, id: session.machineID)
         let recovery = SSHConnectRecovery(
             retry: {
                 context.services.ssh.reconnect(session)
             },
-            check: { context.registry.perform("machine.doctor", invocation: ActionInvocation(target: target)) },
             dismissed: { [weak session] in session?.connectPresentationTask?.cancel() })
         session.connectRecovery = recovery
         let daemon = session.daemon
@@ -221,7 +219,7 @@ enum RemoteHandlers {
                     let detail = RemoteStrings.detail(session) ?? ""
                     let spec = SSHConnectRecovery.spec(title: RemoteStrings.connectFailedTitle(session.host.label),
                         detail: detail, cancel: CloudStrings.cancel,
-                        check: RemoteStrings.checkMachine, retry: RemoteStrings.retry)  // retry-prompt-ok: SSH sign-in: only failures the link does not redial itself (auth, host key, install) open this; another dial repeats a failed sign-in (server lockouts count them), so the person retries once they fixed it
+                        retry: RemoteStrings.retry)  // retry-prompt-ok: SSH sign-in: only failures the link does not redial itself (auth, host key, install) open this; another dial repeats a failed sign-in (server lockouts count them), so the person retries once they fixed it
                     recovery.present(spec, error: RemoteStrings.sshError(session) ?? detail, in: window)
                 }
             }
