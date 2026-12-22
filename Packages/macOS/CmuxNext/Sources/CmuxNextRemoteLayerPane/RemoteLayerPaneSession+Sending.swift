@@ -16,7 +16,7 @@ extension RemoteLayerPaneSession {
         let message = make(sentSeq)
         guard channel.send(message) else { return false }
         if case .mouse(let mouse) = message, mouse.kind == .down || mouse.kind == .up {
-            RemoteLayerLatencyTrace.mark("cmux.sent", seq: mouse.seq)
+            RemoteLayerLatencyTrace(pane: contextID).mark("cmux.sent", seq: mouse.seq)
         }
         if message.inputSequence != nil { armHangCheck() }
         return true

@@ -26,7 +26,13 @@ struct RemoteLayerLatencyTraceTests {
 
     /// Marking with nobody reading (no `log stream`, no Instruments) is what every pane does on every click.
     @Test func markingWithNobodyReadingReturns() {
-        RemoteLayerLatencyTrace.mark("test.hop")
-        RemoteLayerLatencyTrace.mark("test.hop", seq: 7, event: ProcessInfo.processInfo.systemUptime)
+        RemoteLayerLatencyTrace(pane: 0).mark("test.hop")
+        RemoteLayerLatencyTrace(pane: 42).mark("test.hop", seq: 7, event: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// Each mark names its pane, so one helper's several panes (or two helpers' clicks) never read as one click.
+    @Test func eachTraceKeepsItsPane() {
+        #expect(RemoteLayerLatencyTrace(pane: 42).pane == 42)
+        #expect(RemoteLayerLatencyTrace(pane: 7).pane != RemoteLayerLatencyTrace(pane: 42).pane)
     }
 }

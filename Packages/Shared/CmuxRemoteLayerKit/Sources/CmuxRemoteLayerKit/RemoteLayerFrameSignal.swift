@@ -23,18 +23,23 @@ final class RemoteLayerFrameSignal {
     private let signal: @MainActor () -> Void
     private let interval: @MainActor () -> TimeInterval
     private let now: @MainActor () -> TimeInterval
+    /// The latency trace of the pane this signals for (``RemoteLayerLatencyTrace``), read at each mark.
+    private let trace: @MainActor () -> RemoteLayerLatencyTrace
     /// When `signal` last ran (``now``).
     private var lastSignal: TimeInterval?
     /// Wakes the run loop at the interval's end, for passes inside it: that pass signals.
     private var trailing: Timer?
 
-    /// `interval`: the least time between two signals, read at each pass. `now`: the clock, in seconds.
+    /// `interval`: the least time between two signals, read at each pass. `now`: the clock, in seconds. `trace`: the
+    /// pane's latency trace.
     init(interval: @escaping @MainActor () -> TimeInterval,
          now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         trace: @escaping @MainActor () -> RemoteLayerLatencyTrace = { RemoteLayerLatencyTrace(pane: 0) },
          _ signal: @escaping @MainActor () -> Void) {
         self.signal = signal
         self.interval = interval
         self.now = now
+        self.trace = trace
         weak var weakSelf: RemoteLayerFrameSignal?
         observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Self.order) { _, _ in
             // main-proof: the observer is added to the main run loop only (below), so it runs on the main thread
@@ -61,11 +66,11 @@ final class RemoteLayerFrameSignal {
             trailing?.invalidate()
             trailing = nil
             signal()
-            RemoteLayerLatencyTrace.mark("helper.signal")
+            trace().mark("helper.signal")
             return
         }
         guard trailing == nil else { return }
-        RemoteLayerLatencyTrace.mark("helper.deferred")
+        trace().mark("helper.deferred")
         let timer = Timer(timeInterval: due - time, repeats: false) { [weak self] _ in
             // main-proof: the timer is added to the main run loop only (below), so it fires on the main thread
             MainActor.assumeIsolated { self?.intervalEnded() }

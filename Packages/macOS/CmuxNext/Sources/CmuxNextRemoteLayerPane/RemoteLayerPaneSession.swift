@@ -315,7 +315,7 @@ public final class RemoteLayerPaneSession {
             onTitle?(tabTitle)
         case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame:
-            RemoteLayerLatencyTrace.mark("cmux.frame")
+            RemoteLayerLatencyTrace(pane: contextID).mark("cmux.frame")
             if !surfaceHidden { view.helperCommitted() }
         case .accessRequest(let request): access.onRequest?(request)
         case .error(let report):
