@@ -1933,36 +1933,34 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 print_json(&v);
                 return Ok(());
             }
+            let default_machine = v.get("defaultMachine").and_then(Value::as_str);
             let peers = v.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
             if peers.is_empty() {
                 println!("no peers (add one: acpmux machine add HOST)");
             }
             for p in peers {
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("");
                 let state = crate::peer_link::state_label(&p, crate::store::now_ms());
                 let build = p.get("remoteBuild").and_then(Value::as_str).unwrap_or("");
                 println!(
-                    "{:<16} {:<10} {:>3} sessions  {}  {:<24} {}{}{}{}{}",
-                    p.get("name").and_then(Value::as_str).unwrap_or(""),
+                    "{:<16} {:<10} {:>3} sessions  {}  {:<24} {}{}{}{}{}{}",
+                    name,
                     state,
                     p.get("sessions").and_then(Value::as_u64).unwrap_or(0),
                     crate::cli::peer_status::resources(&p),
                     p.get("url").and_then(Value::as_str).unwrap_or(""),
                     if build.is_empty() { String::new() } else { format!("build {build}") },
-                    crate::cli::peer_status::outdated_hint(
-                        p.get("name").and_then(Value::as_str).unwrap_or(""),
-                        &p,
-                    )
-                    .unwrap_or_default(),
+                    crate::cli::peer_status::outdated_hint(name, &p).unwrap_or_default(),
                     p.get("error")
                         .and_then(Value::as_str)
                         .map(|e| format!("  ({e})"))
                         .unwrap_or_default(),
                     crate::fleet_elastic::suffix(&p),
-                    // A user or port: another account's or another daemon on that machine.
                     p.get("canonicalEndpoint")
                         .and_then(Value::as_str)
                         .map(|c| format!("  (not the canonical endpoint {c})"))
                         .unwrap_or_default(),
+                    crate::cli::place::default_peer_tag(default_machine, name),
                 );
                 reach::passed_over_line(&p).inspect(|l| println!("{l}"));
             }
