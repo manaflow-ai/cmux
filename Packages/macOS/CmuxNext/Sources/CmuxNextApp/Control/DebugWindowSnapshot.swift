@@ -36,21 +36,21 @@ enum DebugWindowSnapshot {
         let kind = kind(of: window, services: services)
         let path = params["path"]?.stringValue.map { ($0 as NSString).expandingTildeInPath }
             ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-window-\(kind)-\(window.windowNumber).png")
-        let result: JSONValue
+        let raw: [String: WindowSnapshotRenderer.ReportValue]
         if params["webviews"]?.boolValue == false {
-            result = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path)
+            raw = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path)
         } else {
 #if DEBUG || CMUX_BENCH_HOOKS
-            // An inactive floating palette can have a blank standalone window-server image.
             if services.palette.owns(window) { return DebugPaletteCapture.capture(params.merging(["path": .string(path)]) { $1 }, services: services) }
 #endif
-            result = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path,
-                                                               includeChromiumPages: params["chromium_pages"]?.boolValue != false,
-                                                               isSuspended: { $0.cmuxIsSuspended }) { skip in
+            raw = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path,
+                                                            includeChromiumPages: params["chromium_pages"]?.boolValue != false,
+                                                            isSuspended: { $0.cmuxIsSuspended }) { skip in
                 await AppWindowImage.pageLayers(in: window, services: services, skip: skip)
             }
         }
-        guard case .object(var report) = result, report["error"] == nil else { return result }
+        var report = raw.mapValues { switch $0 { case .string(let s): JSONValue.string(s); case .int(let n): JSONValue(n) } }
+        guard report["error"] == nil else { return .object(report) }
         report["refusal_hud"] = services.refusalHUD.message.map(JSONValue.string) ?? .null
         report["refusal_hud_count"] = JSONValue(services.refusalHUD.shownCount)
         return .object(report)

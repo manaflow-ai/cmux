@@ -108,3 +108,12 @@ enum WindowHandlers {
         WindowActivation.show(window, .focus)
     }
 }
+
+extension KeepAwakeService {
+    func start(settings: SettingsController, store: DaemonStore, menuBar: MenuBarExtra? = nil, hasWorkingChat: @escaping @MainActor () -> Bool = { false }, tabsWorking: @escaping @MainActor @Sendable ([TabModel]) -> Bool = { _ in false }) {
+        start(store: store, waitForSettings: { await settings.waitForLoad(atLeast: 1) }, readSettings: {
+            let s = settings.snapshot.sessions
+            return KeepAwakeSettings(agents: .init(rawValue: s.keepAwake.rawValue) ?? .off, commands: s.keepAwakeForCommands, phone: .init(rawValue: s.phoneKeepAwake.rawValue) ?? .off, phoneWhileConnected: s.phoneKeepsAwakeWhileConnected)
+        }, setMenuBar: { [weak menuBar] in menuBar?.keepingAwake = $0 }, hasWorkingChat: hasWorkingChat, tabsWorking: tabsWorking)
+    }
+}

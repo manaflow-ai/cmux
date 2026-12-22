@@ -37,6 +37,7 @@ public struct AgentPaneShared {
     /// Takes each chat's viewer annotations after each change (`annotations.changed`) and serves the
     /// viewers their lists (``ViewerAnnotationRelay``); nil (tests): no viewer annotations.
     public let viewerAnnotations: ViewerAnnotationRelay?
+    public let chatRows: AgentPaneChatRows.HostFactory?
 
     /// The defaults (tests): no open panel, a posting-process table of the pane's own, no apps, no grant, no flicker log, no focus log,
     /// a New Tab text of this value's own and no host marks.
@@ -44,9 +45,9 @@ public struct AgentPaneShared {
                 actAsMe: AgentPaneActAsMe? = nil, flickerLog: AgentPageFlickerLog? = nil, focusLoss: AgentPaneView.PageFocusLoss? = nil,
                 newTabText: AgentPaneNewTabText = AgentPaneNewTabText(), hostMarks: AgentPaneHostMarks? = nil,
                 computerUseState: (@MainActor () -> AgentPaneComputerUseState?)? = nil,
-                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil) {
+                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil, chatRows: AgentPaneChatRows.HostFactory? = nil) {
         self.hostMarks = hostMarks
-        self.viewerAnnotations = viewerAnnotations
+        self.viewerAnnotations = viewerAnnotations; self.chatRows = chatRows
         self.projectPalette = projectPalette
         self.openPanel = openPanel
         self.eventSources = eventSources
@@ -80,7 +81,7 @@ extension AgentPaneView {
     public convenience init?(model: AgentPaneModel, source: AgentPaneSource? = nil, renderRate: AgentPaneRenderRate = .capped,
                              pageHost: Bool = false, shared: AgentPaneShared) {
         self.init(model: model, source: source, renderRate: renderRate, pageHost: pageHost, panelProvider: shared.apps.map(AppsPanelsPageProvider.init(client:)),
-                  openPanel: shared.openPanel, eventSources: shared.eventSources, flickerLog: shared.flickerLog)
+                  openPanel: shared.openPanel, eventSources: shared.eventSources, flickerLog: shared.flickerLog, chatRows: shared.chatRows)
         model.transport.gestures.actAsMe = shared.actAsMe
         model.hostTouch.marks = shared.hostMarks
         shared.wire(self)

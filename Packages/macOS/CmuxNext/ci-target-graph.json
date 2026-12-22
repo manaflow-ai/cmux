@@ -244,7 +244,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextActions",
-        "CmuxNextAgentList",
         "CmuxNextAgentPanePlacement",
         "CmuxNextApps",
         "CmuxNextCloud",
@@ -377,6 +376,7 @@
         "CmuxNextAgentCursorVisibility",
         "CmuxNextAgentIntegrations",
         "CmuxNextAgentLanes",
+        "CmuxNextAgentList",
         "CmuxNextAgentPane",
         "CmuxNextAgentPermissions",
         "CmuxNextAgentUpdates",
@@ -1073,8 +1073,7 @@
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextWakeups",
-        "CmuxNextWakeupsTestSupport"
+        "CmuxNextWakeups"
       ],
       "packages": [
         "CMUXAuthCore",
@@ -1114,8 +1113,7 @@
         "CmuxNextDesign",
         "CmuxNextPages",
         "CmuxNextSettings",
-        "CmuxNextTestSupport",
-        "CmuxNextWakeupsTestSupport"
+        "CmuxNextTestSupport"
       ],
       "packages": [],
       "reads": [
@@ -1170,7 +1168,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextComputerUsePreview",
       "targets": [
-        "CmuxNextAgentPane",
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
@@ -1581,8 +1578,7 @@
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextFloatingTests",
       "targets": [
         "CmuxNextDesign",
-        "CmuxNextFloating",
-        "CmuxNextTestSupport"
+        "CmuxNextFloating"
       ],
       "packages": [],
       "reads": []
@@ -1723,7 +1719,6 @@
         "CmuxNextDictation",
         "CmuxNextHomeModel",
         "CmuxNextIcons",
-        "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -1770,7 +1765,6 @@
         "CmuxNextHome",
         "CmuxNextHomeEngine",
         "CmuxNextHomeModel",
-        "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextTestSupport",
         "CmuxNextWakeupsTestSupport"
@@ -1922,7 +1916,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -1931,8 +1924,7 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextKeepAwakeTests",
       "targets": [
-        "CmuxNextKeepAwake",
-        "CmuxNextSettings"
+        "CmuxNextKeepAwake"
       ],
       "packages": [],
       "reads": []
@@ -1968,7 +1960,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextCompat",
-        "CmuxNextControl",
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
@@ -2137,8 +2128,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextMobile",
-        "CmuxNextTestSupport"
+        "CmuxNextMobile"
       ],
       "packages": [
         "CMUXAuthCore"
@@ -2524,7 +2514,6 @@
         "CmuxNextDesign",
         "CmuxNextFileGrid",
         "CmuxNextFiles",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -2551,9 +2540,7 @@
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextIcons",
         "CmuxNextPages",
-        "CmuxNextPalette",
         "CmuxNextRemote",
         "CmuxNextSettings",
         "CmuxNextWakeups"

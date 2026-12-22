@@ -1,4 +1,3 @@
-import CmuxNextAgentPane
 @testable import CmuxNextComputerUsePreview
 import CmuxNextDaemon
 import Testing
@@ -56,7 +55,7 @@ struct ComputerUsePreviewRouterTests {
     /// turning done leaves the newer session's card alone. Live, an old session's `card: null` took
     /// a newer session's done card off its terminal.
     @Test func anOlderSessionsLineLeavesTheShownCardAlone() {
-        let router = ComputerUsePreviewRouter(chat: { _ in nil }, terminal: { _ in nil })
+        let router = ComputerUsePreviewRouter(showChat: { _, _, _ in false }, terminal: { _ in nil })
         #expect(router.applies("old", running: true, to: "terminal:t1"))
         #expect(router.applies("new", running: true, to: "terminal:t1"))
         #expect(!router.applies("old", running: false, to: "terminal:t1"))

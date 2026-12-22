@@ -2,7 +2,10 @@ import CmuxNextAgentLanes
 import Foundation
 import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentList
 import CmuxNextAgentPane
+import CmuxNextComputerUsePreview
+import CmuxNextHome
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -144,4 +147,30 @@ extension AppServices {
     /// The signed-in team's platform calls (``CloudPlatformAccess``) for the composer's and Settings' Cloud environments
     /// and vault: refused, with nothing sent, while Cloud is off or not signed in.
     @MainActor var cloudPlatformAccess: CloudPlatformAccess { CloudPlatformAccess(allowed: { [weak self] in self.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false }, connection: { [weak self] in self?.machines.local.connection }, platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() }, accessToken: { [weak self] in guard let cloud = self?.cloud else { throw DaemonError.notConnected }; return try await cloud.installIdentity.accessToken(team: try await cloud.auth.accessTokenTeam(requested: nil)).accessToken }) }
+}
+
+private nonisolated struct AcpmuxChatRowsAdapter: AgentPaneChatRowsHosting {
+    let host: AcpmuxChatRowsHost
+    private static func unwrap<T>(_ r: Result<T, AcpmuxChatRowsHost.Refusal>) throws -> T { try r.mapError { AgentPaneChatRows.refusal($0.rawValue) }.get() }
+    func open(sid: String, request: Data) async throws -> String { try Self.unwrap(await host.open(sid: sid, request: request)) }
+    func close(sid: String) async throws { try Self.unwrap(await host.close(sid: sid)) }
+    func page(sid: String, request: Data) async throws { try Self.unwrap(await host.page(sid: sid, request: request)) }
+    func blob(sid: String, id: String, request: Data) async throws -> String { try Self.unwrap(await host.blob(sid: sid, id: id, request: request)) }
+    func taken(batch number: Int) { host.taken(batch: number) }
+    func setHidden(_ hidden: Bool) { host.setHidden(hidden) }
+    func pageGone() { host.pageGone() }
+}
+
+extension AgentPageChats {
+    static var chatRowsHostFactory: AgentPaneChatRows.HostFactory { .init(receiveBody: AcpmuxChatRowsHost.receiveBody) { AcpmuxChatRowsAdapter(host: AcpmuxChatRowsHost(socketPath: $0, deliver: $1)) } }
+    static func showComputerUsePreview(chat: String, card: ComputerUsePreviewRouter.ChatCard?, tabs: AgentTabStore?, onAction: @escaping @MainActor (String, ComputerUsePreviewRouter.Action) -> Void) -> Bool {
+        guard let tabs, let view = tabs.views.entries.first(where: { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat })?.value else { return false }
+        let preview = card.map { AgentPaneComputerUsePreview(session: $0.session, app: $0.app, done: $0.done, frame: $0.frame, pointer: $0.pointer.map { .init(x: $0.x, y: $0.y, click: $0.click, windowWidth: $0.windowWidth) }, place: $0.place.map { .init(x: $0.x, y: $0.y, size: .init(rawValue: $0.size.rawValue) ?? .small) }, hidden: $0.hidden) }
+        AgentPaneComputerUsePreview.show(preview, on: view) { s, a in onAction(s, { switch a { case .open: .open; case .close: .close; case .show: .show; case .place(let m): .place(.init(x: m.x, y: m.y, size: m.size.flatMap { .init(rawValue: $0.rawValue) })) } }()) }
+        return true
+    }
+}
+
+extension OndineMermaidRenderer {
+    static func appBundled() -> OndineMermaidRenderer? { bundled(exists: { PackedResource.app.exists($0) }, loadData: { PackedResource.app.data($0) }) }
 }

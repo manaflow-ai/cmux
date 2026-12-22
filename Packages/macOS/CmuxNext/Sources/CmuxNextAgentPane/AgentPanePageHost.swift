@@ -8,11 +8,11 @@ enum AgentPanePageHost {
     /// The page view for the bundled page in `root` (`testRoot`: a test's fixture), nil when the page host refuses that root.
     static func makePage(root: URL, testRoot: Bool = false, provider: AgentPageProvider, renderRate: AgentPaneRenderRate,
                          chromium: (any PageChromiumHosting)?, panelProvider: (any PageProvider)? = nil,
-                         resources: AgentPageResources? = nil, chatModel: AgentPaneModel? = nil) -> PageWebView? {
+                         resources: AgentPageResources? = nil, chatModel: AgentPaneModel? = nil, chatRows chatRowsFactory: AgentPaneChatRows.HostFactory? = nil) -> PageWebView? {
         // The agent page's files live in this module's bundle, not the page host's.
         PageID.registerBundledRoot(root, for: PageDescriptor.agent.id)
         // A chat's rows over the pane's v2 handle (AgentPaneChatRows): the longer prefix wins.
-        let chatRows = AgentPaneChatRows(model: chatModel)
+        let chatRows = AgentPaneChatRows(model: chatModel, factory: chatRowsFactory)
         var routes = [PageRoute(prefix: AgentPageOps.namespace, provider: provider),
                       PageRoute(prefix: AgentPaneChatRows.prefix, provider: chatRows)]
         // App panels add their mounts' visible slices (`cmux.page.visibleSlice`).

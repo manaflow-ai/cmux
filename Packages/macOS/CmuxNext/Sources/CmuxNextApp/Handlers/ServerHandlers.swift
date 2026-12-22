@@ -43,14 +43,14 @@ enum ServerHandlers {
             // descriptor's person-only gate refuses every CLI, MCP, script, page and remote run.
             guard let code = invocation["code"]?.stringValue, !code.isEmpty else { return context.services.serverMenuBar.openAddServer() }
             guard ServerHeadlessApproval.allows(origin: invocation.origin) else {
-                throw ActionFailure(message: ServerHeadlessApproval.notFromThisMac)
+                throw ActionFailure(message: RefusalStrings.text("refusal.server.pairLocalOnly", "Approve servers from this Mac only."))
             }
             let services = context.services
             registry.track(Task { @MainActor in
                 let source = CloudPairingSource.app(feed: services.feed, auth: services.cloud.auth, cli: services.bundledCLI, chiefPlaced: { [weak services] in services?.home.refreshChiefTab() })
                 let reject = await ServerHeadlessApproval.run(source: source, code: code, words: invocation["words"]?.stringValue,
-                                                              name: invocation["name"]?.stringValue,
-                                                              runChief: invocation["chief"]?.boolValue)
+                                                              name: invocation["name"]?.stringValue, runChief: invocation["chief"]?.boolValue,
+                                                              messages: .init(wordsMissing: RefusalStrings.text("refusal.server.pairWordsMissing", "Pass the four words the server shows with the code."), wordsDiffer: RefusalStrings.text("refusal.server.pairWordsDiffer", "The words do not match that server. Nothing was approved."), notFound: RefusalStrings.text("refusal.server.pairNotFound", "No server is waiting with that code.")))
                 return reject.map { ActionWorkFailure($0) }
             })
         })

@@ -250,3 +250,15 @@ extension AgentChatDestinations {
         })
     }
 }
+
+extension JoinedMachineStore {
+    func paletteTargets(_ descriptors: [ActionDescriptor], next: any PaletteTargetSource) -> any PaletteTargetSource {
+        let joined = Set(descriptors.filter { $0.paletteTargetSource == "joined" }.map(\.id))
+        return JoinedMachineAction.allCases.reduce(next) { next, action in
+            let id = ActionID(rawValue: "machine.joined.\(action.rawValue)")
+            guard joined.contains(id) else { return next }
+            return RefreshingPaletteTargetSource(kind: .machine, actions: [id], initial: paletteOptions(for: action), next: next) { [weak self] in guard let self else { return [] }; await refresh(); return paletteOptions(for: action) }
+        }
+    }
+    func paletteOptions(for action: JoinedMachineAction) -> [PaletteTargetOption] { machines.filter { action.isAvailable(for: $0.state) }.map { PaletteTargetOption(id: $0.id, title: $0.name, subtitle: $0.hostname, symbol: "server.rack") } }
+}
