@@ -78,6 +78,8 @@ struct WorkspacesListModel: Equatable {
     /// Which value this is: every model the owner builds or updates takes the next number
     /// (`nextSerial`), so the list knows a model it is handed a second time. 0: not numbered.
     var serial = 0
+    /// The Metal list's model is also patched when rows came or went (`WorkspacesListRowReuse`): its sections may
+    /// differ then, and `patchedMoves` is not empty.
     var patchedFrom: Int?
     var patchedItems: Set<String> = []
     /// Of a patched model: the items that moved within their section (the rest kept their order).
@@ -103,7 +105,9 @@ struct WorkspacesListModel: Equatable {
 
     static func == (a: Self, b: Self) -> Bool { a.sections == b.sections && a.items == b.items }
 
-    static func rowID(_ workspaceID: String) -> String { "ws.\(workspaceID)" }
+    static func rowID(_ workspaceID: String) -> String { "\(rowPrefix)\(workspaceID)" }
+    /// What every row's id starts with, and no other item's.
+    static let rowPrefix = "ws."
 }
 
 /// A row cell's SwiftUI content.

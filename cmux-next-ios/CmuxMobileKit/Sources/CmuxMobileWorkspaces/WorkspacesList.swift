@@ -108,6 +108,8 @@ public struct WorkspacesList: View {
     @State private var macText = MacFilterMemo()
     /// The collection's sections and items, modeled once per change of what they show.
     @State private var listMemo = BuiltOncePerInput<ListModelInput, WorkspacesListModel>()
+    /// The last whole-list model's rows, for the next whole build (`WorkspacesListRowReuse`).
+    @State private var rowReuse = WorkspacesListRowReuse()
     /// The pages of workspaces the list shows (`WorkspacesListPages`): the first, then the ones
     /// around what is on screen as the list is scrolled (the list asks, `showListPages`).
     @State private var listPages = 0..<1
@@ -800,6 +802,7 @@ public struct WorkspacesList: View {
             model.serial = WorkspacesListModel.nextSerial()
             model.patchedItems = items
             model.patchedMoves = moved
+            rowReuse.patched(items, from: model.patchedFrom, to: version)
             #if DEBUG
             ListApplyProbe.shared.count("ws.model.patch")
             #endif
@@ -808,7 +811,29 @@ public struct WorkspacesList: View {
             #if DEBUG
             ListApplyProbe.shared.count("ws.model.whole")
             #endif
-            var model = buildListModel(inbox, input)
+            // The whole list (the Metal list's model): the rows nothing changed are the last build's.
+            let whole = input.pages.map { $0.lowerBound == 0 && $0.upperBound >= WorkspacesListPages.wholeListPages } ?? true
+            let reuse = whole ? rowReuse : nil
+            if !whole { rowReuse.reset() }
+            reuse?.begin(WorkspacesListRowReuse.Basis(names: input.names, rights: input.rights, pending: input.pending,
+                                                      tracks: input.tracks, compact: input.compact,
+                                                      showsMacNames: inbox.showsMacNames, stale: inbox.stale),
+                         inbox: inbox)
+            var model = buildListModel(inbox, input, reuse: reuse)
+            // The Metal list draws again only the items a build that reused rows changed (its sections may differ:
+            // rows came or went). The UIKit list's patched path keeps its sections, so it compares the whole model.
+            if metalSwitch == "on" || WorkspacesMetalList.isOn, let changed = reuse?.changedItems(model.sections) {
+                model.patchedFrom = changed.from
+                model.patchedItems = changed.items
+                model.patchedMoves = [WorkspacesListRowReuse.structural]
+            }
+            #if DEBUG
+            if let reuse {
+                ListApplyProbe.shared.count(reuse.isReusing ? "ws.model.reusing" : "ws.model.fresh")
+                ListApplyProbe.shared.count("ws.model.rowsMade", reuse.madeKeys.count)
+            }
+            #endif
+            reuse?.end(version: version)
             model.version = version
             model.serial = WorkspacesListModel.nextSerial()
             return model
@@ -840,15 +865,20 @@ public struct WorkspacesList: View {
     /// Sections and items for the collection, in the SwiftUI list's order:
     /// the asleep note (over kept rows only: with none, the page's empty state says it),
     /// Needs You, Pinned, Recent (with its group headers), each Mac's fold, then the placeholders.
-    private func buildListModel(_ inbox: WorkspaceInbox, _ input: ListModelInput) -> WorkspacesListModel {
+    private func buildListModel(_ inbox: WorkspaceInbox, _ input: ListModelInput,
+                                reuse: WorkspacesListRowReuse? = nil) -> WorkspacesListModel {
         let names = input.names
         let rights = input.rights
         let pending = input.pending
         let tracks = input.tracks
         var model = WorkspacesListModel()
+        if let reuse { model.items.reserveCapacity(reuse.count + 64) }
         func put(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
             model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
-            for (id, item) in entries where model.items[id] == nil { model.items[id] = item }
+            // An id's first item stands (one look-up per item; an id twice puts the first back).
+            for (id, item) in entries {
+                if let first = model.items.updateValue(item, forKey: id) { model.items[id] = first }
+            }
         }
         func add(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
             guard !entries.isEmpty else { return }
@@ -869,9 +899,17 @@ public struct WorkspacesList: View {
             entries.reserveCapacity(shown.count)
             for index in shown.indices {
                 let ws = list[index]
-                let id = WorkspacesListModel.rowID(ws.id)
-                pages.mark(id, at: first + index)
-                entries.append((id, .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks))))
+                let entry: (String, WorkspacesListItem)
+                if let reuse {
+                    entry = reuse.row(ws, inbox: inbox, selected: selectedWorkspaceID, canArchive: { creator.canArchive($0) }) {
+                        rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks)
+                    }
+                } else {
+                    entry = (WorkspacesListModel.rowID(ws.id),
+                             .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks)))
+                }
+                pages.mark(entry.0, at: first + index)
+                entries.append(entry)
             }
             return entries
         }
@@ -1102,17 +1140,8 @@ public struct WorkspacesList: View {
     /// and `canDuplicate` for this workspace.
     private func rowModel(_ ws: Workspace, _ inbox: WorkspaceInbox, _ names: [String: String], rights: WorkspaceCreator.MacRights,
                           pending: Set<String>, tracks: Bool) -> WorkspaceRowModel {
-        let status = inbox.status(ws)
-        let macName = names[ws.macID]
-        let canManage = status != .offline && !pending.contains(ws.id) && rights.manage
-        let canArrange = canManage && rights.arrange
-        let moves = canArrange ? inbox.moves(of: ws) : (up: false, down: false)
-        return WorkspaceRowModel(workspace: ws, status: status, macName: inbox.showsMacNames ? macName : nil,
-                                 offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
-                                 tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
-                                 canDuplicate: canManage && !ws.isHome, canArchive: canArrange && creator.canArchive(ws),
-                                 canMoveUp: moves.up, canMoveDown: moves.down,
-                                 compact: compactList, isSelected: ws.id == selectedWorkspaceID)
+        WorkspaceRowModel.make(ws, inbox: inbox, names: names, rights: rights, pending: pending, tracks: tracks,
+                               compact: compactList, selected: selectedWorkspaceID, canArchive: { creator.canArchive($0) })
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or

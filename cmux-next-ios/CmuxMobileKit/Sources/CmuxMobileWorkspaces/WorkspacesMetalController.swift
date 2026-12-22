@@ -307,8 +307,12 @@ final class WorkspacesMetalController: NSObject {
         count(changed == nil ? "ws.metal.whole" : "ws.metal.moved")
         let snapshot = timed("ws.metal.snap") { snapshots.snapshot(shownSections, items: items, now: now, changed: changed) }
         timed("ws.metal.apply") { list.apply(snapshot, animated: animated) }
-        timed("ws.metal.select") { updateSelection(nil) }
-        timed("ws.metal.hosted") { updateHosted() }
+        timed("ws.metal.select") { updateSelection(changed) }
+        // The SwiftUI items over the list: measured again when one of them may have changed, came or went.
+        if changed.map({ ids in ids.contains { items[$0].map(WorkspacesMetalSnapshotBuilder.isHosted) == true }
+                                || hosted.keys.contains { items[$0] == nil } }) ?? true {
+            timed("ws.metal.hosted") { updateHosted() }
+        }
     }
 
     /// The engine's selection from the items' `isSelected`: of `ids` only (the rest kept), or of every item.
@@ -316,7 +320,8 @@ final class WorkspacesMetalController: NSObject {
         guard let list else { return }
         var selected: Set<String>
         if let ids {
-            selected = list.engine.selection
+            // A row that went is no longer selected (the selection is a row or two: each looked up).
+            selected = list.engine.selection.filter { items[$0] != nil }
             for id in ids {
                 if case let .row(model)? = items[id], model.isSelected { selected.insert(id) } else { selected.remove(id) }
             }

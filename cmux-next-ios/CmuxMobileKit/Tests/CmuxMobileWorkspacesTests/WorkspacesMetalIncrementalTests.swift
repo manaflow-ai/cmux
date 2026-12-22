@@ -112,6 +112,32 @@ import UIKit
         #expect(whole.applied == 1)
     }
 
+    /// A row more at the top, in a model the owner built reusing the shown rows (`WorkspacesListRowReuse`): its
+    /// sections differ, and it names the one item it changed. That row alone converts; nothing is compared or measured
+    /// again (each of 5000 rows compared cost 3.8 ms of an insert at n5000).
+    @Test func aRowComingInAReusedModelConvertsThatRowAlone() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.controller.update(model: WorkspacesApplyPerFrameTests.model(1000, version: 1), actions: host.actions,
+                               animated: false, membershipKey: 0)
+        turn()
+        var model = WorkspacesApplyPerFrameTests.model(1000, version: 2)
+        let key = WorkspacesListModel.rowID("w5000")
+        model.sections[0].items.insert(key, at: 0)
+        model.items[key] = WorkspacesApplyPerFrameTests.row(5000)
+        model.patchedFrom = 1
+        model.patchedItems = [key]
+        model.patchedMoves = [WorkspacesListRowReuse.structural]
+        let one = cost(host) {
+            host.controller.update(model: model, actions: host.actions, animated: false, membershipKey: 0)
+            turn()
+        }
+        #expect(one.converted == 1, "rows converted: \(one.converted)")
+        #expect(one.estimated <= 1, "heights estimated: \(one.estimated)")
+        #expect(one.applied == 1)
+        #expect(host.controller.list?.engine.snapshot.sections.first?.rows.first?.id == key)
+    }
+
     /// A group header's into band is the UICollectionView list's (#87103's geometry, `WorkspaceDropGapNaming`):
     /// 25% to 75%, held to 10% and 90% once the drop is into it.
     @Test func aHeadersIntoBandIsTheOldListsBand() {
