@@ -24,6 +24,7 @@ extension RemoteLayerPaneSession {
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                 "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
+                "frames_unseen": view.frameNudge.unseen,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
                 "preview": previewing, "badge": badge]
         return state.merging(resizing.report) { mine, _ in mine }.merging(access.report) { mine, _ in mine }
