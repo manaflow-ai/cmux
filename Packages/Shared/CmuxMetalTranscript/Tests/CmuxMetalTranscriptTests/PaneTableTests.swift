@@ -32,6 +32,24 @@ struct PaneTableTests {
         #expect(abs((laid.left - 30) - (800 - 16 - laid.right)) <= 1)
     }
 
+    /// Its rules draw on whole pixels, as a browser's do, wherever its rows end: between two, they came out fainter (verify on
+    /// 26550e7: 223 and 237 where the page has 213 and 231).
+    @Test(arguments: [1.0, 2.0])
+    func itsRulesDrawOnWholePixels(scale: Double) throws {
+        let view = try CodeCardDrawTests.view(width: 800, text: "Beds.\n\n| Bed | `Notes` |\n|---|---|\n| South | hose |\n| North | can |\n| East | pail |\n")
+        let surface = view.surface, ink = [MacColor.tableRule, .strongRule, .rule].map { surface.renderer.palette[$0.index] }
+        surface.viewport.scale = scale
+        surface.renderer.build(surface.viewport.frame().blocks, document: surface.document, overlay: .init(), scale: Float(scale), width: 800)
+        let rules = surface.renderer.instances.filter { quad in
+            quad.kind & 0xFF == 2 && ink.contains { quad.color == SIMD4($0.r, $0.g, $0.b, $0.a) }
+        }
+        #expect(rules.count >= 3)
+        for rule in rules {
+            #expect(rule.origin.y == rule.origin.y.rounded() && rule.size.y == Float(scale), "\(rule.origin.y), \(rule.size.y) tall")
+            #expect(rule.origin.x == rule.origin.x.rounded() && rule.size.x == rule.size.x.rounded())
+        }
+    }
+
     /// A last heading wider than its cells keeps the buttons' room after it.
     @Test func aWideLastHeadingKeepsTheButtonsRoom() throws {
         let laid = try Self.table("| Bed | How it is watered |\n|---|---|\n| South | hose |\n", width: 800)

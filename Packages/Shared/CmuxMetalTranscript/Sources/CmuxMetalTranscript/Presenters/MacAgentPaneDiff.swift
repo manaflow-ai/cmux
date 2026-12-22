@@ -13,7 +13,7 @@ import Foundation
 /// The card's title carries what its blocks cannot see (a block is laid out with only its own line), unit-separated:
 /// the words of its row, `+N`, `-M`, the flags (`f`: the reader folded the file to its row; `w`: its lines wrap; `c`: it
 /// goes on in the card of the row above it; `j`: another file follows it there; `s`: it never folds; `i`: it is one of a
-/// group's), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
+/// group's; `n`: it has no Wrap lines), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
 /// no line.
 extension MacAgentPanePresenter {
     private static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
@@ -50,11 +50,11 @@ extension MacAgentPanePresenter {
                                            lineHeight: .fixed(20), wrap: false)
         }
         // A file under its own line (`s`) never folds and opens nowhere: no chevron, no Open in Changes.
-        let plain = flags.contains("s")
+        let plain = flags.contains("s"), wraps = !flags.contains("n")
         var added = laid(parts.count > 1 ? String(parts[1]) : "", .diffAddCount)
         var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
         let fit = Self.fileRowFit(name: laid(name, .codeText).maxLineWidth,
-                                  counts: added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain)
+                                  counts: added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain, wraps: wraps)
         let nameLeft = frame.left + (plain ? 12 : 28)
         let text = ellipsized(name, font: row, color: MacColor.codeText.index, left: nameLeft, top: top + head + 6,
                               width: fit.name, context: context)
@@ -78,7 +78,7 @@ extension MacAgentPanePresenter {
             (last - fit.button / 2, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
             (frame.right - 19, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
         ]
-        for button in buttons.prefix(plain ? 2 : 3) {
+        for button in buttons.prefix(plain ? 2 : 3).dropFirst(wraps ? 0 : 1) {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
             icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
             let side = button.action.hasPrefix("open-changes:") ? 26 : fit.button
@@ -93,14 +93,14 @@ extension MacAgentPanePresenter {
     /// chevron 4 before the name, shrinks; the counts and Open in Changes do not; Wrap lines and Copy, 26 each and
     /// side by side, shrink to their 16 px glyphs): when the row is short, the toggle and the two buttons give up the
     /// room by their widths (flex-shrink), the name to an ellipsis. The name's width and Wrap's and Copy's. `plain`: a row
-    /// with no chevron and no Open in Changes.
-    static func fileRowFit(name: CGFloat, counts: CGFloat, width: CGFloat, plain: Bool = false) -> (name: CGFloat, button: CGFloat) {
-        let chevron: CGFloat = plain ? 0 : 16, toggle = chevron + name, room = width - 2 - 18
-        let short = toggle + 8 + counts + 8 + 26 * (plain ? 2 : 3) - room
+    /// with no chevron and no Open in Changes; `wraps`: with Wrap lines.
+    static func fileRowFit(name: CGFloat, counts: CGFloat, width: CGFloat, plain: Bool = false, wraps: Bool = true) -> (name: CGFloat, button: CGFloat) {
+        let chevron: CGFloat = plain ? 0 : 16, toggle = chevron + name, room = width - 2 - 18, shrink: CGFloat = wraps ? 2 : 1
+        let short = toggle + 8 + counts + 8 + 26 * (shrink + (plain ? 0 : 1)) - room
         guard short > 0 else { return (name, 26) }
-        var button = 26 - short * 26 / (toggle + 52)
-        var shrunk = short * toggle / (toggle + 52)
-        if button < 16 { button = 16; shrunk = short - 20 }
+        var button = 26 - short * 26 / (toggle + 26 * shrink)
+        var shrunk = short * toggle / (toggle + 26 * shrink)
+        if button < 16 { button = 16; shrunk = short - 10 * shrink }
         return (max(0, toggle - shrunk - chevron), button)
     }
 

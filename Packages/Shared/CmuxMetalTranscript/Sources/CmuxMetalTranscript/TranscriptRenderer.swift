@@ -275,13 +275,17 @@ final class TranscriptRenderer {
     /// A quad kind of `block`, held in the boxes the block scrolls in: `fades`, it fades at their edges with the text; else
     /// it is only cut there, but for a box whose fades mask everything in it.
     private func held(_ kind: UInt32, in block: TranscriptViewport.VisibleBlock, fades: Bool, shift: Float, scale: Float) -> UInt32 {
-        guard let inner = block.bands.first else { return kind }
+        held(kind, in: block.bands[...], fades: fades, shift: shift, scale: scale)
+    }
+
+    private func held(_ kind: UInt32, in boxes: ArraySlice<PageHeights.Band>, fades: Bool, shift: Float, scale: Float) -> UInt32 {
+        guard let inner = boxes.first else { return kind }
         func edges(_ band: PageHeights.Band) -> SIMD4<Float> {
             let faded: Float = fades || band.fadesAll ? scale : 0
             return SIMD4(((Float(band.top - (fades ? band.over : 0)) + shift) * scale).rounded(), ((Float(band.bottom) + shift) * scale).rounded(),
                          Float(band.fadeTop) * faded, Float(band.fadeBottom) * faded)
         }
-        let band = QuadBand(inner: edges(inner), outer: block.bands.count > 1 ? edges(block.bands[1]) : QuadBand.open)
+        let band = QuadBand(inner: edges(inner), outer: boxes.dropFirst().first.map(edges) ?? QuadBand.open)
         // A box's blocks come one after another, each with quads that fade and quads that do not.
         for index in stride(from: bands.count - 1, through: max(1, bands.count - 4), by: -1) where bands[index] == band {
             return kind | UInt32(index) << 8
@@ -315,13 +319,21 @@ final class TranscriptRenderer {
         return low
     }
 
+    /// The pixels a rectangle runs over from `from` to `to`: where edges snap, from the nearest whole one to the nearest, and
+    /// never none (Chromium's `ToPixelSnappedRect`).
+    private static func pixels(_ from: Float, _ to: Float, snaps: Bool) -> (at: Float, length: Float) {
+        guard snaps, to > from else { return (from, to - from) }
+        let at = (from + 0.5).rounded(.down)
+        return (at, max(1, (to + 0.5).rounded(.down) - at))
+    }
+
     func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
         imageQuads.removeAll(keepingCapacity: true)
         bands.removeSubrange(1...)
         // Rectangles under text.
-        let shift = overlay.shift
+        let shift = overlay.shift, snaps = document.presenter.snapsEdges
         for (position, block) in visible.enumerated() {
             let top = Float(block.y) + shift
             // Blocks start on whole pixels (TranscriptViewport.frame), so a block's height and the step to the next
@@ -336,19 +348,24 @@ final class TranscriptRenderer {
             let box = scrolled(block, scale: scale, veiled: false)
             let slide = block.block.sideways?.shared == nil ? box : Slide()
             let mask = SIMD4(0, box.clip.y, 0, box.clip.w)
-            let item = Int(document.blocks[block.index].item)
-            let over = document.blocks[block.index].kind != .codeLine ? overlay.hoveredItem
-                : overlay.hoveredCard?.contains(block.index) == true ? item : nil
             for rect in block.block.rects {
                 let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
+                let across = Self.pixels(Float(rect.rect.minX) * scale - slide.by, Float(rect.rect.maxX) * scale - slide.by, snaps: snaps)
+                let down = Self.pixels((top + Float(rect.rect.minY)) * scale, (top + Float(rect.rect.maxY) + (joins ? step : 0)) * scale, snaps: snaps)
                 instances.append(QuadInstance(
-                    origin: SIMD2(Float(rect.rect.minX) * scale - slide.by, (top + Float(rect.rect.minY)) * scale),
-                    size: SIMD2(Float(rect.rect.width) * scale, (Float(rect.rect.height) + (joins ? step : 0)) * scale),
+                    origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
                     kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
             }
+        }
+        // What lies over the rectangles, its own block's and any its block hangs over.
+        for block in visible {
+            let top = Float(block.y) + shift
+            let cut = held(0, in: block, fades: false, shift: shift, scale: scale)
+            let faded = held(0, in: block, fades: true, shift: shift, scale: scale)
+            let over = overlay.hoveredCard?.contains(block.index) == true
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
                 let control = block.block.controls[active.index]
                 let fill = overlay.controlPressed ? control.pressed : control.hover
@@ -361,7 +378,7 @@ final class TranscriptRenderer {
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             for icon in block.block.icons {
-                if !icon.isDrawn(item: item, hovered: over) { continue }
+                if !icon.isDrawn(hovered: over) { continue }
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
                 instances.append(QuadInstance(
@@ -454,13 +471,23 @@ final class TranscriptRenderer {
             if let look = block.sideways, look.ink > 0 {
                 var box = scrolled(block, scale: scale, veiled: false).clip
                 box.x -= Float(block.block.sideways?.gutter ?? 0) * scale
-                var ink = color(.scrollIndicator)
+                var ink = color(block.block.sideways?.thumb?.color ?? ColorRole.scrollIndicator.rawValue)
                 ink.w *= Float(look.ink)
                 instances.append(QuadInstance(
                     origin: SIMD2(Float(look.thumb.minX) * scale, (top + Float(look.thumb.minY)) * scale),
                     size: SIMD2(Float(look.thumb.width) * scale, Float(look.thumb.height) * scale),
                     uv: .zero, color: ink, radius: Float(look.thumb.height) * scale / 2, corners: 15,
                     kind: held(2, in: block, fades: false, shift: shift, scale: scale), clip: box))
+            }
+            // The thumbs of the boxes that end here on screen: the boxes' own fades mask them, as they do the page's.
+            for thumb in block.thumbs {
+                var ink = color(thumb.color)
+                ink.w *= Float(thumb.ink)
+                instances.append(QuadInstance(
+                    origin: SIMD2(Float(thumb.rect.minX) * scale, (Float(thumb.rect.minY) + shift) * scale),
+                    size: SIMD2(Float(thumb.rect.width) * scale, Float(thumb.rect.height) * scale),
+                    uv: .zero, color: ink, radius: Float(thumb.rect.width) * scale / 2, corners: 15,
+                    kind: held(2, in: thumb.bands[...], fades: true, shift: shift, scale: scale)))
             }
         }
         roleColors.removeAll()

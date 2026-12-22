@@ -211,6 +211,17 @@ public final class TranscriptViewport {
         public let sideways: SidewaysScroll.Look?
         /// The boxes it shows in, from the viewport's top, the innermost first (``PageHeights/Piece/bands``).
         public var bands: [PageHeights.Band] = []
+        /// The thumbs of the boxes this is the last block of on screen, drawn over everything in them.
+        public var thumbs: [BoxThumb] = []
+
+        public struct BoxThumb {
+            /// From the viewport's top.
+            public var rect: CGRect
+            public var color: ColorIndex
+            public var ink: Double
+            /// Its box, run out as far as the thumb does, and those around it, the innermost first.
+            public var bands: [PageHeights.Band]
+        }
 
         /// The part of it from `top` to `bottom` (from the viewport's top) that its boxes let show.
         public func shown(_ top: Double, _ bottom: Double) -> (top: Double, bottom: Double) {
@@ -248,7 +259,7 @@ public final class TranscriptViewport {
             if !changed { break }
             pieces = document.pieces(in: offset, height: height)
         }
-        let visible = pieces.map { piece -> VisibleBlock in
+        var visible = pieces.map { piece -> VisibleBlock in
             let laid = document.laidBlock(piece.index).block
             return VisibleBlock(index: piece.index, block: laid, y: snapped(piece.top - offset),
                                 sideways: box(piece.index, laid).flatMap { sideways.look(sidewaysKey(piece.index, $0), $0) },
@@ -258,6 +269,20 @@ public final class TranscriptViewport {
                                     band.bottom = snapped(band.bottom - offset)
                                     return band
                                 })
+        }
+        for index in visible.indices {
+            for (depth, band) in visible[index].bands.enumerated() {
+                guard let thumb = band.thumb,
+                      index + 1 == visible.count || !visible[index + 1].bands.contains(where: { $0.thumb?.key == thumb.key }) else { continue }
+                let ink = sideways.ink(of: thumb.key, thumb.bar)
+                guard ink > 0 else { continue }
+                let rect = CGRect(x: thumb.x, y: band.top + thumb.y, width: thumb.bar.width, height: thumb.height)
+                // The fade over what lies further down hides the thumb below the lines too.
+                var own = band
+                own.over = max(own.over, thumb.bar.over)
+                if own.fadeBottom == 0 { own.bottom += thumb.bar.under }
+                visible[index].thumbs.append(.init(rect: rect, color: thumb.bar.color, ink: ink, bands: [own] + visible[index].bands[(depth + 1)...]))
+            }
         }
         prefetchAround(pieces)
         document.trimCache(keeping: pieces.map(\.index))

@@ -52,8 +52,14 @@ extension LaidBlock {
 extension TranscriptViewport {
     /// The control under a viewport point (only in blocks already laid out: a control is drawn, so its block is).
     public func control(at point: CGPoint) -> TranscriptControlRef? {
-        guard let hit = hit(point), let laid = document.cachedBlock(hit.index),
-              let index = laid.controlIndex(at: hit.local) else { return nil }
+        guard let hit = hit(point) else { return nil }
+        // An output's corner button hangs from its row's block, over the lines that scroll under it.
+        if document.blocks[hit.index].kind == .toolLine {
+            let head = document.itemRange(ofItem: Int(document.blocks[hit.index].item)).lowerBound
+            let local = CGPoint(x: point.x, y: CGFloat(offset + Double(point.y) - document.top(of: head)))
+            if let index = document.cachedBlock(head)?.controlIndex(at: local) { return TranscriptControlRef(block: head, index: index) }
+        }
+        guard let index = document.cachedBlock(hit.index)?.controlIndex(at: hit.local) else { return nil }
         return TranscriptControlRef(block: hit.index, index: index)
     }
 
@@ -62,11 +68,16 @@ extension TranscriptViewport {
         hit(point).map { Int(document.blocks[$0.index].item) }
     }
 
-    /// The code card under a viewport point: its lines' blocks (its corner buttons show while the pointer is on it).
-    public func codeCard(at point: CGPoint) -> Range<Int>? {
-        guard let hit = hit(point), document.blocks[hit.index].kind == .codeLine,
-              document.cachedBlock(hit.index)?.rects.last?.rect.contains(hit.local) == true else { return nil }
-        return document.lineRun(hit.index)
+    /// The card under a viewport point: the blocks of a code card's lines, or of an opened call (what shows only while the
+    /// pointer is on its card is drawn then).
+    public func card(at point: CGPoint) -> Range<Int>? {
+        guard let hit = hit(point), let rects = document.cachedBlock(hit.index)?.rects else { return nil }
+        let block = document.blocks[hit.index]
+        switch block.kind {
+        case .codeLine: return rects.last?.rect.contains(hit.local) == true ? document.lineRun(hit.index) : nil
+        case .toolHeader, .toolLine: return rects.first?.rect.contains(hit.local) == true ? document.itemRange(ofItem: Int(block.item)) : nil
+        default: return nil
+        }
     }
 }
 
@@ -79,9 +90,9 @@ extension TranscriptDocument {
 }
 
 extension PlacedIcon {
-    /// Whether the icon draws on item `item` while the pointer is over `hovered`: one that reveals on hover (a Shell
-    /// card's Wrap lines, `.cv-shell:hover .cv-shell__wrap`) only while its item is hovered.
-    public func isDrawn(item: Int, hovered: Int?) -> Bool { !revealsOnHover || hovered == item }
+    /// Whether the icon draws while the pointer is on its card or not: one that reveals on hover (a Shell card's Wrap
+    /// lines, `.cv-shell:hover .cv-shell__wrap`) only then.
+    public func isDrawn(hovered: Bool) -> Bool { !revealsOnHover || hovered }
 }
 
 extension PlacedGlyph {

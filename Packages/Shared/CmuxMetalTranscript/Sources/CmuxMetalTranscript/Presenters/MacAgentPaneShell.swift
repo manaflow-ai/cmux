@@ -9,14 +9,16 @@ import Foundation
 /// the card's top, its `$` muted, its program blue and flags purple (ShellCommand); a 1 px rule 9 under the command;
 /// the output 8 under the rule, 12/18 muted, 12 above the card's bottom. The row's header block draws the card down to
 /// the output; each output line is one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits
-/// left of Copy, as on a code card, drawn only while the pointer is over the card (`.cv-shell:hover .cv-shell__wrap`):
-/// the output wraps unless it is a table (blockWrap.ts `outputWraps`), and the button flips that. Unwrapped, lines
-/// longer than the card scroll sideways in it, fading out over the last 32 px (`.cv-shell__body[data-more-right]`'s
-/// mask).
+/// left of Copy, or in its place under a command that printed nothing, drawn only while the pointer is over the card
+/// (`.cv-shell:hover .cv-shell__wrap`). Unwrapped, lines longer than the card scroll sideways in it, fading out over the
+/// last 32 px (`.cv-shell__body[data-more-right]`'s mask).
+///
+/// Any other call's output (ToolOutputBody.tsx, `.cv-tool-output`) is a card of its own 8 under its row, its lines 8 and 12
+/// in (``outputTop(_:page:rowBottom:col:)``); where it has a Wrap lines button, its text ends short of it.
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
     /// `page`: the card's words the page drew (its folder, time and exit code).
-    func shellCard(command: String, page: MacAgentPanePageRow?, rowBottom: CGFloat, hasOutput: Bool, col: Column,
+    func shellCard(_ item: TranscriptItem, command: String, page: MacAgentPanePageRow?, rowBottom: CGFloat, hasOutput: Bool, col: Column,
                    context: BlockLayoutContext)
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
         let cardTop = rowBottom + 8, left = col.left + 12, width = col.right - col.left - 24
@@ -28,7 +30,10 @@ extension MacAgentPanePresenter {
         // how long it took (`.cv-shell__folder`, `.cv-shell__time`).
         var beside: [PlacedGlyph] = [], x = left + title.maxLineWidth + 8
         let took = page?.took ?? "", digits = Self.tabular(12, bold: false)
-        let room = col.right - (hasOutput ? 72 : 12) - x - (took.isEmpty ? 0 : 8 + Self.lineWidth(took, digits))
+        // Records name no button where there is nothing to wrap; the page's Shell card always has it.
+        let wraps = hasOutput || page != nil ? MacAgentPaneMarks.output(item).wraps : nil
+        let buttons = (hasOutput ? 1 : 0) + (wraps == nil ? 0 : 1)
+        let room = col.right - (buttons == 0 ? 12 : 20 + 26 * CGFloat(buttons)) - x - (took.isEmpty ? 0 : 8 + Self.lineWidth(took, digits))
         let folder = Self.oneLine(page?.folder ?? "", font: code, width: max(0, room))
         for (words, font) in [(folder, code), (took, digits)] where !words.isEmpty {
             var part = DisplayBuilder()
@@ -47,15 +52,17 @@ extension MacAgentPanePresenter {
                                                   lineHeight: .fixed(18), wrap: true, hanging: Self.hanging(code))
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
+        let end = CGPoint(x: col.right - 19, y: cardTop + 22)
         if hasOutput {
-            let copy = CGRect(x: col.right - 27, y: cardTop + 14, width: 16, height: 16), wrap = copy.offsetBy(dx: -26, dy: 0)
+            let copy = CGRect(x: end.x - 8, y: end.y - 8, width: 16, height: 16)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
-            icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"), color: MacColor.codeActions.index,
-                                    revealsOnHover: true))
-            controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+        }
+        if let wraps {
+            let button = wrapButton(at: CGPoint(x: end.x - (hasOutput ? 26 : 0), y: end.y), wraps: wraps)
+            icons.append(button.icon)
+            controls.append(button.control)
         }
         let ruleY = commandLine.bottom + 9
         // "Exit code 1" in the failure red, 8 under the rule, the output 8 under it (`.cv-shell__exit`).
@@ -77,34 +84,102 @@ extension MacAgentPanePresenter {
                 controls)
     }
 
-    /// Whether an opened call's output wraps: a table's does not, until the reader flips it.
-    static func wrapsOutput(_ shell: (command: String, label: String, flipped: Bool, table: Bool)) -> Bool { shell.table == shell.flipped }
+    /// Wrap lines over a block whose card is under the pointer, around its middle: pressed (the lines wrap), at full ink.
+    func wrapButton(at middle: CGPoint, wraps: Bool) -> (icon: PlacedIcon, control: PlacedControl) {
+        let glyph = CGRect(x: middle.x - 8, y: middle.y - 8, width: 16, height: 16)
+        return (PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon("text.wrap"), color: (wraps ? MacColor.text : .codeActions).index,
+                           revealsOnHover: true),
+                PlacedControl(rect: glyph.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
+                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+    }
+
+    /// The top of the card a call's output that is not a shell's stands in, under a row ending at `rowBottom`: down to its first
+    /// line, its corner Wrap lines over the lines that scroll under it (`.cv-tool-output__actions`).
+    func outputTop(_ item: TranscriptItem, rowBottom: CGFloat, col: Column) -> (height: CGFloat, rects: [PlacedRect], button: (icon: PlacedIcon, control: PlacedControl)?) {
+        let top = rowBottom + 8
+        // Deep enough for its round corners: the lines' own slices go on over it.
+        let rects = card(CGRect(x: col.left, y: top, width: col.right - col.left, height: 24), top: true, bottom: false)
+        return (top + 8, rects, MacAgentPaneMarks.output(item).wraps.map { wrapButton(at: CGPoint(x: col.right - 52, y: top + 17), wraps: $0) })
+    }
 
     public func keepsLane(_ item: TranscriptItem) -> Bool {
-        opened(item) && MacAgentPaneMarks.shell(item).map { !Self.wrapsOutput($0) } == true
+        item.kind == .tool && opened(item) && MacAgentPaneMarks.output(item).wraps == false
     }
 
-    /// One output line of a Shell card: 12/18 mono muted, 12 in; the last closes the card 12 under it and keeps 8
-    /// below, as a row's own room. Unwrapped, the lines scroll sideways together between the card's paddings, their right
-    /// edge fading while more lies past it, over an 8 px lane for the thumb (`.cv-shell__body[data-cmux-sideways]`).
-    func shellOutputLine(_ text: TextLayout, wraps: Bool, live: Bool, last: Bool, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        var box: SidewaysBox?, lane: CGFloat = 0
+    /// The box an output's lines scroll in, `pad` in from its sides.
+    struct OutputFrame {
+        var left: CGFloat, right: CGFloat, pad: CGFloat
+        var room: CGFloat { right - left - 2 * pad }
+    }
+
+    /// A Shell card's lines run between its paddings; any other output's to its card's edges, short of its corner button's
+    /// column (32 of padding, then 26 of button and 7 beside it). One taller than its box (`boxed`) keeps 8 more at its right
+    /// for the scrollbar, which takes them whether it shows or not (scrollers.ts `::-webkit-scrollbar`).
+    static func outputFrame(shell: Bool, wraps: Bool?, boxed: Bool, col: Column) -> OutputFrame {
+        let bar: CGFloat = boxed ? 8 : 0
+        if shell { return OutputFrame(left: col.left + 12, right: col.right - 12 - bar, pad: 0) }
+        return OutputFrame(left: col.left, right: col.right - (wraps == nil ? 0 : 65) - bar, pad: 12)
+    }
+
+    /// One line of an output, 12/18 mono muted: `.cv-line`, hanging 2ch under itself where it wraps.
+    private func outputText(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, frame: OutputFrame, wraps: Bool, context: BlockLayoutContext) -> TextLayout {
+        var builder = DisplayBuilder()
+        builder.append(bytes: bytes, range, font: code, color: MacColor.muted.index)
+        if range.isEmpty { builder.append(" ", font: code, color: MacColor.muted.index) }
+        builder.setTabs(every: 4 * Self.hanging(code))
+        return TextLayoutEngine.layout(builder, fonts: context.fonts, left: frame.left + frame.pad, top: 0, width: frame.room,
+                                       lineHeight: .fixed(18), wrap: wraps, hanging: wraps ? Self.hanging(code) : 0)
+    }
+
+    /// One line of an opened call's output, a slice of its card. The last closes the card, 12 under it (a shell's) or 8, and
+    /// keeps 8 below as a row's own room. Unwrapped, the lines scroll sideways together, their right edge fading while more
+    /// lies past it, over an 8 px lane for the thumb: a shell's own (``shellLane(live:runWidth:room:)``), or the other card's
+    /// bottom padding.
+    func outputLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let (shell, button) = MacAgentPaneMarks.output(item), wraps = button ?? true, last = block.flags.contains(.lastInItem)
+        let frame = Self.outputFrame(shell: shell, wraps: button, boxed: context.boxed, col: col)
+        let text = block.kind == .toolMore
+            ? Array("\(block.extra) more lines".utf8).withUnsafeBufferPointer { outputText($0, 0..<$0.count, frame: frame, wraps: wraps, context: context) }
+            : item.text.withUnsafeBufferPointer {
+                outputText($0, Int(block.start)..<min(Int(block.end), $0.count), frame: frame, wraps: wraps, context: context)
+            }
+        var box: SidewaysBox?, foot: CGFloat = last ? shell ? 12 : 8 : 0
         if !wraps {
-            let width = col.right - col.left - 24, thumb = SidewaysBox.Thumb.page
-            if last { lane = Self.shellLane(live: live, runWidth: max(context.runWidth, text.maxLineWidth), col: col) }
-            box = SidewaysBox(rect: CGRect(x: col.left + 12, y: 0, width: width, height: text.bottom + lane),
-                              content: text.maxLineWidth, key: 0, edges: .fadeRight(32), thumb: lane > 0 ? thumb : nil,
+            var thumb = SidewaysBox.Thumb.page
+            thumb.color = MacColor.outputThumb.index
+            let lane = !last ? 0 : shell ? Self.shellLane(live: item.status == .running, runWidth: max(context.runWidth, text.maxLineWidth), room: frame.room) : 8
+            box = SidewaysBox(rect: CGRect(x: frame.left, y: 0, width: frame.right - frame.left, height: text.bottom + lane),
+                              content: text.maxLineWidth + 2 * frame.pad, key: 0, edges: .fadeRight(32), thumb: lane > 0 ? thumb : nil,
                               shared: 0..<text.glyphs.count)
+            box?.pad = 2 * frame.pad
+            foot = shell ? foot + lane : lane
         }
-        let bottom = text.bottom + lane + (last ? 12 : 0)
-        let rects = shellSlice(CGRect(x: col.left, y: 0, width: col.right - col.left, height: bottom), top: false, bottom: last)
-        return finish(text, height: bottom + (last ? 8 : 0), rects: rects, sideways: box)
+        let outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + foot)
+        return finish(text, height: outer.height + (last ? 8 : 0), rects: shell ? shellSlice(outer, top: false, bottom: last) : card(outer, top: false, bottom: last),
+                      sideways: box)
     }
 
-    /// The room under unwrapped output for the thumb: while a line runs past the card, and all the while its command runs,
-    /// so a line that starts or stops running past moves nothing (`.cv-shell__body[data-live]`).
-    static func shellLane(live: Bool, runWidth: CGFloat, col: Column) -> CGFloat {
-        live || runWidth > col.right - col.left - 24 + 0.5 ? SidewaysBox.Thumb.page.lane : 0
+    /// The room under a shell's unwrapped output for the thumb: while a line runs past the box, and all the while its command
+    /// runs, so a line that starts or stops running past moves nothing (`.cv-shell__body[data-live]`).
+    static func shellLane(live: Bool, runWidth: CGFloat, room: CGFloat) -> CGFloat {
+        live || runWidth > room + 0.5 ? SidewaysBox.Thumb.page.lane : 0
+    }
+
+    public func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool {
+        guard item.kind == .tool, opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item),
+              MacAgentPanePageRow(item)?.thought != true else { return false }
+        guard lines <= 8 else { return true }
+        let (shell, button) = MacAgentPaneMarks.output(item)
+        guard button != false else { return false }
+        let frame = Self.outputFrame(shell: shell, wraps: button, boxed: false, col: column(context.width))
+        // Most lines fit, or run on so long that no layout is needed to tell.
+        return item.text.withUnsafeBufferPointer { bytes in
+            let ranges = bytes.split(separator: UInt8(ascii: "\n"), maxSplits: 8, omittingEmptySubsequences: false).prefix(lines).map(\.indices)
+            let widths = ranges.map { codeWidth(UnsafeBufferPointer(rebasing: bytes[$0]), tab: 8) }
+            guard widths.contains(where: { $0 > frame.room }) else { return false }
+            if widths.reduce(0, { $0 + max(1, ($1 / frame.room).rounded(.down)) }) > 8 { return true }
+            return ranges.reduce(0) { $0 + outputText(bytes, $1, frame: frame, wraps: true, context: context).lines.count } > 8
+        }
     }
 
     /// The box a call's output or an edit's lines scroll in once they are more than eight rows tall (blockPartsModel.ts
@@ -126,9 +201,15 @@ extension MacAgentPanePresenter {
             rule.left = Double(file ? frame.left : col.left)
             rule.under = Double(file ? Self.diffLane(Self.editFlags(item)) : SidewaysBox.Thumb.code.lane)
             rule.foot = file ? rule.under + Double(frame.below) : 16
-        } else if let shell = MacAgentPaneMarks.shell(item) {
+            return rule
+        }
+        guard MacAgentPanePageRow(item)?.thought != true else { return nil }
+        let (shell, button) = MacAgentPaneMarks.output(item), frame = Self.outputFrame(shell: shell, wraps: button, boxed: false, col: col)
+        // Its thumb: 4 px with 2 clear on each side, at the right of the box.
+        var bar = ScrollBoxRule.Bar(width: 4, right: Double(col.right - frame.right) + 2, ends: 2, least: 4, timing: .page, color: MacColor.outputThumb.index)
+        if shell {
             let live = item.status == .running
-            rule.under = Self.wrapsOutput(shell) ? 0 : Double(Self.shellLane(live: live, runWidth: context.runWidth, col: col))
+            rule.under = button == false ? Double(Self.shellLane(live: live, runWidth: context.runWidth, room: frame.room - 8)) : 0
             rule.foot = rule.under + 20
             rule.contains = true
             rule.follows = live
@@ -136,7 +217,11 @@ extension MacAgentPanePresenter {
             rule.over = 8
             rule.under = 8
             rule.foot = 16
+            // It runs down the card's paddings too, but for the one the sideways thumb takes.
+            bar.over = 8
+            bar.under = button == false && context.runWidth > frame.room - 8 + 0.5 ? 0 : 8
         }
+        rule.bar = bar
         return rule
     }
 
@@ -152,6 +237,7 @@ extension MacAgentPanePresenter {
         rule.fadeTop = 24
         rule.fadeBottom = 24
         rule.fadesAll = true
+        rule.bar = ScrollBoxRule.Bar(width: 7, right: 3, ends: 3, least: 26, timing: .overlay, color: MacColor.overlayThumb.index)
         rule.follows = opening.flatMap(MacAgentPanePageRow.init)?.follows == true
         return rule
     }
@@ -168,8 +254,8 @@ extension MacAgentPanePresenter {
         return lines > 8
     }
 
-    /// Whether a Shell card's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but
-    /// a table, which is at least two of its first 200 printed rows with a column gap (two spaces or a tab between
+    /// Whether a call's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but a
+    /// table, which is at least two of its first 200 printed rows with a column gap (two spaces or a tab between
     /// printed characters, or box drawing), and at least half of them.
     public static func outputWraps(_ text: [UInt8]) -> Bool {
         var rows = 0, gapped = 0, end = 0, lines = 0

@@ -95,7 +95,7 @@ nonisolated struct AgentPaneMetalPageList {
     }
 
     private func item(_ index: Int) -> TranscriptItem {
-        AgentPaneMetalPageItem(row: rows[index], above: above(index), wrapped: wrapped[rows[index].id]).item
+        AgentPaneMetalPageItem(row: rows[index], above: above(index), wrapped: wrapped[rows[index].id] ?? []).item
     }
 
     /// Every row's item, and the pictures in them.
@@ -109,15 +109,11 @@ nonisolated struct AgentPaneMetalPageList {
         return .image(id: rows[index].id, base64: data)
     }
 
-    /// The reader's Wrap lines on row `id`, or on its code card whose fence opens at `card`.
-    mutating func wrap(_ id: String, card: Int?) -> [Op] {
+    /// The reader's Wrap lines on message `id`'s code card whose fence opens at `card`.
+    mutating func wrap(_ id: String, card: Int) -> [Op] {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return [] }
-        if let card {
-            let cards = (wrapped[id] ?? []).symmetricDifference([card])
-            wrapped[id] = cards.isEmpty ? nil : cards
-        } else {
-            wrapped[id] = wrapped[id] == nil ? [] : nil
-        }
+        let cards = (wrapped[id] ?? []).symmetricDifference([card])
+        wrapped[id] = cards.isEmpty ? nil : cards
         return [.splice(index..<(index + 1), [item(index)])]
     }
 
@@ -129,6 +125,7 @@ nonisolated struct AgentPaneMetalPageList {
         guard let row = rows.first(where: { $0.id == id }) else { return nil }
         let marks = ["undo": "action.undo", "dismiss": "action.close", "open-changes": "link.external"]
         if verb == "toggle" || verb == "toggle-file" { return row.toggle }
+        if verb == "wrap" || verb == "wrap-diff" { return row.wrap.map { _ in "wrap" } }
         if let button = row.buttons?.first(where: { $0.id == verb }) { return button.id }
         return marks[verb].flatMap { icon in row.buttons?.first { $0.icon == icon }?.id }
     }

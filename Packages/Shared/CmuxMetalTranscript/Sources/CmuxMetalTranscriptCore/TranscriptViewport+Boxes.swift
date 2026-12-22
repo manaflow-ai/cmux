@@ -15,6 +15,13 @@ extension TranscriptViewport {
         return nil
     }
 
+    /// Scrolls box `key` by `delta` for the reader, its thumb showing. Returns whether it moved.
+    public func scrollBox(_ key: String, by delta: Double) -> Bool {
+        guard document.scrollBox(key, by: delta) else { return false }
+        if let bar = document.heights.rule(of: key)?.bar { sideways.scrolled(key, bar) }
+        return true
+    }
+
     /// The edges, from the viewport's top, of the innermost box block `index` scrolls in.
     public func boxEdges(ofBlock index: Int) -> (key: String, top: Double, bottom: Double)? {
         document.heights.innermostBox(of: index).map { ($0.key, $0.top - offset, $0.bottom - offset) }

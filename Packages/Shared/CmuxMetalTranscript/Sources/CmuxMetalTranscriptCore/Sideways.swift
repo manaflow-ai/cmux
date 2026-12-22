@@ -21,6 +21,8 @@ public struct SidewaysBox: Sendable {
     public var shared: Range<Int>?
     /// How much of the box's right end its card's corner buttons cover while they show: its content ends short of them.
     public var veil: CGFloat = 0
+    /// The box's own padding on both sides, which the width of its widest line leaves out.
+    public var pad: CGFloat = 0
     /// What stays put at the box's left and its content passes under (an edit's bar): the thumb runs under it too.
     public var gutter: CGFloat = 0
 
@@ -37,16 +39,16 @@ public struct SidewaysBox: Sendable {
     public struct Thumb: Sendable, Equatable {
         /// The lane's height, the thumb's clear border in it, and the thumb's least width with that border.
         public var lane: CGFloat, border: CGFloat, least: CGFloat
-        /// Whether it fades in and out, or comes and goes at once.
-        public var fades: Bool
-        public init(lane: CGFloat, border: CGFloat, least: CGFloat, fades: Bool) {
-            self.lane = lane; self.border = border; self.least = least; self.fades = fades
+        public var timing: ThumbTiming
+        public var color = ColorRole.scrollIndicator.rawValue
+        public init(lane: CGFloat, border: CGFloat, least: CGFloat, timing: ThumbTiming) {
+            self.lane = lane; self.border = border; self.least = least; self.timing = timing
         }
 
         /// The page's own sideways boxes, a table's and a Shell card's (`scrollers.ts` `SIDEWAYS_SCROLLER_CSS`).
-        public static let page = Thumb(lane: 8, border: 2, least: 24, fades: true)
+        public static let page = Thumb(lane: 8, border: 2, least: 24, timing: .page)
         /// A highlighted card's (`@pierre/diffs`, `PIERRE_DIFFS_SCROLLER_CSS`).
-        public static let code = Thumb(lane: 6, border: 1, least: 6, fades: false)
+        public static let code = Thumb(lane: 6, border: 1, least: 6, timing: .code)
     }
 
     public init(rect: CGRect, content: CGFloat, key: Int32, edges: Edges, thumb: Thumb?, shared: Range<Int>? = nil,
@@ -61,6 +63,40 @@ public struct SidewaysBox: Sendable {
     /// How far it scrolls.
     public var reach: CGFloat { max(0, content - rect.width) }
     var scrolls: Bool { reach > 0.5 }
+}
+
+/// How a scrollbar's thumb comes as its box scrolls and goes after, in seconds.
+public struct ThumbTiming: Sendable, Equatable {
+    public var enter: Double, hold: Double, leave: Double
+
+    /// The page's own thumbs (`scrollers.ts`).
+    public static let page = ThumbTiming(enter: 0.12, hold: 0.8, leave: 0.24)
+    /// A highlighted card's: at once.
+    public static let code = ThumbTiming(enter: 0, hold: 0.8, leave: 0)
+    /// Chromium's own overlay thumb.
+    public static let overlay = ThumbTiming(enter: 0, hold: 0.5, leave: 0.2)
+}
+
+/// When a thumb came and when its box last scrolled.
+private struct ThumbShow {
+    var shown = -Double.infinity, scrolled = -Double.infinity
+
+    /// Its box scrolled. Shown anew it fades in; scrolled again while it goes, it comes back from where it is.
+    mutating func scroll(_ now: Double, _ timing: ThumbTiming) {
+        let ink = ink(now, timing)
+        if ink < 1, now >= scrolled + timing.hold { shown = now - timing.enter * (1 - (1 - ink).squareRoot()) }
+        scrolled = now
+    }
+
+    /// How much of its ink shows, 0 to 1.
+    func ink(_ now: Double, _ timing: ThumbTiming) -> Double {
+        let since = now - scrolled - timing.hold
+        if since >= timing.leave { return 0 }
+        if since > 0 { let out = since / timing.leave; return 1 - out * out * (3 - 2 * out) }
+        guard timing.enter > 0 else { return 1 }
+        let t = min(1, max(0, (now - shown) / timing.enter))
+        return 1 - (1 - t) * (1 - t)
+    }
 }
 
 /// How far each sideways box is scrolled, and how its edges and thumb look at a time: an edge with more past it fades
@@ -91,7 +127,7 @@ public final class SidewaysScroll {
     /// Whether the edges glide to a new width (off under Reduce Motion; the thumb still fades, as the page's does).
     public var glides = true
 
-    private static let edgeSeconds = 0.16, thumbIn = 0.12, thumbHold = 0.8, thumbOut = 0.24
+    private static let edgeSeconds = 0.16
 
     private struct Edge {
         var from = 0.0, to = 0.0, at = -Double.infinity
@@ -111,10 +147,12 @@ public final class SidewaysScroll {
     private struct State {
         var offset: CGFloat = 0
         var left = Edge(), right = Edge(from: 1, to: 1)
-        var shown = -Double.infinity, scrolled = -Double.infinity
+        var thumb = ThumbShow()
     }
 
     private var states: [Key: State] = [:]
+    /// The thumbs of the boxes that scroll up and down (``ScrollBoxRule/bar``), by box.
+    private var bars: [String: ThumbShow] = [:]
     private var settles = -Double.infinity
 
     public init() {}
@@ -132,16 +170,24 @@ public final class SidewaysScroll {
         let from = min(state.offset, box.reach), now = clock()
         state.offset = min(max(0, from + delta), box.reach)
         guard state.offset != from else { return false }
-        let ink = Self.ink(state, now, fades: true)
-        // Shown anew it fades in; scrolled again while it goes, it comes back from where it is.
-        if ink < 1, now >= state.scrolled + Self.thumbHold { state.shown = now - Self.thumbIn * (1 - (1 - ink).squareRoot()) }
-        state.scrolled = now
+        let timing = box.thumb?.timing ?? .page
+        state.thumb.scroll(now, timing)
         state.left.go(state.offset > 0.5, now, glides: glides)
         state.right.go(state.offset < box.reach - 0.5, now, glides: glides)
         states[key] = state
-        settles = max(settles, now + Self.thumbHold + Self.thumbOut)
+        settles = max(settles, now + max(timing.hold + timing.leave, Self.edgeSeconds))
         return true
     }
+
+    /// The reader scrolled box `key` up or down: its thumb shows.
+    public func scrolled(_ key: String, _ bar: ScrollBoxRule.Bar) {
+        let now = clock()
+        bars[key, default: ThumbShow()].scroll(now, bar.timing)
+        settles = max(settles, now + bar.timing.hold + bar.timing.leave)
+    }
+
+    /// How much of box `key`'s thumb shows, 0 to 1.
+    func ink(of key: String, _ bar: ScrollBoxRule.Bar) -> Double { bars[key]?.ink(clock(), bar.timing) ?? 0 }
 
     public func look(_ key: Key, _ box: SidewaysBox) -> Look? {
         guard box.scrolls else { return nil }
@@ -162,17 +208,8 @@ public final class SidewaysScroll {
         let x = box.rect.minX - box.gutter + (view - width) * offset / box.reach
         look.thumb = CGRect(x: x, y: box.rect.maxY - thumb.lane, width: width, height: thumb.lane)
             .insetBy(dx: thumb.border, dy: thumb.border)
-        look.ink = Self.ink(state, now, fades: thumb.fades)
+        look.ink = state.thumb.ink(now, thumb.timing)
         return look
-    }
-
-    private static func ink(_ state: State, _ now: Double, fades: Bool) -> Double {
-        guard fades else { return now < state.scrolled + thumbHold ? 1 : 0 }
-        let out = (now - state.scrolled - thumbHold) / thumbOut
-        guard out < 1 else { return 0 }
-        if out > 0 { return 1 - out * out * (3 - 2 * out) }
-        let t = min(1, max(0, (now - state.shown) / thumbIn))
-        return 1 - (1 - t) * (1 - t)
     }
 }
 
@@ -190,7 +227,7 @@ extension TranscriptViewport {
     /// The box block `index` draws its text in, as wide as the widest line that scrolls in it.
     func box(_ index: Int, _ laid: LaidBlock) -> SidewaysBox? {
         guard var box = laid.sideways else { return nil }
-        if box.shared != nil { box.content = max(box.content, document.runWidth(index)) }
+        if box.shared != nil { box.content = max(box.content, document.runWidth(index) + box.pad) }
         return box
     }
 

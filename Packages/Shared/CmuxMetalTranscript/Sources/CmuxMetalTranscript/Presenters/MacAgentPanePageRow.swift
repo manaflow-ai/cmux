@@ -40,8 +40,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public var toggles = false
     /// A turn's line with no reply under it: closed, it draws no rule.
     public var alone = false
-    /// The reader flipped its output's Wrap lines, and whether that output is a table.
-    public var wrapped = false, table = false
+    /// Whether its output's lines wrap, where the page has a Wrap lines button on them; nil: it has none, and they do.
+    public var wraps: Bool?
     /// Its opened text is a thought: prose, not a call's output.
     public var thought = false
 
@@ -53,12 +53,12 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public init(kind: Kind) { self.kind = kind }
 
     private static let flags: [(Character, WritableKeyPath<MacAgentPanePageRow, Bool>)] = [
-        ("t", \.toggles), ("a", \.alone), ("w", \.wrapped), ("b", \.table), ("h", \.thought), ("e", \.trailing), ("l", \.follows),
+        ("t", \.toggles), ("a", \.alone), ("h", \.thought), ("e", \.trailing), ("l", \.follows),
     ]
 
     /// The item's title, without the open mark.
     public var title: String {
-        let flags = String(Self.flags.filter { self[keyPath: $0.1] }.map(\.0))
+        let flags = String(Self.flags.filter { self[keyPath: $0.1] }.map(\.0)) + (wraps.map { $0 ? "w" : "b" } ?? "")
         let time = clock.map { "\($0.base) \($0.from)" } ?? ""
         let parts = [kind.rawValue, flags, icon, label, word, counts.joined(separator: " "), time, clock?.before ?? "",
                      clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit]
@@ -73,6 +73,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         guard parts.count == 14, let kind = Kind(rawValue: parts[0]) else { return nil }
         self.kind = kind
         for (flag, path) in Self.flags where parts[1].contains(flag) { self[keyPath: path] = true }
+        wraps = parts[1].contains("w") ? true : parts[1].contains("b") ? false : nil
         (icon, label, word) = (parts[2], parts[3], parts[4])
         counts = parts[5].split(separator: " ").map(String.init)
         let time = parts[6].split(separator: " ").compactMap { Double($0) }

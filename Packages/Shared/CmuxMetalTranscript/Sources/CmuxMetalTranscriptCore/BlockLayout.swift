@@ -92,6 +92,8 @@ public struct BlockLayoutContext {
     public var fence: CodeFence?
     /// How wide the widest line of an output's sideways box runs, for its last line (``TranscriptPresenter/keepsLane(_:)``).
     public var runWidth: CGFloat = 0
+    /// The block is a line of an output taller than its box (``ScrollBoxRule``), whose scrollbar takes room beside it.
+    public var boxed = false
     /// The time the block is laid out at (ms since 1970, the document's ``TranscriptDocument/clock``): words that
     /// read the time (a message's age) read this one.
     public var now: Double = 0

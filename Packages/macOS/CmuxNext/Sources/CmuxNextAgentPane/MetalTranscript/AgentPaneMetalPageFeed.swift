@@ -107,9 +107,9 @@ actor AgentPaneMetalPageFeed {
     /// The page's action for a control on row `id` (``AgentPaneMetalPageList/action(_:on:)``).
     func action(_ verb: String, on id: String) -> String? { list.action(verb, on: id) }
 
-    /// Wrap lines on row `id`, or on its code card whose fence opens at `card`: the app's own, which the page's row beside
-    /// it does not follow.
-    func wrap(_ id: String, card: Int?) {
+    /// Wrap lines on message `id`'s code card whose fence opens at `card`: the app's own, which the page's row beside it does
+    /// not follow.
+    func wrap(_ id: String, card: Int) {
         let ops = list.wrap(id, card: card)
         if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
     }

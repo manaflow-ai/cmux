@@ -39,16 +39,15 @@ nonisolated struct AgentPaneMetalPageItem {
 
     let row: AgentPaneMetalPageRow
     let above: Above
-    /// The reader flipped its output's or diff's Wrap lines, or those of its code cards whose fences open there (kept on
-    /// this side: the page's own row is not drawn).
-    let wrapped: Set<Int>?
+    /// Its code cards the reader wraps, by where their fences open (kept on this side: the page's own row is not drawn).
+    let wrapped: Set<Int>
 
     var item: TranscriptItem {
         switch row.k {
         case .prompt:
             return text(role: .user, title: row.date.map { MacAgentPaneMarks.date + $0 } ?? "")
-        case .text: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle("", cards: Array(wrapped ?? [])))
-        case .body: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.message, cards: Array(wrapped ?? [])))
+        case .text: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle("", cards: Array(wrapped)))
+        case .body: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.message, cards: Array(wrapped)))
         case .line, .head, .live, .note: return words
         case .diff: return file
         case .edit: return edits
@@ -99,8 +98,7 @@ nonisolated struct AgentPaneMetalPageItem {
         page.trailing = row.trailing == true
         page.follows = row.follows == true
         let output = row.open == true ? row.text ?? "" : ""
-        page.wrapped = wrapped != nil
-        page.table = row.cmd != nil && !MacAgentPanePresenter.outputWraps(Array(output.utf8))
+        page.wraps = row.wrap
         let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
         return tool(page.title, status: status, text: output, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
     }
@@ -121,7 +119,7 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     private var file: TranscriptItem {
-        let flags = [(row.open != true, "f"), (wrapped != nil, "w"), (row.joins == true, "c"), (row.more == true, "j"), (row.toggle == nil, "s"),
+        let flags = [(row.open != true, "f"), (row.wrap == true, "w"), (row.wrap == nil, "n"), (row.joins == true, "c"), (row.more == true, "j"), (row.toggle == nil, "s"),
                      (row.inset == true, "i")]
         var patch = Array((row.text ?? "").utf8)
         if patch.last == UInt8(ascii: "\n") { patch.removeLast() }

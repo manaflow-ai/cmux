@@ -30,6 +30,8 @@ enum MacColor: UInt8, CaseIterable {
     case diffAddGutter, diffDeleteGutter, diffDeleteGap, diffSeparator
     /// The edited-files card's ring where a file's lines run under it.
     case editCardEdge
+    /// The thumb of an output's box (the muted ink at 38%), and the browser's own on an opened run's.
+    case outputThumb, overlayThumb
 
     var index: ColorIndex { rawValue }
 }
@@ -68,9 +70,11 @@ enum MacAgentPanePalette {
         // Solved from the page's pixels over the card and over its ring (verify on 26550e7).
         let tints: [(MacColor, UInt32, Float)] = dark
             ? [(.diffAddLine, 0x32AF4B, 0.14), (.diffDeleteLine, 0xE17D76, 0.14), (.diffAddGutter, 0x33B04C, 0.08),
-               (.diffDeleteGutter, 0xE27E72, 0.08), (.diffSeparator, 0xFFFFFF, 0.022), (.editCardEdge, 0xFFFFFF, 0.102)]
+               (.diffDeleteGutter, 0xE27E72, 0.08), (.diffSeparator, 0xFFFFFF, 0.022), (.editCardEdge, 0xFFFFFF, 0.102),
+               (.outputThumb, 0xAAAAAA, 0.38), (.overlayThumb, 0xFFFFFF, 0.5)]
             : [(.diffAddLine, 0x177C26, 0.14), (.diffDeleteLine, 0xC93426, 0.14), (.diffAddGutter, 0x1F8439, 0.08),
-               (.diffDeleteGutter, 0xCE3939, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006)]
+               (.diffDeleteGutter, 0xCE3939, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006),
+               (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5)]
         for (color, hex, alpha) in tints { colors[Int(color.rawValue)] = RGBA(hex: hex, alpha: alpha) }
         // `--cv-chip-bg`: the text at 7% over the page; `--cv-chip-ink`: 53% text, 47% muted. A tone's ink: the
         // pane's terminal colour (`--agent-ansi-N`, lifted to read on the code card: slots 2, 5, 3, 6 are the syntax

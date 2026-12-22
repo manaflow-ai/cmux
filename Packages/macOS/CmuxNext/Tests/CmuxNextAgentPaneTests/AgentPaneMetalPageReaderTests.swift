@@ -91,16 +91,19 @@ struct AgentPaneMetalPageReaderTests {
     }
 
     /// Wrap lines wraps one code card of a message and leaves the others scrolling, while the message goes on streaming; a
-    /// Shell card's is its own.
+    /// Shell card's is the page's, one choice for every output, and its lines follow what the page sends.
     @Test(.timeLimit(.minutes(1)))
     func wrapLinesIsOneCardsOwn() async throws {
         let wide = "let beds = [" + String(repeating: "\"north\", ", count: 30) + "]"
         let above = "First.\n\n```swift\n\(wide)\nlet one = 1\n```\n\nSecond.\n\n", card = "wrap:\(above.utf8.count)"
         let chat = try Replay(nil)
+        func list(_ version: Int, wrap: Bool) -> [String: Any] {
+            ["id": "row:list", "v": version, "k": "line", "row": "activity-2", "seq": 2, "label": "Listed beds", "icon": "tool.shell",
+             "toggle": "toggle", "open": true, "cmd": "cat beds.txt", "text": wide + "\ndone", "wrap": wrap]
+        }
         let rows: [[String: Any]] = [
             ["id": "user-1", "v": 1, "k": "prompt", "seq": 1, "text": "Plan the beds."],
-            ["id": "row:list", "v": 1, "k": "line", "row": "activity-2", "seq": 2, "label": "Listed beds", "icon": "tool.shell",
-             "toggle": "toggle", "open": true, "cmd": "cat beds.txt", "text": wide + "\ndone"],
+            list(1, wrap: true),
             ["id": "assistant-3", "v": 1, "k": "text", "seq": 3, "text": above + "```swift\n\(wide)\nlet two = 2\n```\n\nThird"],
             Self.end,
         ]
@@ -114,11 +117,14 @@ struct AgentPaneMetalPageReaderTests {
         }
         try await wrap("assistant-3", card)
         #expect(Self.scrolls(chat) == [true, false, false])
-        try await wrap("row:list", "wrap")
+        #expect(try await chat.press("Listed beds", "wrap") == ["id": "row:list", "action": "wrap"])
+        #expect(Self.scrolls(chat) == [true, false, false], "the app answered for the page")
+        let flat: [String: Any] = ["op": "splice", "at": 1, "remove": 1, "rows": [list(2, wrap: false)]]
+        try await chat.takes(AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 4, "ops": [flat]]))
         #expect(Self.scrolls(chat) == [true, false, true])
 
         let more: [String: Any] = ["op": "text", "at": 2, "id": "assistant-3", "add": " and more."]
-        try await chat.takes(AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 4, "ops": [more]]))
+        try await chat.takes(AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 2, "count": 4, "ops": [more]]))
         #expect(chat.lines.contains { $0.hasSuffix("Third and more.") })
         #expect(Self.scrolls(chat) == [true, false, true])
         try await wrap("assistant-3", card)

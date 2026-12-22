@@ -69,8 +69,7 @@ struct AgentPaneMetalParityTests {
         #expect(presenter.palette(dark: true).colors[Int(row.imageOutline)] == RGBA(1, 1, 1, 0.12))
     }
 
-    /// Wrap lines draws only while the pointer is over its Shell card: the viewport names the item under the pointer
-    /// and the icon draws on that item alone.
+    /// Wrap lines draws only while the pointer is over its Shell card: not on the row over it, nor on another item.
     @Test func shellWrapLinesShowsOnHover() throws {
         let records = AgentPaneMetalShellTests.shellTurn(output: "Compiling cmux\nFinished", opened: ["crun-1"])
         let shell = try #require(records.items.first { $0.id == "crun-1" })
@@ -79,16 +78,13 @@ struct AgentPaneMetalParityTests {
         let viewport = TranscriptViewport(document: document)
         viewport.setHeight(600)
         let visible = viewport.frame().blocks
-        func point(onItem item: Int) throws -> CGPoint {
-            let block = try #require(visible.first { document.blocks[$0.index].item == item })
-            return CGPoint(x: 300, y: block.y + 4)
-        }
-        let card = try #require(visible.first { document.blocks[$0.index].item == 1 })
+        let prose = try #require(visible.first), card = try #require(visible.first { document.blocks[$0.index].item == 1 })
         let wrap = try #require(card.block.icons.first { $0.name == MacAgentPaneMarks.icon("text.wrap") })
-        #expect(viewport.item(at: try point(onItem: 1)) == 1)
-        #expect(wrap.isDrawn(item: 1, hovered: viewport.item(at: try point(onItem: 1))))
-        #expect(!wrap.isDrawn(item: 1, hovered: viewport.item(at: try point(onItem: 0))))
-        #expect(!wrap.isDrawn(item: 1, hovered: nil))
+        let button = CGPoint(x: wrap.rect.midX, y: card.y + wrap.rect.midY)
+        #expect(viewport.item(at: button) == 1 && viewport.card(at: button)?.contains(card.index) == true)
+        #expect(viewport.item(at: CGPoint(x: 300, y: card.y + 4)) == 1 && viewport.card(at: CGPoint(x: 300, y: card.y + 4)) == nil)
+        #expect(viewport.card(at: CGPoint(x: 300, y: prose.y + 4)) == nil)
+        #expect(wrap.isDrawn(hovered: true) && !wrap.isDrawn(hovered: false))
     }
 
     /// Unwrapped, Shell lines wider than the card scroll sideways together between its paddings, fading over their last

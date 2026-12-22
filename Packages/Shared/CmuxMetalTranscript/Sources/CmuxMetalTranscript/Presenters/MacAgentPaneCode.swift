@@ -124,7 +124,7 @@ extension MacAgentPanePresenter {
     }
 
     /// A line of code's width: its characters in Menlo's one advance, or as CoreText sets it when it has others.
-    private func codeWidth(_ bytes: UnsafeBufferPointer<UInt8>, tab: Int) -> CGFloat {
+    func codeWidth(_ bytes: UnsafeBufferPointer<UInt8>, tab: Int) -> CGFloat {
         var columns = 0
         for byte in bytes {
             if byte == 9 { columns += tab - columns % tab } else if byte >= 32, byte < 127 { columns += 1 } else {

@@ -20,7 +20,7 @@ public final class TranscriptSurface {
     /// The pointer is at `point` now (nil: off the transcript).
     func hover(at point: CGPoint?) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
-        hoveredCard = point.flatMap { viewport.codeCard(at: $0) }
+        hoveredCard = point.flatMap { viewport.card(at: $0) }
     }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public private(set) var needsDraw = true
@@ -156,7 +156,7 @@ public final class TranscriptSurface {
 
     /// Scrolls the output, diff or run of calls a gesture is on by `delta` (down: more of its end).
     public func scrollBox(_ key: String, by delta: Double) {
-        if document.scrollBox(key, by: delta) { needsDraw = true }
+        if viewport.scrollBox(key, by: delta) { needsDraw = true }
     }
 
     public func setOffset(_ offset: Double, byReader: Bool) {
@@ -330,7 +330,7 @@ public final class TranscriptSurface {
         let past = Double(point.y) < box.top ? Double(point.y) - box.top : max(0, Double(point.y) - box.bottom)
         guard past != 0 else { return false }
         let pointsPerSecond = min(1200, 120 + abs(past) * 18)
-        guard document.scrollBox(box.key, by: (past < 0 ? -pointsPerSecond : pointsPerSecond) * frameSeconds) else { return false }
+        guard viewport.scrollBox(box.key, by: (past < 0 ? -pointsPerSecond : pointsPerSecond) * frameSeconds) else { return false }
         extendSelection(to: point)
         needsDraw = true
         return true

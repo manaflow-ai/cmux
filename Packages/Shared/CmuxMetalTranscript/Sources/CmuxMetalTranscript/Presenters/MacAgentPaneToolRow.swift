@@ -43,7 +43,7 @@ extension MacAgentPanePresenter {
         var imageFrame: CGRect?
         var glyphs: [PlacedGlyph] = []
         if let shell, opened(item) {
-            let card = shellCard(command: shell.command, page: page, rowBottom: height, hasOutput: context.itemLength > 0,
+            let card = shellCard(item, command: shell.command, page: page, rowBottom: height, hasOutput: context.itemLength > 0,
                                  col: col, context: context)
             height = card.height
             glyphs = card.glyphs
@@ -61,6 +61,15 @@ extension MacAgentPanePresenter {
             // its 1 px outline over it (`mediaOutline`; verify on 558bb23: the ring under the picture drew the chip a
             // pixel larger, rounder and higher, unlined). 4 under the row's top: 6 over the name's ink, as React (cmux23).
             imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
+        }
+        if item.kind == .tool, shell == nil, opened(item), context.itemLength > 0, page?.thought != true {
+            let output = outputTop(item, rowBottom: height, col: col)
+            height = output.height
+            rects += output.rects
+            if let button = output.button {
+                icons.append(button.icon)
+                controls.append(button.control)
+            }
         }
         if discloses {
             let open = MacAgentPaneMarks.isOpen(item)

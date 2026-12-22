@@ -27,6 +27,9 @@ struct AgentPaneMetalPageWordsTests {
                 let runs = row.run ?? []
                 if let item = drawn[row.id]?.item, MacAgentPaneMarks.runs(item) != runs { wrong.append("\(step.label): \(row.id) is not in \(runs)") }
                 boxed.formUnion(runs)
+                // A message's code cards have their own, each named by its fence.
+                let wraps = drawn[row.id]?.controls.contains { $0.action == "wrap" || $0.action == "wrap-diff" } == true
+                if wraps != (row.wrap != nil) { wrong.append("\(step.label): \(row.k) \(row.id) \(wraps ? "has" : "lacks") Wrap lines") }
                 if !missing.isEmpty { wrong.append("\(step.label): \(row.k) \(row.id) lacks \(missing) in \(drawn[row.id]?.text ?? "nothing")") }
             }
             // In the page's order, one under the other.

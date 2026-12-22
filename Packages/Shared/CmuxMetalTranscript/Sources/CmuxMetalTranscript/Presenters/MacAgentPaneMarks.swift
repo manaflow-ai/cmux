@@ -103,17 +103,28 @@ public enum MacAgentPaneMarks {
     /// A fold row of a turn with no reply (TurnRows.tsx `data-alone`).
     static func isAlone(_ item: TranscriptItem) -> Bool { plainTitle(item.title).hasSuffix(field) }
 
-    /// A shell call's command, the row's words, and whether the reader flipped its output's Wrap lines.
-    static func shell(_ item: TranscriptItem) -> (command: String, label: String, flipped: Bool, table: Bool)? {
-        if let page = MacAgentPanePageRow(item) {
-            return page.command.map { ($0, page.label, page.wrapped, page.table) }
-        }
+    /// A shell call's command and the row's words.
+    static func shell(_ item: TranscriptItem) -> (command: String, label: String)? {
+        if let page = MacAgentPanePageRow(item) { return page.command.map { ($0, page.label) } }
+        return recorded(item).map { ($0.command, $0.label) }
+    }
+
+    /// Whether a call's output is a shell's, and whether its lines wrap where they have a Wrap lines button (nil: they have
+    /// none, and wrap).
+    static func output(_ item: TranscriptItem) -> (shell: Bool, wraps: Bool?) {
+        if let page = MacAgentPanePageRow(item) { return (page.command != nil, page.wraps) }
+        guard let call = recorded(item) else { return (false, nil) }
+        // A table's do not until the reader flips it, any other's do.
+        return (true, call.flags.contains("t") == call.flags.contains("w"))
+    }
+
+    /// The parts of ``shellTitle(_:flipped:table:)``.
+    private static func recorded(_ item: TranscriptItem) -> (command: String, label: String, flags: Substring)? {
         let title = self.title(item)
         guard title.hasPrefix("Run `"), let split = title.firstIndex(of: Character(field)) else { return nil }
         let command = title[title.index(title.startIndex, offsetBy: 5)..<split].dropLast()
         let rest = title[title.index(after: split)...].split(separator: Character(field), omittingEmptySubsequences: false)
-        let flags = rest.count > 1 ? rest[1] : ""
-        return (String(command), String(rest.first ?? ""), flags.contains("w"), flags.contains("t"))
+        return (String(command), String(rest.first ?? ""), rest.count > 1 ? rest[1] : "")
     }
 
     /// A shell call's title with its flags, its open mark kept; any other title as it is. `w`: the reader flipped its

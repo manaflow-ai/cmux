@@ -25,6 +25,8 @@ public final class TranscriptDocument {
     var revisions: [Int32: UInt32] = [:]
     /// The lines that scroll sideways together, and how wide each such box's content is.
     var lineRuns = LineRuns()
+    /// The outputs taller than their boxes, by item (``TranscriptPresenter/overflowsBox(_:lines:context:)``).
+    private var boxed: Set<String> = []
     /// The time layout reads (ms since 1970; a test sets its own).
     public var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 
@@ -275,6 +277,8 @@ public final class TranscriptDocument {
         func isLine(_ index: Int) -> Bool { blocks[index].kind == .toolLine || blocks[index].kind == .diffLine }
         guard let first = range.first(where: isLine), let last = range.last(where: isLine) else { return nil }
         var context = context
+        context.boxed = presenter.overflowsBox(item, lines: last - first + 1, context: context)
+        if context.boxed { boxed.insert(item.id) } else if !boxed.isEmpty { boxed.remove(item.id) }
         guard var rule = presenter.lineBox(item, context: context) else { return nil }
         // Lines that wrap keep no lane, and eight that do not fit the box: only then is their width worth the reading.
         if last - first >= 8, presenter.keepsLane(item) {
@@ -421,9 +425,10 @@ public final class TranscriptDocument {
         context.now = now
         context.fence = fence(index)
         let block = blocks[index]
-        if block.kind == .toolLine, block.flags.contains(.lastInItem), presenter.keepsLane(items[Int(block.item)]) {
-            context.runWidth = runWidth(index)
-        }
+        guard block.kind == .toolLine else { return context }
+        let item = items[Int(block.item)]
+        context.boxed = !boxed.isEmpty && boxed.contains(item.id)
+        if block.flags.contains(.lastInItem), presenter.keepsLane(item) { context.runWidth = runWidth(index) }
         return context
     }
 

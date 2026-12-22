@@ -151,5 +151,64 @@ struct ScrollBoxTests {
         view.replaceItem(at: 1, with: Call.shell.item(lines: 41))
         #expect(Self.shown(view).lines == read)
     }
+
+    /// `count` lines as wide as a Shell card's text column takes, to the character.
+    static func full(_ count: Int, extra: Int = 0) -> TranscriptItem {
+        let presenter = MacAgentPanePresenter()
+        let room = MacAgentPanePresenter.outputFrame(shell: true, wraps: true, boxed: false, col: presenter.column(800)).room
+        let line = String(repeating: "x", count: Int(room / presenter.codeAdvance) + extra)
+        var item = Call.shell.item(lines: 1)
+        item.text = Array(Array(repeating: line, count: count).joined(separator: "\n").utf8)
+        return item
+    }
+
+    /// Output taller than its box gives 8 px of its width to the scrollbar, so a line that just fitted wraps; and it is the
+    /// rows that count, not the lines.
+    @Test func aBoxedOutputWrapsShortOfItsScrollbar() throws {
+        func rows(_ view: MetalTranscriptNSView) -> [Int] {
+            let document = view.surface.document
+            return (0..<document.blockCount).filter { document.blocks[$0].kind == .toolLine }.map { document.laidBlock($0).block.lines.count }
+        }
+        let eight = try Self.view(Self.full(8)), nine = try Self.view(Self.full(9))
+        #expect(rows(eight) == Array(repeating: 1, count: 8) && Self.shown(eight).band == nil)
+        #expect(rows(nine) == Array(repeating: 2, count: 9) && Self.shown(nine).band != nil)
+        let four = try Self.view(Self.full(4, extra: 1)), five = try Self.view(Self.full(5, extra: 1))
+        #expect(rows(four) == Array(repeating: 2, count: 4) && Self.shown(four).band == nil)
+        #expect(Self.shown(five).band != nil && Self.callHeight(five) == Self.callHeight(nine))
+    }
+
+    /// A box's thumb shows while it scrolls, as far down as its lines are, and is gone a second after.
+    @Test(arguments: [Call.shell, .output])
+    func theThumbComesAndGoesWithTheScroll(call: Call) throws {
+        let view = try Self.view(call.item(lines: 90)), viewport = view.surface.viewport
+        var now = 100.0
+        viewport.sideways.clock = { now }
+        func thumbs() -> [TranscriptViewport.VisibleBlock.BoxThumb] { viewport.frame().blocks.flatMap(\.thumbs) }
+        #expect(thumbs().isEmpty)
+        let point = try Self.middle(view), band = try #require(Self.shown(view).band)
+        view.wheel(by: CGVector(dx: 0, dy: -300), at: point, begins: true)
+        now += 0.3
+        let first = try #require(thumbs().first)
+        #expect(thumbs().count == 1 && first.ink == 1 && first.rect.width == 4)
+        // The card's right edge is 16 in; a Shell card's box ends 12 before it.
+        #expect(first.rect.maxX == 800 - 16 - (call == .shell ? 14 : 2))
+        view.wheel(by: CGVector(dx: 0, dy: -100_000), at: point, begins: false)
+        now += 0.3
+        let last = try #require(thumbs().first)
+        #expect(last.rect.minY > first.rect.minY && last.rect.height == first.rect.height)
+        #expect(abs(last.rect.maxY - (band.bottom + (call == .shell ? 0 : 8) - 2)) < 0.001, "\(last.rect) in \(band)")
+        now += 2
+        #expect(thumbs().isEmpty && !viewport.sideways.isMoving)
+    }
+
+    /// A thought is prose, not output: opened, it shows whole.
+    @Test func anOpenedThoughtShowsWhole() throws {
+        var row = MacAgentPanePageRow(kind: .line)
+        (row.label, row.icon, row.toggles, row.thought) = ("Thought about the beds", "tool.thought", true, true)
+        let thought = TranscriptItem(id: "call", role: .assistant, kind: .tool, title: row.title + MacAgentPaneMarks.open,
+                                     string: (1...30).map { "bed \($0)" }.joined(separator: "\n"))
+        let view = try Self.view(thought)
+        #expect(Self.shown(view).band == nil && Self.callHeight(view) > 30 * 20)
+    }
 }
 #endif

@@ -21,6 +21,22 @@ public struct ScrollBoxRule: Sendable, Equatable {
     public var contains = false
     /// Where the box stands across the pane: a wheel beside it scrolls the transcript.
     public var left = 0.0, right = Double.infinity
+    /// The thumb that shows while the box scrolls.
+    public var bar: Bar?
+
+    /// A scrollbar's thumb at a box's right edge.
+    public struct Bar: Sendable, Equatable {
+        /// How wide it is, how far from the box's right edge and from its ends, and the least it is tall with those.
+        public var width: Double, right: Double, ends: Double, least: Double
+        public var timing: ThumbTiming
+        public var color: ColorIndex
+        /// How far past the box's rows it runs, over and under them (the card's paddings, where they scroll too).
+        public var over = 0.0, under = 0.0
+
+        public init(width: Double, right: Double, ends: Double, least: Double, timing: ThumbTiming, color: ColorIndex) {
+            self.width = width; self.right = right; self.ends = ends; self.least = least; self.timing = timing; self.color = color
+        }
+    }
 
     public init(height: Double) { self.height = height }
 }
@@ -75,6 +91,14 @@ public struct PageHeights: Sendable {
 
         var reach: Double { max(0, content - box.rule.head - box.rule.foot - box.rule.height) }
         var shown: Double { box.rule.head + box.rule.height + box.rule.foot }
+
+        /// As long of the box as the box is of its content, and as far down it as the content is scrolled.
+        var thumb: Thumb? {
+            guard scrolls, let bar = box.rule.bar else { return nil }
+            let view = box.rule.height + bar.over + bar.under, whole = max(bar.least, view * view / (view + reach))
+            return Thumb(key: box.key, bar: bar, x: box.rule.right - bar.right - bar.width,
+                         y: (view - whole) * offset / reach + bar.ends - bar.over, height: max(0, whole - 2 * bar.ends))
+        }
 
         mutating func measure(_ height: Double) {
             content = height
@@ -279,6 +303,15 @@ public struct PageHeights: Sendable {
         public var over = 0.0
         public var fadeTop = 0.0, fadeBottom = 0.0
         public var fadesAll = false
+        /// The box's thumb, where the box is scrolled now.
+        public var thumb: Thumb?
+    }
+
+    /// A box's thumb (``ScrollBoxRule/Bar``), from the box's top.
+    public struct Thumb: Sendable, Equatable {
+        public var key: String
+        public var bar: ScrollBoxRule.Bar
+        public var x: Double, y: Double, height: Double
     }
 
     /// A block that shows between two page offsets.
@@ -339,7 +372,8 @@ public struct PageHeights: Sendable {
         let over = placed.offset > 0 ? rule.over : 0
         if top - over < to, bottom > from {
             let band = Band(top: top, bottom: bottom, over: over, fadeTop: placed.offset > 1 ? rule.fadeTop : 0,
-                            fadeBottom: placed.offset < placed.reach - 1 ? rule.fadeBottom : 0, fadesAll: rule.fadesAll)
+                            fadeBottom: placed.offset < placed.reach - 1 ? rule.fadeBottom : 0, fadesAll: rule.fadesAll,
+                            thumb: placed.thumb)
             walk(level, blocks, shift: y - under(level).top(blocks.lowerBound) - placed.offset, max(from, top - over), min(to, bottom),
                  [band] + bands, into: &out)
         }
@@ -396,6 +430,8 @@ public struct PageHeights: Sendable {
 
     /// How far box `key` is scrolled; nil when it shows whole.
     func offset(of key: String) -> Double? { place(of: key).map { levels[$0.level].boxes[$0.at].offset } }
+
+    func rule(of key: String) -> ScrollBoxRule? { place(of: key).map { levels[$0.level].boxes[$0.at].box.rule } }
 
     private func place(of key: String) -> (level: Int, at: Int)? {
         for level in levels.indices {

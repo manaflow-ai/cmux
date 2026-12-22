@@ -176,14 +176,14 @@ final class AgentPaneMetalPageRows {
     /// Runs the control `action` drawn on row `item`: the page's own, as a press in it, or this side's.
     func run(_ action: String, item: String, pane: AgentPaneView) {
         let verb = String(action.prefix { $0 != ":" })
+        // A message's code cards each have their own Wrap lines, named by the place their fence opens at.
+        if verb == "wrap", let card = Int(action.dropFirst(verb.count + 1)) {
+            Task { await feed?.wrap(item, card: card) } // task-owner: one press; its change is an update
+            return
+        }
         switch verb {
         case "copy-code", "copy-shell", "copy-diff", "copy-message":
             if let side { AgentPaneMetalControls(pane: pane, view: side.view, feed: nil).run(action, item: item) }
-        case "wrap", "wrap-diff":
-            guard let feed else { return }
-            // A message's code cards each have their own, named by the place their fence opens at.
-            let card = Int(action.dropFirst(verb.count + 1))
-            Task { await feed.wrap(item, card: card) } // task-owner: one press; its change is an update
         default:
             guard let feed else { return }
             // The press is the person's now; the page runs it a moment later.

@@ -24,6 +24,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// Every output line is a block; a closed row lays its lines out empty, so opening it is a replace of its item.
     public var toolFoldLines: Int { Int.max }
     public var trimsFences: Bool { true }
+    public var snapsEdges: Bool { true }
 
     // Fonts (cc:55-86, desktop.css:835): the system UI font, and code in Menlo (``mono(_:)``).
     let body = MacAgentPanePresenter.system(14, bold: false)
@@ -197,10 +198,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case .diffLine: return opened(item) ? estimateDiff(block, item: item, context: context) : 0
         case .toolLine, .toolMore:
             guard opened(item) else { return 0 }
-            let shell = MacAgentPaneMarks.shell(item), columns = Int(max(20, (column(context.width).proseWidth - 24) / 7.23))
-            let rows = shell.map(Self.wrapsOutput) == false ? 1
-                : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0, columns: columns)
-            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? shell == nil ? 16 : 20 : 0)
+            let (shell, wraps) = MacAgentPaneMarks.output(item)
+            let frame = Self.outputFrame(shell: shell, wraps: wraps, boxed: false, col: column(context.width))
+            let rows = wraps == false ? 1 : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0,
+                                                                            columns: Int(max(20, frame.room / 7.23)))
+            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? shell ? 20 : 16 : 0)
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:
@@ -447,29 +449,6 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         // Opened, its first row's line sits 40 under the fold's (measured off the pane at 1x), 17 more than closed.
         return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls,
                       changesAt: page?.nextTick(after: context.now))
-    }
-
-    /// An opened tool's output (cc:5136-5152): a card, 12/18 Menlo in the muted color, 12 px in.
-    private func outputLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        var builder = DisplayBuilder()
-        if block.kind == .toolMore {
-            builder.append("\(block.extra) more lines", font: code, color: MacColor.muted.index)
-        } else {
-            item.text.withUnsafeBufferPointer { bytes in
-                let range = Int(block.start)..<min(Int(block.end), bytes.count)
-                builder.append(bytes: bytes, range, font: code, color: MacColor.muted.index)
-                if range.isEmpty { builder.append(" ", font: code, color: MacColor.muted.index) }
-            }
-        }
-        let last = block.flags.contains(.lastInItem)
-        let shell = MacAgentPaneMarks.shell(item), wraps = shell.map(Self.wrapsOutput) ?? true
-        builder.setTabs(every: 4 * Self.hanging(code))
-        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0, width: col.right - col.left - 24,
-                                           lineHeight: .fixed(18), wrap: wraps, hanging: wraps ? Self.hanging(code) : 0)
-        if shell != nil { return shellOutputLine(text, wraps: wraps, live: item.status == .running, last: last, col: col, context: context) }
-        let slice = card(CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + (last ? 8 : 0)),
-                         top: false, bottom: last)
-        return finish(text, height: text.bottom + (last ? 16 : 0), rects: slice)
     }
 
     /// An opened edit's line (EditDiff.tsx, diffTheme.ts): 12/18 Menlo, a tinted row and a side bar for added and
