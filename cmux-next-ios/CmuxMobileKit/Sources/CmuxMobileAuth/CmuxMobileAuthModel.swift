@@ -276,7 +276,9 @@ public final class CmuxMobileAuthModel {
     public var user: User? {
         if isMock {
             #if DEBUG
-            return mockSignedIn ? User(id: "mock", name: "Aziz Albahar", email: "aziz@example.com") : nil
+            // `CMUX_MOBILE_MOCK_EMAIL` (UI tests): another address, such as a cmux team one, for the audience's rules.
+            let email = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_EMAIL"] ?? "aziz@example.com"
+            return mockSignedIn ? User(id: "mock", name: "Aziz Albahar", email: email) : nil
             #else
             return nil
             #endif

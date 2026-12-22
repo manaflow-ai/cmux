@@ -157,6 +157,7 @@ let package = Package(
                 "CmuxMobileModel",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+                .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             ],
             resources: [.process("Resources")]
         ),
