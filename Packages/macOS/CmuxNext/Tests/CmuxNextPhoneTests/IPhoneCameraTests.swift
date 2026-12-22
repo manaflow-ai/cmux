@@ -5,8 +5,8 @@ import Testing
 @testable import CmuxNextPhone
 @testable import CmuxNextPhoneActions
 
-/// The live screen's Camera grant (the Computer Use helper's): Settings › iPhone Use reads it without asking, and only
-/// the person's own press of Allow Camera asks macOS (`camera_request`); once Camera was turned off the press opens
+/// The live screen's Camera grant (the Computer Use helper's): Settings › iPhone Use reads it without asking; the
+/// person's own press of Allow Camera and an agent's first iPhone Use action ask macOS (`camera_request`); once Camera was turned off the press opens
 /// Privacy & Security › Camera instead. Before this, nothing ever asked, the helper had no Camera usage string, and a
 /// fresh Mac's pane fell back to stills with no way to turn the live screen on.
 @MainActor
@@ -98,6 +98,47 @@ import Testing
         #expect(service.camera == IPhoneCameraStatus(access: .notDetermined, asking: true))
         await service.readCamera()
         #expect(service.camera?.asking == true, "a read while the dialog is open never offers Allow Camera again")
+    }
+
+    /// 2026-12-21: an agent drove a plugged-in iPhone and the pane showed only stills, because nothing had asked for
+    /// Camera. An agent's first iPhone Use action now has macOS ask, and waits for the answer.
+    @Test func anAgentsFirstUseAsksForCameraAndWaitsForTheAnswer() async {
+        let host = Self.host("not_determined", answer: "granted")
+        let service = Self.service(host)
+        await service.askCameraForAgent()
+        #expect(service.camera == IPhoneCameraStatus(access: .granted))
+        #expect(Self.ops(host) == ["camera_status", "camera_request"])
+        await service.askCameraForAgent()
+        #expect(Self.ops(host) == ["camera_status", "camera_request"], "an answered grant is never asked or read again")
+    }
+
+    @Test func actionsDuringOneAskShareIt() async {
+        let host = Self.host("not_determined", answer: "granted")
+        let service = Self.service(host)
+        async let first: Void = service.askCameraForAgent()
+        async let second: Void = service.askCameraForAgent()
+        _ = await (first, second)
+        #expect(Self.ops(host).filter { $0 == "camera_request" }.count == 1)
+        #expect(service.camera == IPhoneCameraStatus(access: .granted))
+    }
+
+    @Test func anAgentNeverAsksAgainOnceAnsweredOrWhileTheDialogIsOpen() async {
+        for state in ["denied", "granted", "restricted"] {
+            let host = Self.host(state)
+            let service = Self.service(host)
+            await service.askCameraForAgent()
+            await service.askCameraForAgent()
+            #expect(Self.ops(host) == ["camera_status"], "\(state)")
+        }
+        let open = Self.host("not_determined", answer: nil)
+        let waiting = Self.service(open)
+        await waiting.askCameraForAgent()
+        #expect(waiting.camera == IPhoneCameraStatus(access: .notDetermined, asking: true))
+        await waiting.askCameraForAgent()
+        #expect(Self.ops(open).filter { $0 == "camera_request" }.count == 1, "an open dialog is not asked for twice")
+        let none = Self.service(nil)
+        await none.askCameraForAgent()
+        #expect(none.camera == nil)
     }
 
     @Test func cameraTurnedOffOpensItsSettingsAndNeverAsks() async {

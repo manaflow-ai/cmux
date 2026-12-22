@@ -3,8 +3,9 @@ public import CmuxNextPhone
 
 /// iPhone Use around every phone action: an agent's run (the cmux MCP server's `ip_*` and `app_phone_*` tools, an
 /// agent chat's CLI) asks ``IPhoneUseSession`` first, which applies `iphoneUse.mode`, the saved and session
-/// approvals and the person's Stop, and asks the person when the rules say so; then the action runs on the real
-/// phone's Bluetooth driver, and the phone shows as driven (tab banner, sidebar, menu bar). A person's
+/// approvals and the person's Stop, and asks the person when the rules say so; on a real iPhone it then has macOS ask
+/// for the live screen's Camera if that was never answered (``PhoneService/askCameraForAgent()``); then the action runs
+/// on the phone's driver, and the phone shows as driven (tab banner, sidebar, menu bar). A person's
 /// own run (palette, tab, menu) passes untouched.
 @MainActor
 public struct PhoneAgentGate {
@@ -66,6 +67,7 @@ public struct PhoneAgentGate {
         let device = needsDevice ? try await PhoneActionArgs.device(invocation, phones) : nil
         if let agent, let access, let device {
             try await phones.iPhoneUse.authorize(device.id, phoneName: device.name, agent: agent, access: access)
+            if device.id.mode == .device { await phones.askCameraForAgent() }
             // Shown as it starts (the banner, and the ripple where it touches), not after it settles.
             if access == .act { phones.iPhoneUse.noteAction(device.id, phoneName: device.name, agent: agent, touch: touch(invocation)) }
         }
@@ -84,6 +86,7 @@ public struct PhoneAgentGate {
     public static func authorizePane(_ device: PhoneDevice, _ invocation: ActionInvocation, _ phones: PhoneService) async throws {
         guard let access = paneAccess(device.id, invocation), let agent = agent(invocation) else { return }
         try await phones.iPhoneUse.authorize(device.id, phoneName: device.name, agent: agent, access: access)
+        await phones.askCameraForAgent()
     }
 
     /// Where a run's `x`,`y` (or a swipe's start) touched, for the tab's ripple; a run aimed at an `element` notes its

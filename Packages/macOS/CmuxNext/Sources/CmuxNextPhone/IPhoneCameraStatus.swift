@@ -9,8 +9,9 @@ public enum IPhoneCameraAccess: String, Sendable, Hashable, CaseIterable {
 }
 
 /// Settings › iPhone Use's Camera row: the grant as read, whether the person's Allow Camera is waiting on macOS's
-/// dialog, and the one button the row offers. Nothing here asks macOS: only the person's press of Allow Camera does
-/// (`phone.allowCamera`, ``PhoneService/allowCamera(open:)``).
+/// dialog, and the one button the row offers. Nothing here asks macOS: the person's press of Allow Camera does
+/// (`phone.allowCamera`, ``PhoneService/allowCamera(open:)``), and so does an agent's first iPhone Use action
+/// (``PhoneService/askCameraForAgent()``).
 public struct IPhoneCameraStatus: Sendable, Hashable {
     public enum Button: String, Sendable, Hashable {
         /// Asks macOS once (its dialog), while the grant was never decided.

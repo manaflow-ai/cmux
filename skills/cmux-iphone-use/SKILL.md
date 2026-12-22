@@ -49,12 +49,14 @@ one after a pause takes 1 to 3 s (up to 5) while the capture starts. Without
 it (the cable out, or the capture unavailable) each screenshot is a still that
 takes 1 to 2 s.
 
-The live screen needs Camera allowed for the cmux helper. Without it the pane
-and screenshots fall back to stills. Only the person can allow it: tell them to
-open Settings > iPhone Use and press Allow Camera in Cable's Live screen row
-(or Open Camera Settings there, when Camera was turned off). You cannot run
-that button (`phone.allowCamera` refuses agents and the CLI); never open the
-Camera pane or answer a macOS prompt yourself.
+The live screen needs Camera allowed for the cmux helper. Your first iPhone
+Use action on a real iPhone has macOS ask the person for Camera when it was
+never answered, and waits for their answer; tell them a Camera prompt is
+coming and that it carries the phone's live screen. If they choose Don't
+Allow, the pane and screenshots fall back to stills: tell them to open
+Settings > iPhone Use and press Open Camera Settings in Cable's Live screen
+row. You cannot run that button (`phone.allowCamera` refuses agents and the
+CLI); never open the Camera pane or answer a macOS prompt yourself.
 
 ## How to work
 

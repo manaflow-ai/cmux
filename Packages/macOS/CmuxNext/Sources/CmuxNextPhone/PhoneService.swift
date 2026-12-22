@@ -40,6 +40,8 @@ public final class PhoneService {
     /// The Computer Use helper's Camera grant, which the live screen needs, read with the Bluetooth status (nil: no
     /// helper answered; ``PhoneService/allowCamera(open:)``).
     public internal(set) var camera: IPhoneCameraStatus?
+    /// The Camera ask an agent's first iPhone Use action started, which later actions wait on (``askCameraForAgent()``).
+    @ObservationIgnored var cameraAsk: Task<Void, Never>?
     /// How Cable's checks are read (the app sets it; nil: no Cable checks, Bluetooth's steps alone).
     @ObservationIgnored public var cableReader: IPhoneCableReader?
     /// The setting `iphoneUse.connection` (the app reads it from settings).
