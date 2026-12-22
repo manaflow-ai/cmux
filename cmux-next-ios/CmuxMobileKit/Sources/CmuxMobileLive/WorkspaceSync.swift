@@ -1321,9 +1321,35 @@ public final class WorkspaceSync {
         pendingSerial = serial
         nextFrame { [weak self] in
             guard let self, owns(serial) else { return }
-            flushPublication()
+            flushWhenStill(serial, held: 0)
         }
     }
+
+    /// While the screen moves (`holdsPublication`: a tab zoom), what the frames gather waits and
+    /// goes out in the first frame after the motion, as one publication: published each frame,
+    /// a busy Mac's rows re-ran the tab screen, the lists and the grid's cards in the zoom's own
+    /// frames, and their main-thread time cost the zoom frames (2026-12-21, a 150-tab workspace
+    /// beside a flooding Mac: the main thread on the CPU 76% of the time, 10 to 13 frames missed a
+    /// zoom). Never longer than `motionHoldFrames`, so a motion that does not end cannot hold the
+    /// workspaces back.
+    private func flushWhenStill(_ serial: Int, held: Int) {
+        guard held < Self.motionHoldFrames, motionHold() else {
+            flushPublication()
+            return
+        }
+        nextFrame { [weak self] in
+            guard let self, owns(serial) else { return }
+            flushWhenStill(serial, held: held + 1)
+        }
+    }
+
+    /// The screen is moving: a live publication waits for the frame after (`flushWhenStill`). Set
+    /// by the app (a tab zoom running); never by default.
+    public static var holdsPublication: @MainActor () -> Bool = { false }
+    /// This sync's reading of `holdsPublication` (tests set their own).
+    @ObservationIgnored var motionHold: @MainActor () -> Bool = { WorkspaceSync.holdsPublication() }
+    /// The most frames a publication waits for a motion: a second at 60 Hz, longer than a zoom.
+    nonisolated static let motionHoldFrames = 60
 
     /// Publishes what the frame gathered (`publish`): its newest tree, and the rows changed since
     /// the last publication, or the whole tree when any of them changed topology.
