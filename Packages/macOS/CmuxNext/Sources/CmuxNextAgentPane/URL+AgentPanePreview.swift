@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 extension URL {
     /// A local web page a turn started or mentioned (a dev server on
