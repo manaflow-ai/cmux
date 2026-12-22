@@ -27,9 +27,10 @@ struct SidebarMetalPinTests {
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n5000"), "no n5000 fixture"))
+        Self.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
         subject.scrollOffset = (subject.contentHeight - subject.viewportHeight) / 2
-        settle(metal)
+        settle(metal, subject)
 
         let shown = metal.view.engine.lastFrame.rows
         let headers = shown.filter { !$0.id.hasPrefix("w:") }.count
@@ -39,7 +40,7 @@ struct SidebarMetalPinTests {
         let before = metal.view.engine.counters.rowsLaidOut
         for (id, pinned) in ids.map({ ($0, true) }) + ids.map({ ($0, false) }) {
             subject.setPinned(id, pinned: pinned)
-            settle(metal)
+            settle(metal, subject)
         }
         let relaid = metal.view.engine.counters.rowsLaidOut - before
         let changes = ids.count * 2
@@ -65,9 +66,10 @@ struct SidebarMetalPinTests {
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n5000"), "no n5000 fixture"))
+        Self.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
         subject.scrollOffset = (subject.contentHeight - subject.viewportHeight) / 2
-        settle(metal)
+        settle(metal, subject)
 
         let engine = metal.view.engine
         let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(3).map(\.id)
@@ -77,7 +79,7 @@ struct SidebarMetalPinTests {
         let snapshots = engine.counters.snapshotsApplied, patches = metal.counters.contentPatches
         let laid = engine.counters.rowsLaidOut
         subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed), .unread(id: ids[2], 4)])
-        settle(metal)
+        settle(metal, subject)
         let relaid = engine.counters.rowsLaidOut - laid
         print("METALSTREAM snapshots=\(engine.counters.snapshotsApplied - snapshots) patches=\(metal.counters.contentPatches - patches) relaid=\(relaid)")
         #expect(engine.counters.snapshotsApplied == snapshots, "a streamed change that moves no row made a snapshot")
@@ -104,9 +106,10 @@ struct SidebarMetalPinTests {
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        Self.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
         subject.scrollOffset = (subject.contentHeight - subject.viewportHeight) / 2
-        settle(metal)
+        settle(metal, subject)
         var turns = 0
         while turns < 40, metal.templates.stockedFor == nil {
             metal.stockSparesWhenIdle()
@@ -118,14 +121,14 @@ struct SidebarMetalPinTests {
         let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(2).map(\.id)
         try #require(ids.count == 2, "the n500 pose shows \(ids.count) workspaces to change")
         subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed)])
-        settle(metal)
+        settle(metal, subject)
         metal.stockSparesWhenIdle()
         print("METALSPARELOOKS stocked=\(turns) looks=\(metal.templates.stockLooks - looks) made=\(metal.templates.sparesMade - made)")
         #expect(metal.templates.stockLooks == looks, "a streamed change brought a look for spares")
         #expect(metal.templates.sparesMade == made, "a streamed change made spares")
 
         subject.scrollOffset += SidebarMetalList.spareBand
-        settle(metal)
+        settle(metal, subject)
         metal.stockSparesWhenIdle()
         #expect(metal.templates.stockLooks > looks, "a scroll brought no look for spares")
     }
@@ -145,8 +148,9 @@ struct SidebarMetalPinTests {
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        Self.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
-        settle(metal)
+        settle(metal, subject)
 
         let engine = metal.view.engine
         let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(3).map(\.id)
@@ -156,6 +160,7 @@ struct SidebarMetalPinTests {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         let ahead = metal.counters.rowsDrawnAhead
         subject.apply([.title(id: ids[0], "streamed title"), .status(id: ids[1], .failed), .unread(id: ids[2], 4)])
+        Self.show(subject)
         // The turn ends: the flush observer flushes and draws ahead, before any tick.
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         let drawnAhead = metal.counters.rowsDrawnAhead - ahead
@@ -182,8 +187,9 @@ struct SidebarMetalPinTests {
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        Self.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
-        settle(metal)
+        settle(metal, subject)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
 
         let engine = metal.view.engine
@@ -202,6 +208,7 @@ struct SidebarMetalPinTests {
                 "the Metal rows lay out \(engine.overscan * Double(clip.bounds.height)) pt past the clip, the list \(SidebarStyle.overscan)")
         let laid = engine.counters.rowsLaidOut
         subject.apply([.title(id: id.rawValue, "streamed title past the edge")])
+        Self.show(subject)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         _ = metal.view.surface.renderImage()
         #expect(engine.counters.rowsLaidOut == laid,
@@ -210,7 +217,15 @@ struct SidebarMetalPinTests {
     }
 
     /// One run loop turn for the list's apply, then the Metal list's flush and a frame.
-    private func settle(_ metal: SidebarMetalList) {
+    /// Shows the bench's model now, in this turn, as the bench's poses do (`SidebarView.renderNow`): a change nobody in
+    /// the window asked for waits while the pointer is over the rows, and a test host's pointer may be.
+    static func show(_ subject: SidebarListBenchSubject) {
+        subject.sidebar.renderNow()
+        subject.list.layoutSubtreeIfNeeded()
+    }
+
+    private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
+        Self.show(subject)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         metal.flush()
         _ = metal.view.surface.renderImage()

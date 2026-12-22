@@ -47,6 +47,8 @@ struct SidebarMetalColorGlyphTests {
         #expect(emojiCount.tinted == 0, "\(emojiCount.tinted) opaque pixels show a color other than the ink")
     }
 
+    /// The line is 160 pt, 320 pixels at 2x: wider than the atlas keeps one picture (`atlasSide`), so it draws as tiles.
+    /// Regression: the picture of a title had no key in the atlas, and the line drew as colored text after all.
     @Test func theCompilerDrawsAnEmojisLineAsAPicture() {
         func compiled(_ string: String) -> SidebarMetalLayerCompiler {
             let view = NSView(frame: CGRect(x: 0, y: 0, width: 160, height: 18))
@@ -59,7 +61,8 @@ struct SidebarMetalColorGlyphTests {
             return compiler
         }
         let emoji = compiled("nightly rename ✅"), plain = compiled("nightly rename")
-        #expect(emoji.texts == 1 && emoji.pictures == 1, "an emoji's line drew \(emoji.pictures) pictures")
+        #expect(emoji.texts == 1 && emoji.pictures >= 1 && emoji.dropped == 0,
+                "an emoji's line drew \(emoji.pictures) pictures, \(emoji.dropped) dropped")
         #expect(plain.texts == 1 && plain.pictures == 0, "a plain line drew \(plain.pictures) pictures")
     }
 

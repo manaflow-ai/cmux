@@ -23,6 +23,8 @@ struct SidebarMetalTemplatesTests {
         _ = metal.view.surface.renderImage()
         let before = metal.counters
         let w5 = SidebarRowKey.workspace(WorkspaceID("w5"))
+        // With its look kept, w5 would replay its recording and lay nothing out.
+        metal.looks.removeAll()
         metal.rowsChanged([w5])
         metal.flush()
         _ = metal.view.surface.renderImage()
@@ -60,9 +62,14 @@ struct SidebarMetalTemplatesTests {
             _ = metal.view.surface.renderImage()
             #expect(metal.view.engine.lastFrame.blankRows == 0, "screen \(screen) drew a row blank")
         }
-        print("METALFREE first=\(first) held=\(metal.templates.count) made=\(metal.counters.templatesMade - made) "
-              + "retaken=\(metal.counters.templatesRetaken - retaken)")
-        #expect(metal.templates.count <= first + 8, "three screens grew the shelf from \(first) to \(metal.templates.count) views")
+        // The rows within the reach (the clip and `overscan` past each edge): at the top, no rows above it, so `first`
+        // holds fewer than a scrolled list's reach.
+        let clip = try #require(run.list.enclosingScrollView?.contentView.bounds, "the list has no clip")
+        let reach = clip.insetBy(dx: 0, dy: -SidebarStyle.overscan)
+        let inReach = run.list.displayed.rows.count(where: { run.list.frame(for: $0).intersects(reach) })
+        print("METALFREE first=\(first) reach=\(inReach) held=\(metal.templates.count) "
+              + "made=\(metal.counters.templatesMade - made) retaken=\(metal.counters.templatesRetaken - retaken)")
+        #expect(metal.templates.count <= inReach + 2, "three screens grew the shelf to \(metal.templates.count) views for \(inReach) rows in reach")
         #expect(metal.counters.templatesRetaken - retaken >= first / 2, "the rows brought in made views instead of taking the ones that left")
     }
 

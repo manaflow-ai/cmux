@@ -224,8 +224,16 @@ struct SidebarMetalLayerCompiler {
             dropped += 1
             return
         }
-        // The atlas keeps pictures up to `atlasSide` pixels a side: a larger one draws as tiles of that size.
+        for tile in tiles(of: image, at: frame.origin) {
+            b.image(tile.key, in: tile.rect, opacity: opacity, tag: tag ?? .none)
+        }
+    }
+
+    /// `image` (at `scale`, its top left at `origin`) as the atlas's pictures: it keeps them up to `atlasSide` pixels a
+    /// side, so a larger one is tiles of that size. A tile the atlas refused is counted dropped.
+    mutating func tiles(of image: CGImage, at origin: CGPoint) -> [(key: String, rect: CGRect)] {
         let side = SidebarMetalImages.atlasSide
+        var tiles: [(key: String, rect: CGRect)] = []
         var y = 0
         while y < image.height {
             var x = 0
@@ -236,9 +244,8 @@ struct SidebarMetalLayerCompiler {
                     : image.cropping(to: CGRect(x: x, y: y, width: width, height: height))
                 if let tile, let key = images.key(for: tile) {
                     pictures += 1
-                    let rect = CGRect(x: frame.minX + CGFloat(x) / scale, y: frame.minY + CGFloat(y) / scale,
-                                      width: CGFloat(width) / scale, height: CGFloat(height) / scale)
-                    b.image(key, in: rect, opacity: opacity, tag: tag ?? .none)
+                    tiles.append((key, CGRect(x: origin.x + CGFloat(x) / scale, y: origin.y + CGFloat(y) / scale,
+                                              width: CGFloat(width) / scale, height: CGFloat(height) / scale)))
                 } else {
                     dropped += 1
                 }
@@ -246,6 +253,7 @@ struct SidebarMetalLayerCompiler {
             }
             y += side
         }
+        return tiles
     }
 
     static func picture(of layer: CALayer, view: NSView?, frame: CGRect, topDown: Bool, scale: CGFloat) -> CGImage? {

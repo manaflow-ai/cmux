@@ -76,11 +76,11 @@ extension SidebarMetalLayerCompiler {
         }
         texts += 1
         let baseline = frame.minY + font.ascender.rounded()
-        var inked: (key: String, rect: CGRect)?
+        var inked: [(key: String, rect: CGRect)]?
         if let layer = label.layer { inked = inkedPicture(of: layer, line: line, frame: frame, fonts: b.fonts) }
         b.clip(frame) { b in
             if let inked {
-                b.image(inked.key, in: inked.rect, opacity: opacity, tag: tag ?? .none)
+                for tile in inked { b.image(tile.key, in: tile.rect, opacity: opacity, tag: tag ?? .none) }
             } else {
                 b.text(line, at: CGPoint(x: x, y: baseline), color: ink, opacity: opacity, tag: tag ?? .none)
             }
@@ -115,7 +115,7 @@ extension SidebarMetalLayerCompiler {
         let draw = { (b: inout ListDisplayBuilder) in
             b.clip(frame) { b in
                 if let inked {
-                    b.image(inked.key, in: inked.rect, opacity: opacity, tag: tag ?? .none)
+                    for tile in inked { b.image(tile.key, in: tile.rect, opacity: opacity, tag: tag ?? .none) }
                 } else {
                     b.text(line, at: pen, color: color, opacity: opacity, tag: tag ?? .none)
                 }
@@ -141,15 +141,14 @@ extension SidebarMetalLayerCompiler {
 
     /// A ``ChromeLabel`` or a ``ChromeTextLayer`` shows its ink through its glyphs' coverage (`GlyphMask`), so a color
     /// glyph (an emoji) shows as a silhouette in the ink, which the list's text draws in the glyph's own colors: a line
-    /// with one draws as a picture of what the layer shows. Nil for a line without one, or a layer with no coverage.
+    /// with one draws as a picture of what the layer shows, in the atlas's tiles (a title is wider than one). Nil for a
+    /// line without one, or a layer with no coverage.
     mutating func inkedPicture(of layer: CALayer, line: ListTextLine, frame: CGRect,
-                               fonts: ListFontRegistry) -> (key: String, rect: CGRect)? {
+                               fonts: ListFontRegistry) -> [(key: String, rect: CGRect)]? {
         guard Self.hasColorGlyphs(line, fonts: fonts),
-              let picture = Self.inkedGlyphs(of: layer, size: frame.size, scale: scale),
-              let key = images.key(for: picture) else { return nil }
-        pictures += 1
-        return (key, CGRect(x: frame.minX, y: frame.minY,
-                            width: CGFloat(picture.width) / scale, height: CGFloat(picture.height) / scale))
+              let picture = Self.inkedGlyphs(of: layer, size: frame.size, scale: scale) else { return nil }
+        let tiles = tiles(of: picture, at: frame.origin)
+        return tiles.isEmpty ? nil : tiles
     }
 
     /// What `layer` shows of its glyph-masked fill (a fill of its ink masked by its glyphs' coverage, the coverage's
