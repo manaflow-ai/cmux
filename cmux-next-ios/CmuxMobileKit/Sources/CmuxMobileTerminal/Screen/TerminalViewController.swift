@@ -120,6 +120,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The styles drawn over the rows (`TerminalJumpStyle`), standing on the stack's top edge.
     private var jumpOverlayHost: UIHostingController<TerminalJumpOverlay>!
     private var jumpOverlayShown = false
+    /// The overlay as wide as the dock (`flick`'s centered line); otherwise it hugs its control.
+    private var jumpOverlayLeading: NSLayoutConstraint!
     /// Rows that arrived below the reader.
     private var jumpBadge = TerminalJumpBadge()
     /// The lifted finger asked for the bottom (`TerminalJumpStyle.flick`).
@@ -841,6 +843,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         jumpOverlay.didMove(toParent: self)
         jumpOverlayHost = jumpOverlay
         JumpPillRise.set(jumpOverlay.view, shown: false)
+        jumpOverlayLeading = jumpOverlay.view.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor)
         NSLayoutConstraint.activate([
             jumpOverlay.view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
             jumpOverlay.view.bottomAnchor.constraint(equalTo: bottomStack.topAnchor),
@@ -1560,7 +1563,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             jumpIndicatorInset = below
             view.setNeedsLayout()
         }
+        jumpOverlayLeading.isActive = style == .flick
         setJumpOverlay(shown: shows)
+        // The line is no control: a finger there scrolls the rows.
+        if style == .flick { jumpOverlayHost.view.isUserInteractionEnabled = false }
     }
 
     /// Room under the scroll indicator for the `scroller` style's cap.
@@ -4520,7 +4526,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         // Ended by the screen for a fling of its own: the gesture goes on.
-        if endingSpring || fling != nil { return }
+        // A glide to the bottom took the page at the lift (`flickedToBottom`): its end settles it.
+        if endingSpring || fling != nil || glide != nil { return }
         settleScroll()
     }
 
@@ -4584,6 +4591,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if dragPinsToComposer { targetContentOffset.pointee = scrollView.contentOffset }
         flickedToBottom = !dragPinsToComposer && TerminalJumpStyle.flickRunsToBottom(
             style: .current, scrolledUp: model.isScrolledUp, speed: velocity.y)
+        // The glide takes the page: no deceleration of UIKit's beside it.
+        if flickedToBottom { targetContentOffset.pointee = scrollView.contentOffset }
     }
 
     /// Jump to bottom for where the page is. Not while a reader's rows are being rebuilt: a

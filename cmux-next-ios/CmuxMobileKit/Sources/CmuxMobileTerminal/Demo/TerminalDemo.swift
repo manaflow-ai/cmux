@@ -170,6 +170,9 @@ final class TerminalDemoDriver {
         }
     }
 
+    /// Comes to rest with the longest streamed rows on the dock's edge, so what a style covers shows.
+    private static let jumpFling: CGFloat = -2100
+
     /// The `jump` phase: each `TerminalJumpStyle` (`-CmuxMobileTerminalDemoJumpStyles corner,key`,
     /// default all) through every state it has, `-CmuxMobileTerminalDemoJumpHold` seconds each
     /// (default 3), or only `-CmuxMobileTerminalDemoJumpStates up,new`. The step label reads
@@ -195,7 +198,7 @@ final class TerminalDemoDriver {
                 case "bottom":
                     model.scrollToBottom()
                 case "up":
-                    model.controller?.fling(velocity: -2600)
+                    model.controller?.fling(velocity: Self.jumpFling)
                     await wait(2)
                 case "new":
                     // Straight to the shell: sent from the composer it would take the reader down.
@@ -207,7 +210,7 @@ final class TerminalDemoDriver {
                     model.controller?.selection.clear()
                     if !model.keyboardVisible { model.toggleKeyboard() }
                     await wait(1.2)
-                    if !model.isScrolledUp { model.controller?.fling(velocity: -2600); await wait(2) }
+                    if !model.isScrolledUp { model.controller?.fling(velocity: Self.jumpFling); await wait(2) }
                 case "hidden":
                     if model.keyboardVisible { model.toggleKeyboard() }
                     await wait(1)
