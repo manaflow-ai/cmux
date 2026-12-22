@@ -1965,14 +1965,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (
       before.sessionId === next.sessionId &&
       el &&
-      el.clientHeight > 0 &&
       !releasedRef.current &&
       !pendingScrollRef.current &&
       !followingRef.current &&
       !draggingThumbRef.current &&
       !activeGlideRef.current &&
       !pendingRailJumpRef.current &&
-      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0)
+      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0) &&
+      el.clientHeight > 0
     ) {
       const placed = placedLayoutRef.current;
       const fallback =
@@ -2199,6 +2199,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     const el = scroller.current;
     if (!el) return;
+
+    if (positionedSessionRef.current === sessionKey) {
+      const applied = appliedOpenAtRef.current;
+      const needsLateOpenAt =
+        Boolean(
+          openAt &&
+          !readerActedRef.current &&
+          (!applied ||
+            (applied.sessionId ?? "") !== sessionKey ||
+            applied.rowId !== openAt.rowId ||
+            applied.offset !== openAt.offset),
+        ) && rowIndexOf(rows, openAt!.rowId) !== undefined;
+      if (!needsLateOpenAt) return;
+    }
+
     if (el.clientHeight <= 0 && el.ownerDocument.visibilityState === "hidden") return;
 
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
