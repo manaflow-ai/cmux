@@ -119,6 +119,27 @@ test("a streamed chunk sends what it added, never the list again", async () => {
   expect(sent.some((op) => op.op === "text" && op.add.length > 0)).toBe(true);
 });
 
+test("a busy page sends a long chat in parts, each row once, while a reply streams at its end", async () => {
+  const b = new SimBuilder("parts", "a long chat opened while a reply streams");
+  for (let turn = 0; turn < 120; turn += 1)
+    b.prompt(`Question ${turn}`).tool(`look ${turn}`).say(`Answer ${turn}.`).turnEnd();
+  b.prompt("And the last one?").say("One word after another, for as long as it takes to say it all.", { chunks: 12 });
+  b.turnEnd();
+  const scenario = b.build();
+  const calm = await chat(scenario);
+  const whole = drawnWords(await calm.at(lastStep(scenario)));
+  await calm.close();
+
+  const pane = await chat(scenario, { busy: true });
+  // A chunk every twenty rows of it, all while older ones are still on their way.
+  for (let step = lastStep(scenario) - 14; step <= lastStep(scenario); step += 1) await pane.at(step, 20);
+  expect(pane.app.batches.at(-1)!.part).toBe(true);
+  while (pane.app.batches.at(-1)!.part) await pane.settle(20);
+  expect(drawnWords(pane.app.rows)).toEqual(whole);
+  const sent = pane.app.batches.flatMap((batch) => batch.ops.map((op) => (op.op === "splice" ? op.rows.length : 0)));
+  expect(sent.reduce((rows, more) => rows + more, 0)).toBeLessThan(1.1 * pane.app.rows.length);
+});
+
 test("a page the app does not ask sends nothing, and one it asks sends the whole list", async () => {
   const scenario = busyTurn().build();
   const pane = await chat(scenario);

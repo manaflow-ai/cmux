@@ -30,6 +30,8 @@ const DOM_GLOBALS = [
 ] as const;
 
 export type HarnessOptions = {
+  /** The page has time for one row at a time, and does the next in its next turn. */
+  busy?: boolean;
   /** What the pane provides around its transcript. */
   around?: (transcript: ReactNode) => ReactNode;
 };
@@ -54,8 +56,20 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     },
   };
   for (const name of DOM_GLOBALS) globals[name] = window[name];
+  // What a busy page put off: a message a turn. The runtime's own channel delivers them all in one.
+  const later: (() => void)[] = [];
+  if (options.busy)
+    globals.MessageChannel = class {
+      port1: { onmessage?: () => void } = {};
+      port2 = { postMessage: () => void later.push(() => this.port1.onmessage?.()) };
+    };
   const saved = Object.keys(globals).map((key): [string, boolean, unknown] => [key, key in scope, scope[key]]);
   Object.assign(scope, globals);
+  // The page's clock moves only for a busy page, by more than a slice at each look: what is sent does not
+  // depend on how fast this machine is.
+  const { now } = performance;
+  let looks = 0;
+  performance.now = () => (options.busy ? (looks += 100) : 0);
 
   const { AcpmuxDirectClient } = await import("../../src/agent-session/acpmux/direct");
   const { setNativeHost } = await import("../../src/agent-session/acpmux/native");
@@ -138,10 +152,11 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     );
   };
   /** Lets the page's own later work (a slice, a message port, an answered call) run. */
-  const settle = async () => {
-    for (let turn = 0; turn < 6; turn += 1)
+  const settle = async (turns = 6) => {
+    for (let turn = 0; turn < turns; turn += 1)
       await act(async () => {
         await new Promise((done) => setImmediate(done));
+        later.shift()?.();
       });
   };
   const seek = (to: number) => {
@@ -167,11 +182,11 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   return {
     app,
     dom,
-    /** The transcript's rows after step `to`, and the app's list once it has them. */
-    async at(to: number): Promise<MetalRow[]> {
+    /** The transcript's rows after step `to`, and the app's list once it has them, or `turns` turns of the page later. */
+    async at(to: number, turns?: number): Promise<MetalRow[]> {
       seek(to);
       await act(async () => draw());
-      await settle();
+      await settle(turns);
       return app.rows;
     },
     /** The chat's rows as the transcript has them now. */
@@ -254,6 +269,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await act(async () => root?.unmount());
       setNativeHost(undefined);
       resetPageSpaces();
+      performance.now = now;
       await teardownDom(saved, { window: dom.window });
     },
   };
