@@ -125,12 +125,12 @@ fn catalog() -> Value {
         {"harness": "codex", "kind": "acp", "catalog": {"modelSource":"catalog"}, "topModels":["gpt-6-sol"], "models": [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol"},
         ]},
-        {"harness":"nameless","kind":"acp","models":[
+        {"harness":"nameless","kind":"acp","catalog":{"defaultModel":"standard"},"models":[
             {"id":"quick","fast":true},{"id":"standard","fast":false}
         ]},
         {"harness": "claude-sr", "kind": "claude-stdio", "models": [
             {"id": "default", "name": "Default (Claude Code's choice)"},
-            {"id": "opus", "name": "Opus", "resolvedModel": "claude-opus-5-5"},
+            {"id": "opus", "name": "Opus", "resolvedModel": "claude-opus-5-5", "fast": false},
             {"id": "claude-fable-5-1", "name": "Fable 5.1", "family": "Fable",
              "provider": "anthropic", "shortName": "Fable 5.1",
              "efforts": ["low", "medium", "high", "xhigh", "max"],
@@ -200,7 +200,7 @@ fn brain_with(
     families: &[(&str, optchat_chief::acpmux::Family)],
     fanout: Duration,
 ) -> Brain {
-    recording_brain(dir, families, fanout, Arc::default())
+    recording_brain(dir, families, fanout, Arc::default(), common::settings(dir))
 }
 
 fn recording_brain(
@@ -208,6 +208,7 @@ fn recording_brain(
     families: &[(&str, optchat_chief::acpmux::Family)],
     fanout: Duration,
     requests: Arc<Mutex<Vec<Value>>>,
+    host: Settings,
 ) -> Brain {
     let socket = dir.join("acpmux.sock");
     serve(UnixListener::bind(&socket).unwrap(), fanout, requests);
@@ -239,7 +240,7 @@ fn recording_brain(
             .iter()
             .map(|(name, family)| ((*name).to_owned(), *family))
             .collect(),
-        ..common::settings(dir)
+        ..host
     };
     let (tx, _rx) = channel();
     Brain::new(
@@ -1479,6 +1480,7 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
         ],
         Duration::ZERO,
         requests.clone(),
+        common::settings(dir.path()),
     )
     .with_compactor_options(vec!["codex".into(), "pi".into()]);
     let pick = |agent: &str, model: &str| EngineRequest::Set {
