@@ -1,0 +1,287 @@
+// l10n-allow-file: test fixtures.
+// Regression tests for Antigravity/Gemini chat-switch height estimates and TanStackTranscript
+// initial positioning (keepThoughts open runs/groups, rich Markdown block estimates, roughAbove
+// newline fallback, batch measurement on first visit, zero forced layout on warm return, and
+// measured spacer sync before initial scrollTop placement).
+import { afterEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { JSDOM, VirtualConsole } from "jsdom";
+import { codeCardHeight, layoutConversation, openRunBody, type AcpmuxActivity, type AcpmuxRow } from "./model";
+import { TRANSCRIPT_LINE_ROW as LINE } from "./transcriptGrid";
+import {
+  KeepThoughtsContext,
+  resetTranscriptDisclosure,
+  sessionKeepThoughts,
+  setSessionKeepThoughts,
+} from "./conversation/transcriptDisclosureModel";
+import { rowOpenState } from "./conversation/rowOpenState";
+import { resetChatDetails } from "./conversation/chatDetailChoice";
+import { teardownDom } from "../../../test/support/domTeardown";
+import { installJsdomScroller } from "../../../test/support/jsdomScroller";
+
+const thought = (text: string): AcpmuxActivity => ({ kind: "thought", text });
+const readCall = (id: string, path: string): AcpmuxActivity => ({
+  kind: "tool",
+  text: `Read ${path}`,
+  tool: { id, title: `Read ${path}`, kind: "read", status: "completed", locations: [{ path }] },
+});
+const cmdCall = (id: string, command: string): AcpmuxActivity => ({
+  kind: "tool",
+  text: command,
+  tool: { id, title: command, kind: "execute", status: "completed", command, output: "ok\n", exitCode: 0 },
+});
+const reply = (id: string, text: string): AcpmuxRow => ({ id, version: 1, at: 0, kind: "assistant", text });
+
+afterEach(() => {
+  resetChatDetails();
+  resetTranscriptDisclosure();
+});
+
+describe("Antigravity/Gemini keepThoughts height estimates", () => {
+  test("folded ToolRun holding a thought estimates open in Normal mode when keepThoughts is true", () => {
+    const sid = "agy-keep-thoughts-run";
+    const items: AcpmuxActivity[] = [
+      thought("Checking the virtualizer and layout shift path"),
+      ...Array.from({ length: 12 }, (_, i) => cmdCall(`c${i}`, `rg pattern${i} src/`)),
+    ];
+    const row: AcpmuxRow = { id: "run-1", version: 1, at: 0, kind: "activity", settled: true, foldRun: true, items };
+
+    setSessionKeepThoughts(sid, false);
+    const closed = layoutConversation([row], 760, undefined, undefined, undefined, undefined, sid).heights[0]!;
+    expect(closed).toBe(LINE);
+
+    setSessionKeepThoughts(sid, true);
+    expect(sessionKeepThoughts(sid)).toBe(true);
+    const open = layoutConversation([row], 760, undefined, undefined, undefined, undefined, sid).heights[0]!;
+    expect(open).toBe(LINE + openRunBody(items.length * LINE));
+    expect(open - closed).toBe(openRunBody(items.length * LINE));
+  });
+
+  test("ToolGroupRow holding a thought estimates open in Normal mode when keepThoughts is true", () => {
+    const sid = "agy-keep-thoughts-group";
+    const items: AcpmuxActivity[] = [
+      thought("Inspecting files before editing"),
+      readCall("r1", "src/a.ts"),
+      readCall("r2", "src/b.ts"),
+      readCall("r3", "src/c.ts"),
+    ];
+    // Single-category reads group with `foldRun: true`: `stretch.fold` is false (one group) and
+    // `groupsClosed` is true, so it starts closed in Normal unless keepThoughts opens it.
+    const row: AcpmuxRow = { id: "grp-1", version: 1, at: 0, kind: "activity", settled: true, foldRun: true, items };
+
+    setSessionKeepThoughts(sid, false);
+    const known = new WeakMap();
+    const prev = layoutConversation([row], 760, undefined, undefined, known, undefined, sid);
+    const stateOff = rowOpenState(sid, row);
+
+    setSessionKeepThoughts(sid, true);
+    const stateOn = rowOpenState(sid, row);
+    expect(stateOn).not.toBe(stateOff);
+
+    // Passing `known` and `previous` must invalidate cached closed height when keepThoughts flips.
+    const next = layoutConversation([row], 760, undefined, undefined, known, { rows: [row], layout: prev }, sid);
+    expect(next.heights[0]!).toBeGreaterThan(prev.heights[0]!);
+  });
+});
+
+describe("rich Markdown & roughAbove height estimates", () => {
+  test("list item with fenced code block reserves code card height instead of flattening to prose", () => {
+    const code = "const x = 1;\nconst y = 2;\nconst z = 3;\nreturn x + y + z;";
+    const listWithCode = reply(
+      "l1",
+      `- First step:\n\n  \`\`\`ts\n  ${code.replaceAll("\n", "\n  ")}\n  \`\`\`\n\n- Second step`,
+    );
+    const plainList = reply("l2", "- First step:\n- Second step");
+    const width = 720;
+    const [hCode, hPlain] = layoutConversation([listWithCode, plainList], width).heights;
+    expect(hCode! - hPlain!).toBeGreaterThanOrEqual(codeCardHeight(code, "ts", width - 28));
+  });
+
+  test("headings reserve CSS vertical margins (omitting top margin on first child)", () => {
+    const firstHeading = reply("h1", "## Overview\n\nBody paragraph.");
+    const midHeading = reply("h2", "Intro paragraph.\n\n## Overview\n\nBody paragraph.");
+    const noHeading = reply("h3", "Intro paragraph.\n\nOverview\n\nBody paragraph.");
+    const [hFirst, hMid, hPlain] = layoutConversation([firstHeading, midHeading, noHeading], 720).heights;
+    expect(hMid!).toBeGreaterThan(hPlain! + 15);
+    expect(hMid! - hFirst!).toBeGreaterThan(30);
+  });
+
+  test("multi-paragraph blockquote sums child blocks with block gaps", () => {
+    const quote = reply("q1", "> First quoted paragraph.\n>\n> Second quoted paragraph.\n>\n> Third quoted paragraph.");
+    const single = reply("q2", "> First quoted paragraph.");
+    const [hQuote, hSingle] = layoutConversation([quote, single], 720).heights;
+    expect(hQuote!).toBeGreaterThan(hSingle! * 2.5);
+  });
+
+  test("table with long wrapping cells estimates taller than 40px per row", () => {
+    const longCell =
+      "Detailed explanation of the chat-switch layout shift root cause and verification evidence ".repeat(3);
+    const wrapped = reply(
+      "t1",
+      `| Column A | Column B | Column C |\n| --- | --- | --- |\n| ${longCell} | ${longCell} | ${longCell} |`,
+    );
+    const compact = reply("t2", "| Column A | Column B | Column C |\n| --- | --- | --- |\n| a | b | c |");
+    const [hWrapped, hCompact] = layoutConversation([wrapped, compact], 720).heights;
+    expect(hCompact).toBe(80);
+    expect(hWrapped!).toBeGreaterThan(140);
+  });
+
+  test("roughAbove fallback counts newlines instead of collapsing multi-line lists", () => {
+    const multiLine = Array.from({ length: 20 }, (_, i) => `- item ${i}`).join("\n");
+    const rows = Array.from({ length: 60 }, (_, i) => reply(`r${i}`, multiLine));
+    const rough = layoutConversation(
+      rows,
+      720,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "s-rough",
+      undefined,
+      undefined,
+      400,
+    );
+    expect(rough.rough).toBe(true);
+    // Row 0 is above roughAbove: 20 short lines must estimate ~20 lines (~455px), not ~2 lines (~46px).
+    expect(rough.heights[0]!).toBeGreaterThan(380);
+  });
+});
+
+describe("TanStackTranscript chat-switch batch measurement & spacer sync", () => {
+  test("syncs spacer height before initial scrollTop write and skips forced layout on warm return", async () => {
+    const dom = new JSDOM("<!doctype html><body></body>", {
+      url: "http://localhost/",
+      pretendToBeVisual: true,
+      virtualConsole: new VirtualConsole(),
+    });
+    const scope = globalThis as Record<string, unknown>;
+    const replacements: Record<string, unknown> = {
+      window: dom.window,
+      document: dom.window.document,
+      navigator: dom.window.navigator,
+      localStorage: dom.window.localStorage,
+      HTMLElement: dom.window.HTMLElement,
+      Element: dom.window.Element,
+      customElements: dom.window.customElements,
+      Node: dom.window.Node,
+      MutationObserver: dom.window.MutationObserver,
+      IntersectionObserver: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+      ResizeObserver: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+      getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+      requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 0),
+      cancelAnimationFrame: (id: number) => clearTimeout(id),
+      IS_REACT_ACT_ENVIRONMENT: true,
+    };
+    for (const key of Object.getOwnPropertyNames(dom.window)) {
+      if (/^(HTML|SVG|CSS|Shadow|Document|Mutation|WheelEvent|KeyboardEvent)/.test(key) && !(key in scope)) {
+        replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
+      }
+    }
+    const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
+    Object.assign(scope, replacements);
+
+    const VIEWPORT = 600;
+    const proto = dom.window.HTMLElement.prototype;
+    Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => 760 });
+    installJsdomScroller(dom.window as never, () => VIEWPORT);
+
+    // Real rendered rows in chat B are 220px taller than their ~23px single-line estimates.
+    const REAL_ROW_HEIGHT = 240;
+    let rowRectReads = 0;
+    const box = (h: number) =>
+      ({ left: 0, top: 0, width: 760, height: h, right: 760, bottom: h, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.classList.contains("acpmux-scroll")) return box(VIEWPORT);
+      if (this.classList.contains("acpmux-row")) {
+        rowRectReads += 1;
+        return box(REAL_ROW_HEIGHT);
+      }
+      return box(0);
+    };
+    proto.getClientRects = function (this: HTMLElement) {
+      if (this.classList.contains("acpmux-row")) return [box(REAL_ROW_HEIGHT)] as unknown as DOMRectList;
+      return [] as unknown as DOMRectList;
+    };
+
+    const { VirtualTranscript } = await import("./VirtualTranscript");
+    const stage = dom.window.document.createElement("div");
+    dom.window.document.body.append(stage);
+    const root = createRoot(stage);
+    const expanded = new Set<string>();
+    const makeRows = (prefix: string) =>
+      Array.from({ length: 30 }, (_, i) => reply(`${prefix}-${i}`, `${prefix} short line ${i}`));
+    const rowsA = makeRows("a");
+    const rowsB = makeRows("b");
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              sessionId="chat-a"
+              rows={rowsA}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+
+      const scroller = stage.querySelector<HTMLElement>(".acpmux-scroll")!;
+      const spacer = stage.querySelector<HTMLElement>(".acpmux-spacer")!;
+      // Spacer must reflect the measured 240px rows, and scrollTop must land at the measured bottom.
+      expect(parseFloat(spacer.style.height)).toBeGreaterThan(2000);
+      expect(scroller.scrollTop).toBeGreaterThan(parseFloat(spacer.style.height) - VIEWPORT - 2);
+
+      // Switch to chat B (cold): batch-measures chat B and lands at measured bottom without clamping.
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              sessionId="chat-b"
+              rows={rowsB}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(scroller.scrollTop).toBeGreaterThan(parseFloat(spacer.style.height) - VIEWPORT - 2);
+
+      // Switch back to chat A (warm return): must reuse cached measurements with zero row getBoundingClientRect() calls.
+      rowRectReads = 0;
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              sessionId="chat-a"
+              rows={rowsA}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      expect(rowRectReads).toBe(0);
+      expect(scroller.scrollTop).toBeGreaterThan(parseFloat(spacer.style.height) - VIEWPORT - 2);
+    } finally {
+      await act(async () => root.unmount());
+      stage.remove();
+      await teardownDom(saved, { window: dom.window, scope });
+    }
+  });
+});
