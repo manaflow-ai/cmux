@@ -66,6 +66,7 @@ extension RemoteLayerPaneSession {
     func sendHelloIfReady() {
         guard let channel, !helloSent, var hello = view.hello() else { return }
         hello.cmux = access.hello
+        hello.links = true
         // A session without a shared runtime is the compatibility path. Its
         // v1 hello lets old one-pane helpers negotiate down while v2 helpers
         // still answer with a supported ready version.
