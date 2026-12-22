@@ -29,7 +29,7 @@ public struct VoiceControlBar: View {
                         Text(detail)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                            .lineLimit(typeSize.isAccessibilitySize || isFailed ? 4 : 2)
                             .accessibilityIdentifier("voiceControl.detail")
                     }
                 }
@@ -69,6 +69,9 @@ public struct VoiceControlBar: View {
         }
         .tracksFeatureUsage(.voice)
     }
+
+    /// A failure shares its lines with a button, and stays until it is read.
+    private var isFailed: Bool { if case .failed = control.phase { true } else { false } }
 
     /// How far the app's own bars move down for this one: its two lines at this text size. The same whatever it
     /// says, so the page holds still.
