@@ -25,14 +25,14 @@ struct WorkspacesMetalDragTests {
         return Dictionary(uniqueKeysWithValues: snapshot.flattened().map { ($0.row.id, $0) })
     }
 
-    static func drag(_ id: String, items: [String: WorkspacesListItem], section: String = "recent") -> RowDrag {
+    static func drag(_ id: String, items: WorkspacesListItems, section: String = "recent") -> RowDrag {
         var drag = RowDrag(id: id, item: items[id]!, section: section)
         drag.began = true
         return drag
     }
 
     @Test func aProposalBetweenRowsNamesItsNeighbours() throws {
-        let items: [String: WorkspacesListItem] = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c")]
+        let items: WorkspacesListItems = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c")]
         let order = ["ws.a", "ws.b", "ws.c"]
         let shown = Self.listItems([("recent", order)])
         let drag = Self.drag("ws.c", items: items)
@@ -52,7 +52,7 @@ struct WorkspacesMetalDragTests {
 
     @Test func outOfTheLaneTheGapStopsAtItsEnd() throws {
         // Two Macs' rows in one section: mac-1's c dragged over mac-2's x stops after b, mac-1's last row.
-        let items: [String: WorkspacesListItem] = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c"),
+        let items: WorkspacesListItems = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c"),
                                                    "ws.x": Self.row("x", mac: "mac-2"), "ws.y": Self.row("y", mac: "mac-2")]
         let order = ["ws.c", "ws.a", "ws.b", "ws.x", "ws.y"]
         let shown = Self.listItems([("recent", order)])
@@ -74,7 +74,7 @@ struct WorkspacesMetalDragTests {
     @Test func underAGroupsLastRowTheUpperHalfJoinsIt() throws {
         let group = MacWorkspaceGroup(id: "g", name: "G")
         let header = WorkspaceGroupHeaderModel(group: group, macID: "mac-1", count: 1, canEdit: true)
-        let items: [String: WorkspacesListItem] = ["group.g": .group(header), "ws.m": Self.row("m", group: group),
+        let items: WorkspacesListItems = ["group.g": .group(header), "ws.m": Self.row("m", group: group),
                                                    "ws.o": Self.row("o"), "ws.d": Self.row("d")]
         let order = ["group.g", "ws.m", "ws.o", "ws.d"]
         let shown = Self.listItems([("recent", order)])
@@ -98,7 +98,7 @@ struct WorkspacesMetalDragTests {
     }
 
     @Test func theEnginesSlotIsCountedInTheRowsSection() {
-        let items: [String: WorkspacesListItem] = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c")]
+        let items: WorkspacesListItems = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c")]
         let drag = Self.drag("ws.a", items: items)
         let list = ["ws.b", "ws.c"]
         // Every shown row without a: Pinned's title and p, then the list's title, b and c. Slot 4: after b.

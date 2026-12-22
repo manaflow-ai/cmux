@@ -24,7 +24,7 @@ import Testing
     @Test func aMinutesTurnConvertsTheRowsWhoseTimeChanged() throws {
         // 10 rows of the last hour (their minutes change), 990 from 2 h to 60 days ago, none a whole number of
         // hours or days old at the next minute.
-        var items: [String: WorkspacesListItem] = [:]
+        var items: WorkspacesListItems = [:]
         var ids: [String] = []
         for index in 0..<1000 {
             let ago: TimeInterval = index < 10 ? Double(90 + index * 300) : Double(7_230 + index * 5_000)
@@ -56,7 +56,7 @@ import Testing
     }
 
     @Test func removedRowsAreDroppedOnlyOnceTheyPileUp() {
-        var items: [String: WorkspacesListItem] = [:]
+        var items: WorkspacesListItems = [:]
         var ids: [String] = []
         for index in 0..<400 {
             let id = WorkspacesListModel.rowID("w\(index)")

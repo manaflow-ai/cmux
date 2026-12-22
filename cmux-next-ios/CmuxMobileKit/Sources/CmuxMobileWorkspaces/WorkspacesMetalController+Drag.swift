@@ -139,7 +139,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     /// Between rows: the gap at that slot of the dragged row's section, if the row may land there; out of its lane,
     /// the lane's nearest end. Nil: the section has no place for the row.
     static func resolve(_ proposal: ListDropProposal, over: ListItem, drag: RowDrag, list: [String],
-                        items: [String: WorkspacesListItem], sections: [String]) -> Accepted? {
+                        items: WorkspacesListItems, sections: [String]) -> Accepted? {
         if proposal.region == .into, let header = WorkspaceDropGapNaming.intoGroup(over.row.id, of: drag, items: items) {
             return Accepted(proposal: proposal, gap: WorkspaceDropGap(into: header.group.id), into: over.row.id)
         }

@@ -111,7 +111,7 @@ final class WorkspacesMetalController: NSObject {
     var metal: WorkspacesMetalActions?
 
     /// The items and sections shown now.
-    var items: [String: WorkspacesListItem] = [:]
+    var items: WorkspacesListItems = [:]
     var shownSections: [ListSectionIDs] = []
     var pending: WorkspacesListModel?
     var pendingAnimated = false
@@ -133,6 +133,8 @@ final class WorkspacesMetalController: NSObject {
     private var pendingItems: Set<String>?
     private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
+    /// The working rows' spinners and shimmers, turned by Core Animation over the drawing.
+    let animations = WorkspacesMetalAnimations()
     private var hosted: [String: UIHostingController<AnyView>] = [:]
     /// The item each hosted view was measured for, and the list's width then.
     private var hostedItems: [String: WorkspacesListItem] = [:]
@@ -179,12 +181,14 @@ final class WorkspacesMetalController: NSObject {
         let container = WorkspacesMetalContainerView()
         self.container = container
         container.accessibilityIdentifier = "workspaces.metal"
+        presenter.hostsSpinners = true
         guard let list = MetalListView(presenter: presenter, motion: Self.motion,
                                        pipelines: shaders?.pipelines ?? ListPipelineCache()) else {
             metalListLog.error("no Metal device: the Metal Workspaces list draws nothing")
             return container
         }
         container.install(list)
+        animations.install(in: list)
         list.accessibilityIdentifier = "workspaces.list"
         list.accessibilityListLabel = String(localized: "mobile.workspaces.title", defaultValue: "Workspaces", bundle: .module)
         list.surface.backgroundColor = nil
@@ -575,6 +579,9 @@ final class WorkspacesMetalController: NSObject {
     }
 
     private func frameDrawn(_ frame: ListFrame) {
+        if let list {
+            animations.place(frame, lineFont: presenter.type(list.engine.appearance.contentSizeCategory).subheadline)
+        }
         positionHosted(frame)
         swipeFrameDrawn(frame)
     }

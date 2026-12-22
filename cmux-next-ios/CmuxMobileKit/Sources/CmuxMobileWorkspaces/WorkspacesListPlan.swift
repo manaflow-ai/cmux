@@ -45,18 +45,25 @@ public struct ListApplyPlan: Equatable, Sendable {
     public static func make<Item: Equatable>(old: [ListSectionIDs], oldItems: [String: Item],
                                              new: [ListSectionIDs], newItems: [String: Item],
                                              same: (Item, Item) -> Bool = { $0 == $1 }) -> ListApplyPlan {
+        make(old: old, oldItem: { oldItems[$0] }, new: new, newItem: { newItems[$0] }, same: same)
+    }
+
+    /// As `make(old:oldItems:new:newItems:same:)`, the items found by id (`WorkspacesListItems`).
+    static func make<Item: Equatable>(old: [ListSectionIDs], oldItem: (String) -> Item?,
+                                      new: [ListSectionIDs], newItem: (String) -> Item?,
+                                      same: (Item, Item) -> Bool) -> ListApplyPlan {
         let orderChanged = old != new
         var membershipChanged = false
         if orderChanged {
             let oldCount = old.reduce(0) { $0 + $1.items.count }
             let newCount = new.reduce(0) { $0 + $1.items.count }
             membershipChanged = oldCount != newCount
-                || new.contains { section in section.items.contains { oldItems[$0] == nil } }
+                || new.contains { section in section.items.contains { oldItem($0) == nil } }
         }
         var reconfigure: [String] = []
         for section in new {
             for id in section.items {
-                guard let before = oldItems[id], let after = newItems[id], !same(before, after) else { continue }
+                guard let before = oldItem(id), let after = newItem(id), !same(before, after) else { continue }
                 reconfigure.append(id)
             }
         }
