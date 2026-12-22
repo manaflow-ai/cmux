@@ -883,7 +883,7 @@ public final class ChiefSession {
     /// The waits between engine reads while one keeps failing: 2, 4, 8,
     /// 16, then every 30 s.
     nonisolated static func retryDelay(attempt: Int) -> Duration {
-        attempt >= 4 ? .seconds(30) : .seconds(2 << max(0, attempt))
+        ChiefRetryPolicy.engine.delay(attempt: attempt)
     }
 
     /// Keeps Chief's engine report fresh while someone looks at it (the

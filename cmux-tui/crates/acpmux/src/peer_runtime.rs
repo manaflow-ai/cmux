@@ -1,5 +1,4 @@
-//! Core peer lifecycle and request handling.
-//!
+//! Core peer lifecycle and request handling. !
 //! Kept separate from the type declarations so the parent module stays below the
 //! NEXT god-file size budget.
 
@@ -140,6 +139,7 @@ impl Peer {
             retry_immediately: AtomicBool::new(false),
             stop_signal: Notify::new(),
             stop_changed: tokio::sync::watch::channel(false).0,
+            paths_changed: tokio::sync::watch::channel(0).0,
             network: StdMutex::new(network::changes()),
             wanted: Default::default(),
             settled: tokio::sync::watch::channel(0).0,

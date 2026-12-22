@@ -24,13 +24,8 @@ pub(super) async fn run(
     let src = connect(true).await?;
     // A move this machine began whose client went away is ended first (`move_end.rs`).
     super::move_end::reclaim_dead_moves(&journal_dir()).await;
-    let dst = Client::connect(to).await?;
-    let dst_init = dst
-        .request(
-            method::INITIALIZE,
-            json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer"}}),
-        )
-        .await?;
+    let dst = Client::connect_named(to, "acpmux-transfer").await?;
+    let dst_init = dst.init_reply();
     let id = resolve_id(&src, session).await?;
     // The source asks the target itself if this client goes away midway (`hub/transfer_watch.rs`).
     let socket = std::path::absolute(to)?;
@@ -810,14 +805,13 @@ pub(super) async fn connect_target(
     socket: &str,
 ) -> Result<(Option<crate::ssh_forward::Forward>, std::sync::Arc<Client>, Value)> {
     let (forward, dst) = if ssh.is_empty() {
-        (None, Client::connect(std::path::Path::new(socket)).await?)
+        (None, Client::connect_named(std::path::Path::new(socket), "acpmux-move").await?)
     } else {
         let forward = crate::ssh_forward::Forward::open(ssh, socket).await?;
-        let dst = Client::connect(&forward.local).await?;
+        let dst = Client::connect_named(&forward.local, "acpmux-move").await?;
         (Some(forward), dst)
     };
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}});
-    let dst_init = dst.request(method::INITIALIZE, init).await?;
+    let dst_init = dst.init_reply();
     Ok((forward, dst, dst_init))
 }
 

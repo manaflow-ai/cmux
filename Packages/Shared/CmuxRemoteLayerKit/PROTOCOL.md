@@ -102,7 +102,8 @@ helper. Use `open.args` for each surface. For compatibility, the first launch ca
 
 The SDK keeps `helper.cmux` alive across surface closes. Use its existing access, event and notification APIs
 at process scope. The factory creates a separate view, window, input state and Core Animation context per ID.
-The SDK pauses frame signals and drawing while hidden. Stop any custom renderer in `onSurfaceState` too.
+The SDK pauses frame signals and drawing while hidden. Stop any custom renderer in `onSurfaceState` too. The focused
+view keeps its focus and selection, so the person types on where they were when the pane shows again.
 App-level state does not depend on a surface: `helper.isActive`, `helper.isIdle` and `helper.theme` read the same
 with no pane open as with several, and reset when cmux disconnects. Unknown `state`, `reason` and `event` values
 decode as `unknown`; treat an unknown surface state as hidden.
@@ -145,7 +146,7 @@ The v2 additions use these shapes:
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional), `links` (optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. `links: true`: cmux opens your web links (`link.open`, see [Links](#links)); without it, open them yourself. |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -177,10 +178,32 @@ The v2 additions use these shapes:
 | `dragReply` | `seq`, `operation`, `accepted` | Your answer to `drag` message `seq`: the operation you take, and for a drop whether you took it. |
 | `axTree` | `nodes` | Your accessibility tree, sent whenever it changes. Each node: `id`, `parent` (-1 at the top), `role`, `subrole`, `label`, `value`, `help`, `x`, `y`, `width`, `height`, `enabled`, `focused`, `actions` (verbs). cmux shows the nodes as the pane's accessibility children. |
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
+| `badge` | `count` | The count on your tab and on your row in Settings > Helper Apps; 0 clears it (see [Notifications and badges](#notifications-and-badges)). |
+| `notify` | `title`, `body` | Posts a notification through cmux, as `cmux notify` does (see [Notifications and badges](#notifications-and-badges)). |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
 | `accessRequest` | `id`, `access` | Asks cmux to show the person its card for `access` (`see` or `control`). cmux answers with an `access` message whose `request` is `id` (see [Using cmux from a helper](#using-cmux-from-a-helper)). It asks and nothing more: no message of yours sets a level. |
+| `link.open` | `url`, `background` (optional) | Open `url` as a link clicked in your pane opens (see [Links](#links)). Only `http` and `https` links with a host; cmux skips any other. `background: true` opens a cmux browser tab without selecting it, as a Command-click does. No answer. |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
+
+## Links
+
+A link in a helper opens in cmux, as a link clicked in a cmux terminal does: the person's link settings decide
+(`browser.openLinksInCmuxBrowser`, the hosts to open in cmux and the URLs to always open outside), and a cmux browser
+tab opens beside the helper's pane. Send `link.open` with the URL; cmux opens it and answers nothing. cmux takes only
+`http` and `https` links with a host; a file, `mailto:` or app link is yours to open with the system (`NSWorkspace`).
+No card asks first: the helper is one the person added. A build in Preview opens none: cmux drops its `link.open`
+without an answer, and the SDK does not open it elsewhere. A cmux that sends no `hello.links` does not know the message
+and skips it, so open links yourself there.
+
+```json
+{"t":"link.open","url":"https://github.com/manaflow-ai/cmux/pulls"}
+```
+
+With the Swift SDK, use SwiftUI's `Link` and `openURL` in a view given to `RemoteLayerHelper(name:rootView:)` (or, for a
+helper serving several panes, `RemoteLayerSurface(rootView:)`), or `helper.open(url)` / `surface.open(url)` from AppKit
+code, never `NSWorkspace.shared.open` for a web link: both send `link.open` when cmux
+opens links, and fall back to the system otherwise (see [Using the Swift SDK](#using-the-swift-sdk)).
 
 ## The context
 
@@ -229,7 +252,9 @@ theme's background, so glass over a see-through window sampled one flat color.
   `isKeyWindow` and `NSApplication.isActive`, and AppKit's private active-appearance overrides do not change it. The same
   view in an inactive window of its own looks the same. Controls lose their accent color with it: `.glassEffect(.regular
   .tint(.blue))`, `.glassProminent` and `.borderedProminent` with `.tint(.blue)` draw blue in an active window and grey
-  in a pane (the sample's `--glass` row shows them), so a control's accent color alone must not carry meaning.
+  in a pane (the sample's `--glass` row shows them). A control that must keep its color draws its fill itself: a
+  `ButtonStyle` that puts the label on a `Color` shape (the row's "Own fill") stays that color in a pane, as the
+  view's own drawing does.
 - `picture` may be transparent where your view draws nothing. `cmux helper shot` draws the pane's background (the
   theme's, opaque) under it; cmux's window screenshots put it over the window's own drawing. Glass in a picture is
   AppKit's drawing of it (`cacheDisplay`), not the window server's: judge glass on screen.
@@ -627,6 +652,15 @@ MainActor.assumeIsolated {
 }
 ```
 
+A SwiftUI app gives its root view instead, and the SDK hosts it in an `NSHostingView` sized by the pane, with
+`openURL` set so `Link` and `openURL` open in cmux (see [Links](#links)):
+
+```swift
+MainActor.assumeIsolated {
+    RemoteLayerHelper(name: "Dashboard", rootView: ContentView()).run()
+}
+```
+
 `run()` connects through `CMUX_REMOTE_LAYER_FD`, or listens at `CMUX_REMOTE_LAYER_LISTEN` or `--listen PATH`. With
 neither, it prints a usage line and exits with status 64.
 
@@ -664,6 +698,7 @@ Hooks and calls:
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
+| `open(_:background:)` | Opens a link as one clicked in the pane: an `http` or `https` link in cmux (`link.open`), by the person's link settings; any other link, or any link with a cmux that does not open links or while disconnected, with the system. Use it instead of `NSWorkspace.shared.open` (see [Links](#links)). |
 | `cmux.access`, `cmux.blocked`, `cmux.isAvailable` | Your access to cmux itself: the level in effect, why a granted level is not, and whether this cmux offers any (see [Using cmux from a helper](#using-cmux-from-a-helper)). |
 | `cmux.onAccess: (Access) -> Void` | The level or the blocked reason changed. |
 | `cmux.call(_:_:)` | Calls one of cmux's control methods and returns its result. |
@@ -691,6 +726,42 @@ it its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG
 first and exits. A copy of the same build also shares the first one's terminal daemon (its session is named by the
 build, not by the state root), so its workspaces and terminals are the first one's. cmux never launches itself as a
 helper: launched, it would start as a whole second cmux.
+
+## Notifications and badges
+
+A helper tells the person something needs them the way cmux's own tabs do: a notification, a badge, or both. Both
+go on the pane's own connection, so they need no access to cmux (see [Using cmux from a helper](#using-cmux-from-a-helper)),
+and cmux sets no rate on them: a helper the person added is their own app.
+
+- `notify` (`title`, `body`) is posted as `cmux notify` posts one, on the helper's tab: it marks the tab unread,
+  lists in cmux's notifications, and shows as a banner as the person's notification settings say. A click on it shows
+  the tab. cmux posts it for a helper it shows with the person's approval (an added helper, or the sample), and drops
+  it from a build in Preview, which none of the person's input reaches either: approve the build to notify.
+- `badge` (`count`) puts a count on the helper's tab, and on its row in Settings > Helper Apps the counts of all its
+  open tabs added. 0 clears it. The badge belongs to the running helper: it goes when the helper ends, and the SDK
+  sends the last count again to each pane that connects.
+
+```json
+{"t":"badge","count":3}
+{"t":"notify","title":"Build finished","body":"3 warnings"}
+```
+
+Under protocol 2 (see [Helper runtime and surfaces](#helper-runtime-and-surfaces)) both are a pane's: send them inside
+that pane's `surface.message`, and they reach that tab. A bare `notify` from a version 2 helper goes on its first open
+tab, and is dropped with none open; a bare `badge` reaches no tab and is ignored.
+
+```json
+{"t":"surface.message","id":"a","message":{"t":"badge","count":3}}
+```
+
+In Swift (`RemoteLayerHelper`; a factory helper's `setBadge` sets every open pane's and each later one's, and its
+`notify` is the bare one; `RemoteLayerSurface` has the same three calls for its own pane):
+
+| Call | What it does |
+| --- | --- |
+| `setBadge(_ count: Int)` | Sends `badge`; 0 or less clears it. Kept in `badge` and sent again to each pane that connects. |
+| `clearBadge()` | `setBadge(0)`. |
+| `notify(title: String, body: String = "") -> Bool` | Sends `notify`; false (nothing sent or kept) when no pane is connected. |
 
 ## Using cmux from a helper
 
@@ -906,6 +977,9 @@ from the text field when you press Return in it, and at no other time: cmux roll
 Its "cmux" row shows the access to cmux the person gave it (see [Using cmux from a helper](#using-cmux-from-a-helper)).
 "List Workspaces" runs `cmux workspace list` through `helper.cmux.run` and logs the first lines, or the refusal as
 `code: message`. "Request Access" asks for `control` through `helper.cmux.requestAccess` and logs the level it gets.
+
+Its notification row posts a notification with "Notify" (`helper.notify`), counts the badge up with "Badge +1"
+(`helper.setBadge`) and takes it off with "Clear Badge" (`helper.clearBadge`), and logs each.
 
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
 the other controls:

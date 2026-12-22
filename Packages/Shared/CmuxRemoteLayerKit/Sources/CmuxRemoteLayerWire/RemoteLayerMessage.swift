@@ -48,6 +48,13 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case frame
     /// Asks cmux to show the person its card for an access level (RemoteLayerAccessRequestMessage.swift).
     case accessRequest(AccessRequest)
+    /// The count on the helper's tab and its Settings row; 0 clears it. Pane-scoped (v2: in a `surface.message`).
+    case badge(Badge)
+    /// A notification from the helper, posted as cmux posts its own (marks the tab unread, follows the person's
+    /// notification settings). Pane-scoped in a v2 `surface.message`; a bare one from a v2 helper goes on its first tab.
+    case notify(Notify)
+    /// Asks cmux to open a web link the way a link clicked in cmux opens (RemoteLayerOpenLinkMessage.swift).
+    case openLink(OpenLink)
 
     // MARK: v2 helper runtime
     /// A message addressed to one surface of a shared helper process. The
@@ -65,6 +72,7 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case surfaceRequest(SurfaceRequest)
     /// App-level lifecycle notification shared by all surfaces.
     case lifecycle(Lifecycle)
+
 
     case unknown(String)
 }
@@ -104,6 +112,9 @@ extension RemoteLayerMessage {
         case .picture: "picture"
         case .frame: "frame"
         case .accessRequest: "accessRequest"
+        case .badge: "badge"
+        case .notify: "notify"
+        case .openLink: "link.open"
         case .surface: "surface.message"
         case .surfaceOpen: "surface.open"
         case .surfaceClose: "surface.close"
@@ -150,6 +161,9 @@ extension RemoteLayerMessage {
         public var active: Bool
         public var canvas: Bool?
         public var cmux: CmuxAccess?
+        /// True when this cmux opens a helper's web links (``OpenLink``); an older cmux leaves it out, and a helper then
+        /// opens them itself.
+        public var links: Bool?
         public init(version: Int = remoteLayerProtocolVersion, geometry: Geometry, appearance: Appearance, focused: Bool, active: Bool,
                     canvas: Bool? = nil, cmux: CmuxAccess? = nil) {
             self.version = version

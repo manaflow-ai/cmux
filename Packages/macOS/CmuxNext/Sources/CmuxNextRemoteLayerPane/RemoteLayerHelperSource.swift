@@ -30,6 +30,12 @@ public nonisolated enum RemoteLayerHelperSource: Equatable, Sendable {
         }
     }
 
+    /// The executable or app cmux starts, nil for a helper reached by its socket.
+    public var launchPath: String? {
+        if case .launch(let path, _) = self { return path }
+        return nil
+    }
+
     /// The name shown before the helper names itself.
     public var displayName: String {
         switch self {
