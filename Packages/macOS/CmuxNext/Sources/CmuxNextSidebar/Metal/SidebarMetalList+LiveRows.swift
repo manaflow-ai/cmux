@@ -130,14 +130,20 @@ extension SidebarMetalList {
         schedule()
     }
 
-    /// A row's controls lit or went out (`SidebarRowView.onControlsLit`, from its own view only): the row draws again,
+    /// A row's controls lit or went out (`SidebarRowView.onControlsLit`, from its own view only: a workspace row's close,
+    /// more and pin, a group header's +, more and unpin): the row draws again,
     /// and its view shows while they are lit (`isLit`).
     func noteLit(_ key: SidebarRowKey, _ lit: Bool) { rowsChanged([key]) }
 
     /// Whether `key`'s own view has a control lit now: asked of the view each time, so a view reused for another row
     /// leaves nothing behind.
     func isLit(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
-        (list.rowViews[key] as? WorkspaceRowView)?.controlsLit == true || drawsHoverWithItsView(key, in: list)
+        let lit = switch list.rowViews[key] {
+        case let row as WorkspaceRowView: row.controlsLit
+        case let header as GroupHeaderRowView: header.controlsLit
+        default: false
+        }
+        return lit || drawsHoverWithItsView(key, in: list)
     }
 
     /// The hovered row is drawn by its own view, as today's list draws it: the list realizes and configures that view

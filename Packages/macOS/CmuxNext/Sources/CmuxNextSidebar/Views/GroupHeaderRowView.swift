@@ -138,6 +138,11 @@ final class GroupHeaderRowView: SidebarRowView {
         moreButton.onPress = { [weak self] in self?.onEdit?() }
         addButton.onPress = { [weak self] in self?.onAdd?() }
         pinButton.onPress = { [weak self] in self?.onUnpin?() }
+        // A lit button (the pointer on it, a press, the editor open) tells the list (`onControlsLit`), as a workspace
+        // row's do: the Metal list then shows this view while it is lit.
+        addButton.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
+        moreButton.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
+        pinButton.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
         // The + and more show only on hover; VoiceOver reaches the editor and the menu here always.
         setAccessibilityCustomActions([
             NSAccessibilityCustomAction(name: GroupEditorStrings.editor) { [weak self] in

@@ -22,6 +22,7 @@ extension GroupHeaderRowView {
             let toggle = SidebarPinToggle(over: pin, label: GroupEditorStrings.unpin)
             toggle.onUnpin = { [weak self] in self?.onUnpin?() }
             toggle.button.tintOverride = pinButton.tintOverride
+            toggle.button.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
             addSubview(toggle.button)
             pinToggle = toggle
         }
@@ -29,4 +30,14 @@ extension GroupHeaderRowView {
         pinToggle?.button.setAccessibilityIdentifier(id.isEmpty ? nil : id + ".leadingPin")
         pinToggle?.place(over: pin.frame, enabled: offers)
     }
+}
+
+extension GroupHeaderRowView {
+    /// A button is lit: the pointer on it or pressing it, or the more button's editor open (`onControlsLit`).
+    var controlsLit: Bool {
+        let hovers = [addButton.hover, moreButton.hover, pinButton.hover] + (pinToggle.map { [$0.button.hover] } ?? [])
+        return hovers.contains { $0.state.hovering || $0.state.pressed || $0.state.lit }
+    }
+
+    func controlsLitChanged() { onControlsLit?(controlsLit) }
 }
