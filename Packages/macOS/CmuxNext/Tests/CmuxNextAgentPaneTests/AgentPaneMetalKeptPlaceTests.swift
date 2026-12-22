@@ -54,7 +54,8 @@ struct AgentPaneMetalKeptPlaceTests {
         let model = AgentPaneModel(host: NoHost(), sessionId: session)
         model.tabKey = { tab }
         model.pendingWake = wake
-        let pane = try #require(AgentPaneView(model: model, source: .bundled(try #require(AgentPageTestRoot.page))))
+        let page = try #require(AgentPageTestRoot.page)
+        let pane = try #require(AgentPaneView(model: model, source: .bundled(page)))
         let side = try #require(AgentPaneMetalSide.side(of: pane, create: true))
         side.on = true
         return (pane, side)

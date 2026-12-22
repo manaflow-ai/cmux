@@ -97,7 +97,8 @@ struct AgentPaneMetalParityTests {
     @Test func unwrappedShellLinesScrollTogetherAndFade() throws {
         let long = String(repeating: "warning: unused variable in the transcript layout ", count: 12)
         var records = AgentPaneMetalShellTests.shellTurn(output: long + "\ndone", opened: ["crun-1"])
-        let wrapped = try #require(Self.laid([try #require(records.items.first { $0.id == "crun-1" })]).last)
+        let shell = try #require(records.items.first { $0.id == "crun-1" })
+        let wrapped = try #require(Self.laid([shell]).last)
         #expect(wrapped.sideways == nil && wrapped.height == 18 + 12 + 8)
         _ = records.toggle("wrap:crun-1")
         let document = Self.document([try #require(records.items.first { $0.id == "crun-1" })])
