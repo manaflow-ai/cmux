@@ -18,7 +18,7 @@ struct PaletteFamilyRowsTests {
         // A row with a subject picker (a Cloud machine's Pause, Exec, Snapshot…) has the context its picker
         // implies (`ActionContext.implied(byTargetKind:)`): the palette lists it with no Cloud workspace focused.
         let expected = Set(registry.entries.map(\.descriptor)
-            .filter { $0.isPaletteVisible && $0.id != "commandPalette"
+            .filter { $0.isPaletteVisible && $0.id != "commandPalette" && $0.id != "remote.newWorkspace"
                 && registry.isAvailable($0.id, in: registry.context.union(.implied(byTargetKind: $0.paletteTarget))) }
             .map(\.id))
         #expect(actionRows == expected)
