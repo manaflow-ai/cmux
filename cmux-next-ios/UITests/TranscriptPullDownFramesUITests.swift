@@ -95,6 +95,8 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
                 field.typeText("go")
                 let send = app.buttons["agentChat.composer.send"].firstMatch
                 if send.waitForExistence(timeout: 3) { send.tap() }
+                // The send takes the keyboard down: `focus` must not find it still leaving.
+                pause(1)
                 focus(app, field)
             }
             let docked = settled(probe) { $0.keyboardTop != nil }
@@ -202,9 +204,14 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
         return result
     }
 
+    /// The most the messages may still scroll in the frame after the finger lifts (pt).
+    static let liftStep = 4.0
+
     /// The display frames of `text`, each frame under the finger carrying where the keyboard is.
     static func frames(in text: String, docked: Double) -> [Pull.Frame] {
-        text.split(separator: "\n").compactMap { raw -> Pull.Frame? in
+        var last: Pull.Frame?
+        var lastTracked: Double?
+        return text.split(separator: "\n").compactMap { raw -> Pull.Frame? in
             guard var frame = Pull.frames(in: String(raw)).first else { return nil }
             let values = Pull.Reading.values(String(raw))
             // A fling's momentum is the reader's own scroll, as the finger's is.
@@ -212,6 +219,12 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
             if let finger = values["fin"].flatMap(Double.init), let padding = values["pad"].flatMap(Double.init) {
                 frame.pull = max(docked, finger + padding)
             }
+            // The finger's last scroll step can be drawn in the frame after the lift (1.3 to 3.3 pt, in Chief
+            // too). Only that step: anything larger is the messages leaving the bar.
+            let lifted = last?.pull != nil && frame.pull == nil
+            last = frame
+            if lifted, let ca = frame.ca, let was = lastTracked, abs(ca - was) <= liftStep { frame.tracking = true }
+            if frame.pull != nil { lastTracked = frame.ca }
             return frame
         }
     }
