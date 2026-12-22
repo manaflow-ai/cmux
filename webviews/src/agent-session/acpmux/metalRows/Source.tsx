@@ -1,8 +1,9 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { CapacityWaitContext, waitsFor } from "../capacityWait";
 import { PresentationContext } from "../conversation/presentationContextModel";
 import { subscribeDisclosure } from "../conversation/disclosureStore";
+import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { LiveReconnectingContext } from "../conversation/reconnectingLine";
 import { KeepThoughtsContext } from "../conversation/transcriptDisclosureModel";
@@ -16,6 +17,7 @@ import type { AcpmuxRow } from "../model";
 import { postNative } from "../native";
 import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
+import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { onMetalPress } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
@@ -26,7 +28,7 @@ import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
 import { useWraps } from "./wraps";
 
 export type SourceProps = {
-  /// What VirtualTranscript draws, in its order.
+  /// The pane's rows, which VirtualTranscript draws in their order.
   rows: readonly AcpmuxRow[];
   expanded: Pick<ReadonlySet<string>, "has">;
   sessionId: string | undefined;
@@ -74,14 +76,18 @@ export default function Source(props: SourceProps) {
       ),
   );
   const env = useMetalEnv(props);
-  useLayoutEffect(() => {
-    source.update(rows, {
+  // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
+  const update = useEffectEvent(() =>
+    source.update(drawnNow(rows), {
       ...env,
       folds: expanded,
       turnOpen: (id) => expanded.has(id),
       toggleTurn: (id) => onToggleActivity(id),
-    });
-  }, [source, rows, env, expanded, onToggleActivity]);
+    }),
+  );
+  useLayoutEffect(() => update(), [source, rows, env, expanded, onToggleActivity]);
+  useLayoutEffect(() => subscribeDrawnNow(() => update()), []);
+  const pulse = useSyncExternalStore(subscribeDrawnNow, drawnPulse);
   useEffect(() => {
     source.resume();
     const quiet = subscribeDisclosure(() => source.disclosed());
@@ -108,20 +114,25 @@ export default function Source(props: SourceProps) {
       }),
     [source, hosts],
   );
-  return wanted.map((capture) => (
-    <CapturedRow
-      key={capture.capture}
-      capture={capture}
-      registry={registry}
-      reads={reads}
-      sessionId={sessionId}
-      onToggleActivity={onToggleActivity}
-      onLoadFold={onLoadFold}
-      expanded={expanded.has(capture.row.id)}
-      onOpenDiff={onOpenDiff}
-      githubRepository={githubRepository}
-    />
-  ));
+  return (
+    // A running line read here hears the chunks the transcript's own hears.
+    <LiveLinePulseContext.Provider value={pulse}>
+      {wanted.map((capture) => (
+        <CapturedRow
+          key={capture.capture}
+          capture={capture}
+          registry={registry}
+          reads={reads}
+          sessionId={sessionId}
+          onToggleActivity={onToggleActivity}
+          onLoadFold={onLoadFold}
+          expanded={expanded.has(capture.row.id)}
+          onOpenDiff={onOpenDiff}
+          githubRepository={githubRepository}
+        />
+      ))}
+    </LiveLinePulseContext.Provider>
+  );
 }
 
 /// The record a row was made by, asked of the chat's client as it is then (outside the memo below: the React

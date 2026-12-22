@@ -33,6 +33,8 @@ type Entry = {
 
 const entries = new Map<string, Entry>();
 const listeners = new Map<string, Set<() => void>>();
+/// Hear every call's update (transcript/drawnNow.ts).
+const anyListeners = new Set<() => void>();
 let seq = 0;
 let epoch = 0;
 
@@ -40,6 +42,7 @@ function notify(id: string): void {
   whenSettled(`tool:${id}`, () => {
     const set = listeners.get(id);
     if (set) for (const listener of set) listener();
+    for (const listener of anyListeners) listener();
   });
 }
 
@@ -54,6 +57,11 @@ export const liveToolOutput = {
     notify(id);
   },
   get: (id: string): Entry | undefined => entries.get(id),
+  /// `listener` hears any call's output move without the pane.
+  subscribe(listener: () => void): () => void {
+    anyListeners.add(listener);
+    return () => void anyListeners.delete(listener);
+  },
   /// The pane is drawing a newer snapshot; later updates are told from its rows. Earlier entries stay
   /// until it commits, for rows drawn from older rows meanwhile.
   redraw(): number {
@@ -151,9 +159,11 @@ export function rowsWithLiveOutput(rows: readonly AcpmuxRow[]): readonly AcpmuxR
   return next ?? rows;
 }
 
-function withLiveOutput(row: AcpmuxRow): AcpmuxRow {
+/// `row` with each call's newer output (`liveToolOutput`), the same row when none has one.
+export function withLiveOutput(row: AcpmuxRow): AcpmuxRow {
+  if (entries.size === 0) return row;
   let ahead = 0;
-  const previous = row.items!;
+  const previous = row.items ?? [];
   let items: AcpmuxActivity[] | undefined;
   for (let index = 0; index < previous.length; index++) {
     const item = previous[index]!;

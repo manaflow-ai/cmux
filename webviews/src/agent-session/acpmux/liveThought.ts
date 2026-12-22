@@ -281,7 +281,7 @@ const zero = (): number => 0;
 
 /// `row` with its last thought as it is now: the store's newer thought while the row's last item is
 /// the one the entry moved on from.
-function withLiveThought(row: AcpmuxRow): AcpmuxRow {
+export function withLiveThought(row: AcpmuxRow): AcpmuxRow {
   const entry = entries.get(row.id);
   const items = row.items;
   if (!entry || !items?.length || items[items.length - 1] !== entry.from) return row;

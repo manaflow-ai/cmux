@@ -11,6 +11,7 @@ import { drewLiveLine, liveCallLineHeard } from "../liveCallLine";
 import { drewThoughts, lineHeardNow, liveThoughtHeard } from "../liveThought";
 import type { AcpmuxRow } from "../model";
 import { drewStreamingRow, useStreamingRowCatchUp } from "../streamingRow";
+import { keepDrawn } from "./drawnNow";
 
 export function useLiveRows(paneRows: readonly AcpmuxRow[], streams: boolean) {
   // The streaming reply's newer text when the pane has not redrawn (streamingRow.ts): that row only,
@@ -79,5 +80,10 @@ export function useLiveRows(paneRows: readonly AcpmuxRow[], streams: boolean) {
   useLayoutEffect(() => {
     if (streams) drewLiveLine(rows);
   }, [rows, streams]);
+  // What it drew, for a reader of the drawn rows that is not in it (drawnNow.ts).
+  useLayoutEffect(
+    () => (streams ? keepDrawn({ pane: paneRows, rows, pulse: livePulse }) : undefined),
+    [paneRows, rows, livePulse, streams],
+  );
   return { rows, livePulse, catchUp };
 }
