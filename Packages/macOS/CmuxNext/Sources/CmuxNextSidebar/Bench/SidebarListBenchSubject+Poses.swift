@@ -118,7 +118,31 @@ public extension SidebarListBenchSubject {
             "list": ["x": topLeft[0], "y": topLeft[1], "width": listRect.width, "height": listRect.height],
             "appearance": window.effectiveAppearance.name.rawValue,
             "scroll": scrollOffset, "content_height": contentHeight,
+            "rows": topRowStates(),
         ]
+    }
+
+    /// The first rows' drawing state, for a still that differs between the lists: which row is stuck, hovered or
+    /// selected, whether its own view shows, and whether the Metal list leaves its slot to the view or draws it.
+    private func topRowStates() -> [[String: Any]] {
+        let frame = list.metal?.view.engine.lastFrame
+        return list.displayed.rows.prefix(4).map { row in
+            var state: [String: Any] = [
+                "key": String(describing: row.key), "y": row.y, "collapsed": row.isCollapsed,
+                "stuck": list.stuckHeader?.key == row.key, "hovered": list.hoveredKey == row.key,
+                "selected": list.selectedRowKey == row.key,
+            ]
+            if let view = list.rowViews[row.key] {
+                state["view"] = ["hidden": view.isHidden, "layerHidden": view.layer?.isHidden ?? true,
+                                 "alpha": view.alphaValue, "z": view.layer?.zPosition ?? 0, "y": view.frame.minY]
+            }
+            if let metal = list.metal {
+                let placed = frame?.rows.first { $0.id == SidebarMetalRow.id(row.key) }
+                state["metal"] = ["hides": metal.hides(row.key, in: list), "placed": placed != nil,
+                                  "items": placed?.display.items.count ?? -1, "y": placed.map { Double($0.origin.y) } ?? -1]
+            }
+            return state
+        }
     }
 
     /// A window point (bottom-left origin) from the window frame's top left.

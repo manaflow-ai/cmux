@@ -2841,6 +2841,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSignposts",
                 "CmuxNextWakeups",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
+                .product(name: "CmuxMetalList", package: "CmuxMetalList"),
                 .product(name: "CmuxMetalListCore", package: "CmuxMetalList"),
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
             ],

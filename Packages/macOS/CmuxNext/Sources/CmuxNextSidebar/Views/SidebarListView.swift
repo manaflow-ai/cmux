@@ -20,7 +20,8 @@ final class SidebarListView: NSView {
     let model: SidebarModel
     /// Every new layout (a reload, an apply, a drag's look) reads the row height for the pool's limit again
     /// (`poolRowHeight`): a density change lays the rows out again, so the cached height never outlives it.
-    var displayed = SidebarLayout.empty { didSet { poolRowHeight = nil } }
+    var displayed = SidebarLayout.empty { didSet { poolRowHeight = nil; metal?.displayedChanged() } }
+    var metal: SidebarMetalList? // draws the rows with Metal (`CMUX_METAL_LIST=1`, `sidebar.metalList`); nil: row views
     /// The row height `fitToClip` sized the pool's limit with, read once per `displayed`: a window resize changes only
     /// the clip's height, and reading `metrics` there (every density token) was most of `fitToClip` per resize step.
     var poolRowHeight: CGFloat?
@@ -117,7 +118,16 @@ final class SidebarListView: NSView {
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).
     var afterFrameCommit: (@escaping @MainActor () -> Void) -> Void = { AfterFrameCommit().run($0) }
-    var hoveredKey: SidebarRowKey?
+    var hoveredKey: SidebarRowKey? {
+        didSet {
+            guard hoveredKey != oldValue else { return }
+            hoverSetByScroll = hoverFollowsScroll
+            metal?.rowsChanged([oldValue, hoveredKey])
+        }
+    }
+    /// Whether the hover last moved under a still pointer in a scroll (`hoverFollowsScroll`): the Metal list draws its
+    /// rows later, in its frame, and configures them as the list's views were when the hover moved.
+    private(set) var hoverSetByScroll = false
     /// True while a scroll moves the hover to the row under a still pointer: that row's hover
     /// shows at once instead of fading, so a scroll does not start a fade on every row it passes.
     var hoverFollowsScroll = false
@@ -142,7 +152,7 @@ final class SidebarListView: NSView {
     /// Every `reload`, counted: a drag's base (`SidebarDragBaseKey`) is made again after one.
     var reloads: UInt64 = 0
     /// Rows kept invisible while a lifted view stands in for them.
-    var suppressed: Set<SidebarRowKey> = []
+    var suppressed: Set<SidebarRowKey> = [] { didSet { if suppressed != oldValue { metal?.marksChanged() } } }
     var openingRows: [SidebarRowKey: SidebarRowOpening] = [:] // Rows still opening their slot (`SidebarRowOpening`).
     /// The model's sections at the last `apply`, so an apply can tell a workspace new to the model from one listed again
     /// (`opensOnlyNewWorkspaces`).
@@ -170,7 +180,11 @@ final class SidebarListView: NSView {
     /// The brief highlight Reveal Workspace in Sidebar draws over the row it revealed (`SidebarListView+RevealInSidebar`).
     var revealFlash: SidebarRevealFlash?
     /// The project header stuck at the top of the visible rows (`SidebarListView+StickyHeader`), nil when none is.
-    var stuckHeader: SidebarStuckHeader?
+    /// A change reaches the Metal list on every path (a fold's `keepStuckHeaderForFold` let the stuck header go without
+    /// it, so its view kept drawing over the Metal list's header: the bench's collapsed still, dark).
+    var stuckHeader: SidebarStuckHeader? {
+        didSet { if stuckHeader?.key != oldValue?.key { metal?.rowsChanged([oldValue?.key, stuckHeader?.key]) } }
+    }
     /// Whether an open group's header sticks at the top while its rows scroll under it (a bench compares off and on).
     /// Off: a header scrolls away with its rows, as before #40401 (Leo, 2026-11-12, on the stuck header: "it's showing me
     /// the topmost project im in... well that's nice but it doesn't look congruent with the regular look. so we can prob
@@ -218,7 +232,7 @@ final class SidebarListView: NSView {
     /// The selection the last reload or selection patch revealed (`selectionRevealKey`; close-focus.md: reveal on change).
     var revealedActive: SidebarRowKey?
     /// The row that stands for the selection (`SidebarLayout.selectedRowKey`).
-    internal(set) var selectedRowKey: SidebarRowKey?
+    internal(set) var selectedRowKey: SidebarRowKey? { didSet { if selectedRowKey != oldValue { metal?.rowsChanged([oldValue, selectedRowKey]) } } }
     /// The selected row's frame in the window as last reported to the window's chrome (`flush-goo`,
     /// `reportGooeySelection`), and whether a chrome took the report.
     var reportedGooeyRow: CGRect?
@@ -479,16 +493,6 @@ final class SidebarListView: NSView {
         guard visibleRect.contains(point) else { return setHovered(nil) }
         setHovered(hoverHit(at: point)?.key)
     }
-    /// The row the pointer at `point` hovers (`SidebarLayout.hoverRow`). The
-    /// hover pill sits inside the drawn fill: `Metrics.space1` in from its top
-    /// and bottom, corners rounded `Metrics.space1` more (Leo 2026-10-19).
-    func hoverHit(at point: CGPoint) -> SidebarRow? {
-        // The stuck header covers the rows under it (`SidebarListView+StickyHeader`).
-        if let stuck = stuckHit(at: point) { return stuck }
-        return displayed.hoverRow(at: point, current: hoveredKey, frame: frame(for:),
-                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1),
-                           inset: Metrics.space1, horizontalInset: SidebarStyle.horizontalInset)
-    }
     /// The row a click at `point` acts on: the hovered row when the pointer
     /// hovers one, so a click never lands on a row other than the lit one;
     /// otherwise the row whose tile holds `point` (clicks split the gap).
@@ -499,9 +503,6 @@ final class SidebarListView: NSView {
             if band.contains(local) { return view.hitTest(local) ?? self }
         }
         return super.hitTest(point)
-    }
-    func clickHit(at point: CGPoint) -> SidebarRow? {
-        hoverHit(at: point) ?? displayed.row(at: point.y)
     }
     func setHovered(_ key: SidebarRowKey?) {
         guard key != hoveredKey else { return }

@@ -177,25 +177,6 @@ extension SidebarListViewComponents {
         }
         return o
     }
-    /// Whether `group` sits somewhere under `ancestor`, by the groups' parent links (cycle-safe).
-    static func isNested(_ group: SidebarGroup, under ancestor: GroupID, in groups: [GroupID: SidebarGroup]) -> Bool {
-        var current = group.parent
-        var seen = Set<GroupID>()
-        while let id = current, seen.insert(id).inserted {
-            if id == ancestor { return true }
-            current = groups[id]?.parent
-        }
-        return false
-    }
-    func realizationRect() -> NSRect {
-        // A space page never scrolls: the rows in its frame, no overscan.
-        if enclosingScrollView == nil, let pageViewport { return pageViewport }
-        // A clip with no height shows nothing yet (a sidebar made before its window's frame): no row is realized until it
-        // has one, and the first one goes to the selection (`revealFirstViewport`, REOPEN-F7).
-        if let clip = enclosingScrollView?.contentView, clip.bounds.height <= 0 { return .null }
-        let visible = enclosingScrollView?.contentView.bounds ?? bounds
-        return visible.insetBy(dx: 0, dy: -SidebarStyle.overscan)
-    }
     /// `newRowsInPlace`: a reveal jumps after this apply. A new row this apply gives no view (outside the rows drawn
     /// now) is not opening: the jump draws it whole in its slot (`RowMotion.place`), since its gap is open by then and
     /// a row growing from nothing there would show an empty slot. A new row this apply draws opens with its gap.
@@ -231,6 +212,7 @@ extension SidebarListViewComponents {
         let insertsWorkspace = splice.map { $0.inserted.contains { !pins.moves($0) } }
             ?? layout.rows.contains { if case .workspace = $0.key { old.row(for: $0.key) == nil && !pins.moves($0.key) } else { false } }
         let animate = !adopting && animated && !old.rows.isEmpty && (!insertsWorkspace || Motion.sidebar.animates(.newWorkspace, in: window))
+        metal?.applied(animated: animate || adopting)
         // New rows open from their run's top, so only the rows below move. A row still opening that the next update
         // only pushes (Cmd-N held: each new workspace lands at the top and pushes the ones still opening down) keeps
         // its view, its content and its open: its frame retargets on the additive springs from what shows, its fade
@@ -520,28 +502,11 @@ extension SidebarListViewComponents {
             view.region.selectedWorkspaces = selectedWorkspaces
             if springsRows, animated { view.springShow(content, width: bounds.width) } else { view.show(content, width: bounds.width, animated: animated) }
         case let (.group(id), view as GroupHeaderRowView):
-            // The model's own group when the cache (rebuilt on reload) lags it: a held drag shows the live sections.
-            guard var group = groups[id] ?? model.group(id) else { return }
-            // `sidebar.showColors` off: the header draws as a group with no color; its stored color stays.
-            if !model.showsColors { group.tint = .none } else if let drawn = drawnTints[id] { group.tint = drawn }
-            var details = model.groupHeaderDetails
-            details.otherStates = model.detailedStatus
-            // A collapsed group holding subgroups shows their unread and loading too (nested-groups prototype):
-            // its header is the only row left of the whole subtree.
-            let nestedIDs = (groupSubtrees[id]?.count ?? 0) > 1 ? groupSubtrees[id] : nil
-            if row.isCollapsed, let nestedIDs {
-                let nested = nestedIDs.filter { $0 != id }.compactMap { groups[$0] }
-                if !nested.isEmpty { group.workspaces += nested.flatMap(\.workspaces); details.unreadCount = true }
-            }
-            // Lawrence msg 11983: open or collapsed, the header rolls up its whole subtree's most urgent state.
-            var subtree = group
-            if !row.isCollapsed, let nestedIDs {
-                subtree.workspaces += nestedIDs.filter { $0 != id }.compactMap { groups[$0] }.flatMap(\.workspaces)
-            }
+            guard let look = groupHeaderLook(id, row: row) else { return }
             // The chevron turns on every fold of the user's own (Lawrence msg 15763), also an opening whose new rows show
             // at once (`ui.animations.newWorkspace` off makes both the fold and a full apply step without motion).
-            view.configure(group, row: row, details: details, status: subtree.statusRollUp(collapsed: row.isCollapsed),
-                           busyAndUnread: subtree.hasBusyAndUnread(collapsed: row.isCollapsed), animated: animated || model.followsUserIntent)
+            view.configure(look.group, row: row, details: look.details, status: look.status,
+                           busyAndUnread: look.busyAndUnread, animated: animated || model.followsUserIntent)
             view.isDropTarget = highlightsDropGroup(id)
         case let (.section(id), view as SectionHeaderRowView):
             guard let section = sections[id] else { return }
@@ -570,12 +535,14 @@ extension SidebarListViewComponents {
     /// with views for the rows now in it: the rows load at init, before the clip has a size, and a resize scrolls nothing.
     func fitToClip() {
         guard let scroll = enclosingScrollView else { return }
+        SidebarMetalList.sync(self) // `CMUX_METAL_LIST=1` or `sidebar.metalList`: the rows draw with Metal
         let width = Self.rowsWidth(in: scroll)
         if frame.width != width { setFrameSize(NSSize(width: width, height: frame.height)) }
         // The pool parks two realization rects of rows: a space switch's leaving and returning pages.
         let rowHeight = poolRowHeight ?? metrics.rowHeight
         poolRowHeight = rowHeight
         rowPool.limit = SidebarRowViewPool.limit(forHeight: realizationRect().height, rowHeight: rowHeight)
+        metal?.clipResized()
         updateDocumentHeight()
         revealFirstViewport()
         realizeVisibleRows()
@@ -660,6 +627,7 @@ extension SidebarListViewComponents {
             rowViews[row.key] = view
         }
         followStuckHeader()
+        metal?.realizeKept()
         pruneOffscreenNow(realize: realize)
         if blocks != nil { for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() } }
         showLinesInView(realize: realize)
@@ -680,11 +648,5 @@ extension SidebarListViewComponents {
             recycle(view)
             rowViews[key] = nil
         }
-    }
-    /// Whether realized row `key` is out of `keepRect` and free to give its view up (not stuck, renamed or edited).
-    func leaves(_ key: SidebarRowKey, _ keepRect: NSRect) -> Bool {
-        guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
-              inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { return false }
-        return true
     }
 }

@@ -10,6 +10,7 @@ import Foundation
 ///   `CMUX_LIST_BENCH_OUT=/path.jsonl`; `CMUX_LIST_BENCH_EXIT=1` quits the app after the run.
 /// - `debug.list_bench {run: true, phases?, fixtures?, appearances?, out?}`: the same run, answered when it ends with
 ///   its `LISTBENCH` lines. `{pose: STATE, appearance?}`: one still state (``SidebarListBenchSubject/pose(_:)``).
+///   `{renderer: "metal" | "old"}` (alone or with either): draws the bench's list with Metal or with views.
 ///
 /// Next to the results file, `<out>.phases.jsonl` gets one line per phase start and end with the wall clock, so a
 /// screen recording of the run is cut by phase.
@@ -30,6 +31,12 @@ public final class SidebarListBenchSession {
 
     /// `debug.list_bench`.
     public func handle(_ params: [String: JSONValue]) async -> JSONValue {
+        if let renderer = params["renderer"]?.stringValue {
+            SidebarMetalList.force(subject.list, renderer == "metal")
+            if params["run"] == nil, params["pose"] == nil {
+                return .object(["renderer": .string(subject.list.metal == nil ? "old" : "metal")])
+            }
+        }
         if let state = params["pose"]?.stringValue {
             var answer: [String: Any] = [:]
             if let appearance = params["appearance"]?.stringValue {
@@ -55,7 +62,9 @@ public final class SidebarListBenchSession {
     private func run(_ options: ListBenchDriver.Options) async -> [String] {
         var options = options
         options.host = Self.host(subject.hostView.window)
-        return await ListBenchDriver(subject: subject, options: options).runLines()
+        let measured: any ListBenchSubject
+        if let metal = SidebarMetalListBenchSubject.wrapping(subject) { measured = metal } else { measured = subject }
+        return await ListBenchDriver(subject: measured, options: options).runLines()
     }
 
     /// The look for a still: the app's appearance, a second for the resolver and the scopes to repaint, then the check.

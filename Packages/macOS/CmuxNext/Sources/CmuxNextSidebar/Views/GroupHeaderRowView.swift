@@ -719,7 +719,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // The fill still shows at once on entry; the + and more fade both ways (u2397).
         fadesNextHover = true
         // A clipped name scrolls, as a workspace title does; not for rows passing under a still pointer in a scroll.
-        let list = superview as? SidebarListView
+        let list = hostList
         let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
         nameMarquee.hoverChanged(isHovered && !renaming && !scrolling)
         needsLayout = true

@@ -103,7 +103,7 @@ struct SidebarRowViewPool {
         return evicted
     }
 
-    private static func rowClass(for key: SidebarRowKey) -> SidebarRowView.Type {
+    static func rowClass(for key: SidebarRowKey) -> SidebarRowView.Type {
         switch key {
         case .workspace: WorkspaceRowView.self
         case .item: SidebarItemListRowView.self

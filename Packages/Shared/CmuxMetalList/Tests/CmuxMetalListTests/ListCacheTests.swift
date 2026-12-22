@@ -1,6 +1,7 @@
 @testable import CmuxMetalList
-import CmuxMetalListCore
+@testable import CmuxMetalListCore
 import CoreGraphics
+import CoreText
 import Testing
 
 @Suite struct ListCacheTests {
@@ -76,5 +77,74 @@ import Testing
         // Held again now: the next draw does not ask.
         #expect(surface.renderer.atlas.image("avatar-0") != nil)
         #expect(asked == ["avatar-0"])
+    }
+}
+
+/// A recorded stretch of drawing replays as drawn: the same items with their glyphs, after whatever the builder holds.
+@Suite struct ListDisplayRecordingTests {
+    private func builder() -> ListDisplayBuilder {
+        ListDisplayBuilder(context: ListLayoutContext(width: 300, scale: 2, appearance: ListAppearance(), fonts: ListFontRegistry()))
+    }
+
+    private func draw(_ b: inout ListDisplayBuilder, _ title: String) {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 13, nil)
+        b.clip(CGRect(x: 0, y: 0, width: 300, height: 28)) { b in
+            b.rect(CGRect(x: 4, y: 2, width: 292, height: 24), fill: ListColor(hex: 0x336699), radius: 6)
+            b.text(b.line(title, font: font, maxWidth: 200), at: CGPoint(x: 12, y: 18), color: ListColor(hex: 0xFFFFFF), name: "title")
+            b.region("close", CGRect(x: 270, y: 4, width: 20, height: 20))
+        }
+    }
+
+    @Test func aReplayAddsWhatTheRecordingDrew() {
+        var drawn = builder()
+        draw(&drawn, "a workspace")
+        let expected = drawn.finish(key: ListLayoutKey(contentHash: 0, width: 300, scale: 2, appearance: ListAppearance(), state: []), height: 28)
+
+        var recorder = builder()
+        draw(&recorder, "something before it")
+        let recording = recorder.record { draw(&$0, "a workspace") }
+
+        var replayed = builder()
+        draw(&replayed, "something else before it")
+        let glyphBase = replayed.glyphs.count, itemBase = replayed.items.count
+        replayed.replay(recording)
+        let tail = Array(replayed.items[itemBase...])
+        #expect(tail.count == expected.items.count && Array(replayed.glyphs[glyphBase...]) == expected.glyphs)
+        for (item, original) in zip(tail, expected.items) {
+            #expect(item.kind == original.kind && item.frame == original.frame && item.clip == original.clip)
+            #expect(item.glyphRange == (original.glyphRange.isEmpty ? original.glyphRange
+                : (original.glyphRange.lowerBound + glyphBase)..<(original.glyphRange.upperBound + glyphBase)))
+        }
+        #expect(replayed.textFrames["title"] == expected.textFrames["title"])
+        #expect(replayed.regions.suffix(1).map(\.name) == ["close"])
+        #expect(recording.cost > 0)
+    }
+}
+
+/// The drawables in use: a frame waits a tick when every one is (it would block the main thread in `nextDrawable`), and
+/// a present that never comes cannot stop the frames. Regression: the Mac sidebar's over-list fling waited in
+/// `nextDrawable` for 344 of its main thread's 2,630 busy samples (n500 on cmux19).
+@Suite struct ListDrawableGateTests {
+    @Test func aFrameWaitsWhileEveryDrawableIsInUse() {
+        let gate = ListDrawableGate(limit: 2, patience: 0.1)
+        #expect(gate.isOpen(now: 0))
+        gate.took(now: 0)
+        #expect(gate.isOpen(now: 0.001), "one drawable queued: the next one is free")
+        gate.took(now: 0.002)
+        #expect(!gate.isOpen(now: 0.003), "two queued: the next one would wait for the screen")
+        gate.shown()
+        #expect(gate.isOpen(now: 0.004), "one reached the screen: one is free again")
+        #expect(gate.count == 1)
+    }
+
+    @Test func aPresentThatNeverComesOpensTheGateAgain() {
+        let gate = ListDrawableGate(limit: 2, patience: 0.1)
+        gate.took(now: 1)
+        gate.took(now: 1.01)
+        #expect(!gate.isOpen(now: 1.05))
+        #expect(gate.isOpen(now: 1.2), "no present came for 0.19 s: the gate opened")
+        #expect(gate.count == 0)
+        gate.shown()
+        #expect(gate.count == 0, "a late present does not go below zero")
     }
 }

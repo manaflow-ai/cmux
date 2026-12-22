@@ -169,6 +169,13 @@ public nonisolated enum SidebarTunables {
         help: "A press on a workspace row changes nothing until the button comes up on that row; holding and dragging moves the row without switching to it. A row dropped on a pane edge shows its workspace beside the shown one. Rows of every workspace on screen get a soft highlight.",
         default: false, code: "SidebarTunables.multiView")
 
+    /// The list's rows drawn by one Metal view (`SidebarMetalList`), the same rows, clicks, drags and menus; off draws
+    /// them with today's row views. `CMUX_METAL_LIST=1` at launch turns it on too.
+    public static let metalList = Tunable<Bool>.toggle(
+        "sidebar.metalList", .sidebar, "Draw the list with Metal",
+        help: "Draws the sidebar's rows, group lines and highlights with one Metal view instead of a view per row. Clicks, hover, menus, rename, drag and VoiceOver work as before.",
+        default: false, code: "SidebarTunables.metalList")
+
     /// What a workspace row's name says: the workspace (the default), a breadcrumb to its focused
     /// tab, the focused tab alone, or every tab (Leo 2026-10-26, `SidebarRowTitleMode`).
     public static let rowTitle = Tunable<SidebarRowTitleMode>.choice(
@@ -254,6 +261,7 @@ public nonisolated enum SidebarTunables {
             laneFixture.descriptor,
             nowLine.descriptor,
             multiView.descriptor,
+            metalList.descriptor,
             NotificationBadgeLook.tunable.descriptor,
             NotificationIconLook.tunable.descriptor,
             presenceDots.descriptor,
