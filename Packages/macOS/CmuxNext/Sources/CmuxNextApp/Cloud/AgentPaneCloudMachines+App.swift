@@ -15,7 +15,8 @@ extension AgentPaneCloudMachines {
         let session = CloudClassicAppWiring.sessionFactory(
             vms: classic, binary: services.cloud.binary, pathsRoot: services.cloud.paths.root,
             deviceFingerprint: { try await services.cloud.installID() }, deviceName: CloudService.deviceName,
-            mainWork: services.mainWork, existing: { services.machines.classicSession($0) }, add: { services.machines.add($0) })
+            makeDaemon: { DaemonService(machineID: $0.id, echoesPlacementShift: true, mainWork: services.mainWork) },
+            existing: { services.machines.classicSession($0) }, add: { services.machines.add($0) })
         self.classic = CloudClassicAppWiring.actions(
             vms: classic, session: session,
             op: { [weak services] method, params, requestID, auth in

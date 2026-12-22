@@ -13,13 +13,14 @@ public struct CloudClassicAppWiring {
     public static func sessionFactory(
         vms: CloudClassicVMs, binary: URL?, pathsRoot: URL,
         deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String,
-        mainWork: MainWorkScheduler, existing: @escaping (String) -> ClassicCloudMachineSession?, add: @escaping (ClassicCloudMachineSession) -> Void
+        makeDaemon: @escaping (CloudClassicVMs.VM) -> DaemonService,
+        existing: @escaping (String) -> ClassicCloudMachineSession?, add: @escaping (ClassicCloudMachineSession) -> Void
     ) -> (CloudClassicVMs.VM) -> ClassicCloudMachineSession? {
         { vm in
             guard let binary else { return nil }
             if let session = existing(vm.id) { session.update(vm); return session }
             let session = ClassicCloudMachineSession(vm: vm, vms: vms, binary: binary, pathsRoot: pathsRoot,
-                                                     deviceFingerprint: deviceFingerprint, deviceName: deviceName, mainWork: mainWork)
+                                                     daemon: makeDaemon(vm), deviceFingerprint: deviceFingerprint, deviceName: deviceName)
             add(session)
             return session
         }
