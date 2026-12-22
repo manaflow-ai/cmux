@@ -450,7 +450,7 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
 
         /// Waits after the `attempt`th failure in a row: 1, 2, 4, 8, 16, then every 30 s.
         static func retryDelay(attempt: Int) -> Duration {
-            attempt <= 0 ? .seconds(1) : chiefRetryDelay(afterFailures: UInt32(clamping: attempt))
+            ChiefRetryPolicy.cloud.delay(attempt: attempt)
         }
 
         /// How long a welcomed socket stays open before its end dials again from the backoff's start.

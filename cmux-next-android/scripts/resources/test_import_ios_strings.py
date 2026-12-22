@@ -70,6 +70,19 @@ class ImportTests(unittest.TestCase):
             self.assertEqual([row["name"] for row in rows], ["ios_agentchat_mobile_agentchat_menu_copylink"])
             self.assertEqual(rows[0]["values"]["fr"], "AgentChat")
 
+    def test_settings_keeps_diagnostics_label_when_onboarding_uses_the_same_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Sources"
+            for module, key in (("Settings", "mobile.diagnostics.share"), ("Onboarding", "onboarding.diagnostics.switch")):
+                path = source / ("CmuxMobile" + module) / "Resources"
+                path.mkdir(parents=True)
+                values = {lang: "Share diagnostics" if lang == "en" else module for lang in importer.LOCALES}
+                (path / "Localizable.xcstrings").write_text(json.dumps(catalog({key: values})))
+            rows, skipped = importer.collect(source)
+            self.assertEqual(skipped["ambiguous"], 1)
+            self.assertEqual([row["name"] for row in rows], ["ios_settings_mobile_diagnostics_share"])
+            self.assertEqual(rows[0]["values"]["fr"], "Settings")
+
     def test_placeholder_signatures_must_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "Sources" / "CmuxMobileChief" / "Resources"

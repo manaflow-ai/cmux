@@ -50,6 +50,24 @@ class AgentHistoryTest {
     }
 
     @Test
+    fun longTurnReassemblesAcrossThreePagesWhileNewMessagesArrive() = runBlocking {
+        val history = AgentHistory("s", AgentPage(listOf(prompt(7, "B"), chunk(8, "new")), 7))
+        history.prepend(AgentPage(listOf(chunk(5, "the "), chunk(6, "end")), 5))
+        assertEquals(listOf("the end", "Prompt B", "new"), history.rows().map { it.text })
+        assertTrue(history.append(chunk(9, " message")))
+        history.prepend(AgentPage(listOf(chunk(3, "through "), chunk(4, "to ")), 3))
+        assertTrue(history.hasEarlier)
+        assertEquals(listOf("through to the end", "Prompt B", "new message"), history.rows().map { it.text })
+
+        history.prepend(AgentPage(listOf(prompt(1, "A"), chunk(2, "Read ")), null))
+        val rows = history.rows()
+        assertEquals(listOf("Prompt A", "Read through to the end", "Prompt B", "new message"), rows.map { it.text })
+        assertEquals(listOf("A", "A", "B", "B"), rows.map { it.turnId })
+        assertEquals(9L, history.cursor)
+        assertFalse(history.hasEarlier)
+    }
+
+    @Test
     fun attachStatusAndAnOlderPendingRequestAreAppliedBeforeItsDecision() {
         val history = AgentHistory("s", AgentPage(emptyList(), null))
         history.attached(JSONObject("""{"status":"idle","pending":[{"permissionId":"p",

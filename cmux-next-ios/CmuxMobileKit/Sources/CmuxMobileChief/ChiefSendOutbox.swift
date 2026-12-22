@@ -9,13 +9,26 @@ import CmuxMobileLinkFFI
 /// Chief's sends, engine refreshes and reconnects share the same backoff after
 /// the first failure. Callers decide which failures are transient and when
 /// to restart the count. A cloud socket also makes one earlier retry at 1 s.
-func chiefRetryDelay(afterFailures failures: UInt32) -> Duration {
-    #if os(iOS)
-    return .milliseconds(retryDelayMs(failures: failures))
-    #else
-    // The macOS SwiftPM test host does not link the iOS framework.
-    return failures >= 5 ? .seconds(30) : .seconds(1 << max(1, failures))
-    #endif
+enum ChiefRetryPolicy: Sendable {
+    case engine, cloud
+
+    nonisolated func delay(attempt: Int) -> Duration {
+        let failures: UInt32
+        switch self {
+        case .engine:
+            // Engine attempts start at zero. Rust counts failed reads from one.
+            failures = UInt32(clamping: UInt(max(0, attempt)) + 1)
+        case .cloud:
+            guard attempt > 0 else { return .seconds(1) }
+            failures = UInt32(clamping: attempt)
+        }
+        #if os(iOS)
+        return .milliseconds(retryDelayMs(failures: failures))
+        #else
+        // The macOS SwiftPM test host does not link the iOS framework.
+        return failures >= 5 ? .seconds(30) : .seconds(1 << failures)
+        #endif
+    }
 }
 
 /// Chief's outbox (cmux-next-ios T23): a message sent while the link to the Mac drops or

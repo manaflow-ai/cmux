@@ -56,7 +56,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 |---|---|---|---|---|
 | TE-01 | Terminal attach | Attach/new session, reconnect, closed-under-you, stale/remote session, permission/refusal | `CmuxMobileLive/DaemonTerminalSession.swift`, `CmuxMobileLive/DaemonTerminalEvents.swift` | In progress |
 | TE-02 | Ghostty rendering | ANSI/UTF-8, colors/theme, cursor, selection, links, scrollback, alternate screen, wide grid | `CmuxMobileShell/GhosttyTerminalTabContent.swift`, `CmuxMobileLive/TerminalFeed.swift`, `CmuxMobileLive/TerminalOutputLane.swift`, `CmuxMobileModel/TerminalSizing.swift` | In progress |
-| TE-03 | Terminal input | Key events, IME, paste, interrupt, Return, composing text, predictive echo, typing while streaming | `CmuxMobileTerminal/`, `UITests/TerminalPasteKeyUITests.swift`, `UITests/TerminalTypingWhileStreamingUITests.swift`, `UITests/TerminalComposerEmptyReturnUITests.swift` | In progress |
+| TE-03 | Terminal input | Key events, selected third-party IME, paste, interrupt, Return, composing text, predictive echo, typing while streaming | `CmuxMobileTerminal/`, `UITests/TerminalPasteKeyUITests.swift`, `UITests/TerminalTypingWhileStreamingUITests.swift`, `UITests/TerminalComposerEmptyReturnUITests.swift` | In progress |
 | TE-04 | Composer | Empty/typed, multiline growth, scroll draft, send/stop, keyboard pin, attachments, plus menu, mic/voice | `CmuxMobileTerminal/Composer/TerminalComposer.swift`, `UITests/TerminalComposerDockUITests.swift`, `CmuxMobileAgentChat/ChatComposer.swift`, `CmuxMobileDesign/ComposerReturnPolicy.swift`, `UITests/TerminalComposerAlwaysUITests.swift`, `UITests/TerminalComposerBarUITests.swift` | In progress |
 | TE-05 | Key bar | Custom keys, horizontal scroll, edge fades, customize editor, row height, keyboard toggle | `CmuxMobileTerminal/KeyBar/KeyBarLayout.swift`, `UITests/KeyBarCustomizeUITests.swift`, `UITests/TerminalKeyRowEdgesUITests.swift` | In progress |
 | TE-06 | Joystick and controls | TUI joystick, arrow/escape/tab/control keys, keyboard toggle, toolbar sizing | `CmuxMobileTerminal/KeyBar/Joystick.swift`, `UITests/GridControls.swift`, `UITests/TerminalTUITabCaptureUITests.swift` | In progress |
@@ -76,7 +76,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 | AC-04 | Tool calls | Read/edit/write/bash/search/web/task/todo/MCP rows, expanded/collapsed, output cut, images, failure | `CmuxMobileAgentChat/ToolViews.swift`, `CmuxMobileAgentChat/MacToolRun.swift`, `CmuxMobileAgentChat/ToolOutputCut.swift`, `UITests/AgentToolOutputParityUITests.swift` | In progress |
 | AC-05 | Approval and questions | Permission card, allow/deny, question options, free text, Face ID/push, answered summary | `CmuxMobileAgentChat/AgentIncoming.swift`, `CmuxMobileAgentChat/ChatPolishModel.swift`, `CmuxMobileAgentChat/NextStepAsk.swift`, `CmuxMobileAgentChat/QuestionDrafts.swift` | In progress |
 | AC-06 | Composer | Draft, send, stop, return policy, model pill, plus menu, files/photos, plan/permission/commands, voice | `CmuxMobileAgentChat/ChatComposer.swift`, `CmuxMobileAgentChat/ChatCommandViews.swift`, `CmuxMobileAgentChat/PlanMode.swift` | In progress |
-| AC-07 | Chat navigation | Find bar, jump bottom, scroll-to-top, older-page paging, new-message pill, keyboard dock, interactive dismissal | `CmuxMobileAgentChat/AgentChatFindBar.swift`, `CmuxMobileAgentChat/ChatJumpTop.swift`, `CmuxMobileAgentChat/ChatTranscriptList.swift`, `CmuxMobileAgentChat/ChatKeyboardDock.swift` | In progress |
+| AC-07 | Chat navigation | Find bar, jump bottom, scroll-to-top, older pages, prompt-first loading and missing steps within long turns, new-message pill, keyboard dock, interactive dismissal | `CmuxMobileAgentChat/AgentChatFindBar.swift`, `CmuxMobileAgentChat/ChatJumpTop.swift`, `CmuxMobileAgentChat/ChatTranscriptList.swift`, `CmuxMobileAgentChat/ChatKeyboardDock.swift`, `CmuxMobileLive/AcpmuxSessionSource+LongTurn.swift`, `CmuxMobileLive/AcpmuxSessionSource+TurnStart.swift` | In progress |
 | AC-08 | Chat actions | Copy, share, retry, more menu, audit copy, reply thread, select text, zoom, link routing | `CmuxMobileAgentChat/ChatNativeRowActions.swift`, `CmuxMobileAgentChat/ChatLinkRouter.swift`, `CmuxMobileAgentChat/TranscriptZoomHold.swift`, `UITests/ReplyThreadUITests.swift` | In progress |
 | AC-09 | Agent lifecycle | Start/send-on-send, stop, reconnect, reattach, subagents, compaction, checkpoints, session meters | `CmuxMobileAgentChat/AgentChatStore.swift`, `CmuxMobileModel/AgentChatLauncher.swift`, `CmuxMobileLive/ChatReattachTimeline.swift`, `CmuxMobileAgentChat/Subagents.swift`, `CmuxMobileAgentChat/SessionMeters.swift` | In progress |
 | AC-10 | Agent voice | Voice mode, spoken response, recording/transcription state, call bar | `CmuxMobileAgentChat/AgentChatVoiceSource.swift`, `CmuxMobileVoice/AgentVoiceBar.swift`, `CmuxMobileVoice/ChiefVoiceController.swift` | In progress |
@@ -91,7 +91,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 | CH-04 | Chief streaming | Live answer, markdown, code, tables, images/video, stop/retry/failure, outbox | `CmuxMobileChief/ChiefLive.swift`, `CmuxMobileChief/ChiefWire.swift`, `CmuxMobileChief/ChiefSendOutbox.swift` | In progress |
 | CH-05 | Chief questions/consent | AI consent and provider selection, plain question prompts in the transcript, ordinary chat replies, no question bar, slash skills, plan and quick actions | `CmuxMobileChief/ChiefAIConsent.swift`, `CmuxMobileChief/ChiefWire.swift`, `CmuxMobileChief/ChiefFailure.swift`, `CmuxMobileChief/ChiefQuestions.swift`, `CmuxMobileChief/ChiefSlashSkills.swift`, `CmuxMobileChief/ChiefPageMenu.swift` | In progress |
 | CH-06 | Chief computer | Gated Computer card, asleep, waking, unavailable and view-only video. Mac tools stay scoped to the active Chief | `CmuxMobileChief/ChiefComputer.swift`, `CmuxMobileChief/ChiefComputerCard.swift` | In progress |
-| CH-07 | Chief media | Attachments, photo bytes, local video, playback and preview, upload/read by hash | `CmuxMobileChief/ChiefAttachmentBytes.swift`, `CmuxMobileChief/ChiefLocalVideo.swift`, `CmuxMobileChief/ChiefDaemonBackend.swift` | In progress |
+| CH-07 | Chief media | Attachments, photo bytes, local video, playback and preview, streaming and seeking large videos, upload/read by hash | `CmuxMobileChief/ChiefAttachmentBytes.swift`, `CmuxMobileChief/ChiefLocalVideo.swift`, `CmuxMobileArtifacts/LinkFileVideoStream.swift`, `CmuxMobileChief/ChiefDaemonBackend.swift` | In progress |
 | CH-08 | Cloud chats | Hidden while CloudGate is off. Machines, detail, connection states, cloud chat list, snapshots, plan | `CmuxMobileShell/CloudChatsScreen.swift`, `CmuxMobileChief/CloudMachinesScreen.swift` | In progress |
 | CH-09 | Cloud automations | Hidden while CloudGate is off. Automations list and detail, alerts, actions, GitHub connect | `CmuxMobileChief/CloudAutomationsScreen.swift`, `CmuxMobileChief/CloudAutomations.swift`, `CmuxMobileChief/GitHubConnect.swift` | In progress |
 | CH-10 | Chief voice | Ready, connecting, listening, speaking, muted, ended, toolbox, text, denied microphone, key, model, usage limit and changed conversation | `CmuxMobileVoice/ChiefCallScreen.swift`, `CmuxMobileVoice/ChiefLiveCall.swift`, `CmuxMobileVoice/ChiefCallToolbox.swift` | In progress |
@@ -112,7 +112,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 
 | ID | Surface / flow | Required states and behavior | Source | Android |
 |---|---|---|---|---|
-| BR-01 | Native browser | URL/address, navigation/back/forward/reload, sign-in consent, localhost forwarding, file URLs | `CmuxMobileWorkspaces/NativeBrowserPage.swift`, `CmuxMobileWorkspaces/BrowserTab.swift`, `CmuxMobileBrowserStream/LocalhostForwarder.swift`, browser UI tests | In progress |
+| BR-01 | Native browser | URL/address, navigation/back/forward/reload, sign-in consent, localhost forwarding, Mac file URLs, linked assets and media ranges | `CmuxMobileWorkspaces/NativeBrowserPage.swift`, `CmuxMobileWorkspaces/BrowserTab.swift`, `CmuxMobileBrowserStream/LocalhostForwarder.swift`, `CmuxMobileWorkspaces/MacFileScheme.swift`, browser UI tests | In progress |
 | BR-02 | Native browser gestures | History swipe, pinch zoom, find, keyboard/address row, bottom row tab switching | `UITests/BrowserPinchZoomUITests.swift`, `CmuxMobileWorkspaces/BrowserBottomRow.swift`, `CmuxMobileBrowserStream/StreamedBrowserFind.swift` | In progress |
 | BR-03 | Streamed browser | WebRTC/Annex-B video, remote input, keys, find, directory, localhost gate, stall/error/reconnect | `CmuxMobileBrowserStream/StreamedBrowserPage.swift`, `CmuxMobileBrowserStream/StreamedBrowserModel.swift`, `CmuxMobileBrowserStream/RemoteBrowserWire.swift`, `CmuxMobileBrowserStream/BrowserVideoDecoder.swift` | In progress |
 | BR-04 | Cloud desktop | Hidden while CloudGate is off. View-only desktop over the paired Mac, orientation, connection, refusal, retry | `CmuxMobileBrowserStream/StreamedCloudDesktop.swift`, `CmuxMobileChief/ChiefComputer.swift`, `CmuxMobileModel/CloudGate.swift` | In progress |
@@ -210,6 +210,14 @@ The Android timeline currently captures local demo counters. Live link telemetry
 also needs verification. The guarded Cloud surfaces use isolated demo states.
 Production comparisons must also show that the gate hides their entry points.
 
+Several comparisons still need more than the linked tests cover.
+
+- Long turns reconstruct from successive pages. Fetching the prompt before the missing middle, loading the middle inside the fold, reconnecting mid-read and meeting the iOS latency targets remain open.
+- The Android browser reads a single UTF-8 document up to 24 MiB. The Mac file corpus also covers larger documents, other encodings, linked resources and range reads.
+- Terminal tests exercise composition and committed text. A device with a third-party keyboard selected still needs to confirm that tapping the grid retains that keyboard.
+- Chief resumes interrupted attachment downloads and plays complete files. Playback and seeking before download completion for videos above 4 MiB remain open.
+- The menu snapshot assertion covers stable rows. The inline task composer's menus need a separate check while agents update.
+
 | iOS flow | Contract | Android tests |
 |---|---|---|
 | `adaptive-workspaces` | WS-05 | `WorkspacePresentationTest#foldUnfoldPreservesDetailAndNeverHidesBothColumns` |
@@ -241,6 +249,8 @@ Production comparisons must also show that the gate hides their entry points.
 | `chat-indicator-whole-chat` | AC-07 | `AgentReadingTest#indicatorTraversesAllRowsAndTracksTheComposerViewport AgentReadingDeviceTest#thumbSeeksBothWaysWithoutOpeningAnotherWorkspaceTab` |
 | `chat-jump-top-lands` | AC-07 | `AgentReadingDeviceTest#jumpStopsOnVisitedPageAndAnExplicitOlderReadAdvancesIt` |
 | `chat-links-open` | AC-08 | `AgentRowsDeviceTest#linksUseWebHandlerRustNavigationAndArtifactReview AgentMarkdownTest#transcriptTextCannotAccessAndroidFilesOrLaunchArbitraryIntents` |
+| `chat-long-turn-middle` | AC-07 | `AgentHistoryTest#longTurnReassemblesAcrossThreePagesWhileNewMessagesArrive AgentHistoryTest#pagingSkipsJoinedChunksAndRefusesAStuckCursor` |
+| `chat-long-turn-older-page` | AC-07 | `AgentHistoryTest#longTurnReassemblesAcrossThreePagesWhileNewMessagesArrive AgentReadingDeviceTest#jumpStopsOnVisitedPageAndAnExplicitOlderReadAdvancesIt` |
 | `chat-mac-look` | AC-03 | `AgentRowsDeviceTest#transcriptUsesPhoneGroundInBothAppearances` |
 | `chat-polish-sender-copy-press` | AC-08 | `AgentRowsDeviceTest#senderOccursOnceAndCopyGlyphReturnsToRest AgentRowsDeviceTest#pressingToolDisclosureDoesNotWashTheRow` |
 | `chat-read-on-phone-seen` | AC-09 | `AgentReadingTest#hiddenPausedScrolledAndDisconnectedFacesDoNotAcknowledge` |
@@ -305,6 +315,7 @@ Production comparisons must also show that the gate hides their entry points.
 | `list-refresh-wheel-only` | GE-08 | `WorkspacePullRefreshDeviceTest#heldPullShowsOneBareWheelThenRestoresTheFirstRow WorkspacePullRefreshDeviceTest#shortCancelledPullRestoresListWithoutArming` |
 | `mac-folder-access` | SE-08 | `WorkspaceFoldersDeviceTest#firstUseShowsProtectedAndHiddenItems SettingsAccountTest#folderExceptionsAlwaysOverrideGlobalPermission WorkspaceFoldersDeviceTest#deniedAccessKeepsTypedPathWithoutBrowsing` |
 | `mac-offline-reasons` | WS-01 | `WorkspaceMacStartTest#reasonFromPresenceSelectsSpecificOfflineCopyWithoutGuessingSleep IdentityPresenceWireTest#asleepOverridesAnOpenSocketAndLastSeenTakesPriority IdentityPresenceWireTest#standbyOnlyKeepsAnOfflineReasonWhenRelevant` |
+| `mac-file-page-whole` | BR-01 | `BrowserFileTest#handlesOldAndNewHeadersAndSplitUnicode BrowserFileTest#rejectsOtherHostsAndAmbiguousPaths BrowserFileTest#requiresExactlyThePromisedUtf8Bytes` |
 | `mac-start-from-phone` | WS-04 | `WorkspaceMacStartTest#wakeOnlyForStandbyAndOnlyPresenceConfirmsSuccess WorkspaceMacStartWireTest#wakeMatchesThePairedIdentityProofAndIosVector` |
 | `new-message-bar-on-keyboard` | CH-03 | `ChiefHomeDeviceTest#newMessageBarStaysAboveKeyboard` |
 | `new-message-scroll-edge` | CH-03 | `ChiefHomeDeviceTest#newMessageScrollEdges` |
@@ -365,12 +376,14 @@ Production comparisons must also show that the gate hides their entry points.
 | `terminal-size-claim-release` | TE-07 | `TerminalProtocolTest#backgroundAndLockReleaseTheClaimAndResumeReclaims` |
 | `terminal-size-steady-under-output` | TE-07 | `TerminalSizeDeviceTest#gridIsSteadyWhileOutputAdvances` |
 | `terminal-size-yields-every-leave` | TE-07 | `TerminalProtocolTest#onlyTheVisibleFocusedTerminalFaceCanClaim` |
+| `terminal-third-party-keyboard` | TE-03 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty TerminalControlsTest#committedTextArrivesExactlyOnceEvenWhenImeFinishesImmediatelyAfterCommit` |
 | `terminal-tui-keyboard-resize` | TE-07 | `TerminalSizeDeviceTest#tuiResizesOncePerKeyboardToggle` |
 | `terminal-tui-line-scroll-and-input` | TE-06 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty` |
 | `terminals-after-mac-reregisters` | TE-01 | `TerminalProtocolTest#aReregisteredMacCannotUseAnOfflineMacsSlot` |
 | `top-bar-scroll-edge` | GE-04 | `ChiefGestureDeviceTest#transcriptScrollsBehindTheFixedHeaderInBothDirections` |
 | `top-scroll-edge` | GE-04 | `ChiefGestureDeviceTest#transcriptScrollsBehindTheFixedHeaderInBothDirections` |
 | `updating-top-toast` | WS-01 | `WorkspacePresentationTest#updatingWaitsTenSecondsAndYieldsToConnectionOrPull` |
+| `video-streaming` | CH-07 | `ChiefMediaReadTest#linkLossResumesFromVerifiedLength ChiefMediaReadTest#posterIsReadByOriginalHashAndVerifiedByItsOwnDigest ChiefMediaDeviceTest#videoPlaysAndReturnsToPoster` |
 | `whole-list-in-pages` | RU-06 | `LiveSessionTest#pagingUsesHostCursorAndCatchesUpBeforePublishing` |
 | `window-home-not-a-workspace` | WS-01 | `WorkspaceDaemonTest#windowHomeNotAWorkspace` |
 | `workspace-edge-back-swipe` | WS-10 | `WorkspaceTabsTest#pageRespectsTerminalControlsAndRemoteContent WorkspaceTabsEdgeTest#edgeBackOwnsOnlyLeadingStripAndOutwardMotion WorkspaceTabsEdgeTest#edgeBackRejectsUnavailableAndVerticalOrInwardDrags` |
