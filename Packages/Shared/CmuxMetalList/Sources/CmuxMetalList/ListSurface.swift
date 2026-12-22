@@ -175,10 +175,9 @@ public final class ListSurface {
     }
 
     /// A frame the renderer took found no drawable to draw into: the screen still shows the frame before it, and the
-    /// engine had marked it drawn, so nothing would draw it again until the next change. It is due again. With the
-    /// frames drawn off the main thread (2ccd449f) the bench's still of a pose that scrolled back to the top kept the
-    /// frame before the scroll, rows 4 pt up (pins still on cmux23, r19: 13.8% of pixels over 8, 0.16% in r16). A list
-    /// with no size draws nothing, and is not asked again.
+    /// engine had marked it drawn, so nothing would draw it again until the next change. It is due again. (The r19
+    /// pins still, rows 4 pt up, was a probe eating the due frame, `ListLayoutEngine.probeFrame`, not a lost one.) A
+    /// list with no size draws nothing, and is not asked again.
     func frameLost(_ frame: ListFrame) {
         framesLost += 1
         guard frame.viewportSize.width > 0, frame.viewportSize.height > 0 else { return }
