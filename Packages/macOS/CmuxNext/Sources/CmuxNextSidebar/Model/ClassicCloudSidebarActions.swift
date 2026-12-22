@@ -1,10 +1,9 @@
 /// Offline machines can have no children until the first successful handshake.
 /// Only intercept Classic headers and their add button. Live lists still fold normally.
 @MainActor
-public struct ClassicCloudSidebarActions {
-    public init() {}
-    public static func header(_ initial: SidebarMachine, status: String) -> SidebarMachine {
-        var machine = initial
+extension SidebarMachine {
+    public func classicHeader(status: String) -> SidebarMachine {
+        var machine = self
         machine.isClassicCloud = true
         switch status {
         case "failed": machine.status = .failed
@@ -14,8 +13,15 @@ public struct ClassicCloudSidebarActions {
         }
         return machine
     }
+}
 
-    public static func handler(model: SidebarModel, fallback: @escaping (SidebarIntent) -> Void,
+@MainActor
+public struct ClassicCloudSidebarActions {
+    private let model: SidebarModel
+
+    public init(model: SidebarModel) { self.model = model }
+
+    public func classicIntentHandler(fallback: @escaping (SidebarIntent) -> Void,
                                open: @escaping @MainActor (String, Bool) async -> Void) -> (SidebarIntent) -> Void {
         var opening = Set<MachineID>()
         return { [weak model] intent in
