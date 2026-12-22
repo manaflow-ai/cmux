@@ -158,12 +158,6 @@ package final class HibernationSnapshots {
         missing[pictured == nil ? "no_leave_picture" : pictured == current ? "leave_picture_evicted" : "url_moved", default: 0] += 1
     }
 
-    /// The store's `debug.surfaces` fields.
-    package var json: [String: JSONValue] {
-        ["snapshots": JSONValue(count), "snapshot_bytes": JSONValue(totalBytes), "snapshot_memory_bytes": JSONValue(memoryBytes),
-         "snapshot_evicted": JSONValue(evicted), "snapshot_missing": .object(missing.mapValues { JSONValue($0) })]
-    }
-
     /// Returns once every file write and deletion started so far is done (tests).
     package func settled() async {
         while let task = pending.values.first { await task.value }
