@@ -11,12 +11,17 @@ import Foundation
 // A workspace row draws its workspace and its row (the row is in the Metal row's hash, so the engine lays out a changed
 // one itself), whether it is among the selected or on-screen workspaces, and a few things that hold for the whole list.
 // Everything else it shows (hover, selection, rename, the card's riders) reaches the Metal list as `rowsChanged` or
-// `statesChanged`. Headers and the other rows roll up state their row does not hold (a group's members): they lay out
-// again on every apply, as before.
+// `statesChanged`. A group header rolls up its members: its inputs are what it shows of them (`GroupHeaderRowView.Content`),
+// so a member's tick that changes no header's mark lays out no header. The other rows lay out again on every apply.
 extension SidebarMetalList {
     /// What `key`'s drawing reads from the model besides its layout row, as `SidebarListView.configure` reads it; nil
     /// for a row that is laid out again on every apply.
     func inputs(of key: SidebarRowKey, in list: SidebarListView) -> Int? {
+        if case let .group(id) = key {
+            // A header rolls up its members: what it shows of them is in its look, worked out as `configure` does.
+            guard let row = list.displayed.row(for: key), let look = list.groupHeaderLook(id, row: row) else { return nil }
+            return look.content(row: row).hashValue
+        }
         guard case let .workspace(id) = key, let workspace = list.workspaces[id] else { return nil }
         var hasher = Hasher()
         hasher.combine(workspace)
@@ -69,8 +74,8 @@ extension SidebarMetalList {
         return marks
     }
 
-    /// The rows an apply changed the drawing of: the workspace rows drawn since whose inputs changed, and every held row
-    /// that is not a workspace. Nil when something the whole list reads changed: every row.
+    /// The rows an apply changed the drawing of: the workspace rows and group headers drawn since whose inputs changed,
+    /// and every other held row. Nil when something the whole list reads changed: every row.
     func rereadRows(_ list: SidebarListView) -> Set<String>? {
         let whole = listInputs(list)
         guard whole == drawnListInputs else {
@@ -82,10 +87,7 @@ extension SidebarMetalList {
         for (key, drawn) in drawnInputs where inputs(of: key, in: list) != drawn { ids.insert(SidebarMetalRow.id(key)) }
         let layout = list.displayed
         let held = self.held.rows.clamped(to: 0..<layout.rows.count)
-        for row in layout.rows[held] {
-            if case .workspace = row.key { continue }
-            ids.insert(SidebarMetalRow.id(row.key))
-        }
+        for row in layout.rows[held] where drawnInputs[row.key] == nil { ids.insert(SidebarMetalRow.id(row.key)) }
         return ids
     }
 

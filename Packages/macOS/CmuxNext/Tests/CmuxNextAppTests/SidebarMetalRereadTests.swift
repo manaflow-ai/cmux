@@ -6,7 +6,7 @@ import Metal
 import Testing
 
 /// An apply lays out again only the Metal rows whose drawing reads what changed (`SidebarMetalList+Reread`): the
-/// workspace that changed, and the headers, which roll up their members. Every other row keeps its drawing.
+/// workspace that changed, and a group header whose roll-up of its members changed. Every other row keeps its drawing.
 ///
 /// Regression: every apply laid out every row on screen again (each a template configured, displayed and compiled), so
 /// 50 rows streaming cost the main thread 12 ms per frame at p95 against 7 ms for today's views (list bench, cmux23).
@@ -25,9 +25,10 @@ struct SidebarMetalRereadTests {
         let w5 = SidebarRowKey.workspace(WorkspaceID("w5"))
         let drawn = try #require(metal.drawnInputs[w5], "w5 was not drawn")
         let visible = metal.view.engine.lastFrame.rows.count
-        let visibleHeaders = metal.view.engine.lastFrame.rows.filter { !$0.id.hasPrefix("w:") }.count
+        // Rows with no inputs of their own (not a workspace or a group header) lay out again on every apply.
+        let visibleHeaders = metal.view.engine.lastFrame.rows.filter { !$0.id.hasPrefix("w:") && !$0.id.hasPrefix("g:") }.count
 
-        // The same model applied again: only the headers lay out again.
+        // The same model applied again: only the rows with no inputs lay out again.
         var before = metal.view.engine.counters.rowsLaidOut
         _ = run.list.showModelChange(animates: false)
         metal.flush()
@@ -35,7 +36,7 @@ struct SidebarMetalRereadTests {
         let unchanged = metal.view.engine.counters.rowsLaidOut - before
         #expect(unchanged <= visibleHeaders, "an apply with no change laid out \(unchanged) rows (\(visibleHeaders) headers shown)")
 
-        // One workspace renamed: it lays out again with its new title, and the headers; no other workspace row.
+        // One workspace renamed: it lays out again with its new title; no other workspace row or group header.
         var sections = run.list.model.sections
         let index = try #require(sections[0].nodes.firstIndex { if case let .workspace(ws) = $0 { ws.id == WorkspaceID("w5") } else { false } })
         sections[0].nodes[index] = .workspace(SidebarWorkspace(id: WorkspaceID("w5"), title: "w5 renamed"))
@@ -50,6 +51,41 @@ struct SidebarMetalRereadTests {
         #expect(renamed >= 1, "the renamed row did not lay out again")
         #expect(renamed <= visibleHeaders + 1, "a rename laid out \(renamed) of \(visible) rows (\(visibleHeaders) headers shown)")
         print("METALREREAD visible=\(visible) headers=\(visibleHeaders) unchanged=\(unchanged) renamed=\(renamed)")
+    }
+
+    /// A group header lays out again when what it shows of its members changes, not on every member's tick.
+    /// Regression: every apply laid out every header on screen (n500 stream CPU p95 old 3.6 ms, Metal 14.0 on cmux19).
+    @Test func aMemberTickLaysOutOnlyTheHeaderItChanges() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        func display(_ id: String) -> ListRowDisplay? { metal.view.engine.lastFrame.rows.first { $0.id == id }?.display }
+        func edit(_ group: String, _ member: String, _ change: (inout SidebarWorkspace) -> Void) throws {
+            var sections = run.list.model.sections
+            let at = try #require(sections[0].nodes.firstIndex { if case let .group(g) = $0 { g.id == GroupID(group) } else { false } })
+            guard case var .group(g) = sections[0].nodes[at] else { return }
+            let member = try #require(g.workspaces.firstIndex { $0.id == WorkspaceID(member) })
+            change(&g.workspaces[member])
+            sections[0].nodes[at] = .group(g)
+            run.list.model.sections = sections
+            _ = run.list.showModelChange(animates: false)
+            metal.flush()
+            _ = metal.view.surface.renderImage()
+        }
+        let open = try #require(display("g:g"), "the g header is not drawn")
+        let closed = try #require(display("g:c"), "the c header is not drawn")
+        let empty = try #require(display("g:e"), "the e header is not drawn")
+        #expect(metal.drawnInputs[.group(GroupID("c"))] != nil, "the c header was drawn with no inputs kept")
+
+        try edit("g", "m1") { $0.title = "m1 renamed" }
+        #expect(display("g:g") === open, "a member's new title laid out its group's header, which shows no titles")
+        #expect(display("g:c") === closed && display("g:e") === empty, "a member's new title laid out another group's header")
+
+        try edit("c", "c1") { $0.activity = .error }
+        #expect(display("g:c") !== closed, "a folded group's member failed and its header kept the mark it had")
+        #expect(display("g:g") === open && display("g:e") === empty, "a member's failure laid out another group's header")
     }
 
     /// A held drag over a collapsed group's header: the header lays out again with its drop fill (its mark,
