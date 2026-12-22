@@ -1227,6 +1227,13 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return TerminalTabCard.anchorOffset(model: model, insets: insets, pageWidth: pageWidth, visibleHeight: visibleHeight)
     }
 
+    /// Connected Devices… of the tab on screen (voice). False when it is no Mac terminal.
+    func showConnectedDevices(forTabID id: String) -> Bool {
+        guard let live = hosts[id]?.model.session as? DaemonTerminalSession, let macID = hostMacs[id], let show = showConnectedDevices else { return false }
+        show(live, macID)
+        return true
+    }
+
     func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] {
         let model = host(for: tab, in: workspace).model
         // The keyboard toggle and ^C live on the key bar, and Back leaves

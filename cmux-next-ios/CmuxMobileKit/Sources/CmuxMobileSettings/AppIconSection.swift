@@ -14,6 +14,7 @@ struct AppIconSection: View {
     var body: some View {
         Section {
             AppIconGrid(choices: AppIconChoice.allCases, store: store)
+                .settingsRow("appearance.appIcon")
         } header: {
             Text(verbatim: String(localized: "mobile.settings.appIcon.header", defaultValue: "App Icon", bundle: .module))
         } footer: {

@@ -39,6 +39,7 @@ struct HelpPage: View {
                 // version, a Mac chip and an install method, none of which an iPhone report has.
                 LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
                     .accessibilityIdentifier("settings.sendFeedback")
+                    .settingsRow("help.feedback")
             }
             Section {
                 DiagnosticsSharingRow()
@@ -51,6 +52,7 @@ struct HelpPage: View {
                         SettingsLabel("Diagnostic code", action: "number", value: codeCopied ? String(localized: "Copied") : code)
                     }
                     .accessibilityIdentifier("settings.diagnostics.code")
+                    .settingsRow("help.diagnostics")
                 }
                 CopyLogsRow()
             } header: {

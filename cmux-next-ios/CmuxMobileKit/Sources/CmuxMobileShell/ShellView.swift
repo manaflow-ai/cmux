@@ -461,6 +461,15 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
             }
             .onChange(of: voiceAccountID) { _, id in voice.install(accountID: id) }
+            #if DEBUG
+            // Voice control moves around the app and never speaks. One audio line at a time: it ends a call and
+            // voice mode as it starts, and either of them ends it.
+            .modifier(VoiceControlHost(shell: shell, endOtherAudio: { [call, voice] in
+                call.close()
+                voice.stop()
+            }))
+            .onChange(of: call.session != nil || voice.session != nil) { _, on in if on { VoiceControl.shared.stop() } }
+            #endif
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)

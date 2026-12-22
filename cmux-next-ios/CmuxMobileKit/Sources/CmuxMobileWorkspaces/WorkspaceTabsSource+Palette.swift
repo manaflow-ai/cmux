@@ -200,14 +200,16 @@ extension WorkspaceTabsSource {
 
     /// Goes to the tab the Mac's action would: the newest unread notification, or the agent
     /// prompted last, on any Mac of the active team; says why when there is none.
-    public func jump(_ kind: TabJump) {
-        guard let backend = attentionBackend else { return }
+    @discardableResult public func jump(_ kind: TabJump) -> Bool {
+        guard let backend = attentionBackend else { return false }
         let macs = Array(Set(store.activeWorkspaces.map(\.macID))).sorted()
         let place = kind == .unread ? backend.latestUnreadTab(on: macs) : backend.lastPromptedTab(on: macs)
         guard let place, store.workspace(id: place.workspaceID)?.tabStubs.contains(where: { $0.id == place.tabID }) == true else {
-            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt, symbol: ToastSymbol.info)
+            show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt, symbol: ToastSymbol.info)
+            return false
         }
         go(toTab: place.tabID, in: place.workspaceID)
+        return true
     }
 
     // MARK: New Tab from Text, Open Link

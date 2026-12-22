@@ -67,6 +67,25 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
     }
 }
 
+/// Turns voice control on, or off when it is on: it goes where you say and never talks back.
+struct ControlWithVoiceIntent: AppIntent {
+    static let title: LocalizedStringResource = "Control with Voice"
+    static let description = IntentDescription("Opens cmux and listens for where to go: a workspace, a tab, a setting. It never speaks.")
+    static let openAppWhenRun = true
+    /// Hidden for v1 (UnfinishedFeature.voiceControl), as the voice actions above.
+    #if DEBUG
+    static let isDiscoverable = true
+    #else
+    static let isDiscoverable = false
+    #endif
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        VoiceControlLauncher.shared.toggle()
+        return .result()
+    }
+}
+
 /// Message Chief from Shortcuts, Siri, Spotlight or the Action Button (the Mac's Message the
 /// Chief from Any App): opens cmux with a message to the Chief, the text (if any) in it, ready
 /// to send. Nothing is sent until the person taps Send.
@@ -113,6 +132,16 @@ struct CmuxMobileAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Voice Note for Chief",
             systemImageName: "waveform"
+        )
+        // Voice control is hidden for v1 (UnfinishedFeature.voiceControl).
+        AppShortcut(
+            intent: ControlWithVoiceIntent(),
+            phrases: [
+                "Control \(.applicationName) with my voice",
+                "Voice control in \(.applicationName)",
+            ],
+            shortTitle: "Control with Voice",
+            systemImageName: "mic.fill"
         )
         #endif
         AppShortcut(

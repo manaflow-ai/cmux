@@ -40,6 +40,8 @@ public final class AgentChatFind {
     @ObservationIgnored private var generation = 0
     /// The search running now (tests wait on it).
     @ObservationIgnored private(set) var pending: Task<Void, Never>?
+    /// The newest search has its answer (a refresh after it does not take that back).
+    @ObservationIgnored private var answered = false
     /// The newest transcript a refresh asked for while a search ran: searched once that one ends,
     /// so streamed output costs at most one search at a time, never one per chunk.
     @ObservationIgnored private var queuedRefresh: [AgentTurn]?
@@ -156,11 +158,19 @@ public final class AgentChatFind {
         // output that arrives while it runs is searched after it, so its reveal is never lost.
         queuedRefresh = nil
         busy = true
+        answered = false
         run(turns) { [weak self] found in
             guard let self else { return }
             self.apply(found, keeping: nil, reveal: true)
+            self.answered = true
             self.finished()
         }
+    }
+
+    /// Waits for the newest search's answer, a search that takes over meanwhile included. Never for the refreshes
+    /// after it: a chat that is streaming has always one more.
+    func answer() async {
+        while !answered, !Task.isCancelled, let search = pending { await search.value }
     }
 
     /// Searches again after the transcript changed: the count follows, the current match stays

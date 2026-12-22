@@ -73,5 +73,6 @@ extension DevSwitches {
         .terminalKnob,
         .tabsWorkspacesIcon,
         .tabsChiefMark,
+        .featuresVoiceControl,
     ]
 }

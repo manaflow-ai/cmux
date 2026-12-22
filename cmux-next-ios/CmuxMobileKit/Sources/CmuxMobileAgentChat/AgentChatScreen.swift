@@ -190,6 +190,16 @@ public final class AgentChatSurface {
         if turnNavigator == nil { turnNavigator = ChatTurnNavigator() }
         composerFocused = false
     }
+
+    /// The turn bar's Previous and Next Turn, the bar opened first when it is down.
+    public func stepTurn(forward: Bool, store: AgentChatStore) {
+        if turnNavigator == nil { openTurnNavigator() }
+        turnNavigator?.step(forward: forward, store: store, surface: self)
+    }
+
+    /// `/status`'s sheet.
+    public func openStatus() { showStatus = true }
+
     /// The earlier prompt in Edit and Resend's sheet (nil: closed).
     var editingEarlier: EarlierPromptEdit?
     /// What the chat's workspace tab does with it (fork into a new tab); nil for a chat
@@ -268,6 +278,22 @@ public final class AgentChatSurface {
         if find == nil { find = AgentChatFind() }
         composerFocused = false
         findFieldFocused = true
+    }
+
+    /// Find in Chat with `words` asked for already: the bar opens without the keyboard and the transcript goes to
+    /// the match. False when nothing in the chat matches.
+    public func openFind(_ words: String, in store: AgentChatStore) async -> Bool {
+        openFind()
+        findFieldFocused = false
+        guard let find else { return false }
+        find.query = words
+        find.search(Array(store.shownTurns))
+        // A bar that is up already searches the new words too: the newest search is the one that counts.
+        await find.answer()
+        guard !find.matches.isEmpty else { return false }
+        // The bar follows the matches once it is up, which this search can be ahead of.
+        revealFindMatch()
+        return true
     }
 
     /// Done: the bar closes and the marks go.
@@ -422,6 +448,21 @@ public final class AgentChatSurface {
     /// The jump circle was tapped while a jump to the top holds for the chat's first page: the hold ends.
     func cancelTopHold() {
         scroller?.cancelTopHold()
+    }
+
+    /// Jump to top: the chat's first message, once its first page is here.
+    public func scrollToTop(animated: Bool = true) {
+        scroller?.scrollTranscript(toTop: true, animated: animated)
+    }
+
+    /// Closes the panels over the chat (a pushed page, Files, Text and Width, Copy).
+    public func closeCovers() {
+        if parityRoute != nil { parityRoute = nil }
+        if diffRoute != nil { diffRoute = nil }
+        if showArtifacts { showArtifacts = false }
+        if showDisplaySettings { showDisplaySettings = false }
+        if showCopyChoices { showCopyChoices = false }
+        if showStatus { showStatus = false }
     }
 
     public func scrollToBottom(animated: Bool = true) {

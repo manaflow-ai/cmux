@@ -87,6 +87,7 @@ public struct ChiefHome: View {
                                 root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }))
             // The screen names the tab for VoiceOver and the back menu of what is pushed over it.
             .navigationTitle(String(localized: "Chief"))
+            .onAppear { ChiefPlaces.newMessage = { newMessage().present() } }
             .navigationDestination(for: ChiefRoute.self) { route in
                 // The other Chief (the Mac's while the Cloud Chief is the main one): the main one is the root.
                 let chief = sources.session(for: route.place)
@@ -177,6 +178,10 @@ public struct ChiefHome: View {
                 newMessage().present()
             },
         ]
+        if VoiceControlLauncher.shared.isOffered {
+            items.append(UIAction(title: String(localized: "mobile.chief.tab.voiceControl", defaultValue: "Control with Voice", bundle: .module),
+                                  image: UIImage(systemName: "waveform")) { _ in VoiceControlLauncher.shared.toggle() })
+        }
         // Each with its last message under the name, as in Conversations: two Chiefs may share a name.
         let chiefs = otherChiefs.map { other in
             UIAction(title: other.title, subtitle: other.preview.isEmpty ? nil : other.preview,

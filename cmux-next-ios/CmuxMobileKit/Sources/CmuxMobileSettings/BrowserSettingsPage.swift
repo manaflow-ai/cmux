@@ -34,7 +34,7 @@ struct BrowserSettingsPage: View {
                     .accessibilityIdentifier("settings.browser.openDefault.\(choice.rawValue)")
                 }
             } header: {
-                Text("Open New Pages")
+                Text("Open New Pages").id("browser.openNewPages")
             } footer: {
                 Text(verbatim: String(localized: "mobile.settings.browser.openDefaultFooter", defaultValue: "Every browser tab follows this, open ones too. A tab you move with Open on \(CmuxMobileDevice.name) or Mirror from Mac stays put.", bundle: .module))
             }
@@ -110,7 +110,7 @@ struct BrowserSettingsPage: View {
                 .accessibilityIdentifier("settings.browser.signIns.mac.\(mac.id)")
             }
         } header: {
-            Text("Sign-ins from Macs")
+            Text("Sign-ins from Macs").id("browser.signIns")
         } footer: {
             Text("A Mac's page that opens on this \(CmuxMobileDevice.name) can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
         }

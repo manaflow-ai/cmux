@@ -112,6 +112,7 @@ struct DevicesPage: View {
                         }
                     }
                     .accessibilityIdentifier("settings.scanMacCode")
+                    .settingsRow("devices.pair")
                 }
             } header: {
                 Text("Macs")

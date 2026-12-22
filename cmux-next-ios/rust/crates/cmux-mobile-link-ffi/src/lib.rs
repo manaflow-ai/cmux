@@ -32,6 +32,7 @@ mod terminal_chat;
 mod terminal_prediction;
 mod terminal_size_claim;
 mod vnc;
+mod voice_command;
 mod workspaces_list;
 
 pub use acpmux_stream::{ZstdStreamEncoder, ZstdStreamReader};

@@ -133,6 +133,7 @@ struct SessionTimelineRow: View {
             SettingsLabel(verbatim: "Session Timeline", value: model.value)
         }
         .accessibilityIdentifier("settings.developer.sessionTimeline")
+        .settingsRow("developer.sessionTimeline")
     }
 }
 

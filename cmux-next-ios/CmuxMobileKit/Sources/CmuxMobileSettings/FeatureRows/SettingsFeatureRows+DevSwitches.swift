@@ -10,6 +10,7 @@ extension SettingsFeatureRows {
                 SettingsLabel(verbatim: "Switches")
             }
             .accessibilityIdentifier("settings.developer.switches")
+            .settingsRow("developer.switches")
         )
     }
 }

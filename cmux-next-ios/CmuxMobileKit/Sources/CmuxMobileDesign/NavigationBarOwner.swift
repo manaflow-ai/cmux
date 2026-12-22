@@ -155,7 +155,7 @@ public final class NavigationTransitions {
     /// Each page's own bar state, as its owner last said it.
     private let bars = NSMapTable<UIViewController, NSNumber>.weakToStrongObjects()
 
-    func track(_ navigation: UINavigationController?) {
+    public func track(_ navigation: UINavigationController?) {
         guard let navigation, !stacks.contains(navigation) else { return }
         stacks.add(navigation)
     }

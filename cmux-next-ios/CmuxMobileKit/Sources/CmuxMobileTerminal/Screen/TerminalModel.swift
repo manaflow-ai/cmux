@@ -701,6 +701,18 @@ public final class TerminalModel {
         controller?.presentFind()
     }
 
+    /// Find… with `words` searched for already, without the keyboard. False when the terminal does not have them.
+    public func showFind(_ words: String) async -> Bool {
+        guard let controller else { return false }
+        findQuery = words
+        controller.presentFind(takingKeyboard: false)
+        await controller.findSearched(words)
+        return findCount > 0
+    }
+
+    /// Find is on and has a match to step from.
+    public var canStepFind: Bool { findActive && findCount > 0 }
+
     /// Hide Find Bar (the bar's close button, Escape).
     public func hideFind() {
         controller?.dismissFind()
@@ -715,11 +727,13 @@ public final class TerminalModel {
     var findSelected: Int?
     /// The bar's field holds the keyboard.
     var findFocused = false
+    /// The bar's field takes the keyboard as the bar opens.
+    var findTakesKeyboard = true
     /// Bumped to give the bar's field the keyboard.
     var findFocusRequest = 0
 
     /// The bar's arrows and Return.
-    func findStep(forward: Bool) {
+    public func findStep(forward: Bool) {
         controller?.findStep(forward: forward)
     }
 

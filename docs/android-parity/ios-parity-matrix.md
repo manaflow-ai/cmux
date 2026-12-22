@@ -394,6 +394,7 @@ Several comparisons still need more than the linked tests cover.
 | `top-scroll-edge` | GE-04 | `ChiefGestureDeviceTest#transcriptScrollsBehindTheFixedHeaderInBothDirections` |
 | `updating-top-toast` | WS-01 | `WorkspacePresentationTest#updatingWaitsTenSecondsAndYieldsToConnectionOrPull` |
 | `video-streaming` | CH-07 | `ChiefMediaReadTest#linkLossResumesFromVerifiedLength ChiefMediaReadTest#posterIsReadByOriginalHashAndVerifiedByItsOwnDigest ChiefMediaDeviceTest#videoPlaysAndReturnsToPoster` |
+| `voice-control-drives-the-app` | CH-10 | Missing |
 | `whole-list-in-pages` | RU-06 | `LiveSessionTest#pagingUsesHostCursorAndCatchesUpBeforePublishing` |
 | `window-home-not-a-workspace` | WS-01 | `WorkspaceDaemonTest#windowHomeNotAWorkspace` |
 | `workspace-edge-back-swipe` | WS-10 | `WorkspaceTabsTest#pageRespectsTerminalControlsAndRemoteContent WorkspaceTabsEdgeTest#edgeBackOwnsOnlyLeadingStripAndOutwardMotion WorkspaceTabsEdgeTest#edgeBackRejectsUnavailableAndVerticalOrInwardDrags` |

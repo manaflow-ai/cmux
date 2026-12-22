@@ -140,6 +140,25 @@ extension ConversationViewController {
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: !UIView.reducesMotion)
     }
 
+    /// Scrolls to the newest loaded message holding `words` (case and accents ignored). False when none does.
+    public func showMessage(containing words: String) -> Bool {
+        let match = store.messages.last { message in
+            message.text.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        guard let match else { return false }
+        let row = rows.last {
+            if case .message(let row) = $0 { row.message.id == match.id } else { false }
+        }
+        guard let row else { return false }
+        jumpToRow(row.id)
+        return true
+    }
+
+    /// Scrolls to the newest message, or to the oldest one loaded.
+    public func show(newest: Bool) {
+        if newest { jumpToNewest() } else if let first = rows.first { jumpToRow(first.id) }
+    }
+
     /// Lab hook: the catch-up arrow's state, `visible` / `hidden`.
     public var catchUpState: String { catchUpButton.isHidden || catchUpButton.alpha == 0 ? "hidden" : "visible" }
 

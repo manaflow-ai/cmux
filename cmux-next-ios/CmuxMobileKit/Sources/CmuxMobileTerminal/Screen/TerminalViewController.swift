@@ -4781,13 +4781,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // MARK: Find
 
     /// Find… (the page menu, Cmd-F).
-    func presentFind() {
+    func presentFind(takingKeyboard: Bool = true) {
         copyMode.exit()
         selection.clear()
         tuiSelection.clear()
         if !finder.isActive {
             findRestore = (composerPresented: model.composerPresented, terminalHadFocus: surface.isFirstResponder)
             finder.begin()
+            model.findTakesKeyboard = takingKeyboard
             model.findActive = true
             // The bar stands where the composer stands: a hidden toolbar or a closed composer opens.
             model.setChromeHidden(false)
@@ -4796,7 +4797,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // The last query, as the Mac's bar keeps it.
             if !model.findQuery.isEmpty { finder.search(model.findQuery) }
         }
-        model.findFocusRequest += 1
+        if takingKeyboard { model.findFocusRequest += 1 }
     }
 
     /// What Find took over, to give back when it ends.
@@ -4829,6 +4830,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func findQueryChanged(_ query: String) {
         guard finder.isActive else { return }
         finder.search(query)
+    }
+
+    /// Searches for `query` and waits for what it finds.
+    func findSearched(_ query: String) async {
+        findQueryChanged(query)
+        await finder.searched()
     }
 
     private func installFind() {

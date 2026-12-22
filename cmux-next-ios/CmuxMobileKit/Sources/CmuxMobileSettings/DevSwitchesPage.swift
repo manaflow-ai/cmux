@@ -17,7 +17,7 @@ struct DevSwitchesPage: View {
         List {
             Section {
                 ForEach(DevSwitches.all) { entry in
-                    DevSwitchRow(entry: entry)
+                    DevSwitchRow(entry: entry).settingsRow("switch.\(entry.name)")
                 }
             } footer: {
                 Text(verbatim: "Applies at once. From the Mac: cmux-next-ios/scripts/switch.sh set NAME VALUE --tag TAG, or open cmux-dev://switch?name=NAME&value=VALUE.")

@@ -18,6 +18,7 @@ private struct HorizontalTabsToggle: View {
             SettingsLabel("Horizontal tabs")
         }
         .accessibilityIdentifier("settings.horizontalTabs")
+        .settingsRow("general.horizontalTabs")
     }
 }
 #endif

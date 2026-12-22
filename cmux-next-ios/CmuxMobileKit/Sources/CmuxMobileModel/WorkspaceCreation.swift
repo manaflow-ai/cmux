@@ -693,6 +693,11 @@ public final class WorkspaceCreator {
     public var backend: any WorkspaceCreationBackend {
         didSet { folders.backend = backend as? any MacFolderBackend }
     }
+    /// Counts asks to open the Workspaces list's task composer from elsewhere (voice): it opens with what is
+    /// in it and sends nothing. The last count acted on is kept here, so a list built later opens it once.
+    public private(set) var composerRequest = 0
+    @ObservationIgnored public var composerRequestTaken = 0
+    public func openComposer() { composerRequest += 1 }
     /// Browse Folders…: the first-use ask and the browser of a Mac's folders (MacFolderBrowsing.swift).
     public let folders: MacFolderBrowsing
     /// The Mac the next workspace goes to, when it can take one.

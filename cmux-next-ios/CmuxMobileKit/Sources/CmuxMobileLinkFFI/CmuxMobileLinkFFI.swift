@@ -11845,6 +11845,17 @@ public func vncJson(operation: String, request: String)throws  -> String  {
     )
 })
 }
+/**
+ * `cmux_voice_command::resolve_json`: the catalog of actions in, the outcome out.
+ */
+public func voiceCommandResolve(transcript: String, catalogJson: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_voice_command_resolve(
+        FfiConverterString.lower(transcript),
+        FfiConverterString.lower(catalogJson),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -11961,6 +11972,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_vnc_json() != 29563) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_voice_command_resolve() != 38242) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_close() != 40361) {

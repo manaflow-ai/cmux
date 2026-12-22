@@ -28,6 +28,8 @@ import Foundation
 ///   at its end; the send arrow comes with a draft) and no voice bar can start; the Record Voice
 ///   Note for Chief App Shortcut goes too. Its OpenAI key lives on Settings > Chief Calls, which
 ///   shows while this or ``chiefCalls`` is on.
+/// - ``voiceControl``: Chief's voice mode, which moves around the app and never speaks (`VoiceControl`):
+///   the shell installs no navigator, and Chief's "…" menu and the App Shortcut do not list it.
 ///
 /// Release builds (TestFlight, App Store) use ``releaseEnabled`` and ignore the switches. DEV
 /// builds (DEBUG: Debug and Demo) read one developer switch per feature, `devswitch.features.<name>`
@@ -43,6 +45,7 @@ public enum UnfinishedFeature: String, CaseIterable, Sendable {
     case matchMacTheme
     case longPressMenus
     case voice
+    case voiceControl
 
     /// The one decision for Release builds: every one of these is off for v1.
     public var releaseEnabled: Bool { false }

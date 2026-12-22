@@ -40,7 +40,13 @@ struct WindowTopInsetProbe: UIViewRepresentable {
     /// `Probe.report()` reads there; nil on iPad, where the row is measured from the navigation
     /// bar's frame, and with no laid-out window yet.
     @MainActor static func seed() -> CGFloat? {
-        seed(idiom: UIDevice.current.userInterfaceIdiom, windowSafeTop: appWindow?.safeAreaInsets.top)
+        seed(idiom: UIDevice.current.userInterfaceIdiom, windowSafeTop: appWindow.map(top))
+    }
+
+    /// Where the window's bars begin: under the status bar, and under what the app keeps free above its own
+    /// bars (its root's additional inset, 0 but for a bar over the whole app).
+    @MainActor static func top(of window: UIWindow) -> CGFloat {
+        window.safeAreaInsets.top + (window.rootViewController?.additionalSafeAreaInsets.top ?? 0)
     }
 
     /// The window's own bottom inset before the probe reads it (`TabsKitTheme.Metrics.ownsBottomEdge`);
@@ -106,7 +112,7 @@ struct WindowTopInsetProbe: UIViewRepresentable {
                 // Never inside SwiftUI's update, as the top below.
                 DispatchQueue.main.async { [bottomAction] in bottomAction?(bottom) }
             }
-            var top = window.safeAreaInsets.top
+            var top = WindowTopInsetProbe.top(of: window)
             if traitCollection.userInterfaceIdiom == .pad, let bar = enclosingNavigationBar,
                bar.window === window, !bar.isHidden, !bar.bounds.isEmpty {
                 let frame = bar.convert(bar.bounds, to: self)
