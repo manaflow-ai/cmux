@@ -101,6 +101,7 @@ import { installWheelGlide } from "../wheelGlide";
 import { installDockWheelHold, installWheelPassThrough, wheelPixels } from "../wheelPassThrough";
 import { type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
+import { LIVE_RESIZE_MS } from "../conversation/liveResizeStep";
 import { useTranscriptView } from "../conversation/transcriptView";
 import { viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
@@ -1039,6 +1040,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const roughAbove =
     !openAt && refinedSession !== sessionKey && !(tookSession && refinedSession === "") ? ROUGH_ABOVE_PX : undefined;
   const [estimator] = useState(() => new ListEstimator());
+  const [resizeSettled, setResizeSettled] = useState(0);
   // The view its rows open by (Normal, Thinking, Verbose): the estimate opens what they open.
   const view = useTranscriptView(viewChat(sessionId));
   const estimate = useMemo(
@@ -1048,9 +1050,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         rowWidth,
         { registry, sessionId, look: chatLook, attachments: attachmentView, view },
         roughAbove,
+        { settleToken: resizeSettled },
       ),
-    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, view, roughAbove],
+    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, view, roughAbove, resizeSettled],
   );
+  useEffect(() => {
+    if (!estimator.isPartial()) return;
+    const timer = setTimeout(() => {
+      setResizeSettled((n) => n + 1);
+    }, LIVE_RESIZE_MS);
+    return () => clearTimeout(timer);
+  }, [estimator, estimate, rowWidth]);
   useEffect(() => {
     if (!estimate.rough) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1079,6 +1089,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     sessionId,
     look: chatLook,
     attachments: attachmentView,
+    view,
   });
 
   // Short-chat open hold and foot-seating parity with AnchoredList.
@@ -3662,6 +3673,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const mountedFirst = mountedRanges.length > 0 ? mountedRanges[0]!.first : 0;
   const mountedLast = mountedRanges.length > 0 ? mountedRanges[mountedRanges.length - 1]!.last : 0;
+  useLayoutEffect(() => {
+    if (mountedLast > mountedFirst) {
+      estimator.noteMounted(sessionKey, rows, mountedFirst, mountedLast);
+    }
+  }, [estimator, sessionKey, rows, mountedFirst, mountedLast]);
   const mountedWindow = useMemo(() => ({ first: mountedFirst, last: mountedLast }), [mountedFirst, mountedLast]);
   const jumpToLatestUnfocused = useCallback(() => jumpToLatest(false), [jumpToLatest]);
 
