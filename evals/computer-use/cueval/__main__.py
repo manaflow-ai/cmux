@@ -43,6 +43,7 @@ def main(argv=None) -> int:
     ax.add_argument("--serve", action="store_true", help="the test Mac's side of ax-agent")
     ax.add_argument("--notes", action="store_true", help="what a tool author meets: processes, notifications, menus, a frozen helper")
     ax.add_argument("--moves", action="store_true", help="how long a held element's frame stays old after the window or pane moves")
+    ax.add_argument("--focus", action="store_true", help="which element a client is told has the focus, in a helper's field and after it")
     ax.add_argument("--typesafe", metavar="PYTHON", help="with --ocr: also look through typesafe-computer-use, installed in this Python")
     ax.add_argument("--ocr", type=int, metavar="LOOKS", help="the screenshot, OCR and click tier instead, LOOKS per scroll speed")
     ax.add_argument("--out", default="out")
@@ -124,7 +125,7 @@ def main(argv=None) -> int:
         ax_agent.run(a.condition, a.serve, a.driver, a.model, [int(t) for t in a.trials.split(",")], a.out)
         return 0
     if a.cmd == "ax":
-        from . import ax_moves, ax_notes, ax_ocr, ax_tier
+        from . import ax_focus, ax_moves, ax_notes, ax_ocr, ax_tier
         if a.serve:
             ax_tier.serve(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
             return 0
@@ -133,6 +134,9 @@ def main(argv=None) -> int:
             return 0
         if a.moves:
             ax_moves.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session, a.only, a.helper_from)
+            return 0
+        if a.focus:
+            ax_focus.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session)
             return 0
         if a.ocr:
             ax_ocr.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.ocr, a.session, a.typesafe)
