@@ -235,10 +235,14 @@ export function questionText(question: HomeQuestion): string {
       if (question.state.kind === "answered") {
         const chosen = question.state.selections[item.id];
         const ids = chosen?.optionIds ?? [];
-        const optMap =
-          ids.length > 2 && item.options.length > 4
-            ? new Map(item.options.map((option) => [option.id, option.label]))
-            : undefined;
+        let optMap: Map<string, string> | undefined;
+        if (ids.length > 2 && item.options.length > 4) {
+          optMap = new Map();
+          for (let k = 0; k < item.options.length; k += 1) {
+            const option = item.options[k]!;
+            if (!optMap.has(option.id)) optMap.set(option.id, option.label);
+          }
+        }
         const labels: string[] = [];
         for (let j = 0; j < ids.length; j += 1) {
           const id = ids[j]!;

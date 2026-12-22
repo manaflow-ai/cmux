@@ -85,6 +85,16 @@ describe("perf-wave73: pages/cloud/files", () => {
     store.set("/home/cmux/bom.txt", btoa("\xef\xbb\xbfhello"));
     await ctrl.preview("/home/cmux/bom.txt");
     expect(detail?.files?.preview?.text).toBe("hello");
+
+    // Invalid UTF-8 bytes must be flagged binary and must not poison subsequent BOM decodes
+    store.set("/home/cmux/bad-utf8.bin", btoa("\xff\xfe\xfd"));
+    await ctrl.preview("/home/cmux/bad-utf8.bin");
+    expect(detail?.files?.preview?.binary).toBe(true);
+
+    store.set("/home/cmux/bom-after-err.txt", btoa("\xef\xbb\xbfafter-error"));
+    await ctrl.preview("/home/cmux/bom-after-err.txt");
+    expect(detail?.files?.preview?.binary).toBeFalsy();
+    expect(detail?.files?.preview?.text).toBe("after-error");
   });
 });
 
@@ -184,22 +194,33 @@ describe("perf-wave73: pages/home-channels/model", () => {
     for (let trial = 0; trial < 150; trial += 1) {
       const wLen = Math.floor(rand() * 40);
       const iLen = Math.floor(rand() * 40);
-      const mkSeqs = (n: number) => {
-        const set = new Set<number>();
-        while (set.size < n) set.add(Math.floor(rand() * 80));
-        const arr = [...set];
-        if (trial % 4 !== 0) arr.sort((a, b) => a - b);
+      const mkSeqs = (n: number, sortedFlag: boolean, allowDup: boolean) => {
+        const arr: number[] = [];
+        if (allowDup) {
+          for (let k = 0; k < n; k += 1) arr.push(Math.floor(rand() * 40));
+        } else {
+          const set = new Set<number>();
+          while (set.size < n) set.add(Math.floor(rand() * 80));
+          arr.push(...set);
+        }
+        if (sortedFlag) arr.sort((a, b) => a - b);
         return arr;
       };
-      const w = mkSeqs(wLen).map(
-        (seq) => ({ id: `w-${seq}`, seq, author: "a", createdAt: seq, parts: [] }) as unknown as HomeMessage,
+      const w = mkSeqs(wLen, trial % 3 !== 0, trial % 5 === 0).map(
+        (seq, idx) =>
+          ({ id: `w-${seq}-${idx}`, seq, author: "a", createdAt: seq, parts: [] }) as unknown as HomeMessage,
       );
-      const inc = mkSeqs(iLen).map(
-        (seq) => ({ id: `i-${seq}`, seq, author: "b", createdAt: seq + 1, parts: [] }) as unknown as HomeMessage,
+      const inc = mkSeqs(iLen, trial % 4 !== 0, trial % 7 === 0).map(
+        (seq, idx) =>
+          ({ id: `i-${seq}-${idx}`, seq, author: "b", createdAt: seq + 1, parts: [] }) as unknown as HomeMessage,
       );
       const limit = 10 + Math.floor(rand() * 50);
       expect(mergeMessages(w, inc, limit)).toEqual(refMergeMessages(w, inc, limit));
     }
+    // Non-finite seq (e.g. length-1 NaN) must fall back to Map+sort without dropping messages.
+    const nanWin = [{ id: "w-nan", seq: Number.NaN, author: "a", createdAt: 1, parts: [] }] as unknown as HomeMessage[];
+    const okInc = [{ id: "i-1", seq: 1, author: "b", createdAt: 2, parts: [] }] as unknown as HomeMessage[];
+    expect(mergeMessages(nanWin, okInc, 10)).toEqual(refMergeMessages(nanWin, okInc, 10));
   });
 
   test("threadSummaries, threadTree, and questionText preserve exact ordering and deduplication", () => {
@@ -240,6 +261,26 @@ describe("perf-wave73: pages/home-channels/model", () => {
       ],
     } as unknown as HomeQuestion;
     expect(questionText(q)).toBe("Choose\n✓ Opt 5, Opt 1, Opt 3, extra");
+
+    // Duplicate option IDs must preserve Array.prototype.find first-match semantics.
+    const qDup = {
+      type: "question",
+      state: { kind: "answered", selections: { i1: { optionIds: ["dup", "o2", "o3"] } } },
+      items: [
+        {
+          id: "i1",
+          prompt: "Dup",
+          options: [
+            { id: "dup", label: "First" },
+            { id: "o1", label: "One" },
+            { id: "o2", label: "Two" },
+            { id: "o3", label: "Three" },
+            { id: "dup", label: "Second" },
+          ],
+        },
+      ],
+    } as unknown as HomeQuestion;
+    expect(questionText(qDup)).toBe("Dup\n✓ First, Two, Three");
   });
 });
 
