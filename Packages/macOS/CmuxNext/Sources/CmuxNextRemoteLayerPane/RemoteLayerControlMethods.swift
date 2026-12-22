@@ -21,7 +21,8 @@ public struct RemoteLayerControlMethods {
 
     /// `caller`: the process on a call's connection. `target`: the refusal of an open whose tab has no place (a `pane`
     /// no workspace has), nil when it has one. `open`: opens an admitted helper's tab where the App puts tabs.
-    public static func make(_ panes: RemoteLayerPanes, appBundle: URL, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
+    /// `helpersFolder`: the folder whose helpers are listed and opened by name (``RemoteLayerPanes/helpersFolder(build:applicationSupport:)``).
+    public static func make(_ panes: RemoteLayerPanes, appBundle: URL, helpersFolder: URL? = nil, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
                             target: @escaping @MainActor @Sendable ([String: Any]) -> [String: Any]? = { _ in nil },
                             open: @escaping @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any]) -> [ControlMethod] {
         var methods: [ControlMethod] = [
@@ -33,7 +34,7 @@ public struct RemoteLayerControlMethods {
                     // one. Its admission below is the same as its path's.
                     let arguments = (params["args"] as? [Any])?.compactMap { $0 as? String } ?? []
                     guard let named = await RemoteLayerPanes.source(helper: helper, approvals: panes.approvals, appBundle: appBundle,
-                                                                    arguments: arguments)
+                                                                    arguments: arguments, helpersFolder: helpersFolder)
                     else { return try answer(["error": "no helper \(helper)", "code": "not_found"]) }
                     source = named
                 } else {
@@ -64,7 +65,16 @@ public struct RemoteLayerControlMethods {
             },
             // The helpers `remoteLayer.open {helper}` opens by name: the sample this build carries, then the added ones.
             .async("remoteLayer.helpers.openable") { _ in
-                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle)])
+                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle, helpersFolder: helpersFolder)])
+            },
+            // The helpers folder's path, made when missing (empty: cmux never puts a helper in it). Shows nothing:
+            // Settings' Show Helpers Folder reveals it on the person's click.
+            .async("remoteLayer.helpers.folder") { _ in
+                guard let helpersFolder else { return try answer(["error": "this build has no helpers folder", "code": "not_found"]) }
+                do {
+                    try await RemoteLayerPanes.makeHelpersFolder(helpersFolder)
+                } catch { return try answer(["error": "\(error)"]) }
+                return try answer(["path": helpersFolder.path])
             },
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
