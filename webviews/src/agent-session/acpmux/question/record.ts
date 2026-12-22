@@ -123,7 +123,8 @@ function cancelReason(question: AgentQuestion, outcome: Json): CancelReason | un
   const reject = question.source.rejectOption;
   if (reject === undefined) return undefined;
   if (outcome.outcome === "selected" && outcome.optionId === reject) return "skipped";
-  if (outcome.outcome === "cancelled") return "stopped";
+  // The agent did not wait on an async ask: a bare cancel is it moving on (a new message, a Stop).
+  if (outcome.outcome === "cancelled") return question.source.async ? "expired" : "stopped";
   return undefined;
 }
 
