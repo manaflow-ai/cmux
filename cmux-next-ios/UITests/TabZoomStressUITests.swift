@@ -44,6 +44,9 @@ final class TabZoomStressUITests: XCTestCase {
     @MainActor func testEasySafari() { bench(.easy, shape: "safari", appearance: "dark") }
     @MainActor func testEasyViewport() { bench(.easy, shape: "viewport", appearance: "light") }
 
+    /// The same again, in the same simulator after it: the second launch finds the first one's app data.
+    @MainActor func testEasyClosesAgain() { testEasyCloses() }
+
     /// M's closes alone, for a profile: 20 New Terminals from the grid's (+), then T6's ✕ and swipe,
     /// 5 each (the bench's T6 after its T7).
     @MainActor func testEasyCloses() {
