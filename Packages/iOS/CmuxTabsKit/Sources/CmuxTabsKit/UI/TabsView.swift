@@ -30,8 +30,6 @@ public struct TabsView<Source: TabsDataSource>: View {
     @State private var windowBottom: CGFloat? = WindowTopInsetProbe.seedBottom()
     /// The keyboard as it was before a back swipe that carries the screen away (`KeyboardPopCarry`).
     @State private var popCarry = KeyboardPopCarry()
-    /// How often `body` ran (`SteadyGate`).
-    @State private var passes = SteadyGatePasses()
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -46,7 +44,6 @@ public struct TabsView<Source: TabsDataSource>: View {
     }
 
     public var body: some View {
-        let pass = passes.next()
         // The outermost reader respects the keyboard: SwiftUI changes its
         // bottom inset inside the keyboard's own animation, so the address
         // field rides exactly with the keyboard (no notification lag).
@@ -60,25 +57,17 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // the bar's row, measured in this column on iPad and from the status bar on iPhone.
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
                     // A host that hides the bars under the kit: the window's bottom inset, never more.
-                    let safeBottom = popCarry.safeBottom(theme.metrics.ownsBottomEdge
+                    let safeBottom = theme.metrics.ownsBottomEdge
                         ? windowBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom
-                        : outer.safeAreaInsets.bottom)
-                    let safeTop = hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top
-                    let hostBarBottom = hostBarTop == nil ? 0 : outer.safeAreaInsets.top
-                    let safeLeading = outer.safeAreaInsets.leading, safeTrailing = outer.safeAreaInsets.trailing
-                    // Through a back swipe that carries the screen away, the keyboard as it was
-                    // before (`KeyboardPopCarry`).
-                    let keyboard = popCarry.keyboard(inset: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
-                    // The keyboard's inset follows a finger that pulls it down, and these readers run for each
-                    // step, with the same values for the screen (`KeyboardPopCarry` holds the keyboard's).
-                    SteadyGate(pass: pass, values: [full.size.width, full.size.height, safeTop, hostBarBottom, safeBottom,
-                                                    safeLeading, safeTrailing, keyboard]) {
-                        TabsScreen(source: source, isShowingOverview: isShowingOverview, overviewRequest: overviewRequest,
-                                   size: full.size, safeTop: safeTop, hostBarBottom: hostBarBottom, safeBottom: safeBottom,
-                                   safeLeading: safeLeading, safeTrailing: safeTrailing, keyboard: keyboard,
-                                   keyboardCarry: popCarry)
-                    }
-                    .equatable()
+                        : outer.safeAreaInsets.bottom
+                    TabsScreen(source: source, isShowingOverview: isShowingOverview, overviewRequest: overviewRequest, size: full.size,
+                               safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
+                               hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
+                               safeBottom: safeBottom,
+                               safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
+                               // Through a back swipe that carries the screen away, the keyboard as it was
+                               // before (`KeyboardPopCarry`).
+                               keyboard: popCarry.keyboard(inset: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0))
                         // The window controls' corner on iPad: the top
                         // row starts past it, as a navigation bar's leading items do. A corner the
                         // side inset already clears (iPhone Duo's rounded screen corner) moves nothing.
@@ -128,8 +117,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let safeTrailing: CGFloat
     /// Software keyboard height from the screen bottom (0 when hidden).
     let keyboard: CGFloat
-    /// A finger's pull on the keyboard, for the bottom row (`KeyboardPopCarry.PulledRow`).
-    let keyboardCarry: KeyboardPopCarry
 
     @State private var chrome = ChromeState()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
@@ -366,8 +353,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // when the zoom starts, in the tap's own update, so no frame of the flight takes it down.
             ZStack {
             if activeTab != nil, zoomState.phase == .page, !chrome.swiping || showsStrip, !chrome.editing {
-                // The row's distance from the bottom with no keyboard.
-                let accessoryRest = theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8
                 // Above the toolbar, riding the keyboard while it is up; only on the settled page,
                 // gone when the zoom starts (#73905).
                 // With live pages beside the active one (`livePageTabs`), each has its own row, laid
@@ -393,9 +378,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                             .onDisappear { paging.accessoryFrames[tab.viewID] = nil }
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
-                    .padding(.bottom, keyboard > 0 ? keyboard : accessoryRest)
-                    // Only the row on screen follows the finger; the live tabs beside it go down with the keyboard.
-                    .modifier(KeyboardPopCarry.PulledRow(carry: isActive ? keyboardCarry : nil, room: keyboard - accessoryRest))
+                    .padding(.bottom, keyboard > 0 ? keyboard
+                             : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
                     // Between the side insets: its controls stay clear of a side bar.
                     .padding(.leading, safeLeading)
                     .padding(.trailing, safeTrailing)
@@ -2152,31 +2136,6 @@ struct DormantGate<Content: View>: View, Equatable {
     var body: some View { content }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.dormant && rhs.dormant }
-}
-
-/// Skips the content while its parent ran for nothing it takes: the same `values` in the same pass of
-/// the parent's `body` (`SteadyGatePasses`). A geometry reader's content runs again for every change of
-/// its geometry, though the parent and what it was given are the same. The content's own observation,
-/// state and environment still apply.
-struct SteadyGate<Content: View>: View, Equatable {
-    let pass: Int
-    let values: [CGFloat]
-    @ViewBuilder let content: Content
-
-    var body: some View { content }
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.pass == rhs.pass && lhs.values == rhs.values }
-}
-
-/// Counts a view's `body` passes: a plain reference, so counting never runs the view.
-@MainActor
-final class SteadyGatePasses {
-    private var count = 0
-
-    func next() -> Int {
-        count += 1
-        return count
-    }
 }
 
 /// The live page's mask: all of it on the page; toward the grid (`shown`, 0 on the page, 1 on

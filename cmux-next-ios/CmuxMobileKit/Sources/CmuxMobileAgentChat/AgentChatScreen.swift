@@ -324,20 +324,14 @@ public final class AgentChatSurface {
         if permissionPending { permissionDeferred = true }
         composerFocused = true
     }
-    /// Screen y of the top of the floating bottom stack (tab mode). Not observed, as `stackMaxY`.
-    @ObservationIgnored public internal(set) var bottomStackTop: CGFloat?
+    /// Screen y of the top of the floating bottom stack (tab mode), so the
+    /// transcript's bottom margin follows the composer and the keyboard.
+    public internal(set) var bottomStackTop: CGFloat?
     /// The bottom stack's height and bottom edge in screen space, so a
     /// transcript whose stack is drawn elsewhere (a workspace tab) can place
     /// it from the keyboard layout guide in the keyboard's own animation.
     public internal(set) var stackHeight: CGFloat?
-    /// Not observed: it changes in every frame the keyboard or a finger moves the stack, and SwiftUI
-    /// updated the whole transcript for each one, on every live tab. The transcript hears it from
-    /// `stackMoved`, and reads it only where the stack rests.
-    @ObservationIgnored public internal(set) var stackMaxY: CGFloat? {
-        didSet { if stackMaxY != oldValue { stackMoved?() } }
-    }
-    /// The stack's bottom edge moved (`stackMaxY`); set by the transcript.
-    @ObservationIgnored var stackMoved: (() -> Void)?
+    public internal(set) var stackMaxY: CGFloat?
     /// A workspace tab's composer stack at rest (the keyboard down), as its transcript placed it
     /// last. The tab's grid card and its page both place the newest turn from this one value
     /// (`restingTranscriptBottomInset`), so a card opens into its page without a jump.
@@ -1105,13 +1099,9 @@ public struct AgentChatBottomStack: View {
             // loop that flickered and could hang after a tab zoom).
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
                 surface.bottomStackTop = frame.minY
-                // The height is a difference of window coordinates: a stack that only moves reads 93 and
-                // 92.99999999999994 in turn. Taken as new heights, each step of a drag updated the chat and
-                // sprang the composer (`reportedHeight`), so a rounding error is the same height.
-                let height = frame.height, same = 0.01
-                if surface.stackHeight.map({ abs($0 - height) > same }) ?? true { surface.stackHeight = height }
+                if surface.stackHeight != frame.height { surface.stackHeight = frame.height }
                 if surface.stackMaxY != frame.maxY { surface.stackMaxY = frame.maxY }
-                if abs(reportedHeight - height) > same || (reportedHeight == 0) != (height == 0) {
+                if reportedHeight != frame.height {
                     // Interpolated on the composer's spring (`.cmuxMobileSmooth`):
                     // the reporter below hands the transcript every frame.
                     let spring = Animation.cmuxMobileSmooth.unlessReduceMotion

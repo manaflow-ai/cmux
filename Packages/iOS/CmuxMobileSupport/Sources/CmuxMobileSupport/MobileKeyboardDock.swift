@@ -8,21 +8,19 @@ public import UIKit
 /// Pin a composer to ``guide`` instead of `view.keyboardLayoutGuide`. The
 /// keyboard's notified frame places it, applied inside the keyboard's own
 /// animation, so shows and hides ride the keyboard's curve. During an
-/// interactive dismissal the finger places it, frame by frame.
+/// interactive dismissal it follows UIKit's keyboard layout guide, which
+/// tracks the finger frame by frame.
 ///
 /// The system guide alone is not enough on iOS 27.0 (simulator 24A434): with a
 /// hardware keyboard attached it can read a full-width keyboard at the bottom
 /// as undocked and sit at the bottom edge, so a composer pinned to it stayed
 /// under the keyboard (Chief on its first show; the terminal after a rotation,
-/// with no keyboard notification at all; verify/keyboard-pin.md).
-///
-/// A drag does not use it either. UIKit puts the keyboard's top edge at the
-/// finger plus the guide's `keyboardDismissPadding` once the finger is below the
-/// keyboard's docked top edge, and the dock computes the same place itself. As
-/// the finger lets go, UIKit drops its own guide to the bottom inside the hide's
-/// animation (0.011 s measured on iOS 27.2) before any handler here runs: a
-/// composer on that guide was laid out at its resting place already, 185 pt in
-/// one frame, and ``MobileKeyboardRelease`` had nothing left to ease.
+/// with no keyboard notification at all; verify/keyboard-pin.md). A drag uses
+/// the system guide only when it agreed with the notified keyboard as the
+/// drag began. Otherwise the finger places the keyboard: UIKit puts its top
+/// edge at the finger plus the guide's `keyboardDismissPadding` once the
+/// finger is below the keyboard's top edge, which is what the keyboard did on
+/// screen while the system guide and the keyboard's placeholder stayed put.
 ///
 /// The keyboard is measured against the view's frame in its window, and the
 /// view can move there with no layout pass of its own: a transform on an
@@ -53,27 +51,16 @@ public final class MobileKeyboardDock: NSObject {
     private weak var view: UIView?
     private let usesBottomSafeArea: Bool
     /// `guide.top == view.bottom + constant`: the notified keyboard, or where
-    /// a drag has it or left it.
+    /// a drag left it.
     private let notifiedTop: NSLayoutConstraint
+    /// `guide.top == system guide top`: during an interactive dismissal.
+    private let systemTop: NSLayoutConstraint
     /// A drag moved the keyboard and let go; UIKit's notification for where
     /// the keyboard goes next has not come yet.
     private var holdingAfterDrag = false
-    /// A drag over a shown keyboard: the finger places the guide.
+    /// A drag over a shown keyboard that the finger places (the system guide
+    /// did not follow the keyboard as the drag began).
     private var fingerDrag = false
-    /// The gesture under way took the keyboard (`panned`): a keyboard notification in the middle of it ends
-    /// `fingerDrag`, and the next step takes the keyboard up again if it is still shown.
-    private var dragTook = false
-    /// The guide's top as the drag began: a keyboard called back up never carries the guide above it.
-    private var dragDockedTop: CGFloat = 0
-    /// Display frames from a drag's lift until UIKit says where the keyboard goes (``releaseTick()``).
-    private var releaseLink: CADisplayLink?
-    /// Where the keyboard was drawn on the first of those frames.
-    private var releaseFrom: CGFloat?
-    private var releaseLast: CGFloat = 0
-    /// When the keyboard was last seen moving after a let-go (`releaseTick`).
-    private var releaseMovedAt: CFTimeInterval = 0
-    /// A keyboard that stands still this long after a let-go, with no notification, stays where it is.
-    static let releaseWait: CFTimeInterval = 0.5
     /// Display frames that compare the view's frame in its window with
     /// ``settleFrame`` until ``settleUntil``.
     private var settleLink: CADisplayLink?
@@ -93,45 +80,6 @@ public final class MobileKeyboardDock: NSObject {
     /// watching: a sheet that covered the view finishes going in about 0.5 s.
     static let settleWindow: CFTimeInterval = 1.5
 
-    /// What a finger does to the docked keyboard over a dock's view, for a view outside that view that
-    /// sits on the same keyboard (a tab screen's bottom row over a chat page).
-    public enum Dismissal {
-        /// A drag over the shown keyboard began.
-        case began
-        /// The keyboard's top edge is this far (pt) below its docked place, under the finger.
-        case pulled(CGFloat)
-        /// The keyboard goes on by itself, in the animation this runs in (``MobileKeyboardRelease``),
-        /// to its docked place (`shown`) or away.
-        case ended(shown: Bool)
-    }
-
-    private static var dismissalObservers: [(owner: () -> AnyObject?, handler: @MainActor (MobileKeyboardDock, UIWindow?, Dismissal) -> Void)] = []
-
-    /// Calls `handler` with every interactive dismissal any dock follows, and the window it is in, for as
-    /// long as `owner` lives.
-    public static func observeDismissals(_ owner: AnyObject, handler: @escaping @MainActor (MobileKeyboardDock, UIWindow?, Dismissal) -> Void) {
-        dismissalObservers.removeAll { $0.owner() == nil }
-        dismissalObservers.append((owner: { [weak owner] in owner }, handler: handler))
-    }
-
-    /// A dismissal was announced (`began`) and has not ended.
-    private var announced = false
-    /// The window it began in: its end is for that window, also once the view has left it.
-    private weak var announcedWindow: UIWindow?
-
-    private func announce(_ dismissal: Dismissal) {
-        switch dismissal {
-        case .began:
-            announced = true
-            announcedWindow = view?.window
-        case .pulled: guard announced else { return }
-        case .ended:
-            guard announced else { return }
-            announced = false
-        }
-        for observer in Self.dismissalObservers where observer.owner() != nil { observer.handler(self, announcedWindow, dismissal) }
-    }
-
     /// - Parameters:
     ///   - view: the view the composer lives in.
     ///   - usesBottomSafeArea: rest on the bottom safe-area edge (as
@@ -147,6 +95,7 @@ public final class MobileKeyboardDock: NSObject {
         guide.identifier = Self.guideIdentifier
         view.addLayoutGuide(guide)
         notifiedTop = guide.topAnchor.constraint(equalTo: view.bottomAnchor)
+        systemTop = guide.topAnchor.constraint(equalTo: system.topAnchor)
         popHold = MobileKeyboardPopHold(view: view)
         super.init()
         popHold.onRelease = { [weak self] in self?.popHoldReleased() }
@@ -166,27 +115,17 @@ public final class MobileKeyboardDock: NSObject {
         }
     }
 
-    /// Whether a view parked off the window's side (the tab page a swipe brings in) docks as if it were
-    /// on screen, so it arrives on the keyboard. Off: it has no keyboard until it is on screen.
-    public var docksBesideTheScreen = false
+    /// Whether an interactive dismissal is handing the guide to the system
+    /// keyboard layout guide right now.
+    public var isFollowingSystemGuide: Bool { systemTop.isActive }
 
     /// Whether a pop carrying this view's screen away holds the guide where it was
     /// (``MobileKeyboardPopHold``): a host that reads the keyboard's show and hide notifications
     /// itself ignores them meanwhile, as the dock does.
     public var isHoldingForPop: Bool { popHold.isHolding }
 
-    /// A finger has the keyboard, or let go of it and UIKit has not said yet where it goes: the guide is
-    /// at or below the docked keyboard's place. Its next layout after that reads false.
-    public var isPulled: Bool { fingerDrag || holdingAfterDrag }
-
     /// The hold ended with no keyboard frame to follow: on the keyboard as it is now.
     private func popHoldReleased() {
-        // A drag the pop took over: its let-go posts nothing more.
-        if holdingAfterDrag {
-            holdingAfterDrag = false
-            stopReleaseWatch()
-            announce(.ended(shown: keyboard.isShown))
-        }
         refresh()
         if let view, view.window != nil {
             // motion: allow a short ease onto a keyboard that did not come back after a cancelled back swipe (Reduce Motion lays it out at once).
@@ -211,7 +150,7 @@ public final class MobileKeyboardDock: NSObject {
     /// safe area (the view moved, resized or rotated while the keyboard
     /// stayed). Call it from the view's layout pass.
     public func refresh() {
-        guard !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
+        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
         let constant = notifiedConstant
         if notifiedTop.constant != constant { notifiedTop.constant = constant }
     }
@@ -234,13 +173,9 @@ public final class MobileKeyboardDock: NSObject {
     /// covers the view from its bottom edge.
     private func overlap(of screenFrame: CGRect) -> CGFloat {
         guard let view, let window = view.window else { return 0 }
-        var frame = view.convert(view.bounds, to: window)
-        if docksBesideTheScreen, frame.maxX <= window.bounds.minX + 0.5 || frame.minX >= window.bounds.maxX - 0.5 {
-            frame.origin.x = window.bounds.minX
-        }
         return MobileKeyboardReservation(
             keyboardFrameInWindow: window.convert(screenFrame, from: nil),
-            viewFrameInWindow: frame
+            viewFrameInWindow: view.convert(view.bounds, to: window)
         ).height
     }
 
@@ -275,8 +210,7 @@ public final class MobileKeyboardDock: NSObject {
         // also for a view out of its window (its next layout re-reads it).
         holdingAfterDrag = false
         fingerDrag = false
-        stopReleaseWatch()
-        announce(.ended(shown: keyboard.isShown))
+        let handedBack = followNotifications()
         guard let view, view.window != nil else { return }
         // UIKit posts these inside the keyboard's animation; a nested animation
         // inherits its remaining duration and curve, so the composer rides it.
@@ -294,7 +228,7 @@ public final class MobileKeyboardDock: NSObject {
         }
         watchSettling(keyboardAnimation: remaining, curve: curve)
         let constant = notifiedConstant
-        guard notifiedTop.constant != constant else { return }
+        guard handedBack || notifiedTop.constant != constant else { return }
         notifiedTop.constant = constant
         view.setNeedsLayout()
         guard remaining > 0 else {
@@ -380,7 +314,7 @@ public final class MobileKeyboardDock: NSObject {
     /// moves with what is left of the keyboard's animation.
     private func reReadIfMoved(_ view: UIView, in window: UIWindow) {
         // A drag places the guide itself; its end and the next notification re-read the keyboard.
-        guard !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
+        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag, !popHold.isHolding else { return }
         let frame = view.convert(view.bounds, to: window)
         guard let was = settleFrame else {
             settleFrame = frame
@@ -414,70 +348,10 @@ public final class MobileKeyboardDock: NSObject {
     /// A keyboard that settled with no will-change notification after a drag
     /// (a dismissal the finger called off): back on the notified keyboard.
     private func keyboardDidChangeFrame() {
-        guard holdingAfterDrag else {
-            // UIKit moved the keyboard on after its will-change: the owner's next layout reads it (`refresh`).
-            if !fingerDrag, !popHold.isHolding, abs(notifiedTop.constant - notifiedConstant) > 0.5 { view?.setNeedsLayout() }
-            return
-        }
-        settleHold()
-    }
-
-    /// The hold after a drag ends on the keyboard as it was last notified.
-    private func settleHold() {
-        guard let view else { return }
+        guard holdingAfterDrag, let view, view.window != nil else { return }
         holdingAfterDrag = false
-        stopReleaseWatch()
         refresh()
-        // Out of its window: its next layout re-reads the keyboard.
-        guard view.window != nil else { return announce(.ended(shown: keyboard.isShown)) }
-        view.setNeedsLayout()
-        let settle = {
-            self.announce(.ended(shown: self.keyboard.isShown))
-            view.layoutIfNeeded()
-        }
-        guard !UIAccessibility.isReduceMotionEnabled else { return settle() }
-        // motion: allow the last few points back onto a keyboard that settled (Reduce Motion places it).
-        UIView.animate(withDuration: MobileKeyboardRelease.minimumRide, delay: 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: settle)
-    }
-
-    /// From the finger's lift until the keyboard's notification: the guide rides the keyboard as drawn.
-    /// A drag called off posts no will-change, and the keyboard springs back up over the composer until
-    /// its did-change.
-    private func watchRelease() {
-        guard releaseLink == nil else { return }
-        releaseMovedAt = CACurrentMediaTime()
-        let link = CADisplayLink(target: ReleaseLinkTarget(self), selector: #selector(ReleaseLinkTarget.tick(_:)))
-        link.add(to: .main, forMode: .common)
-        releaseLink = link
-    }
-
-    private func stopReleaseWatch() {
-        releaseLink?.invalidate()
-        releaseLink = nil
-        releaseFrom = nil
-    }
-
-    /// One display frame of the watch. Moves only once the drawn keyboard leaves where the lift found it:
-    /// where the system draws no keyboard motion, the guide waits for the notification.
-    fileprivate func releaseTick() {
-        guard holdingAfterDrag, let view else { return stopReleaseWatch() }
-        // A drag called off can leave the keyboard where it is and post nothing: the hold ends by itself.
-        if CACurrentMediaTime() - releaseMovedAt > Self.releaseWait { return settleHold() }
-        guard let window = view.window, let top = MobileKeyboardProbe().drawnTop(in: window) else { return }
-        guard let from = releaseFrom else {
-            releaseFrom = top
-            return
-        }
-        guard abs(top - from) > 0.5 else { return }
-        if abs(top - releaseLast) > 0.5 { releaseMovedAt = CACurrentMediaTime() }
-        releaseLast = top
-        let local = view.convert(CGPoint(x: 0, y: top), from: window).y
-        let constant = min(-restInset, max(dragDockedTop, local) - view.bounds.maxY)
-        guard abs(notifiedTop.constant - constant) > 0.01 else { return }
-        notifiedTop.constant = constant
-        announce(.pulled(constant + view.bounds.maxY - dragDockedTop))
-        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        view.layoutIfNeeded()
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
@@ -487,59 +361,54 @@ public final class MobileKeyboardDock: NSObject {
             // Only a drag over a shown keyboard can move it.
             let restingTop = view.bounds.maxY - (usesBottomSafeArea ? view.safeAreaInsets.bottom : 0)
             let top = guide.layoutFrame.minY
-            dragTook = false
-            // A back swipe carries the page away: the stack stays as it is until that ends.
-            guard !fingerDrag, !popHold.isHolding, top < restingTop - 0.5 else { return }
+            guard !systemTop.isActive, !fingerDrag, top < restingTop - 0.5 else { return }
             holdingAfterDrag = false
-            stopReleaseWatch()
-            // The docked place also for a keyboard caught on its way back up from an earlier drag.
-            dragDockedTop = view.bounds.maxY + notifiedConstant
-            announce(.began)
-            fingerDrag = true
-            dragTook = true
-        case .changed:
-            guard !popHold.isHolding else { return }
-            if dragTook, !fingerDrag, !holdingAfterDrag, keyboard.isShown {
-                dragDockedTop = view.bounds.maxY + notifiedConstant
-                announce(.began)
+            if abs(view.keyboardLayoutGuide.layoutFrame.minY - top) < 1 {
+                // The system guide follows the keyboard: it tracks the drag.
+                notifiedTop.isActive = false
+                systemTop.isActive = true
+            } else {
+                // An iOS 27 guide that reads a docked keyboard as undocked
+                // would drop the composer under the keyboard: the finger
+                // places it instead.
                 fingerDrag = true
             }
+        case .changed:
             guard fingerDrag else { return }
-            // UIKit draws the keyboard's top edge here once the finger is past its docked place.
-            let under = pan.location(in: view).y + max(0, view.keyboardLayoutGuide.keyboardDismissPadding)
-            announce(.pulled(min(view.bounds.maxY, max(dragDockedTop, under)) - dragDockedTop))
-            let constant = min(-restInset, max(dragDockedTop, under) - view.bounds.maxY)
+            let docked = notifiedConstant
+            let finger = pan.location(in: view).y + max(0, view.keyboardLayoutGuide.keyboardDismissPadding)
+            let constant = min(-restInset, max(docked, finger - view.bounds.maxY))
             guard abs(notifiedTop.constant - constant) > 0.01 else { return }
             notifiedTop.constant = constant
             UIView.performWithoutAnimation { view.layoutIfNeeded() }
         case .possible:
             break
         default:
-            dragTook = false
-            guard fingerDrag else { return }
-            // A keyboard the drag moved holds where the finger left it until UIKit's
-            // notification for where it goes next.
+            guard systemTop.isActive || fingerDrag else { return }
+            // Where the finger left the keyboard. UIKit moves its guide to rest
+            // before the keyboard's own animation (and notification) start, so
+            // a keyboard the drag moved holds there until that notification.
+            let top = guide.layoutFrame.minY
             fingerDrag = false
+            _ = followNotifications()
             let notified = notifiedConstant
-            if abs(notifiedTop.constant - notified) > 0.5 {
+            let dragged = top - view.bounds.maxY
+            if abs(dragged - notified) > 0.5 {
+                notifiedTop.constant = dragged
                 holdingAfterDrag = true
-                watchRelease()
             } else {
                 notifiedTop.constant = notified
-                announce(.ended(shown: keyboard.isShown))
             }
         }
     }
-}
 
-/// Breaks the release link's retain of the dock.
-@MainActor
-private final class ReleaseLinkTarget: NSObject {
-    weak var owner: MobileKeyboardDock?
-    init(_ owner: MobileKeyboardDock) { self.owner = owner }
-    @objc func tick(_ link: CADisplayLink) {
-        guard let owner else { return link.invalidate() }
-        owner.releaseTick()
+    /// Back on the notified keyboard from a drag's system guide; whether it
+    /// was on the system guide.
+    private func followNotifications() -> Bool {
+        guard systemTop.isActive else { return false }
+        systemTop.isActive = false
+        notifiedTop.isActive = true
+        return true
     }
 }
 #endif

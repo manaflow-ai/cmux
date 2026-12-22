@@ -259,7 +259,6 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         surface.scroller = self
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
-        surface.stackMoved = { [weak self] in self?.externalMetricsChanged() }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
         if placement == .external { externalMetricsChanged() }
         #if DEBUG
@@ -652,7 +651,7 @@ struct TGChatRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: TGChatController, context: Context) {
         controller.topInset = topInset
         controller.onUserScroll = onUserScroll
-        _ = (surface.stackHeight, surface.composerFocused, surface.showJump)
+        _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
         // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
         // to end (`ChatGraphUpdate`).
         ChatGraphUpdate.run {
