@@ -5,6 +5,7 @@ import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextRemote
 import CmuxNextSettings
+import CmuxNextTabs
 import Foundation
 import Testing
 @testable import CmuxNextApp
