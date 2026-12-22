@@ -1896,6 +1896,7 @@ dependencies = [
  "cmux-cloud-machine",
  "cmux-egress",
  "cmux-json",
+ "cmux-remote-protocol",
  "reqwest",
  "rustls",
  "serde",

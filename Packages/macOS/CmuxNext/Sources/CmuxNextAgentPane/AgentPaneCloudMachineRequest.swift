@@ -3,19 +3,30 @@ public import Foundation
 
 /// Cloud account inventory and MCP servers for Cloud v2 webviews (`cloudMachine.list` and `cloudMachine.mcpServers`).
 ///
-/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [], complete, account?, defaultSize?, team?, teams?, plan}`, read-only.
+/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines, complete, account?, defaultSize?, team?, teams?, plan}`, read-only;
+///   each machine `{id, name, stage, provider, size?}` (``AgentPaneCloudMachines/Provider``).
 ///   `cloudMachine.list {fresh: true}` (`freshList`) reads the Cloud plan again, past the kept read.
 /// - `cloudMachine.mcpServers {}` -> connected MCP servers for the composer's Cloud options.
+/// - `cloudMachine.resume|open|migrate {id}`: a cmux Cloud classic VM's Resume, Open terminal and Move to cmux Cloud
+///   (``AgentPaneCloudMachines/classic``); a Cloud v2 machine's go to the Cloud bridge, never here. Move takes a fresh
+///   gesture of the person.
 public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
     case list
     /// The list with the Cloud plan read again (`fresh: true`), not the kept read (``AgentPaneCloudPlanReads``).
     case freshList
     /// The MCP servers a Cloud chat may get, for the composer's Cloud options (``AgentPaneCloudMcpServers``).
     case mcpServers
+    /// A classic VM's action (``ClassicAction``) on the row `id`.
+    case classic(ClassicAction, id: String)
+
+    /// What a classic row's action asks: Resume, Open terminal or Move to cmux Cloud.
+    public enum ClassicAction: String, Equatable, Sendable, CaseIterable {
+        case resume, open, migrate
+    }
 
     /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
     public static let methods: Set<String> = [
-        "cloudMachine.list", "cloudMachine.mcpServers",
+        "cloudMachine.list", "cloudMachine.mcpServers", "cloudMachine.migrate", "cloudMachine.open", "cloudMachine.resume",
     ]
     /// Most rows one list answers.
     static let maximumListed = 200
@@ -33,6 +44,10 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
         case "cloudMachine.mcpServers":
             guard params.isEmpty else { return nil }
             self = .mcpServers
+        case "cloudMachine.resume", "cloudMachine.open", "cloudMachine.migrate":
+            guard Set(params.keys) == ["id"], let id = params["id"] as? String, !id.isEmpty, id.count <= 200,
+                  let action = ClassicAction(rawValue: String(method.dropFirst("cloudMachine.".count))) else { return nil }
+            self = .classic(action, id: id)
         default:
             return nil
         }
@@ -42,6 +57,7 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
         switch self {
         case .list, .freshList: "cloudMachine.list"
         case .mcpServers: "cloudMachine.mcpServers"
+        case .classic(let action, _): "cloudMachine.\(action.rawValue)"
         }
     }
 }
@@ -53,17 +69,53 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
 public final class AgentPaneCloudMachines {
     public static let listAge: Duration = .seconds(60)
 
-    /// One Cloud machine row (kept empty for Cloud v2; shape preserved for callers/tests).
-    public struct Machine: Equatable, Sendable {
+    /// Where a machine of the list lives (the row's `provider`). Cloud v2 (cloud-ts: the machines the Cloud bridge
+    /// starts chats on) is the one this build lists and creates; another provider (classic Cloud VMs) adds its case
+    /// here, and the list, New Cloud Machine and New Cloud Workspace switch on it.
+    public nonisolated enum Provider: String, Sendable, Hashable, CaseIterable {
+        /// A Cloud v2 machine (`<api>/v1/cloud/v2/v1/machines`); its chats run through the Cloud bridge.
+        case cloudV2 = "cloud-v2"
+        /// A cmux Cloud classic VM (classic cmux.com's `/api/vm`): it hosts no Cloud chat; its row opens a terminal on
+        /// it, wakes it, or moves it to cmux Cloud (``AgentPaneCloudMachines/classic``).
+        case classic = "cloud-classic"
+
+        /// The provider New Cloud Machine's `--provider` names: none, `cloud`, `cloud-v2` or `v2` is Cloud v2. Nil for
+        /// a provider this build cannot create on.
+        public init?(argument: String?) {
+            switch argument?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case nil, "", "cloud", "cloud-v2", "v2": self = .cloudV2
+            default: return nil
+            }
+        }
+
+        /// A chat of this Mac's Cloud bridge can start on a machine of this provider: New Cloud Workspace's last
+        /// usable machine is only ever one of these.
+        public var hostsCloudChats: Bool {
+            switch self {
+            case .cloudV2: true
+            case .classic: false
+            }
+        }
+    }
+
+    /// One row of the person's machine list (`cloudMachine.list` `machines`).
+    public nonisolated struct Machine: Equatable, Sendable {
         public var id: String
         public var name: String
         public var stage: String
         public var evictAt: Date?
         public var size: Size?
         public var cloudRegistryID: String?
-        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil) {
+        /// Where the machine lives (the row's `provider`).
+        public var provider: Provider
+        /// A classic VM's move: whether this one may move to cmux Cloud now, and why not (``ClassicMoveBlock``).
+        public var classicMove: ClassicMoveRow?
+        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil,
+                    provider: Provider = .cloudV2, classicMove: ClassicMoveRow? = nil) {
             (self.id, self.name, self.stage, self.evictAt, self.size) = (id, name, stage, evictAt, size)
             self.cloudRegistryID = cloudRegistryID
+            self.provider = provider
+            self.classicMove = classicMove
         }
 
         public struct Size: Equatable, Sendable {
@@ -90,7 +142,7 @@ public final class AgentPaneCloudMachines {
     }
 
     /// The account's Cloud state, as the App holds it now.
-    public struct Inventory: Equatable, Sendable {
+    public nonisolated struct Inventory: Equatable, Sendable {
         public var signedIn: Bool
         public var loaded: Bool
         public var machines: [Machine]
@@ -100,10 +152,12 @@ public final class AgentPaneCloudMachines {
         public var teams: [Team]
         public var plan: Plan
         public var lastSeenAt: Date?
+        /// The account's move of its classic VMs to cmux Cloud (`classicMove`); nil hides Move everywhere.
+        public var classicMove: ClassicMove?
         public init(signedIn: Bool, loaded: Bool, machines: [Machine], account: [String?]? = nil, complete: Bool = false,
-                    team: Team? = nil, teams: [Team] = [], plan: Plan = .unknown, lastSeenAt: Date? = nil) {
+                    team: Team? = nil, teams: [Team] = [], plan: Plan = .unknown, lastSeenAt: Date? = nil, classicMove: ClassicMove? = nil) {
             (self.account, self.complete, self.team, self.teams, self.plan, self.lastSeenAt) = (account, complete, team, teams, plan, lastSeenAt)
-            (self.signedIn, self.loaded, self.machines) = (signedIn, loaded, machines)
+            (self.signedIn, self.loaded, self.machines, self.classicMove) = (signedIn, loaded, machines, classicMove)
         }
     }
 
@@ -111,6 +165,9 @@ public final class AgentPaneCloudMachines {
     public var defaultMachineSize: (@MainActor () -> String?)?
     public var freshList: (@MainActor () async -> Inventory)?
     public var mcpServers: (@MainActor () async -> AgentPaneCloudMcpServers)?
+    /// A classic VM's Resume, Open terminal or Move (the row `id`): its reply value (`{}`, Move's `{state, imported?}` or
+    /// `{cancelled: true}`), or a throw the page reads as a refusal (``ClassicRefusal`` keeps its code). Unset: refused.
+    public var classic: (@MainActor (AgentPaneCloudMachineRequest.ClassicAction, String) async throws -> [String: Any])?
 
     /// What follows the account's active team for ``publishTeamChange()``; a new one replaces it.
     public var teamWatch: Task<Void, Never>? { didSet { oldValue?.cancel() } }
@@ -150,10 +207,11 @@ extension AgentPaneCloudMachineRequest {
             if self == .freshList { machines?.planReads.forget() }
             let inventory = await list()
             let rows: [[String: Any]] = inventory.machines.prefix(Self.maximumListed).map { machine in
-                var row: [String: Any] = ["id": machine.id, "name": machine.name, "stage": machine.stage]
+                var row: [String: Any] = ["id": machine.id, "name": machine.name, "stage": machine.stage, "provider": machine.provider.rawValue]
                 if let evictAt = machine.evictAt { row["evictAt"] = (evictAt.timeIntervalSince1970 * 1000).rounded() }
                 if let size = machine.size?.reply, !size.isEmpty { row["size"] = size }
                 if let id = machine.cloudRegistryID { row["cloudRegistryId"] = id }
+                if machine.provider == .classic { row.merge(Self.classicFields(machine.classicMove)) { $1 } }
                 return row
             }
             var value: [String: Any] = ["signedIn": inventory.signedIn, "loaded": inventory.loaded, "machines": rows, "complete": inventory.complete && inventory.machines.count <= Self.maximumListed]
@@ -162,11 +220,17 @@ extension AgentPaneCloudMachineRequest {
             if inventory.signedIn, let team = inventory.team { value["team"] = team.reply }
             if inventory.signedIn, !inventory.teams.isEmpty { value["teams"] = inventory.teams.map(\.reply) }
             value["plan"] = (inventory.signedIn ? inventory.plan : .unknown).reply
+            if inventory.signedIn, let move = inventory.classicMove { value["classicMove"] = move.reply }
             if let lastSeenAt = inventory.lastSeenAt { value["lastSeenAt"] = (lastSeenAt.timeIntervalSince1970 * 1000).rounded(); value["complete"] = false }
             return AgentPaneReply.success(value)
         case .mcpServers:
             guard let mcpServers = machines?.mcpServers else { return AgentPaneModel.unsupported(method) }
             return AgentPaneReply.success(await mcpServers().reply)
+        case .classic(let action, let id):
+            guard let classic = machines?.classic else { return AgentPaneModel.unsupported(method) }
+            // A move pauses the VM and makes a machine: only on the person's own click.
+            if action == .migrate, !gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+            return await Self.classicReply { try await classic(action, id) }
         }
     }
 }

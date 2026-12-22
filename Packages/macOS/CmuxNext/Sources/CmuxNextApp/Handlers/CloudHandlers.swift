@@ -5,20 +5,38 @@ import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextSettings
 
-/// Account, SSH secret delivery, SSH chat move, and Hosted Chief computer-control actions.
-/// Any retired Cloud v1 actions in the Action Catalog fall through to `bindUnavailable`.
+/// Account, SSH secret delivery, SSH chat move, Hosted Chief computer-control, and Cloud v2's New Cloud Machine and
+/// New Cloud Workspace actions. Any retired Cloud v1 actions in the Action Catalog fall through to `bindUnavailable`.
 enum CloudHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let cloud = context.services.cloud
         let reason: @MainActor () -> String? = { cloud.unavailableReason }
         bindComputerControl(into: registry, context: context)
         bindAccount(into: registry, context: context, reason: reason)
+        bindNewMachine(into: registry, context: context, reason: reason)
         bindMove(into: registry, context: context)
         bindOwnMachineSecrets(into: registry, context: context)
         PaletteVerbActions(host: context.services).bindSecretRemove(into: registry)
         // Any retired or unbound .cloud catalog action stays covered and names the action.
         for id in registry.unboundActionIDs(in: [.cloud]) { registry.bindUnavailable(id, reason: MiscHandlerStrings.cloudUnbound(id)) }
+    }
+
+    /// New Cloud Machine and New Cloud Workspace on Cloud v2 (``CloudV2MachineActions``).
+    static func bindNewMachine(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
+        let services = context.services
+        CloudV2MachineActions(
+            api: { CloudV2MachineAPI(auth: services.cloud.auth, configuration: services.cloud.configuration) },
+            defaultSize: { services.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } },
+            confirm: { body in await withCheckedContinuation { done in
+                CloudPresenter.confirm(CloudStrings.createConfirmTitle, body, button: CloudStrings.createConfirmButton,
+                                       identifier: CloudPresenter.createConfirmIdentifier, in: window(context)) { done.resume(returning: $0) }
+            } },
+            show: { CloudPresenter.show($0, $1, in: window(context)) }, errorText: CloudStrings.errorText, listChanged: { services.agentTabs.cloudMachines.publishTeamChange() },
+            openWorkspace: { AgentHandlers.openChatWorkspace($0, context: context, seed: $1, cloud: true) },
+            log: { services.cloud.logger.error("\($0, privacy: .public)") }
+        ).bind(into: registry, unavailable: reason)
     }
 
     /// Binds `id` with an availability reason and a throwing body; a thrown `not_found` stays one.

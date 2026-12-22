@@ -21,7 +21,11 @@
 //! `/v1/cloud/machines/{id}/desktop` (a `stack` call of either is refused before any request).
 //! `vm.agent_key_create` is the cmux VM API's agent key mint (`POST /v1/agent-keys`, [`vm_agent_key`]).
 //!
-//! Classic cmux.com's `/api/vm` is gone from NEXT: the tunnel and firewall calls
+//! `classic.vm` is the one call left on classic cmux.com's `/api/vm`: the person's classic VMs (list,
+//! resume, attach, this Mac's tunnel), under `stack` auth only, so NEXT opens them and offers their
+//! move to cmux Cloud ([`classic`]).
+//!
+//! Every other classic `/api/vm` call is gone from NEXT: the tunnel and firewall calls
 //! ([`NOT_ON_THIS_CLOUD`]) have no cmux-platform route yet, so each answers a 501
 //! `cloud.not_available` at once and sends nothing.
 //!
@@ -73,8 +77,8 @@
 //! `plan_required` (`message`, `upgrade_url`, `plan`) or `decoding` (`message`): the app's
 //! `CloudAPIError` cases one for one.
 //!
-//! Auth: `stack` is classic cmux.com's, which no call sends to any more (a call under it is
-//! refused before any request): the Stack access token as the bearer, the refresh token in `X-Stack-Refresh-Token`, the team in `X-Cmux-Team-Id`. `owner` is
+//! Auth: `stack` is classic cmux.com's, which only `classic.vm` sends (any other call under it is
+//! refused before any request, or answers classic's 501): the Stack access token as the bearer, the refresh token in `X-Stack-Refresh-Token`, the team in `X-Cmux-Team-Id`. `owner` is
 //! the cmux API Worker's person routes: `Authorization` and `x-cmux-team` only, plus `owner.op`'s
 //! `x-cmux-client-version` (the app's version, no secret; the Worker's invocation log records
 //! every other header and the URL, so nothing else may carry a key).
@@ -93,6 +97,7 @@ mod chat_secrets;
 pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
+mod classic;
 mod flags;
 mod fork_runs;
 mod http;
@@ -304,6 +309,7 @@ pub async fn perform_with_diagnostics(
         chat_secrets::CALL => chat_secrets::run(request, args, tail).await,
         "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
         "artifacts.read" => artifacts::read(&http, args).await,
+        "classic.vm" => classic::run(&http, args).await,
         "vm.networks" => network::networks(&http, request.auth).await,
         "vm.scp_endpoint" => machine::scp_endpoint(&http, args).await,
         "vm.agent_key_create" => vm_agent_key::create(&http, args).await,
@@ -375,7 +381,8 @@ pub fn answer_line_with_diagnostics(
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 56] = [
+pub const CALLS: [&str; 57] = [
+    "classic.vm",
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",

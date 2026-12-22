@@ -23,7 +23,41 @@ export type CloudMachine = {
   evictAt?: number;
   size?: CloudMachineSize;
   cloudRegistryId?: string;
+  /// A cmux Cloud classic VM (the app lists the account's alongside its machines, `classic: true`): it runs no
+  /// cmux Cloud chat. A pick never starts a chat on it; it offers Move to cmux Cloud, Open terminal and Resume
+  /// (classicCloud.ts). `team` is the team the VM belongs to, when the app says.
+  classic?: true;
+  team?: string;
+  /// Where the machine lives, as the app's row names it (`AgentPaneCloudMachines.Provider`: `cloud-v2`; another
+  /// provider, a classic Cloud VM, names its own). None from an older app or the Cloud bridge's rows.
+  provider?: string;
 };
+
+/// The app's word on moving the account's classic VMs to cmux Cloud (`cloudMachine.list` `classicMove`). The move
+/// is the account's, never one machine's: every classic VM moves at once and becomes a cmux Cloud machine.
+/// `available`: a move can start; `moving`: one runs; `moved`: done (`imported`: the new cmux Cloud machines' ids);
+/// `unavailable` (or no word at all): no Move control shows anywhere.
+export type ClassicMoveState = "available" | "moving" | "moved" | "unavailable";
+export type ClassicMove = { state: ClassicMoveState; count?: number; imported?: readonly string[] };
+const NO_CLASSIC_MOVE: ClassicMove = { state: "unavailable" };
+const CLASSIC_MOVE_STATES: readonly ClassicMoveState[] = ["available", "moving", "moved", "unavailable"];
+
+/// The reply's `classicMove`; `unavailable` unless the app holds the signed-in account's list and says a state.
+export function classicMoveFromReply(reply: unknown): ClassicMove {
+  if (!releaseFlagOn("cloudRelease")) return NO_CLASSIC_MOVE;
+  const value = reply as { signedIn?: unknown; loaded?: unknown; classicMove?: unknown } | null | undefined;
+  if (value?.signedIn !== true || value.loaded !== true) return NO_CLASSIC_MOVE;
+  const { state, count, imported } = (value.classicMove ?? {}) as Record<string, unknown>;
+  if (typeof state !== "string" || !CLASSIC_MOVE_STATES.includes(state as ClassicMoveState)) return NO_CLASSIC_MOVE;
+  const ids = Array.isArray(imported)
+    ? imported.filter((id): id is string => typeof id === "string" && id !== "").slice(0, MAX_ROWS)
+    : [];
+  return {
+    state: state as ClassicMoveState,
+    ...(typeof count === "number" && Number.isInteger(count) && count >= 0 ? { count } : {}),
+    ...(ids.length > 0 ? { imported: ids } : {}),
+  };
+}
 /// A machine's size as its record says it (`cloudMachine.list` `size`): vCPUs, memory and disk, each
 /// absent when the record does not say. The composer's machine card names it (MachineCard.tsx).
 export type CloudMachineSize = { cpu?: number; memoryMb?: number; diskMb?: number };
@@ -39,7 +73,10 @@ export function cloudMachineSize(raw: unknown): CloudMachineSize | undefined {
   return Object.keys(size).length > 0 ? size : undefined;
 }
 /// A Cloud machine as a row of the machine list: a Cloud environment carrying its machine.
-export type CloudMachineRow = Environment & { cloudMachine: CloudMachine };
+export type CloudMachineRow = Environment & { cloudMachine: CloudMachine; actions?: readonly MachineRowAction[] };
+/// One of a row's own actions, listed under the row in the machine list (a classic machine's Move to cmux Cloud, Open
+/// terminal, Resume: classicCloud.ts). `note`: a line under its name; `reason`: why it runs nothing now (greyed).
+export type MachineRowAction = { id: string; text: string; run(): void; note?: string; reason?: string };
 
 /// The current page's authoritative account state. Unknown until the app answers, and after
 /// an account/team invalidation. Never persist this verdict: localStorage outlives the session,
@@ -78,7 +115,17 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
   for (const raw of value.machines.slice(0, MAX_ROWS)) {
-    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
+    const {
+      id,
+      name,
+      stage,
+      evictAt,
+      size: rawSize,
+      cloudRegistryId,
+      classic,
+      team,
+      provider,
+    } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
     machines.push({
@@ -88,6 +135,9 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       ...(typeof evictAt === "number" && Number.isFinite(evictAt) && evictAt > 0 ? { evictAt } : {}),
       ...(size ? { size } : {}),
       ...(typeof cloudRegistryId === "string" && cloudRegistryId ? { cloudRegistryId } : {}),
+      ...(classic === true ? { classic: true as const } : {}),
+      ...(classic === true && typeof team === "string" && team ? { team } : {}),
+      ...(typeof provider === "string" && provider ? { provider } : {}),
     });
   }
   return machines;
@@ -328,6 +378,22 @@ function publishLastSeen(next: number | undefined): void {
   for (const listener of listeners) listener();
 }
 
+/// The account's classic move as last read (classicMoveFromReply): `unavailable` until a reply says otherwise, after a
+/// refused read and a team change.
+let classicMove: ClassicMove = NO_CLASSIC_MOVE;
+
+function sameClassicMove(a: ClassicMove, b: ClassicMove): boolean {
+  const ai = a.imported ?? [];
+  const bi = b.imported ?? [];
+  return a.state === b.state && a.count === b.count && ai.length === bi.length && ai.every((id, i) => id === bi[i]);
+}
+
+function publishClassicMove(next: ClassicMove): void {
+  if (sameClassicMove(next, classicMove)) return;
+  classicMove = next;
+  for (const listener of listeners) listener();
+}
+
 function publishAccount(next: boolean | undefined): void {
   if (next === accountSignedIn) return;
   accountSignedIn = next;
@@ -383,6 +449,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         // Settings > Cloud > Default Machine Size, which the size menu marks Default (cloudOptions/defaultSize.ts).
         publishHostDefaultSize(cloudDefaultSizeFromReply(reply));
         publishLastSeen(cloudLastSeenFromReply(reply));
+        publishClassicMove(classicMoveFromReply(reply));
         publish(list);
         rereadUnknownPlan(call, signedIn === true && answered.state === "unknown");
       }
@@ -397,6 +464,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
         publishLastSeen(undefined);
+        publishClassicMove(NO_CLASSIC_MOVE);
         publish([]);
       }
       return UNKNOWN_PLAN;
@@ -474,6 +542,7 @@ export function followCloudTeamChange(call: Call = cloudMachinesHost, target: Ev
     publishTeams([]);
     publishPlan(UNKNOWN_PLAN);
     publishLastSeen(undefined);
+    publishClassicMove(NO_CLASSIC_MOVE);
     publish([]);
     void refreshCloudMachines(call);
   };
@@ -555,6 +624,53 @@ export async function readUntilMoved(
   }
 }
 
+/// What a Move to cmux Cloud came to: the person said no on the app's sheet, the move ended (`moved`, with the new
+/// cmux Cloud machines' ids), it still ran at the last read, or the app refused it.
+export type ClassicMoveResult =
+  | { state: "cancelled" }
+  | { state: "moved"; imported: readonly string[] }
+  | { state: "moving" }
+  | { state: "failed" };
+
+/// Moves the account's classic VMs to cmux Cloud (`cloudMachine.migrate`, from the row of `machine`): the app asks
+/// the person first on its own sheet, which says what is copied, then starts the move. The move is the account's,
+/// so every classic row reads Moving to cmux Cloud… at once, and the list is read again at ACTION_READS_MS (bounded,
+/// as a resume's reads are) until the app says the move ended. Its last read is fresh, so the new machines are listed.
+export async function moveClassicMachines(
+  machine: CloudMachine,
+  call: Call = cloudMachinesHost,
+  wait: (ms: number) => Promise<void> = pause,
+): Promise<ClassicMoveResult> {
+  let reply: unknown;
+  try {
+    reply = await call("cloudMachine.migrate", { id: machine.id });
+  } catch {
+    // Refused: the list says where the move stands (still available, or another move already running).
+    await refreshCloudMachines(call);
+    return { state: "failed" };
+  }
+  const answer = reply as { cancelled?: unknown; state?: unknown } | null | undefined;
+  if (answer?.cancelled === true) return { state: "cancelled" };
+  if (answer?.state === "moving") publishClassicMove({ ...classicMove, state: "moving" });
+  // A read already in flight was asked before the move.
+  await inFlight;
+  for (const [index, ms] of ACTION_READS_MS.entries()) {
+    if (ms > 0) await wait(ms);
+    if (answer?.state === "moved") break;
+    await refreshCloudMachines(call);
+    // The app's first read may still say `available` as the move starts; a later one that is not `moving` is its end.
+    if (classicMove.state === "moved" || (classicMove.state !== "moving" && index > 0)) break;
+  }
+  if (classicMove.state === "moving" && answer?.state !== "moved") return { state: "moving" };
+  // The move ended: one fresh read, so the new cmux Cloud machines are listed (Cloud v2's own list too).
+  await readCloudPlanFresh(call);
+  if (classicMove.state !== "moved" && answer?.state !== "moved") return { state: "failed" };
+  // The list's word on the new machines, else the move's own reply's.
+  const said = (reply as { imported?: unknown } | null | undefined)?.imported;
+  const fromReply = Array.isArray(said) ? said.filter((id): id is string => typeof id === "string" && id !== "") : [];
+  return { state: "moved", imported: classicMove.imported ?? fromReply };
+}
+
 export function cloudMachineForRegistry(registryId: string | undefined): CloudMachine | undefined {
   if (!registryId) return undefined;
   const matches = machines.filter((machine) => machine.cloudRegistryId === registryId);
@@ -572,6 +688,19 @@ export function useCloudSignedIn(): boolean | undefined {
 /// When the server last answered the list shown, while it is the one kept from the last launch.
 export function useCloudLastSeenAt(): number | undefined {
   return useSyncExternalStore(subscribe, lastSeenSnapshot, lastSeenSnapshot);
+}
+
+const classicMoveSnapshot = () => classicMove;
+/// The account's classic move as last read (classicMoveFromReply).
+export const currentClassicMove = classicMoveSnapshot;
+/// The account's classic move, as a hook: the machine list's classic rows follow it (classicCloud.ts).
+export function useClassicMove(): ClassicMove {
+  return useSyncExternalStore(subscribe, classicMoveSnapshot, classicMoveSnapshot);
+}
+
+/// Tests: the classic move as if the app's reply said it.
+export function setClassicMoveForTest(next: ClassicMove = NO_CLASSIC_MOVE): void {
+  publishClassicMove(next);
 }
 
 /// The account state shown in capture diagnostics. This is deliberately read-only and mirrors the
@@ -662,5 +791,6 @@ export function reloadCloudAccountForTest(): void {
   resetPlanRereadForTest();
   publishAccount(undefined);
   publishLastSeen(undefined);
+  publishClassicMove(NO_CLASSIC_MOVE);
   publish([]);
 }

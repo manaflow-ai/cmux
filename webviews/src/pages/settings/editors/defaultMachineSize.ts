@@ -28,15 +28,18 @@ export type DefaultMachineSizeOption = {
   readonly requiresPlan?: "Plus" | "Pro" | "Max";
 };
 
-/** Max vCPUs implied by a known plan id when the host did not report `max_cpu` / `memory_options_mb`. */
+/**
+ * Max vCPUs implied by a known plan id when the host did not report `max_cpu` / `memory_options_mb`. Classic Plus
+ * (`go`) is sized like classic Pro on Cloud (the server's classic limits: up to 8 vCPU), unlike cmux NEXT Plus.
+ */
 function planMaxCpu(planId: string | null | undefined): number | null {
   switch (planId?.trim().toLowerCase()) {
     case "none":
     case "free":
       return 0;
     case "next_plus":
-    case "go":
       return 4;
+    case "go":
     case "next_pro":
     case "pro":
     case "team":

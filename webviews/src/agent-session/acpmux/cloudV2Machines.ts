@@ -201,6 +201,43 @@ export function cloudV2MachineOption(pick: CloudV2MachinePick): string {
   return pick.folder ? `${pick.id}:${pick.folder}` : pick.id;
 }
 
+/// The app's row provider for a Cloud v2 machine (`AgentPaneCloudMachines.Provider.cloudV2`).
+export const CLOUD_V2_PROVIDER = "cloud-v2";
+
+/// The bridge's rows, then each machine the app lists that the bridge does not (yet): a Cloud v2 machine New Cloud
+/// Machine just made (the bridge's list is read at most every CLOUD_V2_MACHINES_FRESH_MS), as a v2 row with no
+/// folders, and a machine of another provider (`provider` other than cloud-v2, a classic Cloud VM) as the app sent
+/// it. The bridge's row wins for a machine both list: it knows the machine's folders and last chat. A row with no
+/// `provider` (an older app) is left out.
+export function withAppRows(
+  rows: readonly CloudV2MachineRow[],
+  own: unknown,
+): (CloudV2MachineRow | Record<string, unknown>)[] {
+  const listed = (own as { machines?: unknown } | null | undefined)?.machines;
+  const merged: (CloudV2MachineRow | Record<string, unknown>)[] = [...rows];
+  if (!Array.isArray(listed)) return merged;
+  const ids = new Set(rows.map((row) => row.id));
+  for (const raw of listed) {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    // A row that names no provider is an older app's (the retired Cloud's machines): the bridge's list replaces it.
+    if (typeof row.id !== "string" || !row.id || ids.has(row.id) || typeof row.provider !== "string") continue;
+    ids.add(row.id);
+    if (row.provider !== CLOUD_V2_PROVIDER) {
+      merged.push(row);
+      continue;
+    }
+    if (typeof row.name !== "string" || !row.name || typeof row.stage !== "string") continue;
+    merged.push({
+      id: row.id,
+      name: row.name,
+      stage: row.stage,
+      ...(row.size && typeof row.size === "object" ? { size: row.size as CloudV2MachineRow["size"] } : {}),
+      folders: [],
+    });
+  }
+  return merged;
+}
+
 /// The app's host for the machine list (`call` of cloudMachines.ts) with Cloud v2 in front. `host` is the app's own.
 export function cloudV2MachinesCall(
   port: CloudV2MachinesPort,
@@ -270,13 +307,17 @@ export function cloudV2MachinesCall(
         if (own === undefined) throw new Error("cloud v2: no machine list"); // l10n-allow: never shown.
         return own;
       }
+      const machines = withAppRows(rows, own);
+      known = machines.filter((row): row is CloudV2MachineRow => !("provider" in row) || row.provider === CLOUD_V2_PROVIDER);
       return {
         ...(own && typeof own === "object" ? own : {}),
         signedIn: cloudV2ListSignedIn(own, listError),
         // Cloud v2 decides the sizes of a v2 start: its own word replaces the current Cloud's plan.
         ...(plan ? { plan } : {}),
         loaded: true,
-        machines: rows,
+        // The app's cmux Cloud classic VMs (`classic: true`) follow, never `known`: no v2 chat runs on one. An app
+        // row with a `provider` came through withAppRows; one without is added here. `classicMove` rides `own`.
+        machines: [...machines, ...classicMachines(own).filter((row) => !machines.some((m) => m.id === (row as { id?: unknown }).id))],
         lastSeenAt: undefined,
       };
     }
@@ -294,6 +335,15 @@ export function cloudV2MachinesCall(
       return {};
     return host(method, params);
   };
+}
+
+/// The app's own `cloudMachine.list` rows that are cmux Cloud classic VMs (`classic: true`), as it sent them. Their ids
+/// are never a v2 machine's, so their Resume, Open and Move go to the app (`host`).
+function classicMachines(own: unknown): unknown[] {
+  const machines = (own as { machines?: unknown } | null | undefined)?.machines;
+  return Array.isArray(machines)
+    ? machines.filter((machine) => (machine as { classic?: unknown } | null)?.classic === true)
+    : [];
 }
 
 /// Tests start from nothing read and nothing picked.

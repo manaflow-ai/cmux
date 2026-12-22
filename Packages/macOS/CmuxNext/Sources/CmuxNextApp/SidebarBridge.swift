@@ -411,7 +411,8 @@ final class SidebarBridge {
                                                tabTitle: tabTitle, notificationText: machines.local.store.notificationText(for:),
                                                iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
                                                harnessIcons: harnessIcons, faces: faces)
-        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
+        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.classic.map { ($0.daemon, classicMachine($0, machines: machines), true, String?.none) }
+            + machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
         for (daemon, header, unread, terminalTitle) in remotes {
             sections += SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
                                                 machine: header, showsUnread: unread, muted: mutedCells == nil ? NotificationWorkspaceKey.workspaceIDs(muted, machine: daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds) : [], isMuted: mutedCells?.reader(machine: daemon.machineID, localMachine: localMachine, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },

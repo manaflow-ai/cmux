@@ -55,6 +55,14 @@ public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
         return name ?? "Cloud"
     }
 
+    /// The stable machine id carried by a terminal open. This is kept separate from the display name so the
+    /// App can route a selected classic VM through its registered daemon.
+    public static func terminalMachineID(params: [String: Any]?) -> String? {
+        guard let machine = params?["machine"] as? [String: Any],
+              let id = machine["id"] as? String, (1...128).contains(id.utf8.count), !id.isEmpty else { return nil }
+        return id
+    }
+
     /// The program a terminal open names for its machine (`machine: {id, argv: [program, argument...]}`): an absolute
     /// path and its arguments, at most 64 of at most 4096 bytes each. Nil for anything else, and for an open that
     /// names no machine; the open then types its `text`.

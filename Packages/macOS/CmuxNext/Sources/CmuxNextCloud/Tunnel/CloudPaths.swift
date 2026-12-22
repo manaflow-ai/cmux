@@ -32,10 +32,10 @@ public struct CloudPaths: Sendable {
     static let machinePurpose = "cmux cloud install machine v1"
     /// Where builds before the stdin config wrote the hub's config (with the private key).
     var legacyWireGuardConfig: URL { root.appendingPathComponent("wireguard.conf") }
-    var linkState: URL { root.appendingPathComponent("link-state", isDirectory: true) }
+    public var linkState: URL { root.appendingPathComponent("link-state", isDirectory: true) }
 
     /// The link's local v12 socket, short enough for `sun_path`.
-    func linkSocket(machineID: String) -> String {
+    public func linkSocket(machineID: String) -> String {
         // Hashed by its name from before the move to `cmux-next`, so a link an older launch started keeps its socket.
         let hash = SHA256.hash(data: Data((NextSupport.pathIdentity(root.path) + machineID).utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
         return (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-link-\(hash).sock")
@@ -43,7 +43,7 @@ public struct CloudPaths: Sendable {
 
     /// Makes the root and link-state folders (0700). Disk I/O: off the main thread (``CloudDeviceID`` reads
     /// the install id on the files lane at launch).
-    func prepare() throws {
+    public func prepare() throws {
         for directory in [root, linkState] {
             try FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }

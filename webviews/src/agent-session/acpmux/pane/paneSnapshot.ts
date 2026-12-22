@@ -243,6 +243,7 @@ import {
 } from "./sendHost";
 import { postScrollAnchor, openingAnchor, placeBeforeSwitch, withRecord } from "./scrollAnchorHost";
 import { readWake } from "./wake";
+import { holdCloudV2Machine } from "../cloudV2HeldMachine";
 import { CLOUD_V2_TOOL_COMMANDS, cloudV2ToolCommand } from "../cloudV2";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
@@ -1318,6 +1319,8 @@ export function paneSnapshotEffect({
         harnesses?: unknown;
         /// New Cloud Chat opened this tab (AgentPaneHandshake `pickCloud`): it picks Cloud once offered.
         pickCloud?: unknown;
+        /// New Cloud Workspace opened this tab: the Cloud v2 machine `{id, name}` its chat starts on (cloudV2HeldMachine.ts).
+        pickCloudMachine?: unknown;
         /// Another chat's `/side --on cloud` or `/cd --on cloud` opened this tab (commandPlace.ts).
         cloudStartHandoff?: unknown;
         autoCloudStartKey?: string;
@@ -1492,7 +1495,11 @@ export function paneSnapshotEffect({
         else openAppLink(settingsLink("models"));
       }
       // New Cloud Chat from the palette opened this tab: it picks Cloud, like the Where menu's Cloud row.
-      if (host.pickCloud === true) setCloudPickRequest((count) => count + 1);
+      // New Cloud Workspace also names the Cloud v2 machine: held until the page takes the Cloud pick.
+      if (host.pickCloud === true) {
+        holdCloudV2Machine(host.pickCloudMachine);
+        setCloudPickRequest((count) => count + 1);
+      }
       pendingPrompt = composerDraft(host.prompt) ?? pendingPrompt;
       pendingAttachments = host.promptAttachments ?? pendingAttachments;
       // A person-seeded prompt has a single-use host ticket bound to its promptId (cx-k21v gap 4); a CLI, MCP or script seed has none and the host refuses its send.

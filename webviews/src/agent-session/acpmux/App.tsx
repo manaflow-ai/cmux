@@ -150,6 +150,7 @@ import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
+import { dropHeldCloudV2Machine, takeHeldCloudV2Machine } from "./cloudV2HeldMachine";
 import {
   CLOUD_INFERENCE_OPTION,
   cloudInference,
@@ -10942,7 +10943,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// New Cloud Chat, pending until taken: the New Tab page takes it (`cloudPick`) or this composer
   /// picks Cloud once offered; a chat that already started drops it.
   const cloudPickPending = cloudPickRequest > cloudPicksDone;
-  const takeCloudPick = useCallback(() => setCloudPicksDone(cloudPickRequest), [cloudPickRequest]);
+  const takeCloudPick = useCallback(() => {
+    // New Cloud Workspace named its Cloud v2 machine (cloudV2HeldMachine.ts): the Cloud start runs there.
+    takeHeldCloudV2Machine();
+    setCloudPicksDone(cloudPickRequest);
+  }, [cloudPickRequest]);
   const pickCloudInComposer = useEffectEvent(() => {
     if (sandbox.mode !== "cloud") composerModeRows.onMode("cloud");
   });
@@ -10958,8 +10963,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (
       snapshot.sessionId &&
       (snapshot.rows.length > 0 || (snapshot.summary?.sessionId === snapshot.sessionId && !freshChat))
-    )
-      return takeCloudPick();
+    ) {
+      dropHeldCloudV2Machine();
+      return setCloudPicksDone(cloudPickRequest);
+    }
     if (!cloudOffered || onOtherMachine) return;
     takeCloudPick();
     pickCloudInComposer();
@@ -10976,6 +10983,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     sandboxOffered,
     onOtherMachine,
     takeCloudPick,
+    cloudPickRequest,
   ]);
   // Handshake done: the returning page took the draft (`takeDraft` runs at mount, before this
   // effect); an existing chat's recovery has no page to give it to.
