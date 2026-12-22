@@ -17,6 +17,10 @@
       "scope": "agent_cli:read",
       "class": "read"
     },
+    "agent_tree.list": {
+      "scope": "agent_tree:read",
+      "class": "read"
+    },
     "agent.list": {
       "scope": "agent:read",
       "class": "read"
