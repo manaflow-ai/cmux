@@ -49,8 +49,11 @@ public struct TeamAvatar: View {
     let emoji: String?
     var size: CGFloat
     let transparent: Bool
+    /// A circle rather than the rounded square (the wide window's team menu button).
+    let circular: Bool
 
-    public init(name: String, colorHex: String?, emoji: String?, size: CGFloat = 36, transparent: Bool = false) {
+    public init(name: String, colorHex: String?, emoji: String?, size: CGFloat = 36, transparent: Bool = false, circular: Bool = false) {
+        self.circular = circular
         self.name = name
         self.colorHex = colorHex
         self.emoji = emoji
@@ -59,7 +62,7 @@ public struct TeamAvatar: View {
     }
 
     public var body: some View {
-        let radius = size * (theme.metrics.teamAvatarRadius / theme.metrics.teamAvatar)
+        let radius = circular ? size / 2 : size * (theme.metrics.teamAvatarRadius / theme.metrics.teamAvatar)
         // Transparent only over a typed character: never an empty badge.
         let transparent = transparent && emoji?.isEmpty == false
         ZStack {

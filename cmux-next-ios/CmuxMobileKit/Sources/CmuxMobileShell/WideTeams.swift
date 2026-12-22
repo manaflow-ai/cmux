@@ -59,25 +59,31 @@ struct TeamsToolbarItem: ToolbarContent {
     }
 }
 
-/// `menu`: the active team's avatar; its menu lists the teams (the active one checked) and
-/// Manage Teams (Settings → the team's page).
+/// `menu`: the active team's avatar in a circle; its menu is a native inline picker of the teams
+/// (the system checkmark on the active one, each team's avatar beside its name) and Manage Teams
+/// (Settings → the team's page).
 struct TeamSwitcherMenu: View {
     let shell: ShellModel
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let store = shell.store
         Menu {
-            Section("Teams") {
+            Picker("Teams", selection: Binding(
+                get: { store.activeTeamID },
+                set: { shell.switchTeam(to: $0) }
+            )) {
                 ForEach(store.teams) { team in
-                    Button { shell.switchTeam(to: team.id) } label: {
-                        if team.id == store.activeTeamID {
-                            Label(team.name, systemImage: "checkmark")
-                        } else {
-                            Text(team.name)
-                        }
+                    Label {
+                        Text(team.name)
+                    } icon: {
+                        TeamMenuIcon.image(for: team, scale: displayScale, colorScheme: colorScheme)
                     }
+                    .tag(team.id)
                 }
             }
+            .pickerStyle(.inline)
             Section {
                 Button("Manage Teams", systemImage: "gearshape") {
                     shell.navigate([.tab(.settings), .settings([.team])])
@@ -86,13 +92,31 @@ struct TeamSwitcherMenu: View {
         } label: {
             if let team = store.activeTeam {
                 TeamAvatar(name: team.name, colorHex: team.appearance.colorHex, emoji: team.appearance.emoji,
-                           size: 30, transparent: team.appearance.isTransparent)
+                           size: 30, transparent: team.appearance.isTransparent, circular: true)
             } else {
                 Image(systemName: "person.2")
             }
         }
         .accessibilityLabel("Team")
         .accessibilityIdentifier("teams.menu")
+    }
+}
+
+/// A team's avatar as a picture for a menu row: a system menu draws only images, not views, so the
+/// avatar is rendered once and kept in its own colors (no template tint).
+@MainActor
+enum TeamMenuIcon {
+    static func image(for team: Team, scale: CGFloat, colorScheme: ColorScheme) -> Image {
+        // still-renderer-allow: TeamAvatar is SwiftUI shapes and Text only (no UIKit-drawn view), its
+        // theme is the static CmuxMobileTheme.standard, and the one environment value it reads
+        // (light or dark, for its dynamic colors) is passed in here.
+        let renderer = ImageRenderer(content: TeamAvatar(
+            name: team.name, colorHex: team.appearance.colorHex, emoji: team.appearance.emoji,
+            size: 24, transparent: team.appearance.isTransparent, circular: true)
+            .environment(\.colorScheme, colorScheme))
+        renderer.scale = scale
+        guard let image = renderer.uiImage else { return Image(systemName: "person.2") }
+        return Image(uiImage: image).renderingMode(.original)
     }
 }
 
