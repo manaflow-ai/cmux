@@ -5,6 +5,9 @@
 
 use super::*;
 
+#[path = "peer_reconnect.rs"]
+mod reconnect;
+
 impl Peer {
     pub(crate) fn cache_is_dirty(&self) -> bool {
         self.cache_dirty_seq.load(Ordering::Acquire)
@@ -140,6 +143,7 @@ impl Peer {
             retry_immediately: AtomicBool::new(false),
             stop_signal: Notify::new(),
             stop_changed: tokio::sync::watch::channel(false).0,
+            ready_changed: tokio::sync::watch::channel(false).0,
             network: StdMutex::new(network::changes()),
             wanted: Default::default(),
             settled: tokio::sync::watch::channel(0).0,
@@ -248,6 +252,7 @@ impl Peer {
         let mut link = self.link.lock().unwrap_or_else(|e| e.into_inner());
         let out = f(&mut link);
         self.note_state(&link);
+        self.notify_ready();
         out
     }
 
@@ -357,41 +362,8 @@ impl Peer {
     }
 
     /// The link is up and past its handshake: a request goes out on it.
-    fn takes_requests(&self) -> bool {
+    pub(super) fn takes_requests(&self) -> bool {
         self.connected.load(Ordering::SeqCst) && !self.admitting.load(Ordering::SeqCst)
-    }
-
-    /// A link that is coming up or went down moments ago (a network blip, a path switch, the
-    /// peer's daemon restarting) is usually back within seconds: a request waits that out
-    /// (`LinkTimings::reconnect_wait`) instead of refusing the person at once. A link that has
-    /// been down longer, or whose attempt failed while it waited, refuses now as before
-    /// (`peer_unreachable`, retryable: the request was not sent).
-    pub(crate) async fn await_reconnect(&self) -> Result<(), RpcError> {
-        use cmux_tui_util::retry::{Attempt, Patience};
-        let wait = self.timings.reconnect_wait;
-        if wait.is_zero() || !self.link().coming_back(crate::store::now_ms()) {
-            return Err(self.unreachable_error());
-        }
-        let peer: &Self = self;
-        // retry-prompt-ok: the label of this automatic retry (Patience), not a prompt
-        // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
-        Patience::new(format!("{} to reconnect", self.name), wait)
-            .quiet()
-            .spaced(Duration::from_millis(50), Duration::from_millis(500))
-            .run_async(
-                || (),
-                move || async move {
-                    if peer.takes_requests() {
-                        Ok(())
-                    } else if peer.link().coming_back(crate::store::now_ms()) {
-                        Err(Attempt::Retry(()))
-                    } else {
-                        Err(Attempt::Fail(()))
-                    }
-                },
-            )
-            .await
-            .map_err(|()| self.unreachable_error())
     }
 
     /// Receives every later settled connect attempt.
@@ -415,6 +387,7 @@ impl Peer {
         self.scope.token().cancel();
         self.stop_changed.send_replace(true);
         self.link_ended();
+        self.notify_ready();
         // Stores a permit when `serve` is not waiting yet.
         self.stop_signal.notify_one();
         if let Ok(mut t) = self.tunnel.try_lock() {
@@ -888,6 +861,7 @@ impl Peer {
         self.link_epoch.fetch_add(1, Ordering::SeqCst);
         self.end_mirror();
         self.github_revoked.notify_waiters();
+        self.notify_ready();
     }
 
     pub(super) fn watch_active(&self) -> bool {

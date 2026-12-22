@@ -376,22 +376,11 @@ pub(super) mod transfer_live;
 #[path = "transfer_precopy.rs"]
 pub(super) mod transfer_precopy;
 
-/// The longest a move that waits for the running turn (`afterTurn`) waits for it to end. The
-/// turn lock is fair, so a prompt queued before the move runs first; the queue's later prompts
-/// move with the chat.
-const AFTER_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-/// How often a move that waits for the running turn looks again for a turn that holds no lock.
-const AFTER_TURN_POLL: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// How long a `transfer_begin` with `afterTurn` waits for the running turn: its
-/// `afterTurnTimeoutMs` (the mover's `--timeout`), at most [`AFTER_TURN_WAIT`]; that when absent.
-pub(super) fn after_turn_wait(params: &Value) -> std::time::Duration {
-    params
-        .get("afterTurnTimeoutMs")
-        .and_then(Value::as_u64)
-        .map(std::time::Duration::from_millis)
-        .map_or(AFTER_TURN_WAIT, |d| d.min(AFTER_TURN_WAIT))
-}
+#[path = "transfer_after_turn.rs"]
+mod transfer_after_turn;
+pub(super) use transfer_after_turn::after_turn_wait;
+#[cfg(test)]
+pub(super) use transfer_after_turn::{AFTER_TURN_WAIT, after_turn_poll_step};
 
 /// What a chat that moved away answers a start: where it went.
 pub(super) fn moved_error(to: &Value) -> RpcError {
@@ -650,28 +639,7 @@ impl Hub {
         // for both the lock and no turn (2026-11-22: `--after-turn` refused a coordinator's move
         // at once with "a turn is running").
         let early = if let Some(wait) = after_turn {
-            let deadline = tokio::time::Instant::now() + wait;
-            let busy = || {
-                let why = format!(
-                    "the running turn did not end within {}s, so nothing moved; --interrupt stops it and moves the chat now",
-                    wait.as_secs()
-                );
-                transfer_error("busy", why)
-            };
-            loop {
-                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                let Ok(guard) = tokio::time::timeout(left, session.turn_lock.lock()).await else {
-                    return Err(busy());
-                };
-                if session.turn().is_none() {
-                    break Some(guard);
-                }
-                drop(guard);
-                if tokio::time::Instant::now() >= deadline {
-                    return Err(busy());
-                }
-                tokio::time::sleep(AFTER_TURN_POLL).await;
-            }
+            Some(transfer_after_turn::wait_for_turn_end(session, wait).await?)
         } else {
             None
         };

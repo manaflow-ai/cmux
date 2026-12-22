@@ -607,6 +607,8 @@ pub struct Peer {
     stop_signal: Notify,
     /// Broadcasts explicit stop/replacement to callers waiting for a reconnect.
     stop_changed: tokio::sync::watch::Sender<bool>,
+    /// Broadcasts readiness and link-state changes so `await_reconnect` wakes immediately.
+    ready_changed: tokio::sync::watch::Sender<bool>,
     /// This computer's network changes (`peer_network.rs`), read only by `run`'s task: a live link
     /// is probed at once, a backoff wait ends at once. One receiver for the peer's life, so a change
     /// made while a link was being dialed still reaches it.
@@ -1319,13 +1321,11 @@ mod remote_config_tests;
 mod briefs_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "peer_link_epoch_tests.rs"]
-mod link_epoch_tests;
-
-#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_frame_epoch_tests.rs"]
 mod frame_epoch_tests;
-
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_link_epoch_tests.rs"]
+mod link_epoch_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_watch_order_tests.rs"]
 mod watch_order_tests;

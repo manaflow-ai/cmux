@@ -820,10 +820,10 @@ pub const COLD_AFTER_MS: u64 = 30 * 60 * 1_000;
 /// The link's history, in wall-clock milliseconds (`store::now_ms`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Link {
-    restarting: bool,
+    pub(crate) restarting: bool,
     /// Left undialed until something uses the peer (`peer_demand.rs`, `Link::idle`).
     pub(crate) idle: bool,
-    open: bool,
+    pub(crate) open: bool,
     ready: bool,
     overdue: bool,
     /// Last frame from the peer (or the saved value from an earlier run).
