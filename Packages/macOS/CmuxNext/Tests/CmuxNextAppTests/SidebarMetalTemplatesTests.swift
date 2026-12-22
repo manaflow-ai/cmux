@@ -131,6 +131,21 @@ struct SidebarMetalTemplatesTests {
         #expect(metal.liveRows.contains(w5), "the hovered row is not drawn by its own view")
     }
 
+    /// The sidebar's Metal list draws its frames on the main thread unless a bench build asks for the render thread.
+    /// Regression: with the render thread, a fold on cmux23 showed no new frame for about half a second inside the fold
+    /// and a pose that scrolled back to the top kept the frame from before the scroll (r19).
+    @Test func theSidebarDrawsOnTheMainThreadUnlessABenchAsks() throws {
+        let key = "CmuxMetalListRenderThread"
+        UserDefaults.standard.removeObject(forKey: key)
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        #expect(!metal.view.surface.rendersOffMain, "the sidebar draws its Metal frames off the main thread")
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        #expect(SidebarMetalList.rendersOffMain, "a bench build's launch argument does not turn the render thread on")
+    }
+
     /// A fling under a still pointer carries the hover from row to row: each row it reaches is drawn by its own view
     /// (today's view, with today's hover look), and each row it leaves replays the look it had before. No template is
     /// laid out, no look recorded, and no row shows twice (its view over its Metal row).

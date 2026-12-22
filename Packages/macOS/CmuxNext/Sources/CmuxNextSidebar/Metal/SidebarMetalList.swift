@@ -83,12 +83,25 @@ final class SidebarMetalList {
     private var flushObserver: MainRunLoopObserver?
     private var flushScheduled = false
 
+    /// Whether the Metal list draws its frames on a render thread (`ListSurface.rendersOffMain`). Off: with it on, a fold
+    /// on cmux23 showed no new frame for 450 to 490 ms inside the fold and 1.04 to 1.06 s in all (`nextDrawable`'s
+    /// timeout), and a pose that scrolled back to the top kept the frame from before the scroll (r19, the first build
+    /// with it; today's views and the main-thread renderer of r16 and earlier showed neither). A bench build turns it on
+    /// with the launch argument `-CmuxMetalListRenderThread YES`, to compare both on one build.
+    static var rendersOffMain: Bool {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        return UserDefaults.standard.bool(forKey: "CmuxMetalListRenderThread")
+        #else
+        return false
+        #endif
+    }
+
     init?(list: SidebarListView) {
         let presenter = SidebarMetalPresenter()
         guard let view = MetalListView(presenter: presenter, motion: SidebarMetalMotion.motion(in: list.window)) else { return nil }
         self.list = list
         self.view = view
-        view.surface.rendersOffMain = true
+        view.surface.rendersOffMain = Self.rendersOffMain
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
