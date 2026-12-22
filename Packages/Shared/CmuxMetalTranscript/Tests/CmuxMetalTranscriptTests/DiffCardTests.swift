@@ -89,7 +89,7 @@ struct DiffCardTests {
         let hunk = Self.patch("@@ -1,1 +1,1 @@\n-rose\n+lily")
         let alone = Self.laid(Self.file(hunk)), grouped = Self.laid(Self.file(hunk, flags: "si"))
         func left(_ blocks: [LaidBlock]) throws -> CGFloat {
-            try #require(blocks.flatMap(\.rects).filter { $0.color == MacColor.card.index }.map(\.rect.minX).min())
+            try #require(blocks.flatMap(\.rects).filter { $0.color == MacColor.editCard.index }.map(\.rect.minX).min())
         }
         #expect(try left(grouped) == left(alone) + 16)
         let drawn = grouped.filter { $0.height > 0 }

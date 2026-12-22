@@ -34,11 +34,13 @@ extension MacAgentPanePresenter {
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
         let flags = Self.editFlags(item), folded = flags.contains("f"), frame = Self.diffFrame(item, col: col)
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
-        let inner = frame.right - frame.left - 2, rule: MacColor = frame.shared ? .editCardRing : .cardRing
-        var rects = [PlacedRect(rect: CGRect(x: frame.left + 1, y: top + head - 1, width: inner, height: 1), color: rule.index)]
-        if !folded {
-            rects.append(PlacedRect(rect: CGRect(x: frame.left + 1, y: top + head + 31, width: inner, height: 1), color: rule.index))
+        func band(_ y: CGFloat, _ height: CGFloat, _ color: MacColor) -> PlacedRect {
+            PlacedRect(rect: CGRect(x: frame.left, y: top + head + y, width: frame.right - frame.left, height: height), color: color.index)
         }
+        var rects = [band(-1, 1, .editCardRing)]
+        // In the edited-files card the row covers the card's ring.
+        if frame.shared, !folded || flags.contains("j") { rects.append(band(0, 32, .editCard)) }
+        if !folded { rects.append(band(31, 1, .editCardRing)) }
         // A row of its own reads the page's words for the file; an edited-files card of one file, its path.
         let path = Self.editPath(item), name = MacAgentPaneMarks.isFile(item) ? parts.first.map(String.init) ?? path : path
         func laid(_ string: String, _ color: MacColor) -> TextLayout {
@@ -53,7 +55,7 @@ extension MacAgentPanePresenter {
         var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
         let fit = Self.fileRowFit(name: laid(name, .codeText).maxLineWidth,
                                   counts: added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain)
-        let nameLeft = frame.left + (plain ? 12 : 28), shift: CGFloat = plain ? 27.5 : 0
+        let nameLeft = frame.left + (plain ? 12 : 28)
         let text = ellipsized(name, font: row, color: MacColor.codeText.index, left: nameLeft, top: top + head + 6,
                               width: fit.name, context: context)
         added.offset(dx: nameLeft + fit.name + 8, dy: 0)
@@ -70,11 +72,11 @@ extension MacAgentPanePresenter {
         ]
         // `cornerAction()` buttons, 26 px around each glyph: Wrap lines (on: the glyph at full ink), Copy diff, Open in
         // Changes (`link.external` at 14).
+        let last = frame.right - (plain ? 6 : 32)
         let buttons: [(x: CGFloat, size: CGFloat, icon: String, action: String, label: String, color: MacColor)] = [
-            (frame.right - 32.5 - fit.button * 1.5 + shift, 16, "text.wrap", "wrap-diff", "Wrap lines",
-             flags.contains("w") ? .text : .codeActions),
-            (frame.right - 32.5 - fit.button / 2 + shift, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
-            (frame.right - 18.5, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
+            (last - fit.button * 1.5, 16, "text.wrap", "wrap-diff", "Wrap lines", flags.contains("w") ? .text : .codeActions),
+            (last - fit.button / 2, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
+            (frame.right - 19, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
         ]
         for button in buttons.prefix(plain ? 2 : 3) {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
@@ -125,9 +127,8 @@ extension MacAgentPanePresenter {
         let corners: UInt8 = (opens ? 3 : 0) | (closes ? 12 : 0), radius: Float = frame.shared ? 10 : 12
         let inner = CGRect(x: outer.minX + 1, y: top + (opens ? 1 : 0), width: outer.width - 2,
                            height: height - (opens ? 1 : 0) - (closes ? 1 : 0))
-        let ring: MacColor = frame.shared ? .editCardRing : .cardRing, fill: MacColor = frame.shared ? .editCard : .card
-        var rects = [PlacedRect(rect: outer, color: ring.index, radius: corners == 0 ? 0 : radius, corners: corners),
-                     PlacedRect(rect: inner, color: fill.index, radius: corners == 0 ? 0 : radius - 1, corners: corners)]
+        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: corners == 0 ? 0 : radius, corners: corners),
+                     PlacedRect(rect: inner, color: MacColor.editCard.index, radius: corners == 0 ? 0 : radius - 1, corners: corners)]
         if let line = frame.hairline {
             // Down the room over and under the card too.
             rects.append(PlacedRect(rect: CGRect(x: line, y: 0, width: 1, height: top + height + (closes ? frame.below : 0)),
@@ -179,7 +180,7 @@ extension MacAgentPanePresenter {
             let height = closes ? max(height, 1) : height
             let whole = height + (closes ? frame.below : 0)
             guard height > 0 else { return Self.empty }
-            let rects = diffSlice(frame, height: height, closes: closes) + rects
+            let rects = diffSlice(frame, height: height, closes: closes) + edged(rects, frame, height: height, closes: closes)
             guard var text else {
                 return LaidBlock(height: whole, glyphs: glyphs, rects: rects, lines: [], text: "", links: [], linkRanges: [], imageFrame: nil)
             }
@@ -196,9 +197,11 @@ extension MacAgentPanePresenter {
             words.append("\(line.number) unmodified line\(line.number > 1 ? "s" : "")", font: Self.system(12, bold: false), color: MacColor.muted.index)
             let label = TextLayoutEngine.layout(words, fonts: context.fonts, left: frame.left + 17, top: 0, width: 100_000,
                                                 lineHeight: .fixed(24), wrap: false)
-            var strip = PlacedRect(rect: CGRect(x: frame.left, y: 0, width: frame.right - frame.left, height: 24), color: MacColor.diffSeparator.index)
-            strip.fades = true
-            return laid(nil, height: 24 + (last ? lane : 0), rects: [strip], glyphs: label.glyphs)
+            let strip = CGRect(x: frame.left, y: 0, width: frame.right - frame.left, height: 24)
+            var rects = [PlacedRect(rect: strip, color: MacColor.diffSeparator.index),
+                         PlacedRect(rect: strip.insetBy(dx: 8, dy: 0), color: MacColor.diffSeparator.index, radius: 6)]
+            for index in rects.indices { rects[index].fades = true }
+            return laid(nil, height: 24 + (last ? lane : 0), rects: rects, glyphs: label.glyphs)
         case .empty:
             // `.cv-edit-diff__empty`: 12 px muted words in the reading font, 8 over and under them, 12 in.
             var words = DisplayBuilder()
@@ -238,6 +241,17 @@ extension MacAgentPanePresenter {
         return laid(text, height: text.bottom + (last ? lane : 0), rects: rects, glyphs: number, sideways: box)
     }
 
+    /// What a line draws across the whole card, over its ring; in the edited-files card the ring lies over it.
+    private func edged(_ rects: [PlacedRect], _ frame: DiffFrame, height: CGFloat, closes: Bool) -> [PlacedRect] {
+        guard frame.shared, !rects.isEmpty else { return rects }
+        // Down to where the card's corners begin.
+        let straight = closes ? max(0, height - 10) : height
+        func sides(_ color: MacColor) -> [PlacedRect] {
+            [frame.left, frame.right - 1].map { PlacedRect(rect: CGRect(x: $0, y: 0, width: 1, height: straight), color: color.index) }
+        }
+        return sides(.editCard) + rects + sides(.editCardEdge)
+    }
+
     /// A changed line's tints, the lighter under its number, and the bar at its edge: solid green, or Pierre's dashes, 1 px
     /// on and 1 off.
     private func diffTint(_ mark: UInt8, frame: DiffFrame, gutter: CGFloat, height: CGFloat) -> [PlacedRect] {
@@ -248,8 +262,9 @@ extension MacAgentPanePresenter {
                                 color: (added ? MacColor.diffAddGutter : .diffDeleteGutter).index),
                      PlacedRect(rect: CGRect(x: split, y: 0, width: frame.right - split, height: height),
                                 color: (added ? MacColor.diffAddLine : .diffDeleteLine).index)]
-        guard !added else { return tints + [PlacedRect(rect: CGRect(x: frame.left, y: 0, width: 4, height: height), color: bar.index)] }
-        return tints + stride(from: CGFloat(0), to: height, by: 2).map {
+        let whole = CGRect(x: frame.left, y: 0, width: 4, height: height)
+        guard !added else { return tints + [PlacedRect(rect: whole, color: bar.index)] }
+        return tints + [PlacedRect(rect: whole, color: MacColor.diffDeleteGap.index)] + stride(from: CGFloat(0), to: height, by: 2).map {
             PlacedRect(rect: CGRect(x: frame.left, y: $0, width: 4, height: 1), color: bar.index)
         }
     }

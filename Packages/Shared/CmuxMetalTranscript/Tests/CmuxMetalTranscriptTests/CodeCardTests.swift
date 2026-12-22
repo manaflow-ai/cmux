@@ -147,7 +147,7 @@ struct CodeCardTests {
         }
         #expect(icons() == 0)
         surface.hover(at: try card.point(1))
-        #expect(surface.hoveredCard == lines[0]..<lines[2] && icons() == 2)
+        #expect(surface.hoveredCard == lines[0]..<(lines[1] + 1) && icons() == 2)
         let box = try #require(document.laidBlock(lines[0]).block.sideways)
         // Two 26 px buttons and 5 to the ring; the line's end stays 60 + 5 clear.
         #expect(box.veil == 57 && abs(box.content - (163 * 7.2246 + 14.72 + 65)) < 0.1)
