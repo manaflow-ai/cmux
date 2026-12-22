@@ -92,6 +92,15 @@ public final class MockTerminalSession: TerminalSession {
         self.macResize = macResize
     }
 
+    /// `CMUX_MOBILE_TABS_STRESS_STREAM=MS` (DEBUG and Demo mock data): every mock shell prints a
+    /// row every MS milliseconds from its start (the tab grid's stress bench, TabZoomStressUITests).
+    #if DEBUG
+    nonisolated static let stressStreamMS: Int? = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_STRESS_STREAM"]
+        .flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+    #else
+    nonisolated static let stressStreamMS: Int? = nil
+    #endif
+
     public var remoteRows: Int? { macGrid?.rows }
     public var remoteColumns: Int? { macGrid?.columns }
 
@@ -100,10 +109,18 @@ public final class MockTerminalSession: TerminalSession {
         handler(.title("zsh — cmux-next"))
         let intro = playsIntro
         if instantIntro { paced = false }
+        let streamMS = Self.stressStreamMS
         run { session in
             defer { session.paced = true }
             session.write("Last login: Mon Oct 12 09:41:07 on ttys004\r\n")
             session.prompt()
+            if let streamMS {
+                // The tab grid's stress bench: the shell prints a row every `streamMS` for as long
+                // as the session runs.
+                session.write("stream 1000000 \(streamMS)\r\n")
+                try await session.execute("stream 1000000 \(streamMS)")
+                return
+            }
             guard intro else { return }
             for command in ["ls -la", "git log --oneline --graph -n 18", "cargo build --release -p cmux-mobile-host"] {
                 try await session.typeCommand(command)
