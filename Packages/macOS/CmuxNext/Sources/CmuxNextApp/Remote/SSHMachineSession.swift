@@ -63,7 +63,7 @@ final class SSHMachineSession {
     var personConnectPending = false
     @ObservationIgnored var onStatusChange: ((SSHMachineSession, SSHConnectionMachine.Status) -> Void)?
     /// Updates the machine when its cmux-tui ends the link before it connects (``SSHMachineLink/onRemoteFailure(_:)``).
-    @ObservationIgnored var onRemoteFailure: ((SSHMachineSession) async -> Bool)?
+    @ObservationIgnored var onRemoteFailure: (@Sendable () async -> Bool)?
     @ObservationIgnored var connectRecovery: SSHConnectRecovery?
     /// In use by another cmux daemon: only a person's Reconnect takes it over (G5). Retries spent: Offline (G4).
     var waitsForUser: Bool { link.waitsForUser }
@@ -166,7 +166,7 @@ final class SSHMachineSession {
         let link = link
         // task-owner: opens the gate first, so the daemon loop's first endpoint call can dial
         Task { [weak self] in
-            await link.onRemoteFailure { [weak self] in await self?.repairRemote() ?? false }
+            if let repair = self?.onRemoteFailure { await link.onRemoteFailure(repair) }
             await link.handle(.connect)
             guard let self, self.autoConnect, !self.daemon.policyBlock.isBlocked else { return }
             self.daemon.start(remote: {
@@ -180,11 +180,6 @@ final class SSHMachineSession {
             self.daemon.reconnectNow() // already running (a reconnect): wake its wait
             await link.awaitReady(within: deadline)
         }
-    }
-
-    private func repairRemote() async -> Bool {
-        guard let onRemoteFailure else { return false }
-        return await onRemoteFailure(self)
     }
 
     /// Stamps a new connection attempt before waking either the SSH link or the daemon.

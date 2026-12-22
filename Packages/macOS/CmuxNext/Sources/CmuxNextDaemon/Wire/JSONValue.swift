@@ -50,6 +50,12 @@ public enum JSONValue: Sendable, Hashable, Codable {
         return nil
     }
 
+    /// An object's string members (other members are left out); nil for anything else.
+    public var stringFields: [String: String]? {
+        guard case .object(let members) = self else { return nil }
+        return members.compactMapValues(\.stringValue)
+    }
+
     public var boolValue: Bool? {
         if case .bool(let value) = self { return value }
         return nil

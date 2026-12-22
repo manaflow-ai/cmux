@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
@@ -209,11 +210,7 @@ final class SSHService {
     /// (a part left out matches only a saved entry that left it out too, so `host` never picks
     /// `root@host` or `host:2222`); host names compare without case. The default session wins.
     private func existing(_ destination: SSHDestination) -> SSHMachineSession? {
-        let matches = machines.ssh.filter { session in
-            let saved = session.host.destination
-            return saved.host.caseInsensitiveCompare(destination.host) == .orderedSame
-                && saved.user == destination.user && saved.port == destination.port
-        }
+        let matches = machines.ssh.filter { $0.host.destination.namesSameMachine(as: destination) }
         return matches.first { $0.host.session == RemoteSessionName.defaultName } ?? matches.first
     }
 
@@ -325,7 +322,7 @@ final class SSHService {
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText
         session.onStatusChange = { [weak self] session, status in self?.statusChanged(session, status) }
-        session.onRemoteFailure = { [weak self] session in await self?.updateToConnect(session) ?? false }
+        session.onRemoteFailure = { [weak self, weak session] in if let self, let session { await updateToConnect(session) } else { false } }
         machines.add(session)
         return session
     }
@@ -394,17 +391,16 @@ final class SSHService {
     /// the machine never connects, so ``updateIfOlder(_:)`` never runs. It has no connection to keep,
     /// so the install shows. False: nothing to update, or the update is left to the person.
     func updateToConnect(_ session: SSHMachineSession) async -> Bool {
-        guard !policyDisabled, let binary, !installing.contains(session.machineID),
-              let (probe, answer) = await session.host.updateCheck(binary: binary, environment: await Self.environment()),
-              answer.need == "older" else { return false }
-        guard await agentDaemonAllowsAutomaticUpdate(session) else {
+        guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
+        let ours = AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)
+        switch await session.host.automaticUpdate(binary: binary, ownInstance: ours, environment: await Self.environment()) {
+        case .none: return false
+        case .offer:
             session.updateOffered = true
             return false
-        }
-        logger.info("\(session.host.destination.description, privacy: .public) cannot start the link and runs an older cmux-tui: updating it")
-        do { return try await install(session, automatic: probe.buildIdentity ?? "", toConnect: true) } catch {
-            logger.error("update of \(session.host.destination.description, privacy: .public) to connect failed: \(error.localizedDescription, privacy: .public)")
-            return true // the install's own failure shows
+        case .install(let identity):
+            // A failed install shows its own reason.
+            do { return try await install(session, automatic: identity, toConnect: true) } catch { return true }
         }
     }
 
@@ -508,11 +504,5 @@ final class SSHService {
         return .object(fields)
     }
 
-    static func fields(_ transport: JSONValue) -> [String: String]? {
-        guard case .object(let object) = transport else { return nil }
-        return object.compactMapValues { value in
-            if case .string(let text) = value { return text }
-            return nil
-        }
-    }
+    static func fields(_ transport: JSONValue) -> [String: String]? { transport.stringFields }
 }
