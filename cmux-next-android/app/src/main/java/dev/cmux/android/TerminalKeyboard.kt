@@ -58,9 +58,9 @@ internal data class TerminalStroke(val key: String = "", val text: String = "", 
 
     fun using(flags: Int): TerminalStroke {
         val combined = mods or flags
-        if (combined and terminalCommand != 0 && key in listOf("backspace", "delete", "left", "right")) {
+        if (combined == terminalCommand && key in listOf("backspace", "left", "right")) {
             val lineEdit = when (key) {
-                "backspace", "delete" -> "u"
+                "backspace" -> "u"
                 "left" -> "a"
                 else -> "e"
             }
@@ -339,6 +339,10 @@ internal class TerminalInputView(context: Context) : View(context) {
         if (event.isShiftPressed) mods = mods or terminalShift
         val special = terminalHardwareKey(keyCode)
         if (special != null) {
+            val exactCommandLineEdit = event.isMetaPressed && !event.isShiftPressed &&
+                !event.isCtrlPressed && !event.isAltPressed &&
+                keyCode in setOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+            if (event.isMetaPressed && !exactCommandLineEdit) return super.onKeyDown(keyCode, event)
             stroke(TerminalStroke(special, mods = mods))
             return true
         }

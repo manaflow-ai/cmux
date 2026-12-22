@@ -48,7 +48,8 @@ class TerminalControlsTest {
 
     @Test fun commandArrowsEditTheLineWithoutInjectingLiteralGlyphs() {
         assertArrayEquals(byteArrayOf(21), TerminalStroke("backspace").using(terminalCommand).fallback())
-        assertArrayEquals(byteArrayOf(21), TerminalStroke("delete").using(terminalCommand).fallback())
+        assertEquals("\u001b[3~", TerminalStroke("delete").using(terminalCommand).fallback().decodeToString())
+        assertArrayEquals(byteArrayOf(127), TerminalStroke("backspace").using(terminalCommand or terminalShift).fallback())
         assertArrayEquals(byteArrayOf(1), TerminalStroke("left").using(terminalCommand).fallback())
         assertArrayEquals(byteArrayOf(5), TerminalStroke("right").using(terminalCommand).fallback())
         assertArrayEquals(byteArrayOf(27, 127), TerminalStroke("backspace").using(terminalOption).fallback())
