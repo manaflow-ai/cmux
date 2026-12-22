@@ -4,6 +4,7 @@ import CmuxMobileModel
 import CmuxTabsKit
 import Foundation
 import Testing
+import CmuxMobileArtifacts
 @testable import CmuxMobileWorkspaces
 
 /// Settings → Browser → Open New Pages takes effect for every browser tab, whichever way it
@@ -69,7 +70,7 @@ import Testing
     func native(_ defaults: UserDefaults, file: URL? = nil) -> NativeBrowserTabs {
         let native = file.map { NativeBrowserTabs(disk: .database($0)) } ?? NativeBrowserTabs.unsaved()
         native.preference = { BrowserOpenDefault.current(defaults) }
-        native.readMacHTML = { _, _ in "<html></html>" }
+        native.macFiles = ClosureMacFileReader { _ in Data("<html></html>".utf8) }
         return native
     }
 
@@ -186,7 +187,7 @@ import Testing
     @Test(arguments: [Path.openBeforeTheFirstList, .openWhenTheSettingChanged, .restoredByTheMac, .terminalLink])
     func aMacOnlyPageAlwaysStreams(_ path: Path) async throws {
         for choice in BrowserOpenDefault.allCases {
-            let placed = try await open(URL(string: "file:///Users/me/Desktop/shot.png")!, by: path, under: choice)
+            let placed = try await open(URL(string: "file:///Users/me/Desktop/")!, by: path, under: choice)
             #expect(placed.target == .stream, "\(path.rawValue) under \(choice.rawValue)")
         }
     }

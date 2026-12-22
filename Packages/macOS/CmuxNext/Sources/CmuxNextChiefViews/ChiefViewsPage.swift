@@ -29,6 +29,8 @@ public struct ChiefViewsHost {
     var revealTab: @MainActor (String) -> Bool
     /// Opens a pull request on Home's right side.
     var openURL: @MainActor (URL) -> Void
+    /// Resolves a terminal tab's display title with fallback (injected by the app via `TabItemMapping`).
+    var tabTitle: @MainActor (TabModel, String) -> String
     /// The reader of `appearance.agentGlow` on these machines (``followingAgentGlow(_:theme:)``),
     /// alive as long as the app keeps this host.
     var agentGlow: AgentGlowReader?
@@ -37,12 +39,14 @@ public struct ChiefViewsHost {
                 personOnlyMessage: @escaping @MainActor () -> String,
                 openChat: @escaping @MainActor (String) throws -> Void,
                 revealTab: @escaping @MainActor (String) -> Bool,
-                openURL: @escaping @MainActor (URL) -> Void) {
+                openURL: @escaping @MainActor (URL) -> Void,
+                tabTitle: @escaping @MainActor (TabModel, String) -> String = { tab, fallback in tab.displayTitle.isEmpty ? fallback : tab.displayTitle }) {
         self.workspaces = workspaces
         self.personOnlyMessage = personOnlyMessage
         self.openChat = openChat
         self.revealTab = revealTab
         self.openURL = openURL
+        self.tabTitle = tabTitle
     }
 }
 
@@ -82,8 +86,8 @@ extension ChiefViewsPageProvider.Host {
     /// The app's host: its lanes and tabs, the network, this app's defaults.
     static func live(_ app: ChiefViewsHost) -> Self {
         Self(
-            agents: { ChiefViewsAgent.current(lanes: .shared, workspaces: app.workspaces()) },
-            agentsFeed: { ChiefViewsAgentsFeed(lanes: .shared, workspaces: app.workspaces) },
+            agents: { ChiefViewsAgent.current(lanes: .shared, workspaces: app.workspaces(), tabTitle: app.tabTitle) },
+            agentsFeed: { ChiefViewsAgentsFeed(lanes: .shared, workspaces: app.workspaces, tabTitle: app.tabTitle) },
             fetch: ChiefViewsPageProvider.liveFetch,
             defaults: .standard,
             environment: ProcessInfo.processInfo.environment,

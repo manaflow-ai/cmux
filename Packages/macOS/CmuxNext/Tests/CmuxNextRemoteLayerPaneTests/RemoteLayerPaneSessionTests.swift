@@ -358,7 +358,7 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
-    @Test func theHelpersFramesCommitTheHostedPicture() async throws {
+    @Test func aPaneOffScreenCountsTheHelpersFramesWithoutCommitting() async throws {
         let launcher = StandInLauncher()
         let (session, helper, window) = try await Self.running(launcher)
         let nudge = session.view.frameNudge
@@ -366,10 +366,13 @@ struct RemoteLayerPaneSessionTests {
         let stepsBefore = nudge.steps
         for _ in 0..<3 { helper.send(.frame) }
         try await Self.until { nudge.framesSeen == 3 }
-        #expect(nudge.steps > stepsBefore)
-        #expect(nudge.steps <= stepsBefore + 3 * 2)  // at most one a frame plus one a refresh
-        #expect(session.view.pictureOpacity != nil)
+        // This window was never put on screen: nobody sees the pane, so its frames commit nothing of cmux's
+        // (RemoteLayerFrameNudgeTests steps a shown pane's).
+        #expect(nudge.steps == stepsBefore)
+        #expect(nudge.unseen == 3)
+        #expect(session.view.pictureOpacity == 1)
         #expect(session.report["frames_seen"] as? Int == 3)
+        #expect(session.report["frames_unseen"] as? Int == 3)
         #expect(session.phase == .running)
         window.close()
     }

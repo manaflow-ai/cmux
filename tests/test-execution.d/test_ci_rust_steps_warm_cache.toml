@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_rust_steps_warm_cache.py"
+lane = "manual"
+reason = "Structural CI guard ensuring Cargo-compiling steps in ci/steps.d/*.toml export CARGO_INCREMENTAL=0, source cargo-mem-env.sh, and restore cmux-tui-test-target where applicable; run via cmux-ci test and local validation."

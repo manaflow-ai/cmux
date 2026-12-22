@@ -14,7 +14,7 @@ mod composer;
 mod conditional;
 mod context;
 mod create_marks;
-mod events;
+pub(in crate::server) mod events;
 mod handoff_start;
 mod info;
 mod initialize;

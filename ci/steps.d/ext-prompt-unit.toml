@@ -1,0 +1,33 @@
+# customize-prompts-cold-model.yml pure-Python unit slice: runs the extension prompt
+# directive and manifest-only composer behavioral tests directly in the step-table
+# linux job and land gates (the cold-model Claude CLI harness stays in
+# .github/workflows/customize-prompts-cold-model.yml).
+[step.ext-prompt-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites over prompt markdown directives, recipes, and checkers; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Extension prompt & composer unit tests"
+about = "run test_ext_prompt_checks.py and test_ext_prompt_composer.py from customize-prompts-cold-model.yml"
+needs = []
+# No **/*.md ignore: both suites parse skills/cmux-extension-author/prompts/*.md and recipes/composer-command.md.
+inputs = [
+  "ci/steps.d/ext-prompt-unit.toml",
+  "scripts/cmux-next/ext-recipe-cold-model.py",
+  "scripts/cmux-next/ext_prompt_composer.py",
+  "scripts/cmux-next/ext_prompt_palette.py",
+  "skills/cmux-extension-author/prompts/**",
+  "skills/cmux-extension-author/recipes/composer-command.md",
+  "examples/extensions/widget-clock/**",
+  "tests/test_ext_prompt_checks.py",
+  "tests/test_ext_prompt_composer.py",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_ext_prompt_checks.py
+python3 tests/test_ext_prompt_composer.py
+'''

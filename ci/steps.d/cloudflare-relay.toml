@@ -27,12 +27,15 @@ inputs = [
   "scripts/ci/check-edge-hashes-test.sh",
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cloudflare-relay.yml",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+export CARGO_INCREMENTAL=0
 source "$root/scripts/ci/cargo-mem-env.sh"
 
 out="$(mktemp -d)"

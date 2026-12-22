@@ -16,6 +16,7 @@ inputs = [
   "tests/test_zsh_git_head_watch_no_fork.py",
   ".github/workflows/cmux-next-shell-integration.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 tests/test_zsh_git_head_watch_no_fork.py
 '''

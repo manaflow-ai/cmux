@@ -1,4 +1,4 @@
-# Build the shared CmuxAgentBrands Swift package (resolver and renderer) on macOS.
+# Build and test the shared CmuxAgentBrands Swift package (resolver, renderer, trio tiles) on macOS.
 # Migrated off feat-cmux-next pull_request triggers in .github/workflows/agent-brands.yml
 # (alongside agent-brands-drift in ci/steps.toml) so the step-table mac job runs it directly.
 [step.agent-brands-swift]
@@ -7,8 +7,8 @@ job = "mac"
 reads_diff = false
 pr_scope = false
 timeout = 900
-title = "Agent brand icons Swift package build"
-about = "swift build --package-path Packages/Shared/CmuxAgentBrands on macOS"
+title = "Agent brand icons Swift package tests"
+about = "swift test --package-path Packages/Shared/CmuxAgentBrands on macOS"
 inputs = [
   "ci/steps.d/agent-brands-swift.toml",
   "Packages/Shared/CmuxAgentBrands/**",
@@ -20,6 +20,7 @@ inputs = [
   ".xcode-version",
   ".github/workflows/agent-brands.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 env_file="$(mktemp)"
@@ -27,5 +28,5 @@ trap 'rm -f "$env_file"' EXIT
 GITHUB_ENV="$env_file" ./scripts/select-ci-xcode.sh
 # shellcheck disable=SC1090
 set -a && source "$env_file" && set +a
-swift build --package-path Packages/Shared/CmuxAgentBrands
+swift test --package-path Packages/Shared/CmuxAgentBrands
 '''

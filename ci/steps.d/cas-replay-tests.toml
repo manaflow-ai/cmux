@@ -18,12 +18,18 @@ inputs = [
   "ci/steps.d/cas-replay-tests.toml",
   "cmux-tui/crates/cmux-cas/**",
   "cmux-tui/crates/cmux-signed-envelope/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
   "scripts/cas/**",
   "scripts/cmux-next/web-bundle-archive.py",
   "scripts/ci/cmux_tui_tree_key.py",
   "scripts/cmux-next/cmux-tui-tree-inputs.txt",
   "scripts/ci/verify_cas_replay_artifact.py",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
   "tests/test_cas_web_ota_replay.py",
   "tests/test_cas_derived_data_replay.py",
   "tests/test_cas_mac_update_replay.py",
@@ -31,6 +37,7 @@ inputs = [
   "tests/test_cas_replay_workflow.py",
   "tests/test_verify_cas_replay_artifact.py",
   ".github/workflows/cas-replay.yml",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 ignore = ["**/*.md"]
 run = '''
@@ -44,5 +51,7 @@ python3 tests/test_cas_acpmux_update_replay.py
 python3 tests/test_cas_replay_workflow.py
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true
 (cd "$root/cmux-tui" && cargo test -p cmux-cas --locked)
 '''

@@ -22,7 +22,11 @@ final class RemoteLayerPageService: InternalPageProvider {
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: .of(.main))
+                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }))
+        panes.onSurfaceRequest = { [weak self, weak services] source in
+            guard let self, let services else { return }
+            _ = self.open(["focus": false], source: source, services: services)
+        }
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
         panes.storeTabID = { [weak services] key in

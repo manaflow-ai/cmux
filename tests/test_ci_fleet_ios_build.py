@@ -114,6 +114,51 @@ def run(route, out, timeout=1500, queue_timeout=600):
 
 
 class FleetIOSBuild(unittest.TestCase):
+    def test_output_retry_keeps_pass_and_restarts_partial_download(self):
+        class Interrupted(Resp):
+            def read(self, size):
+                if self.tell():
+                    raise ConnectionResetError()
+                return super().read(size)
+
+        short = Resp(b"short")
+        short.length = 42
+        for fault, expected, gets in [(Interrupted(b"partial"), 0, 2), (502, 0, 2), (403, 2, 1),
+                                       (503, 2, 2), (429, 2, 1), (short, 0, 2)]:
+            with self.subTest(fault=fault):
+                route = Route({"job": "j1"}, [{"verdict": "pass", "get_url": "https://store.example/out.tgz"}],
+                              tgz(FFI))
+                downloads = []
+
+                def opener(req, timeout):
+                    if req.full_url != fib.ROUTE:
+                        downloads.append(req)
+                        if fault == 503 or len(downloads) == 1:
+                            if isinstance(fault, int):
+                                raise urllib.error.HTTPError(req.full_url, fault, "x", {}, io.BytesIO())
+                            return fault
+                    return route(req, timeout)
+
+                dest = self.out / str(fault)
+                self.assertEqual(run(opener, dest), expected)
+                self.assertEqual(len(downloads), gets)
+                self.assertEqual([b["op"] for b in route.bodies], ["submit", "status"])
+                self.assertEqual((dest / "CmuxMobileLinkFFI.swift").is_file(), expected == 0)
+
+    def test_output_respects_service_retry_after(self):
+        route = Route({"job": "j1"}, [{"verdict": "pass", "get_url": "https://store.example/out.tgz"}])
+        downloads = []
+
+        def opener(req, timeout):
+            if req.full_url == fib.ROUTE:
+                return route(req, timeout)
+            downloads.append(req)
+            raise urllib.error.HTTPError(req.full_url, 503, "busy", {"Retry-After": "60"}, io.BytesIO())
+
+        self.assertEqual(run(opener, self.out), 2)
+        self.assertEqual(len(downloads), 1)
+        self.assertEqual([b["op"] for b in route.bodies], ["submit", "status"])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.out = Path(self.tmp.name) / "out"

@@ -39,6 +39,7 @@ extension IPhoneHostService {
                      newChatPicks: @escaping @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() },
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
                      chiefConnection: (@MainActor @Sendable () -> ObjectIdentifier?)? = nil,
+                     browserHosts makeBrowserHosts: ((URL) -> (any MobileHostBrowserHosting)?)? = nil,
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
                      siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil,
@@ -71,8 +72,7 @@ extension IPhoneHostService {
         } ?? stateRoot).resolve()
         // The phone's browser tabs stream from this build's own remote browser host
         // (Contents/Helpers, every configuration on arm64).
-        let browserHosts: (any MobileHostBrowserHosting)? = IPhoneBrowserHosts.available()
-            ? IPhoneBrowserHosts(workRoot: state.appendingPathComponent("browser", isDirectory: true)) : nil
+        let browserHosts = makeBrowserHosts?(state.appendingPathComponent("browser", isDirectory: true))
         follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
         followingSwitches?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); the supervisor replays both switches to each hostd launch

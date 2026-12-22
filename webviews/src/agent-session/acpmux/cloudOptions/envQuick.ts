@@ -38,17 +38,27 @@ const SECRET_EXACT_WORDS = new Set([
   "CERTS",
 ]);
 const SECRET_PREFIX_WORDS = ["APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
-const SECRET_URL_MARKERS = ["DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP"];
+const SECRET_URL_MARKER_RE = /(?:DATABASE|DB|POSTGRES|MYSQL|REDIS|MONGO|AMQP)/;
 
 export function looksSecretEnvName(name: string): boolean {
   const upper = name.trim().toUpperCase();
+  if (!upper) return false;
   if (KEY_SHAPED.test(upper)) return true;
-  const words = upper.split("_");
-  if (
-    words.some((word) => SECRET_EXACT_WORDS.has(word) || SECRET_PREFIX_WORDS.some((prefix) => word.startsWith(prefix)))
-  )
-    return true;
-  return upper.endsWith("_URL") && SECRET_URL_MARKERS.some((marker) => upper.includes(marker));
+  let start = 0;
+  const len = upper.length;
+  while (start <= len) {
+    const end = upper.indexOf("_", start);
+    const word = end === -1 ? upper.slice(start) : upper.slice(start, end);
+    if (word.length > 0) {
+      if (SECRET_EXACT_WORDS.has(word)) return true;
+      for (let i = 0; i < SECRET_PREFIX_WORDS.length; i += 1) {
+        if (word.startsWith(SECRET_PREFIX_WORDS[i]!)) return true;
+      }
+    }
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return upper.endsWith("_URL") && SECRET_URL_MARKER_RE.test(upper);
 }
 
 /// Well-known secret delivery hosts (mirroring AgentPaneCloudFolderEnv.knownHosts) so pasted credentials on
@@ -277,9 +287,24 @@ export function withPasted(
   variables: readonly EnvironmentVariable[],
   pasted: readonly EnvironmentVariable[],
 ): EnvironmentVariable[] {
-  const next = variables.map((variable) => pasted.find((pair) => pair.name === variable.name) ?? variable);
-  for (const pair of pasted) if (!variables.some((variable) => variable.name === pair.name)) next.push(pair);
-  return next.map(({ name, value }) => ({ name, value }));
+  const pastedFirst = new Map<string, EnvironmentVariable>();
+  for (let i = 0; i < pasted.length; i += 1) {
+    const pair = pasted[i]!;
+    if (!pastedFirst.has(pair.name)) pastedFirst.set(pair.name, pair);
+  }
+  const existing = new Set<string>();
+  const out: EnvironmentVariable[] = [];
+  for (let i = 0; i < variables.length; i += 1) {
+    const variable = variables[i]!;
+    existing.add(variable.name);
+    const replacement = pastedFirst.get(variable.name) ?? variable;
+    out.push({ name: replacement.name, value: replacement.value });
+  }
+  for (let i = 0; i < pasted.length; i += 1) {
+    const pair = pasted[i]!;
+    if (!existing.has(pair.name)) out.push({ name: pair.name, value: pair.value });
+  }
+  return out;
 }
 
 export type QuickDraftBuild = {

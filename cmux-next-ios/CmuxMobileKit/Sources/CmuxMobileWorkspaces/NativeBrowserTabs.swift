@@ -2,6 +2,7 @@
 import CmuxMobileDesign
 import CmuxMobileBrowserStream
 import CmuxMobileModel
+import CmuxMobileArtifacts
 import Foundation
 import Observation
 import OSLog
@@ -66,9 +67,9 @@ public final class NativeBrowserTabs {
     /// Whether a tab of the Mac `macID` can show its Mac's page now (linked, so it mirrors).
     @ObservationIgnored public var mirrorAvailable: @MainActor (_ macID: String?) -> Bool = { _ in false }
     public static let forwardCapability = "localhost-forward-v1"
-    /// Reads an HTML file on a Mac (`file:///…/report.html`) over its link's `file-preview`
-    /// service, for a tab that shows it on this iPhone (nil: such pages stay on the Mac).
-    @ObservationIgnored public var readMacHTML: (@MainActor (_ url: URL, _ macID: String?) async throws -> String)?
+    /// Reads a Mac's files (`file:///…/report.html` and everything it loads) over its link's
+    /// `file-preview` service, for a tab that shows them on this iPhone (nil: such pages stay on the Mac).
+    @ObservationIgnored public var macFiles: (any MacFileReading)?
     /// Settings → Browser → Open New Pages, read when a tab is placed. A change places every
     /// tab again (``preferenceChanged()``), but the ones the person put somewhere themselves.
     @ObservationIgnored public var preference: @MainActor () -> BrowserOpenDefault = { BrowserOpenDefault.current() }
@@ -185,7 +186,7 @@ public final class NativeBrowserTabs {
     public func placement(for url: URL?, macID: String?) -> BrowserPagePlacement {
         var decision = BrowserPagePlacement.decide(url, preference: preference(), forwardsLocalhost: canForward(macID: macID))
         // A Mac this iPhone can't read files from: its HTML file stays mirrored.
-        if decision.target == .phone, url.map(BrowserPagePlacement.isMacHTMLFile) == true, readMacHTML == nil {
+        if decision.target == .phone, url.map(BrowserPagePlacement.isMacPageFile) == true, macFiles == nil {
             decision = BrowserPagePlacement(.stream, .macOnly)
         }
         return decision
@@ -613,7 +614,8 @@ public final class NativeBrowserTabs {
     private func makeModel(key: String, url: URL?, trigger: SiteDataTrigger) -> BrowserTabModel {
         // A Mac's pages keep their web data in that Mac's own store (`MacSignIns`).
         let store = Self.macID(ofKey: key).map { signIns.dataStore(for: $0) }
-        let model = BrowserTabModel(url: nil, guardsMacAddresses: true, dataStore: store)
+        let model = BrowserTabModel(url: nil, guardsMacAddresses: true, dataStore: store,
+                                    macFiles: macFiles.map { (reader: $0, macID: Self.macID(ofKey: key)) })
         observe(model, key: key)
         models[key] = model
         if let url { startLoad(model, key: key, url: url, trigger: trigger) }
@@ -639,11 +641,13 @@ public final class NativeBrowserTabs {
         }
         model.cantLoadHere = { [weak self] in self?.backToMirror(key) ?? false }
         model.pageShown = { [weak self] in self?.noteShown(key) }
-        if readMacHTML != nil {
-            let macID = Self.macID(ofKey: key)
-            model.readMacHTML = { [weak self] url in
-                guard let read = self?.readMacHTML else { throw MacHTMLUnavailable() }
-                return try await read(url, macID)
+        // A Mac file's page that names the Mac's `localhost:<port>` (its dev server's pictures, its
+        // API): the ports forward before the page asks, as an address the tab opened would.
+        model.macFiles?.loopbackPorts = { [weak self] ports in
+            guard let self else { return }
+            for port in ports.sorted() {
+                guard let url = URL(string: "http://localhost:\(port)/") else { continue }
+                _ = await self.forward(url, key: key)
             }
         }
     }
@@ -695,8 +699,6 @@ public final class NativeBrowserTabs {
     }
 }
 
-/// No link reads the Mac's files now.
-struct MacHTMLUnavailable: Error {}
 
 /// Where an address points, seen from this iPhone: a Mac page's `localhost` is
 /// the Mac itself (the phone would load its own), and a tailnet or LAN host may

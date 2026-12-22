@@ -227,6 +227,9 @@ final class RemoteLayerStatusView: NSView {
         case .notSigned:
             present(symbol: "xmark.shield", title: RemoteLayerStrings.notSigned(name), detail: RemoteLayerStrings.notSignedDetail,
                     primary: RemoteLayerStrings.chooseHelper) { [weak self] in self?.choose() }
+        case .notAllowedSource:
+            present(symbol: "lock.shield", title: RemoteLayerStrings.notAllowedSource(name),
+                    detail: RemoteLayerStrings.notAllowedSourceDetail, primary: nil, action: nil)
         }
     }
 

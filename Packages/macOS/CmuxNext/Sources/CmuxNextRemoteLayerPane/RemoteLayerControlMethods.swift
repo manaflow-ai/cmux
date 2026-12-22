@@ -52,6 +52,7 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.helpers.add") { call in
                 guard let path = call.params["path"]?.stringValue else { return try answer(["error": "pass path", "code": "invalid_params"]) }
                 let check = await panes.check(path: path)
+                if let refusal = check.sourceRefusal { return try answer(refusal.merging(["added": false]) { $1 }) }
                 guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
                 if check.isAdded { return try answer(["added": true, "already": true]) }
                 let asker = requester(await caller(call))
@@ -70,7 +71,7 @@ public struct RemoteLayerControlMethods {
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
                 guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
-                let stopped = await panes.restartTabs(showing: removed.path)
+                let stopped = await panes.restartTabs(showing: removed.path, helperID: removed.id)
                 await panes.revokeAtDaemon(removed)
                 await panes.rereadAccess()
                 return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
@@ -97,7 +98,13 @@ public struct RemoteLayerControlMethods {
                 if let path = call.params["path"]?.stringValue { return try answer(await panes.check(path: path).json) }
                 if let socket = call.params["socket"]?.stringValue { return try answer(await panes.check(socket: socket).json) }
                 return try answer(["error": "pass path or socket", "code": "invalid_params"])
-            },
+            }.withDeadline(.fixed(checkWait)),
+            .async("remoteLayer.helpers.doctor") { call in
+                guard let query = call.params["helper"]?.stringValue, !query.isEmpty else {
+                    return try answer(["error": "pass path or helper name", "code": "invalid_params"])
+                }
+                return try answer(await RemoteLayerHelperDoctor(panes: panes, appBundle: appBundle).run(query).json)
+            }.withDeadline(.fixed(.seconds(40))),
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
             // A pane's tree holds another app's words and, as each text field's value, what the person typed in it:
             // read by whom the picture is, no one else.
@@ -120,6 +127,12 @@ public struct RemoteLayerControlMethods {
         #endif
         return methods
     }
+
+    /// How long `remoteLayer.helpers.check` may take: a strict check of a signed app hashes every file of its bundle,
+    /// and a socket's check waits for the helper's own answer, both well past the control plane's 2 seconds (a check
+    /// of a built helper app answered "did not finish within 1904 ms", 2026-12-19). Under the 45 seconds `cmux helper
+    /// check` waits, so the caller hears cmux's answer, never its own timeout.
+    public static let checkWait: Duration = .seconds(40)
 
     /// How long `remoteLayer.shot` may take: the helper's 2 seconds to answer, then cmux's encoding of the picture.
     static let shotWait: Duration = .seconds(10)
@@ -184,6 +197,8 @@ public struct RemoteLayerControlMethods {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
+        // Open a pane for the refusal. The launcher enforces the policy again before any code can run.
+        if check.sourceRefusal != nil { return Admission() }
         let who = requester(asker)
         if let signer = check.signer, check.asksEachStart {
             let answer = await panes.askOnce(signer, requester: who, access: check.grantedAccess)

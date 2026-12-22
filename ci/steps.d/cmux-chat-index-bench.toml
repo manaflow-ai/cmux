@@ -20,7 +20,10 @@ inputs = [
   "cmux-tui/.cargo/**",
   ".cargo/**",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"
@@ -28,6 +31,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CMUX_GHOSTTY_SRC=""
+export CARGO_INCREMENTAL=0
 export TMPDIR="$work"
 cd "$root/cmux-tui"
 cargo test --locked --release -p cmux-chat-index --test scale_stress -- \

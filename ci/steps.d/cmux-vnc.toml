@@ -17,6 +17,7 @@ inputs = [
   "scripts/ci/xcode-pins.txt",
   ".xcode-version",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 env_file="$(mktemp)"

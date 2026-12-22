@@ -76,4 +76,15 @@ struct RemoteLayerStatusViewTests {
         #expect((status.primary.accessibilityLabel() ?? "").isEmpty)
         #expect((status.primary.accessibilityHelp() ?? "").isEmpty)
     }
+
+    @Test(arguments: [CGFloat(300), 520, 1100])
+    func aSourcePolicyBlockExplainsTheRequirementAndRemovesThePreviousButton(width: CGFloat) {
+        let status = RemoteLayerStatusView(frame: NSRect(x: 0, y: 0, width: width, height: 360))
+        status.show(.blocked(.notSigned("unsigned")), name: "Helper")
+        #expect(!status.primary.isHidden)
+        status.show(.blocked(.notAllowedSource), name: "Helper")
+        #expect(status.shownState == "blocked_not_allowed_source")
+        #expect(status.detail.accessibilityValue() == RemoteLayerStrings.notAllowedSourceDetail)
+        #expect(status.primary.isHidden)
+    }
 }
