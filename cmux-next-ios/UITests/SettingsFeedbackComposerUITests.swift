@@ -175,7 +175,6 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(files.exists, app.debugDescription)
         shot(app, "feedback-\(appearance)-attachment-menu")
-        app.buttons["Cancel"].firstMatch.tap()
     }
 
     @MainActor
