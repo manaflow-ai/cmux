@@ -91,7 +91,8 @@ import Testing
             let expected = 40 - 100 * left(1) + 60 * left(1.05)
             #expect(abs(track.value(at: t) - expected) < 1e-9)
         }
-        #expect(!track.prune(at: 2))
+        let live = track.prune(at: 2) // mutating: outside the macro, which takes its subject immutably
+        #expect(!live)
         #expect(track.value(at: 2) == 40)
 
         // A restart replaces the terms: a non-additive animation from the value drawn.
