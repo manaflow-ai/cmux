@@ -32,8 +32,11 @@ extension SidebarMetalList {
     /// (`keptKeys`, several times a flush; main thread p95 old 7.2, Metal 31.6 ms, r17 on cmux19). A pruned row that
     /// comes back draws again and turns live again, as it did the first time it came near.
     func pruneLiveRows(_ list: SidebarListView) {
-        guard !liveRows.isEmpty else { return }
         let layout = list.displayed
+        if !redrawsFresh.isEmpty {
+            redrawsFresh = redrawsFresh.filter { layout.position(of: $0).map(held.rows.contains) ?? false }
+        }
+        guard !liveRows.isEmpty else { return }
         let kept = liveRows.filter { layout.position(of: $0).map(held.rows.contains) ?? false }
         guard kept.count != liveRows.count else { return }
         for key in liveRows.subtracting(kept) { liveEnds[key] = nil }
@@ -45,7 +48,7 @@ extension SidebarMetalList {
     /// `.infinity` for a repeating one; nil when nothing moves.
     func liveUntil(_ key: SidebarRowKey, template: NSView, in list: SidebarListView, now: CFTimeInterval) -> CFTimeInterval? {
         if isLit(key, in: list) { return .infinity }
-        let own = list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now) }
+        let own = list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now, skipsRowMotion: true) }
         let drawn = template.layer.flatMap { Self.liveUntil($0, now: now) }
         switch (own, drawn) {
         case let (own?, drawn?): return max(own, drawn)
@@ -55,13 +58,23 @@ extension SidebarMetalList {
         }
     }
 
+    /// What the list's row motion animates on a row view's own layer (`RowMotion`, `SidebarDragSpring`): where the row
+    /// is, its size, and its fade in or out. The Metal list moves and fades its rows itself, so none of these make a row
+    /// live. Counted, a kept row the list moved (a drag, a fold) looked live to `recheckKeptViews` on every turn of the
+    /// move, while its draw replayed its look and never said otherwise: n50 drag on cmux19, 2,930 flushes in 352 frames
+    /// (r15: 58), CPU p95 old 4.6, Metal 8.3 ms (r17).
+    static let rowMotionPaths: Set<String> = ["position", "bounds", "bounds.size", "bounds.origin", "frameOrigin", "frameSize", "opacity"]
+
     /// When the latest animation under `layer` ends: `.infinity` for a repeating one, nil when none runs past `now`.
-    static func liveUntil(_ layer: CALayer, now: CFTimeInterval) -> CFTimeInterval? {
+    /// `skipsRowMotion`: `layer` is a row view's own, and the list's row motion on it (`rowMotionPaths`) does not count.
+    static func liveUntil(_ layer: CALayer, now: CFTimeInterval, skipsRowMotion: Bool = false) -> CFTimeInterval? {
         var latest: CFTimeInterval?
         var pending = [layer]
         while let next = pending.popLast() {
             for key in next.animationKeys() ?? [] {
                 guard let animation = next.animation(forKey: key) else { continue }
+                if skipsRowMotion, next === layer, let path = (animation as? CAPropertyAnimation)?.keyPath,
+                   Self.rowMotionPaths.contains(path) { continue }
                 let end = Self.end(of: animation, on: next, now: now)
                 if end == .infinity { return .infinity }
                 if end > now { latest = max(latest ?? end, end) }
@@ -133,7 +146,8 @@ extension SidebarMetalList {
 
     /// The kept rows' own views (the hover, the selection) start some animations as AppKit lays them out, after this
     /// turn's rows were drawn (a marquee waits for the title's layout): on the next turn, a kept row whose view moves
-    /// draws again, and hands itself to its view.
+    /// draws again, and hands itself to its view. It draws from its template, not its kept look (`redrawsFresh`): a look
+    /// replayed says nothing of whether the row moves, and the row would be looked at again on every turn.
     func recheckKeptViews(_ list: SidebarListView) {
         let keys = keptKeys(list).filter { !liveRows.contains($0) && list.rowViews[$0] != nil }
         guard !keys.isEmpty else { return }
@@ -142,9 +156,11 @@ extension SidebarMetalList {
             let now = CACurrentMediaTime()
             let moving = keys.filter { key in
                 !self.liveRows.contains(key)
-                    && list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now) } != nil
+                    && list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now, skipsRowMotion: true) } != nil
             }
-            if !moving.isEmpty { self.rowsChanged(moving) }
+            guard !moving.isEmpty else { return }
+            self.redrawsFresh.formUnion(moving)
+            self.rowsChanged(moving)
         }
     }
 }

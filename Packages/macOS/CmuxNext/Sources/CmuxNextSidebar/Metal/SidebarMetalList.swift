@@ -37,6 +37,9 @@ final class SidebarMetalList {
     /// for the first end (`SidebarMetalList+LiveRows`).
     var liveRows: Set<SidebarRowKey> = [], liveEnds: [SidebarRowKey: CFTimeInterval] = [:]
     var liveChanged = false
+    /// Kept rows whose own view moved (`recheckKeptViews`): their next draw is from the template, so it says whether
+    /// they are live, and not from their kept look.
+    var redrawsFresh: Set<SidebarRowKey> = []
     let liveTimer = DemandTimer(owner: "SidebarMetalList.liveEnds")
     /// The row being drawn's configure, settle and compile, milliseconds (`Counters.drawMaxConfigureMs`).
     var rowStages: (configure: Double, settle: Double, compile: Double) = (0, 0, 0)

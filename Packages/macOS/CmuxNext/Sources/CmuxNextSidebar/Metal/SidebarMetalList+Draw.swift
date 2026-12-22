@@ -34,8 +34,11 @@ extension SidebarMetalList {
     private func drawSlot(_ metal: SidebarMetalRow, row: SidebarRow, in list: SidebarListView,
                           into builder: inout ListDisplayBuilder) {
         let slot = CGRect(x: 0, y: 0, width: builder.context.width, height: metal.slot)
-        // A live row draws no look: it says each time it draws whether it still moves (`liveRows`).
-        let look = liveRows.contains(row.key) || isLit(row.key, in: list) ? nil : look(of: metal, row: row, in: list, context: builder.context)
+        // A live row draws no look: it says each time it draws whether it still moves (`liveRows`). Nor does a kept row
+        // whose own view moved, once (`redrawsFresh`).
+        let fresh = redrawsFresh.remove(row.key) != nil
+        let look = fresh || liveRows.contains(row.key) || isLit(row.key, in: list)
+            ? nil : look(of: metal, row: row, in: list, context: builder.context)
         builder.clip(slot) { b in
             if let look, let recording = looks.recording(for: look) {
                 b.replay(recording)

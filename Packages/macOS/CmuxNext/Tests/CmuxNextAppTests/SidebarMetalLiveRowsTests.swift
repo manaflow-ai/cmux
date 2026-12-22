@@ -58,6 +58,94 @@ struct SidebarMetalLiveRowsTests {
                 "a marquee that starts in 0.5 s ends at \(String(describing: marqueeEnd.map { $0 - now }))")
     }
 
+    /// The list's row motion on a row view's own layer (its frame on the move spring, its fade) is not a row moving
+    /// inside: the Metal list moves and fades the row itself. Anything under the row's layer still counts.
+    @Test func theListsRowMotionOnARowsOwnLayerIsNotLive() {
+        let now = CACurrentMediaTime()
+        let root = CALayer(), child = CALayer()
+        root.addSublayer(child)
+        for path in ["position", "bounds.size", "opacity"] {
+            let move = CABasicAnimation(keyPath: path)
+            move.duration = 5
+            root.add(move, forKey: "move.\(path)")
+        }
+        #expect(SidebarMetalList.liveUntil(root, now: now, skipsRowMotion: true) == nil, "the list's row motion made the row live")
+        #expect(SidebarMetalList.liveUntil(root, now: now) != nil, "a template's own frame animation no longer counts")
+
+        let glow = CABasicAnimation(keyPath: "backgroundColor")
+        glow.duration = 5
+        root.add(glow, forKey: "glow")
+        #expect(SidebarMetalList.liveUntil(root, now: now, skipsRowMotion: true) != nil, "a fill animating on the row's layer is not live")
+        root.removeAnimation(forKey: "glow")
+
+        let slide = CABasicAnimation(keyPath: "position")
+        slide.duration = 5
+        child.add(slide, forKey: "slide")
+        #expect(SidebarMetalList.liveUntil(root, now: now, skipsRowMotion: true) != nil, "a layer moving inside the row is not live")
+    }
+
+    /// A kept row (the hover) whose own view the list moves costs a flush or two, not one every turn of the move; one
+    /// whose view moves inside turns live, so it too is looked at once.
+    ///
+    /// Regression: a kept row whose view moved was marked changed, drew from its kept look (which never says whether
+    /// the row moves) and was looked at again the next turn, for as long as the view moved: n50 drag on cmux19, 2,930
+    /// flushes in 352 frames (r15: 58), CPU p95 old 4.6, Metal 8.3 ms (r17).
+    @Test func aKeptRowWhoseViewMovesIsLookedAtOnce() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        settle(metal, subject)
+
+        let list = subject.list
+        let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
+        let key = SidebarRowKey.workspace(WorkspaceID(id))
+        subject.apply([.status(id: id, .idle)])
+        list.hoveredKey = key
+        settle(metal, subject)
+        settleUntilStill(metal, subject, key)
+        let layer = try #require(list.rowViews[key]?.layer, "the hovered row has no view of its own")
+        try #require(!metal.liveRows.contains(key), "the idle hovered row is live before anything moves")
+
+        // The list moves the row (a drag, a fold): its frame and fade on the row's own layer.
+        for path in ["position", "opacity"] {
+            let move = CABasicAnimation(keyPath: path)
+            move.duration = 5
+            layer.add(move, forKey: "test.move.\(path)")
+        }
+        let before = metal.counters.flushes
+        metal.rowsChanged([key])
+        for _ in 0..<6 { settle(metal, subject) }
+        let moved = metal.counters.flushes - before
+        print("METALLIVEMOVE flushes=\(moved) live=\(metal.liveRows.contains(key))")
+        #expect(!metal.liveRows.contains(key), "the list moving the row made it live")
+        #expect(moved <= 16, "\(moved) flushes in 6 turns while the list moved a kept row")
+        layer.removeAllAnimations()
+
+        // Something inside the row moves (a marquee): the row turns live, and is not looked at again.
+        let inner = try #require(layer.sublayers?.first, "the row's layer has no sublayer")
+        let slide = CABasicAnimation(keyPath: "position")
+        slide.duration = 5
+        inner.add(slide, forKey: "test.slide")
+        let start = metal.counters.flushes
+        metal.rowsChanged([key])
+        for _ in 0..<6 { settle(metal, subject) }
+        let slid = metal.counters.flushes - start
+        print("METALLIVESLIDE flushes=\(slid) live=\(metal.liveRows.contains(key))")
+        #expect(metal.liveRows.contains(key), "a row moving inside did not turn live")
+        #expect(slid <= 16, "\(slid) flushes in 6 turns while a kept row moved inside")
+        inner.removeAnimation(forKey: "test.slide")
+    }
+
     @Test func aPressedMoreButtonShowsTheRowsOwnViewUntilItIsReleased() throws {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
