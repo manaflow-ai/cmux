@@ -131,8 +131,8 @@ extension AgentPaneLaunchImages {
             let selectedID = pane.resourceID.flatMap { record?.selectedTabs[$0.rawValue] }
             let tab: TabSnapshot? = if let selectedID {
                 pane.tabs.first(where: { $0.tabResourceID?.rawValue == selectedID })
-            } else if let idx = pane.activeTab, pane.tabs.indices.contains(idx) {
-                pane.tabs[idx]
+            } else if pane.tabs.indices.contains(pane.activeTab) {
+                pane.tabs[pane.activeTab]
             } else {
                 pane.tabs.first
             }
