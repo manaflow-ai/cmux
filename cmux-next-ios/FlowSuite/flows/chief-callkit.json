@@ -1,0 +1,26 @@
+{
+  "id": "chief-callkit",
+  "title": "A Chief call is a call to the phone: placed, rung by a waiting agent, answered, muted and ended through CallKit, and nothing said on it sends, closes, deletes or merges",
+  "source": [
+    "aziz:chief-callkit"
+  ],
+  "kit": [
+    "CmuxMobileRealtimeTests/SystemCallTests",
+    "CmuxMobileRealtimeTests/ChiefRingTests",
+    "CmuxMobileRealtimeTests/VoiceCallSessionTests",
+    "CmuxMobileVoiceTests/ChiefCallScopeTests"
+  ],
+  "ui": [
+    "ChiefCallKitUITests"
+  ],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileRealtime/SystemCall.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileRealtime/ChiefRing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileRealtime/VoiceCallTools.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/CallKitCallProvider.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefCallAudio.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefIncomingCalls.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefLiveCall.swift"
+  ]
+}

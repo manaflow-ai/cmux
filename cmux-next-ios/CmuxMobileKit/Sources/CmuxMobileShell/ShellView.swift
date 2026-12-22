@@ -214,6 +214,7 @@ struct ShellView: View {
         .modifier(WorkspaceDataObserver(shell: shell))
         .onChange(of: pushKinds, initial: true) { _, preferences in
             PushRegistration.shared.setPreferences(preferences)
+            PushRegistration.voip.setPreferences(preferences)
         }
         .onAppear {
             LaunchMarks.shared.markNextFrame("shell_frame")
@@ -456,6 +457,9 @@ private struct LiveCallHost: ViewModifier {
                                userName: user?.name.split(separator: " ").first.map(String.init))
                 call.navigator = shell.callNavigator
                 #if DEBUG
+                ChiefIncomingCalls.shared.onVoIPToken = { token in
+                    if let token { PushRegistration.voip.didRegister(deviceToken: token) } else { PushRegistration.voip.withdrawToken() }
+                }
                 ChiefIncomingCalls.shared.watch(user != nil && UnfinishedFeature.chiefCalls.isEnabled() ? shell.store : nil)
                 #endif
                 ChiefCallLauncher.shared.handler = { [shell] chief in shell.callChief(chief) }

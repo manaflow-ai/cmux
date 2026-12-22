@@ -1,8 +1,9 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Env } from "./env.ts"
 import { fcmConfig } from "./fcm.ts"
-import { devices, fcmPushTokens, pushTokens, teamPrefs } from "./schema.ts"
-import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type FcmRegistration, type PushKind, type Prefs, type PushRegistration, type Store } from "./store-types.ts"
+import { voipEnabled } from "./push.ts"
+import { devices, fcmPushTokens, pushTokens, teamPrefs, voipPushTokens } from "./schema.ts"
+import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type FcmRegistration, type PushKind, type Prefs, type PushRegistration, type Store, type VoipRegistration } from "./store-types.ts"
 
 export * from "./store-types.ts"
 
@@ -43,6 +44,11 @@ const fcmRow = (r: typeof fcmPushTokens.$inferSelect): FcmRegistration => ({
   updatedAt: r.updatedAt.toISOString()
 })
 
+const voipRow = (r: typeof voipPushTokens.$inferSelect): VoipRegistration => ({
+  deviceId: r.deviceId, space: r.space, ownerUserId: r.ownerUserId, token: r.token, environment: r.environment, topic: r.topic,
+  mutedMacs: (r.mutedMacs ?? "").split(",").filter(Boolean), updatedAt: r.updatedAt.toISOString()
+})
+
 /** PlanetScale Postgres through Hyperdrive; one connection per request (Hyperdrive pools). */
 export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
   // Loaded lazily: pg is CommonJS and only the deployed Worker (with Hyperdrive) needs it.
@@ -65,6 +71,7 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
       if (movedFrom !== null) {
         await db.update(pushTokens).set({ space: d.space }).where(and(eq(pushTokens.deviceId, d.deviceId), eq(pushTokens.space, movedFrom)))
         await db.update(fcmPushTokens).set({ space: d.space }).where(and(eq(fcmPushTokens.deviceId, d.deviceId), eq(fcmPushTokens.space, movedFrom)))
+        await db.update(voipPushTokens).set({ space: d.space }).where(and(eq(voipPushTokens.deviceId, d.deviceId), eq(voipPushTokens.space, movedFrom)))
         await db.update(devices).set({ space: d.space }).where(and(eq(devices.deviceId, d.deviceId), eq(devices.ownerUserId, d.ownerUserId), inSpace(movedFrom)))
       }
       const machine = d.machineId === undefined ? {} : { machineId: d.machineId }
@@ -108,6 +115,7 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
       if (prev.ownerUserId !== ownerUserId) return "not_owner"
       await db.delete(pushTokens).where(and(eq(pushTokens.deviceId, deviceId), eq(pushTokens.space, space)))
       await db.delete(fcmPushTokens).where(and(eq(fcmPushTokens.deviceId, deviceId), eq(fcmPushTokens.space, space)))
+      await db.delete(voipPushTokens).where(and(eq(voipPushTokens.deviceId, deviceId), eq(voipPushTokens.space, space)))
       const [r] = await db.delete(devices).where(and(eq(devices.deviceId, deviceId), eq(devices.ownerUserId, ownerUserId), inSpace(space))).returning()
       return r ? row(r) : undefined
     },
@@ -115,6 +123,7 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
       if (scope === "all") {
         await db.delete(pushTokens).where(eq(pushTokens.ownerUserId, ownerUserId))
         await db.delete(fcmPushTokens).where(eq(fcmPushTokens.ownerUserId, ownerUserId))
+        await db.delete(voipPushTokens).where(eq(voipPushTokens.ownerUserId, ownerUserId))
         // Dev spaces' prefs rows carry the space in front of the owner key (prefsUserKey).
         await db.delete(teamPrefs).where(sql`${teamPrefs.userId} = ${ownerUserId} OR (${teamPrefs.space} <> '' AND ${teamPrefs.userId} = ${teamPrefs.space} || '|' || ${ownerUserId})`)
         return (await db.delete(devices).where(eq(devices.ownerUserId, ownerUserId)).returning()).map(row)
@@ -122,6 +131,7 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
       const { space } = scope
       await db.delete(pushTokens).where(and(eq(pushTokens.ownerUserId, ownerUserId), eq(pushTokens.space, space)))
       await db.delete(fcmPushTokens).where(and(eq(fcmPushTokens.ownerUserId, ownerUserId), eq(fcmPushTokens.space, space)))
+      await db.delete(voipPushTokens).where(and(eq(voipPushTokens.ownerUserId, ownerUserId), eq(voipPushTokens.space, space)))
       await db.delete(teamPrefs).where(and(eq(teamPrefs.userId, prefsUserKey(space, ownerUserId)), eq(teamPrefs.space, space)))
       return (await db.delete(devices).where(and(eq(devices.ownerUserId, ownerUserId), inSpace(space))).returning()).map(row)
     },
@@ -146,14 +156,23 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
       if (!r) throw new Error("FCM token row belongs to another build space")
       return fcmRow(r)
     },
+    async setVoip(p) {
+      const mutedMacs = p.mutedMacs.length ? p.mutedMacs.join(",") : null
+      const [r] = await db.insert(voipPushTokens).values({ ...p, mutedMacs }).onConflictDoUpdate({ target: voipPushTokens.deviceId, set: { ownerUserId: p.ownerUserId, token: p.token, environment: p.environment, topic: p.topic, mutedMacs, updatedAt: sql`now()` }, setWhere: eq(voipPushTokens.space, p.space) }).returning()
+      if (!r) throw new Error("VoIP token row belongs to another build space")
+      return voipRow(r)
+    },
     async deletePush(space, deviceId) {
       await db.delete(pushTokens).where(and(eq(pushTokens.deviceId, deviceId), eq(pushTokens.space, space)))
     },
     async deleteFcm(space, deviceId) { await db.delete(fcmPushTokens).where(and(eq(fcmPushTokens.deviceId, deviceId), eq(fcmPushTokens.space, space))) },
+    async deleteVoip(space, deviceId) { await db.delete(voipPushTokens).where(and(eq(voipPushTokens.deviceId, deviceId), eq(voipPushTokens.space, space))) },
     async listOwnerPush(space, ownerUserId) { return (await db.select().from(pushTokens).where(and(eq(pushTokens.ownerUserId, ownerUserId), eq(pushTokens.space, space)))).map(pushRow) },
     async listOwnerFcm(space, ownerUserId) { return (await db.select().from(fcmPushTokens).where(and(eq(fcmPushTokens.ownerUserId, ownerUserId), eq(fcmPushTokens.space, space)))).map(fcmRow) },
+    async listOwnerVoip(space, ownerUserId) { return (await db.select().from(voipPushTokens).where(and(eq(voipPushTokens.ownerUserId, ownerUserId), eq(voipPushTokens.space, space)))).map(voipRow) },
     async dropPushTokens(space, tokens) { if (tokens.length) await db.delete(pushTokens).where(and(inArray(pushTokens.token, [...tokens]), eq(pushTokens.space, space))) },
     async dropFcmTokens(space, tokens) { if (tokens.length) await db.delete(fcmPushTokens).where(and(inArray(fcmPushTokens.token, [...tokens]), eq(fcmPushTokens.space, space))) },
+    async dropVoipTokens(space, tokens) { if (tokens.length) await db.delete(voipPushTokens).where(and(inArray(voipPushTokens.token, [...tokens]), eq(voipPushTokens.space, space))) },
     async getPrefs(space, userId, teamId) {
       const [r] = await db
         .select()
@@ -188,9 +207,10 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
 }
 
 /** In-memory store for tests (ENVIRONMENT=test, no Hyperdrive binding). Shared per isolate. */
-const mem = { devices: new Map<string, Device>(), prefs: new Map<string, Prefs & { space: string }>(), push: new Map<string, PushRegistration>(), fcm: new Map<string, FcmRegistration>() }
+const mem = { devices: new Map<string, Device>(), prefs: new Map<string, Prefs & { space: string }>(), push: new Map<string, PushRegistration>(), fcm: new Map<string, FcmRegistration>(), voip: new Map<string, VoipRegistration>() }
 const copyPush = (p: PushRegistration): PushRegistration => ({ ...p, kinds: [...p.kinds], mutedMacs: [...p.mutedMacs] })
 const copyFcm = (p: FcmRegistration): FcmRegistration => ({ ...p, kinds: [...p.kinds], mutedMacs: [...p.mutedMacs] })
+const copyVoip = (p: VoipRegistration): VoipRegistration => ({ ...p, mutedMacs: [...p.mutedMacs] })
 /** A team prefs key, as the table's (user_id, team_id) primary key with prefsUserKey. */
 const prefsKey = (space: string, userId: string, teamId: string) => `${prefsUserKey(space, userId)}\u0000${teamId}`
 export const memoryStore = (): Store => ({
@@ -207,6 +227,8 @@ export const memoryStore = (): Store => ({
     if (movedFrom !== null && token?.space === movedFrom) mem.push.set(d.deviceId, { ...token, space: d.space })
     const fcm = mem.fcm.get(d.deviceId)
     if (movedFrom !== null && fcm?.space === movedFrom) mem.fcm.set(d.deviceId, { ...fcm, space: d.space })
+    const voip = mem.voip.get(d.deviceId)
+    if (movedFrom !== null && voip?.space === movedFrom) mem.voip.set(d.deviceId, { ...voip, space: d.space })
     const now = new Date().toISOString()
     const device: Device = {
       ...d,
@@ -245,6 +267,7 @@ export const memoryStore = (): Store => ({
     mem.devices.delete(id)
     if (mem.push.get(id)?.space === space) mem.push.delete(id)
     if (mem.fcm.get(id)?.space === space) mem.fcm.delete(id)
+    if (mem.voip.get(id)?.space === space) mem.voip.delete(id)
     return { ...d }
   },
   async deleteOwner(owner, scope) {
@@ -253,6 +276,7 @@ export const memoryStore = (): Store => ({
     for (const d of gone) mem.devices.delete(d.deviceId)
     for (const [k, p] of mem.push) if (p.ownerUserId === owner && hit(p.space)) mem.push.delete(k)
     for (const [k, p] of mem.fcm) if (p.ownerUserId === owner && hit(p.space)) mem.fcm.delete(k)
+    for (const [k, p] of mem.voip) if (p.ownerUserId === owner && hit(p.space)) mem.voip.delete(k)
     for (const [k, p] of mem.prefs) if (hit(p.space) && k.startsWith(`${prefsUserKey(p.space, owner)}\u0000`)) mem.prefs.delete(k)
     return gone
   },
@@ -270,14 +294,24 @@ export const memoryStore = (): Store => ({
     mem.fcm.set(p.deviceId, r)
     return copyFcm(r)
   },
+  async setVoip(p) {
+    const prev = mem.voip.get(p.deviceId)
+    if (prev && prev.space !== p.space) throw new Error("VoIP token row belongs to another build space")
+    const r = { ...p, mutedMacs: [...p.mutedMacs], updatedAt: new Date().toISOString() }
+    mem.voip.set(p.deviceId, r)
+    return copyVoip(r)
+  },
   async deletePush(space, id) {
     if (mem.push.get(id)?.space === space) mem.push.delete(id)
   },
   async deleteFcm(space, id) { if (mem.fcm.get(id)?.space === space) mem.fcm.delete(id) },
+  async deleteVoip(space, id) { if (mem.voip.get(id)?.space === space) mem.voip.delete(id) },
   async listOwnerPush(space, owner) { return [...mem.push.values()].filter((p) => p.space === space && p.ownerUserId === owner).map(copyPush) },
   async listOwnerFcm(space, owner) { return [...mem.fcm.values()].filter((p) => p.space === space && p.ownerUserId === owner).map(copyFcm) },
+  async listOwnerVoip(space, owner) { return [...mem.voip.values()].filter((p) => p.space === space && p.ownerUserId === owner).map(copyVoip) },
   async dropPushTokens(space, tokens) { for (const [k, p] of mem.push) if (p.space === space && tokens.includes(p.token)) mem.push.delete(k) },
   async dropFcmTokens(space, tokens) { for (const [k, p] of mem.fcm) if (p.space === space && tokens.includes(p.token)) mem.fcm.delete(k) },
+  async dropVoipTokens(space, tokens) { for (const [k, p] of mem.voip) if (p.space === space && tokens.includes(p.token)) mem.voip.delete(k) },
   async getPrefs(space, u, t) {
     const p = mem.prefs.get(prefsKey(space, u, t))
     return p && p.space === space ? { color: p.color, emoji: p.emoji, transparent: p.transparent } : { ...NO_PREFS }
@@ -313,7 +347,7 @@ export const memoryStore = (): Store => ({
 })
 
 /** PlanetScale MySQL cmux-next-vitess through Hyperdrive (tables `mobile_*`); one connection per request. */
-export const vitessStore = async (hyperdrive: Hyperdrive, fcmEnabled = false): Promise<Store> => {
+export const vitessStore = async (hyperdrive: Hyperdrive, fcmEnabled = false, ringEnabled = false): Promise<Store> => {
   // Loaded lazily, like pg: only the deployed Worker needs the driver.
   const [{ createConnection }, { mysqlStore }] = await Promise.all([import("mysql2/promise"), import("./store-mysql.ts")])
   const conn = await createConnection({
@@ -328,15 +362,16 @@ export const vitessStore = async (hyperdrive: Hyperdrive, fcmEnabled = false): P
     dateStrings: true,
     connectTimeout: 10_000
   })
-  return mysqlStore(conn, { fcmEnabled })
+  return mysqlStore(conn, { fcmEnabled, voipEnabled: ringEnabled })
 }
 
 export const openStore = async (env: Env): Promise<Store> => {
   // cmux-next-vitess (vitess-migration-DESIGN.md 2.3). pgStore stays only for a read of the old Postgres.
   const fcmEnabled = fcmConfig(env) !== null
-  if (env.PS_MYSQL) return vitessStore(env.PS_MYSQL, fcmEnabled)
+  const ringEnabled = voipEnabled(env)
+  if (env.PS_MYSQL) return vitessStore(env.PS_MYSQL, fcmEnabled, ringEnabled)
   // Tests of the MySQL store's Worker behavior (test/schema-probe.test.ts) hand in a fake connection.
-  if (env.ENVIRONMENT === "test" && env.TEST_MYSQL_CONN) return (await import("./store-mysql.ts")).mysqlStore(env.TEST_MYSQL_CONN, { fcmEnabled })
+  if (env.ENVIRONMENT === "test" && env.TEST_MYSQL_CONN) return (await import("./store-mysql.ts")).mysqlStore(env.TEST_MYSQL_CONN, { fcmEnabled, voipEnabled: ringEnabled })
   // Tests, and `wrangler dev` of the local (top-level) config: rows live in the isolate's memory.
   if (env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local") return memoryStore()
   throw new Error("no database binding")

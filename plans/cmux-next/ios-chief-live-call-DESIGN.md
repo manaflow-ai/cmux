@@ -4,6 +4,49 @@ Status: v1 on feat-cmux-next, 2026-10-23. Supersedes the "v3: a realtime audio c
 item of [ios-action-button-DESIGN.md](ios-action-button-DESIGN.md) for the Call Chief
 entry; Record Voice Note for Chief keeps the v1 voice note.
 
+**2026-12-22: calls run in the phone's own call system, and voice only looks and navigates.** See
+"The phone's call system" and "What voice may do"; where the text below differs, those win.
+
+## The phone's call system (CallKit)
+
+A Chief call is a phone call to iOS: the system call screen, the Lock Screen, the Dynamic Island,
+AirPods, headset and car buttons, hold when another call comes in.
+
+- **One owner.** `SystemCallCoordinator` (`CmuxMobileRealtime`, no CallKit import, tested) holds the
+  call. A tap in the app asks the system; the system's answer changes the call. If the system refuses
+  to end or mute, the app does it anyway. `CallKitCallProvider` only carries requests across.
+- **No call system, still a call.** When iOS refuses the call, it runs in the app as before.
+- **Audio.** iOS activates and deactivates the audio session (`ChiefCallAudio`: WebRTC manual audio,
+  category set, never activated by the app). The speaker is the default only for a call started in the
+  app with nothing connected: AirPods, headphones, a car and a hearing aid keep the sound, and a call
+  answered from the Lock Screen starts at the ear.
+- **Not in Recents**: a Chief is not a phone number, and a call back from there has no context.
+
+**Chief calls you** (Settings → Chief Calls → Calls from Chief, off by default). When an agent asks a
+question or needs permission and cmux is not in front, Chief rings: once per wait, at most every 5
+minutes, never over another call, silent in a Focus, 30 seconds. Answering on the Mac stops it.
+Turning it on asks for the microphone, because a Lock Screen can't. Two routes:
+
+| The app is | What rings |
+| --- | --- |
+| Running (in front of nothing, just left, or on another call) | `ChiefIncomingCalls` watches the agents the app shows. |
+| Suspended or closed | A VoIP push from the mobile Worker (PROTOCOL.md, "Ringing the phone"). Needs a build signed for push and `VOIP_PUSH_ENABLED`; off in every environment. |
+
+DEV builds are not signed for push and Release builds carry no voice (`VoiceBuild`), so today no build
+rings after iOS suspends the app. Settings says so.
+
+**Chief speaks on a call.** It is the one place it does: at the Lock Screen, in the shower or with
+AirPods in there is nothing to read. It speaks first, in one sentence (why it called, or hello). No
+speech anywhere else in the app.
+
+## What voice may do
+
+Aziz, 2026-12-22: voice may only navigate, open, show and scroll, never close, delete, merge or
+message. The model's tools are the whole of what a spoken word can cause, so the rule is the list:
+`read_chief_messages`, `list_workspaces`, `list_needs_attention`, `open_workspace`, `open_screen`,
+`end_call`. `send_to_chief` is gone. Asked for more, Chief says it can't from a call and offers to
+open the right screen. Opening something minimizes the call to its pill.
+
 ## What the user gets
 
 Call Chief starts a live, two-way voice call with Chief from the iPhone app.
@@ -19,13 +62,14 @@ On the call:
 
 - Chief's voice answers at once, and the user can talk over it (barge-in). Semantic VAD
   lets the user finish a thought. A tap on Chief's avatar also stops it.
-- Live captions for both sides; what Chief did shows as green chips ("Sent to Chief: …",
+- Live captions for both sides; what Chief did shows as green chips ("Opened api",
   "Checked workspaces", "New message from Chief").
 - Controls: Mute, Speaker (on by default, like a voice assistant; off is the earpiece),
   Keyboard (type a turn instead of speaking), End. The chevron minimizes the call to a green
   pill over the app; it keeps running, in the background and with the screen locked
   (`UIBackgroundModes: audio`).
-- A phone call or Siri puts the call on hold (microphone off) until it gives the audio back.
+- A phone call puts the call on hold (microphone off, Chief quiet) until it gives the audio back;
+  what Chief's agent replied meanwhile is said then.
 - Failures say what happened and what to do: a refused key or a model the key can't use
   (Open Settings), no credit (Try Again after topping up), no network or a dropped call
   (Try Again), microphone off (Open Settings, the system app).
@@ -35,14 +79,15 @@ On the call:
 The voice model is Chief's voice and front desk; Chief's agent on the Mac (or in cmux
 Cloud) still does the work. The model gets Chief's persona and a briefing (Chief's status,
 the last 8 Chief chat messages, up to 15 workspaces, up to 10 items waiting on the user)
-and five tools:
+and six tools:
 
 | Tool | What it does |
 | --- | --- |
-| `send_to_chief(message)` | Sends a message to the default Chief, exactly the composer's send (into the outbox when Chief is offline). |
 | `read_chief_messages(count)` | The newest Chief chat messages. |
 | `list_workspaces()` | Workspaces with Mac, folder, branch and each agent's state. |
 | `list_needs_attention()` | Open questions and permission requests, recent finishes and failures. |
+| `open_workspace(name)` | Shows the workspace, at the waiting agent when there is one. Two matches: asks which. |
+| `open_screen(screen)` | Shows Chief, Workspaces or Settings. |
 | `end_call()` | Hangs up after the goodbye plays. |
 
 When Chief's agent replies in the chat during the call, the reply goes into the call as a
@@ -105,7 +150,5 @@ HTTP mapping. Live verification: `cmux-next-ios/verify/chief_call_live.py`.
 
 ## Not in v1
 
-- CallKit (system call UI, lock-screen controls). Background audio keeps the call alive;
-  CallKit would add the green status pill system-wide and Lock Screen controls.
 - A call summary posted to the Chief chat at hang-up.
 - Server-minted ephemeral keys (a cmux-paid voice backend instead of the user's key).

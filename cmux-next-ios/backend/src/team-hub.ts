@@ -3,7 +3,7 @@ import { primaryProject, type Caller } from "./auth.ts"
 import { ALIVE_WITHIN_MS, macVerdict } from "./connectivity-alerts.ts"
 import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
-import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE } from "./push.ts"
+import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE, VOIP_RING_WINDOW_MS } from "./push.ts"
 import { FREE_MAILBOX_LIMITS, type MailboxLimits } from "./mailbox-limits.ts";
 import { failureLog, mayServeStale, MEMBER_TTL_MS, NON_MEMBER_TTL_MS } from "./membership.ts"
 import { userTeams } from "./stack.ts"
@@ -522,7 +522,7 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("macs", "offline_due", "INTEGER")
     // Devices deleted here, so a database read that raced the deletion cannot seed them back.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS forgotten (device_id TEXT PRIMARY KEY)`)
-    // The last turn-ending push per Mac and session (`turnPushAllowed`); rows older than the window go.
+    // The last turn-ending push per Mac and session, and the last ring per phone (`turnPushAllowed`).
     this.sql.exec(`CREATE TABLE IF NOT EXISTS turn_pushes (key TEXT PRIMARY KEY, at INTEGER NOT NULL)`)
     // Sealed replies for a Mac (`mailboxPost`): queued until the Mac acknowledges one or it expires; a settled
     // row keeps only its state (the blob is cleared) until `keep_until`, so the phone can read the outcome.
@@ -850,9 +850,11 @@ export class TeamHub extends DurableObject<Env> {
   async turnPushAllowed(owner: HubOwner, key: string, windowMs: number): Promise<boolean> {
     this.bind(owner)
     const now = Date.now()
-    this.sql.exec(`DELETE FROM turn_pushes WHERE at <= ?`, now - windowMs)
-    if (this.sql.exec(`SELECT 1 FROM turn_pushes WHERE key = ?`, key).toArray().length > 0) return false
-    this.sql.exec(`INSERT INTO turn_pushes (key, at) VALUES (?, ?)`, key, now)
+    // Windows differ per kind of key (a turn end's is seconds, a ring's minutes): a key is judged by its own window,
+    // and the sweep keeps every row the longest one still needs.
+    this.sql.exec(`DELETE FROM turn_pushes WHERE at <= ?`, now - Math.max(windowMs, VOIP_RING_WINDOW_MS))
+    if (this.sql.exec(`SELECT 1 FROM turn_pushes WHERE key = ? AND at > ?`, key, now - windowMs).toArray().length > 0) return false
+    this.sql.exec(`INSERT OR REPLACE INTO turn_pushes (key, at) VALUES (?, ?)`, key, now)
     return true
   }
 

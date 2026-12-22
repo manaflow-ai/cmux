@@ -51,6 +51,21 @@ struct PushRegistrationTests {
         #expect(server.preferences == changed)
     }
 
+    /// Calls from Chief off, then on again: the row goes, and the new token waits for that and registers.
+    @Test func aWithdrawnTokenIsDeletedAndANewOneRegisters() async {
+        let server = RegistrationServer()
+        let registration = makeRegistration(server)
+        registration.setPreferences(original)
+        registration.withdrawToken()
+        #expect(registration.cleanup == nil, "nothing was registered")
+        registration.didRegister(deviceToken: Data([1, 2]))
+        await registration.task?.value
+        registration.withdrawToken()
+        registration.didRegister(deviceToken: Data([3, 4]))
+        await registration.task?.value
+        #expect(server.events == ["put", "delete", "put"])
+    }
+
     /// Chief's local alerts stand down only once the service has accepted a
     /// registration that includes `chief` (duplicate Chief notifications, 2026-10-30).
     @Test func receivesChiefPushesOnlyAfterAcceptedChiefRegistration() async {

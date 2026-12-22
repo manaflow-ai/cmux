@@ -729,7 +729,9 @@ public struct RootView: View {
             // Withhold content before network sign-out can leave this device.
             // The marker lives independently of the pairing keys we retain.
             await PushActiveAccountMirror.shared.clearBeforeSignOut()
+            async let calls: Void = PushRegistration.voip.unregister()
             await PushRegistration.shared.unregister()
+            await calls
             // Screen Sharing: end the session on screen and sign this phone out of the device hub
             // while the account can still reach it (docs/device-hub/PROTOCOL.md, sign-out).
             await ScreenSharingService.current?.signOutBeforeSessionEnds()

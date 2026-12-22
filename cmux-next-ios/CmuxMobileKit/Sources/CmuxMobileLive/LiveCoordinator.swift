@@ -915,6 +915,7 @@ public final class LiveCoordinator {
                 if !warm { idleSession.link.prewarm(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link) }
                 registeredTeamID = teamID
                 push.attach(api: api, deviceID: identity.link)
+                PushRegistration.voip.attach(api: api, deviceID: identity.link)
                 checkRelay()
                 ConnectTimeline.shared.mark("macs_loaded", detail: "\(boot.macs.count)")
                 ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = boot.macs.count }
@@ -937,6 +938,7 @@ public final class LiveCoordinator {
             guard !Task.isCancelled, store.activeTeamID == teamID else { return }
             registeredTeamID = teamID
             push.attach(api: api, deviceID: identity.link)
+            PushRegistration.voip.attach(api: api, deviceID: identity.link)
             checkRelay()
             let askedForMacs = removedMacs.mark
             let macs = try await api.macs(teamID: teamID)

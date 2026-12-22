@@ -271,6 +271,17 @@ public struct LiveAPI: Sendable {
         _ = try await call("PUT", "v1/devices/\(deviceID)/push", body: body)
     }
 
+    /// `PUT /v1/devices/:id/voip`: this phone's PushKit token, so Chief can call it (`503 voip_disabled`
+    /// where the service has ringing off).
+    func putVoIP(deviceID: String, token: String, environment: String, topic: String, mutedMacs: [String]) async throws {
+        let body: [String: Any] = ["token": token, "environment": environment, "topic": topic, "mutedMacs": mutedMacs]
+        _ = try await call("PUT", "v1/devices/\(deviceID)/voip", body: body)
+    }
+
+    func deleteVoIP(deviceID: String) async throws {
+        _ = try await call("DELETE", "v1/devices/\(deviceID)/voip")
+    }
+
     /// What the mailbox says about a reply (`GET /v1/devices/:mac/mailbox/:id`).
     public struct MailboxState: Decodable, Equatable, Sendable {
         /// `queued`, `applied`, `rejected` or `expired`.

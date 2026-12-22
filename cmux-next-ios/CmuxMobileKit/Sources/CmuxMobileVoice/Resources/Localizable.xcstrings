@@ -4592,127 +4592,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "تحدّث مع Chief كما تتحدث مع زميل. اسأله عمّا تفعله وكلاؤك، أو اطلب من Chief بدء عمل على أجهزة Mac لديك."
+            "value": "اسأل Chief عمّا تفعله وكلاؤك، أو اطلب منه فتح مساحة عمل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Razgovarajte s Chiefom kao s kolegom. Pitajte šta rade vaši agenti ili neka Chief pokrene posao na vašim Macovima."
+            "value": "Pitajte Chiefa šta rade vaši agenti ili ga zamolite da otvori radni prostor."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tal med Chief som med en kollega. Spørg, hvad dine agenter laver, eller bed Chief starte arbejde på dine Mac’er."
+            "value": "Spørg Chief, hvad dine agenter laver, eller bed den åbne et arbejdsområde."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sprich mit Chief wie mit einem Kollegen. Frag, was deine Agenten gerade tun, oder lass Chief Arbeit auf deinen Macs starten."
+            "value": "Frag Chief, was deine Agenten gerade tun, oder bitte ihn, einen Workspace zu öffnen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask Chief what your agents are doing or start work on your Macs."
+            "value": "Ask Chief what your agents are doing, or ask it to open a workspace."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Habla con Chief como con un colega. Pregunta qué están haciendo tus agentes o pide a Chief que inicie trabajo en tus Mac."
+            "value": "Pregunta a Chief qué hacen tus agentes o pídele que abra un espacio de trabajo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Parlez à Chief comme à un collègue. Demandez ce que font vos agents ou faites lancer des tâches à Chief sur vos Mac."
+            "value": "Demandez à Chief ce que font vos agents, ou demandez-lui d’ouvrir un espace de travail."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Parla con Chief come con un collega. Chiedi cosa stanno facendo i tuoi agenti o fai avviare a Chief dei lavori sui tuoi Mac."
+            "value": "Chiedi a Chief cosa stanno facendo i tuoi agenti o di aprire uno spazio di lavoro."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "同僚と話すように Chief と話しましょう。エージェントの状況を尋ねたり、Mac での作業を Chief に開始させたりできます。"
+            "value": "エージェントの状況を尋ねたり、ワークスペースを開くよう Chief に頼んだりできます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "និយាយជាមួយ Chief ដូចមិត្តរួមការងារ។ សួរអំពីអ្វីដែលភ្នាក់ងាររបស់អ្នកកំពុងធ្វើ ឬឱ្យ Chief ចាប់ផ្តើមការងារលើ Mac របស់អ្នក។"
+            "value": "សួរ Chief ថាភ្នាក់ងាររបស់អ្នកកំពុងធ្វើអ្វី ឬសុំឱ្យវាបើកកន្លែងធ្វើការ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "동료와 이야기하듯 Chief와 대화하세요. 에이전트가 무엇을 하는지 묻거나 Chief에게 Mac에서 작업을 시작하게 하세요."
+            "value": "에이전트가 무엇을 하는지 Chief에게 묻거나 워크스페이스를 열어 달라고 하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Snakk med Chief som med en kollega. Spør hva agentene dine gjør, eller be Chief starte arbeid på Mac-ene dine."
+            "value": "Spør Chief hva agentene dine gjør, eller be den åpne et arbeidsområde."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rozmawiaj z Chiefem jak ze współpracownikiem. Zapytaj, co robią Twoi agenci, albo poproś Chiefa o rozpoczęcie pracy na Twoich Macach."
+            "value": "Zapytaj Chiefa, co robią Twoi agenci, albo poproś o otwarcie obszaru roboczego."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Converse com o Chief como com um colega. Pergunte o que seus agentes estão fazendo ou peça ao Chief para iniciar trabalhos nos seus Macs."
+            "value": "Pergunte ao Chief o que seus agentes estão fazendo ou peça para abrir um espaço de trabalho."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Общайтесь с Chief как с коллегой. Спросите, чем заняты ваши агенты, или попросите Chief запустить работу на ваших Mac."
+            "value": "Спросите Chief, чем заняты ваши агенты, или попросите открыть рабочее пространство."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "คุยกับ Chief เหมือนเพื่อนร่วมงาน ถามได้ว่าเอเจนต์ของคุณกำลังทำอะไร หรือให้ Chief เริ่มงานบน Mac ของคุณ"
+            "value": "ถาม Chief ว่าเอเจนต์ของคุณกำลังทำอะไร หรือขอให้เปิดเวิร์กสเปซ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ile bir iş arkadaşınızla konuşur gibi konuşun. Ajanlarınızın ne yaptığını sorun ya da Chief’ten Mac’lerinizde iş başlatmasını isteyin."
+            "value": "Chief’e ajanlarınızın ne yaptığını sorun ya da bir çalışma alanı açmasını isteyin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Спілкуйтеся з Chief, як із колегою. Запитайте, чим зайняті ваші агенти, або попросіть Chief запустити роботу на ваших Mac."
+            "value": "Запитайте Chief, чим зайняті ваші агенти, або попросіть відкрити робочий простір."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Trò chuyện với Chief như với đồng nghiệp. Hỏi các tác nhân của bạn đang làm gì, hoặc nhờ Chief bắt đầu công việc trên các máy Mac của bạn."
+            "value": "Hỏi Chief các tác nhân của bạn đang làm gì, hoặc nhờ mở một không gian làm việc."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "像和同事交谈一样与 Chief 对话。询问你的智能体在做什么，或让 Chief 在你的 Mac 上开始工作。"
+            "value": "询问 Chief 你的智能体在做什么，或让它打开一个工作区。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "像和同事交談一樣與 Chief 對話。詢問你的代理在做什麼，或讓 Chief 在你的 Mac 上開始工作。"
+            "value": "詢問 Chief 你的代理在做什麼，或請它打開一個工作區。"
           }
         }
       }
@@ -7726,6 +7726,530 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "語音 · %@"
+          }
+        }
+      }
+    },
+    "chiefLive.activity.opened": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تم فتح %@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvoreno: %@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbnede %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ geöffnet"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Se abrió %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ouvert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ aperto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ を開きました"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បានបើក %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 열림"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpnet %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwarto: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ aberto"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыто: %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิด %@ แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ açıldı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрито: %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã mở %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已打开 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已打開 %@"
+          }
+        }
+      }
+    },
+    "chiefLive.screen.chief": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief"
+          }
+        }
+      }
+    },
+    "chiefLive.screen.workspaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مساحات العمل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Radni prostori"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Arbejdsområder"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Workspaces"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Espacios de trabajo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Espaces de travail"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Spazi di lavoro"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ワークスペース"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កន្លែងធ្វើការ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "워크스페이스"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Arbeidsområder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Obszary robocze"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Espaços de trabalho"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Рабочие пространства"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เวิร์กสเปซ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Çalışma alanları"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Робочі простори"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không gian làm việc"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "工作区"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "工作區"
+          }
+        }
+      }
+    },
+    "chiefLive.screen.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الإعدادات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Postavke"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indstillinger"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einstellungen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ajustes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Réglages"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Impostazioni"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការកំណត់"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "설정"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Innstillinger"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ustawienia"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ajustes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Настройки"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ayarlar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Параметри"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cài đặt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定"
           }
         }
       }

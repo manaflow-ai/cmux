@@ -28,6 +28,12 @@ public final class ChiefIncomingCalls {
         self.preferences = preferences
     }
 
+    /// The phone's VoIP token, or nil when calls are off: the shell registers it with the service.
+    public var onVoIPToken: (@MainActor (Data?) -> Void)? {
+        get { ChiefVoIPPush.shared.tokenChanged }
+        set { ChiefVoIPPush.shared.tokenChanged = newValue }
+    }
+
     /// The signed-in account's agents; nil when signed out or calls are off.
     public func watch(_ store: AppStore?) {
         generation += 1
@@ -96,7 +102,6 @@ final class ChiefVoIPPush: NSObject {
 
     /// The VoIP token, or nil when there is none any more; the shell registers it with the service.
     var tokenChanged: (@MainActor (Data?) -> Void)?
-    private(set) var token: Data?
     private var registry: PKPushRegistry?
 
     func update(isWanted: Bool, canPush: Bool = BuildCapabilities.current.push) {
@@ -109,7 +114,6 @@ final class ChiefVoIPPush: NSObject {
         } else if !isWanted, let registry {
             registry.desiredPushTypes = []
             self.registry = nil
-            token = nil
             tokenChanged?(nil)
         }
     }
@@ -118,12 +122,10 @@ final class ChiefVoIPPush: NSObject {
 // The registry's queue is the main queue (above).
 extension ChiefVoIPPush: @preconcurrency PKPushRegistryDelegate {
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
-        token = pushCredentials.token
         tokenChanged?(pushCredentials.token)
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
-        token = nil
         tokenChanged?(nil)
     }
 

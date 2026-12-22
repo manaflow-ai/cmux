@@ -184,13 +184,15 @@ Stack is unavailable, never for a user or team with no such answer and never whe
 | `DELETE /v1/devices/:deviceId` | → `{deleted:true, deviceId}` (0.7.0). Owner only (`403 not_owner`, `404 not_found`). Deletes the row and its push token; the owner's hub drops the Mac from presence (broadcasting `presence` with `removed:true`), closes the device's signaling socket with code 4002 `removed`, and ends its signaling sessions. A removed device that registers again is a new registration: removal tidies stale devices, it does not ban an id. Used by the phone (Settings → Connection → Macs / Phones) and by the Mac app ("Unpair this Mac") |
 | `PUT /v1/devices/:deviceId/push` | `{token, environment, topic, kinds?}` → `{push:{environment,topic,kinds,updatedAt}}` (0.7.0). Phone only, owner only. `token` is the APNs device token in hex (64 to 200 hex digits), `environment` `sandbox` or `production` (the app's `aps-environment`), `topic` its bundle id, which must be one of the Worker's `APNS_TOPICS`. `kinds` is which events to push (default all): `question`, `permission`, `completed`, `failed`, `chief` |
 | `DELETE /v1/devices/:deviceId/push` | → `{deleted:true}` (0.7.0): stop pushing to this phone (sign-out, notifications turned off) |
+| `PUT /v1/devices/:deviceId/voip` | `{token, environment, topic, mutedMacs?}` → `{voip:{environment,topic,mutedMacs,updatedAt}}` (`voip-push-v1`, added 2026-12-22, off by default; "Ringing the phone" below). Phone only, owner only. `token` is the PushKit token in hex, the rest as for `push`. `503 voip_disabled` while the service does not ring phones |
+| `DELETE /v1/devices/:deviceId/voip` | → `{deleted:true}`: never ring this phone again (sign-out, calls turned off). Works while ringing is off too |
 | `POST /v1/devices/:deviceId/notify` | `{eventId, kind, agent?, place?, workspaceId?, tabId?, sessionId?}` → `{configured, sent, failed, dropped, skipped?, coalesced?, failures?}` (0.7.0; `failures` below). `:deviceId` is a Mac the caller owns. Pushes one event to every phone of the same owner that registered a token and wants that `kind`. Content minimization: the Mac sends only a kind, a short agent name (≤ 40 characters) and a short place such as the workspace title (≤ 60); the Worker writes the text itself ("Claude has a question", "Claude needs permission", "Claude finished", "Claude stopped with an error", "Chief replied") with the place as the body, and never forwards agent output, prompts, tool arguments or paths. The payload's `mobile` object carries `{mac, kind, eventId, workspaceId, tabId, sessionId}` so a tap opens that tab. APNs `thread-id` is the `sessionId`, so a phone groups a session's notifications (0.13.0: `<mac>:<sessionId>` and the other fields of "Push notifications" below, which also add the answer's `wants`). The collapse id is `eventId` (≤ 64) for a question or permission; for a finished turn, an error or a Chief reply it is one id per session (`turn-<sessionId>`, hashed when longer than 64), so a newer one replaces the older. The Worker passes at most one turn-ending event per Mac, session and finished-or-error in 15 s, once some phone wants the kind (the user hub's `turnPushAllowed`); the rest answer `{sent: 0, coalesced: true}`. The Mac reports only what a person can act on (`cmux-mobile-host` `notify.rs`): never a Chief's compactor (`cmux.chief.role` `compactor`, or an `optchat-compact-` name, preset or folder); a Chief turn session (`cmux.chief`) as `chief`, once per Chief; no finished turn of a sub-session or a Chief's child (their asks still push); and per session at most one finished turn and one error in 30 s, the newest held one sent when the window ends. `configured:false` when the Worker has no APNs key. Tokens APNs reports as gone are deleted (`dropped`). Rate limited per Mac (`429 rate_limited`) |
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through the account Worker (`AuthConfig.accountDeletionBaseURL`, chosen by the build's Stack project): `DELETE https://account-api.cmux.dev/api/account` for the production project (Release, Production, TestFlight, AppStore), `DELETE https://account-api-staging.cmux.dev/api/account` for the development project (Debug, Demo, TestFlightStaging). Delete Account asks the same Worker `GET /api/account/deletion-check` before it confirms. Both take the same headers (`Authorization: Bearer <access>`, `X-Stack-Refresh-Token`). The Worker's DELETE answers `202 {ok, deletionScheduled, jobId}` as soon as it has accepted the deletion (the account is blocked from then on, then deleted in the seconds after, the Stack user first); the app signs out on it. Its other answers are cmux.com's JSON. cmux.com's routes, which older builds call, stay in place: removing them is Lawrence's and Leo's call |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
 | `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
 | `GET /v1/diagnostics/timeline` | Whether the caller's account records a verbose session timeline (`timeline-v1`; docs/OBSERVABILITY.md "Session timeline") → `200 {granted, why?:"disabled"\|"unverified"\|"not_manaflow"\|"agent_account"}`, decided from the account's verified primary email (exactly `manaflow.ai`), never from the request. `401` without a valid bearer, `502 user_unavailable` when the account cannot be looked up. A `timeline_event` record in a telemetry batch from any other caller is rejected `not_allowed` |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, `voip-push-v1` only while the service rings phones, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -3144,6 +3146,50 @@ Adds `mutedMacs` (at most 64 Mac device ids: no push from them) and
 both. The app's levels: Only when I'm needed = `question`, `permission`;
 Needed and finished = those and `completed`, `chief`; Everything = all six
 plus `failed` and `terminal`.
+
+### Ringing the phone (`voip-push-v1`; added 2026-12-22, off by default)
+
+iOS suspends the app, so only a PushKit VoIP push can make Chief call the
+person on the Lock Screen. The Worker rings only with its variable
+`VOIP_PUSH_ENABLED` set to `1`; without it `PUT .../voip` answers
+`503 voip_disabled`, `/v1/health` does not list `voip-push-v1`, and `notify`
+is unchanged.
+
+**Registration.** `PUT /v1/devices/:deviceId/voip` with
+`{token, environment, topic, mutedMacs?}`. `topic` is the app's bundle id
+(one of `APNS_TOPICS`), without `.voip`. A PUT replaces the whole
+registration: an omitted `mutedMacs` mutes nothing. It is separate from the
+alert registration (`push`), which may be absent, and `kinds` there does not
+affect ringing. It moves and goes with the device as the alert token does.
+
+**When it rings.** A `notify` of kind `question` or `permission`, on a lead
+only (a request with `batch` never rings; the lead rings the phones in
+`batchedPhones` too), rings every phone of the Mac's owner in the same build
+space that registered and did not mute that Mac. One phone rings at most once
+in 5 minutes, whichever Mac or session asks; an attempt that failed counts.
+The alert push goes out as before and is the missed call.
+
+**The push.** `apns-topic: <topic>.voip`, `apns-push-type: voip`,
+`apns-priority: 10`, `apns-expiration` 30 s from now, no collapse id:
+
+```json
+{"aps": {}, "cmuxCall": {"v": 1, "kind": "question", "eventId": "p-…", "mac": "…",
+                         "sessionId": "…", "workspaceId": "…"}}
+```
+
+`sessionId` and `workspaceId` are there when the notify had them. No title,
+name or agent text is ever in it. iOS ends an app that takes a VoIP push
+without reporting a call, so the phone reports one for every push it gets.
+
+**The answer** of `notify` adds `voip: {sent, failed, dropped, coalesced?}`
+when some phone was to ring: counts of phones, apart from the alert's own
+`sent`, `failed` and `dropped`. `coalesced` is how many had rung in the last
+5 minutes (absent when 0; a count, unlike the alert's `coalesced: true`).
+Refusals are judged as for alerts, and a gone token deletes only the VoIP
+registration; sends skipped after a key- or topic-level refusal count in
+`failed`. `wants` includes `question` and `permission` for a phone that only
+rings. A ring never changes the alert's result: whatever has no answer from
+APNs in 3 s counts as `failed`.
 
 ### Terminal agents' questions
 
