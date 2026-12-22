@@ -119,8 +119,8 @@ public struct TerminalOutputQueue: Sendable {
     /// piece after that many line feeds too (a piece that appends a bounded
     /// number of rows, for a mirror that drops its oldest rows as it takes new ones),
     /// but not before `least` bytes. `wholeChunks` ends it with the last chunk that fits, when one
-    /// does: a program's write mostly comes as one chunk, and a piece cut inside one shows a frame
-    /// of a screen half drawn.
+    /// does (such a piece can be under `least`): a program's write mostly comes as one chunk, and a
+    /// piece cut inside one shows a frame of a screen half drawn.
     public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil, least: Int = 0, wholeChunks: Bool = false) -> Step? {
         guard let first = items.first else { return nil }
         defer { if items.isEmpty { clearsScrollback = false } }

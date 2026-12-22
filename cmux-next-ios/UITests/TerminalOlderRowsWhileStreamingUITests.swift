@@ -503,7 +503,12 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(renumbered.values.reduce(0, +), 0, "the rows under the page were dropped for newer ones: \(renumbered)")
         XCTAssertGreaterThan(sum("reader-hold."), 1, "output was not held for the reader at the oldest rows both times (flicks, then the status bar): \(counters)")
         XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "output held for the reader did not go on: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
-        XCTAssertGreaterThan(sum("reader-hold-ended.following"), 0, "the held output did not go on when the Jump to bottom's glide ended at the prompt: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
+        // Both visits end at a Jump to bottom: a hold a fetch's reset ended is not one of the two.
+        XCTAssertGreaterThanOrEqual(sum("reader-hold-ended.following"), 2, "the held output did not go on when each Jump to bottom's glide ended at the prompt: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
+        // Output is held from three pages of rows below the first: the rest was on the first row
+        // itself (24 s of it; the status bar's visit alone is under 800 frames).
+        let firstRow = scroll["firstRow"] as? [String: Any] ?? [:]
+        XCTAssertGreaterThan(firstRow["restFrames"] as? Int ?? 0, 900, "the page did not rest at the oldest row held: \(firstRow)")
         XCTAssertGreaterThan(sum("reader-drained."), 0, "no held output was fed to its end: \(counters.filter { $0.key.hasPrefix("reader-") })")
         XCTAssertEqual(sum("reader-drain-late."), 0, "the held output was not on screen in time after Jump to bottom: \(timeline.filter { $0.contains("after it was due") })")
         XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 2 MB in 35 s)")
