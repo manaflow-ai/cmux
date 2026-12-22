@@ -1,10 +1,10 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 public import CmuxNextCompat
-import CmuxNextDaemon
 public import CmuxNextDaemonService
 public import Foundation
 public import Observation
+import os
 
 extension AgentPaneCloudMachines.Plan {
     /// Classic billing identifiers (CloudPlanName). NEXT subscriptions do not grant classic access.
@@ -14,19 +14,28 @@ extension AgentPaneCloudMachines.Plan {
     }
 }
 
-/// The classic sidebar follows the account's plan reads, independently of any open composer.
+/// The paid Classic account's machines: the sidebar's sections and the Cloud v1 pane read this one list. It follows the
+/// account's plan reads, independently of any open composer.
 @MainActor @Observable
 public final class CloudClassicAppWiring {
+    /// Where the last list read stands; a failed one keeps the machines it had.
+    public enum Load: Sendable { case idle, loading, loaded, failed(any Error) }
+
     public private(set) var sessions = KeyedList<ClassicCloudMachineSession>()
-    /// Whether the signed-in account has a paid Classic Cloud entitlement.
-    /// This is separate from the VM list so the affordance remains visible when the
-    /// account currently has no machines.
+    /// Whether the signed-in account has a paid Classic plan: it decides every Classic surface, machines or not.
     public private(set) var isClassicEntitled = false
+    public private(set) var load = Load.idle
+    /// The memory sizes (MB) the plan may create, as Classic lists them.
+    public private(set) var memoryOptionsMb: [Int] = []
+    /// The machine opened last, New Cloud Workspace's first choice.
+    @ObservationIgnored public var lastOpened: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var auth: CloudAuth?
+    @ObservationIgnored private var client: CloudClassicVMs?
     @ObservationIgnored private var makeSession: ((CloudClassicVMs.VM) -> ClassicCloudMachineSession)?
     @ObservationIgnored private var removed: ((DaemonService) -> Void)?
     @ObservationIgnored private var account: String?
+    @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud")
 
     public init() {}
 
@@ -37,34 +46,65 @@ public final class CloudClassicAppWiring {
         self.auth = auth
         self.removed = removed
         let vms = CloudClassicVMs(auth: auth, configuration: auth.configuration)
+        client = vms
         makeSession = { vm in
             ClassicCloudMachineSession(vm: vm, vms: vms, binary: binary, pathsRoot: pathsRoot, daemon: makeDaemon(vm.id),
                                        deviceFingerprint: deviceFingerprint, deviceName: deviceName)
         }
     }
 
-    public func refresh(plan: AgentPaneCloudMachines.Plan, op: @escaping CloudAppOp) {
-        guard let auth, let scope = auth.accountKey else { clear(); return }
+    /// The account's plan was read: a paid Classic plan lists its machines, any other has none.
+    public func refresh(plan: AgentPaneCloudMachines.Plan) {
+        guard let scope = auth?.accountKey, plan.includesClassicCloud else { clear(); return }
         if scope != account { clear(); account = scope }
-        isClassicEntitled = plan.includesClassicCloud
-        guard isClassicEntitled else { clear(); return }
+        isClassicEntitled = true
+        reload()
+    }
+
+    /// Reads the machine list again. A failure stays visible in the pane, with Retry.
+    @discardableResult
+    public func reload() -> Task<Void, Never>? {
+        guard isClassicEntitled, let auth, let client, let scope = account else { return nil }
         refreshTask?.cancel()
-        let vms = CloudClassicVMs(auth: auth, configuration: auth.configuration)
-        // task-owner: this inventory; a newer plan, account change or sign-out cancels the read.
-        refreshTask = Task { [weak self] in
-            guard let listed = try? await vms.list() else { return }
-            guard !Task.isCancelled, auth.accountKey == scope else { return }
-            // Classic Cloud remains independently usable after a NEXT migration. Keep every
-            // Classic VM in the sidebar. Migration is a separate NEXT concern.
-            self?.replace(with: listed)
+        load = .loading
+        // task-owner: this inventory; a newer read, account change or sign-out cancels it.
+        let task = Task { [weak self] in
+            do {
+                let listing = try await client.list()
+                guard let self, !Task.isCancelled, auth.accountKey == scope else { return }
+                // Classic stays usable after a NEXT migration: every VM it lists is shown.
+                replace(with: listing.machines)
+                memoryOptionsMb = listing.memoryOptionsMb ?? []
+                load = .loaded
+            } catch {
+                guard let self, !Task.isCancelled, account == scope else { return }
+                logger.error("classic machine list failed: \(String(describing: error), privacy: .public)")
+                load = .failed(error)
+            }
         }
+        refreshTask = task
+        return task
+    }
+
+    /// The Classic calls for the account the list was read for; nil once it is gone.
+    var vms: CloudClassicVMs? { isClassicEntitled ? client : nil }
+
+    /// A machine just made joins the list at once, before Classic lists it.
+    func adopt(_ vm: CloudClassicVMs.VM) -> ClassicCloudMachineSession? {
+        if let session = sessions[key: vm.id] { session.update(vm); return session }
+        guard isClassicEntitled, let session = makeSession?(vm) else { return nil }
+        sessions.append(session, key: vm.id)
+        return session
     }
 
     public func clear() {
         refreshTask?.cancel()
         refreshTask = nil
         account = nil
-        isClassicEntitled = false
+        lastOpened = nil
+        load = .idle
+        memoryOptionsMb = []
+        if isClassicEntitled { isClassicEntitled = false }
         replace(with: [])
     }
 

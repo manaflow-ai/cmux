@@ -102,8 +102,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         self.services = services
         let sidebar = SidebarBridge(services: services, state: state)
         self.sidebar = sidebar; DebugTimings.markLaunch("window.sidebar_bridge_made") // startup-tti: window.make_start to window.sidebar_made split
-        SidebarProfileControl(services: services, state: state).install(model: sidebar.model, sidebar: sidebar.container.sidebarView)
-        DebugTimings.markLaunch("window.profile_control_made")
+        SidebarProfileControl(services: services, state: state).install(model: sidebar.model, sidebar: sidebar.container.sidebarView); DebugTimings.markLaunch("window.profile_control_made")
         // The footer's Search button opens the Command Palette (Lawrence 2026-11-23: "we need some mechanism to
         // educate user about cmd shift p"): the press runs the same action as the shortcut, and the tooltip
         // shows its bound key (plans/cmux-next/sidebar-search.md).
@@ -138,8 +137,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false; window.isRestorable = false // cmux persists its own windows (WindowRecordSaver); skip AppKit Saved Application State
         window.tabbingMode = .disallowed
         super.init(window: window); DebugTimings.markLaunch("window.shell_made")
-        installClassicCloudSidebar()
-        installHistoryButtons()
+        installHistoryButtons(); installCloudV1Button()
         // Kind, scope and backdrop before the content view (the root paints
         // the backdrop: `WindowSurfacePainting`).
         window.install(kind: .main, content: root, scope: themeScope, activeLook: services.activeLook)

@@ -246,7 +246,7 @@ final class CloudService {
     func planRead(_ answer: JSONValue) {
         let limits = CloudMachineLimits(nextPlan: answer)
         machines.cloudLimits = limits
-        if !policyDisabled, !isSigningOut { machines.classicInventory.refresh(plan: .init(classicPlanGet: answer), op: appOps) }
+        if !policyDisabled, !isSigningOut { machines.classicInventory.refresh(plan: .init(classicPlanGet: answer)) }
         logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) state=\(answer["plan_state"]?.stringValue ?? "absent", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)")
         if let limits { planObserved(limits.planId) }
     }

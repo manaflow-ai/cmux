@@ -34,9 +34,6 @@ package final class CloudPageProvider: PageProvider {
     private let op: CloudAppOp
     private let signIn: @MainActor () async -> Bool
     private let signOut: @MainActor () async -> Void
-    /// Optional Classic Cloud v1 projection. When present, the page uses the legacy VM list instead
-    /// of the NEXT Cloud app-server projection. This keeps the NEXT Cloud feature gate untouched.
-    private let classicMachineList: (@MainActor () async throws -> CmuxNextSettings.JSONValue)?
     private var watchers: [UUID: @MainActor (CmuxNextSettings.JSONValue) -> Void] = [:]
     /// The app's account as the page's auth stream sends it; observed while a page watches it.
     package typealias Account = @MainActor () -> CmuxNextSettings.JSONValue
@@ -56,13 +53,11 @@ package final class CloudPageProvider: PageProvider {
     ///     nil: the auth stream is not served.
     package init(op: @escaping CloudAppOp, signIn: @escaping @MainActor () async -> Bool = CloudPageProvider.noSignIn,
          signOut: @escaping @MainActor () async -> Void = CloudPageProvider.noSignOut,
-         account: Account? = nil,
-         classicMachineList: (@MainActor () async throws -> CmuxNextSettings.JSONValue)? = nil) {
+         account: Account? = nil) {
         self.op = op
         self.signIn = signIn
         self.signOut = signOut
         self.account = account
-        self.classicMachineList = classicMachineList
     }
 
     /// The account value the auth stream sends: whether it is signed in, the user, the team and, signed out, the line under
@@ -104,7 +99,6 @@ package final class CloudPageProvider: PageProvider {
     package func subscribe(_ stream: String, filter: CmuxNextSettings.JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (CmuxNextSettings.JSONValue) -> Void) async throws -> PageSubscription {
         if stream == Self.authStream, account != nil { return watchAccount(onEvent) }
-        if stream == Self.watchStream, classicMachineList != nil { return PageSubscription {} }
         guard stream == Self.watchStream else { throw PageError.unknownOp(stream) }
         // The read names where the projection stands; a server that cannot answer fails the stream.
         _ = try await run("cloud.machine.watch", args: .object([:]), key: nil, context: context)
@@ -148,9 +142,6 @@ package final class CloudPageProvider: PageProvider {
 
     private func run(_ server: String, args: CmuxNextSettings.JSONValue, key: String?,
                      context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
-        if server == "cloud.machine.list", let classicMachineList {
-            return try await classicMachineList()
-        }
         let origin: AppsRunRequest.Origin = context.isConfirmedUser ? .user : .script
         do {
             return Self.pageJSON(try await op(server, daemonJSON(args), key, origin))

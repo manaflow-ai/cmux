@@ -35,7 +35,8 @@ enum CloudHandlers {
             } },
             show: { CloudPresenter.show($0, $1, in: window(context)) }, errorText: CloudStrings.errorText, listChanged: { services.agentTabs.cloudMachines.publishTeamChange() },
             openWorkspace: { AgentHandlers.openChatWorkspace($0, context: context, seed: $1, cloud: true) },
-            log: { services.cloud.logger.error("\($0, privacy: .public)") }
+            log: { services.cloud.logger.error("\($0, privacy: .public)") },
+            classic: { services.classicCloud(in: services.windows.active?.state).effect($0, $1) }
         ).bind(into: registry, unavailable: reason)
     }
 

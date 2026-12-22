@@ -20,6 +20,8 @@ public final class ClassicCloudMachineSession {
     @ObservationIgnored private let deviceFingerprint: @Sendable () async throws -> String
     @ObservationIgnored private let deviceName: String
     public private(set) var status: String = "offline"
+    /// The composer's stage of Classic's own status word at the last list read (`ready`, `paused`, `creating`…).
+    public private(set) var stage: String
     @ObservationIgnored private var opening: Task<DaemonService, any Error>?
     @ObservationIgnored private var closed = false
 
@@ -27,6 +29,7 @@ public final class ClassicCloudMachineSession {
          deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String) {
         machineID = vm.id
         name = vm.name
+        stage = vm.stage
         self.vms = vms
         self.deviceFingerprint = deviceFingerprint
         self.deviceName = deviceName
@@ -34,7 +37,36 @@ public final class ClassicCloudMachineSession {
         link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: pathsRoot)
     }
 
-    public func update(_ vm: CloudClassicVMs.VM) { name = vm.name }
+    public func update(_ vm: CloudClassicVMs.VM) {
+        if name != vm.name { name = vm.name }
+        if stage != vm.stage { stage = vm.stage }
+    }
+
+    /// What the pane's row says: this Mac's link first, else Classic's own word.
+    public var state: State {
+        if status == "connecting" { return .connecting }
+        if daemon.isLive { return .connected }
+        if status == "failed" { return .unreachable }
+        switch stage {
+        case "paused": return .paused
+        case "creating", "resuming": return .starting
+        case "failed": return .failed
+        default: return .ready
+        }
+    }
+
+    public enum State: Sendable, Equatable { case connected, connecting, ready, paused, starting, failed, unreachable }
+
+    /// Ends this Mac's link and keeps the machine listed (it was paused); the next open connects again.
+    func disconnect(stage: String) {
+        opening?.cancel()
+        status = "offline"
+        self.stage = stage
+        daemon.shutdownConnection()
+        let link = link
+        // task-owner: one short link teardown after a pause.
+        Task { await link.disconnect() }
+    }
 
     /// All concurrent clicks share one wake, tunnel enrollment and daemon handshake.
     public func open() async throws -> DaemonService {
@@ -50,6 +82,7 @@ public final class ClassicCloudMachineSession {
                 try await waitUntilReady(prior: prior)
                 try Task.checkCancellation()
                 status = "connected"
+                stage = "ready"
                 return daemon
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
@@ -64,9 +97,9 @@ public final class ClassicCloudMachineSession {
 
     private func establish() async throws {
         try Task.checkCancellation()
-        guard let vm = try await vms.list().first(where: { $0.id == machineID }) else {
+        guard let vm = try await vms.list().machines.first(where: { $0.id == machineID }) else {
             throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message:
-                String(localized: "cloud.classic.unavailable", defaultValue: "This machine is no longer available.", table: "Cloud", bundle: .localizedModule))
+                ClassicCloudStrings.gone)
         }
         try Task.checkCancellation()
         if vm.stage == "paused" { try await vms.resume(machineID) }
@@ -99,7 +132,7 @@ public final class ClassicCloudMachineSession {
                 }, limit: .seconds(90))
                 try Task.checkCancellation()
                 throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message:
-                    String(localized: "cloud.classic.connectFailed", defaultValue: "Couldn’t connect to this machine.", table: "Cloud", bundle: .localizedModule))
+                    ClassicCloudStrings.unreachableDetail)
             }
             defer { group.cancelAll() }
             _ = try await group.next()

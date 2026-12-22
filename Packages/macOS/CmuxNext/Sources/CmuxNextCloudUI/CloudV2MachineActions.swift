@@ -24,19 +24,25 @@ public struct CloudV2MachineActions {
     /// Opens New Cloud Workspace's workspace with `seed` as its first chat; false with no window to open it in.
     public var openWorkspace: (ActionInvocation, AgentPaneSeedSource) -> Bool
     public var log: (String) -> Void
+    /// A paid Classic account's own run of either action (``ClassicCloudController/effect(_:_:)``); nil runs Cloud v2's.
+    public var classic: (ActionID, ActionInvocation) -> ActionEffect?
 
     public init(api: @escaping () -> CloudV2MachineAPI, defaultSize: @escaping () -> String?, confirm: @escaping (String) async -> Bool,
                 show: @escaping (String, String) -> Void, errorText: @escaping (any Error) -> String,
-                listChanged: @escaping () -> Void, openWorkspace: @escaping (ActionInvocation, AgentPaneSeedSource) -> Bool, log: @escaping (String) -> Void) {
+                listChanged: @escaping () -> Void, openWorkspace: @escaping (ActionInvocation, AgentPaneSeedSource) -> Bool, log: @escaping (String) -> Void,
+                classic: @escaping (ActionID, ActionInvocation) -> ActionEffect? = { _, _ in nil }) {
         (self.api, self.defaultSize, self.confirm, self.show) = (api, defaultSize, confirm, show)
         (self.errorText, self.listChanged, self.openWorkspace, self.log) = (errorText, listChanged, openWorkspace, log)
+        self.classic = classic
     }
 
     /// Binds both actions, unavailable while `unavailable` says why (signed out, Cloud off). The control plane decides
     /// the machine, so each run's work is a result the registry tracks and reports when it fails (``ActionEffect/applied(result:)``).
     public func bind(into registry: ActionRegistry, unavailable: @escaping @MainActor () -> String?) {
         let actions = self
-        _ = registry.bindEffect("newCloudMachine", unavailable: unavailable, effect: { invocation in
+        // The keys are the catalog's (cloud.rs), named here too so they work before the app's FFI pin carries them.
+        _ = registry.bindEffect("newCloudMachine", shortcut: Shortcut("y", modifiers: [.command, .shift]), unavailable: unavailable, effect: { invocation in
+            if let classic = actions.classic("newCloudMachine", invocation) { return classic }
             let asked: CloudV2MachineFlow.Request
             do { asked = try CloudV2MachineFlow.request(invocation, defaultSize: actions.defaultSize()) } catch {
                 return .refused(String(describing: error))
@@ -48,7 +54,8 @@ public struct CloudV2MachineActions {
                 }
             })
         })
-        _ = registry.bindEffect("newCloudWorkspace", unavailable: unavailable, effect: { invocation in
+        _ = registry.bindEffect("newCloudWorkspace", shortcut: Shortcut("y", modifiers: [.command]), unavailable: unavailable, effect: { invocation in
+            if let classic = actions.classic("newCloudWorkspace", invocation) { return classic }
             let target = invocation.target.flatMap { $0.kind == .machine ? $0.id : nil }
             let flow = CloudV2MachineFlow(api: actions.api())
             return .applied(result: {

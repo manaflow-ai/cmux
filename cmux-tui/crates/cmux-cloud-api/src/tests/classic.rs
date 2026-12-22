@@ -169,7 +169,7 @@ fn another_auth_a_bad_id_or_an_unknown_verb_is_refused_before_any_request() {
         ));
     }
     assert!(matches!(
-        classic_call(&origin, Auth::Stack, json!({ "verb": "delete", "id": VM })),
+        classic_call(&origin, Auth::Stack, json!({ "verb": "destroy", "id": VM })),
         Err(Failure::Transport(_))
     ));
     assert!(matches!(
@@ -177,4 +177,58 @@ fn another_auth_a_bad_id_or_an_unknown_verb_is_refused_before_any_request() {
         Err(Failure::Transport(_))
     ));
     assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_list_passes_on_the_sizes_the_plan_may_create() {
+    let (origin, _) = fake(|_| ok(r#"{"vms":[],"limits":{"memoryOptionsMb":[4096,8192]}}"#));
+    let answer = classic_call(&origin, Auth::Stack, json!({ "verb": "list" })).unwrap();
+    assert_eq!(answer, json!({ "machines": [], "memoryOptionsMb": [4096, 8192] }));
+}
+
+#[test]
+fn create_posts_the_name_and_size_once_under_its_key() {
+    let (origin, seen) = fake(|_| ok(r#"{"id":"vm_n","displayName":"paint","provider":"x"}"#));
+    let args =
+        json!({ "verb": "create", "name": " paint ", "memory_mb": 8192, "idempotency_key": "k-1" });
+    let answer = classic_call(&origin, Auth::Stack, args).unwrap();
+    assert_eq!(
+        answer,
+        json!({ "id": "vm_n", "name": "paint", "status": "running", "stage": "ready" })
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].target(), "POST /api/vm");
+    assert_eq!(seen[0].header("idempotency-key").as_deref(), Some("k-1"));
+    assert_eq!(seen[0].json(), json!({ "displayName": "paint", "memoryMb": 8192 }));
+}
+
+#[test]
+fn a_create_without_a_key_is_refused_before_any_request() {
+    let (origin, seen) = fake(|_| ok("{}"));
+    assert!(classic_call(&origin, Auth::Stack, json!({ "verb": "create" })).is_err());
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn pause_rename_and_delete_go_to_the_vms_own_routes() {
+    let (origin, seen) = fake(|_| ok("{}"));
+    for args in [
+        json!({ "verb": "pause", "id": VM }),
+        json!({ "verb": "rename", "id": VM, "name": "studio" }),
+        json!({ "verb": "delete", "id": VM }),
+    ] {
+        assert_eq!(classic_call(&origin, Auth::Stack, args).unwrap(), json!({}));
+    }
+    let seen = seen.lock().unwrap();
+    let targets: Vec<String> = seen.iter().map(|r| r.target()).collect();
+    assert_eq!(
+        targets,
+        [
+            format!("POST /api/vm/{VM}/pause"),
+            format!("PATCH /api/vm/{VM}"),
+            format!("DELETE /api/vm/{VM}"),
+        ]
+    );
+    assert_eq!(seen[1].json(), json!({ "displayName": "studio" }));
 }

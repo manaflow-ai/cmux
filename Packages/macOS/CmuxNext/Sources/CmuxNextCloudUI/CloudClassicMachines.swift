@@ -1,6 +1,5 @@
-public import CmuxNextAgentPane
 public import CmuxNextCloud
-public import CmuxNextDaemon
+import CmuxNextDaemon
 public import Foundation
 
 /// The signed-in person's cmux Cloud classic VMs, through the daemon's `cloud.classic.vm` (cmux-cloud-api
@@ -21,6 +20,13 @@ public nonisolated struct CloudClassicVMs: Sendable {
         }
     }
 
+    /// The account's VMs, and the memory sizes (MB) its plan may create.
+    public struct Listing: Decodable, Equatable, Sendable {
+        public var machines: [VM]
+        public var memoryOptionsMb: [Int]?
+        public init(machines: [VM], memoryOptionsMb: [Int]? = nil) { (self.machines, self.memoryOptionsMb) = (machines, memoryOptionsMb) }
+    }
+
     /// A route to a classic VM's daemon this build can dial (trusted carrier: no token).
     public struct Attach: Decodable, Equatable, Sendable {
         public var route: String
@@ -32,13 +38,23 @@ public nonisolated struct CloudClassicVMs: Sendable {
 
     public init(call: @escaping Call) { self.call = call }
 
-    public func list() async throws -> [VM] {
-        struct Reply: Decodable { var machines: [VM] }
-        return try JSONDecoder().decode(Reply.self, from: await call(["verb": "list"], .seconds(25))).machines
+    public func list() async throws -> Listing {
+        try JSONDecoder().decode(Listing.self, from: await call(["verb": "list"], .seconds(25)))
     }
 
-    public func resume(_ id: String) async throws {
-        _ = try await call(["verb": "resume", "id": id], .seconds(70))
+    /// Makes a VM. `key` names one press of Create: a repeat with it never makes (or bills) a second VM.
+    public func create(name: String?, memoryMb: Int?, key: String) async throws -> VM {
+        var args: [String: any Sendable] = ["verb": "create", "idempotency_key": key]
+        if let name, !name.isEmpty { args["name"] = name }
+        if let memoryMb { args["memory_mb"] = memoryMb }
+        return try JSONDecoder().decode(VM.self, from: await call(args, .seconds(310)))
+    }
+
+    public func resume(_ id: String) async throws { _ = try await call(["verb": "resume", "id": id], .seconds(70)) }
+    public func pause(_ id: String) async throws { _ = try await call(["verb": "pause", "id": id], .seconds(70)) }
+    public func delete(_ id: String) async throws { _ = try await call(["verb": "delete", "id": id], .seconds(70)) }
+    public func rename(_ id: String, to name: String) async throws {
+        _ = try await call(["verb": "rename", "id": id, "name": name], .seconds(30))
     }
 
     public func attach(_ id: String, deviceFingerprint: String) async throws -> Attach {
@@ -61,52 +77,5 @@ extension CloudClassicVMs {
         let daemon = CloudDaemon.classic(configuration: configuration, tokens: { try await auth.tokens() },
                                          teamID: { await auth.teamID }, machineIO: auth.machineIO)
         self.init { args, timeout in try await daemon.daemon("classic.vm", args, timeout: timeout + .seconds(10), auth: "stack") }
-    }
-}
-
-/// The platform's word on moving classic VMs to cmux Cloud (`cloud.migration.status`): the account's state, the new
-/// machines' ids, and each classic VM's own (`vms`: `{id | classicVmId, eligible, reason?, state?}`; only a paid plan
-/// moves, `reason: plan.required`). Read leniently: a field it lacks is left out.
-public nonisolated struct CloudClassicMigrationStatus: Equatable, Sendable {
-    public var state: String
-    public var count: Int
-    public var imported: [String]
-    /// Each classic VM the platform named, by its classic id.
-    public var vms: [String: AgentPaneCloudMachines.ClassicMoveRow]
-    /// The classic VMs already moved: never listed again.
-    public var moved: Set<String>
-
-    public init(state: String, count: Int = 0, imported: [String] = [], vms: [String: AgentPaneCloudMachines.ClassicMoveRow] = [:],
-                moved: Set<String> = []) {
-        (self.state, self.count, self.imported, self.vms, self.moved) = (state, count, imported, vms, moved)
-    }
-
-    /// The status `answer` says, nil for an answer with no state.
-    public init?(_ answer: JSONValue) {
-        guard let state = answer["state"]?.stringValue, !state.isEmpty else { return nil }
-        self.init(state: state, count: Int(answer["classic_count"]?.doubleValue ?? answer["classicCount"]?.doubleValue ?? 0),
-                  imported: (answer["imported"]?.arrayValue ?? []).compactMap(\.stringValue))
-        for vm in answer["vms"]?.arrayValue ?? answer["machines"]?.arrayValue ?? [] {
-            guard let id = (vm["classicVmId"] ?? vm["classic_vm_id"] ?? vm["id"])?.stringValue, !id.isEmpty else { continue }
-            if vm["state"]?.stringValue == "moved" || vm["moved"]?.boolValue == true { moved.insert(id); continue }
-            if let eligible = vm["eligible"]?.boolValue {
-                vms[id] = .init(eligible: eligible, reason: vm["reason"]?.stringValue)
-            }
-        }
-    }
-
-    /// The machine list's classic rows and the account's `classicMove`: a moved VM is left out (all of them when the
-    /// account's move is done and the platform names none), each row carries its own move word, and the account's
-    /// move shows while a classic row is left (or while it runs, or once it is done).
-    public static func inventory(_ vms: [CloudClassicVMs.VM], status: Self?) -> (machines: [AgentPaneCloudMachines.Machine],
-                                                                                 move: AgentPaneCloudMachines.ClassicMove?) {
-        let allMoved = status?.state == "moved" && status?.vms.isEmpty == true && status?.moved.isEmpty == true
-        let listed = allMoved ? [] : vms.filter { status?.moved.contains($0.id) != true }
-        let machines = listed.map {
-            AgentPaneCloudMachines.Machine(id: $0.id, name: $0.name, stage: $0.stage, provider: .classic, classicMove: status?.vms[$0.id])
-        }
-        guard let status, let state = AgentPaneCloudMachines.ClassicMove.State(rawValue: status.state),
-              state != .available || !machines.isEmpty else { return (machines, nil) }
-        return (machines, .init(state: state, count: machines.count, imported: status.imported))
     }
 }
