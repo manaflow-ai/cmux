@@ -122,3 +122,9 @@ rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat.rs	1506	64
 rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat_control.rs	1015	27
 swift-file	CmuxNextUpdater/UpdaterService.swift	781	1
 swift-type	CmuxNextUpdater/UpdaterService	4561	0
+swift-file	CmuxNextAgentPane/AgentPaneRequest+Decoding.swift	511	0
+swift-file	CmuxNextApp/NewTabPage+Open.swift	412	0
+swift-file	CmuxNextApp/SidebarBridge.swift	476	0
+swift-file	CmuxNextCloud/CloudCLICall.swift	436	0
+swift-type	CmuxNextAgentPane/AgentPaneRequest	1546	0
+swift-type	CmuxNextApp/SidebarBridge	1275	0
