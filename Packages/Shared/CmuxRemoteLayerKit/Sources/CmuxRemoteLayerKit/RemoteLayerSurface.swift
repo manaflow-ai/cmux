@@ -135,7 +135,7 @@ public final class RemoteLayerSurface {
         // cannot keep it from sleeping.
         frameSignal = RemoteLayerFrameSignal(interval: { [weak self] in
             self?.window.screen?.minimumRefreshInterval ?? 1.0 / 120
-        }) { [weak self] in
+        }, trace: { [weak self] in RemoteLayerLatencyTrace(pane: self?.sentContext ?? 0) }) { [weak self] in
             guard let self, !self.drawingPaused else { return }
             self.send(.frame)
         }
@@ -217,7 +217,10 @@ public final class RemoteLayerSurface {
             window.hostActive = activation.active
             refreshKeyState()
         case .mouse(let mouse):
+            let trace = RemoteLayerLatencyTrace(pane: sentContext)
+            trace.mark("helper.recv", seq: mouse.seq)
             input.mouse(mouse)
+            trace.mark("helper.posted", seq: mouse.seq)
             acknowledge(mouse.seq)
         case .scroll(let scroll):
             input.scroll(scroll)
