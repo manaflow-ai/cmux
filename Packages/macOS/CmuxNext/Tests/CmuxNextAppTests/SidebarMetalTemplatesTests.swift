@@ -42,6 +42,30 @@ struct SidebarMetalTemplatesTests {
         print("METALTEMPLATES held=\(metal.templates.count) made=\(metal.counters.templatesMade) kept=\(metal.counters.templatesKept) retaken=\(metal.counters.templatesRetaken)")
     }
 
+    /// A row a scroll brings in takes the view of a row that left, as the list's realized rows do: the shelf holds about
+    /// a screen of views, not `limit`. Regression: each row brought in made a view until `limit`, the costliest frames of
+    /// the n50 fling on cmux19 (CPU p95 old 14.9 ms, Metal 18.4), and every commit walked all their layers.
+    @Test func aRowAScrollBringsInTakesTheViewOfARowThatLeft() throws {
+        let run = Run(metal: true, height: 520, nodes: Run.fixture(loose: 2_000))
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        metal.matchOverscan()
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        let first = metal.templates.count
+        let made = metal.counters.templatesMade, retaken = metal.counters.templatesRetaken
+        for screen in 1...3 {
+            run.scroll(toY: CGFloat(screen) * 520)
+            metal.flush()
+            _ = metal.view.surface.renderImage()
+            #expect(metal.view.engine.lastFrame.blankRows == 0, "screen \(screen) drew a row blank")
+        }
+        print("METALFREE first=\(first) held=\(metal.templates.count) made=\(metal.counters.templatesMade - made) "
+              + "retaken=\(metal.counters.templatesRetaken - retaken)")
+        #expect(metal.templates.count <= first + 8, "three screens grew the shelf from \(first) to \(metal.templates.count) views")
+        #expect(metal.counters.templatesRetaken - retaken >= first / 2, "the rows brought in made views instead of taking the ones that left")
+    }
+
     /// A hover a scroll moved under a still pointer draws as the list's views take it: at once, with no marquee.
     /// Regression: a template sits on the Metal list's shelf and is configured in the Metal frame, after the scroll's
     /// tick, so its `hoverChanged` found no list and no scroll, and started a marquee (and a synchronous layout) on every
