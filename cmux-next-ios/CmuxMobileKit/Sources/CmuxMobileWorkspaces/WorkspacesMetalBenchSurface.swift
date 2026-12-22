@@ -15,6 +15,8 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
     private var probing = false
     private var phaseMs: [String: Double] = [:]
     private var phaseMax: [String: Double] = [:]
+    /// Frames whose drawn rows left a 24 pt run uncovered mid-animation (`benchSlots`), since the last take.
+    private var animatedGapFrames = 0
 
     private init(_ controller: WorkspacesMetalController) { self.controller = controller }
 
@@ -32,32 +34,40 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
             .sorted { $0.origin.y < $1.origin.y }.map { String($0.id.dropFirst(3)) }
     }
 
-    /// Rows the frame had no layout for, and any run of 24 pt or more of the viewport no row covers (the old
-    /// list's measure, so the two compare).
+    /// Rows the frame had no layout for, and any run of 24 pt or more of the viewport no row slot covers: the old
+    /// list's measure, on what it reads. UIKit's `visibleCells` give each cell's final frame mid-animation (a deleted
+    /// cell is gone at once), so the slots here are the target layout's too (`targetSlots`). The drawn frame's gaps
+    /// as rows spring to new slots or fade (a row that lost a status line while the rows under it glide up) count
+    /// apart, in `n.animatedGapFrames`: the old list's measure has no such number.
     func benchSlots() -> ListBenchSlots {
         guard let list = controller?.list else { return ListBenchSlots(slots: 0, blank: 0) }
         let frame = list.engine.lastFrame
-        var blank = frame.blankRows
+        let drawn = Self.gaps(frame.rows.filter { $0.index != nil && $0.opacity > 0.01 }.map(\.frame), list: list, frame: frame)
+        if drawn.points > 0 { animatedGapFrames += 1 }
+        let slots = Self.gaps(list.engine.targetSlots(), list: list, frame: frame)
+        return ListBenchSlots(slots: frame.rows.count, blank: frame.blankRows + slots.runs, uncoveredPt: slots.points)
+    }
+
+    /// The runs of 24 pt or more between the viewport's content top and bottom that no rect covers.
+    private static func gaps(_ rects: [CGRect], list: MetalListView, frame: ListFrame) -> (runs: Int, points: Double) {
         let top = CGFloat(list.engine.contentInsetTop) - min(0, CGFloat(frame.offset))
         let bottom = min(list.bounds.height - CGFloat(list.engine.contentInsetBottom),
                          CGFloat(frame.contentHeight - frame.offset - list.engine.contentInsetBottom))
-        var uncovered = 0.0
-        if bottom > top {
-            var y = top
-            for rect in frame.rows.filter({ $0.index != nil && $0.opacity > 0.01 }).map(\.frame).sorted(by: { $0.minY < $1.minY }) {
-                if rect.minY - y >= 24 {
-                    uncovered += rect.minY - y
-                    blank += 1
-                }
-                y = max(y, rect.maxY)
-                if y >= bottom { break }
+        guard bottom > top else { return (0, 0) }
+        var runs = 0, points = 0.0, y = top
+        for rect in rects.sorted(by: { $0.minY < $1.minY }) {
+            if rect.minY - y >= 24 {
+                points += rect.minY - y
+                runs += 1
             }
-            if bottom - y >= 24 {
-                uncovered += bottom - y
-                blank += 1
-            }
+            y = max(y, rect.maxY)
+            if y >= bottom { break }
         }
-        return ListBenchSlots(slots: frame.rows.count, blank: blank, uncoveredPt: uncovered)
+        if bottom - y >= 24 {
+            points += bottom - y
+            runs += 1
+        }
+        return (runs, points)
     }
 
     /// Turns the owner's counts and step timings on, as the old list's surface does.
@@ -81,8 +91,10 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
         for (name, count) in ListApplyProbe.shared.takeCounts() { out["n." + name] = Double(count) }
         for (name, ms) in phaseMs { out["ms." + name] = (ms * 100).rounded() / 100 }
         for (name, ms) in phaseMax { out["msMax." + name] = (ms * 100).rounded() / 100 }
+        out["n.animatedGapFrames"] = Double(animatedGapFrames)
         phaseMs = [:]
         phaseMax = [:]
+        animatedGapFrames = 0
         defer {
             counted = now
             converted = rowsConverted

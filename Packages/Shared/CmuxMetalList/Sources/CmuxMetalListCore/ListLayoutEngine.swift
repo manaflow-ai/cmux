@@ -690,6 +690,16 @@ public final class ListLayoutEngine {
         drag?.step(to: now)
     }
 
+    /// The viewport's row slots on the target layout, motion left out: what a UICollectionView's `visibleCells`
+    /// report mid-animation, for a bench that compares the two. A row with no layout yet has an empty slot.
+    public func targetSlots() -> [CGRect] {
+        let offset = scroller.offset
+        return visibleRange(offset: offset, overscanFraction: 0).map { index in
+            let height = cache[items[index].row.id].map { Double($0.height) } ?? 0
+            return CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: height)
+        }
+    }
+
     /// The visible rows' indices for an offset (viewport plus overscan), on the target layout.
     func visibleRange(offset: Double, overscanFraction: Double? = nil) -> Range<Int> {
         guard !items.isEmpty, viewportHeight > 0 else { return 0..<0 }
