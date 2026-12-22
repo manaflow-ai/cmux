@@ -221,6 +221,27 @@ restore_r2() {
   return 0
 }
 
+pruned_target_fits() {
+  # Called in a conditional: explicitly propagate failures instead of relying on errexit.
+  find "$target" -mindepth 1 -maxdepth 3 -type d -name incremental -prune -exec rm -rf -- {} + || return 2
+  rm -f -- "$manifest" || return 2
+  local size_kib size_gib
+  size_kib="$(du -sxk "$target" | awk 'NR == 1 { print $1 }')" || return 2
+  [[ "$size_kib" =~ ^(0|[1-9][0-9]*)$ ]] || return 2
+  size_gib="$((size_kib / 1048576))"
+  # Over the cap, save nothing. A third-party-only save took the hour's key and every restore that hour unpacked
+  # it and rebuilt the workspace cold: base linux (2/4) job 151076962237 held 36 GiB (the restored 22 GiB plus
+  # its own builds) and saved 2.7 GB as ...h14 at 14:08Z on 2026-12-13; the daemon job's whole 22 GiB save at
+  # 14:12Z then read "already exists", and the next restores (jobs 151099015230, 151104840387) rebuilt for 35 min.
+  # Saving nothing keeps the last whole save newest, so a restore takes it and rebuilds only the changed crates.
+  if ((size_kib > max_gib * 1048576)); then
+    say "the target is $size_gib GiB ($size_kib KiB), over $max_gib: nothing saved (the last whole save stays the newest)"
+    metric warn save_refused_over_cap "the target is $size_gib GiB ($size_kib KiB), over the $max_gib GiB cap: nothing saved, so restores keep the last whole save (shrink this job's target or raise CMUX_TUI_TEST_TARGET_MAX_GIB)"
+    return 1
+  fi
+  return 0
+}
+
 save() {
   if [[ "${GITHUB_EVENT_NAME:-}" != push || "${GITHUB_REF:-}" != refs/heads/feat-cmux-next ]]; then
     say "only a feat-cmux-next push saves; nothing saved"
@@ -236,6 +257,9 @@ save() {
     say "the bucket already has $key; nothing saved"
     return 0
   fi
+  # An already oversized build cannot be saved. Do not spend the nine-minute prewarm
+  # budget before discovering that; recheck after prewarming because it can grow the target.
+  pruned_target_fits || { local cap_status=$?; if ((cap_status == 1)); then return 0; fi; return "$cap_status"; }
   # ci/steps.toml's agent-pane-real-acpmux restores this target and builds `-p acpmux --bin acpmux` alone. Cargo
   # resolves features over the packages one command names (dev-dependencies too, for `cargo test`), so the daemon
   # tests' build gives 159 third-party crates other features than acpmux's own build, other hashes, and every
@@ -245,20 +269,7 @@ save() {
   (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 bash "$repo/scripts/ci/timeout.sh" --kill-after=10 540 \
     cargo build --locked -p acpmux --bin acpmux) \
     || say "cargo build -p acpmux ended with status $?; saving the test build as it is"
-  find "$target" -mindepth 1 -maxdepth 3 -type d -name incremental -prune -exec rm -rf -- {} +
-  rm -f -- "$manifest"
-  local size_gib
-  size_gib="$(du -sxk "$target" | awk '{ printf "%d", $1 / 1048576 }')"
-  # Over the cap, save nothing. A third-party-only save took the hour's key and every restore that hour unpacked
-  # it and rebuilt the workspace cold: base linux (2/4) job 151076962237 held 36 GiB (the restored 22 GiB plus
-  # its own builds) and saved 2.7 GB as ...h14 at 14:08Z on 2026-12-13; the daemon job's whole 22 GiB save at
-  # 14:12Z then read "already exists", and the next restores (jobs 151099015230, 151104840387) rebuilt for 35 min.
-  # Saving nothing keeps the last whole save newest, so a restore takes it and rebuilds only the changed crates.
-  if ((size_gib > max_gib)); then
-    say "the target is $size_gib GiB, over $max_gib: nothing saved (the last whole save stays the newest)"
-    metric warn save_refused_over_cap "the target is $size_gib GiB, over the $max_gib GiB cap: nothing saved, so restores keep the last whole save (shrink this job's target or raise CMUX_TUI_TEST_TARGET_MAX_GIB)"
-    return 0
-  fi
+  pruned_target_fits || { local cap_status=$?; if ((cap_status == 1)); then return 0; fi; return "$cap_status"; }
   python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" record "$repo" "$manifest"
   local tmp
   tmp="$(pick_r2_tmp)"
