@@ -92,6 +92,8 @@ public struct ListEngineCounters: Sendable {
     public var widthRelayouts = 0
     public var scaleRelayouts = 0
     public var appearanceRelayouts = 0
+    /// Of those, the ones after the first frame: every row on screen laid out again, on the main thread.
+    public var relayoutsAfterFirstFrame = 0
 
     public init() {}
 }
@@ -240,6 +242,11 @@ public final class ListLayoutEngine {
     }
 
     private func reestimateHeights() {
+        // No width yet: the heights wait for it (`apply`), so the scale and appearance a new view gets as it joins its
+        // window, and then its first width, estimate every row once instead of three times (5000 rows: 9054
+        // estimates at open, 2026-12-22).
+        guard width > 0 else { return }
+        if counters.frames > 0 { counters.relayoutsAfterFirstFrame += 1 }
         let anchor = anchorRow()
         var heights: [Double] = []
         heights.reserveCapacity(items.count)
@@ -361,7 +368,9 @@ public final class ListLayoutEngine {
         // content keep the height they had, with no look-up: a layout always set its row's height there, and a new
         // width or appearance set them all. A few rows came or went in 5000: 5000 look-ups saved.
         var cursor = 0
-        for item in items {
+        // No width yet: nothing to measure against; the first width estimates every row (`setViewport`).
+        if width <= 0 { heights = [Double](repeating: 0, count: items.count) }
+        for item in items where width > 0 {
             if cursor < oldItems.count {
                 var at = cursor
                 let limit = min(oldItems.count, cursor + 4)

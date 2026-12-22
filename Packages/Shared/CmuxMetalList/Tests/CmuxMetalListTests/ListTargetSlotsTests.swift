@@ -48,6 +48,27 @@ import Testing
         for (above, below) in zip(slots, slots.dropFirst()) { #expect(abs(below.minY - above.maxY) < 0.01) }
     }
 
+    /// A view applies its first rows before it has a width, then gets its window's scale and appearance, then its
+    /// width: every row is estimated once, at that width, not once at each step (the iPhone list's open at 5000 rows
+    /// estimated 9054 heights, 2026-12-22).
+    @MainActor @Test func rowsBeforeTheFirstWidthAreEstimatedOnceItComes() {
+        let fixture = ListFixture.make(count: 500)
+        let engine = ListLayoutEngine(presenter: ListFixturePresenter(), motion: .none)
+        engine.backgroundLayout = false
+        engine.apply(fixture.snapshot(), animated: false)
+        engine.setAppearance(ListAppearance(isDark: true))
+        engine.setViewport(width: 0, height: 0, scale: 3)
+        #expect(engine.counters.heightsEstimated == 0)
+        engine.setViewport(width: 260, height: 600, scale: 3)
+        let rows = engine.snapshot.flattened().count
+        #expect(engine.counters.heightsEstimated == rows)
+        #expect(engine.counters.relayoutsAfterFirstFrame == 0)
+        _ = engine.frame(at: 1)
+        let slots = engine.targetSlots()
+        #expect(!slots.isEmpty)
+        for slot in slots { #expect(slot.height > 0) }
+    }
+
     /// An apply finds rows where they were (a row went, one moved far) and keeps their heights without looking them
     /// up: the list's heights are still the rows' laid-out heights, and no row is estimated again.
     @MainActor @Test func rowsWhereTheyWereKeepTheirLaidOutHeights() {
