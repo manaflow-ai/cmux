@@ -14,7 +14,8 @@ import os
 /// `helper.posted`, `helper.signal` (the run loop pass after a commit told cmux), `helper.deferred` (a pass inside the
 /// signal interval waits for its end), `cmux.frame`, `cmux.step` (cmux's window commits a step over the picture),
 /// `cmux.refresh` (the display refresh after it).
-public enum RemoteLayerLatencyTrace {
+public struct RemoteLayerLatencyTrace {
+    public init() {}
     static let log = Logger(subsystem: "com.cmux.remote-layer", category: "latency")
     static let signposter = OSSignposter(subsystem: "com.cmux.remote-layer", category: "latency")
     /// The host clock in nanoseconds: `mach_absolute_time`'s clock, the one `NSEvent.timestamp` and a screen
