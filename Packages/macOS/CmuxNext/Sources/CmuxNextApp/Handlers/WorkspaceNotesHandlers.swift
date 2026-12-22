@@ -20,6 +20,11 @@ enum WorkspaceNotesHandlers {
         registry.bind("palette.clearWorkspaceDescription", requires: description, daemon: context.services.activeDaemon, run: { invocation in
             try send(.clearDescription, invocation, context)
         })
+        // A row's menu offers Clear Workspace Description only while there is one to clear; the
+        // palette, the CLI and MCP keep it.
+        ActionTargetVisibility.hide("palette.clearWorkspaceDescription", in: registry) { invocation in
+            ((try? context.workspace(invocation))?.model.workspaceDescription ?? "").isEmpty
+        }
         registry.bind("markWorkspaceDone", requires: status, daemon: context.services.activeDaemon, run: { invocation in
             try send(.markDone, invocation, context)
         })

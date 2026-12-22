@@ -52,7 +52,9 @@ struct ContextMenuEssentialsTests {
         // The group rows keep their own top-level section (Lawrence 2026-10-14: "my groups UI is lost").
         // Mark as Read and Mark as Unread follow Pin, as in classic (#44931); the App shows the one that fits the dot.
         // Menu Redesign: no Copy ▸ IDs, no Ask Chief / New Workspace Below, and no More ▸ dumpster.
-        #expect(rows(menu) == ["renameWorkspace", "palette.workspaceColor", "palette.resetWorkspaceColor",
+        // Edit and Clear Workspace Description sit with Rename, for the identity header's Description field.
+        #expect(rows(menu) == ["renameWorkspace", "editWorkspaceDescription", "palette.clearWorkspaceDescription",
+                               "palette.workspaceColor", "palette.resetWorkspaceColor",
                                "palette.toggleWorkspacePin", "palette.markWorkspaceRead", "palette.markWorkspaceUnread",
                                "workspace.duplicate", "notifications.dismissHighlight", "—",
                                "moveWorkspaceToGroup", "groupSelectedWorkspaces", "removeWorkspaceFromGroup", "—",
