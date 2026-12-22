@@ -305,9 +305,9 @@ does not see held output until it goes on.
 `testTheOldestRowsHeldStayUnderAReaderAtRestWhileAnAgentStreams`: 24 s at rest at the oldest row
 (three pages of output), a pull, Jump to bottom, then a status bar tap and 10 s more. Without
 the hold the rows under the page at rest were replaced 9 times.
-`testAKeyASendAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams`: a key typed there is
-on screen with the page at the prompt within 2 s, a draft sent from the composer brings the page
-there too, and a Clear leaves nothing above the prompt.
+`testAKeyASendAndAClearReachAReaderAtTheOldestRowsHeldWhileAnAgentStreams`: a key typed there
+brings the page to the prompt with all that was held on screen within 1.5 s, a draft sent from
+the composer brings the page there too, and a Clear leaves nothing above the prompt.
 
 ### A hard fling into the first row left the page empty
 

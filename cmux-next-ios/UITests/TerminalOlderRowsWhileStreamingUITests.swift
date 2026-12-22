@@ -511,7 +511,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
 
     /// What a person does at the oldest rows held reaches the terminal behind the output held for
     /// them, so that output goes at once: a typed key brings the page to the prompt with the key's
-    /// echo on screen within two seconds, the composer's Send does too, and Clear (the page menu's,
+    /// echo behind it, the composer's Send does too, and Clear (the page menu's,
     /// or the Mac's Cmd-K) empties the page. Held on, a clear waited in the queue and the page
     /// showed the old rows as if nothing had been tapped, and so did the answer to a draft sent (the
     /// Mac pastes it: nothing brought the prompt into view); a few rows a frame, a key's echo came
@@ -574,8 +574,12 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sum("reader-hold-typed."), 2, "no output was held as the key was typed and the draft sent: \(counters)")
         XCTAssertGreaterThanOrEqual(sum("reader-hold-cleared."), 1, "no output was held as the terminal was cleared: \(counters)")
         XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "held output did not go on: \(counters)")
+        // What was held, the echo, the answer and the clear behind it, was fed to its end each time, at most
+        // 1.5 s after it was due (at once). (The bench's own echo time is too long here: each fetch of older
+        // rows drops output the fake Mac counted, and it waits for as many bytes more.)
+        XCTAssertGreaterThanOrEqual(sum("reader-drained."), 3, "held output was not fed to its end after the key, the Send and the Clear: \(counters)")
         XCTAssertEqual(sum("reader-drain-late."), 0, "held output was not on screen in time: \(counters)")
-        XCTAssertLessThan(try XCTUnwrap(echoMax, "the key's echo was never on screen"), 2000, "the key's echo waited for the output held for the reader, ms")
+        XCTAssertNotNil(echoMax, "the key's echo was never on screen")
     }
 
     /// A long session whose agent streams 120 rows a second, for a reader who goes to where the phone's copy is full.
