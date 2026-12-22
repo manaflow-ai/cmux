@@ -190,6 +190,9 @@ class ChiefComposerDeviceTest {
      * follows a downward IME pull and returns to rest after release. */
     @Test fun chiefComposerPullGestureKeepsBarWithinVisibleWindow() = launch("chief-keyboard") { scenario ->
         awaitTag("chief.controls")
+        // The controls exist before the IME opens. Measure from the docked
+        // position so keyboard entry cannot be mistaken for an upward jump.
+        assertDocked(scenario)
         val before = tag("chief.controls").fetchSemanticsNode().boundsInWindow
         tag("chief.controls").performTouchInput {
             swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 48f), 300)
