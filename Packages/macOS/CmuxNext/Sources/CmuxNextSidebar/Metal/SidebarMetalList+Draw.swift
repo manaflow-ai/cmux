@@ -11,6 +11,7 @@ extension SidebarMetalList {
     func draw(_ metal: SidebarMetalRow, into builder: inout ListDisplayBuilder) {
         guard let list, !hides(metal.key, in: list), let row = list.displayed.row(for: metal.key) else { return }
         counters.rowsDrawn += 1
+        Self.joinTurnTransaction()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -65,24 +66,35 @@ extension SidebarMetalList {
         counters.dropped += compiler.dropped
     }
 
-    /// The template of `key`'s row class, standing for `key` now (its callbacks too, as a dequeued view's).
+    /// `key`'s template (`SidebarMetalTemplates`), standing for `key` now (its callbacks too, as a dequeued view's).
     func template(for key: SidebarRowKey, in list: SidebarListView) -> SidebarRowView {
         let rowClass = SidebarRowViewPool.rowClass(for: key)
-        let id = ObjectIdentifier(rowClass)
-        let view: SidebarRowView
-        if let made = templates[id] {
-            view = made
-            if view.key != key {
-                view.prepareForReuse(key: key)
-                list.wire(view, key: key)
-            }
-        } else {
-            view = rowClass.init(key: key)
-            templates[id] = view
+        let (made, kept, retaken) = (templates.made, templates.kept, templates.retaken)
+        defer {
+            counters.templatesMade += templates.made - made
+            counters.templatesKept += templates.kept - kept
+            counters.templatesRetaken += templates.retaken - retaken
+        }
+        return templates.view(for: key, of: rowClass, make: {
+            let view = rowClass.init(key: key)
             shelf.addSubview(view)
             list.wire(view, key: key)
-        }
-        return view
+            return view
+        }, retake: { view in
+            view.prepareForReuse(key: key)
+            list.wire(view, key: key)
+        })
+    }
+
+    /// A layer outside any window whose change opens the run loop turn's implicit transaction.
+    private static let turnMarker = CALayer()
+
+    /// Opens the run loop turn's implicit transaction, so a row's own transaction nests in it: its commit only merges,
+    /// and the turn commits once, as for today's row views. Outermost, each row's commit ran AppKit's commit handlers
+    /// for the window and encoded it (the shelf is in the list): 22% of the Metal rows' layout in the n5000 drag profile
+    /// on cmux19.
+    static func joinTurnTransaction() {
+        turnMarker.opacity = turnMarker.opacity == 1 ? 0.5 : 1
     }
 
     /// Lays out and displays `view` and every layer under it, so its layers hold what it shows now. A shown subview that

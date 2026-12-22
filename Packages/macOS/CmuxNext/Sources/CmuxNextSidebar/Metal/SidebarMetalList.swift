@@ -23,7 +23,7 @@ final class SidebarMetalList {
     let presenter: SidebarMetalPresenter
     let images = SidebarMetalImages()
     /// One configured row view per row class, the row the Metal list lays out now (`template(for:)`).
-    var templates: [ObjectIdentifier: SidebarRowView] = [:]
+    let templates = SidebarMetalTemplates()
     /// The group line view each line slice is drawn from.
     let lineTemplate = GroupLineView()
     /// Debug counters (the bench's counters).
@@ -31,6 +31,8 @@ final class SidebarMetalList {
 
     struct Counters {
         var flushes = 0, rowsDrawn = 0, linesDrawn = 0, rects = 0, texts = 0, pictures = 0, spinners = 0, dropped = 0
+        /// Rows drawn from their own template, from one taken from another row, and from a new one (`SidebarMetalTemplates`).
+        var templatesKept = 0, templatesRetaken = 0, templatesMade = 0
         /// Times a scroll moved the held rows (`SidebarMetalWindow`).
         var windowMoves = 0
     }

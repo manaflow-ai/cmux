@@ -75,6 +75,9 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.spinners"] = Double(own.spinners)
         counters["metal.dropped"] = Double(own.dropped)
         counters["metal.windowMoves"] = Double(own.windowMoves)
+        counters["metal.templatesKept"] = Double(own.templatesKept)
+        counters["metal.templatesRetaken"] = Double(own.templatesRetaken)
+        counters["metal.templatesMade"] = Double(own.templatesMade)
         let engine = metal.view.engine.counters
         counters["metal.engine.rowsLaidOut"] = Double(engine.rowsLaidOut - engineSeen.rowsLaidOut)
         counters["metal.engine.syncLayouts"] = Double(engine.syncLayouts - engineSeen.syncLayouts)
@@ -82,6 +85,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.engine.blankFrames"] = Double(engine.blankFrames - engineSeen.blankFrames)
         counters["metal.engine.frames"] = Double(engine.frames - engineSeen.frames)
         counters["metal.engine.snapshotsApplied"] = Double(engine.snapshotsApplied - engineSeen.snapshotsApplied)
+        counters["metal.engine.heightsEstimated"] = Double(engine.heightsEstimated - engineSeen.heightsEstimated)
         counters["metal.imagesAdded"] = Double(metal.images.added)
         counters["metal.imagesOversize"] = Double(metal.images.oversize)
         counters["metal.imagesLost"] = Double(metal.images.lost)
