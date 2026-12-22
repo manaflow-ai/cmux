@@ -2296,3 +2296,29 @@ That is a missing feature, not a limit: under T45 the owner's approved phone may
 Mac app does, once a phone surface carries them.
 
 Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md`.
+
+## The Share extension: photos, videos and files from other apps (`ios-share-extension`)
+
+The system share sheet runs cmux's Share extension (`<app>.share`) in its own process. It reads the
+shared items, lets the person pick Chief, an agent chat or a terminal and add a message, and hands the
+job to the app through the App Group `group.<app>`. The extension holds no session, no link and no
+keys: only the app sends, over the same link and the same requests a share from the app's own
+composer makes (Chief `send`, the agent chat's upload and prompt, the terminal upload and a bracketed
+paste). So the Mac sees nothing it would not see from the app itself, and this adds no phone-only
+rule on the Mac.
+
+| Threat | What stops it | What's left |
+| --- | --- | --- |
+| Another app or extension writes a job into the inbox | the App Group container is readable and writable only by apps signed by the team with that group in their entitlements; the app resolves the group only when its own signed entitlements carry it (`ShareSpace.resolver`) | none beyond the team's own apps |
+| A job written while the phone is locked, or read by a later process | every job file is written with complete file protection (`.completeFileProtection`), so it exists only from an unlocked phone and cannot be read while it is locked | none |
+| A job file name walks out of its folder (`../`) | `ShareInbox.commit` refuses a name that is not one plain path component; the app re-checks each name when it claims the job | none |
+| A job sent to the wrong account | the job names the account the directory snapshot was written for; the app refuses a job for another account (`failureOtherAccount`), and signing out removes every job, the snapshot and the recents | none |
+| A terminal gets input nobody meant to send | the terminal paste is bracketed (`paste: true`) and runs only when the app is active and not behind the app lock; the person picked that terminal and pressed Send in the sheet | the person reads what they send, as with the app's own paste |
+| A job waits for days | jobs older than 7 days, and a half-written job older than an hour, are removed at the next look | none |
+| The share URL (`<app>://share?job=UUID`) opened by another app | the URL only names a job; the app sends only a job it finds in its own inbox, so a forged URL sends nothing | none |
+| The directory snapshot (workspace, tab and Mac names) in the App Group | written only by the app, with protection until first unlock so the sheet can list it; it holds names and ids, no content or credentials | names are readable by the team's other apps in that group |
+
+Builds: the App Store and TestFlight configurations build without the extension until
+`group.com.cmux.app` and the extension's profiles exist (`CMUX_MOBILE_SHARE_EXTENSION`,
+`verify/share-extension.md`). A dev device build whose profile lacks the group installs the
+extension, which then says sharing is not available in that build.
