@@ -26,7 +26,7 @@ struct SidebarMetalRenderParityTests {
         var testDescription: String { "\(name)-\(dark ? "dark" : "light")" }
     }
 
-    nonisolated static let names = ["groups", "selection", "hover", "badges", "middrag", "rename", "empty", "n5000", "emoji"]
+    nonisolated static let names = ["groups", "selection", "hover", "badges", "middrag", "rename", "empty", "n5000", "emoji", "foldsel"]
     nonisolated static let states: [State] = names.flatMap { [State(name: $0, dark: false), State(name: $0, dark: true)] }
 
     static func nodes(_ name: String) -> [SidebarNode] {
@@ -63,6 +63,12 @@ struct SidebarMetalRenderParityTests {
             try run.drag(.workspace(WorkspaceID("w1"))) { card in w2.y + w2.height / 2 + 1 - card.maxY }
         case "rename":
             list.inlineRename.begin(.workspace(WorkspaceID("w2")))
+        case "foldsel":
+            // The selection inside a folded group: its header stands for it (the bench stills' collapsed dark pose,
+            // whose header band showed a second coat of the group's color on the Metal list).
+            list.model.selectedItem = .workspace(WorkspaceID("c1"))
+            list.model.selection = [WorkspaceID("c1")]
+            list.reload(animated: false)
         case "n5000":
             if let row = list.displayed.row(for: .workspace(WorkspaceID("w2500"))) { run.scroll(toY: row.y) }
         default:
