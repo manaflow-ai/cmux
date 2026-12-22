@@ -291,15 +291,16 @@ pub(super) async fn move_steps(
     let (cancel_main_tx, mut cancel_main_rx) = tokio::sync::watch::channel(false);
     let main_fut = async {
         let work = async { tokio::try_join!(precopy_fut, prestage_fut, prereqs_fut) };
-        let res = tokio::select! {
+        tokio::select! {
             biased;
-            res = work => res,
+            res = work => {
+                if res.is_err() {
+                    let _ = cancel_lane_tx.send(true);
+                }
+                res
+            }
             _ = cancel_main_rx.wait_for(|v| *v) => Err(anyhow!("lane-data pre-copy failed")),
-        };
-        if res.is_err() {
-            let _ = cancel_lane_tx.send(true);
         }
-        res
     };
     let lane_data_fut = async {
         let started = std::time::Instant::now();
