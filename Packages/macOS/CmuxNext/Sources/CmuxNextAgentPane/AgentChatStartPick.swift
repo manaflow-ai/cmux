@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// A started chat as a new chat split from it starts (Austin, 2026-12-02: "cmd D and cmd shift D should
 /// inherit the settings from the gui that is currently selected where cmd N does the last one that was

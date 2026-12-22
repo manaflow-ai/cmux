@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Who drives a Chief's computer: the Chief, or the person who took over (Chief computer take-over).
 /// One owner per computer kind: the Worker's ChiefBrainDO for a Cloud Chief's own sandbox

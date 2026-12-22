@@ -1,5 +1,5 @@
 internal import CCmuxLayoutReducerFFI
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Foundation
 
 /// The local terminal commands that keep the Mac awake (`sessions.keepAwakeForCommands`): this

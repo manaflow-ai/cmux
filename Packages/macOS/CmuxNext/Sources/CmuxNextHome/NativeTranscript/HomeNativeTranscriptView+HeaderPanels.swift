@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// The header's top-right panel toggles (``HomeHeaderPanelBar``), like Claude desktop's: the
 /// host lists them with their state; an empty list shows none.

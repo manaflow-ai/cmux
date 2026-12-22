@@ -1,6 +1,6 @@
-public import CmuxAgentCursor
+import CmuxAgentCursor
 import CmuxAgentCursorKit
-public import CmuxNextDesign
+import CmuxNextDesign
 public import QuartzCore
 
 /// Draws agent cursors inside one host layer: the window's `OverlayPlane` layer (y-down,

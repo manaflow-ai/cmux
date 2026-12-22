@@ -1,5 +1,5 @@
 public import CmuxNextCompat
-public import CmuxNextDaemon
+import CmuxNextDaemon
 public import CmuxNextWakeups
 public import Foundation
 

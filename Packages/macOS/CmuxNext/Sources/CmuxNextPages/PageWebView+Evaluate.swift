@@ -1,5 +1,5 @@
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 import WebKit
 
 /// Why ``PageWebView/callPageScript(_:arguments:timeout:)`` returned no value from a Chromium page.

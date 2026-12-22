@@ -1,4 +1,4 @@
-public import AVFoundation
+import AVFoundation
 import CmuxNextBrowser
 public import CmuxNextSidebar
 import CmuxNextWakeups

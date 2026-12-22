@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CryptoKit
 
 /// The four fingerprint words of a pending server (plans/cmux-next/server.md
