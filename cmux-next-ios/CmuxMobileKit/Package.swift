@@ -30,6 +30,8 @@ let package = Package(
         .library(name: "CmuxMobileVoice", targets: ["CmuxMobileVoice"]),
         .library(name: "CmuxMobileRealtime", targets: ["CmuxMobileRealtime"]),
         .library(name: "CmuxMobileNotifications", targets: ["CmuxMobileNotifications"]),
+        .library(name: "CmuxMobileShare", targets: ["CmuxMobileShare"]),
+        .library(name: "CmuxMobileShareUI", targets: ["CmuxMobileShareUI"]),
         .library(name: "CmuxMobileScreenSharing", targets: ["CmuxMobileScreenSharing"]),
         .library(name: "CmuxMobileResources", targets: ["CmuxMobileResources"]),
         .library(name: "CmuxMobileSentry", targets: ["CmuxMobileSentry"]),
@@ -92,6 +94,13 @@ let package = Package(
         // snapshots: Foundation and UserNotifications only, so the notification
         // extensions link it without the app's modules (verify/rich-push.md).
         .target(name: "CmuxMobileNotifications"),
+        // The Share extension's handoff (cmux-next-ios/verify/share-extension.md): the destinations
+        // snapshot, the inbox of shares and the recents in the App Group. Foundation only, so the
+        // extension links it without the app's modules.
+        .target(name: "CmuxMobileShare", dependencies: ["CmuxMobileNotifications"]),
+        // The Share extension's sheet (SwiftUI, system type and colors), shown by the extension and,
+        // in DEBUG builds, by the app's share preview (cmux-dev://share-preview).
+        .target(name: "CmuxMobileShareUI", dependencies: ["CmuxMobileShare", .product(name: "CmuxSpinner", package: "CmuxSpinner")], resources: [.process("Resources")]),
         // CMUXAuthCore: CMUXBuildSpace, the dev build's X-Cmux-Build-Space header.
         .target(name: "CmuxMobileModel", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CMUXAuthCore", package: "CMUXAuthCore"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")], resources: [.process("Resources")]),
         .binaryTarget(name: "CmuxMobileLinkFFIFFI", path: "Frameworks/CmuxMobileLinkFFI.xcframework"),
@@ -291,6 +300,8 @@ let package = Package(
                 "CmuxMobileScreenSharing",
                 "CmuxMobileSentry",
                 "CmuxMobileSettings",
+                "CmuxMobileShare",
+                "CmuxMobileShareUI",
                 "CmuxMobileTerminal",
                 "CmuxMobileTransport",
                 "CmuxMobileVoice",
@@ -298,6 +309,9 @@ let package = Package(
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
                 .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+                // A share to Chief: its message types and the video preparation (ShareDeliveries).
+                .product(name: "CmuxConversationCore", package: "CmuxConversation"),
+                .product(name: "CmuxConversationUI", package: "CmuxConversation", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxMobileBilling", package: "CmuxMobileBilling"),
@@ -342,6 +356,7 @@ let package = Package(
             "CmuxMobileAuth", .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
         ]),
         .testTarget(name: "CmuxMobileNotificationsTests", dependencies: ["CmuxMobileNotifications"]),
+        .testTarget(name: "CmuxMobileShareTests", dependencies: ["CmuxMobileShare", "CmuxMobileShareUI"]),
         .testTarget(name: "CmuxMobileTransportTests", dependencies: ["CmuxMobileTransport", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
         .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxStreamingVideo", package: "CmuxConversation"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS]))]),
         .testTarget(name: "CmuxMobileTerminalTests", dependencies: [
@@ -352,6 +367,8 @@ let package = Package(
         .testTarget(name: "CmuxMobileWorkspacesTests", dependencies: [
             "CmuxMobileWorkspaces", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileDesign", "CmuxMobileBrowserStream", "CmuxMobileTransport",
             "CmuxMobileArtifacts",
+            // ShareComposerParityTests: the Share extension's composer against the inline composer.
+            "CmuxMobileShareUI",
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
         ], resources: [
@@ -421,7 +438,7 @@ if let only = ProcessInfo.processInfo.environment["CMUX_MOBILE_KIT_TEST_TARGETS"
 // iOS and macOS, and keeps the whole package. cmux-next-ios-kit.yml skips these test targets on the Mac.
 if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     let linuxModules: Set<String> = [
-        "CmuxMobileAuth", "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileRealtime",
+        "CmuxMobileAuth", "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileRealtime", "CmuxMobileShare",
         "CmuxMobileTransport", "CmuxMobileLive", "CmuxMobileWorkspaces",
     ]
     let linuxTests = Set(linuxModules.map { $0 + "Tests" })

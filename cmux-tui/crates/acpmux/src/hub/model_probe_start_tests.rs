@@ -15,7 +15,7 @@ async fn new_codex_model_keeps_a_saved_effort_only_when_advertised() {
             crate::config::SessionDefaults { effort: Some(level.to_owned()), ..Default::default() };
         hub.start_defaults_with_settings("codex", &profile, &saved, Some(id), Default::default())
     };
-    let (_, effort, unfit) = start("xhigh");
+    let (_, effort, unfit, _) = start("xhigh");
     assert_eq!(effort.unwrap().value, "xhigh");
     assert!(unfit.is_none());
     assert_eq!(start("unsupported").2.unwrap().effort, "unsupported");
@@ -36,10 +36,10 @@ async fn listed_codex_model_uses_the_same_levels_and_default_as_the_picker() {
             crate::config::SessionDefaults { effort: Some(level.to_owned()), ..Default::default() };
         hub.start_defaults_with_settings("codex", &profile, &saved, Some(id), Default::default())
     };
-    let (_, effort, unfit) = start("ultra");
+    let (_, effort, unfit, _) = start("ultra");
     assert_eq!(effort.unwrap().value, "ultra");
     assert!(unfit.is_none());
-    let (_, effort, unfit) = start("high");
+    let (_, effort, unfit, _) = start("high");
     assert_eq!(effort.unwrap().value, "low");
     assert_eq!(unfit.unwrap().effort, "high");
 }
