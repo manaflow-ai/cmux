@@ -285,6 +285,35 @@ pub fn clone_desktop_conversation(
     }
 }
 
+/// Online WAL-safe backup of `<source_store>/conversations/<id>.db` to `dest_db` (`0600`).
+pub(crate) fn backup_conversation_db_to(
+    source_store: &Path,
+    id: &str,
+    dest_db: &Path,
+    max_bytes: u64,
+) -> Result<bool, String> {
+    let Some(src) = find_conversation_db(source_store, id)? else { return Ok(false) };
+    if fs::symlink_metadata(&src).map_err(|e| e.to_string())?.len() > max_bytes {
+        return Err(format!("antigravity db {id} exceeds {max_bytes} bytes"));
+    }
+    validate_sqlite_header(&src, id)?;
+    let (wal, shm) = (check_optional_sidecar(&src, "-wal")?, check_optional_sidecar(&src, "-shm")?);
+    let parent = dest_db.parent().ok_or_else(|| "destination db has no parent".to_owned())?;
+    let nonce = uuid::Uuid::now_v7();
+    let staging = parent.join(format!(".{id}.export-{nonce}.tmp"));
+    let mut guard = StagedDbGuard::new(staging.clone());
+    create_private_file(&staging)?;
+    backup_sqlite_read_only(&src, wal, shm, &staging, parent, id, nonce)?;
+    set_private_permissions(&staging)?;
+    remove_sqlite_sidecars(&staging);
+    if fs::symlink_metadata(&staging).map_err(|e| e.to_string())?.len() > max_bytes {
+        return Err(format!("exported db {id} exceeds {max_bytes} bytes"));
+    }
+    fs::rename(&staging, dest_db).map_err(|e| e.to_string())?;
+    guard.disarm();
+    Ok(true)
+}
+
 fn check_optional_dir(path: &Path, label: &str) -> Result<bool, String> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -460,7 +489,7 @@ fn sidecar_path(db: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn remove_sqlite_sidecars(db: &Path) {
+pub(crate) fn remove_sqlite_sidecars(db: &Path) {
     for suffix in ["-wal", "-shm", "-journal"] {
         let _ = fs::remove_file(sidecar_path(db, suffix));
     }
