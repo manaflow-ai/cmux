@@ -75,4 +75,34 @@ struct SidebarMetalTemplatesTests {
             #expect(pointed.title.isMarqueeActive, "a pointer's own hover on a clipped title started no marquee")
         }
     }
+
+    /// A row drawn again as it was (the hover left it) replays its kept drawing: no template configured, and the same
+    /// pixels as before the hover came. Regression: in a fling over the list each row the hover crossed laid out twice
+    /// (n5000 over-list fling, CPU p95 old 6.9 ms, Metal 9.0, mostly the templates' AppKit layout and display).
+    @Test func aRowTheHoverLeavesReplaysItsDrawing() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        func frame() -> Data? {
+            metal.flush()
+            return metal.view.surface.renderImage().flatMap { $0.dataProvider?.data as Data? }
+        }
+        _ = frame()
+        let w5 = SidebarRowKey.workspace(WorkspaceID("w5"))
+        run.list.hoveredKey = nil
+        let before = try #require(frame(), "the Metal list rendered no frame")
+
+        run.list.hoveredKey = w5
+        let hovered = try #require(frame(), "no frame with the hover")
+        print("METALLOOKS hoverDrew=\(hovered != before)")
+
+        let templates = (metal.templates.made, metal.templates.kept, metal.templates.retaken)
+        let replayed = metal.counters.looksReplayed
+        run.list.hoveredKey = nil
+        let after = try #require(frame(), "no frame after the hover left")
+        #expect(metal.counters.looksReplayed > replayed, "the row the hover left did not replay its drawing")
+        #expect((metal.templates.made, metal.templates.kept, metal.templates.retaken) == templates,
+                "the row the hover left configured a template")
+        #expect(after == before, "the replayed row does not draw as it did before the hover")
+    }
 }

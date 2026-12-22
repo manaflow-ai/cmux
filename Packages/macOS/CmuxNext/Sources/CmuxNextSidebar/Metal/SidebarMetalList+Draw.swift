@@ -16,10 +16,23 @@ extension SidebarMetalList {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let slot = CGRect(x: 0, y: 0, width: builder.context.width, height: metal.slot)
+        let look = look(of: metal, row: row, in: list, context: builder.context)
         builder.clip(slot) { b in
-            for slice in metal.lines where !slice.line.drawsOverRows { drawLine(slice, into: &b) }
-            drawRow(row, in: list, into: &b)
-            for slice in metal.lines where slice.line.drawsOverRows { drawLine(slice, into: &b) }
+            if let look, let recording = looks.recording(for: look) {
+                b.replay(recording)
+                counters.looksReplayed += 1
+                drawnInputs[row.key] = inputs(of: row.key, in: list)
+                return
+            }
+            let recording = b.record { b in
+                for slice in metal.lines where !slice.line.drawsOverRows { drawLine(slice, into: &b) }
+                drawRow(row, in: list, into: &b)
+                for slice in metal.lines where slice.line.drawsOverRows { drawLine(slice, into: &b) }
+            }
+            if let look {
+                looks.keep(recording, for: look)
+                counters.looksRecorded += 1
+            }
         }
     }
 

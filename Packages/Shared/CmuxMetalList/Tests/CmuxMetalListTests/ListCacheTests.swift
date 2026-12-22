@@ -1,6 +1,7 @@
 @testable import CmuxMetalList
-import CmuxMetalListCore
+@testable import CmuxMetalListCore
 import CoreGraphics
+import CoreText
 import Testing
 
 @Suite struct ListCacheTests {
@@ -76,5 +77,46 @@ import Testing
         // Held again now: the next draw does not ask.
         #expect(surface.renderer.atlas.image("avatar-0") != nil)
         #expect(asked == ["avatar-0"])
+    }
+}
+
+/// A recorded stretch of drawing replays as drawn: the same items with their glyphs, after whatever the builder holds.
+@Suite struct ListDisplayRecordingTests {
+    private func builder() -> ListDisplayBuilder {
+        ListDisplayBuilder(context: ListLayoutContext(width: 300, scale: 2, appearance: ListAppearance(), fonts: ListFontRegistry()))
+    }
+
+    private func draw(_ b: inout ListDisplayBuilder, _ title: String) {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 13, nil)
+        b.clip(CGRect(x: 0, y: 0, width: 300, height: 28)) { b in
+            b.rect(CGRect(x: 4, y: 2, width: 292, height: 24), fill: ListColor(hex: 0x336699), radius: 6)
+            b.text(b.line(title, font: font, maxWidth: 200), at: CGPoint(x: 12, y: 18), color: ListColor(hex: 0xFFFFFF), name: "title")
+            b.region("close", CGRect(x: 270, y: 4, width: 20, height: 20))
+        }
+    }
+
+    @Test func aReplayAddsWhatTheRecordingDrew() {
+        var drawn = builder()
+        draw(&drawn, "a workspace")
+        let expected = drawn.finish(key: ListLayoutKey(contentHash: 0, width: 300, scale: 2, appearance: ListAppearance(), state: []), height: 28)
+
+        var recorder = builder()
+        draw(&recorder, "something before it")
+        let recording = recorder.record { draw(&$0, "a workspace") }
+
+        var replayed = builder()
+        draw(&replayed, "something else before it")
+        let glyphBase = replayed.glyphs.count, itemBase = replayed.items.count
+        replayed.replay(recording)
+        let tail = Array(replayed.items[itemBase...])
+        #expect(tail.count == expected.items.count && Array(replayed.glyphs[glyphBase...]) == expected.glyphs)
+        for (item, original) in zip(tail, expected.items) {
+            #expect(item.kind == original.kind && item.frame == original.frame && item.clip == original.clip)
+            #expect(item.glyphRange == (original.glyphRange.isEmpty ? original.glyphRange
+                : (original.glyphRange.lowerBound + glyphBase)..<(original.glyphRange.upperBound + glyphBase)))
+        }
+        #expect(replayed.textFrames["title"] == expected.textFrames["title"])
+        #expect(replayed.regions.suffix(1).map(\.name) == ["close"])
+        #expect(recording.cost > 0)
     }
 }

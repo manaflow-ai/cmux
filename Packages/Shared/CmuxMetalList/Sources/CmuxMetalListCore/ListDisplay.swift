@@ -342,3 +342,52 @@ public struct ListDisplayBuilder {
                        regions: regions)
     }
 }
+
+/// What a stretch of a builder's drawing added (`ListDisplayBuilder.record`), for a host to add it again
+/// (`replay`) instead of drawing it anew: the Mac sidebar keeps each row's drawing by what the row shows, so a row the
+/// hover leaves draws as it did before the hover came, with no row view laid out or displayed again.
+public struct ListDisplayRecording: @unchecked Sendable {
+    let items: [ListDrawItem]
+    /// Glyph ranges in `items` count from the recording's first glyph.
+    let glyphs: [ListGlyph]
+    let textFrames: [String: CGRect]
+    let regions: [ListHitRegion]
+
+    /// Bytes the recording holds, for a byte-capped cache (`ListLRUCache`).
+    public var cost: Int {
+        items.count * MemoryLayout<ListDrawItem>.stride + glyphs.count * MemoryLayout<ListGlyph>.stride
+            + regions.count * MemoryLayout<ListHitRegion>.stride + textFrames.count * 64
+    }
+}
+
+extension ListDisplayBuilder {
+    /// Runs `body`, drawing into this builder as it would, and returns what it added. Items keep the clip and fade they
+    /// were drawn under, so `replay` belongs under the same clip.
+    public mutating func record(_ body: (inout ListDisplayBuilder) -> Void) -> ListDisplayRecording {
+        let (itemStart, glyphStart, regionStart, namesBefore) = (items.count, glyphs.count, regions.count, textFrames)
+        body(&self)
+        let recorded = items[itemStart...].map { item -> ListDrawItem in
+            var item = item
+            if !item.glyphRange.isEmpty {
+                item.glyphRange = (item.glyphRange.lowerBound - glyphStart)..<(item.glyphRange.upperBound - glyphStart)
+            }
+            return item
+        }
+        return ListDisplayRecording(items: recorded, glyphs: Array(glyphs[glyphStart...]),
+                                    textFrames: textFrames.filter { namesBefore[$0.key] != $0.value },
+                                    regions: Array(regions[regionStart...]))
+    }
+
+    /// Adds `recording` as `record` returned it, after what this builder holds.
+    public mutating func replay(_ recording: ListDisplayRecording) {
+        let base = glyphs.count
+        glyphs.append(contentsOf: recording.glyphs)
+        items.reserveCapacity(items.count + recording.items.count)
+        for var item in recording.items {
+            if !item.glyphRange.isEmpty { item.glyphRange = (item.glyphRange.lowerBound + base)..<(item.glyphRange.upperBound + base) }
+            items.append(item)
+        }
+        textFrames.merge(recording.textFrames) { $1 }
+        regions.append(contentsOf: recording.regions)
+    }
+}

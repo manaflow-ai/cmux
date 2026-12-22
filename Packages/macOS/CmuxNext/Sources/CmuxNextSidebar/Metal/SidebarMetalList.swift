@@ -24,6 +24,8 @@ final class SidebarMetalList {
     let images = SidebarMetalImages()
     /// One configured row view per row class, the row the Metal list lays out now (`template(for:)`).
     let templates = SidebarMetalTemplates()
+    /// The rows' drawings by what they show (`SidebarMetalLooks`).
+    let looks = SidebarMetalLooks()
     /// The group line view each line slice is drawn from.
     let lineTemplate = GroupLineView()
     /// Debug counters (the bench's counters).
@@ -37,6 +39,8 @@ final class SidebarMetalList {
         var windowMoves = 0
         /// Rows whose content the list patched in `displayed` with no new snapshot (`patchingContent`).
         var contentPatches = 0
+        /// Rows drawn from a kept recording, and rows recorded as they drew (`SidebarMetalLooks`).
+        var looksReplayed = 0, looksRecorded = 0
     }
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
@@ -53,7 +57,7 @@ final class SidebarMetalList {
     /// is laid out again too, or its cached drawing would show beside the card when autoscroll brings it in.
     private var lastHidden: Set<SidebarRowKey> = []
     /// The held rows' hover and drop marks at the last flush (`rowMarks`).
-    private var lastMarks: [SidebarRowKey: UInt8] = [:]
+    private(set) var lastMarks: [SidebarRowKey: UInt8] = [:]
     /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
     private(set) var realizesRows = false
     private var hasRows = false
@@ -267,6 +271,7 @@ final class SidebarMetalList {
             applySnapshot(list, animated: animated)
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
+        let statesDirtyNow = statesDirty
         var all = contentDirty
         var ids = Set(changedRows.map(SidebarMetalRow.id))
         if statesDirty {
@@ -284,6 +289,9 @@ final class SidebarMetalList {
         reread = false
         statesDirty = false
         changedRows.removeAll()
+        if all || statesDirtyNow {
+            looks.removeAll()
+        }
         if all {
             drawnInputs.removeAll()
             drawnListInputs = listInputs(list)
