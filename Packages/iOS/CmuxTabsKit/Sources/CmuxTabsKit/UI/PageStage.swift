@@ -493,8 +493,9 @@ struct LazyPage<Content: View>: View {
 /// the two clips (trailing and leading corners), the scaled page, and the close glyph.
 @MainActor
 final class PageStageView: UIView {
-    /// The grid-follow translation. It has no size of its own, so it takes any point and lets its
-    /// subviews (the clip) decide; the stage's `hitTest` already limits touches to the clip.
+    /// The grid-follow translation. The stage's size (an empty view's subviews are left out of the
+    /// accessibility tree: the page could not be read or found), and it takes any point and lets
+    /// its subviews (the clip) decide; the stage's `hitTest` already limits touches to the clip.
     let followView = FollowView()
     let shadowView = UIView()
     let clipOuter = UIView()
@@ -553,6 +554,7 @@ final class PageStageView: UIView {
         CATransaction.setDisableActions(true)
         fade.frame = bounds
         CATransaction.commit()
+        followView.bounds = CGRect(origin: .zero, size: bounds.size)
         let size = pageSize == .zero ? bounds.size : pageSize
         pageView.bounds = CGRect(origin: .zero, size: size)
         pageBackdrop.frame = CGRect(origin: .zero, size: size)
