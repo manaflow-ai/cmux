@@ -138,11 +138,12 @@ impl Hub {
         the_chat: bool,
         replace_durable: bool,
     ) -> Result<usize, RpcError> {
+        let err = |e: anyhow::Error| RpcError::new(-32000, format!("transfer.native: {e:#}"));
         let base = match guarded {
             Some(g) => crate::native::guarded_plan(b, m)
                 .map_err(anyhow::Error::msg)
                 .and_then(|p| crate::native::restore_guarded(&p, g.replace_native))
-                .map_err(|e| RpcError::new(-32000, format!("transfer.native: {e:#}")))?,
+                .map_err(err)?,
             None => crate::qos::off_worker(|| match (the_chat, link) {
                 (true, _) => crate::native::restore_replacing(b, m),
                 (false, true) => crate::native::restore_linked(b, m),
@@ -155,7 +156,7 @@ impl Hub {
             guarded.map_or((false, the_chat || replace_durable), |g| (true, g.replace_native));
         match crate::qos::off_worker(|| agy::restore_into(b, m, &store, rep, strict)) {
             Ok(n) => Ok(base + n),
-            Err(e) if strict => Err(RpcError::new(-32000, format!("transfer.native: {e:#}"))),
+            Err(e) if strict || rep => Err(err(e)),
             Err(e) => {
                 tracing::warn!(session = %m.id, "antigravity files not kept: {e:#}");
                 Ok(base)

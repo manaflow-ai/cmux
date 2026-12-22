@@ -242,6 +242,8 @@ fn symlinks_in_source_brain_bundle_and_target_are_never_followed() {
 #[test]
 fn hyphenated_secrets_and_extra_credential_files_are_blocked() {
     for bad in [
+        ".envrc",
+        ".env-production",
         "api-key.txt",
         "private-key.txt",
         "access-token.json",

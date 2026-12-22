@@ -31,9 +31,9 @@ pub fn cli_store_from_gemini_dir(dir: &Path) -> PathBuf {
 pub(crate) fn is_secret_component(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
     let norm = l.replace('-', "_");
-    ".env .ssh .aws .gnupg .pypirc .claude.json .npmrc .netrc .git-credentials auth.json credentials.json acp_token.json token.json tokens.json cookies.sqlite cookies.json antigravity-oauth-token id_rsa id_ed25519 id_ecdsa id_dsa"
+    ".ssh .aws .gnupg .pypirc .claude.json .npmrc .netrc .git-credentials auth.json credentials.json acp_token.json token.json tokens.json cookies.sqlite cookies.json antigravity-oauth-token id_rsa id_ed25519 id_ecdsa id_dsa"
         .split(' ').any(|w| l == w)
-        || ".env. id_rsa. id_ed25519. id_ecdsa. id_dsa.".split(' ').any(|p| l.starts_with(p))
+        || ".env id_rsa. id_ed25519. id_ecdsa. id_dsa.".split(' ').any(|p| l.starts_with(p))
         || "oauth secret credential keychain api_key apikey private_key access_token refresh_token id_token auth_token"
             .split(' ').any(|s| norm.contains(s))
         || ".pem .key .p12 .pfx .p8 .ppk .jks .kdbx".split(' ').any(|e| l.ends_with(e))
