@@ -23,6 +23,8 @@ struct VoiceControlHost: ViewModifier {
             .onChange(of: scenePhase, initial: true) { (_, phase: ScenePhase) in control.set(.background, phase == .background) }
             .onChange(of: NotificationRouter.shared.appLocked, initial: true) { _, locked in control.set(.locked, locked) }
             .onChange(of: control.isOn, initial: true) { _, on in bar.show(on, control: control) }
+            // A command may have put a sheet up, or away.
+            .onChange(of: control.phase) { bar.makeRoom() }
             .onDisappear { leave() }
     }
 
@@ -72,6 +74,8 @@ final class VoiceControlWindow {
         window.isHidden = false
         self.window = window
     }
+
+    func makeRoom() { (window?.rootViewController as? VoiceControlBarController)?.makeRoom(true) }
 
     private final class PassThroughWindow: UIWindow {
         override var canBecomeKey: Bool { false }
@@ -127,12 +131,20 @@ private final class VoiceControlBarController: UIViewController {
 
     /// Moves the app's own bars below this one, so Back and the page's title stay in reach.
     func makeRoom(_ made: Bool) {
-        guard let app = under else { return }
-        let top = made ? VoiceControlBar.room(for: traitCollection) : 0
-        guard app.additionalSafeAreaInsets.top != top else { return }
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {
-            app.additionalSafeAreaInsets.top = top
-            app.view.layoutIfNeeded()
+        let bottom = view.safeAreaInsets.top + VoiceControlBar.room(for: traitCollection)
+        var page = under
+        while let shown = page {
+            page = shown.presentedViewController
+            // A question sits in the middle of the screen, and its layout is its own.
+            guard !(shown is UIAlertController), let window = shown.viewIfLoaded?.window else { continue }
+            // What reaches under this bar: the app itself, a page over all of it, a sheet at its full height.
+            let own = shown.view.safeAreaInsets.top - shown.additionalSafeAreaInsets.top
+            let top = made ? max(0, bottom - shown.view.convert(shown.view.bounds, to: window).minY - own) : 0
+            guard abs(shown.additionalSafeAreaInsets.top - top) > 0.5 else { continue }
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {
+                shown.additionalSafeAreaInsets.top = top
+                shown.view.layoutIfNeeded()
+            }
         }
     }
 }

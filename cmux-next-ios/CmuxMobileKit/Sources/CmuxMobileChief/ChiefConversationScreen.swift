@@ -1037,7 +1037,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let navigationTop = traitCollection.userInterfaceIdiom == .pad
             ? bar.flatMap { $0.window === window && !$0.isHidden ? $0.convert($0.bounds, to: view).minY : nil }
             : nil
-        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top,
+        // What the app keeps free above all its bars (voice control's own bar) is not this bar's height.
+        let kept = window.rootViewController?.additionalSafeAreaInsets.top ?? 0
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top + kept,
                                               navigationTop: navigationTop)
     }
 
