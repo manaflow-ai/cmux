@@ -833,3 +833,43 @@ async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission
     assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], false);
     hub.peer_by_name("home-vm").unwrap().stop();
 }
+
+#[tokio::test]
+async fn default_machine_is_exposed_in_status_and_peers_over_rpc() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let dir = cmux_unix_socket::short_test_dir("acpmux-dm");
+    let sock = dir.path().join("acpmux.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let server = tokio::spawn({
+        let hub = hub.clone();
+        async move {
+            let _ = crate::server::serve_unix(hub, listener).await;
+        }
+    });
+    let client = crate::client::Client::connect(&sock).await.unwrap();
+
+    // Unset: _acpmux/status reports null and _acpmux/peers omits defaultMachine.
+    let status = client.request(crate::rpc::method::MUX_STATUS, json!({})).await.unwrap();
+    assert!(status["defaultMachine"].is_null(), "{status}");
+    let peers = client.request("_acpmux/peers", json!({})).await.unwrap();
+    assert!(peers.get("defaultMachine").is_none(), "{peers}");
+
+    // Set defaultMachine in config + hub snapshot and confirm both _acpmux/status and _acpmux/peers report it.
+    let mut next = crate::config::Config::default();
+    next.set("defaultMachine", "home-vm").unwrap();
+    {
+        let mut guard = hub.config.write().await;
+        guard.default_machine = next.default_machine.clone();
+        *hub.default_machine.lock().unwrap_or_else(|e| e.into_inner()) =
+            next.default_machine.clone();
+    }
+    let status = client.request(crate::rpc::method::MUX_STATUS, json!({})).await.unwrap();
+    assert_eq!(status["defaultMachine"], "home-vm", "{status}");
+    let peers = client.request("_acpmux/peers", json!({})).await.unwrap();
+    assert_eq!(peers["defaultMachine"], "home-vm", "{peers}");
+
+    server.abort();
+}
