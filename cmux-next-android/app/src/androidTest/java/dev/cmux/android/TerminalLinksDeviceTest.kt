@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -27,6 +26,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
@@ -62,17 +62,23 @@ class TerminalLinksDeviceTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         // Block browser launch. This assertion uses the real Android intent
         // dispatch path and never leaves the isolated test activity.
-        val filter = IntentFilter(Intent.ACTION_VIEW).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            addDataScheme("https")
-            addDataScheme("http")
+        val requests = ConcurrentLinkedQueue<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW) return null
+                requests.add(Intent(intent))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
         }
-        val monitor = instrumentation.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        instrumentation.addMonitor(monitor)
         try {
-            tapLink("cmux.com")
-            compose.waitUntil(8_000) { monitor.hits > 0 }
+            tapLink("cmux.com/docs")
+            compose.waitUntil(8_000) { requests.isNotEmpty() }
             compose.waitForIdle()
-            assertEquals(1, monitor.hits)
+            val request = requests.single()
+            assertEquals("https://cmux.com/docs/ios", request.dataString)
+            assertTrue(request.hasCategory(Intent.CATEGORY_BROWSABLE))
+            assertTrue(request.hasExtra("android.support.customtabs.extra.SESSION"))
             compose.onNodeWithTag("terminal.link").assertDoesNotExist()
             compose.onNodeWithTag("terminal-grid").assertIsDisplayed()
         } finally {
@@ -267,7 +273,7 @@ class TerminalLinksDeviceTest {
     // MotionEvent timestamp. Dispatch through this activity only, after the
     // WebView has presented the scroll to the link. No JS click or global tap.
     private fun ActivityScenario<MainActivity>.tapLink(word: String) {
-        val at = point(word, select = false)
+        point(word, select = false)
         val painted = CountDownLatch(1)
         onActivity { activity ->
             checkNotNull(activity.window.decorView.webView()).postVisualStateCallback(
@@ -277,6 +283,10 @@ class TerminalLinksDeviceTest {
             )
         }
         check(painted.await(5, TimeUnit.SECONDS)) { "Terminal link was not painted" }
+        // The visual state callback promises the next draw will contain
+        // the scroll. Measure the tap in that frame, after it was submitted.
+        awaitCommit(this)
+        val at = point(word, select = false, scroll = false)
         val finger = MotionEvent.PointerProperties().apply {
             id = 0
             toolType = MotionEvent.TOOL_TYPE_FINGER
@@ -284,6 +294,9 @@ class TerminalLinksDeviceTest {
         val position = MotionEvent.PointerCoords().apply { size = 1f }
         var downTime = 0L
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            // Keep the finger down through a frame. Back-to-back dispatches
+            // can otherwise share a timestamp before WebView has drawn DOWN.
+            if (action == MotionEvent.ACTION_UP) awaitCommit(this)
             onActivity { activity ->
                 val now = SystemClock.uptimeMillis()
                 if (action == MotionEvent.ACTION_DOWN) {
@@ -311,7 +324,7 @@ class TerminalLinksDeviceTest {
 
     // Find the actual fixture text in a painted row. A selection exercises the
     // document's selectionchange handler. No synthetic Phone.link calls.
-    private fun ActivityScenario<MainActivity>.point(word: String, select: Boolean): Offset {
+    private fun ActivityScenario<MainActivity>.point(word: String, select: Boolean, scroll: Boolean = true): Offset {
         val js = """
             (() => {
               if (typeof main === "undefined") return null;
@@ -320,11 +333,17 @@ class TerminalLinksDeviceTest {
               for (let n; (n = iterator.nextNode());) {
                 const i = n.textContent.indexOf(word);
                 if (i < 0) continue;
-                n.parentElement.scrollIntoView({block:"center"});
                 const range = document.createRange();
                 range.setStart(n,i); range.setEnd(n,i+word.length);
-                const rect = range.getBoundingClientRect();
+                let rect = range.getBoundingClientRect();
                 if (!rect.width || !rect.height) return null;
+                // Avoid interrupting a scroll with the first tap on an already
+                // visible link. Keep it clear of the floating jump button.
+                if ($scroll && (rect.top < 0 || rect.bottom > innerHeight * .85 ||
+                                rect.left < 0 || rect.right > innerWidth)) {
+                  n.parentElement.scrollIntoView({block:"center"});
+                  rect = range.getBoundingClientRect();
+                }
                 if ($select) {
                   getSelection().removeAllRanges();
                   getSelection().addRange(range);

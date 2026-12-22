@@ -79,7 +79,10 @@ class AgentDirectoryDeviceTest {
             ui.onNodeWithContentDescription("New chat").assertDoesNotExist()
             ui.onNodeWithContentDescription("Back").assertDoesNotExist()
             ui.onNodeWithTag("agentChats.row.agent").performTouchInput { longClick() }
-            ui.onNodeWithText("Archive").performClick()
+            // Each row also has a swipe action labelled Archive.
+            val archive = hasText("Archive") and hasAnyAncestor(isPopup())
+            ui.waitUntilExactlyOneExists(archive, 5_000)
+            ui.onNode(archive).performClick()
             ui.onNodeWithTag("agentChats.row.agent").assertDoesNotExist()
             ui.onNodeWithContentDescription("Search chats").performTextInput("Refactor")
             ui.onNodeWithText("No Results").assertIsDisplayed()

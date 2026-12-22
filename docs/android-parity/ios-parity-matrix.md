@@ -61,7 +61,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 | TE-05 | Key bar | Custom keys, horizontal scroll, edge fades, customize editor, row height, keyboard toggle | `CmuxMobileTerminal/KeyBar/KeyBarLayout.swift`, `UITests/KeyBarCustomizeUITests.swift`, `UITests/TerminalKeyRowEdgesUITests.swift` | In progress |
 | TE-06 | Joystick and controls | TUI joystick, arrow/escape/tab/control keys, keyboard toggle, toolbar sizing | `CmuxMobileTerminal/KeyBar/Joystick.swift`, `UITests/GridControls.swift`, `UITests/TerminalTUITabCaptureUITests.swift` | In progress |
 | TE-07 | Terminal sizing | Fit to phone, Mac grid, narrow/wide grid, resize demo, policies and persisted choice | `CmuxMobileLive/HostSizePolicyChannel.swift`, `CmuxMobileSettings/TerminalSizingPages.swift`, `design/terminal-fit-to-phone.md` | In progress |
-| TE-08 | Find and links | Find with case, whole words and regex, selection, link notice and opening, scroll to match, Files and Links sheet at both heights, empty and filtered content | `CmuxMobileLive/TerminalLinkCheck.swift`, `CmuxMobileTerminal/Composer/TerminalFindRow.swift`, `CmuxMobileTerminal/Screen/TerminalFindController.swift`, `CmuxMobileTerminal/Session/TerminalFindResults.swift`, `UITests/TerminalLinkSelectionUITests.swift`, `UITests/FilesLinksChipClipUITests.swift` | In progress |
+| TE-08 | Find and links | Find with case, whole words and regex, selection, link notice and opening, tap any word of an OSC 8 label and ignore prose, scroll to match, Files and Links sheet at both heights, empty and filtered content | `CmuxMobileLive/TerminalLinkCheck.swift`, `CmuxMobileTerminal/Ghostty/TerminalSurfaceView+TapLink.swift`, `CmuxMobileTerminal/Composer/TerminalFindRow.swift`, `CmuxMobileTerminal/Screen/TerminalFindController.swift`, `CmuxMobileTerminal/Session/TerminalFindResults.swift`, `UITests/TerminalLinkSelectionUITests.swift`, `UITests/FilesLinksChipClipUITests.swift` | In progress |
 | TE-09 | Terminal tabs | Tab dock, switch, close guard, history, keyboard persistence, chat face/relaunch | `UITests/TerminalTabDockUITests.swift`, `UITests/TerminalChatFaceRelaunchUITests.swift`, `UITests/TerminalOriginalResetUITests.swift` | In progress |
 | TE-10 | Terminal agent Feed | Finished/failed/approval/question cards, prompt/answer text, reply to terminal, sending/error status | `CmuxMobileLive/TerminalFeed.swift`, `CmuxMobileLive/TerminalQuestion.swift`, `CmuxMobileLive/AgentCLIHybridFrame.swift`, `verify/terminal-feed-parity.md` | In progress |
 | TE-11 | Terminal protocol | daemon events, terminal byte stream, resize claims, projection, hybrid cell frames, scrollback window | `CmuxMobileLive/DaemonTerminalEvents.swift`, `CmuxMobileLive/AgentCLIHybridFrame.swift`, `design/terminal-fit-to-phone.md`, `rust/crates` | In progress |
@@ -71,11 +71,11 @@ or under the named shared package or crate. See the [verification guide](../../c
 | ID | Surface / flow | Required states and behavior | Source | Android |
 |---|---|---|---|---|
 | AC-01 | Agent chat list | Workspaces grouped chats, empty/loading/error, search, new chat, status and unread | `CmuxMobileWorkspaces/AgentChatsScreen.swift`, `CmuxMobileAgentChat/AgentSessionDirectory.swift` | In progress |
-| AC-02 | Agent picker | Harness/model/config/effort selection, unavailable choices, empty tab, remember last picks | `CmuxMobileAgentChat/NewChatPicker.swift`, `CmuxMobileModel/AgentNewChatChoices.swift`, `CmuxMobileModel/AgentNewChatChoices.swift`, `CmuxMobileModel/AgentCatalog.swift` | In progress |
+| AC-02 | Agent picker | Distinct agents with marks and More Agents, separate model and effort pickers, configuration, unavailable choices, empty tab, remember last picks | `CmuxMobileAgentChat/NewChatPicker.swift`, `CmuxMobileAgentChat/AgentPickerList.swift`, `CmuxMobileModel/AgentNewChatChoices.swift`, `CmuxMobileModel/AgentCatalog.swift` | In progress |
 | AC-03 | Transcript | User/assistant turns, streaming, markdown, tables, code, links, images, video, notices | `CmuxMobileAgentChat/AgentChatScreen.swift`, `CmuxMobileAgentChat/ChatTranscriptRows.swift`, `CmuxMobileAgentChat/TurnDisplay.swift`, `CmuxMobileMarkdown/MarkdownView.swift` | In progress |
 | AC-04 | Tool calls | Read/edit/write/bash/search/web/task/todo/MCP rows, expanded/collapsed, output cut, images, failure | `CmuxMobileAgentChat/ToolViews.swift`, `CmuxMobileAgentChat/MacToolRun.swift`, `CmuxMobileAgentChat/ToolOutputCut.swift`, `UITests/AgentToolOutputParityUITests.swift` | In progress |
 | AC-05 | Approval and questions | Permission card, allow/deny, question options, free text, Face ID/push, answered summary | `CmuxMobileAgentChat/AgentIncoming.swift`, `CmuxMobileAgentChat/ChatPolishModel.swift`, `CmuxMobileAgentChat/NextStepAsk.swift`, `CmuxMobileAgentChat/QuestionDrafts.swift` | In progress |
-| AC-06 | Composer | Draft, send, stop, return policy, model pill, plus menu, files/photos, plan/permission/commands, voice | `CmuxMobileAgentChat/ChatComposer.swift`, `CmuxMobileAgentChat/ChatCommandViews.swift`, `CmuxMobileAgentChat/PlanMode.swift` | In progress |
+| AC-06 | Composer | Draft, send in place of Stop during a turn, return policy, plus menu, files/photos, plan/permission, agent skills alongside cmux commands on attach and live updates, voice | `CmuxMobileAgentChat/ChatComposer.swift`, `CmuxMobileAgentChat/ChatCommandViews.swift`, `CmuxMobileLive/AcpmuxHub.swift`, `CmuxMobileAgentChat/PlanMode.swift` | In progress |
 | AC-07 | Chat navigation | Find bar, jump bottom, scroll-to-top, older pages, prompt-first loading and missing steps within long turns, new-message pill, keyboard dock, interactive dismissal | `CmuxMobileAgentChat/AgentChatFindBar.swift`, `CmuxMobileAgentChat/ChatJumpTop.swift`, `CmuxMobileAgentChat/ChatTranscriptList.swift`, `CmuxMobileAgentChat/ChatKeyboardDock.swift`, `CmuxMobileLive/AcpmuxSessionSource+LongTurn.swift`, `CmuxMobileLive/AcpmuxSessionSource+TurnStart.swift` | In progress |
 | AC-08 | Chat actions | Copy, share, retry, more menu, audit copy, reply thread, select text, zoom, link routing | `CmuxMobileAgentChat/ChatNativeRowActions.swift`, `CmuxMobileAgentChat/ChatLinkRouter.swift`, `CmuxMobileAgentChat/TranscriptZoomHold.swift`, `UITests/ReplyThreadUITests.swift` | In progress |
 | AC-09 | Agent lifecycle | Start/send-on-send, stop, reconnect, reattach, subagents, compaction, checkpoints, session meters | `CmuxMobileAgentChat/AgentChatStore.swift`, `CmuxMobileModel/AgentChatLauncher.swift`, `CmuxMobileLive/ChatReattachTimeline.swift`, `CmuxMobileAgentChat/Subagents.swift`, `CmuxMobileAgentChat/SessionMeters.swift` | In progress |
@@ -212,6 +212,9 @@ Production comparisons must also show that the gate hides their entry points.
 
 Several comparisons still need more than the linked tests cover.
 
+- Slash tests cover command updates, session filtering and selection. Verify that agent skills and cmux commands appear together on attach and after live updates.
+- Picker tests exercise switching agents and applying model and effort choices. Separate pickers, one entry per agent with its mark, More Agents and replacing Stop with Send while drafting during a turn still need coverage.
+- Terminal tests check OSC 8 metadata and selection, plus a tap on a printed URL. Verify that tapping each word of a multiword OSC 8 label opens its destination and tapping adjacent prose opens nothing.
 - Long turns reconstruct from successive pages. Fetching the prompt before the missing middle, loading the middle inside the fold, reconnecting mid-read and meeting the iOS latency targets remain open.
 - The Android browser reads a single UTF-8 document up to 24 MiB. The Mac file corpus also covers larger documents, other encodings, linked resources and range reads.
 - Terminal tests exercise composition and committed text. A device with a third-party keyboard selected still needs to confirm that tapping the grid retains that keyboard.
@@ -222,6 +225,7 @@ Several comparisons still need more than the linked tests cover.
 |---|---|---|
 | `adaptive-workspaces` | WS-05 | `WorkspacePresentationTest#foldUnfoldPreservesDetailAndNeverHidesBothColumns` |
 | `agent-card-picture-matches-live` | WS-06 | `WorkspaceTabsOverviewDeviceTest#agentPicturesUseTheLiveTranscriptWidthInBothThemes` |
+| `agent-chat-skill-commands` | AC-06 | `AgentRecordsTest#slashCommandsNormalizeNamesAndOnlyNamedClaudeCommandsWaitForTheirOwnTurn AgentComposerTest#suggestionsBelongToTheCurrentSession AgentComposerDeviceTest#largeTextSlashIsSelectable` |
 | `agent-chat-slash-ax5` | AC-06 | `AgentComposerDeviceTest#largeTextSlashIsSelectable` |
 | `agent-chats-live-neighbours-no-defaults-loop` | WS-12 | `WorkspaceTabsPanesTest#neighbourChatsInOnePaneDoNotWriteLayoutDuringMeasurement` |
 | `agent-chats-status-line-header` | AC-01 | `AgentDirectoryDeviceTest#statusLineBelowSearchKeepsRoundedRows` |
@@ -289,6 +293,7 @@ Several comparisons still need more than the linked tests cover.
 | `composer-grow-and-controls` | GE-09 | `AgentComposerDeviceTest#multilineFieldGrowsThenScrolls ChiefComposerDeviceTest#composerGrowAndControlsRemainVisibleAfterText` |
 | `composer-menus-stable` | GE-09 | `AgentComposerDeviceTest#plusMenuRetainsFirstTap ChiefComposerDeviceTest#composerMenusStableExposeAttachmentAndSkillsActions` |
 | `composer-notices-top-toast` | TE-04 | `TerminalNoticeDeviceTest#connectionNoticeAndRetryKeepTheDockInPlace TerminalNoticeDeviceTest#reconnectKeepsTheUnsentDraft` |
+| `composer-pickers-and-agents` | AC-02 | `AgentDirectoryDeviceTest#emptyTabAppliesModelModeAndEffortBeforeSend AgentDirectoryDeviceTest#switchHarnessAndForkFromStartedChat` |
 | `composer-tall-glass-rim` | GE-09 | `AgentComposerDeviceTest#tallDraftKeepsSameBorderAndFill ChiefComposerDeviceTest#composerTallGlassRimSurvivesMultilineDraft` |
 | `connection-section-order` | SE-06 | `SettingsDeviceTest#connectionSectionOrder` |
 | `disk-read-off-main` | RU-07 | `TelemetryResourcesTest#diskReadRunsOffTheMainThreadAndReportsOnlyCapacity` |
@@ -435,6 +440,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-dock-page-swipe` | TE-09 | `WorkspaceTabsTest#pageRespectsTerminalControlsAndRemoteContent WorkspaceTabsDeviceTest#terminalComposerAndBottomEdgePageButKeysAndEditingStayOnTheTerminal` |
 | `terminal-open-home-path` | TE-08 | `TerminalLinksDeviceTest#longPressSelectsTheWholePrintedHomePathAndOpensTheMacTab` |
 | `terminal-rows-on-screen-while-streaming` | TE-11 | `TerminalDeviceTest#scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail` |
+| `terminal-tap-osc8-link` | TE-08 | `TerminalLinksDeviceTest#linkMetadataMatchesIosFinderVectorsAcrossWrapsAndSelection TerminalLinksDeviceTest#selectingAnOsc8LabelOffersItsDestinationWithoutOpeningIt TerminalLinksDeviceTest#tappingAPublicAddressOpensOnceWithoutASelectionMenu` |
 | `toast-action-centered-two-lines` | GE-04 | `AppearanceAndNoticeDeviceTest#retryCentersOnWholeFailureMessageInBothThemes` |
 | `top-bar-glass-match` | GE-04 | `WorkspacePresentationTest#toolbarContrastsWithThePageUnderIt` |
 | `workspace-title-sidebar-label` | WS-03 | `AndroidWorkspaceTitleParityTest#explicitAndMacLabelsWinBeforeTheFrontTabFallback AndroidWorkspaceTitleParityTest#homeDockIsExcludedFromTheWorkspaceList` |

@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -37,8 +39,22 @@ class ChiefBenchDeviceTest {
         try {
             ActivityScenario.launch<MainActivity>(intent).use { activity ->
                 val field = compose.onNodeWithTag("chief.composer", useUnmergedTree = true)
-                field.performTextInput("Kept draft")
-                compose.onNodeWithTag("shell.tab.settings").performClick()
+                field.performClick().performTextInput("Kept draft")
+                // Chief leaves the phone tabs unplaced while the keyboard covers them.
+                // Finish dismissing it before switching tabs or starting the sample.
+                val ime = WindowInsetsCompat.Type.ime()
+                fun keyboardVisible(): Boolean {
+                    var visible = false
+                    activity.onActivity {
+                        visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(ime) == true
+                    }
+                    return visible
+                }
+                compose.waitUntil(10_000) { keyboardVisible() }
+                activity.onActivity { ViewCompat.getWindowInsetsController(it.window.decorView)?.hide(ime) }
+                val settings = compose.onNodeWithTag("shell.tab.settings")
+                compose.waitUntil(10_000) { !keyboardVisible() && settings.isDisplayed() }
+                settings.performClick().assertIsSelected()
                 field.assertDoesNotExist()
                 val committedAt = AtomicLong()
                 val complete = CountDownLatch(1)

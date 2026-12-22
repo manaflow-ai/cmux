@@ -98,7 +98,8 @@ internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () ->
                 ) { position ->
                     val page = pages[position]
                     val shot = painterResource(if (dark) page.dark else page.light)
-                    val shape = RoundedCornerShape(26.dp)
+                    // Keep the time and system icons clear even in a small preview.
+                    val shape = RoundedCornerShape(percent = 6)
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Image(
                             shot, page.description,

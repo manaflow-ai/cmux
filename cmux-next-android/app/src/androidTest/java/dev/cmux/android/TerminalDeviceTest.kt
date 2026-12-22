@@ -201,6 +201,17 @@ class TerminalDeviceTest {
         app.evaluate("revealForInput()")
         app.await("$own && scrollX<1")
 
+        // JS sees scrollTo before the native scroll range used by the tab
+        // pager catches up. Start the drag once both agree on the left edge.
+        ui.waitUntil(5_000) {
+            var ready = false
+            app.onActivity { activity ->
+                val web = checkNotNull(activity.window.decorView.terminal())
+                ready = web.scrollX == 0 && web.canScrollHorizontally(1)
+            }
+            ready
+        }
+        awaitCommit(app)
         // Start on a painted row, above the letterbox. Compose can go idle
         // before WebView's native fling ends. Observe the settled pan itself
         // instead of writing a new offset over an in-flight gesture.
