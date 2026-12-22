@@ -15,6 +15,8 @@ use crate::origin;
 pub const NEXT_DEV_BUNDLE_ID: &str = "com.cmuxterm.app.debug.next";
 /// cmux NIGHTLY, whose session a signed NEXT DEV build on the NIGHTLY account adopts.
 pub const NIGHTLY_BUNDLE_ID: &str = "com.cmuxterm.app.nightly";
+/// cmux NEXT Stable, distributed as a separate app from NEXT Nightly.
+pub const NEXT_STABLE_BUNDLE_ID: &str = "com.cmuxterm.app.nightly.cmux-next-stable";
 /// cmux RC.
 pub const RC_BUNDLE_ID: &str = "com.cmuxterm.app.rc";
 /// cmux (the release channel).
@@ -180,8 +182,12 @@ pub fn from_selection(inputs: &Inputs) -> Configuration {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
     let bundle_id = inputs.bundle_id.clone().unwrap_or_else(|| selection.bundle_id.clone());
+    // Callback schemes are launchable metadata. Accept them only for Debug
+    // builds, where tagged local apps intentionally coexist. A Release, RC,
+    // or nightly artifact must derive its channel scheme and ignore inherited
+    // or bundled overrides.
     let callback_scheme = callback_scheme(
-        value("CMUX_AUTH_CALLBACK_SCHEME").as_deref(),
+        inputs.is_debug_build.then(|| value("CMUX_AUTH_CALLBACK_SCHEME")).flatten().as_deref(),
         &bundle_id,
         value("CMUX_TAG").as_deref(),
         inputs.is_debug_build,
@@ -408,6 +414,7 @@ pub fn callback_scheme(
 pub fn default_scheme(bundle_id: Option<&str>) -> &'static str {
     match bundle_id {
         Some(NIGHTLY_BUNDLE_ID) => "cmux-nightly",
+        Some(NEXT_STABLE_BUNDLE_ID) => "cmux-next-stable",
         Some("com.cmuxterm.app.rc") => "cmux-rc",
         _ => "cmux",
     }
