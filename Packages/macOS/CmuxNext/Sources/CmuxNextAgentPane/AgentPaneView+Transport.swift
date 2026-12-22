@@ -136,8 +136,7 @@ extension AgentPaneView {
         pacer.reportSight()
         model.transport.onOtherInstall = { [weak self] other in self?.showOtherInstallNotice(other) }
         model.transport.recoverPersonProof = { [weak self] in await self?.recoverPersonProof() ?? false }
-        model.transport.onRemoteApprovalsOff = { [weak self] approvals in self?.showRemoteApprovalsOff(approvals) }
-        model.transport.onPeerApprovalsOff = { [weak self] reason in self?.showPeerApprovalsOff(reason) }
+        AgentPaneRemoteApprovals.bindNotices(of: model.transport, to: self)
         model.transport.onQuestionStateChanged = { [weak self] in
             self?.refreshQuestionKeyBinding()
             self?.refreshOtherInstallNotice()
