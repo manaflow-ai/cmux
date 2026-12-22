@@ -6,6 +6,13 @@ import CmuxRemoteLayerWire
 public final class RemoteLayerSurface {
     public typealias Theme = RemoteLayerHelper.Theme
     public let view: NSView
+    /// The tab this pane is, in cmux: the same after the helper restarts, after cmux relaunches and when the closed tab
+    /// is reopened, and new for each new tab. Nil when the tab has no lasting identity, or from an older cmux.
+    public internal(set) var instance: String?
+    /// The tab's `cmux://tab/` link: opening it shows the tab, and reopens it when it is closed. Nil as ``instance``.
+    public internal(set) var link: URL?
+    /// What cmux keeps for this tab (``RemoteLayerStorage``), ready as the surface is made.
+    public let storage: RemoteLayerStorage
     /// The pane's look changed (and once when cmux connects). The app's `NSApp.appearance` already follows it.
     public var onTheme: ((Theme) -> Void)?
     /// The pane got or lost cmux's keyboard.
@@ -58,8 +65,15 @@ public final class RemoteLayerSurface {
     /// When the accessibility tree was last sent (``RemoteLayerAccessibilityPacing``).
     var accessibilitySent: DispatchTime?
 
-    public init(view: NSView) {
+    public convenience init(view: NSView) {
+        self.init(view: view, storage: RemoteLayerSurface.openedStorage())
+    }
+
+    init(view: NSView, storage: RemoteLayerStorage) {
         self.view = view
+        self.storage = storage
+        instance = Self.opening?.open.instance
+        link = Self.opening?.open.link.flatMap { URL(string: $0) }
         window = RemoteLayerWindow(size: NSSize(width: 400, height: 300))
         input = RemoteLayerInput(window: window)
         accessibility = RemoteLayerAccessibility(window: window)
@@ -97,10 +111,13 @@ public final class RemoteLayerSurface {
         lastTextState = nil
         accessibilitySent = nil
         pause(false)
+        storage.connect(emit)
         if let title { send(.title(.init(text: title))) }
     }
 
     func close() {
+        storage.flush()
+        storage.disconnect()
         emit = nil
         fenceInbox = nil
         pause(true)
@@ -167,6 +184,7 @@ public final class RemoteLayerSurface {
     }
 
     func handle(_ message: RemoteLayerMessage) {
+        if storage.handle(message) { return }
         if drawingPaused {
             switch message {
             case .geometry, .snapshot: return

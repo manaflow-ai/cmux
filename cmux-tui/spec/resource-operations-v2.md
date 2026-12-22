@@ -41,6 +41,7 @@ correlation, and idempotency metadata.
 | `diff` | 5 | `diff.comments.delete`, `diff.comments.list`, `diff.comments.save`, `diff.comments.send`, `diff.comments.thread` |
 | `frontend_projection` | 2 | `frontend_projection.get`, `frontend_projection.put` |
 | `git` | 21 | `git.branches`, `git.checkpoint.create`, `git.checkpoint.diff`, `git.checkpoint.get`, `git.checkpoint.list`, `git.checkpoint.pin`, `git.checkpoint.unpin`, `git.commit`, `git.diff`, `git.files.list`, `git.files.search`, `git.fingerprint`, `git.push`, `git.review.comment`, `git.review.post`, `git.review.start`, `git.status`, `git.worktree.apply`, `git.worktree.create`, `git.worktree.remove`, `git.worktree.setup` |
+| `helper_storage` | 3 | `helper_storage.delete`, `helper_storage.open`, `helper_storage.write` |
 | `keybinding` | 4 | `keybindings.get`, `keybindings.remove`, `keybindings.reset`, `keybindings.set` |
 | `machine` | 2 | `machine.get`, `machine.list` |
 | `notification` | 4 | `notification.ack`, `notification.clear`, `notification.create`, `notification.list` |

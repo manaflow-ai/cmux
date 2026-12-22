@@ -387,6 +387,10 @@ const fn access(operation: Op) -> Access {
         | Op::CredentialVerify
         | Op::CredentialMint
         | Op::CredentialRotate
+        // Nor what a helper app saved.
+        | Op::HelperStorageOpen
+        | Op::HelperStorageWrite
+        | Op::HelperStorageDelete
         // A page never controls the Chief (including owner-only Continue and
         // Retry turn actions).
         | Op::ChiefEngineGet

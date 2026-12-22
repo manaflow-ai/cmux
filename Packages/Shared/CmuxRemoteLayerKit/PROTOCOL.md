@@ -125,7 +125,7 @@ The v2 additions use these shapes:
 
 | `t` | Fields | Direction |
 | --- | --- | --- |
-| `surface.open` | `id`, `geometry`, `appearance`, `focus`, `args` | cmux to helper |
+| `surface.open` | `id`, `geometry`, `appearance`, `focus`, `args`; `instance`, `link`, `storage` (optional, see [Instances and storage](#instances-and-storage)) | cmux to helper |
 | `surface.close` | `id`, `reason` (optional) | cmux to helper |
 | `surface` | `id`, `state`, `reason` (optional) | cmux to helper |
 | `surface.message` | `id`, `message` (a v1 message object) | both directions |
@@ -137,6 +137,92 @@ The v2 additions use these shapes:
 {"t":"surface.message","id":"a","message":{"t":"context","id":2193827}}
 {"t":"surface.message","id":"a","message":{"t":"ack","seq":1}}
 {"t":"surface","id":"a","state":"hidden","reason":"tab_switched"}
+```
+
+## Instances and storage
+
+One helper serves any number of tabs, and each tab is an **instance**: it has an id and a link of its own, and cmux
+keeps what the helper saves for it. The surface `id` of `surface.open` names a pane for one connection only and is new
+each time; `instance` is the tab's own and stays the same.
+
+| What happens | `instance` | What it saved |
+| --- | --- | --- |
+| The helper restarts, crashes or is rebuilt; cmux relaunches | same | there |
+| The tab moves to another pane, window or workspace of this Mac | same | there |
+| The tab closes and comes back, by its link or Reopen Closed Tab | same | there |
+| The helper is opened again, the tab is duplicated, `surface.request` | new | empty |
+
+`link` is the tab's durable link (`cmux://tab/<instance>`, in the scheme of the running build). Opening it shows the
+tab, or reopens it when it was closed. After a relaunch the tab waits for the person's click on Start, as before: a link
+never starts a program by itself.
+
+A helper that takes storage says `storage: true` in `ready`. cmux then sends `storage` with the **shared** values, which
+all tabs of the helper have in common, before the first `surface.open`; and each `surface.open` carries the tab's
+`instance`, `link` and `storage`, so the first picture can already show them. cmux holds `surface.open` until it knows
+the tab's id, for at most 5 seconds. A version 1 helper, which gets no `surface.open`, gets a second `storage` message
+with `scope: "instance"`, `instance` and `link` instead.
+
+| `t` | Fields | Direction |
+| --- | --- | --- |
+| `storage` | `scope`, `contents`, `instance`, `link` (last two for a version 1 helper's pane) | cmux to helper |
+| `storage.set` | `id`, `scope`, `changes` | helper to cmux |
+| `storage.result` | `id`, `scope`, `code`, `message` (both only when refused) | cmux to helper |
+| `storage.changed` | `scope`, `changes` | cmux to helper |
+
+- `scope` is `instance` or `shared`. An instance's messages travel in a `surface.message` of its pane, the shared ones
+  bare. (A version 1 helper sends and gets both bare.)
+- `contents` (and `surface.open`'s `storage`) is `{values, directory, persistent, reason}`: every value by key, a folder
+  of the scope's own for larger data (already made, only this user can read it), whether cmux keeps anything, and if not
+  why: `preview` (a new build the person has not chosen to use), `no_instance` (a tab with no lasting id, such as one in
+  another machine's workspace) or `unavailable`.
+- `changes` gives the new value of each key, any JSON; null deletes it. All of one `storage.set` is kept or none is.
+  `storage.result` answers it. `code` is `value_too_large`, `storage_full`, `key_invalid`, `not_persistent`, `not_open`,
+  `unavailable` or `storage_failed`.
+- `storage.changed` says another process of the helper changed those keys (a tab's earlier process as it quit, a copy
+  you run on a socket).
+- After `quit`, cmux still takes `storage.set` until you close the socket, for the 2 seconds you have to exit.
+
+```json
+{"t":"ready","version":2,"pid":4242,"name":"Notes","storage":true}
+{"t":"storage","scope":"shared","contents":{"values":{"font":13},"directory":"/…/shared","persistent":true}}
+{"t":"surface.open","id":"a","args":[],"instance":"tab_5f0c…","link":"cmux://tab/tab_5f0c…","storage":{"values":{"draft":"Hi"},"directory":"/…/tab_5f0c…","persistent":true},"geometry":{},"appearance":{},"focus":{}}
+{"t":"surface.message","id":"a","message":{"t":"storage.set","id":1,"scope":"instance","changes":{"draft":"Hi there"}}}
+{"t":"surface.message","id":"a","message":{"t":"storage.result","id":1,"scope":"instance"}}
+```
+
+**Whose data it is.** cmux keys storage to the helper the person added (their approval's entry), never to what the
+helper says. For a developer's helper that is the team and bundle id, so every build finds it. For one built on this Mac
+it is the bundle id and the path it was added from: each build has a new signature, but a rebuild at that path is still
+that helper once the person clicks Use This Build. Until then the new build is in Preview with empty storage that is not
+kept, because it can be anyone's code at that path; on their click it starts again with the real data.
+
+**How long it stays.** A tab's data stays while the tab is open or can still be reopened, and goes when the closed tab
+leaves the history for good. Shared data, and all of the helper's, goes only when the person removes the helper in
+Settings > Extensions > Helper Apps and chooses to delete its data. `cmux helper remove` keeps it, and adding the helper
+again finds it. Updating, crashing or going back to an older cmux deletes nothing.
+
+**Not a security boundary.** A helper runs as the person, and its tabs share one process: keeping two tabs' values apart
+is order, not protection, and any program of the person can read the folder. What cmux does hold to: no message names a
+helper or another tab, so through cmux no helper reads or writes another helper's storage. Keep passwords and tokens in
+the Keychain.
+
+**Older versions.** All of this is optional fields and messages; the version stays 2. An older cmux sends none of it,
+and an older helper is not sent it. With the SDK, storage then works in memory (`isPersistent` is false).
+
+In Swift, `surface.storage` is the tab's and `helper.storage` the shared one, with the values there when your factory
+runs. In SwiftUI, `@CmuxStorage` is a property that stays with the tab:
+
+```swift
+struct CounterView: View {
+    @CmuxStorage("count") private var count = 0                  // this tab's
+    @CmuxStorage("step", scope: .shared) private var step = 1    // every tab's
+
+    var body: some View { Button("Count \(count)") { count += step } }
+}
+
+RemoteLayerHelper(name: "Counter") { open, cmux in
+    RemoteLayerSurface(rootView: CounterView())
+}.run()
 ```
 
 ## Messages
@@ -161,13 +247,14 @@ The v2 additions use these shapes:
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
 | `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image), or for `remoteLayer.shot`. Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
 | `access` | `access`, `blocked`, `socket`, `cli`, `env`, `request`, `answer` (all but `access` optional) | Your access to cmux changed, or the answer to your `accessRequest` `request`: the fields of `hello.cmux` without `api`, replacing all of what you knew (see [Using cmux from a helper](#using-cmux-from-a-helper)). Not input: no `ack`. |
-| `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
+| `storage`, `storage.result`, `storage.changed` | see [Instances and storage](#instances-and-storage) | What cmux keeps for you: only after a `ready` with `storage: true`. |
+| `quit` | none | The pane is closing. cmux closes the socket right after sending it; for a helper that takes storage, once you closed your end or after 2 seconds. |
 
 ### Helper to cmux
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `ready` | `version`, `pid`, `name`, `fenceInbox` (optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceInbox` is the bootstrap name where you take resize fences, `com.cmuxterm.remote-layer.fence.<pid>.<token>` (see [Resizing in step](#resizing-in-step)); without it, or with any other name, cmux resizes the pane without waiting for you. |
+| `ready` | `version`, `pid`, `name`, `fenceInbox`, `storage` (last two optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceInbox` is the bootstrap name where you take resize fences, `com.cmuxterm.remote-layer.fence.<pid>.<token>` (see [Resizing in step](#resizing-in-step)); without it, or with any other name, cmux resizes the pane without waiting for you. `storage: true`: you take what cmux keeps for each tab (see [Instances and storage](#instances-and-storage)). |
 | `resized` | `width`, `height`, `fence`, `canvasWidth`, `canvasHeight`, `committed` (all but the size optional) | You drew a `geometry`: your view is `width` x `height` points in a commit already sent at `committed` (`DispatchTime` uptime nanoseconds). `fence` is the fence that commit carried (or that you released because nothing changed); leave it out when you took none. `canvasWidth` x `canvasHeight` is your root layer's size when it is larger than the view (see [The context](#the-context)). Send it for every `geometry`, before a new `context`. |
 | `fenceReleased` | `fence` | You let fence `fence` go without drawing it: you could not draw it in time (see [Resizing in step](#resizing-in-step)). One message per fence; it may come before older fences you still hold are answered. |
 | `context` | `id` | The Core Animation context cmux should show (see [The context](#the-context)). `0` shows nothing. Send it again whenever the id changes. |
@@ -180,6 +267,7 @@ The v2 additions use these shapes:
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
 | `accessRequest` | `id`, `access` | Asks cmux to show the person its card for `access` (`see` or `control`). cmux answers with an `access` message whose `request` is `id` (see [Using cmux from a helper](#using-cmux-from-a-helper)). It asks and nothing more: no message of yours sets a level. |
+| `storage.set` | `id`, `scope`, `changes` | Saves values (see [Instances and storage](#instances-and-storage)). |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## The context
@@ -322,7 +410,7 @@ cmux app call remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 `title`, `pid`, `context_id`, `starts`, `exits`, `last_error`, `sent_seq`, `acked_seq`, `route`, `preview`, and what the pane
 shows (text input, cursor, accessibility node count, focus, size, scale, dark). `store_tab` is the id `cmux tab`
 commands know the tab by (null for a tab only this app holds): `cmux tab STORE_TAB close` closes it, and they do not
-take the key. Every `tab` parameter below takes either.
+take the key. Every `tab` parameter below takes either. `link` is the tab's durable link (null without a lasting id).
 
 The helpers the person added, and reading and driving panes:
 
@@ -330,7 +418,7 @@ The helpers the person added, and reading and driving panes:
 | --- | --- | --- |
 | `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click, else it fails with `declined` or `timed_out`. |
 | `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
-| `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
+| `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. What it saved stays (`"data": "kept"`); only the person deletes that, in Settings (`person_only` otherwise). |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
 | `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), `sealed` (whether an added one shows without asking at each start), and what to do next. |
 | `remoteLayer.tree` | `tab` | The pane's accessibility nodes, with `"untrusted": true`: the words are another app's. A node's `value` is what its control holds, for a text field what the person typed, so it answers whom `remoteLayer.shot` answers: cmux's own code and programs started inside cmux; any other caller fails with `outside_cmux`. |
@@ -621,6 +709,9 @@ Hooks and calls:
 | `setTitle(_:)` | Sets the tab's title, any time (before `run()` too): each pane that connects gets the last one; an empty string goes back to the helper's name. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
+| `storage` | On a surface, what cmux keeps for that tab; on the helper, what its tabs share: `storage["key"]`, `set(_:for:)`, `value(for:)`, `observe(_:_:)`, `directory`, `onError` (see [Instances and storage](#instances-and-storage)). |
+| `instance`, `link` | On a surface: the tab's lasting id and its link; nil without one. |
+| `pane` | The one surface of a helper made with `init(name:view:)`, for its `storage` and `link`. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
 | `cmux.access`, `cmux.blocked`, `cmux.isAvailable` | Your access to cmux itself: the level in effect, why a granted level is not, and whether this cmux offers any (see [Using cmux from a helper](#using-cmux-from-a-helper)). |
 | `cmux.onAccess: (Access) -> Void` | The level or the blocked reason changed. |
@@ -857,7 +948,8 @@ copy.
 ## The sample helper
 
 `cmux-remote-layer-sample` puts every kind of forwarded input on a control and lists each event in a log, so a
-screenshot shows what arrived. It has a text field (input methods work), a button, a checkbox, a slider, a pop-up
+screenshot shows what arrived. Each pane keeps its own presses, checkbox, slider and text, and comes back with them; the
+pop-up menu's choice is shared by all its panes ([Instances and storage](#instances-and-storage)). It has a text field (input methods work), a button, a checkbox, a slider, a pop-up
 menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. It sets the tab title
 from the text field when you press Return in it, and at no other time: cmux rolls a tab's title each time it changes.
 
@@ -912,9 +1004,9 @@ SDK does, and what that asks of your app:
   helper has 30 seconds from its start to send it. Work done before `RemoteLayerHelper(...)` and `run()` delays the
   pane past its spinner: build a light view, call `run()`, and load data afterwards, showing it when it arrives.
 - **Memory.** The SDK's canvas is the size of the pane's screen, not the pane, and keeps that size: its backing store
-  is a fixed cost, so do not add your own full-screen layers or images behind the view. Each pane cmux starts is its
-  own process (one copy per tab), so a cache of tens of megabytes is paid per open pane; size caches to the pane, not
-  to the screen. `snapshot` (cmux's screenshots) draws the view again with `cacheDisplay` unless `onPicture` gives a
+  is a fixed cost, so do not add your own full-screen layers or images behind the view. All panes of a
+  helper share its one process (a version 1 helper has one per pane), so one cache serves them; size it to the panes,
+  not to the screen. `snapshot` (cmux's screenshots) draws the view again with `cacheDisplay` unless `onPicture` gives a
   picture: return one you already have, not a fresh render.
 - **Calls to cmux are not free.** `cmux.call` opens a new connection to cmux's control socket per call, and
   `cmux.run` starts the `cmux` command line as a new process per call. Do not call them from a draw, a timer tick or
@@ -937,6 +1029,9 @@ SDK does, and what that asks of your app:
 | Drag data | The first pasteboard item only; non-text data about 4 MiB in total |
 | Custom cursor image | A PNG of 256 x 256 points and 512 x 512 pixels (256 points at 2x), 2 MiB, else the arrow |
 | Snapshot picture | A PNG of the pane's size in pixels (its size in points at its screen's scale), 3 MiB, else none |
+| Storage key | 1 to 256 bytes |
+| Storage value | 64 KiB of JSON |
+| One tab's storage; the shared storage | 256 KiB; 1 MiB, keys included. The folders have no limit |
 | Accessibility tree (SDK) | 2,000 nodes |
 | Accessibility tree cmux mirrors | 5,000 nodes; the rest of a larger tree is cut |
 | Panes per listening helper (SDK) | One at a time |

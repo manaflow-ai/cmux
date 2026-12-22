@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDaemon
 import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextTabs
@@ -46,6 +47,9 @@ protocol InternalPageProvider: AnyObject {
     func makeTopBar(for key: String) -> NSView?
     /// Tab `key`'s own icon, in place of the page's (an any-content pane's helper app). Default: none.
     func tabImage(for key: String) -> TabImage?
+    /// Tab `key` is the daemon's tab `id` in `store` (a stand-in's id until the daemon made it), or, with no `store`, a
+    /// tab of this app only. Said again whenever it changes. Default: nothing.
+    func tab(_ key: String, is id: String, in store: DaemonStore?)
 }
 
 extension InternalPageProvider {
@@ -59,4 +63,5 @@ extension InternalPageProvider {
     func title(forRoute route: String, local: Bool) -> String? { title(forRoute: route) } // `local`: the route is this Mac's daemon's
     func makeTopBar(for key: String) -> NSView? { nil }
     func tabImage(for key: String) -> TabImage? { nil }
+    func tab(_ key: String, is id: String, in store: DaemonStore?) {}
 }

@@ -16,6 +16,7 @@ mod config;
 mod content;
 mod credential;
 mod effects;
+mod helper_storage;
 mod mouse;
 mod open_url;
 mod owner;
@@ -273,6 +274,7 @@ fn dispatch_resource_request(
         OperationOwner::History => crate::history_ops::dispatch(mux, request),
         OperationOwner::BrowserProfile => crate::browser_profile_ops::dispatch(mux, request),
         OperationOwner::Credential => credential::dispatch(mux, request),
+        OperationOwner::HelperStorage => helper_storage::dispatch(mux, request),
         OperationOwner::Config => config::dispatch(mux, request),
         OperationOwner::OpenUrl => open_url::dispatch(mux, request),
         OperationOwner::Stash => crate::state::stash_router::dispatch(mux, request),

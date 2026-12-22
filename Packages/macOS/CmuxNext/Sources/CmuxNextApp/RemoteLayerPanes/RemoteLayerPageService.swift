@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
@@ -27,12 +29,10 @@ final class RemoteLayerPageService: InternalPageProvider {
             _ = self.open(["focus": false], source: source, services: services)
         }
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
-        // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
-        panes.storeTabID = { [weak services] key in
-            guard let services, let pane = services.paneController(showingTab: key),
-                  let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }
-            return id.rawValue
+        panes.tabLink = { [weak services] id in
+            services.flatMap { services in services.linkText(DeepLink(.tab(id))) }
         }
+        panes.storageBackend = .daemon(link: services.daemon.cloudAPILink)
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
         panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
@@ -48,6 +48,14 @@ final class RemoteLayerPageService: InternalPageProvider {
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
     func tabClosed(_ key: String) { panes.close(key); tabImages.removeValue(forKey: key) }
+
+    /// The tab store says which tab a pane is, whether or not a window shows it: `cmux tab` commands name it by that id,
+    /// and what its helper saves is kept under it.
+    func tab(_ key: String, is id: String, in store: DaemonStore?) {
+        guard let store else { return panes.place(key, as: .appOnly) }
+        guard !ProvisionalTab.isProvisional(id) else { return panes.place(key, as: .creating) }
+        panes.place(key, as: .tab(id, lasting: store === services?.daemon.store))
+    }
 
     func tabImage(for key: String) -> TabImage? {
         guard let image = panes.icon(for: key) else { tabImages.removeValue(forKey: key); return nil }

@@ -251,6 +251,23 @@ extension RemoteLayerPanes {
         return (entry, keys)
     }
 
+    /// `remoteLayer.helpers.remove`: the helper `query` names is no longer one the person added. What it saved stays,
+    /// for the day they add it again, unless `deletingData`.
+    func removeHelper(_ query: String, deletingData: Bool) async -> [String: Any] {
+        guard let removed = await approvals.remove(query) else { return ["error": "no added helper \(query)", "code": "not_found"] }
+        // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
+        let stopped = restartTabs(showing: removed.path, helperID: removed.id)
+        await revokeAtDaemon(removed)
+        await rereadAccess()
+        var reply: [String: Any] = ["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped, "data": "kept"]
+        guard deletingData else { return reply }
+        if let refusal = await storage.delete(RemoteLayerHelperStanding.daemonKey(removed.storageKey)) {
+            return ["error": "\(removed.name) was removed, but not what it saved: \(refusal.message)", "code": refusal.code]
+        }
+        reply["data"] = "deleted"
+        return reply
+    }
+
     /// Starts each tab showing the helper at `path` again, checking it against the list anew (a removed helper's
     /// tabs then show it blocked); the tabs.
     public func restartTabs(showing path: String, helperID: String? = nil) -> [String] {
@@ -282,9 +299,18 @@ extension RemoteLayerPanes {
                 for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build {
                     sibling.setPreview(nil)
                 }
-                await runtime.refreshAccess()
+                // In Preview it saw nothing it had saved: it starts again with it. None of the person's input reached
+                // the build so far, so nothing of theirs is lost.
+                if runtime.ready?.storage == true { restart(runtime, once: build) } else { await runtime.refreshAccess() }
             } else { session.usePreviewedBuild() }
         }
+    }
+
+    /// Starts `runtime`'s helper again, in the tabs that show it, with the person's word for this start (`once`).
+    private func restart(_ runtime: RemoteLayerHelperRuntime, once: RemoteLayerHelperSigner) {
+        let shown = sessions.filter { $0.value.runtime === runtime }.map(\.key).sorted()
+        runtime.stop()
+        for key in shown { sessions[key]?.start(once: once) }
     }
 
     /// The running helper whose build the person just accepted moves to the added helper's key, so later tabs of it

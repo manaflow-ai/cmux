@@ -2,7 +2,7 @@
 // Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). The sample helper cmux carries comes first, so a
 // fresh install has one to open, then each helper the person added. Each row has Open (a new tab of
 // the focused pane); an added helper also has Remove (it only narrows what cmux trusts; the app stays
-// on disk). The host runs each (`cmux.settings.helpers.run`, which forwards to `remoteLayer.open
+// on disk), which asks in place whether what the app saved in cmux is kept or deleted. The host runs each (`cmux.settings.helpers.run`, which forwards to `remoteLayer.open
 // {helper}` or `remoteLayer.helpers.remove`); the page only forwards. Opened at this card by
 // `#/settings/extensions?focus=card.helperApps`. The list is read with the section and after each
 // action; it does not poll.
@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
-import type { HelperAppsAction, HelperAppWire } from "../ops";
+import type { HelperAppsRun, HelperAppWire } from "../ops";
 import { HELPER_APPS_KEY, helperAppsQuery } from "../sectionQueries";
 import { t } from "../strings";
 
@@ -21,16 +21,18 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
   const state = query.data ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const card = useRef<HTMLElement>(null);
   const drawn = query.isFetched;
   useLayoutEffect(() => {
     if (drawn && reveal) card.current?.scrollIntoView?.({ block: "start" });
   }, [drawn, reveal]);
   const helpers = state?.available ? (state.helpers ?? []) : [];
-  const run = (action: HelperAppsAction, helper: HelperAppWire) => {
+  const run = (action: HelperAppsRun) => {
     setBusy(true);
+    setConfirming(null);
     return store
-      .runHelperApp({ action, id: helper.id })
+      .runHelperApp(action)
       .then((nextError) => {
         setError(nextError);
         return queryClient.invalidateQueries({ queryKey: HELPER_APPS_KEY });
@@ -69,11 +71,11 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
                       data-helper-app-action="open"
                       aria-label={t("settingsPage.helperApps.openNamed", name)}
                       disabled={busy}
-                      onClick={() => void run("open", helper)}
+                      onClick={() => void run({ action: "open", id: helper.id })}
                     >
                       {t("settingsPage.helperApps.open")}
                     </Button>
-                    {!helper.bundled && (
+                    {!helper.bundled && confirming !== helper.id && (
                       <Button
                         danger
                         variant="ghost"
@@ -81,13 +83,21 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
                         data-helper-app-action="remove"
                         aria-label={t("settingsPage.helperApps.removeNamed", name)}
                         disabled={busy}
-                        onClick={() => void run("remove", helper)}
+                        onClick={() => setConfirming(helper.id)}
                       >
                         {t("settingsPage.remove")}
                       </Button>
                     )}
                   </span>
                 </div>
+                {confirming === helper.id && (
+                  <RemoveHelper
+                    name={name}
+                    busy={busy}
+                    onRemove={(data) => void run({ action: "remove", id: helper.id, data })}
+                    onCancel={() => setConfirming(null)}
+                  />
+                )}
               </div>
             );
           })
@@ -99,5 +109,45 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** What to do with the data the helper saved in cmux, asked under its row. */
+function RemoveHelper({
+  name,
+  busy,
+  onRemove,
+  onCancel,
+}: {
+  name: string;
+  busy: boolean;
+  onRemove: (data: "keep" | "delete") => void;
+  onCancel: () => void;
+}) {
+  const title = t("settingsPage.helperApps.removeTitle", name);
+  return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+    <div className="accounts-form" data-helper-app-confirm="" role="group" aria-label={title}>
+      <div className="row-title">{title}</div>
+      <div className="row-help">{t("settingsPage.helperApps.removeBody")}</div>
+      <div className="accounts-buttons">
+        <Button className="button" data-helper-app-action="removeKeep" disabled={busy} onClick={() => onRemove("keep")}>
+          {t("settingsPage.helperApps.removeKeep")}
+        </Button>
+        <Button
+          danger
+          variant="ghost"
+          className="button"
+          data-helper-app-action="removeDelete"
+          disabled={busy}
+          onClick={() => onRemove("delete")}
+        >
+          {t("settingsPage.helperApps.removeDelete")}
+        </Button>
+        <Button variant="ghost" className="button" data-helper-app-action="cancel" onClick={onCancel}>
+          {t("settingsPage.cancel")}
+        </Button>
+      </div>
+    </div>
   );
 }

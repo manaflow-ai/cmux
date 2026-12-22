@@ -166,6 +166,12 @@ pub enum ResourceOperation {
     CredentialMint,
     #[serde(rename = "credential.rotate")]
     CredentialRotate,
+    #[serde(rename = "helper_storage.open")]
+    HelperStorageOpen,
+    #[serde(rename = "helper_storage.write")]
+    HelperStorageWrite,
+    #[serde(rename = "helper_storage.delete")]
+    HelperStorageDelete,
     #[serde(rename = "conversation.list")]
     ConversationList,
     #[serde(rename = "conversation.get")]

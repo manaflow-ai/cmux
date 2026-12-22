@@ -213,6 +213,13 @@ impl Mux {
         let launch_identity = crate::launch_credential::LaunchIdentity::load(
             registry.session_journal_database_path().as_deref().and_then(Path::parent),
         );
+        let helper_storage = crate::helper_storage::HelperStorage::new(
+            registry
+                .session_journal_database_path()
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf),
+        );
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
@@ -228,6 +235,7 @@ impl Mux {
         parts.record("mux.build.committed_snapshots_open", opening.elapsed());
         let mux = Arc::new(Mux {
             launch_identity,
+            helper_storage,
             registry_connection: registry.connection.clone(),
             committed_snapshots,
             bound_socket_path: OnceLock::new(),

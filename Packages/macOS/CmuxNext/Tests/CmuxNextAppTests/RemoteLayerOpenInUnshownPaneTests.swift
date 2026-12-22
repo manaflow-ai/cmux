@@ -29,6 +29,11 @@ struct RemoteLayerOpenInUnshownPaneTests {
             try await PasswordManagerRouteTests.until({ pane.tabs.count == before + 1 }, report: { "the helper tab \(tab) is in the unshown pane; it holds \(pane.tabs.map(\.id)), \(before) before" })
             #expect(window.state.workspaceID == shown, "the window stayed on its workspace")
 
+            // It is that store tab though no window shows it: `helper state` once said `-` here (and after a restart).
+            let made = try #require(pane.tabs.last?.snapshot.tabResourceID?.rawValue)
+            try await PasswordManagerRouteTests.until { pages.panes.state(tab: tab)["store_tab"] as? String == made }
+            #expect(pages.panes.state(tab: tab)["link"] as? String == "\(services.linkScheme)://tab/\(made)")
+
             // Named by its resource id, the same pane takes a second tab.
             if let resource = pane.resourceID?.rawValue {
                 #expect(pages.target(["pane": resource], services: services) == nil)

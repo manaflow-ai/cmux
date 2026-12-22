@@ -1931,7 +1931,8 @@ export type HelperAppsState = {
   helpers?: HelperAppWire[];
 };
 export type HelperAppsAction = "open" | "remove";
-export type HelperAppsRun = { action: HelperAppsAction; id: string };
+/** `data`: what Remove does with what the helper saved in cmux; left out, it is kept. */
+export type HelperAppsRun = { action: HelperAppsAction; id: string; data?: "keep" | "delete" };
 export type ArchivedRun = { action: ArchivedAction; kind: ArchivedEntryWire["kind"]; id: string };
 
 /** Settings > Keys (`cmux.settings.keys.list`): `cmux keys ls --json` output (cmux-tui cli/key_broker.rs) plus pending `cmux keys request`s. Never carries a value. Times are RFC 3339 UTC. Older records may lack newer fields, so each is optional and read defensively (keys.ts). */

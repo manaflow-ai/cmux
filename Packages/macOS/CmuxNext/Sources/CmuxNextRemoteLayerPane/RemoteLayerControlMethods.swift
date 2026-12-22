@@ -68,12 +68,11 @@ public struct RemoteLayerControlMethods {
             },
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
-                guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
-                // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
-                let stopped = await panes.restartTabs(showing: removed.path, helperID: removed.id)
-                await panes.revokeAtDaemon(removed)
-                await panes.rereadAccess()
-                return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
+                // What it saved stays unless the person said to delete it, on their click in Settings: no program's word
+                // deletes a person's data.
+                let deletes = call.params["data"]?.stringValue == "delete"
+                guard !deletes || deletesData(call) else { return try answer(onlyPersonDeletesData) }
+                return try answer(await panes.removeHelper(query, deletingData: deletes))
             },
             // Reads, or sets, what an added helper may use of cmux itself. Lowering asks nothing; raising asks the
             // person on the card and waits for their click, whoever calls (a helper with access too).
@@ -141,6 +140,16 @@ public struct RemoteLayerControlMethods {
     /// program outside cmux, or one cmux cannot see, never gets another app's picture.
     nonisolated static func readsPictures(_ connection: ControlConnectionID, _ process: ControlCallerProcess?) -> Bool {
         connection == .inProcess || process?.insideCmux == true
+    }
+
+    /// Whether a call may delete what a helper saved: Settings' own, for the person's click (``SettingsHelperApps``).
+    nonisolated static func deletesData(_ call: ControlCall) -> Bool {
+        call.connection == .inProcess && call.request.callerApp == nil && call.params["origin"]?.stringValue == "user"
+    }
+
+    /// The refusal any other caller gets.
+    nonisolated static var onlyPersonDeletesData: [String: Any] {
+        ["error": "only a person deletes what a helper saved: Settings > Extensions > Helper Apps, Remove", "code": "person_only"]
     }
 
     /// The refusal a caller outside cmux gets from `remoteLayer.shot`.

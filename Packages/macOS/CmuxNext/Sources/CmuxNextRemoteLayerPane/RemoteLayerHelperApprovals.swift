@@ -23,6 +23,16 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     public var access: ControlHelperAccess?
     /// nil follows the helper's signed Info.plist, including pre-v2 entries.
     public var openAtLaunch: Bool?
+    /// ``storageKey`` when it is not what the entry itself gives: the person added the same helper again under another
+    /// signature, and it keeps what it saved.
+    public var storage: String?
+
+    /// What the helper's storage is kept under: this entry of the person's list, never its code's hash, so a new build
+    /// they chose to use finds it, and code they did not choose does not. The identifier with the path of a helper
+    /// built on this Mac: another app put there is another helper.
+    public var storageKey: String { storage ?? Self.key(id: id, identifier: identifier) }
+
+    static func key(id: String, identifier: String) -> String { id + "\n" + identifier }
 
     public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date(), access: ControlHelperAccess? = nil) {
         self.access = access
@@ -125,6 +135,10 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
         var entry = RemoteLayerAddedHelper(signer: signer, name: name, access: access)
         change { list in
             entry.openAtLaunch = list.first { $0.id == entry.id }?.openAtLaunch
+            // The entry it stands in for, of the same app: signed by its developer now, or added by another path.
+            // SECURITY: never one another team signed: an app put in its place under its identifier starts empty.
+            let same = list.filter { $0.isSameHelper(signer) && ($0.teamID == nil || $0.teamID == signer.teamID) }
+            if let key = (same.first { $0.id == entry.id } ?? same.first)?.storageKey, key != entry.storageKey { entry.storage = key }
             list.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }
             list.append(entry)
         }

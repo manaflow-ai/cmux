@@ -669,6 +669,9 @@ Ops no app may call:
 - `frontend_projection.put`
 - `grant.create`
 - `grant.revoke`
+- `helper_storage.delete`
+- `helper_storage.open`
+- `helper_storage.write`
 - `history.backups.purge`
 - `history.clear`
 - `history.entries.list`

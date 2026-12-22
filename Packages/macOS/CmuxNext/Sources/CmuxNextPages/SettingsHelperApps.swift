@@ -5,8 +5,9 @@ import Foundation
 /// carries first, then each one they added (CmuxNextRemoteLayerPane's `RemoteLayerPanes.openable`), with Open and Remove.
 /// `cmux.settings.helpers.list` answers `{available, helpers}`; `cmux.settings.helpers.run {action, id}` opens one in a
 /// new tab of the focused pane or removes an added one, and answers `{error?}`. The page only forwards: Open is
-/// `remoteLayer.open {helper}`, the same admission as a path, and Remove is `remoteLayer.helpers.remove`. Only the
-/// Settings page itself may run them, on the person's click.
+/// `remoteLayer.open {helper}`, the same admission as a path, and Remove is `remoteLayer.helpers.remove`, which keeps
+/// what the helper saved in cmux unless the person chose to delete it (`data: "delete"`). Only the Settings page
+/// itself may run them, on the person's click.
 @MainActor
 public final class SettingsHelperApps: PageProvider {
     public static let listOp = "cmux.settings.helpers.list"
@@ -52,8 +53,11 @@ public final class SettingsHelperApps: PageProvider {
             // The sample is part of cmux: nothing to remove.
             if action == .remove, id == Self.sampleID { throw PageError.invalidParams("the sample helper comes with cmux") }
             let method = action == .open ? "remoteLayer.open" : "remoteLayer.helpers.remove"
-            switch await host.call(method, ["helper": .string(id)]) {
-            case .value?: return .object([:])
+            var call: [String: JSONValue] = ["helper": .string(id)]
+            // Said only here, after the check above that this is the person's click: no program deletes their data.
+            if action == .remove, params["data"]?.stringValue == "delete" { (call["data"], call["origin"]) = ("delete", "user") }
+            switch await host.call(method, call) {
+            case .value(let reply)?: return reply["error"].map { ["error": $0] } ?? .object([:])
             case .refused(let message)?: return ["error": .string(message)]
             case nil: throw PageError.invalidParams("cmux has no control router yet")
             }

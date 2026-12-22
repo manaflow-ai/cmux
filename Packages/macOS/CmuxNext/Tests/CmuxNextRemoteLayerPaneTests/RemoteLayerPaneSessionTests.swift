@@ -61,9 +61,13 @@ struct RemoteLayerPaneSessionTests {
         /// The app each start reports its code is (nil: a bare executable).
         let app: String?
 
+        /// What each start reports the helper may use of cmux, and the key its storage has.
+        let standing: RemoteLayerHelperStanding
+
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, app: String? = nil) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, app: String? = nil, standing: RemoteLayerHelperStanding = .init()) {
             self.pid = pid
+            self.standing = standing
             self.preview = preview
             self.app = app
         }
@@ -88,7 +92,7 @@ struct RemoteLayerPaneSessionTests {
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: app)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: app, standing: standing)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {

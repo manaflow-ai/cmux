@@ -19,6 +19,9 @@ public nonisolated struct RemoteLayerHelperStanding: Sendable, Equatable {
     /// The helper's id in the person's list, when it is in it (also with no level): the daemon is told its level.
     public var id: String?
     public var name: String = ""
+    /// The key what it saves through cmux is kept under (``RemoteLayerAddedHelper/storageKey``), whatever its access:
+    /// cmux's own code's or an added helper's. Nil for any other code, a new build in Preview included.
+    public var storage: String?
     /// Only an added, sealed helper may run unattended.
     var openAtLaunch: Bool?
 
@@ -37,15 +40,18 @@ public nonisolated struct RemoteLayerHelperStanding: Sendable, Equatable {
     /// cmux's own code that cmux itself started (a DEV build's sample): part of cmux, so it has what cmux has.
     static func own(_ code: RemoteLayerCode) -> Self {
         let id = "cmux:" + code.signer.identifier
-        return Self(helper: ControlHelperPeer(id: id, name: code.signer.identifier, access: .control), stated: .control, id: id,
-                    name: code.signer.identifier)
+        var result = Self(helper: ControlHelperPeer(id: id, name: code.signer.identifier, access: .control), stated: .control, id: id,
+                          name: code.signer.identifier)
+        result.storage = id
+        return result
     }
 
     /// The standing of `code` under the person's list.
     static func of(_ code: RemoteLayerCode, verdict: RemoteLayerHelperVerdict) -> Self {
         var result = access(of: code, verdict: verdict)
-        if case .added(let entry) = verdict, code.sealed {
-            result.openAtLaunch = entry.openAtLaunch ?? code.background
+        if case .added(let entry) = verdict {
+            result.storage = entry.storageKey
+            if code.sealed { result.openAtLaunch = entry.openAtLaunch ?? code.background }
         }
         return result
     }

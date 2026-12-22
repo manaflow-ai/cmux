@@ -1,6 +1,7 @@
 // Settings > Extensions > Helper Apps: the sample helper cmux carries is listed first, so a fresh
 // install has a helper to open, then each added one. Open forwards the helper's id and keeps the row;
-// Remove takes an added helper out of the list; the sample has no Remove.
+// Remove asks first what to do with the data the helper saved, then takes it out of the list; the
+// sample has no Remove.
 import type { ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, test } from "bun:test";
@@ -19,6 +20,8 @@ function WithQuery({ children }: { children: ReactNode }) {
   const store = useStore();
   return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
 }
+
+const CLOCK = "7WLXT3NR37.dev.example.clock";
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -64,14 +67,33 @@ test("Open forwards the helper's id and keeps the row", async () => {
   expect(rowIDs()).toContain("cmux.sample");
 });
 
-test("Remove takes an added helper out; the sample has no Remove", async () => {
+test("Remove asks what to do with the app's data; Cancel keeps the app; the sample has no Remove", async () => {
   await open();
   expect(button("cmux.sample", "remove")).toBeNull();
-  await click(button("7WLXT3NR37.dev.example.clock", "remove")!);
+  await click(button(CLOCK, "remove")!);
   await settle();
-  expect(page!.provider.helperAppRuns).toEqual([{ action: "remove", id: "7WLXT3NR37.dev.example.clock" }]);
-  expect(rowIDs()).toEqual(["cmux.sample"]);
+  expect(card().querySelector("[data-helper-app-confirm]")!.textContent).toContain("Remove Clock?");
+  expect(page!.provider.helperAppRuns).toEqual([]);
+  await click(button(CLOCK, "cancel")!);
+  await settle();
+  expect(card().querySelector("[data-helper-app-confirm]")).toBeNull();
+  expect(rowIDs()).toEqual(["cmux.sample", CLOCK]);
 });
+
+for (const [choice, data] of [
+  ["removeKeep", "keep"],
+  ["removeDelete", "delete"],
+] as const) {
+  test(`${choice} takes the helper out and says to ${data} its data`, async () => {
+    await open();
+    await click(button(CLOCK, "remove")!);
+    await settle();
+    await click(button(CLOCK, choice)!);
+    await settle();
+    expect(page!.provider.helperAppRuns).toEqual([{ action: "remove", id: CLOCK, data }]);
+    expect(rowIDs()).toEqual(["cmux.sample"]);
+  });
+}
 
 test("no helper: one line; cmux not up: one line", async () => {
   await open((provider) => {

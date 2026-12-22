@@ -77,6 +77,8 @@ public final class RemoteLayerPaneSession {
     var runtime: RemoteLayerHelperRuntime?
     weak var owner: RemoteLayerPanes?
     var surfaceID: RemoteLayerSurfaceID?
+    /// The tab this pane is.
+    @ObservationIgnored var identity: RemoteLayerTabIdentity?
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     var channel: (any RemoteLayerSessionChannel)?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
@@ -100,8 +102,9 @@ public final class RemoteLayerPaneSession {
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false, launcher: any RemoteLayerHelperLaunching,
                 clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil,
-                runtime: RemoteLayerHelperRuntime? = nil, owner: RemoteLayerPanes? = nil) {
+                runtime: RemoteLayerHelperRuntime? = nil, identity: RemoteLayerTabIdentity? = nil, owner: RemoteLayerPanes? = nil) {
         self.source = source
+        self.identity = identity
         self.launcher = launcher
         self.runtime = runtime
         self.owner = owner

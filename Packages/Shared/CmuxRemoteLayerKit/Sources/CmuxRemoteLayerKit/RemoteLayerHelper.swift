@@ -48,6 +48,12 @@ public final class RemoteLayerHelper {
     public private(set) var isIdle = false
     private var quitting = false
     public let cmux = RemoteLayerCmux()
+    /// What cmux keeps for the helper and all its tabs share: preferences, recent files. A tab's own is
+    /// ``RemoteLayerSurface/storage``.
+    public let storage = RemoteLayerStorage(scope: .shared)
+    /// The one pane of a helper made with ``init(name:view:)``, for its ``RemoteLayerSurface/storage`` and
+    /// ``RemoteLayerSurface/link`` (set once cmux connects); nil for a helper that makes a surface per tab.
+    public var pane: RemoteLayerSurface? { makeSurface == nil ? legacy : nil }
     public var onConnection: ((Bool) -> Void)?
     public var onSurfaceOpen: ((RemoteLayerMessage.SurfaceOpen) -> Void)?
     public var onSurfaceState: ((RemoteLayerMessage.SurfaceState) -> Void)?
@@ -160,15 +166,16 @@ public final class RemoteLayerHelper {
         self.channel = channel
         quitting = false
         cmux.connected { [weak channel] in channel?.send($0) }
+        storage.connect { [weak channel] in channel?.send($0) }
         if makeSurface == nil {
             let wire = channel.channel
             legacy.fenceInbox = Self.peerPID(of: fd).flatMap {
                 RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
             }
-            channel.send(.ready(.init(version: 1, pid: getpid(), name: name, fenceInbox: legacy.fenceInbox?.name)))
+            channel.send(.ready(.init(version: 1, pid: getpid(), name: name, fenceInbox: legacy.fenceInbox?.name, storage: true)))
             legacy.bind { [weak channel] in channel?.send($0) }
         } else {
-            channel.send(.ready(.init(version: 2, pid: getpid(), name: name)))
+            channel.send(.ready(.init(version: 2, pid: getpid(), name: name, storage: true)))
         }
         if makeSurface == nil { onConnection?(true) }
     }
@@ -186,6 +193,7 @@ public final class RemoteLayerHelper {
         isActive = false
         isIdle = false
         cmux.disconnected()
+        storage.disconnect()
         if makeSurface == nil { legacy.close() }
         for surface in surfaces.values { surface.close() }
         surfaces.removeAll()
@@ -241,7 +249,8 @@ public final class RemoteLayerHelper {
         case .access(let access): cmux.apply(access)
         case .surfaceOpen(let open):
             guard let makeSurface, surfaces[open.id] == nil else { return }
-            let surface = makeSurface(open, cmux)
+            if !storage.isLoaded { storage.load(nil) }  // an older cmux: it said nothing before its first pane
+            let surface = RemoteLayerSurface.making(open, shared: storage) { makeSurface(open, cmux) }
             surfaces[open.id] = surface
             if let title, surface.title == nil { surface.setTitle(title) }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
@@ -249,6 +258,9 @@ public final class RemoteLayerHelper {
                                         focused: open.focus.focused, active: isActive, canvas: true)))
             onSurfaceOpen?(open)
         case .surface(let id, let nested): surfaces[id]?.handle(nested)
+        case .storage(let opened):
+            if opened.scope == .shared { storage.load(opened.contents) }
+            else if makeSurface == nil { legacy.load(opened) }
         case .surfaceState(let state):
             guard let surface = surfaces[state.id] else { return }
             surface.pause(state.state != .visible && state.state != .focused)
@@ -273,8 +285,10 @@ public final class RemoteLayerHelper {
             if lifecycle.event != .willQuit { onLifecycle?(lifecycle) }
         case .quit:
             willQuit()
-            channel?.close()
+            saveAll()  // also what was written since willQuit
+            channel?.closeWhenSent()
         default:
+            if storage.handle(message) { return }
             if makeSurface == nil {
                 if case .appearance(let look) = message { NSApp.appearance = NSAppearance(named: look.dark ? .darkAqua : .aqua) }
                 legacy.handle(message)
@@ -293,6 +307,13 @@ public final class RemoteLayerHelper {
         guard !quitting else { return }
         quitting = true
         onWillQuit?()
+        saveAll()
+    }
+
+    private func saveAll() {
+        storage.flush()
+        if makeSurface == nil { legacy.storage.flush() }
+        for surface in surfaces.values { surface.storage.flush() }
     }
 
     private func apply(_ appearance: RemoteLayerMessage.Appearance) {

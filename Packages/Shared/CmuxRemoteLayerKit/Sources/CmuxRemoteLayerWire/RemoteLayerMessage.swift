@@ -66,6 +66,16 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     /// App-level lifecycle notification shared by all surfaces.
     case lifecycle(Lifecycle)
 
+    // MARK: Storage (RemoteLayerStorageMessages.swift)
+    /// cmux -> helper: what a scope holds.
+    case storage(Storage)
+    /// helper -> cmux: save these keys.
+    case storageSet(StorageSet)
+    /// cmux -> helper: whether a ``storageSet(_:)`` was kept.
+    case storageResult(StorageResult)
+    /// cmux -> helper: another process of the helper changed a scope.
+    case storageChanged(StorageChanged)
+
     case unknown(String)
 }
 
@@ -110,6 +120,10 @@ extension RemoteLayerMessage {
         case .surfaceState: "surface"
         case .surfaceRequest: "surface.request"
         case .lifecycle: "lifecycle"
+        case .storage: "storage"
+        case .storageSet: "storage.set"
+        case .storageResult: "storage.result"
+        case .storageChanged: "storage.changed"
         case .unknown(let type): type
         }
     }

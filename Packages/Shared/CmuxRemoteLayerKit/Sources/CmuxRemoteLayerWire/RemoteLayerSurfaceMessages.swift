@@ -7,20 +7,32 @@ extension RemoteLayerMessage {
     /// The v2 surface-open handshake. `args` are the arguments for this
     /// surface and are intentionally separate from the helper process launch
     /// arguments.
+    ///
+    /// `id` names the surface on this connection only and is new each time. `instance` is the tab the surface is, the
+    /// same for as long as the tab can be reopened, and `link` its `cmux://tab/` link; both absent when the tab has no
+    /// lasting identity, or from an older cmux. `storage` is what that instance saved, for a helper that said
+    /// ``Ready/storage``.
     public struct SurfaceOpen: Codable, Equatable, Sendable {
         public var id: RemoteLayerSurfaceID
         public var geometry: Geometry
         public var appearance: Appearance
         public var focus: Focus
         public var args: [String]
+        public var instance: String?
+        public var link: String?
+        public var storage: StorageContents?
 
         public init(id: RemoteLayerSurfaceID, geometry: Geometry, appearance: Appearance,
-                    focus: Focus, args: [String] = []) {
+                    focus: Focus, args: [String] = [], instance: String? = nil, link: String? = nil,
+                    storage: StorageContents? = nil) {
             self.id = id
             self.geometry = geometry
             self.appearance = appearance
             self.focus = focus
             self.args = args
+            self.instance = instance
+            self.link = link
+            self.storage = storage
         }
     }
 

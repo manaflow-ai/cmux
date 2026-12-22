@@ -469,3 +469,18 @@ pub(crate) fn group_member_holding_tab(
     }
     Ok(None)
 }
+
+/// Whether `tab` is live, or a closed group or a stash still names it. Reads
+/// the records' text, so it errs on the side of yes.
+pub(crate) fn tab_can_come_back(connection: &Connection, tab: &str) -> anyhow::Result<bool> {
+    // A `tab_` id is lowercase hex after its prefix: no LIKE wildcard in it.
+    anyhow::ensure!(crate::helper_storage::is_tab_id(tab), "bad request: not a tab id");
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resource_tabs
+                       WHERE public_id = ?1 AND deleted_revision IS NULL)
+             OR EXISTS(SELECT 1 FROM closed_groups WHERE record_json LIKE '%' || ?1 || '%')
+             OR EXISTS(SELECT 1 FROM stashed_groups WHERE record_json LIKE '%' || ?1 || '%')",
+        [tab],
+        |row| row.get(0),
+    )?)
+}

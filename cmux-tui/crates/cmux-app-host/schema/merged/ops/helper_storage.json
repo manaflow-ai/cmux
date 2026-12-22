@@ -1,0 +1,20 @@
+{
+  "family": "helper_storage",
+  "ops": {
+    "helper_storage.delete": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "8a779a6a40ef747d"
+    },
+    "helper_storage.open": {
+      "source": "local",
+      "class": "read",
+      "digest": "696148dc737f29d4"
+    },
+    "helper_storage.write": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "33e6850c9540a059"
+    }
+  }
+}

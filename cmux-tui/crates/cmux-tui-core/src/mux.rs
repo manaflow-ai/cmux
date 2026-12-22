@@ -577,6 +577,8 @@ pub struct Mux {
     pub(crate) machine_public_id: crate::resource::MachinePublicId,
     /// The launch keys (plans/cmux-next/identity.md section 2).
     launch_identity: crate::launch_credential::LaunchIdentity,
+    /// What helper apps save through cmux.
+    pub(crate) helper_storage: crate::helper_storage::HelperStorage,
     /// Control-socket admission counters, shared with the accept loop.
     connection_stats: Arc<crate::diagnostics::ConnectionStats>,
     /// The registry's id and generation, fixed when it opened: read without

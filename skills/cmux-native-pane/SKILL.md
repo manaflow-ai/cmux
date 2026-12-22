@@ -66,9 +66,11 @@ let package = Package(
 EOF
 ```
 
-The app's entry point hands its view to `RemoteLayerHelper` and calls `run()`.
-A SwiftUI view goes in an `NSHostingView`; an AppKit app hands any `NSView` the
-same way. Replace `ContentView` with what the person asked for:
+The app's entry point gives `RemoteLayerHelper` a closure that makes one tab's
+view, and calls `run()`. The person can open the app in several tabs: one
+process serves them all, the closure runs once per tab, and each tab is an
+instance with its own state (see "Several tabs, and state that stays"). Replace
+`ContentView` with what the person asked for:
 
 ```sh
 NAME=Counter
@@ -79,7 +81,7 @@ import CmuxRemoteLayerKit
 import SwiftUI
 
 struct ContentView: View {
-    @State private var count = 0
+    @CmuxStorage("count") private var count = 0  // cmux keeps it with this tab
 
     var body: some View {
         VStack(spacing: 16) {
@@ -100,10 +102,9 @@ struct ContentView: View {
 }
 
 MainActor.assumeIsolated {
-    _ = RemoteLayerApplication.shared  // the SDK's application, before any view
-    let view = NSHostingView(rootView: ContentView())
-    view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
-    let helper = RemoteLayerHelper(name: "$NAME", view: view)
+    let helper = RemoteLayerHelper(name: "$NAME") { open, cmux in
+        RemoteLayerSurface(rootView: ContentView())  // one per tab; an NSView: RemoteLayerSurface(view:)
+    }
     helper.run()  // connects to cmux and never returns
 }
 EOF
@@ -111,6 +112,40 @@ EOF
 
 `\(count)` stays as written (the heredoc keeps a backslash before `(`); only
 `$NAME` is filled in.
+
+### Several tabs, and state that stays
+
+Do this by default, without being asked: a person expects two tabs of an app to
+be two documents, and what they did to be there after a restart.
+
+- **Per tab:** put what the person would miss (the document, a selection, a
+  filter, a scroll place) in `@CmuxStorage("key")` instead of `@State`. Any
+  `Codable` value works. It comes back after the app is rebuilt or crashes,
+  after cmux relaunches, and when the person reopens the closed tab or opens
+  its link. A second tab starts from the default.
+- **For the whole app** (preferences, recent items):
+  `@CmuxStorage("key", scope: .shared)`. Every tab sees a change at once.
+- Keep `@State` for what may reset: hover, an open menu, text being typed.
+- **AppKit, or outside a view:** in the closure,
+  `let surface = RemoteLayerSurface(view: view)`, then `surface.storage["key"]`,
+  `surface.storage.set(value, for: "key")`, `surface.storage.value(for: "key")`;
+  `helper.storage` is the shared one. The values are there when the closure
+  runs. `observe(view) { keys in ... }` says when they change.
+- **Large data** (images, a database, more than 64 KiB in one value or 256 KiB
+  in a tab): a file in `surface.storage.directory` or `helper.storage.directory`.
+  Never keep state in a global, `UserDefaults` or a file of your own for "the"
+  document: all tabs share the process, so two tabs would overwrite each other.
+- `surface.link` is the tab's `cmux://tab/` link: show or copy it where the
+  person may want to come back to exactly this tab.
+- `surface.storage.onError` hears a refused write (`value_too_large`,
+  `storage_full`): show its message.
+- Never store passwords or tokens in it: use the Keychain.
+- A new build in **Preview** starts empty and saves nothing (`isPersistent` is
+  false, `temporaryReason` is `preview`): the data is there again after the
+  person clicks Use This Build. Do not report it as lost.
+
+Check it before you hand it over: open the app twice, change each tab, run
+`helper restart TAB` for one, and look that each shows its own state.
 
 ## 2. Build it against this cmux's SDK, as a signed app
 
@@ -322,7 +357,7 @@ More of what the pane shows:
 
 ```sh
 CMUX=${CMUX_TUI_CLI:-cmux}
-"$CMUX" --json helper state     # every helper tab: phase, title, preview, size, last_error
+"$CMUX" --json helper state     # every helper tab: phase, title, preview, size, last_error, link
 "$CMUX" --json helper tree TAB  # one tab's accessibility tree, as the app reports it
 "$CMUX" --json helper list      # the helpers the person added
 ```
@@ -351,7 +386,7 @@ In the app, `helper.cmux` (on the main actor) is the way in. Set it up in
 shows text with:
 
 ```swift
-let helper = RemoteLayerHelper(name: "Pilot", view: view)
+let helper = RemoteLayerHelper(name: "Pilot") { open, cmux in RemoteLayerSurface(rootView: PilotView(model: model)) }
 helper.cmux.onAccess = { level in  // .none, .see or .control; also helper.cmux.access
     guard level >= .see else { return model.show("No access to cmux yet.") }
     Task { @MainActor in
@@ -420,22 +455,22 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 
 Views:
 
-- **SwiftUI.** Use `NSHostingView` with `sizingOptions = []` and a root view
+- **SwiftUI.** Use `RemoteLayerSurface(rootView:)` and a root view
   with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
-  `helper.onTheme` gives cmux's colors. Empty space shows the pane's
+  `surface.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
   `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show
   such content inside the view (an inline panel, a banner). Menus and pop-up
   buttons work.
 - **Resizing.** While the person resizes the pane, keep the view cheap:
-  `helper.onLiveResize = { resizing in ... }` says when a resize starts and
+  `surface.onLiveResize = { resizing in ... }` says when a resize starts and
   ends (and views read `inLiveResize`); show a placeholder for expensive
   content and skip animations until it ends. `onResize` runs inside the frame
   that shows the new size: keep it short.
-- **Title and changes.** `helper.setTitle("...")` names the tab. After a change
-  no input caused (a timer, finished work), call `helper.contentDidChange()` so
+- **Title and changes.** `surface.setTitle("...")` names the tab. After a change
+  no input caused (a timer, finished work), call `surface.contentDidChange()` so
   the accessibility tree and caret follow.
 - **Keep it cheap.** Every main-thread wake sends cmux a frame signal, and
   nothing tells the app its tab is hidden: no repeating timers or polling on
@@ -445,8 +480,10 @@ Views:
   and `helper.cmux.run` starts a process each time: never in a draw, a timer
   or a per-item loop; use one `cmux.events` stream and notify once per real
   change. Details: the SDK's `PROTOCOL.md`, "Performance".
-- **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
-  starts another copy.
+- **One process, many tabs.** Each `helper open` adds a tab to the running
+  process; the closure makes its view. A crash takes all its tabs, and each
+  comes back with its own state. (`RemoteLayerHelper(name:view:)`, with one
+  view, is the old form: one process per tab.)
 
 ## Performance and functionality
 

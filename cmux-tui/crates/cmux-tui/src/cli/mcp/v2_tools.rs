@@ -63,6 +63,9 @@ const CHIEF_REGISTRY_REASON: &str = "The person's Chiefs are edited by the perso
 /// owner's; an MCP client is an agent and never mints, rotates or checks one.
 const CREDENTIAL_REASON: &str = "Launch credentials belong to the session host and the owner: acpmux and the owner's connection call them, never an agent.";
 
+/// What helper apps saved: the cmux app opens it for the helper it verified.
+const HELPER_STORAGE_REASON: &str = "What a helper app saved is that helper's: only the cmux app reads and writes it, for the helper it verified, and never an agent.";
+
 /// Settings writes with --confirm use the app socket and its native sheet.
 /// The daemon list is CLI-only until its MCP read policy is implemented;
 /// the CLI and MCP surfaces for the daemon ops come with cx-9ce.12 and the MCP
@@ -96,6 +99,9 @@ pub(super) const EXCLUDED: &[(&str, &str)] = &[
     ("credential.verify", CREDENTIAL_REASON),
     ("credential.mint", CREDENTIAL_REASON),
     ("credential.rotate", CREDENTIAL_REASON),
+    ("helper_storage.open", HELPER_STORAGE_REASON),
+    ("helper_storage.write", HELPER_STORAGE_REASON),
+    ("helper_storage.delete", HELPER_STORAGE_REASON),
     ("conversation.list", CONVERSATION_REASON),
     ("conversation.get", CONVERSATION_REASON),
     ("conversation.history", CONVERSATION_REASON),

@@ -18,6 +18,8 @@ pub(super) enum OperationOwner {
     /// (browser_profile_ops.rs).
     BrowserProfile,
     Credential,
+    /// `helper_storage.*` (resource_router/helper_storage.rs).
+    HelperStorage,
     Connection,
     /// Settings (the settings file): the config owner (resource_router/config.rs).
     Config,
@@ -50,6 +52,9 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         ResourceOperation::CredentialVerify
         | ResourceOperation::CredentialMint
         | ResourceOperation::CredentialRotate => OperationOwner::Credential,
+        ResourceOperation::HelperStorageOpen
+        | ResourceOperation::HelperStorageWrite
+        | ResourceOperation::HelperStorageDelete => OperationOwner::HelperStorage,
         ResourceOperation::SessionCreationResolve
         | ResourceOperation::SessionReloadConfig
         | ResourceOperation::SessionTerminalDefaultsUpdate

@@ -84,6 +84,7 @@ pub mod fs_ops;
 mod git_ops;
 #[cfg(unix)]
 pub mod git_seed;
+pub(crate) mod helper_storage;
 mod history_ops;
 pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.

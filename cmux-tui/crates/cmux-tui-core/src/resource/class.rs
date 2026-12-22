@@ -59,6 +59,7 @@ impl ResourceOperation {
                 | Self::ParticipantAvatarGet
                 | Self::CredentialVerify
                 | Self::CredentialMint
+                | Self::HelperStorageOpen
                 | Self::ConversationList
                 | Self::ConversationGet
                 | Self::ConversationHistory

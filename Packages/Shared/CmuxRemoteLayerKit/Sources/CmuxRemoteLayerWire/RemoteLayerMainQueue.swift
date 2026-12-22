@@ -31,6 +31,9 @@ public final class RemoteLayerMainChannel {
     /// Closes the channel (``RemoteLayerChannel/CloseReason/closedHere``).
     public func close() { channel.close() }
 
+    /// Closes it once every message sent is on its way (``RemoteLayerChannel/closeWhenSent()``).
+    public func closeWhenSent() { channel.closeWhenSent() }
+
     public var isClosed: Bool { channel.isClosed }
 
     /// The pid of the process on the other end, as the kernel reports it (``RemoteLayerChannel/peerPID``).
