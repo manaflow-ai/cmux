@@ -121,8 +121,8 @@ final class RemoteLayerAccessibility {
 
 /// An accessibility element read by its methods. AppKit's views and cells declare `NSAccessibilityProtocol`;
 /// SwiftUI's nodes (`SwiftUI.AccessibilityNode`, every SwiftUI control but a text field) implement the same methods
-/// without declaring it, so a cast to the protocol missed them all. Those are read by key-value coding of the same
-/// methods, each only when the object implements it. A table's and a list's rows and cells (`NSOutlineRow`,
+/// without declaring it, so a cast to the protocol missed them all. Those are read by calling the same methods, each only
+/// when the object implements it. A table's and a list's rows and cells (`NSOutlineRow`,
 /// `NSTableViewCellMockElement`) have none of them, only AppKit's older attributes: read by those, or everything inside
 /// a `List` was missing (2026-12-22).
 @MainActor
@@ -155,12 +155,19 @@ struct RemoteLayerAXElement {
         return object.perform(get, with: name)?.takeUnretainedValue()
     }
 
-    /// The method's result, boxed as key-value coding boxes it, or the older attribute for it when the object does not
-    /// implement the method; nil with neither.
+    /// What the method answers (an object, a Bool or a rectangle as an `NSValue`), or the older attribute for it when the
+    /// object does not implement the method; nil with neither.
     func read(_ selector: Selector) -> Any? {
         guard object.responds(to: selector) else { return Self.attributes[selector].flatMap(attribute) }
-        // crash-allow: key-value coding of a getter the object implements (checked just above) does not raise
-        return object.value(forKey: NSStringFromSelector(selector))
+        guard let method = class_getInstanceMethod(object_getClass(object), selector), let types = method_getTypeEncoding(method) else { return nil }
+        let code = method_getImplementation(method), answers = String(cString: types)
+        // The encoding starts with the type the method returns.
+        if answers.hasPrefix("@") { return object.perform(selector)?.takeUnretainedValue() }
+        if answers.hasPrefix("B") || answers.hasPrefix("c") {
+            return unsafeBitCast(code, to: (@convention(c) (NSObject, Selector) -> ObjCBool).self)(object, selector).boolValue
+        }
+        guard answers.hasPrefix("{CGRect") else { return nil }
+        return NSValue(rect: unsafeBitCast(code, to: (@convention(c) (NSObject, Selector) -> NSRect).self)(object, selector))
     }
 
     var isElement: Bool {
