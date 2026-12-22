@@ -610,6 +610,23 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             self.assertGreaterEqual(record["visual"]["changed"], 2)
             self.assertTrue(record["visual"]["video"])
             self.assertEqual(record["coverage"]["status"], "targeted")
+            self.assertIsInstance(record.get("math_proof"), dict)
+            mp = record["math_proof"]
+            self.assertEqual(mp["schema_version"], 1)
+            self.assertTrue(mp["passed"])
+            self.assertEqual(mp["failed"], 0)
+            self.assertGreaterEqual(mp["checked"], 8)
+            mp_names = {a["name"] for a in mp["assertions"]}
+            self.assertTrue({
+                "shots_ok",
+                "cls",
+                "overlap_count",
+                "contrast_failures",
+                "console_errors",
+                "max_pixel_diff_pct",
+                "changed_shots",
+            }.issubset(mp_names), mp_names)
+            self.assertIn("| Assertion | Actual | Bound | Status |", rendered)
 
             # Verify proof_record.parse round-trip from rendered markdown comment.
             parsed = proof_record.parse(rendered)
@@ -641,6 +658,9 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             )
             self.assertEqual(record["verdict"], "fail")
             self.assertEqual(record["visual"]["changed"], 0)
+            self.assertIsInstance(record.get("math_proof"), dict)
+            self.assertFalse(record["math_proof"]["passed"])
+            self.assertGreaterEqual(record["math_proof"]["failed"], 1)
             note = str(record["runs"][0].get("note") or "")
             self.assertIn("unchanged", note)
             state, _desc = ui_proof_verdict.verdict("web", "", {"web-flows": record}, [], pr=4243)
@@ -797,7 +817,7 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
     def test_publish_handles_warm_web_and_preserves_privacy_and_record_gates(self) -> None:
         self.assertNotIn("publish-web-daemon", self.jobs)
         pub = self.jobs["publish"]
-        self.assertEqual(pub["needs"], ["target", "capture-web-daemon"])
+        self.assertEqual(pub["needs"], ["target", "capture-web-daemon", "capture-swift-math"])
         self.assertEqual(pub["environment"], "pr-media")
         self.assertLess(int(pub["env"]["GH_BUDGET_WAIT_MAX_SECONDS"]), int(pub["timeout-minutes"]) * 60)
         self.assertIn("needs.target.outputs.warm_web == 'true'", pub["if"])

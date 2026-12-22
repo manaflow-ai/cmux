@@ -131,7 +131,7 @@ on:
         default: ""
         type: string
       proof_backend:
-        description: "Requested Host-World UI-proof backend (auto, warm-web-daemon, host-world-native)"
+        description: "Requested Host-World UI-proof backend (auto, warm-web-daemon, swift-math-proof, host-world-native)"
         required: false
         default: "auto"
         type: string
@@ -454,12 +454,29 @@ jobs:
               --github-output | tee "$RUNNER_TEMP/warm-web-route.out" >> "$GITHUB_OUTPUT"
             route_backend="$(sed -n 's/^proof_backend=//p' "$RUNNER_TEMP/warm-web-route.out" | head -n 1)"
             route_reason="$(sed -n 's/^warm_web_reason=//p' "$RUNNER_TEMP/warm-web-route.out" | head -n 1)"
-            echo "ui-proof suites: ${selected:-none} · backend: ${route_backend:-host-world-native} (${route_reason:-default})" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "warm_web_eligible=false" >> "$GITHUB_OUTPUT"
-            echo "proof_backend=host-world-native" >> "$GITHUB_OUTPUT"
-            echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+            route_backend="host-world-native"
+            route_reason="default"
           fi
+          if [[ "${route_backend:-host-world-native}" != warm-web-daemon && -f scripts/cmux-next/ui_proof_swift_math.py ]]; then
+            mapfile -d '' -t added_files < <(git diff --no-renames --diff-filter=A --name-only -z "$fork_point" "$HEAD_SHA")
+            sm_args=(plan-swift-math --layers "$LAYERS" --kind "$KIND" --pr-body "$PR_BODY" --github-output)
+            ((${#changed[@]})) && sm_args+=(--files "${changed[@]}")
+            for af in "${added_files[@]}"; do [[ -n "$af" ]] && sm_args+=(--added-file "$af"); done
+            for label in "${labels[@]}"; do [[ -n "$label" ]] && sm_args+=(--pr-label "$label"); done
+            python3 scripts/cmux-next/ui_proof_swift_math.py "${sm_args[@]}" > "$RUNNER_TEMP/swift-math-route.out"
+            cat "$RUNNER_TEMP/swift-math-route.out" >> "$GITHUB_OUTPUT"
+            if [[ "$(sed -n 's/^swift_math_eligible=//p' "$RUNNER_TEMP/swift-math-route.out" | head -n 1)" == true ]]; then
+              route_backend="swift-math-proof"
+              route_reason="$(sed -n 's/^swift_math_reason=//p' "$RUNNER_TEMP/swift-math-route.out" | head -n 1)"
+            fi
+          else
+            echo "swift_math_eligible=false" >> "$GITHUB_OUTPUT"
+            echo "swift_math_probes=none" >> "$GITHUB_OUTPUT"
+          fi
+          echo "proof_backend=${route_backend:-host-world-native}" >> "$GITHUB_OUTPUT"
+          echo "ui-proof suites: ${selected:-none} · backend: ${route_backend:-host-world-native} (${route_reason:-default})" | tee -a "$GITHUB_STEP_SUMMARY"
       # CI_POOL_FIRST: the dispatch goes out on a CI pool App first (each its own installation hour), then cmux-bot,
       # then the other pools, then github.token (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES).
       # The base branch's scripts/ checkout above carries both helpers.
@@ -575,6 +592,9 @@ jobs:
       warm_web: ${{ steps.warm-web-route.outputs.warm_web_eligible || 'false' }}
       warm_web_suites: ${{ steps.warm-web-route.outputs.warm_web_suites || 'none' }}
       warm_web_reason: ${{ steps.warm-web-route.outputs.warm_web_reason || '' }}
+      swift_math: ${{ steps.swift-math-route.outputs.swift_math_eligible || 'false' }}
+      swift_math_probes: ${{ steps.swift-math-route.outputs.swift_math_probes || 'none' }}
+      swift_math_reason: ${{ steps.swift-math-route.outputs.swift_math_reason || '' }}
     steps:
       # A reused pool workspace breaks this sparse checkout (see the plan job).
       - name: Drop a reused workspace's repository
@@ -597,6 +617,8 @@ jobs:
             /scripts/cmux-next/ui_proof_exec.py
             /scripts/cmux-next/ui_proof_clip.py
             /scripts/cmux-next/ui_proof_warm_web.py
+            /scripts/cmux-next/ui_proof_math.py
+            /scripts/cmux-next/ui_proof_swift_math.py
             /scripts/cmux-next/ui-proof-suites
             /scripts/ci/gh_budget_wait.sh
             /scripts/ci/ci_pool_tokens.py
@@ -623,6 +645,8 @@ jobs:
             /scripts/cmux-next/ui_proof_exec.py
             /scripts/cmux-next/ui_proof_clip.py
             /scripts/cmux-next/ui_proof_warm_web.py
+            /scripts/cmux-next/ui_proof_math.py
+            /scripts/cmux-next/ui_proof_swift_math.py
             /scripts/cmux-next/ui-proof-suites
             /scripts/ci/gh_budget_wait.sh
             /scripts/ci/ci_pool_tokens.py
@@ -763,6 +787,37 @@ jobs:
             --pr-body "$pr_body" ${route_labels[@]+"${route_labels[@]}"} \
             --github-output | tee "$RUNNER_TEMP/warm-web-route.out" >> "$GITHUB_OUTPUT"
           echo "warm-web-daemon route: $(cat "$RUNNER_TEMP/warm-web-route.out" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Trusted re-verification on feat-cmux-next for fast Swift Tier 0/1 math & offscreen-render proofs.
+      - name: Check Swift math-proof eligibility
+        id: swift-math-route
+        if: ${{ steps.check.outputs.ok == 'true' && steps.check.outputs.layers == 'app' && inputs.force_display != true && inputs.proof_backend != 'host-world-native' && inputs.proof_backend != 'warm-web-daemon' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 30
+          PR: ${{ steps.check.outputs.pr }}
+          LAYERS: ${{ steps.check.outputs.layers }}
+          KIND: ${{ steps.check.outputs.kind }}
+          PROOF_BACKEND: ${{ inputs.proof_backend || 'auto' }}
+          FORCE_DISPLAY: ${{ inputs.force_display }}
+        run: |
+          set -euo pipefail
+          meta="$RUNNER_TEMP/swift-math-pr.json"
+          files_json="$RUNNER_TEMP/swift-math-files.json"
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body,labels > "$meta"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq 'add' > "$files_json"
+          mapfile -t labels < <(python3 -c 'import json,sys; [print(x["name"]) for x in json.load(open(sys.argv[1])).get("labels",[]) if x.get("name")]' "$meta")
+          pr_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("body") or "")' "$meta")"
+          route_labels=()
+          for label in "${labels[@]}"; do [[ -n "$label" ]] && route_labels+=(--pr-label "$label"); done
+          python3 scripts/cmux-next/ui_proof_swift_math.py plan-swift-math \
+            --pr-files-json "$files_json" --layers "$LAYERS" --kind "$KIND" \
+            --proof-backend "$PROOF_BACKEND" --force-display-str "$FORCE_DISPLAY" \
+            --pr-body "$pr_body" ${route_labels[@]+"${route_labels[@]}"} \
+            --github-output | tee "$RUNNER_TEMP/swift-math-route.out" >> "$GITHUB_OUTPUT"
+          echo "swift-math-proof route: $(cat "$RUNNER_TEMP/swift-math-route.out" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # An open PR's web layer on files.cmux.com: one dispatch of cmux-next-web-bundle-publish.yml's own pr path (its
   # build job runs the PR's web build with no secret; its publish job holds its own credentials). Nothing waits
@@ -1018,7 +1073,7 @@ jobs:
     name: hot verify request pr=${{ needs.target.outputs.pr }} head=${{ needs.target.outputs.head }} attempt=${{ needs.target.outputs.attempt }} kind=${{ needs.target.outputs.kind }} event=${{ needs.target.outputs.event_at }} layers=${{ needs.target.outputs.layers }}${{ needs.rust.outputs.key != '' && format(' tree={0}', needs.rust.outputs.key) || '' }}
     needs: [target, rust]
     # After the rust job: skipped when the change has no rust layer.
-    if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web != 'true' && (needs.rust.result == 'success' || needs.rust.result == 'skipped')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web != 'true' && needs.target.outputs.swift_math != 'true' && (needs.rust.result == 'success' || needs.rust.result == 'skipped')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # The request job is an empty webhook hand-off for the build fleet.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
@@ -1125,6 +1180,8 @@ jobs:
             /scripts/cmux-next/ui_proof_exec.py
             /scripts/cmux-next/ui_proof_clip.py
             /scripts/cmux-next/ui_proof_warm_web.py
+            /scripts/cmux-next/ui_proof_math.py
+            /scripts/cmux-next/ui_proof_swift_math.py
             /scripts/cmux-next/ui-proof-suites
             /scripts/ci/toolchain-r2.sh
             /scripts/ci/toolchain-archives.sha256
@@ -1285,10 +1342,137 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
 
+  # Fast Tier 0/1 Swift math & offscreen-render proof for covered non-new-UI Swift PRs: runs unprivileged
+  # (no secrets, no pr-media environment, contents: read only) on cmux-mac without display-pool lock;
+  # its output tar is published as data-only by `publish`.
+  capture-swift-math:
+    name: Swift math UI proof
+    needs: [target]
+    if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.swift_math == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'cmux-mac' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Seed a reused workspace with the pool mirror
+        if: runner.environment == 'self-hosted'
+        run: *seed-pool-mirror
+      - name: Checkout the PR head for Swift math proof
+        timeout-minutes: 2
+        id: checkout-head
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.target.outputs.head }}
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &swift-math-sparse |
+            /Packages/
+            /vendor/
+            /Resources/
+            /schemas/
+            /scripts/select-ci-xcode.sh
+            /.gitmodules
+      - name: Drop the stalled PR head clone
+        if: ${{ steps.checkout-head.outcome == 'failure' }}
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+      - name: Checkout the PR head for Swift math proof (again)
+        if: ${{ steps.checkout-head.outcome == 'failure' }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.target.outputs.head }}
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *swift-math-sparse
+      - name: Checkout trusted Swift math proof scripts
+        timeout-minutes: 2
+        id: checkout-trusted
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .build/trusted-scripts
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &swift-math-trusted-sparse |
+            /scripts/cmux-next/ui_proof_math.py
+            /scripts/cmux-next/ui_proof_swift_math.py
+            /scripts/cmux-next/ui_proof_suites.py
+            /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/ui_proof_clip.py
+            /scripts/ci/proof_record.py
+            /scripts/ci/ui_proof_verdict.py
+            /.github/actions/ci-infra-lay
+            /.gitmodules
+      - name: Drop the stalled trusted scripts clone
+        if: ${{ steps.checkout-trusted.outcome == 'failure' }}
+        run: rm -rf "$GITHUB_WORKSPACE/.build/trusted-scripts"
+      - name: Checkout trusted Swift math proof scripts (again)
+        if: ${{ steps.checkout-trusted.outcome == 'failure' }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .build/trusted-scripts
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *swift-math-trusted-sparse
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.build/trusted-scripts/.github/actions/ci-infra-lay
+        with:
+          path: .build/trusted-scripts/scripts/ci
+      - name: Select pinned Xcode
+        run: test -x ./scripts/select-ci-xcode.sh && ./scripts/select-ci-xcode.sh || true
+      - name: Run Swift Tier 0/1 math & offscreen render proofs
+        id: capture
+        env:
+          PR: ${{ needs.target.outputs.pr }}
+          HEAD_SHA: ${{ needs.target.outputs.head }}
+          PROBES: ${{ needs.target.outputs.swift_math_probes }}
+        run: |
+          set -euo pipefail
+          trusted="$GITHUB_WORKSPACE/.build/trusted-scripts/scripts/cmux-next"
+          mkdir -p "$RUNNER_TEMP/swift-math-artifact"
+          rc=0
+          python3 "$trusted/ui_proof_swift_math.py" run \
+            --probes "$PROBES" \
+            --package-path "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext" \
+            --out "$RUNNER_TEMP/swift-math-out" \
+            --out-tar "$RUNNER_TEMP/swift-math-artifact/out.tar" \
+            --pr "$PR" \
+            --repo "$GITHUB_REPOSITORY" \
+            --head "$HEAD_SHA" || rc=$?
+          if [[ ! -s "$RUNNER_TEMP/swift-math-artifact/out.tar" ]]; then
+            if [[ "$rc" == 2 ]]; then
+              echo "::warning title=swift-math-proof::infra failure without out.tar; publish will dispatch force_display=true fallback"
+              exit 0
+            fi
+            echo "::error title=swift-math-proof::run exited $rc without producing out.tar"
+            exit "${rc:-1}"
+          fi
+          if [[ "$rc" != 0 ]]; then
+            echo "::warning title=swift-math-proof::run exited $rc (failing math-proof record written to out.tar; publish will post it)"
+          fi
+      - name: Upload Swift math proof artifact
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: swift-math-proof-${{ needs.target.outputs.pr }}-${{ needs.target.outputs.head }}
+          path: ${{ runner.temp }}/swift-math-artifact
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
+
   publish:
     name: post the look
-    needs: [target, capture-web-daemon]
-    if: ${{ (always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (inputs.look_result != '' || (needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web == 'true'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: [target, capture-web-daemon, capture-swift-math]
+    if: ${{ (always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (inputs.look_result != '' || (needs.target.outputs.ok == 'true' && (needs.target.outputs.warm_web == 'true' || needs.target.outputs.swift_math == 'true')))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 50  # 20, plus hot-verify-ci.py's QUOTA_WAIT_SECONDS (1800) for a post out of quota
     # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
@@ -1333,6 +1517,8 @@ jobs:
             scripts/cmux-next/ui_proof_exec.py
             scripts/cmux-next/ui_proof_suites.py
             scripts/cmux-next/ui_proof_warm_web.py
+            scripts/cmux-next/ui_proof_math.py
+            scripts/cmux-next/ui_proof_swift_math.py
             scripts/cmux-next/ui-proof-suites
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
@@ -1377,6 +1563,8 @@ jobs:
             scripts/cmux-next/ui_proof_exec.py
             scripts/cmux-next/ui_proof_suites.py
             scripts/cmux-next/ui_proof_warm_web.py
+            scripts/cmux-next/ui_proof_math.py
+            scripts/cmux-next/ui_proof_swift_math.py
             scripts/cmux-next/ui-proof-suites
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
@@ -1480,17 +1668,26 @@ jobs:
           bash scripts/cmux-next/hot-verify-pr.sh
       - name: Download warm-web-daemon proof artifact
         id: warm-web-download
-        if: ${{ steps.check.outputs.ok == 'true' && inputs.look_result == '' }}
+        if: ${{ steps.check.outputs.ok == 'true' && inputs.look_result == '' && needs.target.outputs.warm_web == 'true' }}
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: warm-web-proof-${{ inputs.pr }}-${{ inputs.head }}
+          path: ${{ runner.temp }}/artifact
+      - name: Download Swift math-proof artifact
+        id: swift-math-download
+        if: ${{ steps.check.outputs.ok == 'true' && inputs.look_result == '' && needs.target.outputs.swift_math == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: swift-math-proof-${{ inputs.pr }}-${{ inputs.head }}
           path: ${{ runner.temp }}/artifact
       - name: Read the look's result
         id: result
         if: ${{ steps.check.outputs.ok == 'true' }}
         env:
           LOOK_RESULT: ${{ inputs.look_result }}
+          SWIFT_MATH_ROUTE: ${{ needs.target.outputs.swift_math }}
           PR: ${{ inputs.pr }}
           HEAD_SHA: ${{ inputs.head }}
         run: |
@@ -1502,13 +1699,21 @@ jobs:
             echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
             { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
               echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
-              echo "warm_web=false"; } >> "$GITHUB_OUTPUT"
+              echo "warm_web=false"; echo "swift_math=false"; } >> "$GITHUB_OUTPUT"
+          elif [[ "${SWIFT_MATH_ROUTE:-false}" == true ]]; then
+            if [[ -s "$RUNNER_TEMP/artifact/out.tar" ]]; then
+              echo "hot verify: swift-math-proof capture produced out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+              { echo "url="; echo "tar=true"; echo "reason=swift-math-proof capture"; echo "lost="; echo "warm_web=false"; echo "swift_math=true"; } >> "$GITHUB_OUTPUT"
+            else
+              echo "hot verify: swift-math-proof capture produced no out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+              { echo "url="; echo "tar=false"; echo "reason=swift-math-proof capture produced no out.tar"; echo "lost=swift-math"; echo "warm_web=false"; echo "swift_math=true"; } >> "$GITHUB_OUTPUT"
+            fi
           elif [[ -s "$RUNNER_TEMP/artifact/out.tar" ]]; then
             echo "hot verify: warm-web-daemon capture produced out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
-            { echo "url="; echo "tar=true"; echo "reason=warm-web-daemon capture"; echo "lost="; echo "warm_web=true"; } >> "$GITHUB_OUTPUT"
+            { echo "url="; echo "tar=true"; echo "reason=warm-web-daemon capture"; echo "lost="; echo "warm_web=true"; echo "swift_math=false"; } >> "$GITHUB_OUTPUT"
           else
             echo "hot verify: warm-web-daemon capture produced no out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
-            { echo "url="; echo "tar=false"; echo "reason=warm-web-daemon capture produced no out.tar"; echo "lost=warm-web"; echo "warm_web=true"; } >> "$GITHUB_OUTPUT"
+            { echo "url="; echo "tar=false"; echo "reason=warm-web-daemon capture produced no out.tar"; echo "lost=warm-web"; echo "warm_web=true"; echo "swift_math=false"; } >> "$GITHUB_OUTPUT"
           fi
       # The fleet step's out.tar, from the fleet artifact store's signed link (the controller's look_result): data
       # from a fleet worker, unpacked and checked below before anything is published.
@@ -1566,7 +1771,7 @@ jobs:
       # the fleet hand-off stays data-only and does not require the controller to understand another request field.
       - name: Plan Host-World UI proof suites for the result
         id: ui-proof-plan
-        if: ${{ steps.result.outputs.warm_web != 'true' && steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
+        if: ${{ steps.result.outputs.warm_web != 'true' && steps.result.outputs.swift_math != 'true' && steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -1758,6 +1963,7 @@ jobs:
           KIND: ${{ inputs.kind }}
           LOST: ${{ steps.result.outputs.lost }}
           WARM_WEB: ${{ steps.result.outputs.warm_web }}
+          SWIFT_MATH: ${{ steps.result.outputs.swift_math }}
         run: |
           set -uo pipefail
           # A look lost at the controller's 3 h queue bound gets no second look: its pool was full for 3 h and a second
@@ -1772,7 +1978,7 @@ jobs:
           err="${RUNNER_TEMP:-/tmp}/again.err"
           pause=20
           fallback_flags=()
-          [[ "${WARM_WEB:-false}" == true ]] && fallback_flags=(-f force_display=true -f proof_backend=host-world-native)
+          [[ "${WARM_WEB:-false}" == true || "${SWIFT_MATH:-false}" == true ]] && fallback_flags=(-f force_display=true -f proof_backend=host-world-native)
           for attempt in 1 2 3; do
             if gh workflow run cmux-next-hot-verify.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
                 -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$EVENT_AT" -f kind="${KIND:-head}" -f attempt=1 ${fallback_flags[@]+"${fallback_flags[@]}"} 2> "$err"; then
@@ -1927,6 +2133,7 @@ jobs:
           OUT: ${{ steps.stage.outputs.out }}
           EVENT_AT: ${{ inputs.event_at }}
           WARM_WEB: ${{ steps.result.outputs.warm_web }}
+          SWIFT_MATH: ${{ steps.result.outputs.swift_math }}
         run: |
           set -uo pipefail
           pushed=()
@@ -1936,7 +2143,10 @@ jobs:
           # "no look at this head" for a look that had run and failed (cmux#55190 on 2026-11-27: the fleet
           # NIGHTLY's web ABI was older than the head's overlay).
           rc=0
-          if [[ "${WARM_WEB:-false}" == true ]]; then
+          if [[ "${SWIFT_MATH:-false}" == true ]]; then
+            python3 scripts/cmux-next/ui_proof_swift_math.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
+              --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
+          elif [[ "${WARM_WEB:-false}" == true ]]; then
             python3 scripts/cmux-next/ui_proof_warm_web.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
               --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
           else

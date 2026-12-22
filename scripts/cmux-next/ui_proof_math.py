@@ -678,6 +678,33 @@ def _md_escape(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ").strip()
 
 
+def render_assertion_table(math_proof: dict[str, Any] | None) -> str:
+    """Render a clean Markdown assertion table from a `math_proof` payload."""
+    mp = math_proof if isinstance(math_proof, dict) else {}
+    assertions = mp.get("assertions") if isinstance(mp.get("assertions"), list) else []
+    lines = [
+        "| Assertion | Actual | Bound | Status |",
+        "|---|---|---|---|",
+    ]
+    if assertions:
+        for a in assertions:
+            if not isinstance(a, dict):
+                continue
+            unit = str(a.get("unit") or "")
+            name = _md_escape(str(a.get("name") or "?"))
+            actual_txt = _md_escape(_fmt_value(a.get("actual"), unit))
+            bound_txt = _md_escape(_fmt_bound(a))
+            if a.get("passed"):
+                status_txt = "PASS"
+            else:
+                reason = _md_escape(str(a.get("reason") or ""))
+                status_txt = f"FAIL ({reason})" if reason else "FAIL"
+            lines.append(f"| `{name}` | `{actual_txt}` | `{bound_txt}` | {status_txt} |")
+    else:
+        lines.append("| _(none)_ | - | - | FAIL (no assertions evaluated) |")
+    return "\n".join(lines)
+
+
 def render_markdown(record: dict[str, Any], *, render_base_url: str = "") -> str:
     """Format a concise PR comment with the exact `proof_record.py` marker, assertion table,
     render links, and embedded JSON fence within COMMENT_BUDGET."""
@@ -705,25 +732,8 @@ def render_markdown(record: dict[str, Any], *, render_base_url: str = "") -> str
         f"**Math proof** (`{suite}`) at `{head_sha[:12]}` via `{runner}`: **{badge}** "
         f"({passed_count}/{checked} assertions passed{timing_txt})",
         "",
-        "| Assertion | Actual | Bound | Status |",
-        "|---|---|---|---|",
+        render_assertion_table(mp),
     ]
-    if assertions:
-        for a in assertions:
-            if not isinstance(a, dict):
-                continue
-            unit = str(a.get("unit") or "")
-            name = _md_escape(str(a.get("name") or "?"))
-            actual_txt = _md_escape(_fmt_value(a.get("actual"), unit))
-            bound_txt = _md_escape(_fmt_bound(a))
-            if a.get("passed"):
-                status_txt = "PASS"
-            else:
-                reason = _md_escape(str(a.get("reason") or ""))
-                status_txt = f"FAIL ({reason})" if reason else "FAIL"
-            lines.append(f"| `{name}` | `{actual_txt}` | `{bound_txt}` | {status_txt} |")
-    else:
-        lines.append("| _(none)_ | - | - | FAIL (no assertions evaluated) |")
 
     if renders:
         base = render_base_url.rstrip("/")
@@ -997,7 +1007,9 @@ def from_warm_web_report(
         for pd in report.get("pixel_diffs") or []:
             if not isinstance(pd, dict):
                 continue
-            pct = _as_finite_float(pd.get("changedPercent"))
+            pct = _as_finite_float(
+                pd.get("changedPercent") if pd.get("changedPercent") is not None else pd.get("changed_percent")
+            )
             if pct is not None:
                 if diffed_shots == 0:
                     diffed_shots = len(report.get("pixel_diffs") or [])
@@ -1208,6 +1220,126 @@ def parse_swift_math_proof_lines(text: str) -> tuple[list[dict[str, Any]], list[
             assertions.append(obj)
 
     return assertions, renders
+
+
+_OFFSCREEN_BOUND_RE = re.compile(r"^\s*(>=|<=|!=|==|>|<)\s*(.+?)\s*$")
+
+
+def _parse_offscreen_scalar(raw: Any) -> Any:
+    if isinstance(raw, (bool, int, float)) or raw is None:
+        return raw
+    s = str(raw).strip()
+    if not s:
+        return ""
+    if s.lower() == "true":
+        return True
+    if s.lower() == "false":
+        return False
+    if s.lower() in NON_FINITE_STRINGS:
+        return s
+    try:
+        if re.fullmatch(r"[+-]?\d+", s):
+            return int(s)
+        f = float(s)
+        if math.isfinite(f):
+            return f
+    except ValueError:
+        pass
+    return s
+
+
+def parse_offscreen_proof_manifest(
+    manifest: Path | dict[str, Any],
+    *,
+    base_dir: Path | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse a `CMUX_OFFSCREEN_PROOF_DIR` `*.manifest.json` (`cmux.math_proof.v1`) emitted by
+    `OffscreenProofSession.writeManifest` into `(assertion_specs, raw_renders)` compatible with
+    `evaluate_assertions` and `normalize_renders`.
+    """
+    if isinstance(manifest, Path):
+        doc = json.loads(manifest.read_text(encoding="utf-8"))
+        manifest_dir = base_dir or manifest.parent
+    elif isinstance(manifest, dict):
+        doc = manifest
+        manifest_dir = base_dir
+    else:
+        raise ValueError("offscreen manifest must be a Path or JSON object")
+
+    if not isinstance(doc, dict):
+        raise ValueError("offscreen manifest must decode to a JSON object")
+
+    suite_name = str(doc.get("suite") or "OffscreenViewRenderProofTests").strip()
+    specs: list[dict[str, Any]] = []
+    for item in doc.get("assertions") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        unit = str(item.get("unit") or "").strip()
+        raw_expected = item.get("expected")
+        raw_actual = item.get("actual")
+        manifest_passed = item.get("passed")
+
+        op = str(item.get("op") or "").strip()
+        expected_val: Any = raw_expected
+        if not op:
+            exp_str = str(raw_expected or "").strip()
+            m = _OFFSCREEN_BOUND_RE.match(exp_str)
+            if m:
+                op = m.group(1)
+                expected_val = _parse_offscreen_scalar(m.group(2))
+            else:
+                op = "=="
+                expected_val = _parse_offscreen_scalar(raw_expected)
+        else:
+            expected_val = _parse_offscreen_scalar(raw_expected)
+
+        actual_val = _parse_offscreen_scalar(raw_actual)
+        spec: dict[str, Any] = {
+            "name": name,
+            "op": op,
+            "actual": actual_val,
+            "expected": expected_val,
+            "unit": unit,
+            "source": suite_name,
+        }
+        # Never allow a manifest that recorded passed=False to evaluate as passed if string parsing differed.
+        if manifest_passed is False:
+            ev = evaluate_assertion(spec)
+            if ev["passed"]:
+                spec = {
+                    "name": name,
+                    "op": "==",
+                    "actual": False,
+                    "expected": True,
+                    "unit": unit,
+                    "source": suite_name,
+                }
+        specs.append(spec)
+
+    raw_renders: list[dict[str, Any]] = []
+    for item in doc.get("renders") or []:
+        if not isinstance(item, dict):
+            continue
+        raw_path = str(item.get("path") or "").strip()
+        if not raw_path:
+            continue
+        label = str(item.get("label") or item.get("name") or Path(raw_path).stem).strip()
+        appearance = str(item.get("appearance") or "").strip()
+        rname = f"{label}-{appearance}" if appearance and not label.endswith(f"-{appearance}") else label
+        p_obj = Path(raw_path)
+        if not p_obj.is_absolute() and manifest_dir is not None:
+            raw_path = str((manifest_dir / p_obj).resolve())
+        raw_renders.append({
+            "name": rname,
+            "path": raw_path,
+            "width": int(item.get("widthPx") or item.get("width") or 0),
+            "height": int(item.get("heightPx") or item.get("height") or 0),
+        })
+
+    return specs, raw_renders
 
 
 def run_swift_math_proof_tests(
