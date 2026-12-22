@@ -51,7 +51,10 @@ on:
       - ".github/actions/r2-artifact/download/action.yml"
       - ".github/actions/r2-artifact/upload/action.yml"
       - ".github/actions/setup-cmux-tui-rust/action.yml"
+  # A feat-cmux-next pull request runs unit + cmux-cas crate tests in ci/steps.d/cas-replay-tests.toml
+  # (and W1 build/replay in ci/steps.d/cmux-cas-replay.toml); live W1/B1/U2/A1 scoreboard replays run on push/dispatch.
   pull_request:
+    branches-ignore: [feat-cmux-next]
     paths:
       - "cmux-tui/crates/cmux-cas/**"
       - "cmux-tui/crates/cmux-signed-envelope/**"

@@ -34,6 +34,11 @@ public final class TerminalModel {
     /// terminal default. The card and the top bar's band paint it too.
     public var pageBackground: UIColor { Self.pageBackground(macID: hostMacID, shown: hostTheme) }
 
+    /// The page's text colour, by the same rule: the loading mark's (``TerminalLoadingMark``).
+    public var pageForeground: UIColor {
+        (hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: hostMacID))?.foregroundColor ?? CmuxMobileGhosttyApp.foreground
+    }
+
     /// A terminal of `macID`'s page background, with no model (a tab not opened yet).
     public static func pageBackground(macID: String?, shown: CmuxMobileTerminalTheme? = nil) -> UIColor {
         (shown ?? CmuxMobileTerminalThemes.shared.theme(for: macID))?.backgroundColor ?? CmuxMobileGhosttyApp.background
@@ -278,6 +283,9 @@ public final class TerminalModel {
     /// card that showed a frame lands on a page that shows that frame until the Mac's rows are
     /// on screen, then dissolves into them.
     public private(set) var heldCardFrame: UIImage?
+    /// This terminal's grid card showed its loading mark (it had no frame and no text), held the
+    /// same way: the page shows the mark until the Mac's rows are on screen.
+    public private(set) var heldCardMark = false
     /// The page width this terminal's card was last placed at (`TerminalTabCard.anchorOffset`).
     @ObservationIgnored var cardPageWidth: CGFloat?
     @ObservationIgnored private var cardTextHold = TerminalCardTextHold()
@@ -291,8 +299,12 @@ public final class TerminalModel {
         let card = TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: fits,
                                               screenText: cardScreenText, screenTextIsNewer: cardScreenTextIsNewer)
         guard cardTextHold.begin(openedFromGrid: openedFromGrid, card: card) else { return }
-        if card == .savedFrame { heldCardFrame = snapshot } else { heldCardText = cardScreenText }
-        guard heldCardFrame != nil || heldCardText != nil else {
+        switch card {
+        case .savedFrame: heldCardFrame = snapshot
+        case .placeholder: heldCardMark = true
+        default: heldCardText = cardScreenText
+        }
+        guard heldCardFrame != nil || heldCardText != nil || heldCardMark else {
             _ = cardTextHold.take(.capPassed)
             return
         }
@@ -308,7 +320,7 @@ public final class TerminalModel {
 
     /// The terminal put a frame on screen (every frame: nothing unless the text is held).
     func framePresented() {
-        guard heldCardText != nil || heldCardFrame != nil else { return }
+        guard heldCardText != nil || heldCardFrame != nil || heldCardMark else { return }
         cardTextHoldTakes(.framePresented)
         // The first frame after the rows: the next one ends the hold, or a short bounded wait
         // on the clock when the screen draws no other (`TerminalCardTextHold.settle`).
@@ -327,6 +339,7 @@ public final class TerminalModel {
         cardTextSettle = nil
         heldCardText = nil
         heldCardFrame = nil
+        heldCardMark = false
     }
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
@@ -386,7 +399,7 @@ public final class TerminalModel {
 
     /// Something of the workspace covers the settled page: the terminal's
     /// own chat face, or a sheet that takes the screen (the command palette,
-    /// New Agent Chat With…, Screen Sharing, Move and Group).
+    /// Screen Sharing, Move and Group).
     public func setCoveredByWorkspace(_ covered: Bool) {
         guard coveredByWorkspace != covered else { return }
         coveredByWorkspace = covered

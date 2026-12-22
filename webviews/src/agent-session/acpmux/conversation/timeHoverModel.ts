@@ -86,13 +86,22 @@ function clockLists(text: string): Array<{ start: number; end: number; plain?: b
       lists.push({ start: run.start, end: run.end, plain: true });
   };
   // Clock-like pieces of an ISO timestamp ("T05:21", "-07:00") are not clock times themselves.
-  const iso = [...text.matchAll(ISO_SPAN)].map((m) => [m.index!, m.index! + m[0].length] as const);
+  const isoStarts: number[] = [];
+  const isoEnds: number[] = [];
+  if (text.includes("-")) {
+    ISO_SPAN.lastIndex = 0;
+    for (let m = ISO_SPAN.exec(text); m !== null; m = ISO_SPAN.exec(text)) {
+      isoStarts.push(m.index);
+      isoEnds.push(m.index + m[0].length);
+    }
+  }
   let isoAt = 0;
-  for (const match of text.matchAll(CLOCK_TOKEN)) {
-    const start = match.index!;
-    while (isoAt < iso.length && iso[isoAt]![1] <= start) isoAt++;
+  CLOCK_TOKEN.lastIndex = 0;
+  for (let match = CLOCK_TOKEN.exec(text); match !== null; match = CLOCK_TOKEN.exec(text)) {
+    const start = match.index;
+    while (isoAt < isoEnds.length && isoEnds[isoAt]! <= start) isoAt += 1;
     if (
-      (isoAt < iso.length && start >= iso[isoAt]![0]) ||
+      (isoAt < isoStarts.length && start >= isoStarts[isoAt]!) ||
       DATE_BEFORE.test(text.slice(Math.max(0, start - 32), start))
     ) {
       close();
@@ -102,7 +111,7 @@ function clockLists(text: string): Array<{ start: number; end: number; plain?: b
     const end = start + match[0].length;
     if (run && start - run.end <= MAX_JOIN && CLOCK_JOIN.test(text.slice(run.end, start))) {
       run.end = end;
-      run.count++;
+      run.count += 1;
     } else {
       close();
       run = { start, end, count: 1 };
@@ -120,8 +129,21 @@ const SHORT_UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] =
 /** A marked time: its text, when it resolved to, and the message's own time it resolved from. */
 export type TimeToken = { source: string; at: number; messageAt?: number };
 
+// Every match of `DETECT` and `clockLists` contains either `\d:\d` (ISO, 24h, or H:MM) or
+// `\d\s?[AaPp]\.?[Mm]` (12h meridiem). Avoiding bare `T`/`Z`/`:` skips prose sentences like
+// "The ..." or "Note: ..." without running URL/link/regex scans.
+const MAY_HAVE_TIME = /\d(?::\d|\s?[AaPp]\.?[Mm])/;
+const TIME_TOKEN_RE = new RegExp(`${TOKEN_START}[^${TOKEN_END}]+${TOKEN_END}`, "g");
+
+/** Whether `text` contains an embedded time token produced by `decorateTimes`. */
+export function hasTimeToken(text: string): boolean {
+  return text.includes(TOKEN_START);
+}
+
 /** A UTC/ISO time embedded in rendered Markdown, represented without rescanning at render time. */
 export function decorateTimes(text: string, messageAt?: number): string {
+  if (!text || !MAY_HAVE_TIME.test(text)) return text;
+  if (!text.includes("`")) return decorateProse(text, messageAt);
   let out = "";
   let at = 0;
   while (at < text.length) {
@@ -129,8 +151,10 @@ export function decorateTimes(text: string, messageAt?: number): string {
     if (tick < 0) break;
     const before = text.slice(at, tick);
     out += decorateProse(before, messageAt);
-    const run = text.slice(tick).match(/^`+/)![0];
-    const close = text.indexOf(run, tick + run.length);
+    let tickEnd = tick + 1;
+    while (tickEnd < text.length && text.charCodeAt(tickEnd) === 96) tickEnd += 1;
+    const run = text.slice(tick, tickEnd);
+    const close = text.indexOf(run, tickEnd);
     if (close < 0) {
       out += text.slice(tick);
       return out;
@@ -143,7 +167,7 @@ export function decorateTimes(text: string, messageAt?: number): string {
 }
 
 function decorateProse(text: string, messageAt?: number): string {
-  if (!text || !/[:ZT]|\d\s?[AaPp]\.?[Mm]/.test(text)) return text;
+  if (!text || !MAY_HAVE_TIME.test(text)) return text;
   const ranges = mergeRanges([
     ...textLinks(text).map((link) => ({ start: link.start, end: link.end })),
     ...markdownDestinations(text),
@@ -415,8 +439,10 @@ function encodeToken(token: TimeToken): string {
   return `${TOKEN_START}${encodeURIComponent(token.source)}|${token.at}${message}${TOKEN_END}`;
 }
 
+const TIME_TOKEN_EXACT_RE = new RegExp(`^${TOKEN_START}([^|]+)\\|(-?\\d+)(?:\\|(-?\\d+))?${TOKEN_END}$`);
+
 function decodeToken(value: string): TimeToken | undefined {
-  const match = value.match(new RegExp(`^${TOKEN_START}([^|]+)\\|(-?\\d+)(?:\\|(-?\\d+))?${TOKEN_END}$`));
+  const match = TIME_TOKEN_EXACT_RE.exec(value);
   if (!match) return undefined;
   try {
     const source = decodeURIComponent(match[1]!);
@@ -430,15 +456,16 @@ function decodeToken(value: string): TimeToken | undefined {
 
 /** Split parser-created tokens from prose before link and mention processing. */
 export function splitTimeTokens(text: string): Array<string | TimeToken> {
+  if (!text.includes(TOKEN_START)) return [text];
   const out: Array<string | TimeToken> = [];
-  const token = new RegExp(`${TOKEN_START}[^${TOKEN_END}]+${TOKEN_END}`, "g");
   let from = 0;
-  for (const match of text.matchAll(token)) {
-    if (match.index! > from) out.push(text.slice(from, match.index));
+  TIME_TOKEN_RE.lastIndex = 0;
+  for (let match = TIME_TOKEN_RE.exec(text); match !== null; match = TIME_TOKEN_RE.exec(text)) {
+    if (match.index > from) out.push(text.slice(from, match.index));
     const decoded = decodeToken(match[0]!);
     if (decoded) out.push(decoded);
     else out.push(match[0]!);
-    from = match.index! + match[0]!.length;
+    from = match.index + match[0]!.length;
   }
   if (from < text.length) out.push(text.slice(from));
   return out.length ? out : [text];

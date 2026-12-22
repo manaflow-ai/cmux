@@ -9,8 +9,13 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedWebviewsFiles } from "./changed-files-scope.mjs";
 
-const SRC = join(dirname(fileURLToPath(import.meta.url)), "../src");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEBVIEWS = join(HERE, "..");
+const SRC = join(HERE, "../src");
+const SKIP_DIRS = new Set(["node_modules", "generated"]);
+const GLOBAL_INPUTS = ["webviews/scripts/check-menu-gutters.ts", "webviews/package.json", "webviews/bun.lock"];
 const ALLOW = /menu-gutter-allow:\s*\S/;
 const CHECK = /\.(?:ui-menu-check|[\w-]*-menu-check)(?![\w-])/;
 const ROW = /\.[\w-]*-menu-item(?![\w-])/;
@@ -19,9 +24,23 @@ const GAP = /^(?:gap|column-gap)$/;
 
 export type GutterFinding = { file: string; line: number; selector: string; prop: string; value: string };
 
+function isMenuGutterTarget(relFromWebviews: string): boolean {
+  if (!relFromWebviews.startsWith("src/")) return false;
+  const parts = relFromWebviews.slice("src/".length).split("/");
+  if (parts.slice(0, -1).some((dir) => SKIP_DIRS.has(dir))) return false;
+  return (parts.at(-1) ?? "").endsWith(".css");
+}
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed `.css` files under `src/`, or null for a full scan. */
+export function changedMenuGutterFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed.filter(isMenuGutterTarget).map((rel) => join(WEBVIEWS, rel));
+}
+
 function cssFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    if (entry.name === "node_modules" || entry.name === "generated") return [];
+    if (SKIP_DIRS.has(entry.name)) return [];
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return cssFiles(path);
     return entry.name.endsWith(".css") ? [path] : [];
@@ -67,18 +86,28 @@ export function findMenuGutters(file: string, text: string): GutterFinding[] {
   return findings;
 }
 
+/** Every finding across an explicit list of stylesheets under `srcDir`. */
+export function findMenuGuttersInFiles(files: readonly string[], srcDir: string = SRC): GutterFinding[] {
+  return files.flatMap((filePath) =>
+    findMenuGutters(relative(srcDir, filePath).replaceAll("\\", "/"), readFileSync(filePath, "utf8")),
+  );
+}
+
 /** Every finding under src/. */
 export function findAllMenuGutters(srcDir: string = SRC): GutterFinding[] {
-  return cssFiles(srcDir).flatMap((path) => findMenuGutters(relative(srcDir, path), readFileSync(path, "utf8")));
+  return findMenuGuttersInFiles(cssFiles(srcDir), srcDir);
 }
 
 if (import.meta.main) {
-  const found = findAllMenuGutters();
+  const scopedFiles = changedMenuGutterFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const found = scopedFiles !== null ? findMenuGuttersInFiles(scopedFiles) : findAllMenuGutters();
   for (const f of found)
     console.error(
       `menu gutter: ${f.file}:${f.line}: ${f.selector} { ${f.prop}: ${f.value} } ` +
         "(a menu check is no wider than 12 and a row's gap no more than 6; say menu-gutter-allow: <reason> to keep it)",
     );
   if (found.length) process.exitCode = 1;
+  else if (scopedFiles !== null)
+    console.log(`Menu gutters checked (scoped: ${scopedFiles.length} file(s)): none wider than the glyph.`);
   else console.log("Menu gutters checked: none wider than the glyph.");
 }

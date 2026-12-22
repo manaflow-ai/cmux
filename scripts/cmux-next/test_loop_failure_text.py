@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("cmux_next_loop", HERE / "loop.py")
@@ -71,6 +73,62 @@ class ShortText(unittest.TestCase):
         job_err = "live code build failed: seed"
         self.assertEqual(loop.failure_text(job_err), job_err)
         self.assertLessEqual(len(loop.failure_text("x" * 50000, 300)), 300)
+
+
+class AppBuildFailure(unittest.TestCase):
+    # The live script can print dozens of errors followed by hundreds of log lines.
+    # Retain the first actual Swift diagnostic, even with a long source path, through the
+    # outer history truncation. Progress output on stdout may follow all stderr.
+    SWIFT_ERROR = "View.swift:42:9: error: cannot find value"
+    STDERR = WARN * 10 + "/nested" * 60 + "/" + SWIFT_ERROR + "\n" + WARN * 200
+
+    def run_build(self, builder, code=1, stdout="", stderr=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = {"cache": root, "checkout": root, "build": root, "dd_debug": root}
+            result = CompletedProcess([], code, stdout=stdout, stderr=self.STDERR if stderr is None else stderr)
+            with patch.object(loop, "build_env", return_value={}), \
+                    patch.object(loop, "low_priority", side_effect=lambda argv, _: argv), \
+                    patch.object(loop, "run_marked", return_value=(result, [])):
+                with self.assertRaises(RuntimeError) as cm:
+                    builder(p, {"slot": "a"})
+            return loop.failure_text(str(cm.exception))
+
+    def test_live_build_keeps_first_swift_error_and_exit(self):
+        err = self.run_build(loop.live_build_run, stdout=WARN * 40)
+        self.assertTrue(err.startswith("live code build failed:"), err)
+        self.assertIn("exited 1", err)
+        self.assertIn(self.SWIFT_ERROR, err)
+        self.assertLessEqual(len(err), loop.FAILURE_CHARS)
+
+    def test_debug_build_keeps_first_swift_error_and_exit(self):
+        err = self.run_build(loop.debug_build)
+        self.assertTrue(err.startswith("Debug build failed:"), err)
+        self.assertIn("exited 1", err)
+        self.assertIn(self.SWIFT_ERROR, err)
+        self.assertLessEqual(len(err), loop.FAILURE_CHARS)
+
+    def test_debug_keeps_prefixed_errors_among_unrelated_output(self):
+        diagnostic = "xcodebuild: error: code signing identity missing"
+        err = self.run_build(loop.debug_build, stderr=diagnostic + "\n" + WARN * 200)
+        self.assertIn(diagnostic, err)
+
+    def test_direct_signal_exit_survives(self):
+        err = self.run_build(loop.live_build_run, code=-9)
+        self.assertIn("signal 9", err)
+
+    def test_cargo_signal_exit_without_stderr_survives(self):
+        result = CompletedProcess([], -9, stdout="", stderr="")
+        with patch.object(loop, "git", return_value="a" * 40), \
+                patch.object(loop, "budget_profile"), \
+                patch.object(loop, "build_env", return_value={}), \
+                patch.object(loop, "jobs", return_value=1), \
+                patch.object(loop, "low_priority", side_effect=lambda argv, _: argv), \
+                patch.object(loop, "run", return_value=result):
+            with self.assertRaises(RuntimeError) as cm:
+                loop.cargo_build({"checkout": Path(".")}, {}, force=True)
+        self.assertTrue(str(cm.exception).startswith("cargo build exited -9"))
+        self.assertIn("signal 9", str(cm.exception))
 
 
 if __name__ == "__main__":

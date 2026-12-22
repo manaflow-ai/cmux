@@ -22,6 +22,7 @@ pub fn non_empty(value: Option<&Value>) -> Option<&str> {
     string(value).filter(|text| !text.is_empty())
 }
 
+#[cfg(feature = "full")]
 pub fn int(value: Option<&Value>) -> Option<i64> {
     match value? {
         Value::Bool(flag) => Some(i64::from(*flag)),
@@ -47,6 +48,7 @@ pub fn int(value: Option<&Value>) -> Option<i64> {
     }
 }
 
+#[cfg(feature = "full")]
 pub fn boolean(value: Option<&Value>) -> Option<bool> {
     match value? {
         Value::Bool(flag) => Some(*flag),

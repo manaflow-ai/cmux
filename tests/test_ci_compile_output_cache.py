@@ -2,6 +2,7 @@
 """Compile-output hook contract; fixtures execute no compiler or downloaded code."""
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -14,15 +15,14 @@ LIB = ROOT / "scripts/ci/lib/compile-output-cache.sh"
 
 
 class CompileOutputCacheTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="compile-output-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.output = self.root / "products with spaces"
-        self.calls = self.root / "calls.jsonl"
-        self.count = self.root / "producer-count"
-        self.helper = self.root / "installed helper"
-        self.helper.write_text('''#!/usr/bin/env python3
+    @classmethod
+    def setUpClass(cls):
+        # Pre-create read-only executable stubs once on the main thread so worker threads never
+        # write executable files concurrently (avoiding Linux ETXTBSY) and producer uses pure sh.
+        cls._stub_tmp = tempfile.TemporaryDirectory(prefix="compile-output-stubs-")
+        stub_root = Path(cls._stub_tmp.name)
+        cls._default_helper = stub_root / "installed helper"
+        cls._default_helper.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, signal, sys, time
 a=sys.argv[2:]; op=sys.argv[1]
 with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps([op,a])+'\\n')
@@ -51,32 +51,9 @@ if op=='restore':
 assert json.loads(state.read_text())==a
 sys.exit(int(os.environ.get('PUBLISH_STATUS','0')))
 ''')
-        self.helper.chmod(0o755)
-        self.producer = self.root / "producer"
-        self.producer.write_text('''#!/usr/bin/env python3
-import os, pathlib, sys
-p=pathlib.Path(os.environ['COUNT']); p.write_text(str(int(p.read_text())+1) if p.exists() else '1')
-if os.environ.get('PRODUCER_STATUS','0')!='0': sys.exit(int(os.environ['PRODUCER_STATUS']))
-out=pathlib.Path(sys.argv[1]); out.mkdir(parents=True,exist_ok=True); (out/'product').write_bytes(b'compiled bytes')
-''')
-        self.producer.chmod(0o755)
-
-    def run_hook(self, required="product", source=None, **extra):
-        env = {**os.environ, "CMUX_COMPILE_CACHE_HELPER": str(self.helper),
-               "RUNNER_TEMP": str(self.root), "CALLS": str(self.calls), "COUNT": str(self.count), **extra}
-        command = ['bash', '-euo', 'pipefail', '-c',
-                   'source "$1"; shift; cmux_compile_cache_run "$@"', 'fixture', str(LIB),
-                   'fixture-recipe', str(source or self.root), str(self.output), required, '--',
-                   str(self.producer), str(self.output), 'literal $(never run); spaced argument']
-        return subprocess.run(command, env=env, text=True, capture_output=True, timeout=12)
-
-    def execution_fixture(self, **environment):
-        source = self.root / 'source'; source.mkdir()
-        spec = self.root / 'execution.json'
-        spec.write_text(json.dumps({'schema': 1, 'cwd': str(source),
-            'argv': [str(self.producer), str(self.output), 'literal $(never run); spaced argument'],
-            'environment': {'PATH': os.environ['PATH'], 'COUNT': str(self.count), **environment}}))
-        self.helper.write_text('''#!/usr/bin/env python3
+        cls._default_helper.chmod(0o755)
+        cls._exec_helper = stub_root / "installed exec helper"
+        cls._exec_helper.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, signal, stat, subprocess, sys, tempfile, time
 op=sys.argv[1]; a=sys.argv[2:]
 with open(os.environ['CALLS'],'a') as f: f.write(json.dumps([op,a])+'\\n')
@@ -117,6 +94,64 @@ if mode=='nonobject': receipt.write_text('null'); sys.exit(125)
 write('complete',producer_started=True,outcome='producer',producer_exit=status,exit_code=status)
 sys.exit(37 if mode=='disagreement' else status)
 ''')
+        cls._exec_helper.chmod(0o755)
+        cls._default_producer = stub_root / "producer"
+        cls._default_producer.write_text('''#!/bin/sh
+set -eu
+n=0
+if [ -f "$COUNT" ]; then
+  IFS= read -r n < "$COUNT" || true
+fi
+printf '%s' "$((n + 1))" > "$COUNT"
+if [ "${PRODUCER_STATUS:-0}" != "0" ]; then
+  exit "${PRODUCER_STATUS}"
+fi
+mkdir -p "$1"
+printf 'compiled bytes' > "$1/product"
+''')
+        cls._default_producer.chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._stub_tmp.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="compile-output-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.output = self.root / "products with spaces"
+        self.calls = self.root / "calls.jsonl"
+        self.count = self.root / "producer-count"
+        self.helper = self._default_helper
+        self.producer = self._default_producer
+
+    def run_hook(self, required="product", source=None, *, root=None, output=None, calls=None, count=None, helper=None, producer=None, **extra):
+        use_root = root or self.root
+        use_output = output or self.output
+        use_calls = calls or self.calls
+        use_count = count or self.count
+        use_helper = helper or self.helper
+        use_producer = producer or self.producer
+        env = {**os.environ, "CMUX_COMPILE_CACHE_HELPER": str(use_helper),
+               "RUNNER_TEMP": str(use_root), "CALLS": str(use_calls), "COUNT": str(use_count), **extra}
+        command = ['bash', '-euo', 'pipefail', '-c',
+                   'source "$1"; shift; cmux_compile_cache_run "$@"', 'fixture', str(LIB),
+                   'fixture-recipe', str(source or use_root), str(use_output), required, '--',
+                   str(use_producer), str(use_output), 'literal $(never run); spaced argument']
+        return subprocess.run(command, env=env, text=True, capture_output=True, timeout=12)
+
+    def execution_fixture(self, *, root=None, output=None, count=None, producer=None, **environment):
+        use_root = root or self.root
+        use_output = output or self.output
+        use_count = count or self.count
+        use_producer = producer or self.producer
+        source = use_root / 'source'; source.mkdir(exist_ok=True)
+        spec = use_root / 'execution.json'
+        spec.write_text(json.dumps({'schema': 1, 'cwd': str(source),
+            'argv': [str(use_producer), str(use_output), 'literal $(never run); spaced argument'],
+            'environment': {'PATH': os.environ['PATH'], 'COUNT': str(use_count), **environment}}))
+        if root is None:
+            self.helper = self._exec_helper
         return source, spec
 
     def run_execution(self, mode='producer', **environment):
@@ -126,10 +161,12 @@ sys.exit(37 if mode=='disagreement' else status)
             CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='1')
 
     def test_execution_runs_exact_argv_environment_and_cwd(self):
+        self.producer = self.root / "custom-producer"
         self.producer.write_text('''#!/usr/bin/env python3
 import json,os,pathlib,sys
 p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict(os.environ),'cwd':os.getcwd(),'argv':sys.argv[1:]}))
 ''')
+        self.producer.chmod(0o755)
         result = self.run_execution(ADMITTED='literal spaced value')
         self.assertEqual(result.returncode, 0, result.stderr)
         value = json.loads(self.count.read_text())
@@ -177,14 +214,34 @@ p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict
         self.assertEqual(self.count.read_text(), '1')
 
     def test_execution_rejects_unbounded_producer_deadlines_before_run(self):
-        source, spec = self.execution_fixture()
-        for deadline in ('', '0', '-1', 'nan', 'inf', 'invalid'):
+        deadlines = ('', '0', '-1', 'nan', 'inf', 'invalid')
+
+        def _run_case(item):
+            idx, deadline = item
+            sub = self.root / f"dl-{idx}"
+            sub.mkdir()
+            out = sub / "products with spaces"
+            calls = sub / "calls.jsonl"
+            cnt = sub / "producer-count"
+            source, spec = self.execution_fixture(root=sub, output=out, count=cnt)
+            result = self.run_hook(
+                source=source, root=sub, output=out, calls=calls, count=cnt, helper=self._exec_helper,
+                CMUX_COMPILE_CACHE_EXECUTION_SPEC=str(spec),
+                CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS=deadline,
+            )
+            recs = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+            return result, cnt.exists(), recs
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(deadlines)) as pool:
+            outcomes = list(pool.map(_run_case, enumerate(deadlines)))
+
+        all_recs = []
+        for deadline, (result, count_exists, recs) in zip(deadlines, outcomes):
+            all_recs.extend(recs)
             with self.subTest(deadline=deadline):
-                result = self.run_hook(source=source, CMUX_COMPILE_CACHE_EXECUTION_SPEC=str(spec),
-                                       CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS=deadline)
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertFalse(self.count.exists())
-        self.assertTrue(all(record[0]=='capabilities' for record in self.records()))
+                self.assertFalse(count_exists)
+        self.assertTrue(all(record[0] == 'capabilities' for record in all_recs))
 
     def test_execution_interruption_after_started_never_runs_original(self):
         result = self.run_execution('cancel')
@@ -192,23 +249,58 @@ p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict
         self.assertFalse(self.count.exists())
 
     def test_execution_producer_status_is_preserved_including_unavailable_code(self):
-        for status in (0, 23, 125, 127, 130, 143):
+        statuses = (0, 23, 125, 127, 130, 143)
+
+        def _run_case(item):
+            idx, status = item
+            sub = self.root / f"st-{idx}"
+            sub.mkdir()
+            out = sub / "products with spaces"
+            calls = sub / "calls.jsonl"
+            cnt = sub / "producer-count"
+            source, spec = self.execution_fixture(root=sub, output=out, count=cnt, PRODUCER_STATUS=str(status))
+            result = self.run_hook(
+                source=source, root=sub, output=out, calls=calls, count=cnt, helper=self._exec_helper,
+                EXECUTION_MODE='producer', AMBIENT_ONLY='must not reach producer',
+                CMUX_COMPILE_CACHE_EXECUTION_SPEC=str(spec), CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS='10',
+                CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='1',
+            )
+            return result, cnt.read_text() if cnt.exists() else ''
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(statuses)) as pool:
+            outcomes = list(pool.map(_run_case, enumerate(statuses)))
+
+        for status, (result, cnt_val) in zip(statuses, outcomes):
             with self.subTest(status=status):
-                # Each invocation gets its own fresh source/spec and counter.
-                if (self.root/'source').exists(): (self.root/'source').rmdir()
-                self.count.unlink(missing_ok=True)
-                result = self.run_execution(PRODUCER_STATUS=str(status))
                 self.assertEqual(result.returncode, status, result.stderr)
-                self.assertEqual(self.count.read_text(), '1')
+                self.assertEqual(cnt_val, '1')
 
     def test_execution_ambiguous_receipts_never_retry_producer(self):
-        for mode in ('missing', 'started', 'stale', 'wrong-protocol', 'disagreement', 'malformed', 'nonobject'):
+        modes = ('missing', 'started', 'stale', 'wrong-protocol', 'disagreement', 'malformed', 'nonobject')
+
+        def _run_case(item):
+            idx, mode = item
+            sub = self.root / f"md-{idx}"
+            sub.mkdir()
+            out = sub / "products with spaces"
+            calls = sub / "calls.jsonl"
+            cnt = sub / "producer-count"
+            source, spec = self.execution_fixture(root=sub, output=out, count=cnt)
+            result = self.run_hook(
+                source=source, root=sub, output=out, calls=calls, count=cnt, helper=self._exec_helper,
+                EXECUTION_MODE=mode, AMBIENT_ONLY='must not reach producer',
+                CMUX_COMPILE_CACHE_EXECUTION_SPEC=str(spec), CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS='10',
+                CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='1',
+            )
+            return result, cnt.read_text() if cnt.exists() else ''
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(modes), os.cpu_count() or 4)) as pool:
+            outcomes = list(pool.map(_run_case, enumerate(modes)))
+
+        for mode, (result, cnt_val) in zip(modes, outcomes):
             with self.subTest(mode=mode):
-                if (self.root/'source').exists(): (self.root/'source').rmdir()
-                self.count.unlink(missing_ok=True)
-                result = self.run_execution(mode)
                 self.assertEqual(result.returncode, 70, result.stderr)
-                self.assertEqual(self.count.read_text(), '1')
+                self.assertEqual(cnt_val, '1')
 
     def test_execution_hit_requires_products_and_never_runs_original(self):
         result = self.run_execution('hit')

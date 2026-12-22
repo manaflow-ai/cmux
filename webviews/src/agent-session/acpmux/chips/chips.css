@@ -251,6 +251,9 @@
   display: block;
   max-width: 100%;
 }
+.cv-media__external-controls {
+  margin-top: var(--ds-space-fixed-2);
+}
 .cv-media__poster {
   appearance: none;
   position: absolute;
@@ -764,4 +767,157 @@ button.cv-thumb:focus-visible {
 .cv-thumbs__compare:focus-visible {
   outline: 2px solid var(--agent-accent-soft);
   outline-offset: 1px;
+}
+
+/* Inline file-type language icons (FileKindIcon.tsx / FileLangGlyph.tsx, fileKindIcon.experiment.ts):
+   14px / 1em baseline-aligned vector glyphs with zero pill box across 3 selectable variants:
+   - lang-brand: recognizable brand hues (Antigravity-style)
+   - lang-muted: desaturated, luminance-matched tint for calm dense paragraphs on dark & glass
+   - lang-mono: crisp monochrome silhouettes with zero color noise */
+.cv-chip > .cv-file-lang {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.18em;
+}
+.cv-file-lang--rust {
+  --cv-lang-color: #ea6436; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--swift {
+  --cv-lang-color: #f35c42; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--typescript {
+  --cv-lang-color: #4b96e8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--javascript {
+  --cv-lang-color: #ecc94b; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--python {
+  --cv-lang-color: #4b91cf; /* colour-allow: fixed language brand hue, which is no theme role */
+  --cv-lang-secondary: #f0c446; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--go {
+  --cv-lang-color: #29c5e8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--markdown {
+  --cv-lang-color: #94a3b8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--html {
+  --cv-lang-color: #ef633c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--css {
+  --cv-lang-color: #4ea1ff; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--data {
+  --cv-lang-color: #b78bfa; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--shell {
+  --cv-lang-color: #4ade80; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--sql {
+  --cv-lang-color: #e278e8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--image {
+  --cv-lang-color: #f472b6; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--video {
+  --cv-lang-color: #818cf8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--log {
+  --cv-lang-color: #a8a29e; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--text,
+.cv-file-lang--code,
+.cv-file-lang--doc {
+  --cv-lang-color: #94a3b8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+
+/* Light theme contrast tuning so yellows, cyans, and greens stay razor-sharp on light paper. */
+:root[data-theme="light"] .cv-file-lang--rust {
+  --cv-lang-color: #d94f21; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--swift {
+  --cv-lang-color: #e24329; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--typescript {
+  --cv-lang-color: #2b6cb8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--javascript {
+  --cv-lang-color: #b8860b; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--python {
+  --cv-lang-color: #306998; /* colour-allow: fixed language brand hue, which is no theme role */
+  --cv-lang-secondary: #c99410; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--go {
+  --cv-lang-color: #008cb4; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--markdown {
+  --cv-lang-color: #4e5d6c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--html {
+  --cv-lang-color: #d6431c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--css {
+  --cv-lang-color: #2563eb; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--data {
+  --cv-lang-color: #7c4dff; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--shell {
+  --cv-lang-color: #168a44; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--sql {
+  --cv-lang-color: #a832b5; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--image {
+  --cv-lang-color: #c8377c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--video {
+  --cv-lang-color: #4f46e5; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--log {
+  --cv-lang-color: #6b6560; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--text,
+:root[data-theme="light"] .cv-file-lang--code,
+:root[data-theme="light"] .cv-file-lang--doc {
+  --cv-lang-color: #5c6876; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+
+/* Variant A — Crisp Brand Color (Antigravity-style). */
+.cv-chip > .cv-file-lang.cv-file-lang--lang-brand,
+.cv-file-lang.cv-file-lang--lang-brand {
+  color: var(--cv-lang-color, var(--agent-link));
+  --cv-lang-color-2: var(--cv-lang-secondary, var(--cv-lang-color, var(--agent-link)));
+}
+
+/* Variant B — Harmonized Muted Tint (desaturated, luminance-matched for calm readability). */
+.cv-chip > .cv-file-lang.cv-file-lang--lang-muted,
+.cv-file-lang.cv-file-lang--lang-muted {
+  color: color-mix(in srgb, var(--cv-lang-color, var(--agent-link)) 52%, var(--cv-text-dim, var(--cv-text)));
+  --cv-lang-color-2: color-mix(
+    in srgb,
+    var(--cv-lang-secondary, var(--cv-lang-color, var(--agent-link))) 52%,
+    var(--cv-text-dim, var(--cv-text))
+  );
+}
+:root[data-theme="light"] .cv-chip > .cv-file-lang.cv-file-lang--lang-muted,
+:root[data-theme="light"] .cv-file-lang.cv-file-lang--lang-muted {
+  color: color-mix(in srgb, var(--cv-lang-color, var(--agent-link)) 58%, var(--cv-text-dim, var(--cv-text)));
+  --cv-lang-color-2: color-mix(
+    in srgb,
+    var(--cv-lang-secondary, var(--cv-lang-color, var(--agent-link))) 58%,
+    var(--cv-text-dim, var(--cv-text))
+  );
+}
+
+/* Variant C — Crisp Monochrome Glyphs (language-specific silhouettes, zero color noise). */
+.cv-chip > .cv-file-lang.cv-file-lang--lang-mono,
+.cv-file-lang.cv-file-lang--lang-mono {
+  color: color-mix(in srgb, var(--cv-text) 62%, var(--agent-link));
+  --cv-lang-color-2: color-mix(in srgb, var(--cv-text) 62%, var(--agent-link));
+}
+
+.cv-chip.is-elsewhere .cv-file-lang {
+  opacity: 0.78;
 }

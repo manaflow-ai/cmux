@@ -158,7 +158,7 @@ fn ssh_and_cloud_vm_workspaces_say_where_they_ran() {
 }
 
 #[test]
-fn too_many_workspaces_a_deep_layout_oversized_scrollback_or_a_huge_key_are_refused() {
+fn too_many_workspaces_or_a_deep_layout_are_refused() {
     let many: Vec<Value> =
         (0..1_001).map(|_| json!({"currentDirectory": "/tmp", "panels": []})).collect();
     assert_eq!(decode::decode(&session(Value::Array(many)), None, "/h"), Err(Error::TooComplex));
@@ -170,13 +170,102 @@ fn too_many_workspaces_a_deep_layout_oversized_scrollback_or_a_huge_key_are_refu
     }
     let deep = session(json!([{"currentDirectory": "/tmp", "panels": [], "layout": layout}]));
     assert_eq!(decode::decode(&deep, None, "/h"), Err(Error::TooComplex));
+}
 
-    let big = terminal("t", json!({"scrollback": "x".repeat(4 * 1024 * 1024 + 1)}));
-    let scrollback = session(json!([{"currentDirectory": "/tmp", "panels": [big]}]));
-    assert_eq!(decode::decode(&scrollback, None, "/h"), Err(Error::TooComplex));
+/// One value too big to bring costs that value; every workspace beside it
+/// still comes over. Each of these used to refuse the whole session.
+#[test]
+fn an_oversized_value_is_left_out_and_the_session_still_decodes() {
+    let page =
+        |url: String| json!({"id": PANEL_B, "type": "browser", "browser": {"urlString": url}});
+    let snapshot = decode::decode(
+        &session(json!([
+            {"stableId": "big", "currentDirectory": "/tmp", ("k".repeat(64 * 1024 + 1)): true, "panels": [
+                terminal(PANEL_A, json!({"workingDirectory": "/a", "scrollback": "x".repeat(4 * 1024 * 1024 + 1)})),
+                page(format!("data:text/html,{}", "x".repeat(64 * 1024))),
+            ]},
+            {"stableId": "beside", "currentDirectory": "/tmp", "panels": [
+                terminal(PANEL_A, json!({"scrollback": "kept"})), page("https://cmux.com/".into()),
+            ]},
+        ])),
+        None,
+        "/h",
+    )
+    .unwrap();
+    let workspaces = &snapshot.windows[0].workspaces;
+    let big = workspaces[0].layout.tabs();
+    assert_eq!(big.len(), 1);
+    assert_eq!((big[0].working_directory.as_deref(), &big[0].scrollback), (Some("/a"), &None));
+    let beside = workspaces[1].layout.tabs();
+    assert_eq!(beside[0].scrollback.as_deref(), Some("kept"));
+    assert_eq!(beside[1].url.as_deref(), Some("https://cmux.com/"));
+}
 
-    let key = format!("{{\"windows\":[],\"{}\":true}}", "k".repeat(64 * 1024 + 1));
-    assert_eq!(decode::decode(key.as_bytes(), None, "/h"), Err(Error::TooComplex));
+/// Past the total, further terminals come over without scrollback.
+#[test]
+fn scrollback_past_the_total_is_left_out() {
+    let text = "x".repeat(4 * 1024 * 1024);
+    let workspaces: Vec<Value> = (0..34)
+        .map(|index| json!({"stableId": format!("w-{index}"), "currentDirectory": "/tmp", "panels": [terminal(PANEL_A, json!({"scrollback": text}))]}))
+        .collect();
+    let snapshot = decode::decode(&session(Value::Array(workspaces)), None, "/h").unwrap();
+    let kept = snapshot
+        .workspaces()
+        .filter(|workspace| workspace.layout.tabs()[0].scrollback.is_some())
+        .count();
+    assert_eq!((snapshot.workspaces().count(), kept), (34, 32));
+}
+
+/// A thousand workspaces with a few tabs each is more JSON than the old node
+/// ceiling (100,000) took, so the heaviest users brought nothing.
+#[test]
+fn a_thousand_workspaces_with_real_panels_decode() {
+    let workspaces: Vec<Value> = (0..1_000)
+        .map(|index| {
+            let panels: Vec<Value> = (0..4)
+                .map(|panel| {
+                    json!({"id": format!("p-{index}-{panel}"), "type": "terminal", "title": "zsh", "isPinned": false,
+                        "gitBranch": {"branch": "main", "isDirty": false}, "listeningPorts": [3000, 8080],
+                        "ttyName": "ttys001", "directory": "/tmp", "isManuallyUnread": false,
+                        "terminal": {"workingDirectory": "/tmp", "wasAgentRunning": false,
+                            "agent": {"kind": "claude", "sessionId": "s", "launchCommand": {
+                                "launcher": "claude", "arguments": ["claude", "--model", "x", "--resume", "s"],
+                                "environment": {"A": "1", "B": "2", "C": "3"}}}}})
+                })
+                .collect();
+            json!({"stableId": format!("w-{index}"), "currentDirectory": "/tmp", "panels": panels})
+        })
+        .collect();
+    let snapshot = decode::decode(&session(Value::Array(workspaces)), None, "/h").unwrap();
+    assert_eq!(snapshot.workspaces().map(|w| w.layout.tabs().len()).sum::<usize>(), 4_000);
+}
+
+/// Classic quit with no window left saves a session with nothing in it, and
+/// its own restore then reads the `-previous` copy. The import does too.
+#[test]
+fn an_empty_save_does_not_hide_the_copy_beside_it() {
+    let root = tempfile::tempdir().unwrap();
+    let primary = root.path().join("cmux/session-com.cmuxterm.app.json");
+    let previous = root.path().join("cmux/session-com.cmuxterm.app-previous.json");
+    let finder = Finder::new(root.path(), Some("com.cmuxterm.app"));
+    for empty in
+        ["{}", r#"{"windows": []}"#, r#"{"windows": [{"tabManager": {"workspaces": []}}]}"#]
+    {
+        write(&primary, empty);
+        let _ = std::fs::remove_file(&previous);
+        // Nothing else saved: the empty session is the save, with nothing to bring.
+        let only = read::read(&finder, None, root.path()).unwrap().unwrap();
+        assert!(only.snapshot.is_empty());
+        assert_eq!(only.source.path, primary.to_string_lossy());
+
+        write(
+            &previous,
+            std::str::from_utf8(&session(json!([{"stableId": "w", "panels": []}]))).unwrap(),
+        );
+        let save = read::read(&finder, None, root.path()).unwrap().unwrap();
+        assert_eq!(save.source.path, previous.to_string_lossy());
+        assert_eq!(save.snapshot.workspaces().count(), 1);
+    }
 }
 
 #[test]
@@ -200,18 +289,26 @@ fn browser_interaction_state_past_metadata_limit_still_decodes() {
     assert_eq!(tabs.len(), 1);
     assert_eq!(tabs[0].url.as_deref(), Some("https://cmux.com/"));
 
-    let huge = session(json!([{
-        "stableId": "w-huge",
-        "panels": [{
-            "id": "b2",
-            "type": "browser",
-            "browser": {
-                "urlString": "https://cmux.com/",
-                "interactionState": "A".repeat(16 * 1024 * 1024 + 1),
-            },
-        }],
-    }]));
-    assert_eq!(decode::decode(&huge, None, "/h"), Err(Error::TooComplex));
+    let huge = decode::decode(
+        &session(json!([{
+            "stableId": "w-huge",
+            "panels": [{
+                "id": "b2",
+                "type": "browser",
+                "browser": {
+                    "urlString": "https://cmux.com/",
+                    "interactionState": "A".repeat(16 * 1024 * 1024 + 1),
+                },
+            }],
+        }])),
+        None,
+        "/h",
+    )
+    .unwrap();
+    assert_eq!(
+        huge.windows[0].workspaces[0].layout.tabs()[0].url.as_deref(),
+        Some("https://cmux.com/")
+    );
 }
 
 #[test]
@@ -700,4 +797,33 @@ fn classic_missing_agent_directory_uses_launch_folder_before_the_shell_folder() 
     }))]}));
     let tab = snapshot.windows[0].workspaces[0].layout.tabs()[0];
     assert_eq!(tab.agent.as_ref().unwrap().working_directory.as_deref(), Some("/project"));
+}
+
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude conversation that ended normally resumes on its own after
+/// an update when its local hook binding names it with automatic resume on, as classic restored it.
+#[test]
+fn a_normally_ended_claude_session_resumes_on_its_own_as_in_classic() {
+    let binding = |auto: bool, flavor: &str| json!({"source": "agent-hook", "kind": "claude", "checkpointId": "c-1", "autoResume": auto, "launchFlavor": {"kind": flavor}});
+    let ended = json!({"kind": "claude", "sessionId": "c-1", "hadActivePromptTurn": false});
+    let unmarked = json!({"kind": "claude", "sessionId": "c-1"});
+    let mid_turn = json!({"kind": "claude", "sessionId": "c-1", "hadActivePromptTurn": true});
+    let codex = json!({"kind": "codex", "sessionId": "c-1", "hadActivePromptTurn": false});
+    let codex_binding =
+        json!({"source": "agent-hook", "kind": "codex", "checkpointId": "c-1", "autoResume": true});
+    let snapshot = decode_one(json!({"panels": [
+        terminal("ended", json!({"agent": ended, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("unmarked", json!({"agent": unmarked, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("no-consent", json!({"agent": ended, "resumeBinding": binding(false, "local"), "wasAgentRunning": false})),
+        terminal("ssh", json!({"agent": ended, "resumeBinding": binding(true, "ssh"), "wasAgentRunning": false})),
+        terminal("mid-turn", json!({"agent": mid_turn, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("remote", json!({"agent": ended, "resumeBinding": binding(true, "local"), "wasAgentRunning": false, "isRemoteTerminal": true})),
+        terminal("codex", json!({"agent": codex, "resumeBinding": codex_binding, "wasAgentRunning": false})),
+    ]}));
+    let resumes: Vec<bool> = snapshot.windows[0].workspaces[0]
+        .layout
+        .tabs()
+        .iter()
+        .map(|tab| tab.agent.as_ref().unwrap().auto_resume)
+        .collect();
+    assert_eq!(resumes, [true, true, false, false, false, false, false]);
 }

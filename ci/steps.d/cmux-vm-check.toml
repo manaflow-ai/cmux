@@ -1,0 +1,54 @@
+# cmux-vm Worker pure-tree checks (migrated from cmux-vm.yml's check job).
+# Runs typecheck, oxlint + selftest, OpenAPI freshness, upstream coverage, workerd tests,
+# storage/key-grant compat scripts, PGlite store tests, bundle size budget, and auto-roll check.
+[step.cmux-vm-check]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 900
+title = "cmux-vm Worker checks (workerd, OpenAPI, compat, bundle)"
+about = "run workers/cmux-vm typecheck, lint, OpenAPI, workerd tests, compat scripts, PGlite tests, bundle check, and auto-roll check"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-vm-check.toml",
+  "workers/cmux-vm/**",
+  "libs/svix-webhook/**",
+  "libs/vm-instance-identity/**",
+  "images/cmux-vm/auto-roll.ts",
+  "images/cmux-vm/channels/**",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/cmux-vm.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+(
+  cd workers/cmux-vm
+  flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+  bun run typecheck
+  bun run lint
+  bun run lint:selftest
+  bun run openapi:check
+  bun run coverage:upstream
+  bun run test:workers
+  bun scripts/test-generated-creation-compat.ts
+  bun scripts/test-snapshot-capture-compat.ts
+  bun scripts/test-snapshot-key-fence-compat.ts
+  bun scripts/test-fork-capture-compat.ts
+  bun scripts/test-pending-history-compat.ts
+  bun scripts/test-key-grants.ts
+  bun run test:pg
+  bun run bundle
+  bun run bundle:check
+)
+bun images/cmux-vm/auto-roll.ts check
+'''

@@ -46,6 +46,11 @@ cp "$rust_dir/Cargo.lock" "$work/Cargo.lock"
 restore_lock() { cmp -s "$work/Cargo.lock" "$rust_dir/Cargo.lock" || cp "$work/Cargo.lock" "$rust_dir/Cargo.lock"; }
 trap 'restore_lock; rm -rf "$work"' EXIT
 
+if [[ -f "$root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=cmux-next/lib/rust-cache-env.sh
+  source "$root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
 cd "$rust_dir"
 # Ask the build where it wrote the library: CI sets CARGO_TARGET_DIR, a config file may, and a lane VM's
 # cargo wrapper picks a per-build target slot that `cargo metadata` does not report.

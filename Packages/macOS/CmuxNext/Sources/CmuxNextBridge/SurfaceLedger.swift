@@ -1,3 +1,4 @@
+import CmuxNextCompat
 /// Who presents each content surface (terminal or browser page), and which
 /// surfaces render.
 ///

@@ -40,6 +40,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
     case "choice": {
       if (row.key === "tabs.newTabTemplate")
         return has('[data-work-style-picker] input[type="radio"]', 2) ? null : "no work style picker";
+      if (row.key === "app.appIcon")
+        return has('[data-app-icon-picker] input[type="radio"]', choices) ? null : "no icon picker";
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
@@ -217,6 +219,41 @@ describe("editors", () => {
       expect(failures).toEqual([]);
     });
 
+  test("Appearance lets a light interface keep a dark Dock icon", async () => {
+    page = await renderPage({ path: "/settings/appearance", mock: { values: { "appearance.mode": "light" } } });
+    const row = rowElement(page.container, "app.appIcon");
+    expect(row.textContent).toContain("Follow macOS or choose a fixed Dock icon.");
+    expect(row.closest("[data-group]")?.getAttribute("data-group")).toBe("appearance.theme");
+    const picker = row.querySelector('[data-app-icon-picker][role="radiogroup"]')!;
+    expect(row.querySelector("select")).toBeNull();
+    const icons = [...picker.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(icons.map((icon) => icon.value)).toEqual([
+      "automatic",
+      "light",
+      "dark",
+      "mono",
+      "tinted",
+      "tintedDark",
+      "clear",
+      "clearDark",
+    ]);
+    const artwork = icons.map((icon) => [...icon.closest("label")!.querySelectorAll("img")].map((img) => img.src));
+    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1, 1]);
+    expect(artwork[0]).toEqual([artwork[1]![0], artwork[2]![0]]);
+    expect(artwork.slice(1).every((images) => images[0])).toBe(true);
+    const selected = () => icons.filter((icon) => icon.checked).map((icon) => icon.value);
+    expect(selected()).toEqual(["automatic"]);
+    const changes: { key: string; value: string }[] = [];
+    for (const icon of [...icons.slice(1), icons[0]!]) {
+      const value = icon.value;
+      await click(icon);
+      changes.push({ key: "app.appIcon", value });
+      expect(ops(page.provider, "cmux.settings.set")).toEqual(changes);
+      expect(selected()).toEqual([value]);
+    }
+    expect(rowElement(page.container, "appearance.mode").querySelector("select")?.value).toBe("light");
+  });
+
   test("the window material is a material choice, never a radius slider", async () => {
     // Appearance draws the background rows in its picker.
     page = await renderPage({ path: "/settings/appearance?focus=appearance.background" });
@@ -374,18 +411,21 @@ describe("editors", () => {
     expect(row().querySelector("input.number")).toBeNull();
   });
 
-  test("search finds the unselected Composer label in the current language", () => {
+  test("search finds either Work style label in the current language", () => {
     const row = rowsByKey.get("tabs.newTabTemplate")!;
     const previous = locale();
     try {
-      setLocale("fr");
-      expect(rowMatches(row, "terminal", queryTerms(t("newTab.template.composer")))).toBe(true);
+      for (const language of ["fr", "km"]) {
+        setLocale(language);
+        expect(rowMatches(row, "terminal", queryTerms(t("settings.category.chat")))).toBe(true);
+        expect(rowMatches(row, "minimal", queryTerms(t("settings.section.terminal")))).toBe(true);
+      }
     } finally {
       setLocale(previous);
     }
   });
 
-  test("Work style thumbnails save Terminals or restore Composer", async () => {
+  test("Work style thumbnails save Terminal or restore Chat", async () => {
     const key = "tabs.newTabTemplate";
     page = await renderPage({ path: "/settings/general" });
     const row = rowElement(page.container, key);

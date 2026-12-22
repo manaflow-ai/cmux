@@ -1,0 +1,27 @@
+{
+  "id": "workspaces-archive-pin-in-group",
+  "title": "The Mac's archived workspaces draw dimmed and say archived (an archived group's header and rows too), and a member pinned inside its group lists first there with its pin; Archive / Unarchive Workspace and Pin / Unpin from the phone change the row at once and keep a grouped row in its group, light and dark",
+  "source": [
+    "regression:ios-archive-pin"
+  ],
+  "kit": [
+    "CmuxMobileModelTests/SidebarDocumentMarksTests",
+    "CmuxMobileModelTests/WorkspaceArchiveCreatorTests",
+    "CmuxMobileModelTests/SidebarArrangementTests"
+  ],
+  "ui": [
+    "ArchivePinInGroupUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Workspace.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockData.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceArrangement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceGridMenu.swift",
+    "cmux-next-ios/UITests/ArchivePinInGroupUITests.swift"
+  ]
+}

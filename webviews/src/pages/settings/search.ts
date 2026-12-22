@@ -286,11 +286,11 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     PHASE1_SUMMARIES[row.key] ?? "",
   ].filter(Boolean);
   const help = [text(row.help), row.help?.text ?? ""].filter(Boolean).join(" ");
-  // Work style shows both localized options, even when the other one is selected.
-  const keywords =
-    row.key === WORK_STYLE_KEY
-      ? [...row.keywords, ...menuChoices(row, row.default).options.map((option) => option.label)]
-      : row.keywords;
+  const keywordWords = tokenize(row.keywords.join(" "));
+  if (row.key === WORK_STYLE_KEY) {
+    // Index both visible labels as typed. Splitting on nonletters drops vowel marks in Khmer and Thai.
+    for (const option of menuChoices(row, row.default).options) keywordWords.push(...queryTerms(option.label));
+  }
   const entry: StaticSearchFields = {
     locale: activeLocale,
     displayTitle: displayRaw.toLowerCase(),
@@ -299,7 +299,7 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     groupWords: tokenize(groupTitle),
     categoryWords: tokenize(categoryTitle),
     summaryWords: tokenize(summaryParts.join(" ")),
-    keywordWords: tokenize(keywords.join(" ")),
+    keywordWords,
     key: row.key.toLowerCase(),
     keyTokens: tokenize(row.key),
     helpWords: tokenize(help),
@@ -492,13 +492,25 @@ export function narrows(query: string, prior: string): boolean {
   return true;
 }
 
+const categorySearchCache = new WeakMap<Category, { locale: string; display: string; words: string[] }>();
+
+function categorySearchEntry(category: Category): { display: string; words: string[] } {
+  const activeLocale = locale();
+  const cached = categorySearchCache.get(category);
+  if (cached && cached.locale === activeLocale) return cached;
+  const localized = text(category.title);
+  const display = localized.toLowerCase();
+  const words = tokenize(`${localized} ${category.title.text}`.toLowerCase());
+  const entry = { locale: activeLocale, display, words };
+  categorySearchCache.set(category, entry);
+  return entry;
+}
+
 /** Matching visible rows of every visible category, ranked by relevance; an empty query matches none. */
 function categoryMatchBonus(category: Category, terms: string[], phrase: string, allowFuzzy: boolean): number {
-  const title = `${text(category.title)} ${category.title.text}`.toLowerCase();
-  const display = text(category.title).toLowerCase();
+  const { display, words } = categorySearchEntry(category);
   if (display === phrase) return 520;
   if (display.startsWith(phrase)) return 320;
-  const words = tokenize(title);
   let bonus = 0;
   for (const term of terms) {
     if (words.some((w) => w === term)) bonus += 240;
@@ -636,21 +648,96 @@ export function joinConsentPlaces(join: DevicesJoinState | null | undefined): Pa
   }));
 }
 
+type PlaceSearchEntry = {
+  title: string;
+  help: string;
+  keywords: string[];
+  tokens: string[];
+  phrases?: Set<string>;
+};
+
+const placeSearchCache = new WeakMap<PagePlace, PlaceSearchEntry>();
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function placeSearchEntry(place: PagePlace): PlaceSearchEntry {
+  const cached = placeSearchCache.get(place);
+  if (
+    cached &&
+    cached.title === place.title &&
+    cached.help === place.help &&
+    sameStringArray(cached.keywords, place.keywords)
+  ) {
+    return cached;
+  }
+  const tokens = tokenize([place.title, place.help, ...place.keywords].join(" "));
+  const entry = {
+    title: place.title,
+    help: place.help,
+    keywords: place.keywords.slice(),
+    tokens,
+  };
+  placeSearchCache.set(place, entry);
+  return entry;
+}
+
 /** The places every term of `query` matches on word boundaries (title, help, keywords), in host order. */
 export function filterPlaces(query: string, places: readonly PagePlace[]): PagePlace[] {
   const terms = queryTerms(query);
-  if (terms.length === 0) return [];
-  const matches = (allowFuzzy: boolean) =>
-    places.filter((place) => {
-      const tokens = tokenize([place.title, place.help, ...place.keywords].join(" "));
-      return terms.every((term) => {
-        if (tokens.some((word) => word.startsWith(term))) return true;
-        const alts = SYNONYMS[term];
-        if (alts && alts.some((alt) => tokens.some((word) => word.startsWith(alt)))) return true;
-        if (allowFuzzy && term.length >= 4) return tokens.some((word) => fuzzyWordMatch(word, term));
-        return false;
-      });
-    });
+  if (terms.length === 0 || places.length === 0) return [];
+  const termAlts = terms.map((term) => (Object.hasOwn(SYNONYMS, term) ? SYNONYMS[term] : undefined));
+  const tokensByPlace = places.map((place) => placeSearchEntry(place).tokens);
+  const matches = (allowFuzzy: boolean): PagePlace[] => {
+    const out: PagePlace[] = [];
+    for (let i = 0; i < places.length; i += 1) {
+      const tokens = tokensByPlace[i]!;
+      let ok = true;
+      for (let t = 0; t < terms.length; t += 1) {
+        const term = terms[t]!;
+        let hit = false;
+        for (let w = 0; w < tokens.length; w += 1) {
+          if (tokens[w]!.startsWith(term)) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          const alts = termAlts[t];
+          if (alts) {
+            outer: for (let a = 0; a < alts.length; a += 1) {
+              const alt = alts[a]!;
+              for (let w = 0; w < tokens.length; w += 1) {
+                if (tokens[w]!.startsWith(alt)) {
+                  hit = true;
+                  break outer;
+                }
+              }
+            }
+          }
+        }
+        if (!hit && allowFuzzy && term.length >= 4) {
+          for (let w = 0; w < tokens.length; w += 1) {
+            if (fuzzyWordMatch(tokens[w]!, term)) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) out.push(places[i]!);
+    }
+    return out;
+  };
   const exact = matches(false);
   if (exact.length > 0) return exact;
   return terms.some((term) => term.length >= 4) ? matches(true) : exact;
@@ -661,10 +748,18 @@ export function filterPlaces(query: string, places: readonly PagePlace[]): PageP
 export function exactPlace(query: string, places: readonly PagePlace[]): PagePlace | null {
   const typed = queryTerms(query).join(" ");
   if (!typed) return null;
-  return (
-    places.find((place) => [place.title, ...place.keywords].some((word) => queryTerms(word).join(" ") === typed)) ??
-    null
-  );
+  for (let i = 0; i < places.length; i += 1) {
+    const place = places[i]!;
+    const entry = placeSearchEntry(place);
+    if (!entry.phrases) {
+      const phrases = new Set<string>();
+      phrases.add(queryTerms(place.title).join(" "));
+      for (const word of place.keywords) phrases.add(queryTerms(word).join(" "));
+      entry.phrases = phrases;
+    }
+    if (entry.phrases.has(typed)) return place;
+  }
+  return null;
 }
 
 export function searchRows(query: string, valueOf: (key: string) => unknown): SearchGroup[] {

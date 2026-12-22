@@ -382,7 +382,7 @@ impl Reporter {
     }
 
     /// Replaces the state the next report names without making one due: the start report a
-    /// restarted service makes due next names it ([`super::session::Session::after_restart`]).
+    /// restarted service makes due next names it (`super::session::Session::after_restart`).
     pub fn replace_state(&mut self, state: MachineState) {
         self.state = state;
     }

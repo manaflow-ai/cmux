@@ -350,3 +350,165 @@ fn the_condition_reads_from_the_request() {
     assert!(StopCondition::asked(&json!({"ifIdle": 1})));
     assert!(StopCondition::asked(&json!({"expectRevision": "7"})));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_interrupt_without_a_host_ordering_fence_fails_closed() {
+    let (hub, s) = chat().await;
+    let before = Hub::revision(&s);
+    let epoch = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let run = prompt(&hub, &s, "ticking:10:70");
+    tokio::time::timeout(WAIT, async {
+        while s.turn().is_none() || Hub::revision(&s) <= before + 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(hub.interrupt_text(&s, before).await.is_err());
+    assert!(!run.is_finished());
+    assert!(hub.interrupt_text(&s, Hub::revision(&s)).await.is_err());
+    let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "end_turn", "{answer}");
+    assert!(!closed(&s));
+    assert_eq!(
+        s.cancels.load(std::sync::atomic::Ordering::SeqCst),
+        epoch,
+        "a yield must not withdraw a pending steer"
+    );
+    assert!(hub.interrupt_text(&s, Hub::revision(&s)).await.is_err());
+    let follow = prompt(&hub, &s, "hello").await.unwrap().unwrap();
+    assert_eq!(follow["stopReason"], "end_turn");
+    hub.kill(&s, true).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_interrupt_refuses_the_current_revision_of_a_quiet_command() {
+    let (hub, s) = chat().await;
+    let run = prompt(&hub, &s, "tool-hang");
+    tokio::time::timeout(WAIT, async {
+        while !s.turn().is_some_and(|t| t.doing.tool_in_flight()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let before = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let result = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    assert!(result.is_err());
+    assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), before);
+    assert!(!run.is_finished());
+    hub.kill(&s, true).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, run).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_takeover_refuses_a_visible_unwritten_prompt_on_a_warm_agent() {
+    let (hub, s) = chat().await;
+    prompt(&hub, &s, "hello").await.unwrap().unwrap();
+    let (shown, showing) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    *hub.turn_shown_seam.lock().unwrap() = Some((shown, released));
+    let run = prompt(&hub, &s, "hello");
+    tokio::time::timeout(WAIT, showing).await.unwrap().unwrap();
+    let turn = s.turn().unwrap();
+    let count = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let result = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    release.send(()).unwrap();
+    assert!(result.is_err(), "{}", turn.turn_id);
+    assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), count);
+    assert_eq!(run.await.unwrap().unwrap()["stopReason"], "end_turn");
+    hub.kill(&s, true).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publication() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (hub, s) = chat().await;
+    let run = prompt(&hub, &s, "ticking:60:500");
+    tokio::time::timeout(WAIT, async {
+        while !s.turn().is_some_and(|t| {
+            t.accepted
+                && t.turn_seq != 0
+                && Hub::revision(&s) > t.turn_seq
+                && s.stalled_counted.lock().unwrap().as_ref() == Some(&t.turn_id)
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let count = s.cancels.load(SeqCst);
+    let clear = || {
+        Hub::text_tools_clear(
+            &s.open_tools.lock().unwrap(),
+            &s.unclosed_tools.lock().unwrap(),
+            s.turn().unwrap().turn_seq,
+        )
+    };
+    assert!(clear());
+    let adopting = s.spawn_lock.lock().await;
+    let held = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    drop(adopting);
+    // An update tapped after the recovery fold and before the turn
+    // was installed is absent from both of the restored tool sets.
+    let revision = Hub::revision(&s);
+    s.unclosed_tools.lock().unwrap().insert("after-fold".to_owned(), revision);
+    assert!(s.open_tools.lock().unwrap().is_empty());
+    assert!(!s.turn().unwrap().doing.tool_in_flight());
+    assert!(!clear(), "the recovery gap alone must block a yield");
+    let replay = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    assert!(replay.is_err(), "interrupted the post-fold command");
+    s.unclosed_tools.lock().unwrap().remove("after-fold");
+    assert!(clear());
+    // At the same point as the agent reader in tap, before append and
+    // before the inbound loop has updated TurnInfo.
+    hub.note_tool_update(&s,&json!({"sessionUpdate":"tool_call","toolCallId":"prelog","kind":"execute","status":"in_progress"}));
+    assert!(s.open_tools.lock().unwrap().contains("prelog"));
+    assert!(!s.turn().unwrap().doing.tool_in_flight());
+    assert!(!clear(), "a tapped command alone must block a yield");
+    let unread = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    assert!(held.is_err() && replay.is_err() && unread.is_err(), "{held:?} {replay:?} {unread:?}");
+    assert_eq!(s.cancels.load(SeqCst), count);
+    assert!(s.stopping.lock().unwrap().is_none());
+    assert!(s.stop_cause.lock().unwrap().is_none());
+    hub.kill(&s, true).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, run).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_text_interrupt_does_not_claim_that_claude_persisted_a_disconnect() {
+    use crate::hub::stop_cause::{StopCause, note_interrupt};
+    let (hub, s) = chat().await;
+    {
+        let mut meta = s.meta.lock().unwrap();
+        meta.claude_unstored = true;
+        meta.claude_unstored_work = true;
+    }
+    let run = prompt(&hub, &s, "net-fail-on-cancel");
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if s.child.lock().await.as_ref().is_some()
+                && let Some(turn) = s.turn()
+                && turn.turn_seq > 0
+                && Hub::revision(&s) > turn.turn_seq + 1
+            {
+                note_interrupt(&s, &turn.turn_id, StopCause::TextYield);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let child = s.child.lock().await.clone().unwrap();
+    let sid = s.meta().agent_session_id.unwrap();
+    let _ = child.notify("session/cancel", json!({"sessionId":sid})).await;
+    let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
+    let meta = s.meta();
+    hub.shutdown_all().await;
+    assert_eq!(answer.get("stopReason"), Some(&json!("cancelled")));
+    assert!(
+        meta.claude_unstored && meta.claude_unstored_work,
+        "disconnect was treated as a stored turn"
+    );
+}

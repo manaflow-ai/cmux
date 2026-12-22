@@ -124,7 +124,7 @@ struct ChiefHeader: View {
                 }
                 .padding(.leading, 13).padding(.trailing, 10.9)
                 .frame(minHeight: 97.0 / 3)
-                .glassEffect(.regular, in: Capsule())
+                .notificationGlassEffect(in: Capsule())
                 .padding(.top, 55)
                 MonogramAvatar(text: avatar, diameter: 60)
                     .shadow(color: .black.opacity(0.18), radius: 3, y: 2)

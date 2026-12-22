@@ -57,13 +57,23 @@ const WEB = /^https:\/\/(?:www\.)?cmux\.com(?:\/[a-z]{2}(?:-[A-Z]{2})?)?\/deepli
 /// Longer than any link the app writes: a pasted wall of text is never parsed as one.
 const MAX_LINK = 2048;
 
+const WS_RE = /\s/;
+const AMP_RE = /&amp;/g;
+
+function parseQuery(rawQuery: string): URLSearchParams | undefined {
+  if (!rawQuery) return undefined;
+  return new URLSearchParams(rawQuery.includes("&amp;") ? rawQuery.replace(AMP_RE, "&") : rawQuery);
+}
+
 /// The one value of `name` in `query`, when the query carries it once and it fits `pattern`.
-function single(query: URLSearchParams, name: string, pattern: RegExp): string | undefined {
+function single(query: URLSearchParams | undefined, name: string, pattern: RegExp): string | undefined {
+  if (!query) return undefined;
   const values = query.getAll(name);
   return values.length === 1 && pattern.test(values[0]!) ? values[0] : undefined;
 }
 
-function hints(query: URLSearchParams): { host?: string; name?: string } {
+function hints(query: URLSearchParams | undefined): { host?: string; name?: string } {
+  if (!query) return {};
   const host = single(query, "host", HINT);
   const name = single(query, "name", HINT);
   return { ...(host && { host }), ...(name && { name }) };
@@ -72,18 +82,25 @@ function hints(query: URLSearchParams): { host?: string; name?: string } {
 /// What `href` (a cmux app link or a cmux.com agent link) names, or undefined for any other text.
 export function cmuxLinkTarget(href: string): CmuxLinkTarget | undefined {
   const text = href.trim();
-  if (!text || text.length > MAX_LINK || /\s/.test(text)) return undefined;
-  const split = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(text);
-  if (!split) return undefined;
-  const [, scheme = "", path = "", rawQuery = "", fragment] = split;
-  const query = new URLSearchParams(rawQuery.replace(/&amp;/g, "&"));
-  if (scheme === "https") return webTarget(`https://${path}`, query);
+  if (!text || text.length > MAX_LINK || !text.includes("cmux")) return undefined;
+  const schemeEnd = text.indexOf("://");
+  if (schemeEnd <= 0 || WS_RE.test(text)) return undefined;
+  const scheme = text.slice(0, schemeEnd);
+  const pathStart = schemeEnd + 3;
+  const hashIdx = text.indexOf("#", pathStart);
+  let qIdx = text.indexOf("?", pathStart);
+  if (hashIdx >= 0 && qIdx > hashIdx) qIdx = -1;
+  const pathEnd = qIdx >= 0 ? qIdx : hashIdx >= 0 ? hashIdx : text.length;
+  const path = text.slice(pathStart, pathEnd);
+  const rawQuery = qIdx >= 0 ? text.slice(qIdx + 1, hashIdx >= 0 ? hashIdx : text.length) : "";
+  const fragment = hashIdx >= 0 ? text.slice(hashIdx + 1) : undefined;
+  if (scheme === "https") return webTarget(`https://${path}`, rawQuery);
   if (!SCHEME.test(scheme)) return undefined;
   const parts = path.split("/");
   const [kind, first, second, third] = parts;
   if ((kind === "workspace" || kind === "pane" || kind === "tab") && parts.length === 2) {
     if (!first || !RESOURCE[kind].test(first) || fragment !== undefined) return undefined;
-    const machine = single(query, "machine", MACHINE);
+    const machine = rawQuery ? single(parseQuery(rawQuery), "machine", MACHINE) : undefined;
     return { kind, id: first, ...(machine && { machine }) };
   }
   if (kind === "session" && parts.length === 2 && first && TOKEN.test(first)) {
@@ -96,6 +113,7 @@ export function cmuxLinkTarget(href: string): CmuxLinkTarget | undefined {
   }
   if (kind === "agent" && parts.length === 3 && first && second && fragment === undefined) {
     if (!HARNESS.test(first) || !AGENT_SESSION.test(second)) return undefined;
+    const query = parseQuery(rawQuery);
     return { kind: "agent", harness: first, session: second, ...hints(query), web: false };
   }
   if (kind === "group" && first && GROUP.test(first)) {
@@ -107,8 +125,10 @@ export function cmuxLinkTarget(href: string): CmuxLinkTarget | undefined {
 }
 
 /// A cmux.com agent link: its harness and session, a session alone, or an opaque id.
-function webTarget(base: string, query: URLSearchParams): CmuxLinkTarget | undefined {
-  if (!WEB.test(base)) return undefined;
+function webTarget(base: string, rawQuery: string): CmuxLinkTarget | undefined {
+  if (!rawQuery || !WEB.test(base)) return undefined;
+  const query = parseQuery(rawQuery);
+  if (!query) return undefined;
   const harness = single(query, "harness", HARNESS);
   const session = single(query, "session", AGENT_SESSION);
   const opaque = single(query, "id", OPAQUE);

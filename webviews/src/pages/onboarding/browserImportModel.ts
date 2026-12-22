@@ -102,34 +102,15 @@ export function formatImmersiveCounts(counts?: BrowserImportCounts | null): stri
   return parts.join(" · ");
 }
 
-const NON_BROWSER_IMPORT_IDS = new Set(["chatgpt", "claude", "chatgptclassic"]);
-const NON_BROWSER_IMPORT_NAMES = new Set([
-  "chatgpt",
-  "chatgpt classic",
-  "claude",
-  "capy",
-  "cursor",
-  "discord",
-  "slack",
-  "visual studio code",
-  "vs code",
-  "code",
-  "notion",
-  "linear",
-  "figma",
-  "spotify",
-  "obsidian",
-  "windsurf",
-  "codex",
-  "electron",
-]);
-
-export function isActualWebBrowserRow(row: BrowserImportRow): boolean {
-  const id = (row.browser ?? row.id ?? "").toLowerCase();
-  if (id.startsWith("found.") || NON_BROWSER_IMPORT_IDS.has(id)) return false;
-  const name = row.browserName.trim().toLowerCase();
-  if (NON_BROWSER_IMPORT_NAMES.has(name)) return false;
-  return true;
+/** Show one app icon per browser, in detection order, even with several profiles. */
+export function browserHeaderIcons(rows: readonly BrowserImportRow[], darkTemplateSrcs: ReadonlySet<string>) {
+  const icons = new Map<string, string>();
+  for (const { browserName, icon } of rows) {
+    if (!icon?.src || icon.template || darkTemplateSrcs.has(icon.src) || icons.has(browserName)) continue;
+    icons.set(browserName, icon.src);
+    if (icons.size === 4) break;
+  }
+  return Array.from(icons, ([name, src]) => ({ name, src }));
 }
 
 export interface FanSlot {

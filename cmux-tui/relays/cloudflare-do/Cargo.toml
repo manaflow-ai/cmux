@@ -23,7 +23,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false }
-cmux-remote-protocol = { path = "../../crates/cmux-remote-protocol" }
+cmux-remote-protocol = { path = "../../crates/cmux-remote-protocol", default-features = false }
 hmac = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -51,3 +51,16 @@ unsafe_op_in_unsafe_fn = "deny"
 uninlined_format_args = "warn"
 semicolon_if_nothing_returned = "warn"
 redundant_clone = "warn"
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+
+[profile.dev.package."*"]
+codegen-units = 16

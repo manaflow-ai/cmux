@@ -128,8 +128,10 @@ pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
 /// one names.
 pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Snapshot, Error> {
     limits::validate_encoded(data, limits::MAX_SNAPSHOT_BYTES)?;
-    let root: Value =
+    let mut root: Value =
         serde_json::from_slice(data).map_err(|error| Error::Json(error.to_string()))?;
+    let mut budget = Budget::default();
+    limits::trim_json(&mut root, &mut budget)?;
     let Some(object) = root.as_object() else { return Err(Error::NotASnapshot) };
     let windows = objects(object.get("windows")).unwrap_or_default();
     if windows.len() > limits::MAX_WINDOWS {
@@ -154,8 +156,6 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     }
     let docks: Vec<Option<&Map<String, Value>>> =
         windows.iter().map(|window| window.get("dock").and_then(Value::as_object)).collect();
-    let mut budget = Budget::default();
-    limits::validate_json(&root, &mut budget)?;
     for workspace in &all {
         limits::validate_workspace(workspace, &mut budget)?;
     }
@@ -492,16 +492,16 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
             && binding.get("checkpointId").and_then(Value::as_str) == Some(session)
             && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
     });
-    let hook = binding.filter(|_| matching);
-    let was_running = terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true));
-    let auto_resume = matching
-        && (was_running || normally_ended_claude(terminal, value, kind, hook))
-        && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
+    let local = !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
+    let auto_resume = local
+        && ((matching
+            && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true)))
+            || normally_ended_claude(value, binding, kind, session, terminal));
     let account_directory = value
         .get("launchCommand")
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
-        .or_else(|| hook.and_then(|b| account_directory(b, kind)));
+        .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
     let recorded = text(value, &["workingDirectory", "working_directory"]);
     let launched = value
         .get("launchCommand")
@@ -512,7 +512,7 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
     // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
     // follows Claude's later `cd`s. Other harnesses reopen where they worked.
     let working_directory = if kind == "claude" {
-        hook.and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+        binding.filter(|_| matching).and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
     } else {
         recorded.or(launched)
     };
@@ -525,25 +525,27 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
     })
 }
 
-/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude with no prompt turn
-/// in flight resumes on its own, saved as running or not, when its agent-hook
-/// binding (`hook`, already checked against this session and a local launch)
-/// has auto-resume on. With no turn marker only a saved stop proves the turn
-/// ended. Classic can save a Claude at its prompt as `wasAgentRunning: false`
-/// (a launcher on `PATH`, or a save after the quit stopped it), and relaunched
-/// it anyway; the import does the same.
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude session that ended normally (no prompt turn left, or
+/// no marker and the process already stopped) resumes on its own when its local hook binding names the same
+/// session with automatic resume on. Classic restored these unasked, so an update must too.
 fn normally_ended_claude(
-    terminal: &Map<String, Value>,
     agent: &Map<String, Value>,
+    binding: Option<&Map<String, Value>>,
     kind: &str,
-    hook: Option<&Map<String, Value>>,
+    session: &str,
+    terminal: &Map<String, Value>,
 ) -> bool {
-    let Some(hook) = hook else { return false };
-    let turn_ended = match agent.get("hadActivePromptTurn").and_then(Value::as_bool) {
-        Some(active) => !active,
-        None => terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(false),
-    };
-    kind == "claude" && turn_ended && hook.get("autoResume").and_then(Value::as_bool) == Some(true)
+    let Some(binding) = binding else { return false };
+    let turn = agent.get("hadActivePromptTurn").and_then(Value::as_bool);
+    let running = terminal.get("wasAgentRunning").and_then(Value::as_bool);
+    kind == "claude"
+        && (turn == Some(false) || (turn.is_none() && running == Some(false)))
+        && binding.get("source").and_then(Value::as_str) == Some("agent-hook")
+        && binding.get("kind").and_then(Value::as_str).map(str::trim) == Some("claude")
+        && binding.get("checkpointId").and_then(Value::as_str).map(str::trim)
+            == Some(session.trim())
+        && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
+        && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
 }
 
 /// Classic can retain just the hook binding for a running session or after exit.

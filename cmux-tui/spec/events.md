@@ -1245,8 +1245,8 @@ object{event:"selection-changed",workspace:Id,active:bool,active_workspace:Id|nu
 | since | protocol 12 additive extension; the client echoes `tree-selection-deltas-v1` in `set-client-info` |
 
 Sent to the same subscriber, in place of `tree-changed`, after a
-`workspace.update` of a workspace's title, color or icon (no workspace
-revision). `entity` is the workspace as `list-workspaces` has it when the
+`workspace.update` of a workspace's title, color or icon, or a
+`set-workspace-label` that changes its `label` (no workspace revision). `entity` is the workspace as `list-workspaces` has it when the
 event is written.
 
 ```text

@@ -130,10 +130,6 @@ if [[ "${CMUX_APP_FFI_PERSIST_TARGET:-0}" == 1 ]]; then
   # release never fails for want of a warm cache.
   if persistent="$(fleet_rust_target_dir cmux-app-ffi "" "$crate_dir")" && mkdir -p "$persistent"; then
     export CARGO_TARGET_DIR="$persistent"
-    # A fresh crate makes cargo skip rustc, which then prints no native-static-libs
-    # (a rerun of the same commit): rebuild the top crate every time, as a cold
-    # directory did.
-    touch "$crate_dir/src/lib.rs"
     echo "==> persistent cargo target directory $CARGO_TARGET_DIR" >&2
   else
     echo "warning: no persistent cargo target directory; building cold in $CARGO_TARGET_DIR" >&2
@@ -176,33 +172,192 @@ for entry in "${headers_in[@]}"; do
   printf 'module %s {\n    header "%s"\n    export *\n}\n' "$module" "$(basename "$header")" > "$headers/$module/module.modulemap"
 done
 
-rm -rf "$out_root/slices"
-mkdir -p "$out_root/slices" "$out_root/macos"
-dylibs=() libs=()
+mkdir -p "$out_root/macos"
+built_static_libs=() built_natives=()
+sha256_stdin() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  else
+    echo "error: shasum or sha256sum is required" >&2
+    return 1
+  fi
+}
+
+hash_file_or_absent() {
+  if [[ -f "$1" ]]; then
+    sha256_stdin < "$1"
+  else
+    printf 'absent\n'
+  fi
+}
+
+native_static_libs_key() {
+  local target="$1" static_lib="$2"
+  local rustc_ver profile_env lock_sha toml_sha build_rs_sha toolchain_sha lib_sha
+  rustc_ver="$(cd "$crate_dir" && rustc --version --verbose 2>/dev/null || rustc --version 2>/dev/null || printf 'unknown\n')"
+  profile_env="$(env | LC_ALL=C awk '/^CARGO_PROFILE_RELEASE_/' | LC_ALL=C sort)"
+  lock_sha="$(hash_file_or_absent "$crate_dir/Cargo.lock")"
+  toml_sha="$(hash_file_or_absent "$crate_dir/Cargo.toml")"
+  build_rs_sha="$(hash_file_or_absent "$crate_dir/build.rs")"
+  toolchain_sha="$(hash_file_or_absent "$repo_root/cmux-tui/rust-toolchain.toml")"
+  lib_sha="$(hash_file_or_absent "$static_lib")"
+  printf 'v1\ntarget=%s\nprofile=release\nlto=%s\nprofile_env=%s\nfeatures=%s\ndeployment_target=%s\nrustflags=%s\nencoded_rustflags=%s\ncargo_build_rustflags=%s\nlibsqlite3_flags=%s\nrustc=%s\ntoolchain=%s\ncargo_lock=%s\ncargo_toml=%s\nbuild_rs=%s\nstatic_lib=%s\n' \
+    "$target" \
+    "$lto" \
+    "$profile_env" \
+    "${CMUX_APP_FFI_FEATURES:-}" \
+    "${MACOSX_DEPLOYMENT_TARGET:-}" \
+    "${RUSTFLAGS:-}" \
+    "${CARGO_ENCODED_RUSTFLAGS:-}" \
+    "${CARGO_BUILD_RUSTFLAGS:-}" \
+    "${LIBSQLITE3_FLAGS:-}" \
+    "$rustc_ver" \
+    "$toolchain_sha" \
+    "$lock_sha" \
+    "$toml_sha" \
+    "$build_rs_sha" \
+    "$lib_sha" | sha256_stdin
+}
+
+read_native_static_libs_cache() {
+  local cache_file="$1" expected_key="$2"
+  [[ -r "$cache_file" ]] || return 1
+  local line1="" line2=""
+  {
+    IFS= read -r line1 || return 1
+    IFS= read -r line2 || return 1
+  } < "$cache_file"
+  [[ "$line1" == "key=$expected_key" ]] || return 1
+  [[ "$line2" == native=* ]] || return 1
+  local value="${line2#native=}"
+  [[ -n "$value" ]] || return 1
+  printf '%s\n' "$value"
+}
+
+write_native_static_libs_cache() {
+  local cache_file="$1" key="$2" value="$3"
+  local tmp_file="${cache_file}.tmp.$$.${RANDOM:-0}"
+  if printf 'key=%s\nnative=%s\n' "$key" "$value" > "$tmp_file" 2>/dev/null; then
+    mv -f "$tmp_file" "$cache_file" 2>/dev/null || rm -f "$tmp_file" 2>/dev/null || true
+  else
+    rm -f "$tmp_file" 2>/dev/null || true
+  fi
+}
+
 for target in "${targets[@]}"; do
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   echo "==> cargo build cmux-app-ffi ($target)" >&2
   # --print native-static-libs: the system libraries and frameworks the static
   # library needs, which the dylib's own link names (the app's link did before).
-  # Cargo replays the note from its cache when nothing rebuilds.
+  # When Cargo skips rustc on a warm unchanged build it prints no note, so we
+  # cache the note beside the staticlib keyed on all inputs and only touch
+  # src/lib.rs to re-extract on a cache miss (avoiding a ~100 s fat-LTO relink).
   build_slice() {
-    (cd "$crate_dir" && cargo rustc --lib --locked --release --target "$target" -- --print native-static-libs) 2>&1 \
-      | tee "$work/$target.cargo.log" >&2
+    if [[ -n "${CMUX_APP_FFI_FEATURES:-}" ]]; then
+      (cd "$crate_dir" && cargo rustc --lib --locked --release --features "$CMUX_APP_FFI_FEATURES" --target "$target" -- --print native-static-libs) 2>&1 \
+        | tee "$work/$target.cargo.log" >&2
+    else
+      (cd "$crate_dir" && cargo rustc --lib --locked --release --target "$target" -- --print native-static-libs) 2>&1 \
+        | tee "$work/$target.cargo.log" >&2
+    fi
   }
-  if ! build_slice; then
-    # A kept directory is one per Mac, shared by every runner on it. Every app FFI release
-    # from 07:33Z to 10:53Z on 2026-11-27 failed there on four Macs with
-    # `error[E0463]: can't find crate for cmux_embed_macros` (runs 45966494059, 45978120624,
-    # 45983215588, 45985112967; no input or toolchain change since the green 45959223747),
-    # so the FFI pin sat 336 min behind. A release never fails for want of a warm cache:
-    # build cold in the job's own directory, as before the kept one.
-    [[ "$CARGO_TARGET_DIR" != "$out_root/cargo" ]] || exit 1
-    echo "warning: the build in the kept cargo target directory $CARGO_TARGET_DIR failed; building cold in $out_root/cargo" >&2
-    echo "::warning title=app FFI kept target::the build in $CARGO_TARGET_DIR failed for $target; this release builds cold" >&2
-    export CARGO_TARGET_DIR="$out_root/cargo"
-    build_slice
-  fi
+  run_build_slice() {
+    if ! build_slice; then
+      # A kept directory is one per Mac, shared by every runner on it. Every app FFI release
+      # from 07:33Z to 10:53Z on 2026-11-27 failed there on four Macs with
+      # `error[E0463]: can't find crate for cmux_embed_macros` (runs 45966494059, 45978120624,
+      # 45983215588, 45985112967; no input or toolchain change since the green 45959223747),
+      # so the FFI pin sat 336 min behind. A release never fails for want of a warm cache:
+      # build cold in the job's own directory, as before the kept one.
+      [[ "$CARGO_TARGET_DIR" != "$out_root/cargo" ]] || exit 1
+      echo "warning: the build in the kept cargo target directory $CARGO_TARGET_DIR failed; building cold in $out_root/cargo" >&2
+      echo "::warning title=app FFI kept target::the build in $CARGO_TARGET_DIR failed for $target; this release builds cold" >&2
+      export CARGO_TARGET_DIR="$out_root/cargo"
+      build_slice
+    fi
+  }
+  run_build_slice
+  static_lib="$CARGO_TARGET_DIR/$target/release/$lib_name"
+  native_cache="$CARGO_TARGET_DIR/$target/release/${lib_name}.native-static-libs.cache"
   native="$(sed -n 's/^note: native-static-libs: //p' "$work/$target.cargo.log" | tail -n 1)"
-  [[ -n "$native" ]] || { echo "error: cargo printed no native-static-libs for $target" >&2; exit 1; }
+  if [[ -n "$native" ]]; then
+    if [[ -f "$static_lib" ]]; then
+      cache_key="$(native_static_libs_key "$target" "$static_lib")"
+      write_native_static_libs_cache "$native_cache" "$cache_key" "$native"
+    fi
+  else
+    cache_key=""
+    if [[ -f "$static_lib" ]]; then
+      cache_key="$(native_static_libs_key "$target" "$static_lib")"
+      native="$(read_native_static_libs_cache "$native_cache" "$cache_key" || true)"
+    fi
+    if [[ -n "$native" ]]; then
+      echo "==> reused cached native-static-libs for $target (skipped lib.rs touch / relink)" >&2
+    else
+      echo "==> native-static-libs cache miss for $target; touching src/lib.rs to re-extract" >&2
+      touch "$crate_dir/src/lib.rs"
+      run_build_slice
+      static_lib="$CARGO_TARGET_DIR/$target/release/$lib_name"
+      native_cache="$CARGO_TARGET_DIR/$target/release/${lib_name}.native-static-libs.cache"
+      native="$(sed -n 's/^note: native-static-libs: //p' "$work/$target.cargo.log" | tail -n 1)"
+      [[ -n "$native" ]] || { echo "error: cargo printed no native-static-libs for $target" >&2; exit 1; }
+      if [[ -f "$static_lib" ]]; then
+        cache_key="$(native_static_libs_key "$target" "$static_lib")"
+        write_native_static_libs_cache "$native_cache" "$cache_key" "$native"
+      fi
+    fi
+  fi
+  built_static_libs+=("$static_lib")
+  built_natives+=("$native")
+done
+
+xcframework="$out_root/CCmuxAppFFI.xcframework"
+lib="$out_root/macos/$dylib_name"
+dsym="$out_root/macos/$dylib_name.dSYM"
+xcframework_stamp_file="$out_root/CCmuxAppFFI.xcframework.stamp"
+xcframework_stamp="$(
+  {
+    printf 'v1\ndeploy=%s\ntargets=%s\nfeatures=%s\nscript=%s\nexports=%s\n' \
+      "$MACOSX_DEPLOYMENT_TARGET" \
+      "${targets[*]}" \
+      "${CMUX_APP_FFI_FEATURES:-}" \
+      "$(hash_file_or_absent "${BASH_SOURCE[0]}")" \
+      "$(hash_file_or_absent "$exports")"
+    for entry in "${headers_in[@]}"; do
+      header="${entry%%:*}"; module="${entry##*:}"
+      printf 'header=%s:%s:%s\n' "$module" "$(basename "$header")" "$(hash_file_or_absent "$header")"
+    done
+    i=0
+    for target in "${targets[@]}"; do
+      printf 'slice=%s:%s:%s\n' "$target" "$(hash_file_or_absent "${built_static_libs[$i]}")" "${built_natives[$i]}"
+      i=$((i + 1))
+    done
+  } | sha256_stdin
+)"
+
+if [[ -f "$xcframework/Info.plist" && -f "$lib" && -f "$out_root/macos/$lib_name" && -d "$dsym" \
+      && -f "$xcframework_stamp_file" && "$(cat "$xcframework_stamp_file" 2>/dev/null || true)" == "$xcframework_stamp" ]] \
+  && find "$xcframework" -name "$dylib_name" -type f 2>/dev/null | grep -q .; then
+  echo "==> reused $xcframework (all FFI inputs unchanged)" >&2
+  printf 'built %s\n' "$xcframework"
+  exit 0
+fi
+
+rm -f "$xcframework_stamp_file"
+rm -rf "$out_root/slices"
+mkdir -p "$out_root/slices"
+dylibs=() libs=()
+i=0
+for target in "${targets[@]}"; do
+  static_lib="${built_static_libs[$i]}"
+  native="${built_natives[$i]}"
+  i=$((i + 1))
   # clang links libSystem itself (-lSystem, -lc and -lm are in it).
   native_libs=()
   for one in $native; do case "$one" in -lSystem|-lc|-lm) ;; *) native_libs+=("$one") ;; esac; done
@@ -213,7 +368,7 @@ for target in "${targets[@]}"; do
   # xcframework) for the Linux cross-compile parity check, which builds the same
   # object (scripts/ci/macos-cross.sh ffi).
   clang -target "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" -r -nostdlib \
-    -Wl,-force_load,"$CARGO_TARGET_DIR/$target/release/$lib_name" \
+    -Wl,-force_load,"$static_lib" \
     -Wl,-exported_symbols_list,"$exports" -o "$work/$target.o"
   libtool -static -o "$out_root/slices/$target.a" "$work/$target.o"
   libs+=("$out_root/slices/$target.a")
@@ -224,7 +379,6 @@ for target in "${targets[@]}"; do
     "$work/$target.o" "${native_libs[@]}" -o "$out_root/slices/$target.dylib"
   dylibs+=("$out_root/slices/$target.dylib")
 done
-lib="$out_root/macos/$dylib_name"
 if ((${#dylibs[@]} == 1)); then
   cp -f "${dylibs[0]}" "$lib"
   cp -f "${libs[0]}" "$out_root/macos/$lib_name"
@@ -237,12 +391,13 @@ fi
 # own code. The strip drops the linker's ad hoc signature, and an arm64 Mach-O
 # without one does not load, so it is signed ad hoc again; the release signer
 # (scripts/sign-cmux-bundle.sh) signs it with the app's identity.
-dsym="$out_root/macos/$dylib_name.dSYM"
 rm -rf "$dsym"
 dsymutil "$lib" -o "$dsym"
 strip -x "$lib"
 codesign --force --sign - --timestamp=none "$lib"
-rm -rf "$out_root/CCmuxAppFFI.xcframework"
+rm -rf "$xcframework"
 xcodebuild -create-xcframework -library "$lib" -headers "$headers" -debug-symbols "$dsym" \
-  -output "$out_root/CCmuxAppFFI.xcframework" >/dev/null
-printf 'built %s\n' "$out_root/CCmuxAppFFI.xcframework"
+  -output "$xcframework" >/dev/null
+stamp_tmp="${xcframework_stamp_file}.tmp.$$.${RANDOM:-0}"
+printf '%s\n' "$xcframework_stamp" > "$stamp_tmp" && mv -f "$stamp_tmp" "$xcframework_stamp_file"
+printf 'built %s\n' "$xcframework"

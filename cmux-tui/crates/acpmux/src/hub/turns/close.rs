@@ -309,7 +309,7 @@ impl Hub {
             // Tell watchers after local resolution can no longer find it, while the sessions lock
             // still prevents a fixed-ID replacement from publishing first.
             let _ = self.events.send(HubEvent {
-                session_id: session.id.clone(),
+                session_id: session.id_shared.clone(),
                 record: Arc::new(EventRecord {
                     seq: session.read_meta(|m| m.last_seq) + 1,
                     at: now_ms(),

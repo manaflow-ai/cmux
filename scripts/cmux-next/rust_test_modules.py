@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import threading
 
 # A test-only cfg: `cfg(test)`, or `cfg(all(...))` with `test` as one of its top-level predicates
 # (`cfg(all(test, unix))`); never `any(test, ...)` or `not(test)`, which also compile outside tests.
@@ -52,11 +54,18 @@ class TestModules:
     def __init__(self) -> None:
         self.files: set[str] = set()
         self.folders: set[str] = set()
+        self._dir_cache: dict[str, bool] = {}
+
+    def _add_folder(self, folder: str) -> None:
+        if folder not in self.folders:
+            self.folders.add(folder)
+            if self._dir_cache:
+                self._dir_cache.clear()
 
     def add_file(self, path: str, raw: bytes) -> None:
         """Notes PATH (its bytes RAW): a test-named file's own modules, and its `#[cfg(test)] mod x;`s."""
         if is_test_name(os.path.basename(path)):
-            self.folders.add(module_folder(path))
+            self._add_folder(module_folder(path))
             return
         if b"#[cfg(" in raw and b"mod " in raw:
             self._add_decls(path, raw.decode("utf-8", errors="replace"))
@@ -83,30 +92,61 @@ class TestModules:
             if attr:
                 target = os.path.normpath(os.path.join(here, attr.group("path")))
                 self.files.add(target)
-                self.folders.add(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
+                self._add_folder(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
                 continue
             module = os.path.join(module_folder(path), decl.group("name"))
             self.files.update((module + ".rs", os.path.join(module, "mod.rs")))
-            self.folders.add(module)
+            self._add_folder(module)
 
     def contains(self, path: str) -> bool:
         """True when PATH compiles only in tests (by its name, its parent's cfg, or a test module above it)."""
-        if is_test_name(os.path.basename(path)) or os.path.normpath(path) in self.files:
+        norm = os.path.normpath(path)
+        parent, base = os.path.split(norm)
+        if is_test_name(base) or norm in self.files:
             return True
-        parent = os.path.dirname(os.path.normpath(path))
-        while parent:
-            if parent in self.folders:
-                return True
-            up = os.path.dirname(parent)
-            if up == parent:
-                return False
-            parent = up
-        return False
+        if not self.folders:
+            return False
+        cached = self._dir_cache.get(parent)
+        if cached is not None:
+            return cached
+        cur = parent
+        trail: list[str] = []
+        result = False
+        while cur:
+            hit = self._dir_cache.get(cur)
+            if hit is not None:
+                result = hit
+                break
+            if cur in self.folders:
+                result = True
+                break
+            trail.append(cur)
+            up = os.path.dirname(cur)
+            if up == cur:
+                break
+            cur = up
+        for folder in trail:
+            self._dir_cache[folder] = result
+        return result
+
+
+def _scan_rust_chunk(paths: list[str]) -> tuple[set[str], set[str]]:
+    local = TestModules()
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if b"#[cfg(" in raw and b"mod " in raw:
+            local._add_decls(path, raw.decode("utf-8", errors="replace"))
+    return local.files, local.folders
 
 
 def scan(top: str) -> TestModules:
     """Every test-only file and folder below TOP (a crate, or cmux-tui/crates), read once."""
     modules = TestModules()
+    non_test: list[str] = []
     for dirpath, dirnames, filenames in os.walk(top):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
@@ -114,14 +154,34 @@ def scan(top: str) -> TestModules:
                 continue
             path = os.path.join(dirpath, name)
             if is_test_name(name):
-                modules.add_file(path, b"")
-                continue
-            try:
-                with open(path, "rb") as f:
-                    raw = f.read()
-            except OSError:
-                continue
-            modules.add_file(path, raw)
+                modules._add_folder(module_folder(path))
+            else:
+                non_test.append(path)
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(non_test) >= 512
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_rust_chunk", None) is _scan_rust_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(non_test) + workers * 2 - 1) // (workers * 2))
+            chunks = [non_test[i:i + chunk_size] for i in range(0, len(non_test), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for files, folders in pool.map(_scan_rust_chunk, chunks):
+                    modules.files.update(files)
+                    for folder in folders:
+                        modules._add_folder(folder)
+            return modules
+        except (OSError, ValueError):
+            pass
+    files, folders = _scan_rust_chunk(non_test)
+    modules.files.update(files)
+    for folder in folders:
+        modules._add_folder(folder)
     return modules
 
 
@@ -131,6 +191,9 @@ INLINE_TEST_MOD = re.compile(r"^[ \t]*#\[cfg\(" + _TEST_CFG + r"\)\]\s*\n(?:[ \t
                              r"mod\s+\w+\s*\{", re.MULTILINE)
 _RAW_STRING = re.compile(r'b?r(#*)"')
 _CHAR = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
+_BLOCK_TOK = re.compile(r'//|/\*|b?r(#*)"|"|b?\'|[{}]')
+_BLOCK_COMMENT_TOK = re.compile(r"/\*|\*/")
+_STR_END_TOK = re.compile(r'\\.|"', re.S)
 
 
 def _block_end(text: str, open_brace: int) -> int | None:
@@ -138,47 +201,55 @@ def _block_end(text: str, open_brace: int) -> int | None:
     (None when it never closes)."""
     depth, i, n = 0, open_brace, len(text)
     while i < n:
-        c = text[i]
-        if c == "/" and text.startswith("//", i):
-            nl = text.find("\n", i)
-            i = n if nl < 0 else nl
-            continue
-        if c == "/" and text.startswith("/*", i):
-            nested, i = 1, i + 2
-            while i < n and nested:
-                if text.startswith("/*", i):
-                    nested, i = nested + 1, i + 2
-                elif text.startswith("*/", i):
-                    nested, i = nested - 1, i + 2
-                else:
-                    i += 1
-            continue
-        if c in "rb" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            raw = _RAW_STRING.match(text, i)
-            if raw:
-                close = text.find('"' + raw.group(1), raw.end())
-                if close < 0:
-                    return None
-                i = close + 1 + len(raw.group(1))
-                continue
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-            continue
-        if c == "'" or (c == "b" and text.startswith("b'", i)):
-            char = _CHAR.match(text, i)
-            if char:
-                i = char.end()
-                continue
-        if c == "{":
+        m = _BLOCK_TOK.search(text, i)
+        if not m:
+            return None
+        tok = m.group(0)
+        s = m.start()
+        if tok == "{":
             depth += 1
-        elif c == "}":
+            i = m.end()
+        elif tok == "}":
             depth -= 1
             if depth == 0:
-                return i + 1
-        i += 1
+                return m.end()
+            i = m.end()
+        elif tok == "//":
+            nl = text.find("\n", s)
+            i = n if nl < 0 else nl + 1
+        elif tok == "/*":
+            nested = 1
+            pos = m.end()
+            while nested:
+                cm = _BLOCK_COMMENT_TOK.search(text, pos)
+                if not cm:
+                    return None
+                nested += 1 if cm.group(0) == "/*" else -1
+                pos = cm.end()
+            i = pos
+        elif tok == '"':
+            pos = m.end()
+            while True:
+                sm = _STR_END_TOK.search(text, pos)
+                if not sm:
+                    return None
+                pos = sm.end()
+                if sm.group(0) == '"':
+                    break
+            i = pos
+        elif tok[-1] == '"':  # b?r(#*)"
+            if s > 0 and (text[s - 1].isalnum() or text[s - 1] == "_"):
+                # Preceded by an identifier char, so not a raw string: fall through to the quote.
+                i = m.end() - 1
+                continue
+            hashes = m.group(1)
+            close = text.find('"' + hashes, m.end())
+            if close < 0:
+                return None
+            i = close + 1 + len(hashes)
+        else:  # ' or b'
+            char = _CHAR.match(text, s)
+            i = char.end() if char else s + 1
     return None
 
 

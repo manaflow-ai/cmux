@@ -20,24 +20,29 @@ import enum CmuxNextBrowser.TerminalLinkTarget
     /// thread as the app's file check is.
     final class Opens: TerminalSessionDelegate {
         var texts: [String] = []
+        /// Which texts the link filter takes (the app's: a file or a commit that exists).
+        let isLink: TerminalLinkCheck
+        init(isLink: @escaping TerminalLinkCheck = { _, _ in true }) { self.isLink = isLink }
+
         func terminalSession(_ session: TerminalSession, openLink text: String) -> Bool {
             texts.append(text)
             return true
         }
 
         func terminalSessionLinkCheck(_ session: TerminalSession) -> TerminalLinkCheck? {
-            { _, _ in true }
+            isLink
         }
     }
 
     final class Harness {
         let io = ScriptedTerminalIO()
         let session: TerminalSession
-        let opens = Opens()
+        let opens: Opens
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320), styleMask: [.borderless],
                               backing: .buffered, defer: false)
 
-        @MainActor init(focused: Bool = true) throws {
+        @MainActor init(focused: Bool = true, isLink: @escaping TerminalLinkCheck = { _, _ in true }) throws {
+            opens = Opens(isLink: isLink)
             _ = NSApplication.shared
             _ = GhosttyRuntime.shared
             session = TerminalSession(io: io)
@@ -188,6 +193,89 @@ import enum CmuxNextBrowser.TerminalLinkTarget
         try await h.hover(10, 1)
         h.session.clickLinkForTesting(column: 10, row: 1)
         #expect(h.opens.texts == [url, url])
+    }
+
+    /// Aziz, 2026-12-21: Claude Code breaks a long backticked path at the right edge itself
+    /// (`…/reports/composer-ov` over `ernight-claude/index.html`, captured from Claude Code
+    /// 2.1.353), and neither piece names a file: Cmd-hover underlined nothing and Cmd-click
+    /// opened nothing. The joined path is a link when the link filter finds it, from either row.
+    @Test func aPathTheProgramBrokeOntoTwoRowsOpensWholeFromEitherRow() async throws {
+        let path = "/Users/me/Development/reports/composer-overnight-claude/index.html"
+        let h = try Harness(isLink: { text, _ in text == path })
+        defer { h.close() }
+        let split = 40, start = h.columns - split + 1
+        let first = String(path.prefix(split)), second = String(path.dropFirst(split))
+        try await h.output("\u{1b}[1mReport:\u{1b}[22m\u{1b}[\(start)G\u{1b}[38;2;177;185;249m\(first)\r\n\u{1b}[2C\(second)\u{1b}[39m and see\r\n",
+                           showing: "and see")
+        try await h.hover(4, 1)
+        try await h.wait { h.session.linkPointerStateForTesting.wrapped != nil }
+        #expect(h.session.linkPointerStateForTesting.wrapped == path, "the second row's piece found no whole path")
+        #expect(h.session.linkPointerStateForTesting.pointingHand)
+        h.session.clickLinkForTesting(column: 4, row: 1)
+        try await h.hover(h.columns - 3, 0)
+        try await h.wait { h.session.linkPointerStateForTesting.wrapped != nil }
+        h.session.clickLinkForTesting(column: h.columns - 3, row: 0)
+        #expect(h.opens.texts == [path, path])
+    }
+
+    /// A path broken at the edge whose joined text names no file stays text: the pieces are
+    /// not glued into a link that opens nothing.
+    @Test func aBrokenPathThatNamesNoFileIsNoLink() async throws {
+        let h = try Harness(isLink: { _, _ in false })
+        defer { h.close() }
+        let path = "/Users/me/Development/reports/nowhere-at-all/index.html"
+        let split = 40, start = h.columns - split + 1
+        try await h.output("Report:\u{1b}[\(start)G\(path.prefix(split))\r\n\u{1b}[2C\(path.dropFirst(split)) and see\r\n", showing: "and see")
+        try await h.hover(4, 1)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(h.session.linkPointerStateForTesting.wrapped == nil)
+        h.session.clickLinkForTesting(column: 4, row: 1)
+        #expect(h.opens.texts.isEmpty)
+    }
+
+    /// Aziz, 2026-12-21: a commit hash Claude Code prints (`6b3e2bb`, lavender inline code) is
+    /// a link when the link filter finds the commit; Cmd-click opens it (the app resolves it to
+    /// the commit's forge page). A hex word the filter does not take, and a number, stay text.
+    @Test func aCommitHashOpensWhenTheFilterFindsTheCommit() async throws {
+        let h = try Harness(isLink: { text, _ in text == "6b3e2bb" })
+        defer { h.close() }
+        try await h.output("it ran at \u{1b}[38;2;177;185;249m6b3e2bb\u{1b}[39m, then deadbee and 2026122\r\n", showing: "2026122")
+        try await h.hover(12, 0)
+        try await h.wait { h.session.linkPointerStateForTesting.wrapped != nil }
+        #expect(h.session.linkPointerStateForTesting.wrapped == "6b3e2bb")
+        #expect(h.session.linkPointerStateForTesting.pointingHand)
+        h.session.clickLinkForTesting(column: 12, row: 0)
+        #expect(h.opens.texts == ["6b3e2bb"])
+        for column in [26, 39] {
+            try await h.hover(column, 0)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(h.session.linkPointerStateForTesting.wrapped == nil, "column \(column) became a link")
+        }
+    }
+
+    /// A hash that ends in the last column above a row of prose (the program's own wrap): the
+    /// join of the two rows is no link, and the hash on its own row still is one.
+    @Test func aHashAtTheRightEdgeAboveProseOpens() async throws {
+        let h = try Harness(isLink: { text, _ in text == "6b3e2bb" })
+        defer { h.close() }
+        let start = h.columns - 7
+        try await h.output("\u{1b}[1;\(start + 1)H6b3e2bb\u{1b}[2;1Hthen more prose\r\n", showing: "prose")
+        try await h.hover(start + 3, 0)
+        try await h.wait { h.session.linkPointerStateForTesting.wrapped != nil }
+        #expect(h.session.linkPointerStateForTesting.wrapped == "6b3e2bb")
+        h.session.clickLinkForTesting(column: start + 3, row: 0)
+        #expect(h.opens.texts == ["6b3e2bb"])
+    }
+
+    /// An OSC 8 link whose label is a hash (Claude Code may link a hash to its commit page):
+    /// the click opens the program's link, not the hash.
+    @Test func aHashLabellingAnOSC8LinkOpensThatLink() async throws {
+        let h = try Harness()
+        defer { h.close() }
+        try await h.output("at \u{1b}]8;;https://github.com/o/r/commit/6b3e2bb0\u{7}6b3e2bb\u{1b}]8;;\u{7} done\r\n", showing: "done")
+        try await h.hover(5, 0)
+        h.session.clickLinkForTesting(column: 5, row: 0)
+        #expect(h.opens.texts == ["https://github.com/o/r/commit/6b3e2bb0"])
     }
 
     /// Leo, 2026-11-24: "sometimes the highlights in terminal just float and dont move when i
