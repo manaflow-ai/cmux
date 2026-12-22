@@ -66,6 +66,39 @@ struct SidebarMetalTemplatesTests {
         #expect(metal.counters.templatesRetaken - retaken >= first / 2, "the rows brought in made views instead of taking the ones that left")
     }
 
+    /// The rows a scroll from the top brings in before any row leaves the reach take the spares made while the list
+    /// idled, and draw as rows given new views do. Regression: each made a view and laid it out from nothing in the
+    /// fling's first frames (n50 over-list fling on cmux19: 7 views made, CPU p95 old 14.0 ms, Metal 22.9).
+    @Test func theRowsAScrollBringsInFirstTakeSparesMadeWhileIdle() throws {
+        let run = Run(metal: true, height: 520, nodes: Run.fixture(loose: 50))
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        func frame() -> Data? {
+            metal.flush()
+            return metal.view.surface.renderImage().flatMap { $0.dataProvider?.data as Data? }
+        }
+        metal.matchOverscan()
+        _ = try #require(frame(), "the Metal list rendered no frame")
+        var turns = 0
+        while turns < 40, metal.stockSpare() { turns += 1 }
+        #expect(metal.templates.spareCount > 0, "an idle list made no spares for the rows below the reach")
+        #expect(!metal.stockSpare(), "the list still wanted spares after \(turns) idle turns")
+        let made = metal.counters.templatesMade, taken = metal.templates.sparesTaken
+        run.scroll(toY: SidebarMetalList.spareBand)
+        let scrolled = try #require(frame(), "no frame after the scroll")
+        print("METALSPARES stocked=\(turns) taken=\(metal.templates.sparesTaken - taken) made=\(metal.counters.templatesMade - made)")
+        #expect(metal.view.engine.lastFrame.blankRows == 0, "the scroll drew a row blank")
+        #expect(metal.counters.templatesMade == made, "rows the scroll brought in made views with spares held")
+        #expect(metal.templates.sparesTaken > taken, "no row the scroll brought in took a spare")
+
+        metal.looks.removeAll()
+        metal.lineLooks.removeAll()
+        metal.templates.removeAll()
+        metal.view.engine.invalidateAllRows()
+        let fresh = try #require(frame(), "no frame with nothing kept")
+        #expect(fresh == scrolled, "rows drawn from spares do not draw as rows given new views do")
+    }
+
     /// A hover a scroll moved under a still pointer draws as the list's views take it: at once, with no marquee.
     /// Regression: a template sits on the Metal list's shelf and is configured in the Metal frame, after the scroll's
     /// tick, so its `hoverChanged` found no list and no scroll, and started a marquee (and a synchronous layout) on every

@@ -12,9 +12,18 @@ import AppKit
 /// of rows): past it, the least recently drawn one of the class, free or not.
 @MainActor final class SidebarMetalTemplates {
     static let limit = 96
+    /// Spare views held at most (`stock`), all classes together.
+    static let spareLimit = 16
 
     /// Views made, kept for their own row, and taken from another row.
     private(set) var made = 0, kept = 0, retaken = 0
+    /// Spare views made while the list idled, and rows that took one instead of a new view.
+    private(set) var sparesMade = 0, sparesTaken = 0
+    /// Whether the rows near the reach may want spares (`SidebarMetalList.stockSpare`): set by a change or a scroll,
+    /// cleared when a look finds none wanted, so an idle turn with nothing to make reads only this.
+    var restock = true
+
+    private var spares: [ObjectIdentifier: [SidebarRowView]] = [:]
 
     private var views: [SidebarRowKey: SidebarRowView] = [:]
     private var lastUse: [SidebarRowKey: Int] = [:]
@@ -48,6 +57,17 @@ import AppKit
             retake(view)
             return view
         }
+        // A spare made while the list idled, laid out once already: a fling's first frames made a view for each row
+        // they brought in before any row left the reach (n50 over-list fling on cmux19: 7 views made, CPU p95 old
+        // 14.0 ms, Metal 22.9; the same fling with the views made, 15.4).
+        if let spare = spares[ObjectIdentifier(rowClass)]?.popLast() {
+            spare.isHidden = false
+            views[key] = spare
+            sparesTaken += 1
+            restock = true
+            retake(spare)
+            return spare
+        }
         if full {
             if let (from, _) = lastUse.min(by: { $0.value < $1.value }) {
                 views.removeValue(forKey: from)?.removeFromSuperview()
@@ -60,10 +80,30 @@ import AppKit
         return view
     }
 
+    /// Spare views held, all classes together.
+    var spareCount: Int { spares.values.reduce(0) { $0 + $1.count } }
+
+    /// How many views of `rowClass` a row with none could take now: its spares, and the views whose row is `free`.
+    func available(_ rowClass: SidebarRowView.Type, free: (SidebarRowKey) -> Bool) -> Int {
+        let held = spares[ObjectIdentifier(rowClass)]?.count ?? 0
+        return held + views.count(where: { type(of: $0.value) == rowClass && free($0.key) })
+    }
+
+    /// Holds `view` (on the shelf, laid out once) for the next row of its class that has no view and none free; hidden,
+    /// so commits skip its layers meanwhile.
+    func stock(_ view: SidebarRowView) {
+        view.isHidden = true
+        spares[ObjectIdentifier(type(of: view)), default: []].append(view)
+        sparesMade += 1
+    }
+
     /// Every view out of the shelf (the Metal list detached).
     func removeAll() {
         for view in views.values { view.removeFromSuperview() }
+        for view in spares.values.joined() { view.removeFromSuperview() }
         views.removeAll()
+        spares.removeAll()
         lastUse.removeAll()
+        restock = true
     }
 }

@@ -12,6 +12,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
     let base: SidebarListBenchSubject
     private var engineSeen = ListEngineCounters()
     private var deferredSeen = 0
+    private var sparesSeen = (made: 0, taken: 0)
 
     /// The Metal subject over `base`'s list, or nil when that list draws with views.
     public static func wrapping(_ base: SidebarListBenchSubject) -> SidebarMetalListBenchSubject? {
@@ -91,6 +92,10 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.templatesKept"] = Double(own.templatesKept)
         counters["metal.templatesRetaken"] = Double(own.templatesRetaken)
         counters["metal.templatesMade"] = Double(own.templatesMade)
+        counters["metal.sparesMade"] = Double(metal.templates.sparesMade - sparesSeen.made)
+        counters["metal.sparesTaken"] = Double(metal.templates.sparesTaken - sparesSeen.taken)
+        counters["metal.sparesHeld"] = Double(metal.templates.spareCount)
+        sparesSeen = (metal.templates.sparesMade, metal.templates.sparesTaken)
         let engine = metal.view.engine.counters
         counters["metal.engine.rowsLaidOut"] = Double(engine.rowsLaidOut - engineSeen.rowsLaidOut)
         counters["metal.engine.syncLayouts"] = Double(engine.syncLayouts - engineSeen.syncLayouts)

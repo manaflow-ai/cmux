@@ -48,6 +48,7 @@ extension SidebarMetalList {
     /// walked the window's layers a second time each frame (n500 stream on cmux19: its display cycle 1,114 samples
     /// against 465 for today's views; CPU p95 old 5.2 ms, Metal 11.7).
     func drawAhead() {
+        stockSparesWhenIdle()
         guard view.surface.wantsFrame else { return }
         matchOverscan()
         counters.rowsDrawnAhead += view.engine.layOutVisible()
