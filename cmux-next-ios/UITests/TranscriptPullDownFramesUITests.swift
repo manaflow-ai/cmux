@@ -121,7 +121,7 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
             let reach = Swift.min(drag.asked, 200) * 0.8
             XCTAssertGreaterThanOrEqual(drag.field, reach, "\(tag) \(gesture.rawValue): the composer moved \(drag.field) of \(drag.asked) pt")
             XCTAssertGreaterThanOrEqual(drag.stack, reach, "\(tag) \(gesture.rawValue): the messages' edge moved \(drag.stack) of \(drag.asked) pt")
-            XCTAssertLessThanOrEqual(drag.apart, 24, "\(tag) \(gesture.rawValue): the composer and the messages' edge came \(drag.apart) pt apart")
+            XCTAssertLessThanOrEqual(drag.apart, 1, "\(tag) \(gesture.rawValue): the composer and the messages' edge came \(drag.apart) pt apart")
             attach(app, "\(tag)-\(gesture.rawValue)")
 
             XCTAssertGreaterThan(report.pullFrames, 0, "\(tag) \(gesture.rawValue): no drag reached the messages")
