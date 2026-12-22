@@ -21,6 +21,7 @@ default = ["full"]
 # Enrollment identity reader (`pairing::EnrolledIdentity`), skipping reqwest, tokio,
 # tokio-tungstenite, cmux-egress, tar, flate2, and cmux-signed-envelope (`aws-lc-rs`).
 pairing-identity = [
+    "cmux-server-core/signing",
     "dep:base64",
     "dep:url",
     "dep:x25519-dalek",
@@ -63,7 +64,7 @@ cmux-json = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 cmux-build-space = { workspace = true, optional = true }
 cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false, optional = true }
-cmux-server-core = { path = "../cmux-server-core" }
+cmux-server-core = { path = "../cmux-server-core", default-features = false }
 cmux-signed-envelope = { workspace = true, optional = true }
 # Shared elapsed authority budgets; cmux-link has no server dependency.
 cmux-link = { path = "../cmux-link", default-features = false, optional = true }
@@ -84,7 +85,7 @@ tokio = { version = "1", default-features = false, features = ["io-util", "macro
 tokio-tungstenite = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }
-zeroize = { workspace = true, optional = true }
+zeroize = { version = "1", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
