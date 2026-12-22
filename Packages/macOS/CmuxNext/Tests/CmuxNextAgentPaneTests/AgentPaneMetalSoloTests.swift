@@ -105,6 +105,38 @@ struct AgentPaneMetalSoloTests {
         }
     }
 
+    /// A page that waits out of the window for its first frame leaves Metal's rect uncovered already, where it will be once
+    /// the page is back: its window came back whole and showed its empty view over the transcript for a frame (verify on
+    /// 26550e7, at every relaunch).
+    @Test func aPageHeldOutOfTheWindowLeavesMetalsRectForItsReturn() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Self.with(Self.store(file: file), prototype: true) {
+            let (pane, side, _) = try Self.pane()
+            pane.frame = Self.frame
+            let home = pane.topBar.pageFrame(in: pane.bounds)
+            pane.pageContent.frame = AgentPaneMetalSide.split(pane, home)
+            let shown = pane.metalNativeRects(in: pane.pageContent)
+            #expect(shown == [pane.pageContent.convert(side.view.frame, from: pane)])
+            pane.holdsPageAway = true
+            pane.pageContent.frame = pane.heldPageFrame(of: home)
+            #expect(!pane.pageContent.frame.intersects(pane.bounds))
+            #expect(pane.metalNativeRects(in: pane.pageContent) == shown)
+        }
+    }
+
+    /// A tab opens over the stack it was closed with (a long draft's too), and one not seen yet over the newest.
+    @Test func aTabOpensOverTheStackItWasClosedWith() throws {
+        let suite = "metal-stacks-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(AgentPaneMetalStackHeights(defaults: defaults).height(tab: "a") == 88)
+        AgentPaneMetalStackHeights(defaults: defaults).remember(168, tab: "a")
+        AgentPaneMetalStackHeights(defaults: defaults).remember(108, tab: "b")
+        let next = AgentPaneMetalStackHeights(defaults: defaults)
+        #expect(next.height(tab: "a") == 168 && next.height(tab: "b") == 108 && next.height(tab: "c") == 108)
+    }
+
     /// The action flips a laid-out pane: side by side gives the page its left half back with its transcript shown and
     /// Metal the right half; again, Metal only. Each pick is in the store, and its file, which the next launch reads.
     @Test(.timeLimit(.minutes(1)))

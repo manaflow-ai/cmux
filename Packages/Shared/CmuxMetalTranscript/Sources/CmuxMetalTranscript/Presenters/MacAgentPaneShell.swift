@@ -31,7 +31,7 @@ extension MacAgentPanePresenter {
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
         if hasOutput {
-            let copy = CGRect(x: col.right - 27, y: cardTop + 14, width: 16, height: 16), wrap = copy.offsetBy(dx: -34, dy: 0)
+            let copy = CGRect(x: col.right - 27, y: cardTop + 14, width: 16, height: 16), wrap = copy.offsetBy(dx: -26, dy: 0)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))

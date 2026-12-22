@@ -92,7 +92,7 @@ extension MacAgentPanePresenter {
             button(copy, icon: "action.copy", color: .codeActions, action: "copy-code", name: "Copy")
             // Wrap lines on is the glyph at full ink (`aria-pressed`), never a fill.
             if !shape.plain {
-                button(copy.offsetBy(dx: shape.headed ? -34 : -26, dy: 0), icon: "text.wrap",
+                button(copy.offsetBy(dx: -26, dy: 0), icon: "text.wrap",
                        color: wraps ? .text : .codeActions, action: "wrap", name: "Wrap lines")
             }
         }

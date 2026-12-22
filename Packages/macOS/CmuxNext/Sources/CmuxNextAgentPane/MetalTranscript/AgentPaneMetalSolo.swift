@@ -13,16 +13,12 @@ import ObjectiveC
 /// (``AgentPaneView/metalNativeRects(in:)``), so every scroll, click, drag and selection there is Metal's.
 ///
 /// The stack's top is the page's report (`pane.toastAvoidance`, the box the toasts keep clear of); before a page reports
-/// one, the last height any page reported this launch, else ``stackGuess``.
+/// one, the height its tab's last had (``AgentPaneMetalStackHeights``).
 @MainActor
 final class AgentPaneMetalSolo {
     private static var key: UInt8 = 0
     /// `data-metal-transcript` on the page's `<html>`: `solo` hides React's transcript, `split` shows it.
     static let attribute = "metal-transcript"
-    /// The bottom stack's height, points, before any page reported one: a composer card and its quiet row.
-    static let stackGuess: CGFloat = 108
-    /// The newest stack height a page reported, any pane: a pane whose page has not reported yet starts from it.
-    private static var lastStack: CGFloat?
     /// Space kept above a prompt Previous and Next Turn step to, as the page's thread minimap leaves it.
     static let promptInset = 16.0
 
@@ -60,7 +56,7 @@ final class AgentPaneMetalSolo {
         watchLayout()
         guard isOn else { return AgentPaneMetalResize.half(of: frame, current: current) }
         state(of: pane).frame = frame
-        let rect = transcript(in: frame, stackTop: stackTop(pane, in: frame), flipped: pane.isFlipped)
+        let rect = transcript(in: frame, stack: stackHeight(pane, in: frame), flipped: pane.isFlipped)
         guard rect.width >= AgentPaneMetalResize.minimum, rect.height >= AgentPaneMetalResize.minimum, rect != current else { return nil }
         return rect
     }
@@ -84,28 +80,24 @@ final class AgentPaneMetalSolo {
         pane.applyNativeRects()
     }
 
-    /// `frame` above the stack whose top edge is at `stackTop` (nil: not reported, the remembered height or the guess),
-    /// in a view `flipped` or not.
-    static func transcript(in frame: NSRect, stackTop: CGFloat?, flipped: Bool) -> NSRect {
-        let height = lastStack ?? stackGuess
-        let top = min(max(stackTop ?? (flipped ? frame.maxY - height : frame.minY + height), frame.minY), frame.maxY)
-        return flipped ? NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: top - frame.minY)
-            : NSRect(x: frame.minX, y: top, width: frame.width, height: frame.maxY - top)
+    /// `frame` above a bottom stack `stack` tall, in a view `flipped` or not.
+    static func transcript(in frame: NSRect, stack: CGFloat, flipped: Bool) -> NSRect {
+        let height = max(0, frame.height - max(0, stack))
+        return NSRect(x: frame.minX, y: flipped ? frame.minY : frame.maxY - height, width: frame.width, height: height)
     }
 
-    /// The page's bottom stack's top edge in the pane for a page at `frame`, from its last report; while the page is held
-    /// away (its report is of where it was) or has not reported, from the height it last had.
-    private static func stackTop(_ pane: AgentPaneView, in frame: NSRect) -> CGFloat? {
-        let state = state(of: pane)
+    /// How tall the page's bottom stack is for a page at `frame`, from its last report; while the page is held away (its
+    /// report is of where it was) or has not reported, what it last was.
+    private static func stackHeight(_ pane: AgentPaneView, in frame: NSRect) -> CGFloat {
+        let state = state(of: pane), kept = AgentPaneMetalStackHeights()
         if !pane.holdsPageAway, let box = pane.model.toastAvoidance, box.rect.height > 0 {
             let rect = AgentPaneView.sessionInfoOverlayRect(box.rect, page: frame, zoom: pane.pageBoxZoom(box.zoom), flipped: pane.isFlipped)
             let height = pane.isFlipped ? frame.maxY - rect.minY : rect.maxY - frame.minY
+            if state.stackHeight != height { kept.remember(height, tab: pane.model.tabKey()) }
             state.stackHeight = height
-            lastStack = height
-            return pane.isFlipped ? rect.minY : rect.maxY
+            return height
         }
-        guard let height = state.stackHeight else { return nil }
-        return pane.isFlipped ? frame.maxY - height : frame.minY + height
+        return state.stackHeight ?? kept.height(tab: pane.model.tabKey())
     }
 
     /// Tells the page whether its transcript shows: a page-host page keeps it on every later document.
@@ -217,7 +209,10 @@ extension AgentPaneView {
         #if DEBUG || CMUX_BENCH_HOOKS
         guard AgentPaneMetalSolo.isOn, let side = AgentPaneMetalSide.side(of: self, create: false), side.on,
               side.view.superview === self, !side.view.isHidden else { return [] }
-        return [page.convert(side.view.frame, from: self)]
+        // A page held out of the window leaves the rect Metal has over it once it is back: left for then, the page's window
+        // came back whole and showed its empty view over the transcript for a frame (verify on 26550e7).
+        let home = holdsPageAway ? topBar.pageFrame(in: bounds) : page.frame
+        return [page.convert(side.view.frame.offsetBy(dx: page.frame.minX - home.minX, dy: page.frame.minY - home.minY), from: self)]
         #else
         return []
         #endif
