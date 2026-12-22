@@ -46,6 +46,25 @@ final class TabZoomStressUITests: XCTestCase {
     /// S safari with the `still` transition: Safari's curves with no settle on the grid (no scale,
     /// no blur). A control for the render server's own cost: the grid's blur changes radius every
     /// frame, so the render server blurs the whole grid again on each one.
+    /// The recorder's floor under S: the app runs the S fixture under a window where one square
+    /// crosses the screen at a constant speed on the render server (`RecorderFloor`), for six 30 s
+    /// windows. The recording's gaps in them are the recorder's and the host's, not the app's.
+    @MainActor func testStressRecorderFloor() {
+        fixture = .stress
+        shape = "safari"
+        extraEnv = ["CMUX_TABS_RECORDER_FLOOR": "1"]
+        launch(appearance: "light")
+        defer { app.terminate() }
+        guard openStrip() else { return }
+        tap(tabsPoint)
+        pause(2)
+        for seg in 0..<6 {
+            let start = Date().timeIntervalSince1970
+            pause(30)
+            print("TABZOOM_RECFLOOR {\"seg\":\(seg),\"wallStart\":\(start),\"wallEnd\":\(Date().timeIntervalSince1970)}")
+        }
+    }
+
     @MainActor func testStressSafariStill() {
         launchArguments = ["-tabs-transition", "still"]
         bench(.stress, shape: "safari", appearance: "light")
@@ -233,6 +252,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var withoutEnv: [String] = []
     /// Launch arguments added to this launch (`testStressSafariStill`).
     private var launchArguments: [String] = []
+    /// Environment added to this launch (`testStressRecorderFloor`).
+    private var extraEnv: [String: String] = [:]
     private var results: [Result] = []
     private var consumed = 0
     private var tabsPoint = CGPoint.zero
@@ -426,6 +447,7 @@ final class TabZoomStressUITests: XCTestCase {
             env["CMUX_MOBILE_MOCK_COLD_TABS"] = "6"
         }
         for key in withoutEnv { env[key] = nil }
+        env.merge(extraEnv) { _, new in new }
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance, "-devswitch.tabs.cardShape", shape] + launchArguments

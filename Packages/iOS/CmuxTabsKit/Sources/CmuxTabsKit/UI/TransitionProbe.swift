@@ -221,6 +221,46 @@ final class RenderFrameClock: NSObject, @unchecked Sendable {
     func cancel() { _ = stop() }
 }
 
+/// A bench's recorder floor (`CMUX_TABS_RECORDER_FLOOR=1`): from the first zoom on, a window over the
+/// app shows one plain square crossing the screen at a constant 120 pt/s on the render server
+/// (a linear `CABasicAnimation`), and nothing else. Every frame the render server composites moves it
+/// by 2 pt, so a screen recording that misses a frame of it measures the recorder and the host, not
+/// the app; the app keeps running its fixture underneath, at the same load.
+@MainActor
+enum RecorderFloor {
+    static let enabled = ProcessInfo.processInfo.environment["CMUX_TABS_RECORDER_FLOOR"] == "1"
+    private static var window: UIWindow?
+
+    static func showIfAsked() {
+        guard enabled, window == nil,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = .alert + 100
+        w.isUserInteractionEnabled = false
+        w.accessibilityElementsHidden = true
+        let root = UIViewController()
+        root.view.backgroundColor = .black
+        w.rootViewController = root
+        w.isHidden = false
+        let bounds = w.bounds
+        let side: CGFloat = 40
+        let square = CALayer()
+        square.backgroundColor = UIColor.white.cgColor
+        square.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        square.position = CGPoint(x: side, y: bounds.midY)
+        root.view.layer.addSublayer(square)
+        let move = CABasicAnimation(keyPath: "position.x")
+        move.fromValue = side
+        move.toValue = bounds.width - side
+        move.duration = Double(bounds.width - 2 * side) / 120
+        move.autoreverses = true
+        move.repeatCount = .infinity
+        move.timingFunction = CAMediaTimingFunction(name: .linear)
+        square.add(move, forKey: "floor")
+        window = w
+    }
+}
+
 /// Frame times of a grid reflow after a close (a card's ✕ or a swipe), on its own display link:
 /// from the close's input, through the first frame the grid moves in, to the reflow's end.
 @MainActor

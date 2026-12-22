@@ -199,6 +199,7 @@ final class TabZoomDriver {
         let clock = RenderFrameClock()
         clock.start()
         renderClock = clock
+        RecorderFloor.showIfAsked()
     }
     #endif
 
