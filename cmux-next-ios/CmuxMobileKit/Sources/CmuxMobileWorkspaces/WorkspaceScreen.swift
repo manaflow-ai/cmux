@@ -546,16 +546,7 @@ struct WorkspaceHostBar: ViewModifier {
                 }
                 let showsMore = showsGrid && !source.isSelectingTabs
                 let showsTabs = !showsGrid && !stripOwnsButtons
-                if #available(iOS 26.4, *) {
-                    // Both items are the bar's for the screen's life, and the tap that opens or
-                    // leaves the grid only shows one and hides the other: declared in turn, the
-                    // tap made the More item and built its menu's rows in the turn that starts the
-                    // zoom, before its first frame (10 to 20 ms of it on a simulator under load).
-                    ToolbarItem(placement: .topBarTrailing) { moreMenu(model) }
-                        .hidden(!showsMore)
-                    ToolbarItem(placement: .topBarTrailing) { tabsButton }
-                        .hidden(!showsTabs)
-                } else if showsMore {
+                if showsMore {
                     ToolbarItem(placement: .topBarTrailing) { moreMenu(model) }
                 } else if showsTabs {
                     ToolbarItem(placement: .topBarTrailing) { tabsButton }
