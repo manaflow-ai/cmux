@@ -79,7 +79,7 @@ import UIKit
 
     /// Diagnostic: which page stays held, for how long, and what of it outlives the window and the store.
     @Test func diagWhichPageIsHeld() async throws {
-        for round in 0 ..< 4 {
+        for round in 0 ..< 6 {
             var store: AppStore? = AppStore.mock(tabMemory: .inMemory())
             let path = Path()
             let canaries = Canaries()
@@ -115,6 +115,25 @@ import UIKit
                 for source in sources { source.openWorkspace = nil }
                 for _ in 0 ..< 50 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
                 steps.append("sourceLetGo \(canaries.mask)")
+                FirstResponderProbe.found = nil
+                UIApplication.shared.sendAction(#selector(UIResponder.diagReportFirstResponder), to: nil, from: nil, for: nil)
+                var chain: [String] = []
+                var r: UIResponder? = FirstResponderProbe.found
+                while let x = r, chain.count < 40 { chain.append("\(type(of: x))"); r = x.next }
+                steps.append("firstResponder \(chain.prefix(3).joined(separator: ">"))...\(chain.suffix(4).joined(separator: ">")) len \(chain.count)")
+                steps.append("windows \(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).map { "\(type(of: $0)) hidden \($0.isHidden)" })")
+                for driver in DebugLive.living("TabZoomDriver").compactMap({ $0 as? TabZoomDriver }) {
+                    steps.append("driver settleSet \(driver.onSettle != nil) headingSet \(driver.onHeadingToPage != nil) phase \(driver.state.phase) rc \(CFGetRetainCount(driver))")
+                }
+                for controller in DebugLive.living("PageStageController").compactMap({ $0 as? UIViewController }) {
+                    var vcs: [String] = []
+                    var vc: UIViewController? = controller
+                    while let c = vc { vcs.append("\(type(of: c))"); vc = c.parent }
+                    var views: [String] = []
+                    var v: UIView? = controller.viewIfLoaded
+                    while let u = v { views.append("\(type(of: u))"); v = u.superview }
+                    steps.append("stageVC rc \(CFGetRetainCount(controller)) window \(controller.viewIfLoaded?.window != nil) parents \(vcs.joined(separator: ">")) views \(views.suffix(6).joined(separator: ">")) nav \(controller.navigationController.map { "\(type(of: $0)) rc \(CFGetRetainCount($0)) vcs \($0.viewControllers.count) top \($0.topViewController.map { "\(type(of: $0))" } ?? "-") transition \($0.transitionCoordinator != nil)" } ?? "-")")
+                }
             }
             Issue.record("DIAG round \(round): \(steps.joined(separator: " | "))")
         }
@@ -231,5 +250,9 @@ import UIKit
             return Color.clear
         }
     }
+}
+@MainActor enum FirstResponderProbe { static weak var found: UIResponder? }
+extension UIResponder {
+    @objc func diagReportFirstResponder() { FirstResponderProbe.found = self }
 }
 #endif
