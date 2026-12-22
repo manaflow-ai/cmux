@@ -674,11 +674,17 @@ final class NotificationCenterService {
         }
     }
 
-    /// The name a banner gives `tab`: a Home conversation tab its conversation's
-    /// (a Chief's own name, as its tab strip shows it), any other tab its record's.
+    /// The name a banner gives `tab` (``bannerName(of:titles:)``).
     func shownName(of tab: TabModel) -> String {
-        guard tab.kind == .conversation, let home = services?.home else { return tab.displayTitle }
-        return home.tabTitle(for: tab)
+        Self.bannerName(of: tab, titles: services.map { TabTitleResolver(services: $0) })
+    }
+
+    /// A conversation-kind tab's name as its tab strip shows it (`TabTitleResolver`): an agent chat its chat's, a Home
+    /// conversation its conversation's (a Chief's own name), a page or helper app tab its page's (a store page tab is
+    /// conversation-kind too, so asking Home alone named a helper's tab "Chief"); any other tab its record's.
+    static func bannerName(of tab: TabModel, titles: TabTitleResolver?) -> String {
+        guard tab.kind == .conversation, let titles else { return tab.displayTitle }
+        return titles.title(tab)
     }
 
     private func scheduleTimeout(_ seconds: Double, tabID: String) {

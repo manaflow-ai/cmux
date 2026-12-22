@@ -1,3 +1,4 @@
+import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextSettings
@@ -151,6 +152,45 @@ struct NotificationBannerContentTests {
         #expect(tab.hasUnread)
         service.markRead(banner: banner.id, surface: SurfaceID(rawValue: 1), in: store)
         #expect(!tab.hasUnread)
+    }
+
+    // MARK: The tab a banner names
+
+    private final class HelperPage: InternalPageProvider {
+        let page = InternalPageID(rawValue: "remote-layer")
+        let title = "Sample Helper"
+        let symbol = "square.on.square.dashed"
+        func makeView(for key: String, in window: WindowController?) -> NSView { NSView() }
+    }
+
+    /// A conversation-kind tab in workspace "workspace-1" with `ref` (a store page tab's page, or a Home conversation).
+    private static func conversationTab(_ ref: ConversationTabRef) throws -> TabModel {
+        let store = DaemonStore()
+        var tab = TabSnapshot(surface: 13, kind: .conversation, title: "about:blank")
+        tab.conversation = ref
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [tab])])
+        store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "workspace-1", screens: [screen])]))
+        return try #require(store.tab(surface: 13))
+    }
+
+    /// A helper app's tab is a conversation-kind store page tab: its banner names it as its strip does
+    /// ("Sample Helper"), not as a Home conversation ("Chief"), which every such tab read as before.
+    @Test func aHelperAppsBannerNamesItsOwnTabNotChief() throws {
+        let pages = InternalPageTabStore(), provider = HelperPage()
+        pages.register(provider)
+        var titles = TabTitleResolver(pages: pages)
+        titles.conversationTitle = { _ in "Chief" }
+        let tab = try Self.conversationTab(ConversationTabRef(page: provider.page.rawValue, route: nil))
+        #expect(NotificationCenterService.bannerName(of: tab, titles: titles) == "Sample Helper")
+        let content = format.content(headline: "Sample Helper", posterSubtitle: nil, body: "hi", workspace: "workspace-1",
+                                     tab: NotificationCenterService.bannerName(of: tab, titles: titles), host: nil)
+        #expect(content.title == "workspace-1 › Sample Helper")
+    }
+
+    @Test func aHomeConversationsBannerStillNamesItsChief() throws {
+        var titles = TabTitleResolver(pages: InternalPageTabStore())
+        titles.conversationTitle = { _ in "Chief" }
+        #expect(NotificationCenterService.bannerName(of: try Self.conversationTab(ConversationTabRef(conversation: "c1", owner: "home")), titles: titles) == "Chief")
     }
 
     // MARK: Show Previews setting
