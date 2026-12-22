@@ -59,6 +59,8 @@ pub const CHIEF_TAG: &str = "cmux.chief";
 pub const REPLY_TO_TAG: &str = "session.reply_to";
 /// `turn` or `compactor`, next to `cmux.chief`.
 pub const CHIEF_ROLE_TAG: &str = "cmux.chief.role";
+/// The compactor's zero-based preset slot, including its profile offset.
+pub const CHIEF_SLOT_TAG: &str = "cmux.chief.slot";
 /// The compactor's `cmux.chief.role`.
 pub const COMPACTOR_ROLE: &str = "compactor";
 
@@ -1505,7 +1507,7 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     // the `_acpmux/tag` after it: acpmux's saturated hold lets the Chief's own session through
     // (acpmux `hub/admission.rs` `CHIEF_TAG`; Leo, 2026-12-09: "i dont think the chief should be
     // limited like this. it should be granted an exception").
-    for key in [CHIEF_TAG, CHIEF_ROLE_TAG] {
+    for key in [CHIEF_TAG, CHIEF_ROLE_TAG, CHIEF_SLOT_TAG] {
         if let Some(value) = spec.tags.get(key) {
             meta["tags"][key] = json!(value);
         }
@@ -2330,11 +2332,18 @@ mod wait_start_tests {
     #[test]
     fn the_chiefs_own_sessions_declare_the_chief_tag_at_create() {
         for role in ["turn", super::COMPACTOR_ROLE] {
-            let spec = SessionSpec {
+            let mut spec = SessionSpec {
                 tags: chief_tags("home", role),
                 ..SessionSpec::default()
             };
+            if role == super::COMPACTOR_ROLE {
+                spec.tags.insert(super::CHIEF_SLOT_TAG.into(), "7".into());
+            }
             let meta = session_meta(&spec, None);
+            assert_eq!(
+                meta["tags"][super::CHIEF_SLOT_TAG].as_str(),
+                (role == super::COMPACTOR_ROLE).then_some("7")
+            );
             assert_eq!(meta["tags"][super::CHIEF_TAG], "home", "{role}: {meta}");
             assert_eq!(meta["tags"][super::CHIEF_ROLE_TAG], role, "{role}: {meta}");
             assert_eq!(meta[super::FORCE_ADMIT], true, "{role}: {meta}");
