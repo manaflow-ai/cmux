@@ -480,11 +480,23 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
+    /// The daemon refuses a tab's route with a control character (`conversation_tabs_store.rs`), and the tab was then the
+    /// app's alone: a helper opened with arguments had no id, no link and nothing kept.
+    @Test func aRouteWithArgumentsIsOneTheDaemonKeeps() {
+        for arguments in [["--glass"], ["", "a b", "50%&more", "tab\there", "line\nbreak", "é日本"]] {
+            let source = RemoteLayerHelperSource.launch(path: "/Applications/A & B.app", arguments: arguments)
+            #expect(source.route.rangeOfCharacter(from: .controlCharacters) == nil, "\(source.route)")
+            #expect(RemoteLayerHelperSource(route: source.route) == source)
+        }
+    }
+
     @Test func routesRoundTrip() {
         let sources: [RemoteLayerHelperSource] = [Self.source, .launch(path: "/usr/local/bin/tool", arguments: []),
                                                   .attach(socket: "/tmp/helper.sock")]
         for source in sources { #expect(RemoteLayerHelperSource(route: source.route) == source) }
         #expect(RemoteLayerHelperSource(route: "launch:") == nil)
+        #expect(RemoteLayerHelperSource(route: "launch-args:&--glass") == nil)
+        #expect(RemoteLayerHelperSource(route: "launch-args:%ZZ&/bin/sh") == nil, "a path that does not decode is never the next part")
         #expect(RemoteLayerHelperSource(route: "exec:/bin/sh") == nil)
         #expect(Self.source.displayName == "Stand In")
         #expect(RemoteLayerHelperSource.attach(socket: "/tmp/helper.sock").displayName == "helper.sock")
