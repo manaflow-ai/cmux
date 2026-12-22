@@ -36,7 +36,8 @@ public struct CloudClassicAppWiring {
                 throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message: "This classic machine cannot be opened in this build.")
             }
             machine.connect()
-            guard await ObservationDeadline(owner: "classic-cloud.open").until({ machine.daemon.connection != nil }, limit: .seconds(90)) else {
+            await ObservationDeadline(owner: "classic-cloud.open").until({ machine.daemon.connection != nil }, limit: .seconds(90))
+            guard machine.daemon.connection != nil else {
                 throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.failed", message: "The classic machine did not connect in time.")
             }
             do { try await createWorkspace(machine.daemon) }

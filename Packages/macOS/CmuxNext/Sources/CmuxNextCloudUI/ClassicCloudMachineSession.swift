@@ -13,7 +13,7 @@ import Observation
 /// and daemon carrier, so the classic provider remains the lifecycle owner.
 @MainActor
 @Observable
-final class ClassicCloudMachineSession {
+public final class ClassicCloudMachineSession {
     let machineID: String
     var name: String
     let daemon: DaemonService
@@ -25,7 +25,7 @@ final class ClassicCloudMachineSession {
     private(set) var status: String = "offline"
     var autoConnect = true
 
-    init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, paths: CloudPaths,
+    public init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, paths: CloudPaths,
          deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String,
          mainWork: MainWorkScheduler) {
         machineID = vm.id
@@ -38,9 +38,9 @@ final class ClassicCloudMachineSession {
         link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: paths.root)
     }
 
-    func update(_ vm: CloudClassicVMs.VM) { name = vm.name }
+    public func update(_ vm: CloudClassicVMs.VM) { name = vm.name }
 
-    func connect() {
+    public func connect() {
         autoConnect = true
         status = "connecting"
         let vmID = machineID
@@ -63,7 +63,7 @@ final class ClassicCloudMachineSession {
         }
     }
 
-    func disconnect() {
+    public func disconnect() {
         autoConnect = false
         status = "offline"
         daemon.shutdownConnection()
@@ -72,6 +72,6 @@ final class ClassicCloudMachineSession {
         Task { await link.disconnect() }
     }
 
-    func close() { disconnect() }
+    public func close() { disconnect() }
 
 }
