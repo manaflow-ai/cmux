@@ -148,7 +148,9 @@
 #               --arg feed=CMUX_MOBILE_FEED_STRESS=60,-cmux-mobile-tab,feed
 #           Run it at the base and at the head for a PR's before and after.
 #           A scene's leading SHOT_WAIT=N word (seconds, 1-60) is not passed to
-#           the app: it is that scene's wait before the shot (default 5).
+#           the app: it is that scene's wait before the shot (default 5); BENCH_WAIT=N
+#           (1-900) is the same for a list bench scene (CMUX_LIST_BENCH=...), whose
+#           Documents/list-bench.{jsonl,log} go to bench/NAME-LOOK.{jsonl,log}.
 #           The scene `appstore=iphone-6.9` (not a screen) makes the run App Store
 #           screenshots: the 6.9" iPhone (iPhone 17 Pro Max, else 16 Pro Max;
 #           no other phone), the status bar overridden to 9:41 with full
@@ -2792,6 +2794,8 @@ if [[ "$mode" == shots ]]; then
     wait_s="${CMUX_NEXT_IOS_SHOT_WAIT:-5}"
     for w in ${words[@]+"${words[@]}"}; do
       if [[ ${#args[@]} -eq 0 && "$w" =~ ^SHOT_WAIT=([1-9]|[1-5][0-9]|60)$ ]]; then wait_s="${w#SHOT_WAIT=}"
+      # A list bench scene (CMUX_LIST_BENCH) may run for minutes: BENCH_WAIT=N (1-900 s) is its wait.
+      elif [[ ${#args[@]} -eq 0 && "$w" =~ ^BENCH_WAIT=([1-9][0-9]{0,2})$ && "${w#BENCH_WAIT=}" -le 900 ]]; then wait_s="${w#BENCH_WAIT=}"
       elif [[ ${#args[@]} -eq 0 && "$w" =~ ^[A-Z_][A-Z0-9_]*= ]]; then envs+=("SIMCTL_CHILD_$w"); else args+=("$w"); fi
     done
     for look in dark light; do
@@ -2801,6 +2805,12 @@ if [[ "$mode" == shots ]]; then
       sleep "$wait_s"
       simctl io "$udid" screenshot "$out/screens/$name-$look.png" >/dev/null
       simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
+      # The list bench's records and log (CMUX_LIST_BENCH), when the scene ran it.
+      scene_docs="$(simctl get_app_container "$udid" "$bundle_id" data 2>/dev/null)/Documents"
+      for f in list-bench.jsonl list-bench.log; do
+        [[ -f "$scene_docs/$f" ]] || continue
+        mv "$scene_docs/$f" "$out/bench/$name-$look.${f#list-bench.}"
+      done
       if [[ "$appstore" == 1 ]]; then
         size="$(sips -g pixelWidth -g pixelHeight "$out/screens/$name-$look.png" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w "x" h }')"
         [[ "$size" == 1320x2868 || "$size" == 1290x2796 ]] ||
