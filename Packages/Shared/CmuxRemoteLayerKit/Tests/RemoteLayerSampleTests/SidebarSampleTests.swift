@@ -291,7 +291,8 @@ struct SidebarLiveSnapshotTests {
           "workspaces": [{"id": "ws_1", "name": "work", "kind": null},
                          {"id": "ws_home", "name": "Home", "kind": "home", "unread": 3, "screens": [{"panes": [{"tabs": [{"agent_state": "working"}]}]}]}]}}
         """
-        let snapshot = try #require(SidebarSnapshot.live(try #require(CmuxJSON(json: Data(text.utf8))), window: "W1", chief: Self.chief))
+        let json = try #require(CmuxJSON(json: Data(text.utf8)))
+        let snapshot = try #require(SidebarSnapshot.live(json, window: "W1", chief: Self.chief))
         #expect(snapshot.entries == [SidebarEntry(id: "chief", title: "Chief", status: .working, unread: 3),
                                      SidebarEntry(id: "ws_1", title: "work", status: .idle, unread: 0)])
         #expect(snapshot.selected == "chief")
