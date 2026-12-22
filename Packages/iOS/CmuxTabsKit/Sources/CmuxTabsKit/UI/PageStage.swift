@@ -57,6 +57,19 @@ final class PageStage {
 
     var view: PageStageView { controller.stageView }
 
+    /// The island left the screen (`PageIsland.dismantleUIViewController`): the stage lets go of
+    /// everything the screen's body gave it. Its pages and the geometry closure hold the screen's
+    /// values, and through them its `@State` (this stage among it): kept, the screen and its
+    /// source were never freed (`ClosedPageFreedTests`).
+    func tearDown() {
+        geometry = { nil }
+        flight = nil
+        flightFrames = nil
+        flightGeometry = nil
+        flightBlend = nil
+        controller.tearDown()
+    }
+
     // MARK: SwiftUI's side
 
     /// One live page of the row (the active tab's, a strip neighbour's, a page kept unseen while
@@ -426,6 +439,21 @@ final class PageStageController: UIViewController {
         stageView.hostedGlyph = g.view
     }
 
+    /// Every page and the glyph let go (`PageStage.tearDown`).
+    func tearDown() {
+        for host in hosts.values where host.parent != nil { detach(host) }
+        hosts = [:]
+        plan = PageHosts<AnyHashable>()
+        if let g = glyphHost {
+            g.willMove(toParent: nil)
+            g.view.removeFromSuperview()
+            g.removeFromParent()
+        }
+        glyphHost = nil
+        stageView.hostedGlyph = nil
+        stageView.pageFrames = []
+    }
+
     private func attach(_ host: UIHostingController<AnyView>) {
         addChild(host)
         stageView.pageView.addSubview(host.view)
@@ -588,6 +616,8 @@ struct PageIsland: UIViewControllerRepresentable {
                      transaction: context.transaction)
     }
 
-    static func dismantleUIViewController(_ controller: PageStageController, coordinator: ()) {}
+    static func dismantleUIViewController(_ controller: PageStageController, coordinator: ()) {
+        if let stage = controller.stage { stage.tearDown() } else { controller.tearDown() }
+    }
 }
 #endif
