@@ -387,7 +387,9 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-size-claim-release` | TE-07 | `TerminalProtocolTest#backgroundAndLockReleaseTheClaimAndResumeReclaims` |
 | `terminal-size-steady-under-output` | TE-07 | `TerminalSizeDeviceTest#gridIsSteadyWhileOutputAdvances` |
 | `terminal-size-yields-every-leave` | TE-07 | `TerminalProtocolTest#onlyTheVisibleFocusedTerminalFaceCanClaim` |
+| `terminal-status-bar-tap` | TE-02 | Missing |
 | `terminal-third-party-keyboard` | TE-03 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty TerminalControlsTest#committedTextArrivesExactlyOnceEvenWhenImeFinishesImmediatelyAfterCommit` |
+| `terminal-top-bounce` | TE-02 | Missing |
 | `terminal-tui-keyboard-resize` | TE-07 | `TerminalSizeDeviceTest#tuiResizesOncePerKeyboardToggle` |
 | `terminal-tui-line-scroll-and-input` | TE-06 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty` |
 | `terminals-after-mac-reregisters` | TE-01 | `TerminalProtocolTest#aReregisteredMacCannotUseAnOfflineMacsSlot` |
