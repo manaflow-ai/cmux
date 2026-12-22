@@ -45,7 +45,7 @@ extension MacAgentPanePresenter {
         // `font: inherit` (EditedFilesCard.css): the card's regular weight at the reading size, never bold.
         undo.append(undoWords, font: body, color: MacColor.text.index)
         let undoWidth = !undoes ? -30 : fit == .glyph ? -5 : TextLayoutEngine.layout(undo, fonts: context.fonts, left: 0, top: 0, width: 200,
-                                                                     lineHeight: .fixed(20), wrap: false).maxLineWidth
+                                                                     lineHeight: .page(20), wrap: false).maxLineWidth
         // The button: 6 in, the label, 5, the 14 px glyph, 5 (a glyph alone: 6, the glyph, 6). On its own line its
         // label starts 8 in from the title's (measured off the React pane at 1x, verify 7ca739aa diff-narrow-dark).
         let button = CGRect(x: fit == .wide ? col.right - 78.5 - undoWidth : textLeft + 2,
@@ -59,9 +59,9 @@ extension MacAgentPanePresenter {
         counts.append(parts.count > 1 ? parts[1] : "", font: body, color: MacColor.editAdd.index)
         counts.append(parts.count > 2 ? " " + parts[2] : "", font: body, color: MacColor.editDelete.index)
         let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: textLeft, top: wordsTop + 21.5,
-                                                width: 200, lineHeight: .fixed(20), wrap: false)
+                                                width: 200, lineHeight: .page(20), wrap: false)
         let undoLine = fit == .glyph || !undoes ? nil : TextLayoutEngine.layout(undo, fonts: context.fonts, left: button.minX + 6,
-                                                                     top: button.minY + 4, width: 200, lineHeight: .fixed(20), wrap: false)
+                                                                     top: button.minY + 4, width: 200, lineHeight: .page(20), wrap: false)
         text.glyphs += countLine.glyphs + (undoLine?.glyphs ?? []) + (file?.glyphs ?? [])
         var icons = [
             // `.acpmux-edited-icon > svg`: 24 px (`--ds-space-5`), muted.
@@ -94,7 +94,7 @@ extension MacAgentPanePresenter {
             var builder = DisplayBuilder()
             builder.append(text, font: font, color: color)
             return TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: 100_000,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         }
         let whole = laid(string)
         guard whole.maxLineWidth > width else { return whole }

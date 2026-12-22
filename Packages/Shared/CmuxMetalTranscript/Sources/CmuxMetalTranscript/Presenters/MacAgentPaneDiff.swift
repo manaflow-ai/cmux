@@ -47,7 +47,7 @@ extension MacAgentPanePresenter {
             var builder = DisplayBuilder()
             builder.append(string, font: row, color: color.index)
             return TextLayoutEngine.layout(builder, fonts: context.fonts, left: 0, top: top + head + 6, width: 100_000,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         }
         // A file under its own line (`s`) never folds and opens nowhere: no chevron, no Open in Changes.
         let plain = flags.contains("s"), wraps = !flags.contains("n")
@@ -196,7 +196,7 @@ extension MacAgentPanePresenter {
             var words = DisplayBuilder()
             words.append("\(line.number) unmodified line\(line.number > 1 ? "s" : "")", font: Self.system(12, bold: false), color: MacColor.muted.index)
             let label = TextLayoutEngine.layout(words, fonts: context.fonts, left: frame.left + 17, top: 0, width: 100_000,
-                                                lineHeight: .fixed(24), wrap: false)
+                                                lineHeight: .page(24), wrap: false)
             let strip = CGRect(x: frame.left, y: 0, width: frame.right - frame.left, height: 24)
             var rects = [PlacedRect(rect: strip, color: MacColor.diffSeparator.index),
                          PlacedRect(rect: strip.insetBy(dx: 8, dy: 0), color: MacColor.diffSeparator.index, radius: 6)]
@@ -207,7 +207,7 @@ extension MacAgentPanePresenter {
             var words = DisplayBuilder()
             words.append(Self.editField(item, 7) ?? "", font: Self.system(12, bold: false), color: MacColor.muted.index)
             let text = TextLayoutEngine.layout(words, fonts: context.fonts, left: frame.left + 12, top: 8,
-                                               width: frame.right - frame.left - 24, lineHeight: .fixed(14))
+                                               width: frame.right - frame.left - 24, lineHeight: .page(14))
             return laid(text, height: text.bottom + 8)
         case .code: break
         }
@@ -225,7 +225,7 @@ extension MacAgentPanePresenter {
         // `[data-line]`: a character of padding on each side; a line that wraps starts one further in and hangs two under itself.
         let inset = wraps ? 2 * codeAdvance : codeAdvance
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + inset, top: 0,
-                                           width: frame.right - left - inset - codeAdvance, lineHeight: .fixed(18), wrap: wraps,
+                                           width: frame.right - left - inset - codeAdvance, lineHeight: .page(18), wrap: wraps,
                                            hanging: wraps ? Self.hanging(code) : 0)
         let box = wraps ? nil : diffBox(text, left: left, right: frame.right, gutter: gutter.width, last: last, scrolls: true)
         var rects = diffTint(mark, frame: frame, gutter: gutter.width, height: text.bottom)
@@ -236,7 +236,7 @@ extension MacAgentPanePresenter {
             var builder = DisplayBuilder()
             builder.append(string, font: code, color: (mark == UInt8(ascii: "+") ? MacColor.diffAddText : mark == UInt8(ascii: "-") ? .diffDeleteText : .muted).index)
             number = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left - 2 - codeAdvance * CGFloat(1 + string.utf8.count), top: 0,
-                                             width: 1000, lineHeight: .fixed(18), wrap: false).glyphs
+                                             width: 1000, lineHeight: .page(18), wrap: false).glyphs
         }
         return laid(text, height: text.bottom + (last ? lane : 0), rects: rects, glyphs: number, sideways: box)
     }

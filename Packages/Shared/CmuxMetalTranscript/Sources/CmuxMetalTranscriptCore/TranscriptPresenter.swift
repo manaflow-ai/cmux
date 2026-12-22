@@ -75,13 +75,25 @@ public extension TranscriptPresenter {
 public enum LineHeight: Sendable {
     case multiple(CGFloat)
     case fixed(CGFloat)
+    /// A fixed height set as Chromium sets it (`FontHeight::AddLeading`): the font's ascent and descent are whole pixels, and
+    /// so is the room over them, the smaller half. Split evenly, 14 px prose on 22.75 stood 16.67 down, where the page has 16.
+    case page(CGFloat)
 
     func height(ascent: CGFloat, descent: CGFloat) -> CGFloat {
         switch self {
         case .multiple(let factor): return ceil((ascent + descent) * factor)
-        case .fixed(let points): return points
+        case .fixed(let points), .page(let points): return points
         }
     }
+
+    /// How far under the top of a line `height` tall its baseline is.
+    func baseline(height: CGFloat, ascent: CGFloat, descent: CGFloat) -> CGFloat {
+        guard case .page = self else { return (height - (ascent + descent)) / 2 + ascent }
+        let ascent = ascent.rounded(), descent = descent.rounded()
+        return ascent + ((height - ascent - descent) / 2).rounded(.down)
+    }
+
+    var isPage: Bool { if case .page = self { true } else { false } }
 }
 
 /// Lines of laid-out text and their glyphs, in block coordinates.
@@ -161,7 +173,7 @@ public enum TextLayoutEngine {
             let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
                 - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
             let height = lineHeight.height(ascent: ascent, descent: descent)
-            let baseline = cursorY + (height - (ascent + descent)) / 2 + ascent
+            let baseline = cursorY + lineHeight.baseline(height: height, ascent: ascent, descent: descent)
             let x = left + indent + max(0, width - indent - lineWidth) * align
             let laid = LaidLine(origin: CGPoint(x: x, y: baseline), ascent: ascent, descent: descent, top: cursorY,
                                 bottom: cursorY + height, line: line, range: NSRange(location: start, length: count))
@@ -169,7 +181,7 @@ public enum TextLayoutEngine {
             result.maxLineWidth = max(result.maxLineWidth, lineWidth + indent)
             BlockLayout.appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &result.glyphs,
                                      rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
-                                     inlineCode: inlineCode)
+                                     inlineCode: inlineCode, wholePixels: lineHeight.isPage)
             cursorY += height
             if codeLine != 0, hasInlineCode(builder.string, NSRange(location: start, length: count)) { cursorY += codeLine }
             start += count

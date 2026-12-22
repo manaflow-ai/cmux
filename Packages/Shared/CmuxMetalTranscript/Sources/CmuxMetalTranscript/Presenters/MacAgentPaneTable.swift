@@ -64,7 +64,7 @@ struct MacAgentPaneTable {
         let codeLine = Self.lineHeight(of: [regular.body, regular.code]) - Self.line
         func cell(_ range: NSRange, left: CGFloat, top: CGFloat, width: CGFloat, align: CGFloat = 0) -> TextLayout {
             TextLayoutEngine.layout(text, range: range, fonts: fonts, left: left, top: top, width: width,
-                                    lineHeight: .fixed(Self.line), wrap: true, inlineCode: inlineCode, breaks: breaks,
+                                    lineHeight: .page(Self.line), wrap: true, inlineCode: inlineCode, breaks: breaks,
                                     align: align, codeLine: codeLine)
         }
         // A cell's right padding: 22; the last column's cells none, but its first row the corner buttons' room (Open,

@@ -191,7 +191,8 @@ struct ScrollBoxTests {
         let first = try #require(thumbs().first)
         #expect(thumbs().count == 1 && first.ink == 1 && first.rect.width == 4)
         // The card's right edge is 16 in; a Shell card's box ends 12 before it.
-        #expect(first.rect.maxX == 800 - 16 - (call == .shell ? 14 : 2))
+        let edge: CGFloat = call == .shell ? 800 - 16 - 14 : 800 - 16 - 2
+        #expect(first.rect.maxX == edge)
         view.wheel(by: CGVector(dx: 0, dy: -100_000), at: point, begins: false)
         now += 0.3
         let last = try #require(thumbs().first)

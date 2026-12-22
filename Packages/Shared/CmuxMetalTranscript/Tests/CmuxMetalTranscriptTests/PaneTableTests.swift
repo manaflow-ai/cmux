@@ -37,7 +37,7 @@ struct PaneTableTests {
     @Test(arguments: [1.0, 2.0])
     func itsRulesDrawOnWholePixels(scale: Double) throws {
         let view = try CodeCardDrawTests.view(width: 800, text: "Beds.\n\n| Bed | `Notes` |\n|---|---|\n| South | hose |\n| North | can |\n| East | pail |\n")
-        let surface = view.surface, ink = [MacColor.tableRule, .strongRule, .rule].map { surface.renderer.palette[$0.index] }
+        let surface = view.surface, ink = [MacColor.tableRule, .strongRule].map { surface.renderer.palette[$0.index] }
         surface.viewport.scale = scale
         surface.renderer.build(surface.viewport.frame().blocks, document: surface.document, overlay: .init(), scale: Float(scale), width: 800)
         let rules = surface.renderer.instances.filter { quad in

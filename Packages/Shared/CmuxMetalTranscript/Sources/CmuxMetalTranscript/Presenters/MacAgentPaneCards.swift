@@ -79,7 +79,7 @@ extension MacAgentPanePresenter {
             var builder = DisplayBuilder()
             builder.append(string, font: font, color: color.index)
             return TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: width,
-                                           lineHeight: .fixed(height), wrap: wrap)
+                                           lineHeight: .page(height), wrap: wrap)
         }
         // The cause: the mark on the lead, the sentence clear of the × (the card's 12 padding, then the cause's
         // padding-inline-end 24 + 8; verify 627660d r-narrow-failcard: Metal left only 28 and wrapped a line short).

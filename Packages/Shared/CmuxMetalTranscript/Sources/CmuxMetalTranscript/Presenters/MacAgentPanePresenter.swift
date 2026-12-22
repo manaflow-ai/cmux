@@ -42,7 +42,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     private let tableBoldCode = MacAgentPanePresenter.mono(11.375, bold: true)
     private let headings: [(CTFont, CGFloat)] = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75), (14, 22.75), (14, 22.75)]
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
-    let prose: LineHeight = .fixed(22.75)
+    let prose: LineHeight = .page(22.75)
     let caption = MacAgentPanePresenter.system(12, bold: false)
     /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
@@ -255,7 +255,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                   imageOutline: imageOutline, changesAt: changesAt, sideways: sideways)
     }
 
-    /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
+    /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 3 px under the baseline.
     private func underlines(_ links: [(NSRange, Int)], _ lines: [LaidLine]) -> [PlacedRect] {
         var rects: [PlacedRect] = []
         for (range, _) in links {
@@ -265,7 +265,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                 guard from < to else { continue }
                 let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
                 let x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
-                rects.append(PlacedRect(rect: CGRect(x: line.origin.x + x0, y: line.origin.y + 2.5, width: x1 - x0, height: 1),
+                rects.append(PlacedRect(rect: CGRect(x: line.origin.x + x0, y: line.origin.y + 3, width: x1 - x0, height: 1),
                                         color: MacColor.link.index))
             }
         }
@@ -288,7 +288,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                 let (font, height) = headings[max(1, min(6, Int(block.meta))) - 1]
                 InlineMarkdown.append(bytes, start..<range.upperBound, style: markdownStyle, base: font,
                                       color: MacColor.text.index, into: &builder)
-                lineHeight = .fixed(height)
+                lineHeight = .page(height)
             case .listItem:
                 var start = range.lowerBound
                 while start < range.upperBound, bytes[start] == 32 || bytes[start] == 9 { start += 1 }
@@ -402,10 +402,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         if first, item.title.hasPrefix(MacAgentPaneMarks.date) {
             var date = DisplayBuilder()
             date.append(String(item.title.dropFirst()), font: body, color: MacColor.muted.index)
-            let width = TextLayoutEngine.layout(date, fonts: context.fonts, left: 0, top: 0, width: 600, lineHeight: .fixed(20),
+            let width = TextLayoutEngine.layout(date, fonts: context.fonts, left: 0, top: 0, width: 600, lineHeight: .page(20),
                                                 wrap: false).maxLineWidth
             shown.glyphs += TextLayoutEngine.layout(date, fonts: context.fonts, left: ((col.left + col.right - width) / 2).rounded(),
-                                                    top: top / 2 - 10, width: width + 1, lineHeight: .fixed(20), wrap: false).glyphs
+                                                    top: top / 2 - 10, width: width + 1, lineHeight: .page(20), wrap: false).glyphs
         }
         return finish(shown, height: bottom, rects: [bubble])
     }
@@ -469,7 +469,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             }
             builder.setTabs(every: Self.hanging(code))
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
-                                               width: col.right - col.left - 24, lineHeight: .fixed(hunk ? 24 : 18), wrap: false)
+                                               width: col.right - col.left - 24, lineHeight: .page(hunk ? 24 : 18), wrap: false)
             let height = text.bottom
             let box = diffBox(text, left: col.left + 12 - codeAdvance, right: col.right - 1, last: last, scrolls: !hunk)
             var rects = card(CGRect(x: col.left, y: 0, width: col.right - col.left, height: height + (last ? 8 : 0)),

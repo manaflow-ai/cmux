@@ -25,7 +25,7 @@ extension MacAgentPanePresenter {
         var header = DisplayBuilder()
         header.append("Shell", font: row, color: MacColor.muted.index)
         let title = TextLayoutEngine.layout(header, fonts: context.fonts, left: left, top: cardTop + 12, width: width,
-                                            lineHeight: .fixed(20), wrap: false)
+                                            lineHeight: .page(20), wrap: false)
         // 8 apart on the label's line, centred: the folder the command ran in, cut where it would run into Wrap lines, and
         // how long it took (`.cv-shell__folder`, `.cv-shell__time`).
         var beside: [PlacedGlyph] = [], x = left + title.maxLineWidth + 8
@@ -39,7 +39,7 @@ extension MacAgentPanePresenter {
             var part = DisplayBuilder()
             part.append(words, font: font, color: MacColor.muted.index)
             let placed = TextLayoutEngine.layout(part, fonts: context.fonts, left: x, top: cardTop + 13, width: col.right - x,
-                                                 lineHeight: .fixed(18), wrap: false)
+                                                 lineHeight: .page(18), wrap: false)
             beside += placed.glyphs
             x += placed.maxLineWidth + 8
         }
@@ -49,7 +49,7 @@ extension MacAgentPanePresenter {
             line.append(word, font: code, color: (role.map(MacAgentPanePalette.syntax) ?? .text).index)
         }
         let commandLine = TextLayoutEngine.layout(line, fonts: context.fonts, left: left, top: cardTop + 39, width: width,
-                                                  lineHeight: .fixed(18), wrap: true, hanging: Self.hanging(code))
+                                                  lineHeight: .page(18), wrap: true, hanging: Self.hanging(code))
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
         let end = CGPoint(x: col.right - 19, y: cardTop + 22)
@@ -71,7 +71,7 @@ extension MacAgentPanePresenter {
             var said = DisplayBuilder()
             said.append(words, font: row, color: MacColor.failure.index)
             exit = TextLayoutEngine.layout(said, fonts: context.fonts, left: left, top: ruleY + 8, width: width,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         }
         let foot = exit?.bottom ?? (hasOutput ? ruleY : commandLine.bottom)
         let bottom = foot + (hasOutput ? 8 : 12)
@@ -128,7 +128,7 @@ extension MacAgentPanePresenter {
         if range.isEmpty { builder.append(" ", font: code, color: MacColor.muted.index) }
         builder.setTabs(every: 4 * Self.hanging(code))
         return TextLayoutEngine.layout(builder, fonts: context.fonts, left: frame.left + frame.pad, top: 0, width: frame.room,
-                                       lineHeight: .fixed(18), wrap: wraps, hanging: wraps ? Self.hanging(code) : 0)
+                                       lineHeight: .page(18), wrap: wraps, hanging: wraps ? Self.hanging(code) : 0)
     }
 
     /// One line of an opened call's output, a slice of its card. The last closes the card, 12 under it (a shell's) or 8, and

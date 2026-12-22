@@ -24,7 +24,7 @@ extension MacAgentPanePresenter {
         builder.append(words, font: body, color: MacColor.muted.index)
         if let time = page.time(at: context.now) { builder.append("  " + time, font: body, color: MacColor.muted.index) }
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top + 6,
-                                           width: col.proseWidth - (page.toggles ? 15 : 0), lineHeight: .fixed(20), wrap: page.kind == .note)
+                                           width: col.proseWidth - (page.toggles ? 15 : 0), lineHeight: .page(20), wrap: page.kind == .note)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if page.toggles {
             icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 11, width: 10, height: 10),
@@ -45,7 +45,7 @@ extension MacAgentPanePresenter {
         var builder = DisplayBuilder()
         builder.append(page.label, font: small, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: col.right - left,
-                                           lineHeight: .fixed(16), wrap: false)
+                                           lineHeight: .page(16), wrap: false)
         let press = PlacedControl(rect: CGRect(x: left - 4, y: top - 2, width: width + 8, height: 20), action: "toggle", label: page.label,
                                   radius: 4, hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index)
         return finish(text, height: text.bottom, controls: page.toggles ? [press] : [])
@@ -57,7 +57,7 @@ extension MacAgentPanePresenter {
         builder.append(words, font: body, color: MacColor.muted.index)
         let left = ((col.left + col.right - Self.lineWidth(words, body)) / 2).rounded()
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: col.right - left,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         return LaidBlock(height: text.bottom, glyphs: text.glyphs, rects: [], lines: [], text: "", links: [], linkRanges: [], imageFrame: nil)
     }
 
@@ -68,7 +68,7 @@ extension MacAgentPanePresenter {
         var builder = DisplayBuilder()
         builder.append(String(words.dropFirst(4)), font: body, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: last.maxX + 6, top: last.minY, width: 400,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         return LaidBlock(height: laid.height, glyphs: laid.glyphs + text.glyphs, rects: laid.rects, icons: laid.icons, lines: [],
                          text: "", links: [], linkRanges: [], imageFrame: nil, controls: laid.controls)
     }
@@ -85,7 +85,7 @@ extension MacAgentPanePresenter {
             InlineMarkdown.append(bytes, range, style: style, color: MacColor.muted.index, into: &builder)
         }
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: 0,
-                                           width: col.proseWidth - 24, lineHeight: .fixed(20))
+                                           width: col.proseWidth - 24, lineHeight: .page(20))
         return finish(text, height: max(text.bottom, 10) + (last ? 8 : 0))
     }
 

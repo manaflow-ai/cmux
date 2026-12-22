@@ -55,7 +55,7 @@ extension MacAgentPanePresenter {
         let body = CGRect(x: col.left + 13, y: top + (first ? shape.header : 0), width: col.right - col.left - 14, height: 0)
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: body.minX + shape.lead, top: body.minY,
                                            width: col.right - col.left - 34 - (first ? shape.reserve : 0),
-                                           lineHeight: .fixed(shape.lineHeight), wrap: wraps)
+                                           lineHeight: .page(shape.lineHeight), wrap: wraps)
         var box: SidewaysBox?
         if !wraps {
             box = SidewaysBox(rect: CGRect(x: body.minX, y: body.minY, width: body.width,
@@ -74,7 +74,7 @@ extension MacAgentPanePresenter {
                 var name = DisplayBuilder()
                 name.append(Self.languageLabel(shape.tag), font: label, color: MacColor.codeText.index)
                 text.glyphs += TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 46.5, top: top + 12.75,
-                                                       width: 300, lineHeight: .fixed(20), wrap: false).glyphs
+                                                       width: 300, lineHeight: .page(20), wrap: false).glyphs
                 icons.append(PlacedIcon(rect: CGRect(x: col.left + 21, y: top + 14.75, width: 16, height: 16),
                                         name: MacAgentPaneMarks.icon("code"), color: MacColor.codeText.index))
             }

@@ -51,7 +51,7 @@ extension MacAgentPanePresenter {
         var builder = DisplayBuilder()
         builder.append(count, font: row, color: open ? MacColor.text.index : MacColor.activity.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 24, top: top + 6,
-                                           width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
+                                           width: col.proseWidth - 24, lineHeight: .page(20), wrap: false)
         let mid = top + 16
         let glyph: CGFloat = 14 * 24 / 19
         let mark = tone < 0
@@ -83,7 +83,7 @@ extension MacAgentPanePresenter {
         var builder = DisplayBuilder()
         builder.append("Details", font: caption, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: rowTop + 7, width: 200,
-                                           lineHeight: .fixed(18), wrap: false)
+                                           lineHeight: .page(18), wrap: false)
         let open = MacAgentPaneMarks.isOpen(item)
         let chevron = PlacedIcon(rect: CGRect(x: left + text.maxLineWidth + 3, y: rowTop + 11, width: 10, height: 10),
                                  name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
@@ -115,7 +115,7 @@ extension MacAgentPanePresenter {
         }
         let left = col.left + 16
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + 12, top: first ? 8 : 0,
-                                           width: col.right - left - 24, lineHeight: .fixed(18), wrap: true)
+                                           width: col.right - left - 24, lineHeight: .page(18), wrap: true)
         let bottom = (text.bottom + (last ? 8 : 0)).rounded(.up)
         let slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
         return finish(text, height: bottom + (last ? 7 : 0), rects: slice)

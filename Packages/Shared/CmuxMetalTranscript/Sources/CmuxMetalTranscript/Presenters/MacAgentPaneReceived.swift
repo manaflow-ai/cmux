@@ -30,15 +30,15 @@ extension MacAgentPanePresenter {
             var words = DisplayBuilder()
             words.append(Self.messageAge(at: at, now: minute), font: ageFont, color: MacColor.muted.index)
             let laid = TextLayoutEngine.layout(words, fonts: context.fonts, left: 0, top: mid - 9, width: 100_000,
-                                               lineHeight: .fixed(18), wrap: false)
+                                               lineHeight: .page(18), wrap: false)
             age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,
-                                          width: 100_000, lineHeight: .fixed(18), wrap: false)
+                                          width: 100_000, lineHeight: .page(18), wrap: false)
         }
         let trail = age.map { $0.maxLineWidth + 8 } ?? 0
         var builder = DisplayBuilder()
         builder.append(name, font: row, color: MacColor.agentTagInk.index)
         let nameWidth = TextLayoutEngine.layout(builder, fonts: context.fonts, left: 0, top: 0, width: 100_000,
-                                                lineHeight: .fixed(20), wrap: false).maxLineWidth
+                                                lineHeight: .page(20), wrap: false).maxLineWidth
         let chip = CGRect(x: col.left + 19.75, y: mid - 8, width: nameWidth + 8, height: 16)
         // The first line's room: up to the chevron's, at the column's end.
         let previewLeft = chip.maxX + 7.5
@@ -48,7 +48,7 @@ extension MacAgentPanePresenter {
         if shown { builder.append(" " + cut.string.string, font: row, color: MacColor.muted.index) }
         // One run, so the line copies as one sentence; the first line moves over to its place after the chip.
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: chip.minX + 4, top: top + 6, width: 100_000,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         let space = text.maxLineWidth - nameWidth - (shown ? cut.maxLineWidth : 0)
         for index in text.glyphs.indices where CGFloat(text.glyphs[index].x) >= chip.minX + 4 + nameWidth {
             text.glyphs[index].x += Float(previewLeft - (chip.minX + 4 + nameWidth + space))

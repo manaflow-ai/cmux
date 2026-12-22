@@ -32,7 +32,7 @@ extension MacAgentPanePresenter {
             rects += card(CGRect(x: col.left, y: rowTop, width: col.right - col.left, height: 32), top: true, bottom: false)
         }
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
-                                           width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
+                                           width: col.proseWidth - 24, lineHeight: .page(20), wrap: false)
         var icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16),
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).

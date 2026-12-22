@@ -374,7 +374,8 @@ enum BlockLayout {
     static func appendGlyphs(of line: CTLine, origin: CGPoint, fonts: TranscriptFonts,
                              into glyphs: inout [PlacedGlyph], rects: inout [PlacedRect],
                              lineTop: CGFloat, lineHeight: CGFloat,
-                             inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue)) {
+                             inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue),
+                             wholePixels: Bool = false) {
         let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
         var codeSpans: [(start: Int, end: Int, font: CTFont, minX: CGFloat, maxX: CGFloat)] = []
         for run in runs {
@@ -414,7 +415,9 @@ enum BlockLayout {
             let startX = span.minX, endX = span.maxX
             // A span that starts on an earlier line has no room before it here (CSS `box-decoration-break: slice`).
             let left = startX - (span.start > lineStart ? inlineCode.padX : 0)
-            let ascent = CTFontGetAscent(span.font), descent = CTFontGetDescent(span.font)
+            // A page's inline box is as tall as its font's whole-pixel ascent and descent.
+            let round = { (side: CGFloat) in wholePixels ? side.rounded() : side }
+            let ascent = round(CTFontGetAscent(span.font)), descent = round(CTFontGetDescent(span.font))
             rects.append(PlacedRect(rect: CGRect(x: origin.x + left, y: origin.y - ascent - inlineCode.padY,
                                                  width: endX - left, height: ascent + descent + 2 * inlineCode.padY),
                                     color: inlineCode.background, radius: Float(inlineCode.radius), corners: 15))
