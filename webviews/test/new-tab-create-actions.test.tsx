@@ -93,7 +93,7 @@ async function type(text: string) {
   expect(field.acpmuxMarkdownField!.value()).toBe(text);
 }
 
-test("Minimal's searchable create rows open a terminal, a browser tab and a chat", async () => {
+test("Minimal opens an empty terminal directly and keeps the searchable create rows", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
@@ -118,7 +118,7 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
   });
   // Each action on its own page: a page opens one thing, then the tab is gone.
   let labels: (string | undefined)[] = [];
-  for (const kind of ["terminal", "browser", "chat"]) {
+  for (const kind of ["blank", "terminal", "browser", "chat"]) {
     const root: Root = createRoot(host);
     try {
       await act(async () =>
@@ -136,7 +136,18 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
       );
       expect(host.querySelector(".nt-screen[data-minimal]")).not.toBeNull();
       expect(host.querySelector(".nt-create")).toBeNull();
+      const terminal = () => host.querySelector<HTMLButtonElement>('button[aria-label="New terminal"]');
+      if (kind === "blank") {
+        const button = terminal();
+        expect(button).toBeTruthy();
+        await act(async () => {
+          button!.click();
+          button!.click();
+        });
+        continue;
+      }
       await type("new");
+      expect(terminal()).toBeNull();
       const rows = [...window.document.querySelectorAll<HTMLElement>('.nt-row[data-type="create"]')];
       labels = rows.map((row) => row.querySelector(".nt-row-title")?.textContent?.trim());
       const row = rows.find((row) => row.querySelector(".nt-row-title")?.textContent === createLabel(kind));
@@ -150,7 +161,11 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
     expect(labels).toEqual(["New terminal", "New browser tab", "New chat"]);
     const opened = calls.filter((call) => call.method === "tab.open" || call.method === "chat.new");
     expect(opened).toEqual([
-      // A terminal in the tab's folder, with nothing typed.
+      // One blank terminal for the double click. A draft only offers the matching suggestion.
+      {
+        method: "tab.open",
+        params: { kind: "terminal", text: "", run: false, inPlace: true, pick: true, cwd: "/Users/you/src/app" },
+      },
       {
         method: "tab.open",
         params: { kind: "terminal", text: "", run: false, inPlace: true, pick: true, cwd: "/Users/you/src/app" },
