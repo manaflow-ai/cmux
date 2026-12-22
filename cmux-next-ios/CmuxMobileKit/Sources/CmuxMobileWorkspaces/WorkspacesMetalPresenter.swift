@@ -199,9 +199,18 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     /// A SwiftUI `Text`'s height: its lines' height rounded up to the screen's pixels, as SwiftUI sizes a text's frame
     /// (17 pt body: 20.29 → 20.33 at 3x). Unrounded, every row came out a sixth of a point short of the UIKit list's.
     /// `extra`: what an inline icon adds to its line, past the font's ascender and descender.
+    /// Each line past the first adds `linePitch`.
     static func textHeight(_ font: UIFont, lines: Int = 1, scale: CGFloat, extra: CGFloat = 0) -> CGFloat {
         let pixels = max(scale, 1)
-        return (((font.lineHeight * CGFloat(max(1, lines)) + extra) * pixels) - 0.001).rounded(.up) / pixels
+        let height = font.lineHeight + linePitch(font) * CGFloat(max(1, lines) - 1) + extra
+        return ((height * pixels) - 0.001).rounded(.up) / pixels
+    }
+
+    /// From one baseline of a wrapped SwiftUI `Text` to the next: the font's line height rounded up to a whole point
+    /// (AX-L's 33 pt body: 39.38 → 40). With the line height alone a wrapped name's second line sat 2 px high and a
+    /// status line's 1 px, and every row under them as much again (`WorkspacesMetalLinePitchTests` measures `Text`).
+    static func linePitch(_ font: UIFont) -> CGFloat {
+        font.lineHeight.rounded(.up)
     }
 
     /// How far inline pieces reach past a font's line: above its ascender and below its descender. A line holding
@@ -287,7 +296,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             if let attributed { statusLines = [ListTextLine.make(attributed, maxWidth: trailing - gutter, truncation: .tail, fonts: builder.fonts)] }
         }
         let scale = context.scale
-        let bodyLine = type.body.lineHeight
+        let bodyLine = Self.linePitch(type.body)
         // At accessibility sizes the pin and icon are inline in the name's text (`nameText(holdingIcon:)`): a symbol
         // reaching past the title font's line makes line 1 taller (SF's speech bubble at AX-L: 2 pt more, below).
         var inline: [(ascent: CGFloat, descent: CGFloat)] = []
@@ -386,7 +395,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             let first = contentTop + nameHeight + 3 + type.subheadline.ascender + lineTwoDrop
             var shimmerBox: CGRect?
             for (index, line) in statusLines.enumerated() {
-                let origin = CGPoint(x: gutter, y: first + type.subheadline.lineHeight * CGFloat(index))
+                let origin = CGPoint(x: gutter, y: first + Self.linePitch(type.subheadline) * CGFloat(index))
                 builder.text(line, at: origin, color: palette.label2, opacity: CGFloat(row.lineOpacity) * alpha,
                              tag: index == 0 ? "line" : "line2")
                 // `ShimmerText`: the "is working" line in `label`, seen through a band sweeping across it.
