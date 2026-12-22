@@ -11,6 +11,9 @@ class SidebarRowView: NSView {
     var hostList: SidebarListView? { (superview as? SidebarListView) ?? (superview?.superview as? SidebarListView) }
     var key: SidebarRowKey
     var isHovered = false { didSet { if isHovered != oldValue { hoverChanged() } } }
+    /// Told whether a control of the row is lit (hovered, pressed, or its menu open): the Metal list shows the row's
+    /// own view meanwhile (`SidebarMetalList.noteLit`), since the pointer works that view, not the template it draws.
+    var onControlsLit: ((Bool) -> Void)?
     /// The row is the sidebar's selected item and paints the selection fill.
     /// A selection change paints at once, never fades or travels
     /// (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION); hover alone fades.

@@ -25,6 +25,7 @@ extension SidebarMetalList {
             CFRunLoopWakeUp(CFRunLoopGetMain())
         } else {
             templates.stockedFor = state
+            prewarmLooks()
         }
     }
 

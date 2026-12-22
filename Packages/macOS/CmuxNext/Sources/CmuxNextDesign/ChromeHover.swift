@@ -41,8 +41,15 @@ public final class ChromeHover {
     /// The pointer hover that sets `state.hovering` (`followPointer`).
     public private(set) var pointer: PointerHover?
     public var state = State() {
-        didSet { if state != oldValue { refresh() } }
+        didSet {
+            guard state != oldValue else { return }
+            refresh()
+            onStateChange?(state)
+        }
     }
+    /// Told each new state, after the fill: a host that draws the control elsewhere (the sidebar's Metal list) shows
+    /// the control's own view while it is hovered or pressed.
+    public var onStateChange: ((State) -> Void)?
     /// Off: no fill in any state (``ChromeHoverStyle/glyph``); the view's glyph ink carries hover and press. The
     /// keyboard focus ring still draws.
     public var paintsFill = true {

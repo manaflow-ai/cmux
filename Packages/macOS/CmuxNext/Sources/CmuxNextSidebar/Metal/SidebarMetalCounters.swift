@@ -14,7 +14,11 @@ extension SidebarMetalList {
         var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
         /// Rows drawn before the turn's commit (`drawAhead`), not in the display link's tick.
         var rowsDrawnAhead = 0
-        /// Rows whose spinner their own view turns, and times a row started or stopped spinning (`spinning`).
+        /// Live rows drawn by their own views, and times a row turned live or stopped (`liveRows`).
         var spinnerRows = 0, spinnerChanges = 0
+        /// The slowest row drawn (`drawMsMax`): its configure, settle and compile, milliseconds.
+        var drawMaxConfigureMs = 0.0, drawMaxSettleMs = 0.0, drawMaxCompileMs = 0.0
+        /// The looks drawn once after the list mounted (`prewarmLooks`): rows, milliseconds.
+        var prewarmRows = 0, prewarmMs = 0.0
     }
 }

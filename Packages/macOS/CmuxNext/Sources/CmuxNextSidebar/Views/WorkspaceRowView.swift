@@ -182,6 +182,7 @@ final class WorkspaceRowView: SidebarRowView {
             guard showsMenu != oldValue else { return }
             moreSlot.made?.showsMenu = showsMenu
             needsLayout = true
+            controlsLitChanged()
         }
     }
     /// The hover controls (more, close, the chevron) show: under the pointer, or while their menu is open.

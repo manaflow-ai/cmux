@@ -2,6 +2,7 @@ import AppKit
 import CmuxMetalList
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextWakeups
 import QuartzCore
 
 /// The sidebar list drawn by one Metal view (`CMUX_METAL_LIST=1` or `sidebar.metalList`, `SidebarMetalSwitch`).
@@ -32,10 +33,13 @@ final class SidebarMetalList {
     let lineTemplate = GroupLineView()
     /// Debug counters (the bench's counters).
     var counters = Counters()
-    /// Rows whose template turns a spinner: their own views draw them, so no frame loop runs for a spinner
-    /// (`SidebarMetalList+Spinners`).
-    var spinning: Set<SidebarRowKey> = []
-    var spinningChanged = false
+    /// Rows their own views draw while they move or their controls are lit, the end of their animations, and the timer
+    /// for the first end (`SidebarMetalList+LiveRows`).
+    var liveRows: Set<SidebarRowKey> = [], liveEnds: [SidebarRowKey: CFTimeInterval] = [:]
+    var liveChanged = false
+    let liveTimer = DemandTimer(owner: "SidebarMetalList.liveEnds")
+    /// The row being drawn's configure, settle and compile, milliseconds (`Counters.drawMaxConfigureMs`).
+    var rowStages: (configure: Double, settle: Double, compile: Double) = (0, 0, 0)
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
     /// that set it goes on to set what goes with it (the suppressed rows, the selection), and the Metal list takes it
@@ -243,7 +247,7 @@ final class SidebarMetalList {
 
     // MARK: Flush
 
-    var needsFlush: Bool { layoutDirty || contentDirty || reread || statesDirty || spinningChanged || !changedRows.isEmpty }
+    var needsFlush: Bool { layoutDirty || contentDirty || reread || statesDirty || liveChanged || !changedRows.isEmpty }
 
     func schedule() {
         guard !flushScheduled else { return }
@@ -269,12 +273,13 @@ final class SidebarMetalList {
             counters.flushMsMax = max(counters.flushMsMax, ms)
         }
         let engine = view.engine
+        let recheck = statesDirty || !changedRows.isDisjoint(with: keptKeys(list))
         if layoutDirty {
             layoutDirty = false
             let animated = (pendingAnimated ?? true) && hasRows
             pendingAnimated = nil
             applySnapshot(list, animated: animated)
-            spinning = spinning.filter { list.displayed.row(for: $0) != nil }
+            liveRows = liveRows.filter { list.displayed.row(for: $0) != nil }
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
         var all = contentDirty
@@ -294,7 +299,7 @@ final class SidebarMetalList {
         contentDirty = false
         reread = false
         statesDirty = false
-        spinningChanged = false
+        liveChanged = false
         changedRows.removeAll()
         if all {
             looks.removeAll()
@@ -315,6 +320,7 @@ final class SidebarMetalList {
         } else {
             hideRowViews(list)
         }
+        if recheck { recheckKeptViews(list) }
     }
 
     /// A new snapshot of the held rows around the visible ones (`SidebarMetalWindow`), for a layout whose rows moved.
@@ -339,7 +345,7 @@ final class SidebarMetalList {
     func keptKeys(_ list: SidebarListView) -> [SidebarRowKey] {
         [list.hoveredKey, list.selectedRowKey, list.inlineRename.session?.key,
          list.groupEditor.shownGroup.map(SidebarRowKey.group), list.stuckHeader?.key].compactMap { $0 } + blockKeys
-            + spinningInReach(list)
+            + liveInReach(list)
     }
 
     func keeps(_ key: SidebarRowKey) -> Bool { list.map { keptKeys($0).contains(key) } ?? false }
@@ -367,7 +373,7 @@ final class SidebarMetalList {
         for sub in list.subviews {
             let hide: Bool
             if let row = sub as? SidebarRowView {
-                hide = row.key != stuck && !Self.drawsItself(row.key) && !spinning.contains(row.key)
+                hide = row.key != stuck && !Self.drawsItself(row.key) && !liveRows.contains(row.key)
             } else if sub is GroupLineView {
                 hide = true
             } else {
@@ -378,7 +384,7 @@ final class SidebarMetalList {
     }
 
     /// Whether the Metal list leaves `key`'s whole slot empty: a block, a row the drag carries, the stuck header. A
-    /// spinning row leaves only its row to its view; its group line slices draw (`SidebarMetalList+Spinners`).
+    /// live row leaves only its row to its view; its group line slices draw (`SidebarMetalList+LiveRows`).
     func leavesSlot(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
         Self.drawsItself(key) || list.suppressed.contains(key) || list.ridesUnderCard(key) || list.stuckHeader?.key == key
     }

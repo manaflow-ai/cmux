@@ -56,6 +56,11 @@ extension SidebarListViewComponents {
     /// Per-key callbacks, set on every dequeue so recycled views never keep
     /// a previous row's target.
     func wire(_ view: SidebarRowView, key: SidebarRowKey) {
+        // Only the row's own view tells the Metal list: a template is never under the pointer.
+        view.onControlsLit = { [weak self, weak view] lit in
+            guard let self, let view, self.rowViews[key] === view else { return }
+            self.metal?.noteLit(key, lit)
+        }
         switch (key, view) {
         case let (.workspace(id), view as WorkspaceRowView):
             view.wire(id, in: self)

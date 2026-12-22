@@ -12,10 +12,14 @@ extension SidebarMetalList {
         guard let list, !leavesSlot(metal.key, in: list), let row = list.displayed.row(for: metal.key) else { return }
         counters.rowsDrawn += 1
         let started = CACurrentMediaTime()
+        rowStages = (0, 0, 0)
         defer {
             let ms = (CACurrentMediaTime() - started) * 1_000
             counters.drawMs += ms
-            counters.drawMsMax = max(counters.drawMsMax, ms)
+            if ms > counters.drawMsMax {
+                counters.drawMsMax = ms
+                (counters.drawMaxConfigureMs, counters.drawMaxSettleMs, counters.drawMaxCompileMs) = rowStages
+            }
         }
         Self.joinTurnTransaction()
         CATransaction.begin()
@@ -30,8 +34,8 @@ extension SidebarMetalList {
     private func drawSlot(_ metal: SidebarMetalRow, row: SidebarRow, in list: SidebarListView,
                           into builder: inout ListDisplayBuilder) {
         let slot = CGRect(x: 0, y: 0, width: builder.context.width, height: metal.slot)
-        // A spinning row draws no look: its template says each time whether it still spins (`spinning`).
-        let look = spinning.contains(row.key) ? nil : look(of: metal, row: row, in: list, context: builder.context)
+        // A live row draws no look: it says each time it draws whether it still moves (`liveRows`).
+        let look = liveRows.contains(row.key) || isLit(row.key, in: list) ? nil : look(of: metal, row: row, in: list, context: builder.context)
         builder.clip(slot) { b in
             if let look, let recording = looks.recording(for: look) {
                 b.replay(recording)
@@ -39,13 +43,13 @@ extension SidebarMetalList {
                 drawnInputs[row.key] = inputs(of: row.key, in: list)
                 return
             }
-            var spins = false
+            var live = false
             let recording = b.record { b in
                 for slice in metal.lines where !slice.line.drawsOverRows { drawLine(slice, into: &b) }
-                spins = drawRow(row, in: list, into: &b)
+                live = drawRow(row, in: list, into: &b)
                 for slice in metal.lines where slice.line.drawsOverRows { drawLine(slice, into: &b) }
             }
-            if let look, !spins {
+            if let look, !live {
                 looks.keep(recording, for: look)
                 counters.looksRecorded += 1
             }
@@ -62,8 +66,8 @@ extension SidebarMetalList {
         guard view.surface.wantsFrame else { return }
         matchOverscan()
         counters.rowsDrawnAhead += view.engine.layOutVisible()
-        // A row that started or stopped spinning: its view shows or hides in this turn, with the rows drawn.
-        if spinningChanged { flush() }
+        // A row that turned live or stopped: its view shows or hides in this turn, with the rows drawn.
+        if liveChanged { flush() }
     }
 
     /// The Metal rows lay out as far past the clip as the list realizes its row views (`SidebarStyle.overscan`, three
@@ -76,7 +80,7 @@ extension SidebarMetalList {
         if view.engine.overscan != fraction { view.engine.overscan = fraction }
     }
 
-    /// Draws `row` from its template; true when the template turns a spinner, which the row's own view draws instead.
+    /// Draws `row` from its template; true when the row is live (`liveUntil`): the row's own view draws it instead.
     private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) -> Bool {
         let view = template(for: row.key, in: list)
         let frame = list.frame(for: row)
@@ -85,6 +89,12 @@ extension SidebarMetalList {
         // A hover that a scroll moved shows at once, with no marquee or synchronous layout (`hoverChanged`), as on the
         // list's views, which take it inside the scroll's tick. The fling over the list started a marquee on every row
         // the hover crossed (n5000 over-list fling: 469 samples in `hoverChanged`, CPU p95 old 6.9 ms, Metal 10.3).
+        var mark = CACurrentMediaTime()
+        func stage() -> Double {
+            let now = CACurrentMediaTime()
+            defer { mark = now }
+            return (now - mark) * 1_000
+        }
         let followed = list.hoverFollowsScroll
         list.hoverFollowsScroll = followed || list.hoverSetByScroll
         list.configure(view, row: row, animated: false)
@@ -93,16 +103,19 @@ extension SidebarMetalList {
         if drawnListInputs == nil { drawnListInputs = listInputs(list) }
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.
         view.setTitleHidden(list.inlineRename.session?.key == row.key)
+        rowStages.configure += stage()
         Self.settle(view)
-        let spins = Self.spins(view)
-        noteSpinning(row.key, spins)
-        if spins {
+        rowStages.settle += stage()
+        let until = liveUntil(row.key, template: view, in: list, now: CACurrentMediaTime())
+        noteLive(row.key, until: until)
+        if until != nil {
             counters.spinnerRows += 1
             return true
         }
         var compiler = SidebarMetalLayerCompiler(origin: CGPoint(x: frame.minX, y: frame.minY - row.y),
                                                  scale: b.context.scale, images: images)
         compiler.compile(view, into: &b)
+        rowStages.compile += stage()
         tally(compiler)
         return false
     }

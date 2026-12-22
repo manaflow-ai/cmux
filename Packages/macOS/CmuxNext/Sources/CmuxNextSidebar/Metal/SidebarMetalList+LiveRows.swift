@@ -1,0 +1,134 @@
+import AppKit
+import CmuxNextWakeups
+import QuartzCore
+
+// A live row is drawn by its own view, as the stuck header is, while it moves on its own or a person works its controls:
+// Core Animation runs the row's animations in the render server, as for today's rows, and the Metal list draws only the
+// row's group line slices. The Metal list compiles a row's model layers, so anything that moves inside a row drew still:
+// - a spinner, a pulse, a breath, the braille frames, the agent beam (repeating animations of the status indicator and
+//   the agent pill), and a visible spinner kept the Metal frame loop running every display tick (n5000 stream on cmux19:
+//   1,258 Metal frames of 1,258 ticks, main thread p50 old 0.29 ms, Metal 0.86);
+// - a marquee title, a needs-you glow, a status settle, a hover fill fading (animations that end);
+// - the close and more buttons' hover and pressed fills and the lit more button while its menu is open (the pointer
+//   works the row's own view, whose layer the Metal list hides).
+// The rail's lane is left of the rows' pill edge (`SidebarStyle.groupRailOffset`), so a row's view over the rail drawn
+// under it covers none of it.
+extension SidebarMetalList {
+    /// The live rows within the rows the list would realize: they keep their views (`keptKeys`); one past them gives its
+    /// view up as a realized row does, and takes one again when it scrolls near.
+    func liveInReach(_ list: SidebarListView) -> [SidebarRowKey] {
+        guard !liveRows.isEmpty, let clip = list.enclosingScrollView?.contentView.bounds else { return [] }
+        let reach = clip.insetBy(dx: 0, dy: -SidebarStyle.overscan)
+        return liveRows.filter { key in
+            list.displayed.row(for: key).map { list.frame(for: $0).intersects(reach) } ?? false
+        }
+    }
+
+    /// Until when `key`'s row is live: its controls lit (`isLit`), or an animation on its template (`template`, laid out
+    /// and displayed, `settle`) or on its own view (a marquee, a hover fill, which the list's configure starts there).
+    /// `.infinity` for a repeating one; nil when nothing moves.
+    func liveUntil(_ key: SidebarRowKey, template: NSView, in list: SidebarListView, now: CFTimeInterval) -> CFTimeInterval? {
+        if isLit(key, in: list) { return .infinity }
+        let own = list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now) }
+        let drawn = template.layer.flatMap { Self.liveUntil($0, now: now) }
+        switch (own, drawn) {
+        case let (own?, drawn?): return max(own, drawn)
+        case let (own?, nil): return own
+        case let (nil, drawn?): return drawn
+        case (nil, nil): return nil
+        }
+    }
+
+    /// When the latest animation under `layer` ends: `.infinity` for a repeating one, nil when none runs past `now`.
+    static func liveUntil(_ layer: CALayer, now: CFTimeInterval) -> CFTimeInterval? {
+        var latest: CFTimeInterval?
+        var pending = [layer]
+        while let next = pending.popLast() {
+            for key in next.animationKeys() ?? [] {
+                guard let animation = next.animation(forKey: key) else { continue }
+                let end = Self.end(of: animation, on: next, now: now)
+                if end == .infinity { return .infinity }
+                if end > now { latest = max(latest ?? end, end) }
+            }
+            pending.append(contentsOf: SidebarMetalLayerCompiler.children(of: next))
+        }
+        return latest
+    }
+
+    /// When `animation` on `layer` ends, on the media clock. One not committed yet (begin time 0) starts now; Core
+    /// Animation gives a zero duration a quarter second.
+    static func end(of animation: CAAnimation, on layer: CALayer, now: CFTimeInterval) -> CFTimeInterval {
+        if animation.repeatCount > 1_000 || animation.repeatDuration > 1_000 || !animation.duration.isFinite { return .infinity }
+        let begin = animation.beginTime == 0 ? now : layer.convertTime(animation.beginTime, to: nil)
+        let once = (animation.duration > 0 ? animation.duration : 0.25) * (animation.autoreverses ? 2 : 1)
+        let length = animation.repeatDuration > 0 ? animation.repeatDuration : once * Double(max(1, animation.repeatCount))
+        return begin + length
+    }
+
+    /// `key`'s row is live or not now (`liveUntil`, at its draw): a row that turns live gets its view at the next flush
+    /// (`realizeKept`); one that stops hides its view at once, in the turn the Metal list draws it, so it never shows
+    /// twice. A live row whose animations end draws again then (`liveEnds`).
+    func noteLive(_ key: SidebarRowKey, until: CFTimeInterval?) {
+        if let until, until.isFinite { noteLiveEnd(key, until) } else { liveEnds[key] = nil }
+        let live = until != nil
+        guard live != liveRows.contains(key) else { return }
+        counters.spinnerChanges += 1
+        liveChanged = true
+        if live {
+            liveRows.insert(key)
+        } else {
+            liveRows.remove(key)
+            if let list, let view = list.rowViews[key], !keeps(key), !leavesSlot(key, in: list) {
+                view.layer?.isHidden = true
+            }
+        }
+        schedule()
+    }
+
+    /// A row's controls lit or went out (`SidebarRowView.onControlsLit`, from its own view only): the row draws again,
+    /// and its view shows while they are lit (`isLit`).
+    func noteLit(_ key: SidebarRowKey, _ lit: Bool) { rowsChanged([key]) }
+
+    /// Whether `key`'s own view has a control lit now: asked of the view each time, so a view reused for another row
+    /// leaves nothing behind.
+    func isLit(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
+        (list.rowViews[key] as? WorkspaceRowView)?.controlsLit == true
+    }
+
+    /// Arms the one timer for the earliest end of a live row's animations; when it fires those rows draw again, and a row
+    /// that no longer moves gives its view up.
+    private func noteLiveEnd(_ key: SidebarRowKey, _ until: CFTimeInterval) {
+        liveEnds[key] = until
+        guard let first = liveEnds.values.min() else { return }
+        // A millisecond past the end, so the animation has ended when the row looks again.
+        let delay = max(0, first - CACurrentMediaTime()) + 0.001
+        liveTimer.schedule(after: .milliseconds(Int((delay * 1_000).rounded(.up)))) { @MainActor [weak self] in
+            self?.liveEnded()
+        }
+    }
+
+    private func liveEnded() {
+        let now = CACurrentMediaTime()
+        let ended = liveEnds.filter { $0.value <= now }.map(\.key)
+        for key in ended { liveEnds[key] = nil }
+        if let first = liveEnds.min(by: { $0.value < $1.value }) { noteLiveEnd(first.key, first.value) }
+        rowsChanged(ended)
+    }
+
+    /// The kept rows' own views (the hover, the selection) start some animations as AppKit lays them out, after this
+    /// turn's rows were drawn (a marquee waits for the title's layout): on the next turn, a kept row whose view moves
+    /// draws again, and hands itself to its view.
+    func recheckKeptViews(_ list: SidebarListView) {
+        let keys = keptKeys(list).filter { !liveRows.contains($0) && list.rowViews[$0] != nil }
+        guard !keys.isEmpty else { return }
+        DispatchQueue.main.async { [weak self, weak list] in
+            guard let self, let list else { return }
+            let now = CACurrentMediaTime()
+            let moving = keys.filter { key in
+                !self.liveRows.contains(key)
+                    && list.rowViews[key].flatMap { $0.layer }.flatMap { Self.liveUntil($0, now: now) } != nil
+            }
+            if !moving.isEmpty { self.rowsChanged(moving) }
+        }
+    }
+}

@@ -39,16 +39,16 @@ struct SidebarMetalSpinnerTests {
 
         subject.apply([.status(id: id, .idle)])
         settle(metal, subject)
-        try #require(!metal.spinning.contains(key), "\(id) spins while idle")
+        try #require(!metal.liveRows.contains(key), "\(id) spins while idle")
         let drawnIdle = items()?.count ?? 0
 
         subject.apply([.status(id: id, .working)])
         settle(metal, subject)
         settle(metal, subject)
         let spinItems = items()
-        print("METALSPINNER spinning=\(metal.spinning.count) rows=\(metal.counters.spinnerRows) changes=\(metal.counters.spinnerChanges) "
+        print("METALSPINNER spinning=\(metal.liveRows.count) rows=\(metal.counters.spinnerRows) changes=\(metal.counters.spinnerChanges) "
               + "items=\(spinItems?.map { "\($0.kind)" } ?? []) hasSpinner=\(engine.lastFrame.hasSpinner) idleItems=\(drawnIdle) view=\(viewShows())")
-        #expect(metal.spinning.contains(key), "a working row's template turned no spinner")
+        #expect(metal.liveRows.contains(key), "a working row's template turned no spinner")
         #expect(spinItems != nil, "the spinning row has no display in the frame")
         #expect(spinItems?.contains { $0.kind == .spinner } == false, "the Metal list drew the row's spinner")
         #expect(!engine.lastFrame.hasSpinner, "a spinner on screen keeps the Metal frame loop running")
@@ -58,7 +58,7 @@ struct SidebarMetalSpinnerTests {
         subject.apply([.status(id: id, .idle)])
         settle(metal, subject)
         settle(metal, subject)
-        #expect(!metal.spinning.contains(key), "the row still counts as spinning after it stopped")
+        #expect(!metal.liveRows.contains(key), "the row still counts as spinning after it stopped")
         #expect(!viewShows(), "the row's view still shows after it stopped spinning, over the row the Metal list draws")
         #expect((items()?.count ?? 0) > 0, "the Metal list did not draw the row again after it stopped spinning")
         #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing after the spinner stopped")

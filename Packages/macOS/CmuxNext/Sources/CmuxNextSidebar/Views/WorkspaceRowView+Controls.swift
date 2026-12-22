@@ -9,9 +9,19 @@ extension WorkspaceRowView {
     /// Where the row's last layout put the menu button, made or not: the menu anchors there (`SidebarRowMenu`).
     var moreFrame: NSRect { moreSlot.frame }
 
+    /// A control is lit: the pointer over it or pressing it, or the more button's menu open (`onControlsLit`).
+    var controlsLit: Bool {
+        if showsMenu { return true }
+        let states = [closeSlot.made?.hover.state, moreSlot.made?.hover.state, pinSlot.made?.hover.state].compactMap { $0 }
+        return states.contains { $0.hovering || $0.pressed }
+    }
+
+    func controlsLitChanged() { onControlsLit?(controlsLit) }
+
     func makeCloseButton() -> SidebarIconButton {
         let button = SidebarIconButton.rowClose(label: Strings.closeButton)
         button.onPress = { [weak self] in self?.onClose?() }
+        button.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
         identify(button, as: "close")
         return button
     }
@@ -19,6 +29,7 @@ extension WorkspaceRowView {
     func makeMoreButton() -> OverflowButton {
         let button = OverflowButton.rowControl(label: Strings.workspaceMenu)
         button.onPress = { [weak self] in self?.onMore?() }
+        button.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
         button.showsMenu = showsMenu
         identify(button, as: "more")
         return button
@@ -27,6 +38,7 @@ extension WorkspaceRowView {
     func makePinButton() -> SidebarIconButton {
         let button = SidebarIconButton.rowControl(icon: .actionPin, label: Strings.pinWorkspace)
         button.onPress = { [weak self] in self?.onPin?() }
+        button.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
         identify(button, as: "pin")
         return button
     }
