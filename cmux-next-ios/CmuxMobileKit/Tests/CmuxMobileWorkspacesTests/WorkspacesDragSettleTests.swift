@@ -236,6 +236,13 @@ import UIKit
         #expect(WorkspacesListController.dropLineY(above: CGRect(x: 0, y: 0, width: 10, height: 40),
                                                    below: CGRect(x: 0, y: 44, width: 10, height: 40)) == 42)
         #expect(WorkspacesListController.dropLineY(above: nil, below: nil) == nil)
+        // At the row's own place the line is at its cell's edge, never across its middle
+        // (dogfood, 2026-12-21): top edge to join the group above, bottom edge to leave it.
+        let own = CGRect(x: 0, y: 44, width: 10, height: 40)
+        #expect(WorkspacesListController.dropLineY(above: CGRect(x: 0, y: 0, width: 10, height: 40),
+                                                   below: CGRect(x: 0, y: 88, width: 10, height: 40), own: own, inner: true) == 44)
+        #expect(WorkspacesListController.dropLineY(above: CGRect(x: 0, y: 0, width: 10, height: 40),
+                                                   below: CGRect(x: 0, y: 88, width: 10, height: 40), own: own, inner: false) == 84)
     }
 }
 
