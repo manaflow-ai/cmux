@@ -42,6 +42,10 @@ final class CardSwipeState {
         countHold = count
         var cue = 0
         cue = SafariCurveCue.register { [weak self] in
+            #if DEBUG
+            // The reflow's first frame (held still); it moves from the next and runs its curve.
+            GridReflowLog.shared.moving(for: SafariCurve.reflow.duration + 1.0 / 60)
+            #endif
             let clock = FrameClock()
             var ticks = 0
             clock.start { _ in
@@ -214,6 +218,11 @@ final class CardSwipeState {
             return
         }
         // The release tick decides: the count changes now (Safari +5-12 ms).
+        #if DEBUG
+        // The card flies from the next frame; the grid's reflow follows a frame later.
+        GridReflowLog.shared.begin(kind: "swipeClose")
+        GridReflowLog.shared.moving(for: max(SafariCurve.fling.duration, SafariCurve.reflow.duration + 2.0 / 60))
+        #endif
         onCommit()
         departing.removeAll { $0.id == key }
         departing.append(makeCopy())
