@@ -38,6 +38,8 @@ struct SidebarMetalLiveRowsTests {
 
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.duration = 0.3
+        // Begun now, as a committed animation is: an uncommitted one (begin time 0) starts whenever it is asked.
+        fade.beginTime = child.convertTime(now, from: nil)
         child.add(fade, forKey: "fade")
         let end = SidebarMetalList.liveUntil(root, now: now)
         print("METALLIVE fadeEnd=\((end ?? 0) - now)")
@@ -73,6 +75,8 @@ struct SidebarMetalLiveRowsTests {
         settle(metal, subject)
 
         let list = subject.list
+        // The app's sidebar has a context menu, which is what gives a row its more button (`onMore`); the bench has none.
+        list.contextMenuProvider = { _ in nil }
         let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
         let key = SidebarRowKey.workspace(WorkspaceID(id))
         subject.apply([.status(id: id, .idle)])

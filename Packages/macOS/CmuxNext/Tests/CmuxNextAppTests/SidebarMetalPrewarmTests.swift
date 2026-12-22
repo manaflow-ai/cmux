@@ -79,12 +79,29 @@ struct SidebarMetalPrewarmTests {
         let row = try #require(list.displayed.rows.first { if case .workspace = $0.key { true } else { false } }, "no workspace row")
         let content = try #require(subject.hostView.window?.contentView, "the host has no window")
         let template = metal.template(for: row.key, in: list)
-        content.needsLayout = true
-        list.configure(template, row: row, animated: false)
-        template.needsDisplay = true
-        SidebarMetalList.settle(template)
-        print("METALSETTLE windowNeedsLayout=\(content.needsLayout) templateNeedsDisplay=\(template.layer?.needsDisplay() ?? true)")
+        // The fills the template's layers paint (`updateLayer` paints the selection's): what a settle must leave drawn.
+        func fills() -> [String] {
+            var found: [String] = []
+            var pending = [template.layer].compactMap { $0 }
+            while let layer = pending.popLast() {
+                if !layer.isHidden, let color = layer.backgroundColor, color.alpha > 0 { found.append("\(color.components ?? [])") }
+                pending += layer.sublayers ?? []
+            }
+            return found.sorted()
+        }
+        func settled(selected: Bool) -> [String] {
+            list.selectedRowKey = selected ? row.key : nil
+            content.needsLayout = true
+            list.configure(template, row: row, animated: false)
+            template.needsDisplay = true
+            SidebarMetalList.settle(template)
+            return fills()
+        }
+        let plain = settled(selected: false)
+        let selected = settled(selected: true)
+        print("METALSETTLE windowNeedsLayout=\(content.needsLayout) plain=\(plain) selected=\(selected)")
         #expect(content.needsLayout, "settling a template laid out the whole window")
-        #expect(template.layer?.needsDisplay() == false, "the template's layer was not displayed")
+        // AppKit keeps the view's own display flag until its pass; what counts is that the row's layers took the look.
+        #expect(plain != selected, "a settled template did not paint its selection (its `updateLayer` did not run)")
     }
 }
