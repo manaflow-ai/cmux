@@ -29,6 +29,8 @@ final class VoiceControlUITests: XCTestCase {
             let record = ((bar.value as? String) ?? "").split(separator: "\n").map(String.init)
             XCTAssertEqual(record.indices.contains(index) ? record[index] : "nothing", wanted, "after “\(lines.joined(separator: " / "))”")
             check?(index, app)
+            // The next sentence is said 3.2 s after this one; the picture is of the page at rest.
+            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the move ends")], timeout: 1)
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             shot.name = String(format: "voice-control-%@-%02d", name, index)
             shot.lifetime = .keepAlways

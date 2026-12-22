@@ -39,7 +39,7 @@ struct VoiceAllowlistTests {
 
     private func meaning(_ said: String) -> VoiceMeaning { VoiceUnderstanding().meaning(of: said, offers: Self.offers) }
 
-    static let spoken: [(String, VoiceCommand)] = [
+    nonisolated static let spoken: [(String, VoiceCommand)] = [
         ("show chief", VoiceCommand.showChief), ("Go to workspaces.", .showWorkspaces), ("show the feed", .showFeed),
         ("open settings", .showSettings), ("search workspaces", .searchWorkspaces), ("start a new task", .showNewTask),
         ("show teams", .showTeams), ("hide the sidebar", .hideTeams), ("switch to the design team", .switchTeam),
