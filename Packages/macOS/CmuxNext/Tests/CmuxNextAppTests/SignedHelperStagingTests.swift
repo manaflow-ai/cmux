@@ -273,4 +273,45 @@ struct SignedHelperStagingTests {
         #expect(await staged.value != nil)
         #expect(await counter.copies == 1)
     }
+
+    @Test func gatekeeperPrewarmRunsOnlyOnFreshVerifiedCopiesBeforeSwap() async throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(at: home) }
+        actor Recorder {
+            var scanned: [URL] = []
+            func record(_ url: URL) { scanned.append(url) }
+        }
+        let recorder = Recorder()
+        let base = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.test", home: home)
+        let destination = base.destination(for: home.appending(path: "v1/cmux TEST Helper.app"))
+        var operations = Self.operations()
+        operations.scan = { copy in
+            // Must run on the verified staging copy before it is swapped into destination.
+            #expect(copy.path != destination.path)
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+            await recorder.record(copy)
+        }
+        let staging = Self.staging(home: home, operations: operations)
+        let source = home.appending(path: "v1/cmux TEST Helper.app")
+        try Self.bundle(at: source, body: "one")
+
+        // First stage copies, verifies, pre-warms Gatekeeper, then swaps in.
+        #expect(await staging.stage(source) == destination)
+        #expect(await recorder.scanned.count == 1)
+
+        // Reusing an already-matching copy does not re-scan.
+        #expect(await staging.stage(source) == destination)
+        #expect(await recorder.scanned.count == 1)
+
+        // A copy that fails signature verification is never scanned.
+        var badOps = Self.operations(verify: false)
+        badOps.scan = { await recorder.record($0) }
+        let badHome = try Self.home()
+        defer { try? FileManager.default.removeItem(at: badHome) }
+        let badSource = badHome.appending(path: "v1/cmux TEST Helper.app")
+        try Self.bundle(at: badSource, body: "bad")
+        let badStaging = Self.staging(home: badHome, operations: badOps)
+        #expect(await badStaging.stage(badSource) == nil)
+        #expect(await recorder.scanned.count == 1)
+    }
 }
