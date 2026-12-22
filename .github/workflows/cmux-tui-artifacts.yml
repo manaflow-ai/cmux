@@ -3297,7 +3297,6 @@ jobs:
           merge-multiple: true
 
       - *lay-ci-stable-step
-      - *lay-ci-stable-step
       - name: Determine RC publish mode and supplement state
         id: rc-publish-mode
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && env.CMUX_TUI_DARWIN_X86_64 == '1'
@@ -5453,7 +5452,6 @@ jobs:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
 
-      - *lay-ci-stable-step
       - *lay-ci-stable-step
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies for the tree

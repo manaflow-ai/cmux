@@ -16,7 +16,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "ios/**"
-      - "Packages/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxPhonePush/**"
       - "vendor/stack-auth-swift-sdk-prerelease/**"
       - "scripts/lint-ios-package-conventions*"
       - "scripts/lint_swift_namespaces.py"
@@ -25,6 +27,8 @@ on:
       - "scripts/swift_source_mask.py"
       - "scripts/tests/test_ios_package_conventions.py"
       - "scripts/tests/test_pr_scoped_lint_gates.py"
+      # Fixture manifest read by scripts/tests/test_pr_scoped_lint_gates.py.
+      - "Packages/macOS/CmuxNext/Package.swift"
       - "scripts/ci/package-conventions-gate.sh"
       - "scripts/ci/crash-class-gate.sh"
       # The crash-class lint test_pr_scoped_lint_gates.py runs: check-concurrency.sh and what it loads.
@@ -574,7 +578,7 @@ jobs:
           ios_inputs="${RUNNER_TEMP}/ios-inputs.txt"
           should_run=false
           ios_build=false
-          if grep -E '^(ios/|Packages/|vendor/stack-auth-swift-sdk-prerelease/|scripts/lint-ios-package-conventions\.sh$|scripts/lint_swift_namespaces\.py$|scripts/swift_source_mask\.py$|scripts/tests/test_ios_package_conventions\.py$|scripts/ci/ios_runner_pool\.py$|scripts/ci/select_ios_simulator\.py$|scripts/ci/ios_simulator_inputs\.py$|scripts/cmux-next/notices/|\.github/workflows/test-ios\.yml$)' "${RUNNER_TEMP}/changed-files.txt" > "$ios_inputs"; then
+          if grep -E '^(ios/|Packages/(iOS|Shared|macOS/CmuxPhonePush)/|vendor/stack-auth-swift-sdk-prerelease/|scripts/lint-ios-package-conventions\.sh$|scripts/lint_swift_namespaces\.py$|scripts/swift_source_mask\.py$|scripts/tests/test_ios_package_conventions\.py$|scripts/ci/ios_runner_pool\.py$|scripts/ci/select_ios_simulator\.py$|scripts/ci/ios_simulator_inputs\.py$|scripts/cmux-next/notices/|\.github/workflows/test-ios\.yml$)' "${RUNNER_TEMP}/changed-files.txt" > "$ios_inputs"; then
             classifier_output="$(python3 scripts/ci/ios_simulator_inputs.py --changed-files "$ios_inputs")"
             printf '%s\n' "$classifier_output"
             ios_build="$(sed -n 's/^run=//p' <<< "$classifier_output")"

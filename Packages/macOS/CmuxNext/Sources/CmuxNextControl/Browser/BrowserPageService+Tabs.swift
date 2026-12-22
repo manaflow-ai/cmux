@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.page.tabs|new_tab|select_tab|close`: the old `cmux browser tab

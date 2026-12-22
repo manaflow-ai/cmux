@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxHomeCore
+import CmuxHomeCore
 public import CmuxNextActions
 public import CmuxNextCloud
 import CmuxNextHome

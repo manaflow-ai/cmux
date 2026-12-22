@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The kind of Mac, coarse enough to be shared by many people: architecture, chip family, core
 /// count and memory rounded to a size Apple sells. No model identifier, serial or host name.

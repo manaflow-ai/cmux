@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Device-scoped values from the policy of the device's managing team
 /// (spec/enterprise.md 4.4, decision E3). Keys are cmux.json key paths.
@@ -62,7 +62,7 @@ public nonisolated struct EffectiveSettings: Sendable, Equatable {
         let team = team.limitedToCatalog()
         let reply = SettingsRust.answer("effective.merge", [
             "file": file,
-            "managed": ["forced": .object(managed.forced), "recommended": .object(managed.recommended)],
+            "managed": ["forced": .object(HelpersAllowedSourcesSetting.applyingPolicy(managed.forced)), "recommended": .object(managed.recommended)],
             "team": ["teamName": .string(team.teamName), "defaults": .object(team.defaults), "enforced": .object(team.enforced)],
             "legacyKeys": .object(legacyKeys.mapValues(JSONValue.string)),
             "chats": ["roots": .string(ChatSettings.rootsPath.joined(separator: ".")), "booleans": .array(ChatSettings.booleanKeys.map(JSONValue.string))],

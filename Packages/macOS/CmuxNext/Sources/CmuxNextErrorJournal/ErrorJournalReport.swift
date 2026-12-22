@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The journal as plain text for a bug report (Help > Copy Logs, the menu bar's Copy Logs): the
 /// header lines (build, macOS, where the logs are), then one line per entry, newest first. The

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One side of a screen digest (ghostty-next `src/terminal/screen_digest.zig`): which screen is active, its grid,
 /// the cursor in the active area and one hash per active row over codepoints, width markers and wrap flags. No

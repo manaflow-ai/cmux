@@ -29,8 +29,8 @@ struct CMUXAuthStateTests {
         #expect(overrides == CMUXAuthConfig(projectId: "override-project", publishableClientKey: "override-key"))
     }
 
-    @Test("Config resolves production defaults and overrides")
-    func configResolvesProductionDefaultsAndOverrides() {
+    @Test("Config resolves production defaults and ignores overrides")
+    func configResolvesProductionDefaultsAndIgnoresOverrides() {
         let defaults = CMUXAuthConfig(
             environment: .production,
             developmentProjectId: "dev-project",
@@ -51,7 +51,7 @@ struct CMUXAuthStateTests {
             developmentPublishableClientKey: "dev-key",
             productionPublishableClientKey: "prod-key"
         )
-        #expect(overrides == CMUXAuthConfig(projectId: "override-project", publishableClientKey: "override-key"))
+        #expect(overrides == CMUXAuthConfig(projectId: "prod-project", publishableClientKey: "prod-key"))
     }
 
     @Test("Launch config returns credentials only when enabled")

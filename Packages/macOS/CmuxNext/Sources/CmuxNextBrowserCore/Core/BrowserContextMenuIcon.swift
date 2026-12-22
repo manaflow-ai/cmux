@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The image before a page menu row's title, as Chrome draws it: an
 /// extension's own icon on the row that holds its items, or a Chrome

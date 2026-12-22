@@ -191,7 +191,7 @@ sha2.workspace = true
 cmux-vault-e2e.workspace = true
 # `cmux link sync pull` merges a text file both sides changed by line.
 diffy.workspace = true
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 wait-timeout.workspace = true
 # Verifies the signed invite-wave flags (feature_flags.rs); tests sign with it.
 ring.workspace = true
@@ -351,7 +351,7 @@ cmux-composer-send.workspace = true
 # cli/apps_store.rs: what opening a pane cmux draws itself runs (the sidebar and `app.open` share it).
 cmux-layout-reducer.workspace = true
 # Seeded-secret tests: the gate sends each payload path's request to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 aws-lc-rs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

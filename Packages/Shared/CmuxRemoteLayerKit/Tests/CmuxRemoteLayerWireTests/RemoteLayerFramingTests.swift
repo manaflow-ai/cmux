@@ -52,6 +52,8 @@ let everyCase: [RemoteLayerMessage] = {
         .access(M.Access(access: .control, blocked: "preview", socket: "/tmp/cmux.sock", cli: "/Applications/cmux.app/cmux",
                          env: ["CMUX_TAG": "dev"], request: 3, answer: "granted")),
         .accessRequest(M.AccessRequest(id: 3, access: .control)),
+        .badge(M.Badge(count: 7)),
+        .notify(M.Notify(title: "Build finished", body: "3 warnings")),
     ]
 }()
 
@@ -78,7 +80,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 31)
+        #expect(types.count == 33)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -93,7 +95,7 @@ struct RemoteLayerFramingTests {
     @Test("t discriminators are pinned", arguments: [
         ("hello", 0), ("geometry", 1), ("mouse", 5), ("text", 9), ("axAction", 12), ("quit", 14),
         ("ready", 15), ("textState", 19), ("dragReply", 20), ("axTree", 21), ("error", 23), ("snapshot", 24), ("picture", 25),
-        ("frame", 28), ("access", 29), ("accessRequest", 30),
+        ("frame", 28), ("access", 29), ("accessRequest", 30), ("badge", 31), ("notify", 32),
     ])
     func discriminators(expected: String, index: Int) throws {
         let message = everyCase[index]
@@ -106,7 +108,8 @@ struct RemoteLayerFramingTests {
     func everyTypeOnWire() throws {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
-                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "access", "accessRequest"]
+                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "access", "accessRequest",
+                        "badge", "notify"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)
@@ -123,6 +126,16 @@ struct RemoteLayerFramingTests {
         let frame = try jsonObject(.frame)
         #expect(Set(frame.keys) == ["t"])
         #expect(frame["t"] as? String == "frame")
+    }
+
+    @Test("badge and notify are flat: count; title and body")
+    func badgeAndNotifyKeys() throws {
+        let badge = try jsonObject(.badge(M.Badge(count: 4)))
+        #expect(Set(badge.keys) == ["t", "count"])
+        #expect(badge["count"] as? Int == 4)
+        let notify = try jsonObject(.notify(M.Notify(title: "Done", body: "")))
+        #expect(Set(notify.keys) == ["t", "title", "body"])
+        #expect(notify["title"] as? String == "Done")
     }
 
     @Test("an unknown t decodes as .unknown and does not fail")
@@ -284,7 +297,7 @@ struct RemoteLayerFramingTests {
         #expect(try jsonObject(.ready(M.Ready(pid: 7, name: "Picker")))["fenceInbox"] == nil)
         // An earlier draft's inbox, for fences without deadlines, is no inbox: cmux sends it nothing.
         let draft = try framing.feed(Data(#"{"t":"ready","version":1,"pid":7,"name":"Picker","fenceService":"com.cmuxterm.remote-layer.fence.7.1"}"#.utf8 + [0x0A]))
-        #expect(draft == [.ready(M.Ready(pid: 7, name: "Picker"))])
+        #expect(draft == [.ready(M.Ready(version: 1, pid: 7, name: "Picker"))])
         // A cmux that places a canvas says so in hello; an older one's hello reads as no canvas.
         let geometry = M.Geometry(width: 1, height: 2, screenX: 3, screenY: 4, scale: 2)
         let appearance = M.Appearance(dark: true, background: "#000000", foreground: "#ffffff", accent: "#0000ff")
@@ -303,6 +316,6 @@ struct RemoteLayerFramingTests {
         let appearance = M.Appearance(dark: false, background: "#000000", foreground: "#ffffff", accent: "#ff0000")
         #expect(M.Hello(geometry: geometry, appearance: appearance, focused: false, active: false).version == remoteLayerProtocolVersion)
         #expect(M.Ready(pid: 1, name: "x").version == remoteLayerProtocolVersion)
-        #expect(remoteLayerProtocolVersion == 1)
+        #expect(remoteLayerProtocolVersion == 2)
     }
 }

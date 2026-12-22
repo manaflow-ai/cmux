@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A texture algorithm supported by the backdrop renderer.
 public nonisolated enum BackdropTextureFilter: String, CaseIterable, Hashable, Sendable {

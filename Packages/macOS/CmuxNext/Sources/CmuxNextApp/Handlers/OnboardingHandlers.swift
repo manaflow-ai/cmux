@@ -25,7 +25,7 @@ enum OnboardingHandlers {
         registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.show(step: .makeItYours); return .done }
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
             guard let services else { return [] }
-            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "sparkles", section: RegistryPaletteProvider.section(for: .window),
+            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "map", section: RegistryPaletteProvider.section(for: .window),
                 keywords: ["onboarding", "immersive", "welcome", "tour", "intro", "replay", "getting started", "first run", "splash"],
                 primary: PaletteCommand(id: "run", title: "Immersive Onboarding", symbol: "return", effect: .perform { [weak services] in services?.onboarding.showImmersiveOnboarding() }),
                 frecencyKey: "onboarding.immersive")

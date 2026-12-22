@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What an agent in a Cloud chat may make this Mac do with the cmux CLI (cmux#66086): the
 /// one table of v2 operations a call from a Cloud machine may use, each scoped to the workspace

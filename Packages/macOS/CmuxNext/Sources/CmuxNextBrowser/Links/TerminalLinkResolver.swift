@@ -15,7 +15,8 @@ public nonisolated enum TerminalLinkTarget: Equatable, Sendable {
 /// resolves against the terminal's directory, then the git root above it. Only a path that
 /// exists is a link. Text without a scheme is a web link only when its host is localhost, an
 /// IP address with a port, or a name under a real top-level domain, so `build-fleet/x.md`
-/// never opens https://build-fleet/x.md.
+/// never opens https://build-fleet/x.md. A commit hash of the terminal's repository is its
+/// forge page (``TerminalCommitLink``).
 public nonisolated struct TerminalLinkResolver: Sendable {
     /// A resolver; it holds nothing (the file system and host names arrive per call).
     public init() {}
@@ -43,6 +44,11 @@ public nonisolated struct TerminalLinkResolver: Sendable {
         let path = withoutLocation(trimmed)
         for candidate in candidates(path, cwd: cwd, hostNames: localHostNames, fileManager: fileManager) {
             if let target = existing(candidate, fileManager: fileManager) { return target }
+        }
+        // A commit hash (`6b3e2bb`) of the terminal's repository: its page on the forge.
+        if TerminalCommitLink.isHash(trimmed), let folder = cwd.flatMap({ directory($0, hostNames: localHostNames) }),
+           let page = TerminalCommitLink().url(for: trimmed, cwd: folder, fileManager: fileManager) {
+            return .url(page)
         }
         return safeWebURL(trimmed, isTopLevelDomain: isTopLevelDomain).map(TerminalLinkTarget.url)
     }

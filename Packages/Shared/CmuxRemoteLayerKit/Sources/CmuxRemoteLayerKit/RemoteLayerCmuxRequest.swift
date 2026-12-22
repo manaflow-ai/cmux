@@ -6,11 +6,11 @@ extension RemoteLayerCmux {
     ///
     /// It only asks. The level changes when cmux says so; a declined or unanswered request leaves it as it was, and
     /// the app cannot give itself one. It returns at once, with ``access``, when the app already has that much, when
-    /// no pane is connected, or with an older cmux. Narrowing is not asked for this way.
+    /// the helper is disconnected, or with an older cmux. Narrowing is not asked for this way.
     ///
     /// cmux answers every request: granted, declined, left unanswered, or refused without a card (an app the person
     /// has not added, one in Preview, one whose Info.plist does not state the level). An older cmux skips the message:
-    /// the call then returns ``access`` as it is when the pane closes, or after about three minutes (the longest cmux
+    /// the call then returns ``access`` as it is when the helper disconnects, or after about three minutes (the longest cmux
     /// leaves a card up), whichever comes first. It also returns as soon as cmux gives the app that much another way.
     @discardableResult
     public func requestAccess(_ access: Access) async -> Access {
@@ -48,7 +48,7 @@ extension RemoteLayerCmux {
         for (id, request) in requests where request.wanted <= access { finishRequest(id) }
     }
 
-    /// The pane closed: nothing will answer.
+    /// The connection closed: nothing will answer.
     func finishAllRequests() {
         for id in Array(requests.keys) { finishRequest(id) }
     }

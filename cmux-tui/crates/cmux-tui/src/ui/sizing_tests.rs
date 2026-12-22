@@ -122,5 +122,6 @@ fn linux_and_windows_devices_have_their_own_labels() {
     let strings = strings();
     assert_eq!(device_kind_label(TerminalDeviceKind::Linux, strings), "Linux");
     assert_eq!(device_kind_label(TerminalDeviceKind::Windows, strings), "Windows");
+    assert_eq!(device_kind_label(TerminalDeviceKind::Android, strings), "Android");
     assert_eq!(device_kind_label(TerminalDeviceKind::parse("quantum"), strings), "Device");
 }

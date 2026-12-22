@@ -1,5 +1,5 @@
-public import CmuxSentryReporting
-public import Darwin
+import CmuxSentryReporting
+import Darwin
 public import Foundation
 public import Sentry
 public import CmuxNextCompat

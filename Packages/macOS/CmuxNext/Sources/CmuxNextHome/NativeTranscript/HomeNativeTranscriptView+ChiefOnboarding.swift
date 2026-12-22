@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import MessagesLabHome
 
 /// Meet Chief (``HomeChiefOnboardingCard``) on the empty Chief chat: the host shows the state of the app's

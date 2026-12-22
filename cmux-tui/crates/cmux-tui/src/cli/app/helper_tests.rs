@@ -117,6 +117,12 @@ fn each_verb_sends_its_method_and_params() {
             json!({ "socket": "/tmp/helper.sock" }),
             Some(WAITING_RUN_TIMEOUT),
         ),
+        (
+            &["helper", "doctor", "My Helper"],
+            "remoteLayer.helpers.doctor",
+            json!({ "helper": "My Helper" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
         (&["helper", "state"], "remoteLayer.state", json!({}), Some(READ_TIMEOUT)),
         (
             &["helper", "state", "--tab", "rl_1"],
@@ -183,6 +189,8 @@ fn paths_are_made_absolute() {
     assert_eq!(params["path"], cwd_joined("Helper.app"));
     let (_, params, _) = sent(&["helper", "check", "--path", "Helper"]);
     assert_eq!(params["path"], cwd_joined("Helper"));
+    let (_, params, _) = sent(&["helper", "doctor", "build/Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
     let (_, params, _) = sent(&["helper", "remove", "build/Helper.app"]);
     assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
     let (_, params, _) = sent(&["helper", "access", "build/Helper.app"]);
@@ -218,6 +226,21 @@ fn open_moves_the_focus_only_when_asked() {
     assert!(refused(&["helper", "open", "/h", "--focus", "--no-focus"]).contains("--no-focus"));
 }
 
+/// A tab opened in a pane of a workspace no window shows is parked: the reply says so, and the
+/// CLI says what that means for a `--focus` (it moved nothing) instead of dropping it unsaid.
+#[test]
+fn a_parked_open_says_the_focus_did_not_move() {
+    let parked = json!({"tab": "remote-layer:1", "parked": true});
+    let note = super::parked_note("remoteLayer.open", &parked).expect("a note");
+    assert!(note.starts_with("Parked:"), "{note}");
+    assert!(note.contains("no focus"), "{note}");
+    assert_eq!(super::parked_note("remoteLayer.open", &json!({"tab": "remote-layer:1"})), None);
+    assert_eq!(super::parked_note("remoteLayer.open", &json!({"parked": false})), None);
+    assert_eq!(super::parked_note("remoteLayer.state", &parked), None);
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    assert!(help.contains("parked"), "{help}");
+}
+
 #[test]
 fn open_and_check_take_one_of_a_path_and_a_socket() {
     for verb in ["open", "check"] {
@@ -243,6 +266,7 @@ fn a_missing_helper_or_tab_is_a_usage_error() {
         (&["helper", "restart"][..], "cmux helper restart <tab>"),
         (&["helper", "quit"][..], "cmux helper quit <tab>"),
         (&["helper", "shot"][..], "cmux helper shot <tab>"),
+        (&["helper", "doctor"][..], "cmux helper doctor <path-or-name>"),
     ] {
         let error = refused(words);
         assert!(error.starts_with("usage: "), "{words:?}: {error}");
@@ -287,9 +311,9 @@ fn another_helper_word_runs_the_app_action_of_that_name() {
     assert_eq!(params["action"], "helper frobnicate");
 }
 
-/// Open and Add wait for the person's answer on the approval card, and so does Access when it
-/// raises a level: the CLI waits for the app's answer with no deadline of its own (the card ends
-/// itself), and `cmux mcp`'s `action.run` of the three rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
+/// Open, Open Named and Add wait for the person's answer on the approval card, and so does Access
+/// when it raises a level: the CLI waits for the app's answer with no deadline of its own (the card
+/// ends itself), and `cmux mcp`'s `action.run` of those rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
 #[test]
 fn the_approval_verbs_wait_for_the_person() {
     let rows: Vec<_> = cmux_action_catalog::actions()
@@ -297,7 +321,7 @@ fn the_approval_verbs_wait_for_the_person() {
         .collect();
     assert_eq!(
         rows.iter().map(|action| action.id).collect::<Vec<_>>(),
-        ["helper.open", "helper.add", "helper.access"]
+        ["helper.open", "helper.openNamed", "helper.add", "helper.access"]
     );
     for action in rows {
         assert_eq!(waiting_run_timeout(action.id), PERSON_RUN_TIMEOUT, "{}", action.id);
@@ -401,4 +425,51 @@ fn access_answers_in_one_sentence() {
     );
     assert_eq!(line(json!({"helper": {"name": "Pilot", "access": "all"}})), None);
     assert_eq!(line(json!({"helper": {"name": "Pilot"}})), None);
+}
+
+#[test]
+fn doctor_result_controls_failure_status() {
+    let method = "remoteLayer.helpers.doctor";
+    assert_eq!(super::doctor_status(method, &json!({"ok": false}), 0), 1);
+    assert_eq!(super::doctor_status(method, &json!({"ok": true}), 0), 0);
+    assert_eq!(super::doctor_status(method, &json!({}), 0), 1);
+    assert_eq!(super::doctor_status(method, &json!({"ok": true}), 2), 2);
+    assert_eq!(super::doctor_status("remoteLayer.helpers.check", &json!({"ok": false}), 0), 0);
+}
+
+#[test]
+fn doctor_resolves_existing_bare_files_in_the_callers_directory() {
+    let (_, params, _) = sent(&["helper", "doctor", "Cargo.toml"]);
+    assert_eq!(params["helper"], cwd_joined("Cargo.toml"));
+}
+
+#[test]
+fn doctor_human_output_keeps_each_failure_hint() {
+    let result = json!({
+        "ok": false,
+        "checks": [
+            {"name": "handshake", "passed": true, "detail": "hello → ready → context"},
+            {"name": "ping", "passed": false, "detail": "no ack", "hint": "Keep the event loop responsive."}
+        ]
+    });
+    let messages = &crate::localization::catalog_for_locale("en").app_control;
+    let line = super::doctor_line(&result, messages);
+    assert!(line.is_some(), "doctor output");
+    let line = line.unwrap_or_default();
+    assert!(line.contains("PASS handshake: hello → ready → context"), "{line}");
+    assert!(line.contains("FAIL ping: no ack. Fix: Keep the event loop responsive."), "{line}");
+    assert!(line.ends_with("Helper doctor failed.\n"), "{line}");
+}
+
+#[test]
+fn doctor_localizes_the_summary_and_keeps_untrusted_details_on_one_line() {
+    let messages = &crate::localization::catalog_for_locale("ja").app_control;
+    let report = json!({"ok":false, "checks":[{"name":"signature","passed":false,
+        "detail":"bad\nfile\u{1b}[31m","hint":"Sign it"}]});
+    let line = super::doctor_line(&report, messages).unwrap_or_default();
+    assert_eq!(line.lines().count(), 2);
+    assert!(!line.contains('\u{1b}'));
+    assert!(line.contains("対処法"));
+    assert!(line.contains("診断に失敗"));
+    assert!(messages.helper_doctor_help.contains("--json"));
 }

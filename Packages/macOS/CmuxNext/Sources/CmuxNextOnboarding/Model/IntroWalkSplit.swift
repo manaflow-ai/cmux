@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// How a Make cmux Yours walk ended (`cmux_window_rules::walk_split::Ending`).
 public nonisolated enum IntroWalkEnding: String, Sendable, Codable, Equatable {

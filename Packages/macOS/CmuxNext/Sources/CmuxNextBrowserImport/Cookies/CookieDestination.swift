@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Writes imported cookies into a cmux browser profile's cookie store (the
 /// App: Chromium's `CefCookieManager` of that profile's request context).

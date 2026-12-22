@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Picks what a feed offers, in Rust (`appcast.select`, cmux-app-ffi src/updater/appcast.rs) with
 /// Sparkle's version ordering and its OS filter: an item is offered only when

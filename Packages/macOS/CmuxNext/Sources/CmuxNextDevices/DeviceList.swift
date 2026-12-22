@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The hub's records as physical devices, as Rust decides (`cloud_identity_device_list`,
 /// cmux-cloud-config `device_list`): each cmux build (NIGHTLY, DEV, tagged DEV) and each identity

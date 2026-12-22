@@ -29,12 +29,12 @@ import UIKit
                       quietStatus: QuietStatusGate(delay: delay))
     }
 
-    /// A cached frame wins over the skeleton in every state; the skeleton is
+    /// A cached frame wins over the loading mark in every state; the mark is
     /// only for a terminal never opened on this phone.
-    @Test func theCachedFrameNeverGivesWayToTheSkeleton() {
+    @Test func theCachedFrameNeverGivesWayToTheLoadingMark() {
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: true) == .lastFrame)
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: false) == .lastFrame)
-        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .skeleton)
+        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .loadingMark)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false) == .nothing)
     }
 
@@ -50,7 +50,7 @@ import UIKit
         }
     }
 
-    /// The page's cover draws the kept frame whenever there is one, the skeleton only for a page
+    /// The page's cover draws the kept frame whenever there is one, the loading mark only for a page
     /// never opened here while it connects, and nothing over a warm or live surface.
     @Test func thePageCoverFollowsTheFrame() {
         let states: [TerminalConnectionState] = [.connecting(mac: "Mac Studio"), .reattaching(mac: "Mac Studio"),
@@ -58,7 +58,7 @@ import UIKit
         for state in states {
             #expect(TerminalPageCover.shown(state, hasFrame: true) == .frame, "\(state)")
         }
-        #expect(TerminalPageCover.shown(.connecting(mac: nil), hasFrame: false) == .skeleton)
+        #expect(TerminalPageCover.shown(.connecting(mac: nil), hasFrame: false) == .loadingMark)
         for state in states.dropFirst() {
             #expect(TerminalPageCover.shown(state, hasFrame: false) == .nothing, "\(state)")
         }

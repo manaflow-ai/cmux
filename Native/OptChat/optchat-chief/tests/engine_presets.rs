@@ -39,7 +39,7 @@ fn opus_preset_is_opus_5_5_medium_everywhere() {
     assert_eq!(c.harness.as_deref(), Some("claude"));
     assert_eq!(c.model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(c.effort.as_deref(), Some("medium"));
-    assert_eq!(c.speed, None, "Claude Code has no fast mode");
+    assert_eq!(c.speed, None, "the Claude preset leaves speed at the harness default");
     // The compactor and subagents follow the Claude route.
     assert_eq!(c.compactor_harness, None);
     assert_eq!(c.compactor_model, None);

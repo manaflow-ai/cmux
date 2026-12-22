@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import AppKit
+import AppKit
 import CmuxNextDesign
 
 /// `debug.agent_pane` crash_notice (child-crash-e2e.py, bd cx-d0d.2): the notice a page that keeps
