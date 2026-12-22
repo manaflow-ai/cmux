@@ -60,12 +60,20 @@ public final class MobileKeyboardDock: NSObject {
     private var holdingAfterDrag = false
     /// A drag over a shown keyboard: the finger places the guide.
     private var fingerDrag = false
+    /// The gesture under way took the keyboard (`panned`): a keyboard notification in the middle of it ends
+    /// `fingerDrag`, and the next step takes the keyboard up again if it is still shown.
+    private var dragTook = false
     /// The guide's top as the drag began: a keyboard called back up never carries the guide above it.
     private var dragDockedTop: CGFloat = 0
     /// Display frames from a drag's lift until UIKit says where the keyboard goes (``releaseTick()``).
     private var releaseLink: CADisplayLink?
     /// Where the keyboard was drawn on the first of those frames.
     private var releaseFrom: CGFloat?
+    private var releaseLast: CGFloat = 0
+    /// When the keyboard was last seen moving after a let-go (`releaseTick`).
+    private var releaseMovedAt: CFTimeInterval = 0
+    /// A keyboard that stands still this long after a let-go, with no notification, stays where it is.
+    static let releaseWait: CFTimeInterval = 0.5
     /// Display frames that compare the view's frame in its window with
     /// ``settleFrame`` until ``settleUntil``.
     private var settleLink: CADisplayLink?
@@ -406,7 +414,17 @@ public final class MobileKeyboardDock: NSObject {
     /// A keyboard that settled with no will-change notification after a drag
     /// (a dismissal the finger called off): back on the notified keyboard.
     private func keyboardDidChangeFrame() {
-        guard holdingAfterDrag, let view else { return }
+        guard holdingAfterDrag else {
+            // UIKit moved the keyboard on after its will-change: the owner's next layout reads it (`refresh`).
+            if !fingerDrag, !popHold.isHolding, abs(notifiedTop.constant - notifiedConstant) > 0.5 { view?.setNeedsLayout() }
+            return
+        }
+        settleHold()
+    }
+
+    /// The hold after a drag ends on the keyboard as it was last notified.
+    private func settleHold() {
+        guard let view else { return }
         holdingAfterDrag = false
         stopReleaseWatch()
         refresh()
@@ -428,6 +446,7 @@ public final class MobileKeyboardDock: NSObject {
     /// its did-change.
     private func watchRelease() {
         guard releaseLink == nil else { return }
+        releaseMovedAt = CACurrentMediaTime()
         let link = CADisplayLink(target: ReleaseLinkTarget(self), selector: #selector(ReleaseLinkTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
         releaseLink = link
@@ -442,14 +461,17 @@ public final class MobileKeyboardDock: NSObject {
     /// One display frame of the watch. Moves only once the drawn keyboard leaves where the lift found it:
     /// where the system draws no keyboard motion, the guide waits for the notification.
     fileprivate func releaseTick() {
-        guard holdingAfterDrag, let view, let window = view.window, let top = MobileKeyboardProbe().drawnTop(in: window) else {
-            return stopReleaseWatch()
-        }
+        guard holdingAfterDrag, let view else { return stopReleaseWatch() }
+        // A drag called off can leave the keyboard where it is and post nothing: the hold ends by itself.
+        if CACurrentMediaTime() - releaseMovedAt > Self.releaseWait { return settleHold() }
+        guard let window = view.window, let top = MobileKeyboardProbe().drawnTop(in: window) else { return }
         guard let from = releaseFrom else {
             releaseFrom = top
             return
         }
         guard abs(top - from) > 0.5 else { return }
+        if abs(top - releaseLast) > 0.5 { releaseMovedAt = CACurrentMediaTime() }
+        releaseLast = top
         let local = view.convert(CGPoint(x: 0, y: top), from: window).y
         let constant = min(-restInset, max(dragDockedTop, local) - view.bounds.maxY)
         guard abs(notifiedTop.constant - constant) > 0.01 else { return }
@@ -465,26 +487,35 @@ public final class MobileKeyboardDock: NSObject {
             // Only a drag over a shown keyboard can move it.
             let restingTop = view.bounds.maxY - (usesBottomSafeArea ? view.safeAreaInsets.bottom : 0)
             let top = guide.layoutFrame.minY
-            guard !fingerDrag, top < restingTop - 0.5 else { return }
+            dragTook = false
+            // A back swipe carries the page away: the stack stays as it is until that ends.
+            guard !fingerDrag, !popHold.isHolding, top < restingTop - 0.5 else { return }
             holdingAfterDrag = false
             stopReleaseWatch()
             // The docked place also for a keyboard caught on its way back up from an earlier drag.
             dragDockedTop = view.bounds.maxY + notifiedConstant
             announce(.began)
             fingerDrag = true
+            dragTook = true
         case .changed:
+            guard !popHold.isHolding else { return }
+            if dragTook, !fingerDrag, !holdingAfterDrag, keyboard.isShown {
+                dragDockedTop = view.bounds.maxY + notifiedConstant
+                announce(.began)
+                fingerDrag = true
+            }
             guard fingerDrag else { return }
             // UIKit draws the keyboard's top edge here once the finger is past its docked place.
             let under = pan.location(in: view).y + max(0, view.keyboardLayoutGuide.keyboardDismissPadding)
             announce(.pulled(min(view.bounds.maxY, max(dragDockedTop, under)) - dragDockedTop))
-            let docked = notifiedConstant
-            let constant = min(-restInset, max(docked, under - view.bounds.maxY))
+            let constant = min(-restInset, max(dragDockedTop, under) - view.bounds.maxY)
             guard abs(notifiedTop.constant - constant) > 0.01 else { return }
             notifiedTop.constant = constant
             UIView.performWithoutAnimation { view.layoutIfNeeded() }
         case .possible:
             break
         default:
+            dragTook = false
             guard fingerDrag else { return }
             // A keyboard the drag moved holds where the finger left it until UIKit's
             // notification for where it goes next.
