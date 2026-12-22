@@ -164,8 +164,8 @@ import Testing
         for ws in inbox.needsYou + inbox.pinned + inbox.recent {
             _ = reuse.row(ws, inbox: inbox, selected: nil, canArchive: Self.canArchive) { Self.make(ws, inbox, selected: nil) }
         }
-        let sections = [ListSectionIDs(id: "recent", items: ["title.recent", WorkspacesListModel.rowID("w9000")])]
-        let changed = try #require(reuse.changedItems(sections))
+        reuse.noteOther("title.recent")
+        let changed = try #require(reuse.changedItems())
         #expect(changed.from == 2)
         #expect(changed.items.contains(WorkspacesListModel.rowID("w9000")))
         #expect(changed.items.contains(WorkspacesListModel.rowID("w7")))
@@ -176,7 +176,7 @@ import Testing
         // A model patched from one this did not see: the next build compares whole.
         reuse.patched([], from: 7, to: 8)
         reuse.begin(Self.basis(inbox), inbox: inbox)
-        #expect(reuse.changedItems(sections)?.from == nil)
+        #expect(reuse.changedItems()?.from == nil)
         reuse.end(version: 9)
     }
 }

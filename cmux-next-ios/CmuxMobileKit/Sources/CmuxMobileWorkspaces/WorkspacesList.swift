@@ -823,7 +823,7 @@ public struct WorkspacesList: View {
             var model = buildListModel(inbox, input, reuse: reuse)
             // The Metal list draws again only the items a build that reused rows changed (its sections may differ:
             // rows came or went). The UIKit list's patched path keeps its sections, so it compares the whole model.
-            if metalSwitch == "on" || WorkspacesMetalList.isOn, let changed = reuse?.changedItems(model.sections) {
+            if metalSwitch == "on" || WorkspacesMetalList.isOn, let changed = reuse?.changedItems() {
                 model.patchedFrom = changed.from
                 model.patchedItems = changed.items
                 model.patchedMoves = [WorkspacesListRowReuse.structural]
@@ -880,6 +880,7 @@ public struct WorkspacesList: View {
             model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
             // An id's first item stands (one look-up per item; an id twice puts the first back).
             for (id, item) in entries {
+                if let reuse, !item.isRow { reuse.noteOther(id) }
                 if let first = model.items.updateValue(item, forKey: id) { model.items[id] = first }
             }
         }

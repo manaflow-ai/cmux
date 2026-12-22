@@ -98,8 +98,9 @@ final class WorkspacesListRowReuse {
     private(set) var made = 0
     /// The build under way hands back kept rows (`begin` found nothing shared changed).
     private(set) var isReusing = false
-    /// The keys of the rows the build under way modelled.
+    /// The keys of the rows the build under way modelled, and of its items that are not rows.
     private(set) var madeKeys: Set<String> = []
+    private var others: [String] = []
     /// The version of the owner's last model, when it is the kept build or one patched from it, and the rows the
     /// patches changed since the kept build: a build that reuses rows changed those and `madeKeys` alone.
     private(set) var version: Int?
@@ -113,6 +114,7 @@ final class WorkspacesListRowReuse {
         usable = !kept.isEmpty && basis == keptBasis
         isReusing = usable
         madeKeys = []
+        others = []
         if usable {
             ends = inbox.moveRuns == keptRuns ? [] : Self.ends(keptRuns, inbox.moveRuns)
             pinnedChanged = pinned != keptPinned
@@ -172,13 +174,16 @@ final class WorkspacesListRowReuse {
     /// The items of `sections` a build that reused rows changed from the owner's last model: every item but the rows
     /// it handed back unchanged (a header's count, a title, a fold are few and always made again). Nil when the build
     /// did not reuse rows or the last model is not one this knows.
-    func changedItems(_ sections: [ListSectionIDs]) -> (from: Int, items: Set<String>)? {
+    func changedItems() -> (from: Int, items: Set<String>)? {
         guard isReusing, let version else { return nil }
         var items = madeKeys.union(patchedSince)
-        for section in sections {
-            for id in section.items where !id.hasPrefix(WorkspacesListModel.rowPrefix) { items.insert(id) }
-        }
+        items.formUnion(others)
         return (version, items)
+    }
+
+    /// The build put an item that is not a row (a title, a header, a Mac line): always made again.
+    func noteOther(_ key: String) {
+        others.append(key)
     }
 
     /// Keeps nothing (a windowed model: its rows are not the whole list).

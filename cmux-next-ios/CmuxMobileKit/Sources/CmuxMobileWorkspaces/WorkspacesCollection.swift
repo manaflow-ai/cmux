@@ -107,9 +107,7 @@ struct WorkspacesListModel: Equatable {
 
     static func == (a: Self, b: Self) -> Bool { a.sections == b.sections && a.items == b.items }
 
-    static func rowID(_ workspaceID: String) -> String { "\(rowPrefix)\(workspaceID)" }
-    /// What every row's id starts with, and no other item's.
-    static let rowPrefix = "ws."
+    static func rowID(_ workspaceID: String) -> String { "ws.\(workspaceID)" }
 }
 
 /// A row cell's SwiftUI content.
