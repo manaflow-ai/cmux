@@ -27,8 +27,16 @@ nonisolated struct CEFWebAuthnRequest: Equatable, Sendable {
     /// The page's options, as Chromium wrote them.
     let optionsJSON: String
 
-    /// Whether an iPhone may answer it: a page's own frame, after the person's click or key.
-    var fitsPhone: Bool { userActivation && mainFrame && !crossOrigin }
+    /// Whether an iPhone may answer it: a page's own frame, after a click or key, for its own site, and in a form the
+    /// phone can make (ES256, not this Mac's own authenticator, options hostd takes).
+    var fitsPhone: Bool {
+        guard userActivation, mainFrame, !crossOrigin, let host = URL(string: origin)?.host(percentEncoded: false),
+              rpID == host || host.hasSuffix("." + rpID) else { return false }
+        let makes = kind == .get || options.algorithms.isEmpty || options.algorithms.contains(-7)
+        return makes && options.attachment != "platform" && optionsJSON.utf8.count <= Self.phoneOptionsBytes
+    }
+    /// Under hostd's `passkey.rs` `MAX_BYTES`.
+    static let phoneOptionsBytes = 60 * 1024
 
     /// Decodes the shim's JSON; nil for a malformed or unknown request (answered NotAllowedError).
     init?(json: String) {

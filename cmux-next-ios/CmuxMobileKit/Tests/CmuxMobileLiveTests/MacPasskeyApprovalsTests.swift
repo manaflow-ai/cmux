@@ -34,7 +34,12 @@ import Testing
         func close(code: String, reason: String) async { await close() }
 
         func say(_ message: [String: Any]) {
-            toPhone.continuation.yield(try! JSONSerialization.data(withJSONObject: message))
+            // In frames, as the link splits a long message.
+            var rest = try! JSONSerialization.data(withJSONObject: message) + Data([0x0A])
+            while !rest.isEmpty {
+                toPhone.continuation.yield(Data(rest.prefix(200)))
+                rest = Data(rest.dropFirst(200))
+            }
         }
         /// The phone's next message.
         func heard() async -> [String: Any] {
@@ -51,6 +56,8 @@ import Testing
         private var waiting: CheckedContinuation<Void, Never>?
         func check() async { asked += 1; await withCheckedContinuation { waiting = $0 } }
         func pass() { waiting?.resume(); waiting = nil }
+        /// Waits until it is on screen.
+        func shows() async { while waiting == nil { await Task.yield() } }
     }
 
     static let challenge = Data((0..<32).map { UInt8($0) })
@@ -72,7 +79,7 @@ import Testing
     }
 
     static func approvals(store: MemorySecretStore = MemorySecretStore(),
-                          check: @escaping TestPasskeyAuthenticator.Check = { _ in nil }) -> MacPasskeyApprovals {
+                          check: @escaping TestPasskeyAuthenticator.Check = { _, _ in nil }) -> MacPasskeyApprovals {
         MacPasskeyApprovals(authenticator: TestPasskeyAuthenticator(store: store, enclave: false, check: check))
     }
 
@@ -154,13 +161,13 @@ import Testing
         await seeding.value
 
         let face = FaceID(), link = HostLink()
-        let approvals = Self.approvals(store: store) { _ in await face.check(); return LAContext() }
+        let approvals = Self.approvals(store: store) { _, _ in await face.check(); return true }
         let reading = Task { await approvals.read(on: link, macName: "Studio") }
         link.say(Self.request("in", "get"))
         await shown(approvals, "in")
         let asked = try #require(approvals.current?.id)
         let approving = Task { await approvals.approve(asked) }
-        while face.asked == 0 { await Task.yield() }
+        await face.shows()
         #expect(approvals.answering)
         if linkDrops { await link.close() } else { link.say(["t": "cancel", "id": "in", "reason": "cancelled"]) }
         await shown(approvals, nil)
@@ -176,6 +183,36 @@ import Testing
             await link.close()
         }
         await reading.value
+    }
+
+    /// A new passkey whose request was taken back during Face ID never replaces the one the site knows.
+    @Test func aPasskeyTheSiteNeverHeardOfReplacesNothing() async throws {
+        let store = MemorySecretStore(), link = HostLink(), face = FaceID(), slow = HostLink()
+        let quick = Self.approvals(store: store)
+        let approvals = Self.approvals(store: store) { _, _ in await face.check(); return true }
+        let reading = Task { await quick.read(on: link, macName: "Studio") }
+        let readingSlow = Task { await approvals.read(on: slow, macName: "Studio") }
+        let made = try await create(quick, on: link)
+
+        slow.say(Self.request("again", "create"))
+        await shown(approvals, "again")
+        let asked = try #require(approvals.current?.id)
+        let approving = Task { await approvals.approve(asked) }
+        await face.shows()
+        slow.say(["t": "cancel", "id": "again", "reason": "cancelled"])
+        await shown(approvals, nil)
+        face.pass()
+        await approving.value
+
+        link.say(Self.request("in", "get"))
+        await shown(quick, "in")
+        await quick.approve(try #require(quick.current?.id))
+        let answer = await link.heard()
+        #expect((answer["response"] as? [String: Any])?["id"] as? String == made.id)
+        await link.close()
+        await slow.close()
+        await reading.value
+        await readingSlow.value
     }
 
     /// A page that requires the person verified gets no answer from a device that cannot do it.

@@ -87,6 +87,7 @@ impl Answer {
 struct Phone {
     connected: Connected,
     channel: Channel,
+    heard: Vec<u8>,
 }
 
 impl Phone {
@@ -98,17 +99,23 @@ impl Phone {
         assert_eq!(json_frame(auth.recv().await), json!({"ok": true}));
         let channel = connected.link.open(passkey::SERVICE, json!({})).await.unwrap();
         listeners(1).await;
-        Self { connected, channel }
+        Self { connected, channel, heard: Vec::new() }
     }
 
+    /// The next message: one line, however many frames the link split it into.
     async fn hears(&mut self) -> Value {
-        json_frame(
-            tokio::time::timeout(Duration::from_secs(10), self.channel.recv()).await.expect("a message"),
-        )
+        while !self.heard.contains(&b'\n') {
+            let event = tokio::time::timeout(Duration::from_secs(10), self.channel.recv()).await;
+            let Some(ChannelEvent::Data(data)) = event.expect("a message") else { panic!("the channel closed") };
+            self.heard.extend_from_slice(&data);
+        }
+        let end = self.heard.iter().position(|byte| *byte == b'\n').unwrap();
+        let line: Vec<u8> = self.heard.drain(..=end).collect();
+        serde_json::from_slice(&line).unwrap()
     }
 
     async fn says(&mut self, message: Bytes) {
-        self.channel.send(message).await.unwrap();
+        self.channel.send([&message[..], b"\n"].concat().into()).await.unwrap();
     }
 }
 
@@ -161,6 +168,30 @@ async fn a_paired_phone_answers_one_passkey_request_once() {
     phone.says(Answer::default().message(&shown["id"])).await;
     phone.says(Bytes::from(json!({"t": "decline", "id": next["id"]}).to_string())).await;
     assert_eq!(ends(ended).await, Outcome::Failed(Reason::Declined));
+    passkey::set_enabled(false);
+}
+
+/// A site may name hundreds of credentials: the request and its answer are longer than one frame of
+/// the link (16 KiB) and still arrive whole. A message without an end closes the phone's channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_long_passkey_request_and_its_answer_arrive_whole() {
+    let _turn = DESK.lock().await;
+    let fixture = fixture_with(FakeOptions::default(), true).await;
+    passkey::set_enabled(true);
+    let mut phone = Phone::listening(&fixture).await;
+    let long = vec![7; 20 * 1024];
+    let mut request = sign_in(1);
+    let allowed = request.options["allowCredentials"].as_array_mut().unwrap();
+    allowed.push(json!({"type": "public-key", "id": b64(&long)}));
+    let ended = tokio::spawn(passkey::ask(request));
+    let shown = phone.hears().await;
+    assert_eq!(shown["options"]["allowCredentials"][1]["id"], b64(&long));
+    phone.says(Answer { credential: long.clone(), ..Answer::default() }.message(&shown["id"])).await;
+    let Outcome::Answer { response, .. } = ends(ended).await else { panic!("no answer") };
+    assert_eq!(response["rawId"], b64(&long));
+
+    phone.channel.send(vec![b'x'; passkey::MAX_BYTES + 1].into()).await.unwrap();
+    assert_eq!(drain(&mut phone.channel).await.1, "too_large");
     passkey::set_enabled(false);
 }
 

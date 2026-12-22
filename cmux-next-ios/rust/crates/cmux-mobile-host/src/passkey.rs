@@ -50,7 +50,8 @@ pub const SERVICE: &str = "passkey-approval";
 pub const CAPABILITY: &str = "passkey-approval-v1";
 /// The longest a request waits for the phone, whatever the page asked for.
 pub const MAX_WAIT: Duration = Duration::from_secs(120);
-/// The most bytes of one request's options, or of one phone message.
+/// The most bytes of one request's options, or of one phone message (a line, however many link
+/// frames carry it).
 pub const MAX_BYTES: usize = 64 * 1024;
 
 /// The fields of the page's options a phone needs. Extensions are not among them: their results
@@ -261,10 +262,6 @@ impl State {
     }
 
     fn hear(&mut self, listener: u64, data: &[u8]) {
-        if data.len() > MAX_BYTES {
-            tracing::warn!("a passkey message from the phone is too large");
-            return;
-        }
         let Ok(message) = serde_json::from_slice::<FromPhone>(data) else {
             tracing::warn!("ignoring an unknown passkey message from the phone");
             return;
@@ -571,11 +568,13 @@ pub async fn serve(
         desk.publish_phones(&state);
         Place(id)
     };
+    // The link splits a long message into frames: each message is one line, both ways.
+    let mut heard = Vec::new();
     loop {
         tokio::select! {
             message = messages.recv() => {
                 let Some(message) = message else { return Ok(()) };
-                if sender.send(Bytes::from(message.to_string())).await.is_err() {
+                if sender.send(Bytes::from(format!("{message}\n"))).await.is_err() {
                     return Ok(());
                 }
             }
@@ -585,7 +584,16 @@ pub async fn serve(
                 }
             }
             event = receiver.recv() => match event {
-                Some(ChannelEvent::Data(data)) => desk.state().hear(place.0, &data),
+                Some(ChannelEvent::Data(data)) => {
+                    heard.extend_from_slice(&data);
+                    while let Some(end) = heard.iter().position(|byte| *byte == b'\n') {
+                        let line: Vec<u8> = heard.drain(..=end).collect();
+                        desk.state().hear(place.0, &line[..end]);
+                    }
+                    if heard.len() > MAX_BYTES {
+                        return Err(Refusal::new("too_large", "a passkey message is too large"));
+                    }
+                }
                 Some(ChannelEvent::Closed(_)) | None => return Ok(()),
             },
         }

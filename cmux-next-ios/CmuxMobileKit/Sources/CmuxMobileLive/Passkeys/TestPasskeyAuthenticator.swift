@@ -9,8 +9,18 @@ import Security
 public protocol PasskeyAuthenticator {
     /// The account `request` would sign in with (get), or nil when this phone has none for it.
     func account(for request: PasskeyRequest) -> String?
-    /// The WebAuthn response JSON. Throws ``PasskeyFailure``.
-    func answer(_ request: PasskeyRequest) async throws -> [String: Any]
+    /// Asks the person, then makes the answer. Throws ``PasskeyFailure``.
+    func answer(_ request: PasskeyRequest) async throws -> PasskeyAnswer
+    /// The request being answered was taken back: any Face ID prompt closes.
+    func stop()
+}
+
+/// The WebAuthn response JSON of one request.
+public struct PasskeyAnswer {
+    public let response: [String: Any]
+    /// Called once with whether the Mac got it: a new passkey nobody heard of goes, and the one it
+    /// replaces stays until then.
+    let settle: @MainActor (_ sent: Bool) -> Void
 }
 
 public enum PasskeyFailure: Error, Equatable {
@@ -28,8 +38,8 @@ public enum PasskeyFailure: Error, Equatable {
 /// simulator has neither: it uses a software key, and says "user verified" only when the system did.
 @MainActor
 public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
-    /// Checks the person (Face ID, else the passcode); nil when this device cannot check anyone.
-    typealias Check = @MainActor (_ reason: String) async throws -> LAContext?
+    /// Checks the person with the context (Face ID, else the passcode); nil when this device cannot check anyone.
+    typealias Check = @MainActor (LAContext, _ reason: String) async throws -> Bool?
 
     private struct Credential: Codable {
         var id: Data
@@ -44,6 +54,8 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
     private let store: any DeviceSecretStore
     private let enclave: Bool
     private let check: Check
+    /// The check on screen.
+    private var asking: LAContext?
 
     public convenience init() {
         #if targetEnvironment(simulator)
@@ -63,19 +75,24 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
         request.kind == .create ? request.user?.name : match(request)?.name
     }
 
-    public func answer(_ request: PasskeyRequest) async throws -> [String: Any] {
+    public func stop() {
+        asking?.invalidate()
+        asking = nil
+    }
+
+    public func answer(_ request: PasskeyRequest) async throws -> PasskeyAnswer {
         do {
             return try await request.kind == .get ? signIn(request) : create(request)
         } catch let failure as PasskeyFailure {
             throw failure
-        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .userFallback].contains(error.code) {
+        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .userFallback, .invalidContext].contains(error.code) {
             throw PasskeyFailure.cancelled
         } catch {
             throw PasskeyFailure.unavailable
         }
     }
 
-    private func signIn(_ request: PasskeyRequest) async throws -> [String: Any] {
+    private func signIn(_ request: PasskeyRequest) async throws -> PasskeyAnswer {
         guard let credential = match(request) else { throw PasskeyFailure.unavailable }
         let context = try await verified(request, reason: "Sign in to \(request.host)")
         let authenticatorData = Self.authenticatorData(rpID: request.rpID, verified: context != nil)
@@ -91,22 +108,20 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
             "authenticatorData": authenticatorData.base64URL,
             "signature": signature.derRepresentation.base64URL,
             "userHandle": credential.userID.base64URL,
-        ])
+        ]) { _ in }
     }
 
-    private func create(_ request: PasskeyRequest) async throws -> [String: Any] {
+    private func create(_ request: PasskeyRequest) async throws -> PasskeyAnswer {
         guard let user = request.user else { throw PasskeyFailure.unavailable }
-        var credentials = try saved(request.rpID)
-        guard !credentials.contains(where: { request.credentials.contains($0.id) }) else { throw PasskeyFailure.unavailable }
+        guard try !saved(request.rpID).contains(where: { request.credentials.contains($0.id) }) else { throw PasskeyFailure.unavailable }
         let context = try await verified(request, reason: "Make a test passkey for \(request.host)")
         let (key, publicKey) = try makeKey()
         var id = Data(count: 32)
         guard id.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }) == errSecSuccess
         else { throw PasskeyFailure.unavailable }
-        // A site has one passkey per account here: the new one takes the old one's place.
-        credentials.removeAll { $0.userID == user.id }
-        credentials.append(Credential(id: id, userID: user.id, name: user.name, key: key, enclave: enclave))
-        try store.write(JSONEncoder().encode(credentials), service: Self.service, account: request.rpID)
+        // Read after Face ID, and written before the answer goes: a site never knows a key this phone lost.
+        let made = Credential(id: id, userID: user.id, name: user.name, key: key, enclave: enclave)
+        try save(saved(request.rpID) + [made], request.rpID)
 
         let point = publicKey.rawRepresentation
         // COSE key: EC2, ES256, P-256, x, y.
@@ -126,14 +141,26 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
             "transports": ["hybrid", "internal"],
             "publicKey": publicKey.derRepresentation.base64URL,
             "publicKeyAlgorithm": -7,
-        ])
+        ]) { [self] sent in
+            // A site has one passkey per account here: the new one takes the old one's place once it is known.
+            guard var kept = try? saved(request.rpID) else { return }
+            kept.removeAll { sent ? $0.userID == user.id && $0.id != id : $0.id == id }
+            try? save(kept, request.rpID)
+        }
     }
 
     /// Checks the person. No way to check them is fine only for a page that does not require it.
     private func verified(_ request: PasskeyRequest, reason: String) async throws -> LAContext? {
-        let context = try await check(reason)
-        guard context != nil || (!request.requiresVerification && !enclave) else { throw PasskeyFailure.unavailable }
-        return context
+        let context = LAContext()
+        asking = context
+        defer { if asking === context { asking = nil } }
+        switch try await check(context, reason) {
+        case true?: return context
+        case false?: throw PasskeyFailure.cancelled
+        case nil:
+            guard !request.requiresVerification, !enclave else { throw PasskeyFailure.unavailable }
+            return nil
+        }
     }
 
     private func makeKey() throws -> (Data, P256.Signing.PublicKey) {
@@ -158,20 +185,25 @@ public final class TestPasskeyAuthenticator: PasskeyAuthenticator {
         return try JSONDecoder().decode([Credential].self, from: data)
     }
 
+    private func save(_ credentials: [Credential], _ rpID: String) throws {
+        try store.write(JSONEncoder().encode(credentials), service: Self.service, account: rpID)
+    }
+
     /// The RP ID's hash, the flags (present, verified, attested data) and a sign count of zero.
     private static func authenticatorData(rpID: String, verified: Bool, attested: Data? = nil) -> Data {
         let flags: UInt8 = 0x01 | (verified ? 0x04 : 0) | (attested == nil ? 0 : 0x40)
         return Data(SHA256.hash(data: Data(rpID.utf8))) + Data([flags, 0, 0, 0, 0]) + (attested ?? Data())
     }
 
-    private static func response(id: Data, _ response: [String: Any]) -> [String: Any] {
-        ["id": id.base64URL, "rawId": id.base64URL, "type": "public-key", "response": response]
+    private static func response(id: Data, _ response: [String: Any],
+                                 settle: @escaping @MainActor (Bool) -> Void) -> PasskeyAnswer {
+        PasskeyAnswer(response: ["id": id.base64URL, "rawId": id.base64URL, "type": "public-key", "response": response],
+                      settle: settle)
     }
 
-    private static func deviceOwner(_ reason: String) async throws -> LAContext? {
-        let context = LAContext()
+    private static func deviceOwner(_ context: LAContext, _ reason: String) async throws -> Bool? {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return nil }
-        return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) ? context : nil
+        return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
     }
 }
 #endif

@@ -82,8 +82,10 @@ final class CEFWebAuthnPrompts {
         guard let tab = CEFRuntime.shared.tabsByBrowser[request.browserID] else {
             return complete(request.id, error: "NotAllowedError", "cmux does not know the tab that asked.")
         }
-        // The fork refuses a tab an agent acts in before it asks anyone; a request that raced it stops here.
-        guard !tab.webAuthnAgentActs else {
+        // The fork refuses a tab an agent acts in before it asks anyone; a request that raced it stops here. The
+        // refusal, not `webAuthnAgentActs`: a page handed to the person asks while the hand-over's own click runs
+        // (``CEFTab/handOverWebAuthn(during:)``).
+        guard !tab.webAuthnRefused else {
             return complete(request.id, error: "NotAllowedError", "An agent acts in this tab.")
         }
         let offersPhone = phone != nil && request.fitsPhone
@@ -141,8 +143,8 @@ final class CEFWebAuthnPrompts {
             ask.cancel()
             complete(id, error: "NotAllowedError", "The person declined.")
         }
-        let asked = CEFPhonePasskeyRequest(creates: request.kind == .create, origin: request.origin,
-                                           rpID: request.rpID, optionsJSON: request.optionsJSON)
+        let asked = CEFPhonePasskeyRequest(creates: request.kind == .create, origin: request.origin, rpID: request.rpID,
+                                           crossOrigin: request.crossOrigin, optionsJSON: request.optionsJSON)
         // task-owner: `pending` holds it until the phone answers; a cancel on either side ends it.
         let ask = Task { @MainActor [weak self] in
             let json = await phone.credential(for: asked)
@@ -220,7 +222,9 @@ final class CEFWebAuthnPrompts {
         }
         if offersPhone {
             lines.append(Strings.webAuthnPhoneNext)
-            buttons.append(CmuxDialogButton(id: "phone", title: Strings.webAuthnUsePhone, role: .default))
+            // Never the default, and no key or Accessibility press takes it: a page can make this dialog come up under
+            // the person's typing. A click another process posts still does; the phone's own approval is the grant.
+            buttons.append(CmuxDialogButton(id: "phone", title: Strings.webAuthnUsePhone, role: .normal, personOnly: true))
         }
         return CmuxDialogSpec(
             title: request.kind == .create ? Strings.webAuthnCreateTitle(request.rpID) : Strings.webAuthnSignInTitle(request.rpID),

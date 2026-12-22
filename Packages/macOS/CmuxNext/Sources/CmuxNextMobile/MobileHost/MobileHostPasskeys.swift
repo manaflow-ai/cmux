@@ -9,13 +9,16 @@ public struct MobileHostPasskeyAsk: Sendable, Equatable, CustomStringConvertible
     /// The requesting frame's origin, from Chromium.
     public let origin: String
     public let rpID: String
+    /// From Chromium: hostd refuses a cross-origin frame.
+    public let crossOrigin: Bool
     /// `PublicKeyCredential{Request,Creation}OptionsJSON`, as the page gave it.
     public let optionsJSON: String
 
-    public init(kind: Kind, origin: String, rpID: String, optionsJSON: String) {
+    public init(kind: Kind, origin: String, rpID: String, crossOrigin: Bool, optionsJSON: String) {
         self.kind = kind
         self.origin = origin
         self.rpID = rpID
+        self.crossOrigin = crossOrigin
         self.optionsJSON = optionsJSON
     }
 
@@ -98,7 +101,7 @@ extension MobileHostLaunch {
     static func passkeyRequestLine(request: UInt64, ask: MobileHostPasskeyAsk) -> Data? {
         guard let options = try? JSONSerialization.jsonObject(with: Data(ask.optionsJSON.utf8)) as? [String: Any] else { return nil }
         var line: [String: Any] = ["type": "passkey_request", "request": request, "kind": ask.kind.rawValue,
-                                   "origin": ask.origin, "rp_id": ask.rpID, "cross_origin": false, "options": options]
+                                   "origin": ask.origin, "rp_id": ask.rpID, "cross_origin": ask.crossOrigin, "options": options]
         if let timeout = options["timeout"] as? Double, timeout > 0, timeout < 1e9 { line["timeout_ms"] = UInt64(timeout) }
         return anyLine(line)
     }

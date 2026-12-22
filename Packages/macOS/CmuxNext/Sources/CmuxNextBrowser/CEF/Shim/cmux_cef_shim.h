@@ -407,7 +407,7 @@ CMUX_SHIM_EXPORT int cmux_shim_browser_set_draw_on_input(int browser_id, int ena
 // Fork API 35: frames draw on input drew for a key on that page since the mode
 // turned on, or -1 when the fork lacks the call. A bench reads it to tell a live
 // mode from an inert one: below API 35 there is no call at all, so a toggle read
-// as on measures the same path as off (cmux#45709 shipped against a pin at API 45).
+// as on measures the same path as off (cmux#45709 shipped against a pin at API 33).
 CMUX_SHIM_EXPORT int cmux_shim_draw_on_input_key_frames(int browser_id);
 // Runs fn(context) on Chromium's UI thread from its user-input queue (highest
 // priority). Any thread.
@@ -712,7 +712,7 @@ CMUX_SHIM_EXPORT char* cmux_shim_omnibox_keywords(int browser_id);
 CMUX_SHIM_EXPORT int cmux_shim_omnibox_input(int browser_id, const char* extension_id, int event,
                                              const char* text, int value);
 
-// Omnibox preloading (fork API 45; every call is -1 or nothing on older
+// Omnibox preloading (fork API 33; every call is -1 or nothing on older
 // forks). Chrome's ladder for the omnibar, with the profile's predictor
 // database and Chromium's limits: text_changed registers the matches (the
 // default match, what Enter loads, first; types as cmux_omnibox_match_type_t:

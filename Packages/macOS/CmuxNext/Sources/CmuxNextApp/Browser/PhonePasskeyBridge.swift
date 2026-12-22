@@ -13,7 +13,7 @@ final class PhonePasskeyBridge: CEFPhonePasskeys {
 
     func credential(for request: CEFPhonePasskeyRequest) async -> String? {
         let ask = MobileHostPasskeyAsk(kind: request.creates ? .create : .get, origin: request.origin,
-                                       rpID: request.rpID, optionsJSON: request.optionsJSON)
+                                       rpID: request.rpID, crossOrigin: request.crossOrigin, optionsJSON: request.optionsJSON)
         guard case .answer(let json) = await host.answerPasskey(ask) else { return nil }
         return json
     }

@@ -1942,7 +1942,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   browser tab on this Mac, answered on the phone (`cmux-mobile-host` `passkey.rs`). Only a DEBUG
   Mac app turns it on; hostd refuses the service with `off` until then and lists the capability
   only while it is on. Phones only: a machine peer gets `not_offered`. The phone opens it with no
-  args and keeps it for the link's life. One request at a time:
+  args and keeps it for the link's life. Each message is one JSON line (the link may split it into
+  frames), at most 64 KiB from the phone. One request at a time:
   - Mac to phone: `{"t": "request", "id", "kind": "get" | "create", "origin", "rp_id",
     "options", "expires_in_ms"}`. `id` is random; `origin` and `rp_id` come from the browser
     engine, never from the page; `options` is the page's
@@ -1961,8 +1962,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     "timeout_ms"?}`, `{"type": "passkey_cancel", "request"}`; back: `passkey_phones`
     (`phone_device_ids` that listen now), `passkey_answer` (`request`, `phone_device_id`,
     `response`) and `passkey_failed` (`request`, `reason`).
-  The phone keeps the service open only in a DEBUG build with the developer switch
-  `passkeys.testKeys` on, and signs with test keys it makes itself. See SECURITY.md, "Browser
+  The phone opens the service only in a DEBUG build with the developer switch
+  `passkeys.testKeys` on when the link comes up (a change counts from the next link), and signs with test keys it makes itself. See SECURITY.md, "Browser
   passkeys on the phone".
 - `phone-frames` (`phone-frames-v1`, 2026-11-22): how smoothly the phone drew each terminal
   scroll. The phone times every display frame of one pan of a terminal (the drag and its

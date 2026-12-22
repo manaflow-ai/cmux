@@ -19,6 +19,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "passkeys")
 public final class MacPasskeyApprovals {
     /// The `passkey-approval` service of the Mac's host.
     public static let service = "passkey-approval"
+    /// The longest message taken: hostd sends at most 64 KiB of options.
+    static let maxLineBytes = 96 * 1024
 
     /// A request that waits for the person, and the Mac it came from.
     public struct Waiting: Identifiable {
@@ -53,8 +55,19 @@ public final class MacPasskeyApprovals {
         do {
             let channel = try await link.openChannel(service: Self.service, args: [:])
             defer { leave { $0.channel === channel } }
-            while let message = try await channel.receive() {
-                await hear(message, on: channel, macName: macName)
+            // One message is one line; the link may split it into several frames.
+            var heard = Data()
+            while let frame = try await channel.receive() {
+                heard.append(frame)
+                while let end = heard.firstIndex(of: 0x0A) {
+                    let line = Data(heard[..<end])
+                    heard = Data(heard[heard.index(after: end)...])
+                    await hear(line, on: channel, macName: macName)
+                }
+                guard heard.count <= Self.maxLineBytes else {
+                    await channel.close(code: "too_large", reason: "a passkey message is too large")
+                    break
+                }
             }
             if let closed = channel.closedBy, closed.code != "eof" {
                 log.info("passkeys closed: \(closed.code, privacy: .public)")
@@ -94,21 +107,27 @@ public final class MacPasskeyApprovals {
     public func approve(_ asked: Waiting.ID) async {
         guard !answering, let now = current, now.id == asked else { return }
         answering = true
-        let result: Result<[String: Any], PasskeyFailure>
+        let result: Result<PasskeyAnswer, PasskeyFailure>
         do {
             result = .success(try await authenticator.answer(now.request))
         } catch {
             result = .failure(error as? PasskeyFailure ?? .unavailable)
         }
         // Taken back while Face ID was up: nothing is sent, and `leave` already reset the sheet.
-        guard current?.id == now.id else { return }
+        guard current?.id == now.id else {
+            if case .success(let answer) = result { answer.settle(false) }
+            return
+        }
         switch result {
-        case .success(let response):
+        case .success(let answer):
+            answering = false
             leave { $0.id == now.id }
-            await send(["t": "answer", "id": now.request.id, "response": response], on: now.channel)
+            let sent = await send(["t": "answer", "id": now.request.id, "response": answer.response], on: now.channel)
+            answer.settle(sent)
         case .failure(.cancelled):
             answering = false
         case .failure(.unavailable):
+            answering = false
             leave { $0.id == now.id }
             await decline(now.request.id, unavailable: true, on: now.channel)
         }
@@ -125,19 +144,25 @@ public final class MacPasskeyApprovals {
     private func leave(_ gone: (Waiting) -> Bool) {
         let shown = current?.id
         waiting.removeAll(where: gone)
-        if current?.id != shown { answering = false }
+        guard current?.id != shown, answering else { return }
+        answering = false
+        authenticator.stop()
     }
 
     private func decline(_ id: String, unavailable: Bool, on channel: any LinkChannel) async {
         await send(["t": "decline", "id": id, "unavailable": unavailable], on: channel)
     }
 
-    private func send(_ message: [String: Any], on channel: any LinkChannel) async {
-        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+    @discardableResult
+    private func send(_ message: [String: Any], on channel: any LinkChannel) async -> Bool {
+        guard var data = try? JSONSerialization.data(withJSONObject: message) else { return false }
+        data.append(0x0A)
         do {
             try await channel.send(data)
+            return true
         } catch {
             log.error("passkey answer not sent: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 }

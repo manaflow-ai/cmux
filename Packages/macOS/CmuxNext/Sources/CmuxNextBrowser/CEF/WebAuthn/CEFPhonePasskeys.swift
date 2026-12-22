@@ -17,6 +17,8 @@ public nonisolated struct CEFPhonePasskeyRequest: Sendable, Equatable {
     public let creates: Bool
     public let origin: String
     public let rpID: String
+    /// The frame has another origin than one above it.
+    public let crossOrigin: Bool
     public let optionsJSON: String
 }
 
