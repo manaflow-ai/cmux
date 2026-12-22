@@ -90,7 +90,7 @@ impl Forward {
                 bail!("ssh to {host} did not forward the daemon's socket within 30s");
             }
             tokio::time::sleep(poll).await;
-            poll = (poll * 2).min(std::time::Duration::from_millis(50));
+            poll = poll.saturating_mul(2).min(std::time::Duration::from_millis(50));
         }
         Ok(fwd)
     }

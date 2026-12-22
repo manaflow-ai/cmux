@@ -407,4 +407,133 @@ mod pipeline_tests {
         assert_eq!(offsets.get("f-0"), Some(&0));
         assert_eq!(offsets.get("f-7"), Some(&800));
     }
+
+    #[tokio::test]
+    async fn resume_offsets_reconnects_and_preserves_offsets_across_mid_flight_drop() {
+        let dir = cmux_unix_socket::short_test_dir("digest-drop");
+        let sock = dir.path().join("src.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let conns_srv = connections.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let conn_no = conns_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::spawn(async move {
+                    let (rd, mut wr) = stream.into_split();
+                    let mut lines = BufReader::new(rd).lines();
+                    let mut digests = 0usize;
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let Ok(crate::rpc::Message::Request { id, method, params }) =
+                            crate::rpc::Message::parse(&line)
+                        else {
+                            continue;
+                        };
+                        if method == method::INITIALIZE {
+                            let ok = crate::rpc::Message::ok(id, json!({"protocolVersion": 1}));
+                            let _ = wr.write_all(format!("{}\n", ok.to_value()).as_bytes()).await;
+                            continue;
+                        }
+                        assert_eq!(method, "_acpmux/transfer_digest");
+                        digests += 1;
+                        // On the first connection, answer 2 digests then abruptly drop the link.
+                        if conn_no == 1 && digests > 2 {
+                            drop(wr);
+                            break;
+                        }
+                        let path = params
+                            .as_ref()
+                            .and_then(|p| p.get("path"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let sha = if path == "f-0" { "mismatch" } else { "same-sha" };
+                        let ok = crate::rpc::Message::ok(id, json!({"sha256": sha}));
+                        if wr.write_all(format!("{}\n", ok.to_value()).as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let client = Client::connect(&sock).await.unwrap();
+        let reach = Reach::Socket { path: sock.clone() };
+        let mut src_end = MoveEnd::new("source", &client, Some(reach))
+            .with_waits(Duration::from_secs(5), Duration::from_secs(5));
+        let stage = json!({
+            "have": (0..12usize)
+                .map(|i| json!({"path": format!("f-{i}"), "bytes": (i as u64 + 1) * 100, "sha256": "same-sha"}))
+                .collect::<Vec<_>>()
+        });
+        let offsets = resume_offsets(&mut src_end, "prep-drop", &stage).await;
+        assert_eq!(connections.load(Ordering::SeqCst), 2, "must reconnect once after drop");
+        assert_eq!(offsets.get("f-0"), Some(&0));
+        for i in 1..12usize {
+            assert_eq!(
+                offsets.get(&format!("f-{i}")),
+                Some(&((i as u64 + 1) * 100)),
+                "resumed offset for f-{i} must survive mid-flight disconnect"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn page_files_fails_fast_on_fatal_error_without_launching_queued_files() {
+        let file_count = 16usize;
+        let manifest = json!({
+            "files": (0..file_count)
+                .map(|i| json!({"path": format!("f-{i:02}.jsonl"), "size": 64u64}))
+                .collect::<Vec<_>>()
+        });
+        let started_paths: Arc<StdMutex<HashSet<String>>> = Arc::new(StdMutex::default());
+        let src_seen = started_paths.clone();
+        let (_src_dir, src_client) = spawn_mock_rpc("failfast-src", move |m, p| {
+            let src_seen = src_seen.clone();
+            async move {
+                if m == "_acpmux/transfer_progress" {
+                    return Ok(json!({}));
+                }
+                assert_eq!(m, "_acpmux/transfer_read");
+                let path = p.get("path").and_then(Value::as_str).unwrap_or_default().to_owned();
+                src_seen.lock_or_recover().insert(path.clone());
+                if path == "f-00.jsonl" {
+                    return Err(crate::rpc::RpcError::internal("transfer.size: fatal test error"));
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Ok(json!({"data": BASE64.encode(vec![b'a'; 64]), "next": 64u64, "eof": true}))
+            }
+        })
+        .await;
+        let (_dst_dir, dst_client) =
+            spawn_mock_rpc("failfast-dst", |_m, _p| async move { Ok(json!({"next": 64u64})) })
+                .await;
+
+        let mut src_end = MoveEnd::new("source", &src_client, None);
+        let mut dst_end = MoveEnd::new("target", &dst_client, None);
+        let mut pager = Pager::new("s-failfast", Live::default(), false, None);
+        pager.begin_round("freeze", &manifest);
+        let started = Instant::now();
+        let err = page_files(
+            &mut src_end,
+            &mut dst_end,
+            &manifest,
+            &json!("t-ff"),
+            &json!("r-ff"),
+            Some(1),
+            &HashMap::new(),
+            &mut pager,
+        )
+        .await
+        .unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(format!("{err:#}").contains("transfer.size"), "unexpected error: {err:#}");
+        assert!(
+            elapsed < Duration::from_millis(300),
+            "expected immediate fail-fast cancellation, took {elapsed:?}"
+        );
+        let launched = started_paths.lock_or_recover().len();
+        assert!(
+            launched <= FILE_PIPELINE,
+            "queued files beyond FILE_PIPELINE ({FILE_PIPELINE}) must not launch after fatal error (launched {launched})"
+        );
+    }
 }

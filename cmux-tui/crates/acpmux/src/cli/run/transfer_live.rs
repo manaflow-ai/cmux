@@ -33,8 +33,8 @@ pub(crate) mod move_levels;
 use crate::no_panic::LockExt as _;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use futures::stream::{self, StreamExt as _};
-use std::collections::{HashMap, HashSet};
+use futures::stream::{FuturesUnordered, StreamExt as _};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,9 @@ const FILE_PIPELINE: usize = 8;
 /// Offload zstd compression to a blocking thread once a page reaches this size so Tokio I/O
 /// workers stay free to drive sibling pipelined RPCs.
 const OFFLOAD_COMPRESS_OVER: usize = 64 << 10;
+/// Short ceiling for best-effort `_acpmux/transfer_progress` updates so a wedged link never
+/// stalls a pipeline slot for `PAGE_WAIT` (120s).
+const PROGRESS_TIMEOUT: Duration = Duration::from_secs(5);
 /// zstd's level for the first page, before anything is measured: fast, and about 10x on an
 /// event log.
 const START_LEVEL: i32 = 3;
@@ -441,9 +444,11 @@ async fn page_one_file(
                 };
                 file.offset = current.next;
                 if let Some((report, slow)) = due {
-                    let _ = src
-                        .call_once("_acpmux/transfer_progress", report.clone(), Wait::Page)
-                        .await;
+                    let _ = tokio::time::timeout(
+                        PROGRESS_TIMEOUT,
+                        src.call_once("_acpmux/transfer_progress", report.clone(), Wait::Page),
+                    )
+                    .await;
                     if verbose {
                         eprintln!("move: {}", progress_text(&report));
                     }
@@ -543,45 +548,44 @@ pub(super) async fn page_files(
     }
     let concurrency = if unique_paths { FILE_PIPELINE } else { 1 };
     let pager = StdMutex::new(pager);
-    loop {
-        let remaining: Vec<FileState> = states.into_iter().filter(|f| !f.done).collect();
-        if remaining.is_empty() {
-            return Ok(());
-        }
+    let mut queue: VecDeque<FileState> = states.into();
+    while !queue.is_empty() {
         let src_ref: &MoveEnd<'_> = &*src;
         let dst_ref: &MoveEnd<'_> = &*dst;
         let pager_ref = &pager;
-        let results: Vec<(FileState, Result<(), PageErr>)> = stream::iter(remaining)
-            .map(|mut file| async move {
-                let res = page_one_file(
-                    src_ref,
-                    dst_ref,
-                    transfer_id,
-                    receive_id,
-                    epoch,
-                    pager_ref,
-                    &mut file,
-                )
-                .await;
-                (file, res)
-            })
-            .buffer_unordered(concurrency)
-            .collect()
-            .await;
-        let mut next_states = Vec::new();
-        let mut fatal: Option<anyhow::Error> = None;
+        let mut in_flight = FuturesUnordered::new();
+        let mut next_states = VecDeque::new();
         let mut src_drop: Option<anyhow::Error> = None;
         let mut dst_drop: Option<anyhow::Error> = None;
-        for (file, res) in results {
+        let spawn_file = |mut file: FileState| async move {
+            let res = page_one_file(
+                src_ref,
+                dst_ref,
+                transfer_id,
+                receive_id,
+                epoch,
+                pager_ref,
+                &mut file,
+            )
+            .await;
+            (file, res)
+        };
+        while in_flight.len() < concurrency
+            && let Some(file) = queue.pop_front()
+        {
+            in_flight.push(spawn_file(file));
+        }
+        while let Some((file, res)) = in_flight.next().await {
             match res {
                 Ok(()) => {}
                 Err(PageErr::Fatal(e)) => {
-                    if fatal.is_none() {
-                        fatal = Some(e);
-                    }
+                    // Fail fast: dropping `in_flight` cancels active sibling RPCs immediately and
+                    // avoids launching queued files.
+                    drop(in_flight);
+                    return Err(e);
                 }
                 Err(PageErr::Dropped { side, error }) => {
-                    next_states.push(file);
+                    next_states.push_back(file);
                     match side {
                         PageSide::Src if src_drop.is_none() => src_drop = Some(error),
                         PageSide::Dst if dst_drop.is_none() => dst_drop = Some(error),
@@ -589,18 +593,25 @@ pub(super) async fn page_files(
                     }
                 }
             }
+            // Stop feeding new files once either transport drops; drain only active futures.
+            if src_drop.is_none()
+                && dst_drop.is_none()
+                && let Some(file) = queue.pop_front()
+            {
+                in_flight.push(spawn_file(file));
+            }
         }
-        if let Some(e) = fatal {
-            return Err(e);
-        }
+        drop(in_flight);
+        next_states.append(&mut queue);
         if let Some(e) = src_drop {
             src.recover_drop(e).await?;
         }
         if let Some(e) = dst_drop {
             dst.recover_drop(e).await?;
         }
-        states = next_states;
+        queue = next_states;
     }
+    Ok(())
 }
 
 /// The size a target's `transfer.offset` refusal says it holds of the file.
@@ -630,7 +641,7 @@ pub(super) async fn resume_offsets(
     prepare_id: &str,
     stage: &Value,
 ) -> HashMap<String, u64> {
-    let held: Vec<(String, u64, String)> = stage
+    let mut queue: VecDeque<(String, u64, String)> = stage
         .get("have")
         .and_then(Value::as_array)
         .into_iter()
@@ -642,23 +653,57 @@ pub(super) async fn resume_offsets(
             Some((path, bytes, sha))
         })
         .collect();
-    if held.is_empty() {
-        return HashMap::new();
+    let mut from = HashMap::with_capacity(queue.len());
+    while !queue.is_empty() {
+        let src_ref: &MoveEnd<'_> = &*src;
+        let mut in_flight = FuturesUnordered::new();
+        let mut retry_later = VecDeque::new();
+        let mut dropped_err: Option<anyhow::Error> = None;
+        let spawn_digest = |item: (String, u64, String)| async move {
+            let asked = json!({"transferId": prepare_id, "path": &item.0, "length": item.1});
+            let res = src_ref.call_once("_acpmux/transfer_digest", asked, Wait::Finish).await;
+            (item, res)
+        };
+        while in_flight.len() < FILE_PIPELINE
+            && let Some(item) = queue.pop_front()
+        {
+            in_flight.push(spawn_digest(item));
+        }
+        while let Some(((path, bytes, sha), res)) = in_flight.next().await {
+            match res {
+                Ok(theirs) => {
+                    let same = theirs.get("sha256").and_then(Value::as_str);
+                    from.insert(path, if same == Some(sha.as_str()) { bytes } else { 0 });
+                }
+                Err(err) if super::move_end::dropped(&err) && src_ref.reach().is_some() => {
+                    retry_later.push_back((path, bytes, sha));
+                    if dropped_err.is_none() {
+                        dropped_err = Some(err);
+                    }
+                }
+                Err(_) => {
+                    from.insert(path, 0);
+                }
+            }
+            if dropped_err.is_none()
+                && let Some(item) = queue.pop_front()
+            {
+                in_flight.push(spawn_digest(item));
+            }
+        }
+        drop(in_flight);
+        if let Some(err) = dropped_err {
+            retry_later.append(&mut queue);
+            if src.recover_drop(err).await.is_err() {
+                for (path, _, _) in retry_later {
+                    from.insert(path, 0);
+                }
+                break;
+            }
+            queue = retry_later;
+        }
     }
-    let src_ref: &MoveEnd<'_> = &*src;
-    stream::iter(held)
-        .map(|(path, bytes, sha)| async move {
-            let asked = json!({"transferId": prepare_id, "path": &path, "length": bytes});
-            let theirs =
-                src_ref.call_once("_acpmux/transfer_digest", asked, Wait::Finish).await.ok();
-            let same =
-                theirs.and_then(|t| t.get("sha256").and_then(Value::as_str).map(str::to_owned));
-            let offset = if same.as_deref() == Some(sha.as_str()) { bytes } else { 0 };
-            (path, offset)
-        })
-        .buffer_unordered(FILE_PIPELINE)
-        .collect()
-        .await
+    from
 }
 
 fn mb(bytes: u64) -> String {

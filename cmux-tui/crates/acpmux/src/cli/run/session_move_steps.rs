@@ -284,6 +284,9 @@ pub(super) async fn move_steps(
         }
         Ok::<_, anyhow::Error>(())
     };
+    // Store completed lane-data here so `tokio::try_join!` fast-cancelling a sibling still cleans
+    // up any remote lane-data stage that already finished before the failure.
+    let lane_data_slot: std::sync::Mutex<Option<data::Data>> = std::sync::Mutex::new(None);
     let lane_data_fut = async {
         let started = std::time::Instant::now();
         let data = if let Some(c) = &checkout {
@@ -296,31 +299,16 @@ pub(super) async fn move_steps(
         } else {
             None
         };
-        Ok::<_, anyhow::Error>((data, started.elapsed()))
+        if let Some(data) = data {
+            *lane_data_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(data);
+        }
+        Ok::<_, anyhow::Error>(started.elapsed())
     };
-    let (precopy_res, prestage_res, prereqs_res, lane_data_res) =
-        tokio::join!(precopy_fut, prestage_fut, prereqs_fut, lane_data_fut);
-    let (mut lane_data, lane_data_err) = match lane_data_res {
-        Ok((data, elapsed)) => {
-            o.stages.add_duration("data.precopy", elapsed);
-            (data, None)
-        }
-        Err(e) => (None, Some(e)),
-    };
-    let settled = (|| {
-        let (staged, precopy_elapsed) = precopy_res?;
-        o.stages.add_duration("precopy", precopy_elapsed);
-        let (ahead, prestage_elapsed) = prestage_res?;
-        if ahead.is_some() {
-            o.stages.add_duration("prestage", prestage_elapsed);
-        }
-        prereqs_res?;
-        if let Some(e) = lane_data_err {
-            return Err(e);
-        }
-        Ok((staged, ahead))
-    })();
-    let (staged, ahead) = match settled {
+    let joined = tokio::try_join!(precopy_fut, prestage_fut, prereqs_fut, lane_data_fut);
+    let mut lane_data =
+        lane_data_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let ((staged, precopy_elapsed), (ahead, prestage_elapsed), (), lane_data_elapsed) = match joined
+    {
         Ok(v) => v,
         Err(e) => {
             if let Some(mut data) = lane_data.take()
@@ -331,6 +319,11 @@ pub(super) async fn move_steps(
             return Err(e);
         }
     };
+    o.stages.add_duration("precopy", precopy_elapsed);
+    if ahead.is_some() {
+        o.stages.add_duration("prestage", prestage_elapsed);
+    }
+    o.stages.add_duration("data.precopy", lane_data_elapsed);
     if let Some(data) = &lane_data {
         o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
         o.data_paths = data.paths();
