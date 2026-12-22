@@ -18,7 +18,7 @@ import Testing
 @MainActor
 struct AgentPaneMetalPageRowsBench {
     /// The feed's changes, taken by the bench instead of the main queue.
-    private final class Updates: Sendable {
+    private nonisolated final class Updates: Sendable {
         private let held = Mutex<[AgentPaneMetalPageFeed.Update]>([])
         func add(_ update: AgentPaneMetalPageFeed.Update) { held.withLock { $0.append(update) } }
         func take() -> [AgentPaneMetalPageFeed.Update] { held.withLock { defer { $0 = [] }; return $0 } }

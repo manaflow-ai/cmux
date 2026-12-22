@@ -35,11 +35,11 @@ struct AgentPaneMetalPageReaderTests {
     static var end: [String: Any] { ["id": "end", "v": 0, "k": "end"] }
 
     /// Where the reader leaves the chat: points into a drawn row, and the page's row and record that is.
-    struct Place: Sendable {
+    nonisolated struct Place: Sendable {
         var item: String, within: Double, row: String, seq: Int
     }
 
-    static let places = [Place(item: "assistant-14", within: 1500, row: "assistant-14", seq: 14),
+    nonisolated static let places = [Place(item: "assistant-14", within: 1500, row: "assistant-14", seq: 14),
                          Place(item: "row:bed-6-2", within: 10, row: "activity-8", seq: 8)]
 
     /// Read in Metal only, a place is kept by the page's own row and record, inside a long reply or on a later line of a run.

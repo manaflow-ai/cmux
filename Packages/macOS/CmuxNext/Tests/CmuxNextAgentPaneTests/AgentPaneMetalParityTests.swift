@@ -73,8 +73,8 @@ struct AgentPaneMetalParityTests {
     @Test func shellWrapLinesShowsOnHover() throws {
         let records = AgentPaneMetalShellTests.shellTurn(output: "Compiling cmux\nFinished", opened: ["crun-1"])
         let shell = try #require(records.items.first { $0.id == "crun-1" })
-        let prose = TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Running the tests.\n")
-        let document = Self.document([prose, shell])
+        let reply = TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Running the tests.\n")
+        let document = Self.document([reply, shell])
         let viewport = TranscriptViewport(document: document)
         viewport.setHeight(600)
         let visible = viewport.frame().blocks
