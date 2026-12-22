@@ -1,5 +1,4 @@
-import CmuxNextCompat
-package import CmuxNextSettings
+#if canImport(CoreGraphics) && canImport(ImageIO)
 package import CoreGraphics
 package import Foundation
 import ImageIO
@@ -231,3 +230,4 @@ package final class HibernationSnapshots {
         try? FileManager.checked.removeItem(at: url)
     }
 }
+#endif

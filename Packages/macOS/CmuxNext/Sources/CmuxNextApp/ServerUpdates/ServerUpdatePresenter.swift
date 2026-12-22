@@ -1,8 +1,8 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextUpdater
@@ -118,7 +118,7 @@ final class ServerUpdatePresenter {
     /// Asks at most once (``ServerRestartAsk``): with nothing to lose the click restarts at once.
     private func confirm(_ notice: ServerUpdateNotice, in window: NSWindow, byPerson: Bool) {
         busy.insert(notice.id)
-        ServerRestartAsk.run(notice, blockers: daemon.currentRelaunchBlockers(), byPerson: byPerson, ask: { spec, answered in
+        ServerRestartAsk.run(notice, blockers: daemon.currentRelaunchBlockers(tabActivity: StatusMapping.shared.relaunchTabActivity), byPerson: byPerson, ask: { spec, answered in
             _ = CmuxDialogCenter.shared.present(spec, in: .window(window)) { answered($0.button == "restart") }
         }, restart: { [weak self] in self?.restart(notice) }, declined: { [weak self] in self?.busy.remove(notice.id); self?.sync() })
     }

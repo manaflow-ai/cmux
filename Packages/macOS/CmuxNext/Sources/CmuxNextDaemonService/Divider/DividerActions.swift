@@ -1,6 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextBridge
-import CmuxNextDaemon
+public import CmuxNextDaemon
 public import CmuxNextLayout
 
 /// What Insert New opens at a divider (`divider.insertNew`'s `kind`).
@@ -22,7 +21,8 @@ public enum DividerInsertKind: String, Sendable {
 @MainActor
 public protocol DividerWorkspace: AnyObject {
     var layoutModel: LayoutModel { get }
-    var handles: LayoutHandleMap { get }
+    var splitHandles: [LayoutSplitID: DaemonSplitID] { get }
+    var screenHandles: [LayoutScreenID: DaemonScreenID] { get }
     var daemon: DaemonService { get }
     /// The focused pane: without a `split`, the actions act on the divider beside it.
     var dividerFocusedPane: LayoutPaneID? { get }
@@ -70,7 +70,7 @@ public struct DividerActions {
     /// the daemon's public id or its handle), else the divider beside the focused pane.
     static func divider(_ invocation: ActionInvocation, _ host: any DividerActionHost) -> (any DividerWorkspace, LayoutSplitID)? {
         guard let workspace = host.dividerWorkspace(invocation) else { return nil }
-        let splits = workspace.handles.splits
+        let splits = workspace.splitHandles
         guard let name = invocation["split"]?.stringValue?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return workspace.dividerFocusedPane.flatMap(workspace.layoutModel.divider(beside:)).map { (workspace, $0) }
         }
@@ -88,7 +88,7 @@ public struct DividerActions {
             return .refused(daemon.missingCapabilityMessage(missing.rawValue))
         }
         // A first side that is a split the daemon has not named yet (one still opening) cannot be wrapped.
-        let around = plan.around.map { workspace.handles.splits[$0] }
+        let around = plan.around.map { workspace.splitHandles[$0] }
         if case .some(.none) = around { return .refused(RefusalStrings.noDivider) }
         let insertion = DividerInsertion(around: around ?? nil, sizing: plan.sizing)
         let refusal = workspace.openAtDivider(kind, from: plan.target, horizontal: plan.axis == .horizontal,
@@ -97,9 +97,9 @@ public struct DividerActions {
     }
 
     static func setVisible(_ visible: Bool, _ invocation: ActionInvocation, _ host: any DividerActionHost) -> ActionEffect {
-        guard let (workspace, split) = divider(invocation, host), let handle = workspace.handles.splits[split],
+        guard let (workspace, split) = divider(invocation, host), let handle = workspace.splitHandles[split],
               let screen = workspace.layoutModel.screens.first(where: { $0.layout.tree(containing: split) != nil }),
-              let screenHandle = workspace.handles.screens[screen.id]
+              let screenHandle = workspace.screenHandles[screen.id]
         else { return .refused(RefusalStrings.noDivider) }
         let daemon = workspace.daemon, capability = DaemonCapability.splitDividerVisibility.rawValue
         guard daemon.supports(capability) else { return .refused(daemon.missingCapabilityMessage(capability)) }

@@ -1,4 +1,3 @@
-import CmuxNextBridge
 public import CmuxNextCloud
 import Foundation
 
