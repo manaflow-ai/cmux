@@ -6,6 +6,7 @@
 
 use super::transfer::NATIVE_DIGESTS;
 use super::*;
+use crate::native::antigravity as agy;
 
 /// What [`Hub::export_agent_files`] put in a bundle, as the bundle's manifest names it.
 pub(crate) struct AgentFiles {
@@ -78,89 +79,85 @@ impl Hub {
             Ok(None) => {}
             Err(e) => tracing::warn!(session = %meta.id, "opencode session not bundled: {e:#}"),
         }
-        match crate::native::antigravity::export(
-            meta,
-            &self.antigravity_store_candidates(meta),
-            &dir.join("native"),
-        ) {
-            Ok(exported) => {
-                copied.extend(exported.into_iter().map(|(l, p)| json!({"label": l, "path": p})))
-            }
+        let agy_stores = self.antigravity_store_candidates(meta);
+        match agy::export(meta, &agy_stores, &dir.join("native")) {
+            Ok(xs) => copied.extend(xs.into_iter().map(|(l, p)| json!({"label": l, "path": p}))),
             Err(e) => tracing::warn!(session = %meta.id, "antigravity session not bundled: {e:#}"),
         }
         Ok(AgentFiles { native: copied, harness })
     }
 
     pub(super) fn antigravity_store_candidates(&self, meta: &SessionMeta) -> Vec<PathBuf> {
-        let to_cli = crate::native::antigravity::cli_store_from_gemini_dir;
-        let mut raw = Vec::new();
-        raw.extend(meta.chat_store.iter().filter(|p| p.is_absolute()).map(|p| to_cli(p)));
-        raw.extend(gemini_home_abs(&meta.session_env).map(|v| to_cli(&v)));
+        let to_cli = agy::cli_store_from_gemini_dir;
+        let mut out = Vec::new();
+        let mut add = |p: PathBuf| {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        };
+        if let Some(p) = meta.chat_store.as_ref().filter(|p| p.is_absolute()) {
+            add(to_cli(p));
+        }
+        if let Some(v) = gemini_home_abs(&meta.session_env) {
+            add(to_cli(&v));
+        }
         if let Ok(cfg) = self.config.try_read()
             && let Ok(p) = super::resolve::session_profile_for_meta(&cfg, meta)
         {
-            let (home, model) =
-                (dirs::home_dir().unwrap_or_default(), meta.model_request.as_deref().unwrap_or(""));
+            let h = dirs::home_dir().unwrap_or_default();
+            let m = meta.model_request.as_deref().unwrap_or("");
             for env in [&p.env, &cfg.defaults_for(&meta.harness).env] {
                 if let Some(v) = env.get("GEMINI_HOME").filter(|v| !v.is_empty()) {
-                    let exp = crate::config::expand_env_value(v, &meta.cwd, &home, model);
-                    if !exp.contains('$') && Path::new(&exp).is_absolute() {
-                        raw.push(to_cli(Path::new(&exp)));
+                    let e = crate::config::expand_env_value(v, &meta.cwd, &h, m);
+                    if !e.contains('$') && Path::new(&e).is_absolute() {
+                        add(to_cli(Path::new(&e)));
                     }
                 }
             }
         }
-        raw.push(self.harness_homes().antigravity);
-        raw.into_iter().fold(Vec::new(), |mut out, p| {
-            if !out.contains(&p) {
-                out.push(p);
-            }
-            out
-        })
+        add(self.harness_homes().antigravity);
+        out
     }
 
     pub(super) async fn antigravity_target_store(&self, meta: &SessionMeta) -> PathBuf {
         let mut clean = meta.clone();
         (clean.chat_store, clean.session_env) = (None, Default::default());
-        if let Some((_, env)) = self.launch_env(&clean).await
-            && let Some(d) = gemini_home_abs(&env)
-        {
-            return crate::native::antigravity::cli_store_from_gemini_dir(&d);
-        }
-        self.harness_homes().antigravity
+        self.launch_env(&clean)
+            .await
+            .and_then(|(_, env)| gemini_home_abs(&env))
+            .map(|d| agy::cli_store_from_gemini_dir(&d))
+            .unwrap_or_else(|| self.harness_homes().antigravity)
     }
 
     pub(super) async fn restore_imported_native(
         &self,
-        bundle: &Path,
-        meta: &SessionMeta,
+        b: &Path,
+        m: &SessionMeta,
         guarded: Option<super::transfer_guard::GuardedImport<'_>>,
         link: bool,
         the_chat: bool,
         replace_durable: bool,
     ) -> Result<usize, RpcError> {
         let base = match guarded {
-            Some(g) => crate::native::guarded_plan(bundle, meta)
+            Some(g) => crate::native::guarded_plan(b, m)
                 .map_err(anyhow::Error::msg)
                 .and_then(|p| crate::native::restore_guarded(&p, g.replace_native))
                 .map_err(|e| RpcError::new(-32000, format!("transfer.native: {e:#}")))?,
             None => crate::qos::off_worker(|| match (the_chat, link) {
-                (true, _) => crate::native::restore_replacing(bundle, meta),
-                (false, true) => crate::native::restore_linked(bundle, meta),
-                (false, false) => crate::native::restore(bundle, meta),
+                (true, _) => crate::native::restore_replacing(b, m),
+                (false, true) => crate::native::restore_linked(b, m),
+                (false, false) => crate::native::restore(b, m),
             })
             .unwrap_or_default(),
         };
-        let store = self.antigravity_target_store(meta).await;
-        let (strict, replace) =
+        let store = self.antigravity_target_store(m).await;
+        let (strict, rep) =
             guarded.map_or((false, the_chat || replace_durable), |g| (true, g.replace_native));
-        match crate::qos::off_worker(|| {
-            crate::native::antigravity::restore_into(bundle, meta, &store, replace, strict)
-        }) {
+        match crate::qos::off_worker(|| agy::restore_into(b, m, &store, rep, strict)) {
             Ok(n) => Ok(base + n),
             Err(e) if strict => Err(RpcError::new(-32000, format!("transfer.native: {e:#}"))),
             Err(e) => {
-                tracing::warn!(session = %meta.id, "antigravity files not kept: {e:#}");
+                tracing::warn!(session = %m.id, "antigravity files not kept: {e:#}");
                 Ok(base)
             }
         }
@@ -169,8 +166,7 @@ impl Hub {
     pub(super) async fn unacked_imported_native(&self, b: &Path, m: &SessionMeta) -> Vec<String> {
         let store = self.antigravity_target_store(m).await;
         crate::qos::off_worker(|| {
-            [crate::native::unacked(b, m), crate::native::antigravity::unacked(b, m, &store)]
-                .concat()
+            [crate::native::unacked(b, m), agy::unacked(b, m, &store)].concat()
         })
     }
 }

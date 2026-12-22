@@ -285,7 +285,6 @@ pub fn clone_desktop_conversation(
     }
 }
 
-/// Online WAL-safe backup of `<source_store>/conversations/<id>.db` to `dest_db` (`0600`).
 pub(crate) fn backup_conversation_db_to(
     source_store: &Path,
     id: &str,
@@ -293,20 +292,22 @@ pub(crate) fn backup_conversation_db_to(
     max_bytes: u64,
 ) -> Result<bool, String> {
     let Some(src) = find_conversation_db(source_store, id)? else { return Ok(false) };
-    if fs::symlink_metadata(&src).map_err(|e| e.to_string())?.len() > max_bytes {
+    let (wal, shm) = (check_optional_sidecar(&src, "-wal")?, check_optional_sidecar(&src, "-shm")?);
+    let len = |p: &Path| fs::symlink_metadata(p).map_err(|e| e.to_string()).map(|m| m.len());
+    let wal_len = if wal { len(&sidecar_path(&src, "-wal"))? } else { 0 };
+    if len(&src)?.saturating_add(wal_len) > max_bytes {
         return Err(format!("antigravity db {id} exceeds {max_bytes} bytes"));
     }
     validate_sqlite_header(&src, id)?;
-    let (wal, shm) = (check_optional_sidecar(&src, "-wal")?, check_optional_sidecar(&src, "-shm")?);
-    let parent = dest_db.parent().ok_or_else(|| "destination db has no parent".to_owned())?;
-    let nonce = uuid::Uuid::now_v7();
+    let (parent, nonce) =
+        (dest_db.parent().ok_or("destination db has no parent")?, uuid::Uuid::now_v7());
     let staging = parent.join(format!(".{id}.export-{nonce}.tmp"));
     let mut guard = StagedDbGuard::new(staging.clone());
     create_private_file(&staging)?;
     backup_sqlite_read_only(&src, wal, shm, &staging, parent, id, nonce)?;
     set_private_permissions(&staging)?;
     remove_sqlite_sidecars(&staging);
-    if fs::symlink_metadata(&staging).map_err(|e| e.to_string())?.len() > max_bytes {
+    if len(&staging)? > max_bytes {
         return Err(format!("exported db {id} exceeds {max_bytes} bytes"));
     }
     fs::rename(&staging, dest_db).map_err(|e| e.to_string())?;
@@ -352,16 +353,10 @@ fn check_optional_sidecar(db: &Path, suffix: &str) -> Result<bool, String> {
 
 fn validate_sqlite_header(path: &Path, id: &str) -> Result<(), String> {
     let mut header = [0u8; 16];
-    let mut file = File::open(path).map_err(|e| {
+    let mut file = crate::native::antigravity::open_nofollow_read(path).map_err(|e| {
         format!("cannot open antigravity conversation {id} database {}: {e}", path.display())
     })?;
-    file.read_exact(&mut header).map_err(|_| {
-        format!(
-            "antigravity desktop conversation {id} is not a valid SQLite database: {}",
-            path.display()
-        )
-    })?;
-    if &header != SQLITE_HEADER {
+    if file.read_exact(&mut header).is_err() || &header != SQLITE_HEADER {
         return Err(format!(
             "antigravity desktop conversation {id} is not a valid SQLite database: {}",
             path.display()
@@ -491,7 +486,10 @@ fn sidecar_path(db: &Path, suffix: &str) -> PathBuf {
 
 pub(crate) fn remove_sqlite_sidecars(db: &Path) {
     for suffix in ["-wal", "-shm", "-journal"] {
-        let _ = fs::remove_file(sidecar_path(db, suffix));
+        let p = sidecar_path(db, suffix);
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file()) {
+            let _ = crate::home_fs::remove_file(&p);
+        }
     }
 }
 

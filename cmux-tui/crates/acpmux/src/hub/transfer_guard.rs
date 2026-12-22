@@ -796,7 +796,7 @@ impl Hub {
         // only the latter gives way.
         let home = dirs::home_dir().unwrap_or_default();
         let taken = plan.iter().any(|(_, rel)| std::fs::symlink_metadata(home.join(rel)).is_ok())
-            || agy_plan.iter().any(|(_, dst)| std::fs::symlink_metadata(dst).is_ok());
+            || agy_plan.iter().any(|(_, dst, _)| std::fs::symlink_metadata(dst).is_ok());
         let own = replaceable.is_some() && replaceable == meta.agent_session_id.as_deref();
         if taken && !own {
             return Err(guard_error(

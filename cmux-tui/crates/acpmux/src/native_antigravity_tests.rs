@@ -238,3 +238,155 @@ fn symlinks_in_source_brain_bundle_and_target_are_never_followed() {
     assert_eq!(guarded_plan(&bundle, &meta, &dst_store).unwrap().len(), 1);
     assert!(restore_into(&bundle, &meta, &dst_store, false, true).is_err());
 }
+
+#[test]
+fn hyphenated_secrets_and_extra_credential_files_are_blocked() {
+    for bad in [
+        "api-key.txt",
+        "private-key.txt",
+        "access-token.json",
+        "refresh-token.json",
+        "auth-token.json",
+        "id-token.json",
+        "id_dsa.pub",
+        "token.json",
+        "tokens.json",
+        "cookies.sqlite",
+        "cookies.json",
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".pypirc",
+        "key.p8",
+        "key.ppk",
+    ] {
+        assert!(!is_bundle_path(BRAIN_LABEL, &[SID, bad]), "expected block for {bad}");
+    }
+}
+
+#[test]
+fn brain_db_uses_brain_cap_and_does_not_wipe_brain_sidecars() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bundle = tmp.path().join("bundle");
+    let dst_store = tmp.path().join("dst");
+    let meta = agy_meta("antigravity", Some("antigravity"), Some(SID));
+
+    let _conn = create_wal_db(
+        &bundle.join("src").join("conversations").join(format!("{SID}.db")),
+        &[(1, "ok")],
+    );
+    let src_store = bundle.join("src");
+    let src_brain = src_store.join("brain").join(SID);
+    std::fs::create_dir_all(&src_brain).unwrap();
+    std::fs::write(src_brain.join("cache.db"), b"small-brain-db").unwrap();
+    export(&meta, &[src_store], &bundle.join("native")).unwrap();
+
+    // Pre-create a sidecar next to brain cache.db on target — restoring must NOT unlink it.
+    let dst_brain = dst_store.join("brain").join(SID);
+    std::fs::create_dir_all(&dst_brain).unwrap();
+    let brain_wal = dst_brain.join("cache.db-wal");
+    std::fs::write(&brain_wal, b"keep-me").unwrap();
+
+    let plan = guarded_plan(&bundle, &meta, &dst_store).unwrap();
+    let cache_entry = plan.iter().find(|(_, dst, _)| dst.ends_with("cache.db")).unwrap();
+    assert!(!cache_entry.2, "brain .db must not be classified as conversation db");
+    assert_eq!(restore_into(&bundle, &meta, &dst_store, true, true).unwrap(), 2);
+    assert!(brain_wal.exists(), "brain .db restore must not wipe brain sidecars");
+
+    // Oversized brain .db (> MAX_BRAIN_FILE_BYTES, <= MAX_DB_BYTES) must be rejected by guarded_plan.
+    let big_bundle = tmp.path().join("big-brain-db");
+    let _c2 = create_wal_db(
+        &big_bundle.join("native").join(CONVERSATION_LABEL).join(format!("{SID}.db")),
+        &[(1, "ok")],
+    );
+    let big_brain = big_bundle.join("native").join(BRAIN_LABEL).join(SID);
+    std::fs::create_dir_all(&big_brain).unwrap();
+    let big = std::fs::File::create(big_brain.join("oversize.db")).unwrap();
+    big.set_len(MAX_BRAIN_FILE_BYTES + 1).unwrap();
+    assert!(guarded_plan(&big_bundle, &meta, &dst_store).is_err());
+}
+
+#[test]
+fn fail_exists_rolls_back_without_orphans_or_part_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src_store = tmp.path().join("src");
+    let dst_store = tmp.path().join("dst");
+    let bundle = tmp.path().join("bundle");
+    let meta = agy_meta("antigravity", Some("antigravity"), Some(SID));
+
+    let _conn =
+        create_wal_db(&src_store.join("conversations").join(format!("{SID}.db")), &[(1, "ok")]);
+    std::fs::create_dir_all(src_store.join("brain").join(SID)).unwrap();
+    std::fs::write(src_store.join("brain").join(SID).join("plan.md"), "fresh").unwrap();
+    export(&meta, &[src_store], &bundle.join("native")).unwrap();
+
+    // Target already has <sid>.db (which commits after brain/plan.md) — fail_exists must leave zero orphans.
+    std::fs::create_dir_all(dst_store.join("conversations")).unwrap();
+    std::fs::write(dst_store.join("conversations").join(format!("{SID}.db")), b"existing").unwrap();
+    assert!(restore_into(&bundle, &meta, &dst_store, false, true).is_err());
+    assert!(!dst_store.join("brain").join(SID).join("plan.md").exists());
+    let has_parts = walk_files(&dst_store, 8, false)
+        .unwrap_or_default()
+        .iter()
+        .any(|p| p.extension().is_some_and(|e| e == "part"));
+    assert!(!has_parts, "no .part staging files may remain after rollback");
+}
+
+#[test]
+fn oversized_wal_is_rejected_before_sqlite_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src_store = tmp.path().join("src");
+    let db = src_store.join("conversations").join(format!("{SID}.db"));
+    let _conn = create_wal_db(&db, &[(1, "ok")]);
+    drop(_conn);
+    let wal = src_store.join("conversations").join(format!("{SID}.db-wal"));
+    let f = std::fs::File::create(&wal).unwrap();
+    f.set_len(128 * 1024).unwrap();
+    let dest = tmp.path().join("out.db");
+    let err =
+        crate::adopt_antigravity::backup_conversation_db_to(&src_store, SID, &dest, 64 * 1024)
+            .unwrap_err();
+    assert!(err.contains("exceeds"), "expected size bound rejection, got: {err}");
+    assert!(!dest.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_store_root_and_fifo_are_rejected_without_hanging() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let meta = agy_meta("antigravity", Some("antigravity"), Some(SID));
+
+    // FIFO inside conversations/<sid>.db must fail immediately via O_NONBLOCK (no hang).
+    let fifo_store = tmp.path().join("fifo-store");
+    let conv = fifo_store.join("conversations");
+    std::fs::create_dir_all(&conv).unwrap();
+    let fifo = conv.join(format!("{SID}.db"));
+    let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    assert!(open_nofollow_read(&fifo).is_err());
+    assert!(
+        crate::adopt_antigravity::backup_conversation_db_to(
+            &fifo_store,
+            SID,
+            &tmp.path().join("never.db"),
+            MAX_DB_BYTES
+        )
+        .is_err()
+    );
+
+    // Symlinked store root itself must be refused by restore_into / ensure_safe_dir.
+    let src_store = tmp.path().join("src-store");
+    let _conn =
+        create_wal_db(&src_store.join("conversations").join(format!("{SID}.db")), &[(1, "ok")]);
+    let bundle = tmp.path().join("bundle");
+    export(&meta, &[src_store], &bundle.join("native")).unwrap();
+    let real_escape = tmp.path().join("real-escape");
+    std::fs::create_dir_all(&real_escape).unwrap();
+    let link_store = tmp.path().join("link-store");
+    symlink(&real_escape, &link_store).unwrap();
+    assert!(restore_into(&bundle, &meta, &link_store, false, true).is_err());
+}
