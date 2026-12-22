@@ -121,8 +121,8 @@ class IsolationExclusionTests(unittest.TestCase):
         rows = [
             (101, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux host git-cache serve --listen 127.0.0.1:47380 --tenant mac"),
             (102, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux inference gateway --api https://example.com"),
-            (103, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux machine broker-forward ovh-1"),
-            (104, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux machine broker-forward datapacket-1"),
+            (103, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux machine broker-forward peer-a"),
+            (104, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux machine broker-forward peer-b"),
             (105, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly --socket /var/folders/x/T/cmux-tui-{uid}/cmux-app-nightly.sock"),
             (106, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session=cmux-app-nightly"),
             (107, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run"),
@@ -144,7 +144,7 @@ class IsolationExclusionTests(unittest.TestCase):
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --ready-fd 12",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --take-over",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __agent-host",
-            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/cmux/.acpmux/pipe-host-dial.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock",
             f"{self.EPHEMERAL}/Contents/Resources/bin/acpmux daemon run",
         ]
         for idx, cmd in enumerate(interfering, start=200):
