@@ -387,12 +387,12 @@ final class SSHService {
         guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
         switch await automaticUpdate(session, binary: binary) {
         case .none, .unreadable: return false
-        case .offer:
-            session.updateOffered = true
-            return false
+        case .offer: session.updateOffered = true; return false
         case .install(let identity):
-            // A failed install shows its own reason.
-            do { return try await install(session, automatic: identity, toConnect: true) } catch { return true }
+            // A failed install shows its own reason; one refused before it began shows none.
+            do { return try await install(session, automatic: identity, toConnect: true) } catch {
+                if case .installFailed = await session.link.status { return true } else { return false }
+            }
         }
     }
 
