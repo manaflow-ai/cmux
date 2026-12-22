@@ -99,13 +99,27 @@ struct WorkspacesMetalContent: Hashable, Sendable {
 /// is not looked at beyond its ids.
 @MainActor
 final class WorkspacesMetalSnapshotBuilder {
-    private struct Converted {
-        var item: WorkspacesListItem
-        var spacing: Double
+    /// A class: a look-up of an unchanged row (5000 a reused model at n5000) retains one object, not a copy of its
+    /// item's workspace.
+    private final class Converted {
+        let item: WorkspacesListItem
+        let spacing: Double
         var minute: Date
         /// The row's time at `minute` (`stamp(_:now:)`): a later minute with the same one draws and reads the same.
-        var stamp: Int?
-        var row: ListRow
+        let stamp: Int?
+        let row: ListRow
+        let isRow: Bool
+        let isHosted: Bool
+
+        init(item: WorkspacesListItem, spacing: Double, minute: Date, stamp: Int?, row: ListRow) {
+            self.item = item
+            self.spacing = spacing
+            self.minute = minute
+            self.stamp = stamp
+            self.row = row
+            isRow = item.isRow
+            isHosted = WorkspacesMetalSnapshotBuilder.isHosted(item)
+        }
     }
 
     private var converted: [String: Converted] = [:]
@@ -127,9 +141,17 @@ final class WorkspacesMetalSnapshotBuilder {
             var rows: [ListRow] = []
             rows.reserveCapacity(section.items.count)
             for (index, id) in section.items.enumerated() {
+                let spacing = sectionIndex > 0 && index == 0 ? Double(WorkspacesListController.sectionSpacing) : 0
+                // A row the model did not change, converted at this minute in this place: as it was (its item is
+                // not looked up).
+                if let changed, !changed.contains(id), let old = converted[id], old.spacing == spacing, !old.isHosted,
+                   old.minute == (old.isRow ? now : .distantPast) {
+                    seen += 1
+                    rows.append(old.row)
+                    continue
+                }
                 guard let item = items[id] else { continue }
                 seen += 1
-                let spacing = sectionIndex > 0 && index == 0 ? Double(WorkspacesListController.sectionSpacing) : 0
                 rows.append(row(id, item: item, section: section.id, spacing: spacing, now: now,
                                 compare: changed?.contains(id) ?? true))
             }
@@ -173,7 +195,7 @@ final class WorkspacesMetalSnapshotBuilder {
            !Self.isHosted(item) || old.row.content(as: WorkspacesMetalContent.self).map({ Self.height(of: $0) == hostedHeights[id] }) == true {
             if old.minute == minute { return old.row }
             if Self.stamp(item, now: now) == old.stamp {
-                converted[id]?.minute = minute
+                old.minute = minute
                 return old.row
             }
         }
