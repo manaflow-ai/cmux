@@ -63,11 +63,15 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     /// here and in classic's order. One already here keeps its record; one whose deletion is still
     /// pending stays deleted. No classic store is ever queued for cleanup.
     public mutating func mergeClassic(_ list: ClassicBrowserProfileList) {
-        for profile in list.profiles where !classicMerged.contains(profile.id) {
+        var merged = Set(classicMerged)
+        let taken = Set(profiles.map(\.id)).union(pendingCleanup)
+        var position = profiles.map(\.position).max() ?? 0
+        for profile in list.profiles where merged.insert(profile.id).inserted {
             classicMerged.append(profile.id)
-            guard !contains(profile.id), !pendingCleanup.contains(profile.id) else { continue }
+            guard !taken.contains(profile.id) else { continue }
+            position += 1
             var added = profile
-            added.position = (profiles.map(\.position).max() ?? 0) + 1
+            added.position = position
             profiles.append(added)
             if recordsMigrated { classicToCopy.append(profile.id) }
         }
@@ -77,7 +81,9 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     /// profiles taken in later. The daemon owns the others, so this file's older copies of them
     /// must not overwrite a rename or bring back a deletion.
     public var recordsToCopy: [BrowserProfileRecord] {
-        recordsMigrated ? ordered.filter { classicToCopy.contains($0.id) } : ordered
+        guard recordsMigrated else { return ordered }
+        let waiting = Set(classicToCopy)
+        return ordered.filter { waiting.contains($0.id) }
     }
 
     /// Whether `recordsToCopy` still has to reach the home daemon.
@@ -86,7 +92,8 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     /// The home daemon has `records`; its records are used from now on.
     public mutating func finishRecordCopy(_ records: [BrowserProfileRecord]) {
         recordsMigrated = true
-        classicToCopy.removeAll { id in records.contains { $0.id == id } }
+        let copied = Set(records.map(\.id))
+        classicToCopy.removeAll { copied.contains($0) }
     }
 
     /// Profiles in display order, the default one first unless moved.
