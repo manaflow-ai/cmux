@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
@@ -129,7 +128,7 @@ final class SSHService {
     /// seen; those the user left connected connect again.
     private func restore(_ records: [SessionRecord]) {
         for record in records {
-            guard let fields = record.transport.flatMap(Self.fields) else { continue }
+            guard let fields = record.transport.flatMap(\.stringFields) else { continue }
             restore(fields)
         }
     }
@@ -255,7 +254,7 @@ final class SSHService {
     func hide(_ session: SSHMachineSession) -> SSHPeerForgets.Pending {
         forgotten.insert(session.machineID)
         let pending = peerForgets.hide(machineID: session.machineID, label: session.host.label, destination: session.host.destination,
-                                       fields: Self.fields(Self.transport(session)) ?? [:],
+                                       fields: Self.transport(session).stringFields ?? [:],
                                        sessionID: session.daemon.identity?.sessionID ?? recordID(for: session.host))
         session.close()
         _ = machines.removeSSH(session.machineID)
@@ -310,7 +309,7 @@ final class SSHService {
     /// The registry record's session id for `host`, when it was saved.
     private func recordID(for host: SSHHost) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(Self.fields).flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
+            record.transport.flatMap(\.stringFields).flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
         }?.id
     }
 
@@ -365,22 +364,16 @@ final class SSHService {
         guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
               let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
         let tried = session.machineID + "|" + commit
-        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID),
-              let checked = await session.host.updateCheck(binary: binary, environment: await Self.environment())
-        else { return }
-        let (probe, answer) = checked
-        logger.info("update check for \(session.host.destination.description, privacy: .public): \(answer.need, privacy: .public) (\(answer.reason, privacy: .public))")
-        guard answer.need == "older" else { session.updateOffered = false; return }
+        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID) else { return }
         // By itself also while agents run (the daemon update never waits for idle); a machine whose
         // agent daemon holds another client's person key is left to the person (Update available).
-        guard await agentDaemonAllowsAutomaticUpdate(session) else {
-            logger.info("update of \(session.host.destination.description, privacy: .public) offered: another client holds its person key, or its agent daemon status is unreadable")
-            session.updateOffered = true
-            autoUpdated.done(tried)
-            return
-        }
-        autoUpdated.done(tried)
-        do { try await install(session, automatic: probe.buildIdentity ?? "") } catch {
+        let update = await automaticUpdate(session, binary: binary)
+        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
+        if update == .unreadable { return }
+        session.updateOffered = update == .offer
+        if update != .none { autoUpdated.done(tried) }
+        guard case .install(let identity) = update else { return }
+        do { try await install(session, automatic: identity) } catch {
             autoUpdated.retry(tried, after: .seconds(120))
             logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -392,9 +385,8 @@ final class SSHService {
     /// so the install shows. False: nothing to update, or the update is left to the person.
     func updateToConnect(_ session: SSHMachineSession) async -> Bool {
         guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
-        let ours = AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)
-        switch await session.host.automaticUpdate(binary: binary, ownInstance: ours, environment: await Self.environment()) {
-        case .none: return false
+        switch await automaticUpdate(session, binary: binary) {
+        case .none, .unreadable: return false
         case .offer:
             session.updateOffered = true
             return false
@@ -504,5 +496,4 @@ final class SSHService {
         return .object(fields)
     }
 
-    static func fields(_ transport: JSONValue) -> [String: String]? { transport.stringFields }
 }

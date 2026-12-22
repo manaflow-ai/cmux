@@ -88,10 +88,9 @@ extension SSHService {
         return handed
     }
 
-    /// cx-3r9mt: whether an automatic update may run (``RemoteAgentDaemonStatus/mayUpdateAutomatically(ownInstance:)``).
-    func agentDaemonAllowsAutomaticUpdate(_ session: SSHMachineSession) async -> Bool {
-        let ours = AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)
-        return await RemoteAgentDaemonStatus.mayUpdateAutomatically(session.host, ownInstance: ours, environment: await Self.environment())
+    /// cx-3r9mt: the update the machine may get by itself, with this app's own person key known.
+    func automaticUpdate(_ session: SSHMachineSession, binary: URL) async -> RemoteAutomaticUpdate {
+        await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
     }
 
     /// The fallback for a cmux-tui without `agent-session-start-keyed-reason-v1` (remove with
