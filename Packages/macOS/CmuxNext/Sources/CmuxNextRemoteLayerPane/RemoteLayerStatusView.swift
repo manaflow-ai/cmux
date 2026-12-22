@@ -133,6 +133,11 @@ final class RemoteLayerStatusView: NSView {
         return card.isHidden ? nil : super.hitTest(point)
     }
 
+    /// Whether the card or the Preview strip is drawn at `point`: the helper's picture shows elsewhere.
+    func covers(_ point: NSPoint) -> Bool {
+        !card.isHidden || (!previewStrip.isHidden && previewStrip.frame.contains(point))
+    }
+
     /// The notice wraps at the room the strip leaves it beside the button.
     override func layout() {
         let insets = previewStrip.edgeInsets

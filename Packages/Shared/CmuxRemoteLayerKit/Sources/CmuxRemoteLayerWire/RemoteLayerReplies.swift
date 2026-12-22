@@ -127,10 +127,15 @@ extension RemoteLayerMessage {
         public var height: Double
         public var enabled: Bool
         public var focused: Bool
-        public var actions: [AccessibilityVerb]
+        /// The original verbs the element takes, and the later ones by name (nil: none; a name cmux does not know is
+        /// skipped, where an unknown one in `actions` would refuse the tree). Read both with ``takes(_:)``.
+        public private(set) var actions: [AccessibilityVerb]
+        public private(set) var moreActions: [String]?
+        /// The identifier the app gave the element (`accessibilityIdentifier`), nil for none.
+        public var identifier: String?
         public init(id: Int, parent: Int, role: String, subrole: String = "", label: String = "", value: String = "", help: String = "",
                     x: Double, y: Double, width: Double, height: Double, enabled: Bool = true, focused: Bool = false,
-                    actions: [AccessibilityVerb] = []) {
+                    actions: [AccessibilityVerb] = [], identifier: String? = nil) {
             self.id = id
             self.parent = parent
             self.role = role
@@ -144,14 +149,37 @@ extension RemoteLayerMessage {
             self.height = height
             self.enabled = enabled
             self.focused = focused
-            self.actions = actions
+            self.actions = actions.filter(\.isOriginal)
+            let more = actions.filter { !$0.isOriginal }.map(\.rawValue)
+            moreActions = more.isEmpty ? nil : more
+            self.identifier = identifier
         }
+
+        /// Whether the element takes `verb`.
+        public func takes(_ verb: AccessibilityVerb) -> Bool {
+            verb.isOriginal ? actions.contains(verb) : moreActions?.contains(verb.rawValue) == true
+        }
+
+        /// Drops the verbs `keep` refuses.
+        public mutating func keepOnly(_ keep: (AccessibilityVerb) -> Bool) {
+            actions = actions.filter(keep)
+            moreActions = moreActions?.filter { AccessibilityVerb(rawValue: $0).map(keep) == true }
+        }
+
+        /// Whether it is a password field, whose contents never leave the helper.
+        public var isSecure: Bool { subrole == "AXSecureTextField" }
     }
 
     /// The helper's accessibility tree, sent again whenever it changes. cmux mirrors it as the pane's children.
     public struct AccessibilityTree: Codable, Equatable, Sendable {
         public var nodes: [AccessibilityNode]
-        public init(nodes: [AccessibilityNode]) { self.nodes = nodes }
+        /// True when an id names one element for the connection's life and is never given to another. Nil from a helper
+        /// whose ids are places in the tree (an older SDK): the same id can then be another control after a change.
+        public var stableIDs: Bool?
+        public init(nodes: [AccessibilityNode], stableIDs: Bool? = nil) {
+            self.nodes = nodes
+            self.stableIDs = stableIDs
+        }
     }
 
     /// The tab's title.

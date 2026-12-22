@@ -309,7 +309,7 @@ public final class RemoteLayerPaneSession {
         case .textState(let state): view.textState = state
         case .dragReply(let reply): view.dragReply(reply)
         case .accessibilityTree(let tree):
-            view.accessibility.update(tree.nodes, in: view)
+            view.accessibility.update(tree.nodes, stableIDs: tree.stableIDs == true, in: view)
         case .title(let title):
             self.title = title.text.isEmpty ? nil : title.text
             onTitle?(tabTitle)

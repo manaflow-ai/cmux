@@ -373,16 +373,6 @@ public final class RemoteLayerPaneView: NSView {
         return (Int((bounds.width * scale).rounded(.up)), Int((bounds.height * scale).rounded(.up)))
     }
 
-    // MARK: Accessibility
-
-    public override func accessibilityChildren() -> [Any]? {
-        accessibility.children(of: self)
-    }
-
-    public override func accessibilityLabel() -> String? {
-        session?.tabTitle
-    }
-
     static let noActions: [String: any CAAction] = [
         "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "contents": NSNull(), "hidden": NSNull(),
         "opacity": NSNull(),

@@ -425,6 +425,15 @@ Views:
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
   `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
+- **Labels and identifiers.** VoiceOver, Codex Computer Use and test tools drive
+  the app through its accessibility tree, which cmux shows inside its own
+  window. Give every icon-only button an `.accessibilityLabel("Add reminder")`
+  and every control `.accessibilityIdentifier("add")` that stays the same when
+  its text changes (AppKit: `setAccessibilityLabel`, `setAccessibilityIdentifier`).
+  In a list, put the row's own id in it (`"delete-\(item.id)"`). Check with
+  `helper tree`, which prints both. Use real controls (`Button`, `Toggle`,
+  `TextField`): they say what they are and take a press or a value from
+  outside. A password field's text can be set, never read.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
   `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show
   such content inside the view (an inline panel, a banner). Menus and pop-up

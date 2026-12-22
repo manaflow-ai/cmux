@@ -8,8 +8,13 @@ import UniformTypeIdentifiers
 final class RemoteLayerAccessibility {
     static let maxNodes = 2_000
     private let window: NSWindow
-    /// The element behind each node id of the last tree sent.
+    /// The element behind each node id of the last snapshot.
     private var elements: [Int: NSObject] = [:]
+    /// Each element's id, the same as long as the element is in the tree and never given to another: an assistive app
+    /// holds an element while the tree changes, and an id that was a place in the tree pressed whatever moved there.
+    /// Keyed by `isEqual`, as AppKit tells an element it makes anew for each question.
+    private var ids: [NSObject: Int] = [:]
+    private var lastID = 0
     private var lastTree: [RemoteLayerMessage.AccessibilityNode] = []
 
     init(window: NSWindow) {
@@ -28,6 +33,8 @@ final class RemoteLayerAccessibility {
         guard let content = window.contentView else { return [] }
         var nodes: [RemoteLayerMessage.AccessibilityNode] = []
         var elements: [Int: NSObject] = [:]
+        var ids: [NSObject: Int] = [:]
+        let focused = focusedView
         let origin = window.convertToScreen(content.convert(content.bounds, to: nil))
         func visit(_ object: NSObject, parent: Int) {
             guard nodes.count < Self.maxNodes else { return }
@@ -35,16 +42,17 @@ final class RemoteLayerAccessibility {
             let ignored = (object as? NSView)?.isHiddenOrHasHiddenAncestor == true || element?.isElement == false
             var id = parent
             if !ignored, let element {
-                id = nodes.count
+                // Two elements equal to each other in one tree still get an id each.
+                if ids[object] == nil, let known = self.ids[object] { id = known } else { lastID += 1; id = lastID }
                 let frame = Self.finite(element.frame)
-                var actions: [RemoteLayerMessage.AccessibilityVerb] = []
-                if object.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)) { actions.append(.press) }
-                if object.responds(to: #selector(NSAccessibilityStepper.accessibilityPerformIncrement)) { actions += [.increment, .decrement] }
-                if object is NSView, (object as? NSView)?.acceptsFirstResponder == true { actions.append(.focus) }
-                nodes.append(.init(id: id, parent: parent, role: element.role ?? "AXUnknown", subrole: element.subrole ?? "",
-                                   label: element.label, value: element.value, help: element.help ?? "",
-                                   x: frame.minX - origin.minX, y: origin.maxY - frame.maxY, width: frame.width, height: frame.height,
-                                   enabled: element.isEnabled, focused: element.isFocused, actions: actions))
+                let isFocused = element.isFocused || (focused != nil && element.view === focused)
+                var node = RemoteLayerMessage.AccessibilityNode(
+                    id: id, parent: parent, role: element.role ?? "AXUnknown", subrole: element.subrole ?? "", label: element.label,
+                    help: element.help ?? "", x: frame.minX - origin.minX, y: origin.maxY - frame.maxY, width: frame.width,
+                    height: frame.height, enabled: element.isEnabled, focused: isFocused, actions: element.verbs, identifier: element.identifier)
+                if !node.isSecure { node.value = element.value }
+                nodes.append(node)
+                ids[object] = ids[object] ?? id
                 elements[id] = object
             }
             let children = element?.children ?? (object as? NSView)?.subviews ?? []
@@ -52,7 +60,14 @@ final class RemoteLayerAccessibility {
         }
         visit(content, parent: -1)
         self.elements = elements
+        self.ids = ids
         return nodes
+    }
+
+    /// The view the helper's keys go to: a text field for the field editor typing in it.
+    private var focusedView: NSView? {
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView { return field }
+        return window.firstResponder as? NSView
     }
 
     /// `frame`, or an empty one at zero when it is not finite. An element with no frame answers `NSRect.null`, whose
@@ -62,17 +77,18 @@ final class RemoteLayerAccessibility {
         [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) ? frame : .zero
     }
 
+    /// Runs `action` on the element its id names, if the element is still in the view, enabled and takes the verb: the
+    /// view may have changed since the tree cmux acted on, and an element that left it must not fire.
     func perform(_ action: RemoteLayerMessage.AccessibilityAction) {
-        guard let object = elements[action.id] else { return }
-        switch action.verb {
-        case .press:
-            if let button = object as? NSButton { button.performClick(nil) } else { RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityButton.accessibilityPerformPress)) }
-        case .focus:
-            if let view = object as? NSView { window.makeFirstResponder(view) } else { RemoteLayerAXElement(object)?.focus() }
-        case .increment:
-            RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformIncrement))
-        case .decrement:
-            RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformDecrement))
+        guard let node = snapshot().first(where: { $0.id == action.id }), node.enabled, node.takes(action.verb),
+              let element = elements[action.id].flatMap(RemoteLayerAXElement.init) else { return }
+        let window = window
+        guard action.verb == .press || action.verb == .showMenu else { return element.perform(action.verb, value: action.value, in: window) }
+        // These can open a menu, which runs the main run loop until it closes. Inside the channel's main queue block no
+        // other message (the ack, the keys that drive the menu) would run until then; a run loop block lets them.
+        RunLoop.main.perform(inModes: [.common]) {
+            // main-proof: blocks performed on RunLoop.main run on the main thread
+            MainActor.assumeIsolated { element.perform(action.verb, value: nil, in: window) }
         }
     }
 
@@ -104,7 +120,7 @@ struct RemoteLayerAXElement {
     }
 
     /// The method's result, boxed as key-value coding boxes it, or nil when the object does not implement it.
-    private func read(_ selector: Selector) -> Any? {
+    func read(_ selector: Selector) -> Any? {
         guard object.responds(to: selector) else { return nil }
         // crash-allow: key-value coding of a getter the object implements (checked just above) does not raise
         return object.value(forKey: NSStringFromSelector(selector))
@@ -186,19 +202,10 @@ struct RemoteLayerAXElement {
         }
     }
 
-    /// Runs an action method (`accessibilityPerformPress` and the like) when the object implements it.
-    func perform(_ selector: Selector) {
-        guard object.responds(to: selector) else { return }
-        _ = object.perform(selector)
-    }
-
-    func focus() {
-        if let typed {
-            typed.setAccessibilityFocused(true)
-        } else if object.responds(to: #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))) {
-            // crash-allow: key-value coding of a setter the object implements (checked just above) does not raise
-            object.setValue(true, forKey: "accessibilityFocused")
-        }
+    /// The identifier the app gave it. A control's element is its cell, which has none of its own: the control's.
+    var identifier: String? {
+        let own = typed?.accessibilityIdentifier() ?? read(#selector(NSAccessibilityProtocol.accessibilityIdentifier)) as? String
+        return [own, view?.accessibilityIdentifier()].compactMap { $0 }.first { !$0.isEmpty }
     }
 }
 

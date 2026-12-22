@@ -236,7 +236,7 @@ extension RemoteLayerSurface {
             guard !self.drawingPaused else { return }
             if let tree = self.accessibility.treeIfChanged() {
                 self.accessibilitySent = .now()
-                self.send(.accessibilityTree(.init(nodes: tree)))
+                self.send(.accessibilityTree(.init(nodes: tree, stableIDs: true)))
             }
         }
     }
