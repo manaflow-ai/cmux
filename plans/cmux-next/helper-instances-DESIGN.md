@@ -27,7 +27,10 @@ running build's own scheme (a tagged build's opens that build). No second id exi
 | cmux relaunch (the tab returns Paused, Start is the person's) | same |
 | Tab moved to another pane or workspace of this Mac | same |
 | Closed, then reopened by link or Reopen Closed Tab | same |
-| Helper opened again, tab duplicated, `surface.request` | new |
+| Helper opened again, `surface.request` | new |
+
+cmux does not duplicate a helper tab (`tab.duplicateToNewSplit` refuses every page tab). If it ever does, the copy is
+a new tab, so a new instance with nothing saved.
 
 - The page tab store owns the mapping from an open page to its store tab. It now tells the page's provider
   when it learns the id, instead of the provider asking which pane shows the tab.

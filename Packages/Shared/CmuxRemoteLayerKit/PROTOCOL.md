@@ -150,7 +150,7 @@ each time; `instance` is the tab's own and stays the same.
 | The helper restarts, crashes or is rebuilt; cmux relaunches | same | there |
 | The tab moves to another pane, window or workspace of this Mac | same | there |
 | The tab closes and comes back, by its link or Reopen Closed Tab | same | there |
-| The helper is opened again, the tab is duplicated, `surface.request` | new | empty |
+| The helper is opened again, `surface.request` | new | empty |
 
 `link` is the tab's durable link (`cmux://tab/<instance>`, in the scheme of the running build). Opening it shows the
 tab, or reopens it when it was closed. After a relaunch the tab waits for the person's click on Start, as before: a link

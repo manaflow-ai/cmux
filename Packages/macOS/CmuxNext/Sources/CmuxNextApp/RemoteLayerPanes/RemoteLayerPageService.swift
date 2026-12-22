@@ -84,9 +84,7 @@ final class RemoteLayerPageService: InternalPageProvider {
         if let window, services.pages.openStoreTab(.remoteLayer, in: pane, window: window, focus: focus, key: key, created: nil) != nil {
             return ["tab": key]
         }
-        services.pages.open(.remoteLayer, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: window, key: key)
-        pane.apply(pane.snapshot())
-        if focus { services.pages.reveal(key, in: pane) }
+        services.pages.openAppTab(.remoteLayer, key, in: pane, focus: focus)
         return ["tab": key]
     }
 }

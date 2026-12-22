@@ -152,9 +152,6 @@ extension WebPageTab {
         }
         let key = LocalPageTab.makeKey(id), services = pane.services
         guard tab.views.bind(source.page(environment: QuitAgents.environment(services), host: services.agentTabs.localSessionHost ?? services.agentTabs.host), to: key, route: source.key) else { return }
-        pages.open(id, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
-                   window: services.windowController(showing: pane), key: key)
-        pane.apply(pane.snapshot())
-        pages.reveal(key, in: pane)
+        pages.openAppTab(id, key, in: pane, focus: true)
     }
 }

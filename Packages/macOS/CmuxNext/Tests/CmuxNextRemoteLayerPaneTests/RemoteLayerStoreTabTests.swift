@@ -26,11 +26,12 @@ import Testing
         #expect(all[Self.key]?["store_tab"] as? String == "tab_9a1c")
     }
 
-    @Test func everyTabParameterTakesTheStoreTab() throws {
+    @Test func everyTabParameterTakesTheStoreTab() async throws {
         let panes = Self.panes(storeTab: "tab_9a1c")
         #expect(panes.state(tab: "tab_9a1c")["error"] == nil)
         #expect(panes.state(tab: "tab_9a1c")["phase"] as? String == "empty")
         #expect(panes.tree(tab: "tab_9a1c")["nodes"] != nil)
+        #expect(await panes.shot(tab: "tab_9a1c")["code"] as? String == "no_picture", "the tab is found, and its helper is not running")
         #expect(panes.restart(tab: "tab_9a1c")["error"] == nil)
         #expect(panes.quit(tab: "tab_9a1c")["error"] == nil)
         #expect(panes.state(tab: "tab_other")["error"] as? String == "no remote layer tab tab_other")
