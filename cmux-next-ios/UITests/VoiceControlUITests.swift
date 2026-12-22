@@ -16,6 +16,7 @@ final class VoiceControlUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_VOICE_CONTROL_SCRIPT"] = lines.joined(separator: "\n")
+        app.launchEnvironment["CMUX_MOBILE_VOICE_CONTROL_STEPS"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-devswitch.features.voiceControl", "on",
                                 "-cmux-mobile-tab", tab ?? "workspaces"]
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
@@ -25,16 +26,17 @@ final class VoiceControlUITests: XCTestCase {
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "the voice bar shows\n\(app.debugDescription)")
         for (index, wanted) in expect.enumerated() {
             let ended = NSPredicate { _, _ in ((bar.value as? String) ?? "").split(separator: "\n").count > index }
-            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ended, object: nil)], timeout: 25)
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ended, object: nil)], timeout: 60)
             let record = ((bar.value as? String) ?? "").split(separator: "\n").map(String.init)
             XCTAssertEqual(record.indices.contains(index) ? record[index] : "nothing", wanted, "after “\(lines.joined(separator: " / "))”")
             check?(index, app)
-            // The next sentence is said 3.2 s after this one; the picture is of the page at rest.
+            // The picture is of the page at rest.
             _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the move ends")], timeout: 1)
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             shot.name = String(format: "voice-control-%@-%02d", name, index)
             shot.lifetime = .keepAlways
             add(shot)
+            RigSignal.post("voice-next")
         }
         return app
     }

@@ -391,6 +391,10 @@ internal val developerVariants = listOf(
         "emoji" to "Emoji (🦊)",
         "symbolic" to "Non-Latin (字)",
     ),
+    variant("features.voiceControl", "Voice Control", "off",
+        "off" to "Hidden (as v1 ships)",
+        "on" to "Shown (iPhone only for now)",
+    ),
 )
 
 private val byName = developerVariants.associateBy { it.name }
