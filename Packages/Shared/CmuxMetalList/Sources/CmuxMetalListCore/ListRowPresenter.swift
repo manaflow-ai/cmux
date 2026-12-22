@@ -48,8 +48,10 @@ public struct ListHighlight: Hashable, Sendable {
     public var fill: ListColor
     public var radius: CGFloat
     public var stroke: ListStroke?
+    public var cornerCurve: ListCornerCurve
 
-    public init(frame: CGRect, fill: ListColor, radius: CGFloat = 0, stroke: ListStroke? = nil) {
-        (self.frame, self.fill, self.radius, self.stroke) = (frame, fill, radius, stroke)
+    public init(frame: CGRect, fill: ListColor, radius: CGFloat = 0, stroke: ListStroke? = nil,
+                curve: ListCornerCurve = .circular) {
+        (self.frame, self.fill, self.radius, self.stroke, cornerCurve) = (frame, fill, radius, stroke, curve)
     }
 }

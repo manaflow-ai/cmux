@@ -22,6 +22,7 @@ public struct ListVisibleRow {
     public var isLifted: Bool
     /// Drawn under the row in row coordinates (the lifted row's shadow).
     public var under: [ListDrawItem]
+    public var clip: CGRect? = nil // Clips all the row draws, viewport points (a fold or an insert); nil: none.
 
     public var frame: CGRect {
         CGRect(x: origin.x, y: origin.y, width: display.key.width, height: display.height)
@@ -112,11 +113,11 @@ public final class ListLayoutEngine {
 
     public private(set) var snapshot = ListSnapshot()
     public private(set) var items: [ListItem] = []
-    private var indexByID: [String: Int] = [:]
+    private(set) var indexByID: [String: Int] = [:]
     /// Each section's first row's index in `items` (after its header): where a keyed update finds a row in `snapshot`.
     private var sectionRowStarts: [Int] = []
-    private var geometry = Geometry()
-    private var cache: [String: ListRowDisplay] = [:]
+    private(set) var geometry = Geometry()
+    private(set) var cache: [String: ListRowDisplay] = [:]
 
     public private(set) var width: CGFloat = 0
     public private(set) var scale: CGFloat = 2
@@ -155,17 +156,21 @@ public final class ListLayoutEngine {
     public var onGeometryChanged: (() -> Void)?
 
     // Motion state.
-    private var rowMotion: [String: RowMotion] = [:]
-    private var ghosts: [Ghost] = []
+    private(set) var rowMotion: [String: RowMotion] = [:]
+    var ghosts: [Ghost] = []
+    /// Additive motion (`ListMotion.additive`): each row's offset, opacity and open height as Core Animation terms, and
+    /// the fold bands clipping the rows a fold hides or shows (`ListLayoutEngine+Additive`).
+    var rowTracks: [String: RowTrack] = [:]
+    var bands: [String: ListFoldBand] = [:]
     private var selectionShift = (x: ListAnimatedValue(0), y: ListAnimatedValue(0), w: ListAnimatedValue(0),
                                   h: ListAnimatedValue(0))
     private var hoverFade: [String: ListAnimatedValue] = [:]
     /// Ids drawn by the last frame, with their viewport y (FLIP's "first").
-    private var lastDrawn: [String: Double] = [:]
+    private(set) var lastDrawn: [String: Double] = [:]
     public private(set) var lastFrame = ListFrame()
 
     // Drag.
-    private var drag: DragState?
+    private(set) var drag: DragState?
     private var settle: (id: String, viewportY: Double, scale: Double)?
 
     private let queue = DispatchQueue(label: "cmux.metal-list.layout", qos: .userInitiated)
@@ -340,12 +345,23 @@ public final class ListLayoutEngine {
     /// were drawn to their new slots, new rows fade and slide in, removed rows fade out where they were, and
     /// tagged primitives of changed rows animate (a collapsing group's chevron, a new badge).
     public func apply(_ snapshot: ListSnapshot, animated: Bool) {
+        apply(snapshot, animated: animated, options: ListApplyOptions())
+    }
+
+    /// `apply(_:animated:)` with what one change knows of its own motion (`ListApplyOptions`): its begin time, the fold
+    /// it is, where rows the list held outside the old snapshot were, and the snapshot's insets (set here, after the old
+    /// layout is read, so the old rows' places are the old insets').
+    public func apply(_ snapshot: ListSnapshot, animated: Bool, options: ListApplyOptions) {
         counters.snapshotsApplied += 1
         let oldGeometry = geometry
         let oldIndex = indexByID
         let oldOffset = scroller.offset
         let anchor = anchorRow()
         let oldMotion = rowMotion.mapValues { $0.dy.value }
+        if let insets = options.insets {
+            if contentInsetTop != insets.top { contentInsetTop = insets.top }
+            if contentInsetBottom != insets.bottom { contentInsetBottom = insets.bottom }
+        }
         // A drop in progress (the host applies the moved rows from `listPerformDrop`): the new layout has no gap.
         if settle != nil {
             drag = nil
@@ -438,8 +454,24 @@ public final class ListLayoutEngine {
         if !animated || motion.reducedOrNone {
             rowMotion.removeAll()
             ghosts.removeAll()
+            rowTracks.removeAll()
+            bands.removeAll()
             dropRemovedFromCache(newIndex)
             if let settling { stateChanged(settling.id) }
+            if drag != nil { updateDropTarget() }
+            setNeedsDisplay()
+            return
+        }
+
+        if motion.additive {
+            applyAdditive(AdditiveChange(oldGeometry: oldGeometry, oldIndex: oldIndex, oldItems: oldItems, newIndex: newIndex,
+                                         begin: options.begin ?? now, fold: options.fold, formerTops: options.formerTops, laterTops: options.laterTops,
+                                         skipped: [drag?.id, settling?.id].compactMap { $0 }))
+            dropRemovedFromCache(newIndex)
+            if let settling, let index = newIndex[settling.id] {
+                startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+                stateChanged(settling.id)
+            }
             if drag != nil { updateDropTarget() }
             setNeedsDisplay()
             return
@@ -667,6 +699,7 @@ public final class ListLayoutEngine {
         var state = rowMotion[id] ?? RowMotion()
         for (tag, newItem) in newTagged {
             var primitive = state.primitives[tag] ?? PrimitiveMotion()
+            if motion.closedForm { primitive.closedFormSettle = motion.springSettle }
             let target = new.items[newItem]
             if let oldItem = oldTagged[tag] {
                 let source = old.items[oldItem]
@@ -685,6 +718,7 @@ public final class ListLayoutEngine {
         }
         for (tag, oldItem) in oldTagged where newTagged[tag] == nil {
             var fading = FadingPrimitive(display: old, item: oldItem)
+            if motion.closedForm { fading.opacity.closedFormSettle = motion.springSettle }
             fading.opacity.animate(to: 0, curve: curve, now: now)
             state.fading.append(fading)
         }
@@ -698,7 +732,7 @@ public final class ListLayoutEngine {
 
     /// Whether rows, primitives, highlights or the scroll offset are mid-animation (spinners aside).
     public var hasMotion: Bool {
-        !rowMotion.isEmpty || !ghosts.isEmpty || scroller.isAnimating || !hoverFade.isEmpty
+        !rowMotion.isEmpty || !ghosts.isEmpty || !rowTracks.isEmpty || !bands.isEmpty || scroller.isAnimating || !hoverFade.isEmpty
             || selectionShift.x.isAnimating || selectionShift.y.isAnimating || selectionShift.w.isAnimating
             || selectionShift.h.isAnimating || drag?.isAnimating == true
     }
@@ -714,9 +748,12 @@ public final class ListLayoutEngine {
         }
         ghosts = ghosts.compactMap { ghost in
             var ghost = ghost
+            // An additive ghost (`ListLayoutEngine+Additive`) lives as long as its terms or its fold band.
+            if ghost.track != nil { return pruneGhost(ghost, at: now) }
             ghost.dy.step(to: now)
             return ghost.opacity.step(to: now) ? ghost : nil
         }
+        pruneTracks(at: now)
         for (id, var fade) in hoverFade {
             // Settled fades drop out: a hovered row then shows its highlight fully, others none.
             if fade.step(to: now) { hoverFade[id] = fade } else { hoverFade[id] = nil }
@@ -749,19 +786,21 @@ public final class ListLayoutEngine {
         return first..<min(items.count, last + 1)
     }
 
-    /// Builds the frame for `time`: advances motion, lays out what is about to show (on this thread only what the
-    /// background has not done), and places every drawn row.
-    public func frame(at time: Double) -> ListFrame {
-        advance(to: time)
-        needsDisplay = false
-        counters.frames += 1
-        var frame = ListFrame()
-        frame.time = now
-        frame.reducedMotion = motion.reduced
-        frame.viewportSize = CGSize(width: width, height: viewportHeight)
+    /// Lays out the rows the next frame shows (the overscanned range) now, so a presenter that lays a row out with its
+    /// own views does it in the turn that changed the row, ahead of the host's commit; the frame then only places them.
+    /// Laid out inside the display link's tick, the views a row was laid out with changed in a turn of their own, and
+    /// the host committed and laid out its window a second time each frame (the Mac sidebar's n500 stream on cmux19:
+    /// AppKit's display cycle 1,114 samples against 465 for its own views). Returns how many rows it laid out.
+    @discardableResult
+    public func layOutVisible() -> Int {
         var sync = 0
+        _ = layOutRange(sync: &sync)
+        counters.syncLayouts += sync
+        return sync
+    }
 
-        // Lay out the overscanned range; settle the offset if estimates above the anchor turned exact.
+    /// Lays out the overscanned range; settles the offset if estimates above the anchor turned exact.
+    private func layOutRange(sync: inout Int) -> Range<Int> {
         var range = visibleRange(offset: scroller.offset)
         for _ in 0..<3 {
             let anchor = anchorRow()
@@ -774,13 +813,47 @@ public final class ListLayoutEngine {
             if next == range { break }
             range = next
         }
+        return range
+    }
+
+    /// The frame `frame(at:)` would build, for a probe: the due frame stays due and the last frame and counters stay
+    /// count as they were (rows it lays out stay laid out), so looking does not eat the frame the screen still owes (the r19 pins stills showed the rows 4 pt
+    /// up because a probe had cleared `needsDisplay` before the scroll's frame was drawn).
+    public func probeFrame(at time: Double) -> ListFrame {
+        let due = needsDisplay, last = lastFrame, frames = counters.frames
+        let probe = frame(at: time)
+        lastFrame = last
+        counters.frames = frames
+        if due { needsDisplay = true }
+        return probe
+    }
+
+    /// Builds the frame for `time`: advances motion, lays out what is about to show (on this thread only what the
+    /// background has not done), and places every drawn row.
+    public func frame(at time: Double) -> ListFrame {
+        advance(to: time)
+        needsDisplay = false
+        counters.frames += 1
+        var frame = ListFrame()
+        frame.time = now
+        frame.reducedMotion = motion.reduced
+        frame.viewportSize = CGSize(width: width, height: viewportHeight)
+        var sync = 0
+        let range = layOutRange(sync: &sync)
         frame.offset = scroller.offset
         frame.contentHeight = contentHeight
         let offset = scroller.offset
         frame.visitedRows = range.count
 
         // Ghosts first (under everything), then rows, then the lifted row.
+        // Additive motion is a function of time: a frame for an earlier time than the clock (a test, a late frame)
+        // draws that time's terms.
+        let bandRects = placeBands(offset: offset, at: time)
         for ghost in ghosts {
+            if let track = ghost.track {
+                if let row = placeGhost(ghost, track: track, offset: offset, bands: bandRects, at: time) { frame.rows.append(row) }
+                continue
+            }
             let y = ghost.contentY + ghost.dy.value - offset
             guard y + Double(ghost.display.height) > 0, y < viewportHeight else { continue }
             frame.rows.append(ListVisibleRow(
@@ -799,15 +872,18 @@ public final class ListLayoutEngine {
                 return
             }
             let state = rowMotion[id]
-            let y = geometry.top(index) - offset + (state?.dy.value ?? 0)
+            let track = rowTracks[id]
+            let y = geometry.top(index) - offset + (state?.dy.value ?? 0) + (track?.dy.value(at: time) ?? 0)
             guard y + Double(display.height) > 0, y < viewportHeight else { return }
             placed.insert(id)
             drawn[id] = y
             var visible = ListVisibleRow(
                 id: id, index: index, row: item.row, display: display, origin: CGPoint(x: 0, y: y),
-                opacity: CGFloat(state?.opacity.value ?? 1), scale: CGFloat(state?.scale.value ?? 1),
+                opacity: CGFloat((state?.opacity.value ?? 1) * (track?.opacity.value(at: time) ?? 1)),
+                scale: CGFloat(state?.scale.value ?? 1),
                 overrides: [:], fadingOut: [], hidden: hidden[id] ?? [],
                 isLifted: false, under: [])
+            if let track { visible.clip = clip(of: track, top: y, bands: bandRects, at: time) }
             if let state {
                 for (tag, primitive) in state.primitives {
                     visible.overrides[tag] = ListPrimitiveOverride(
@@ -824,6 +900,11 @@ public final class ListLayoutEngine {
         for index in range { place(index) }
         // Rows mid-move whose slot is off screen but which are still drawn on it.
         for id in rowMotion.keys where !placed.contains(id) {
+            guard let index = indexByID[id] else { continue }
+            if cache[id] == nil { display(at: index, sync: &sync) }
+            place(index)
+        }
+        for id in rowTracks.keys where !placed.contains(id) {
             guard let index = indexByID[id] else { continue }
             if cache[id] == nil { display(at: index, sync: &sync) }
             place(index)
@@ -1248,65 +1329,4 @@ public final class ListLayoutEngine {
         setNeedsDisplay()
     }
 
-}
-
-// MARK: - Motion records
-
-struct PrimitiveMotion {
-    var dx = ListAnimatedValue(0)
-    var dy = ListAnimatedValue(0)
-    var rotation = ListAnimatedValue(0)
-    var opacity = ListAnimatedValue(1)
-
-    var isAnimating: Bool { dx.isAnimating || dy.isAnimating || rotation.isAnimating || opacity.isAnimating }
-
-    mutating func step(to now: Double) -> Bool {
-        dx.step(to: now)
-        dy.step(to: now)
-        rotation.step(to: now)
-        opacity.step(to: now)
-        return isAnimating
-    }
-}
-
-struct FadingPrimitive {
-    var display: ListRowDisplay
-    var item: Int
-    var opacity = ListAnimatedValue(1)
-}
-
-struct RowMotion {
-    var dy = ListAnimatedValue(0)
-    var opacity = ListAnimatedValue(1)
-    var scale = ListAnimatedValue(1)
-    var primitives: [ListTag: PrimitiveMotion] = [:]
-    var fading: [FadingPrimitive] = []
-
-    /// Returns whether anything still moves.
-    mutating func step(to now: Double) -> Bool {
-        var moving = dy.step(to: now)
-        moving = opacity.step(to: now) || moving
-        moving = scale.step(to: now) || moving
-        for (tag, var primitive) in primitives {
-            if primitive.step(to: now) { primitives[tag] = primitive; moving = true } else { primitives[tag] = nil }
-        }
-        fading = fading.compactMap { fading in
-            var fading = fading
-            return fading.opacity.step(to: now) ? fading : nil
-        }
-        return moving || !fading.isEmpty
-    }
-}
-
-struct Ghost {
-    var id: String
-    var display: ListRowDisplay
-    var contentY: Double
-    var opacity = ListAnimatedValue(1)
-    var dy = ListAnimatedValue(0)
-}
-
-extension ListMotion {
-    /// Reduce Motion, or every curve off: changes jump.
-    var reducedOrNone: Bool { reduced || (move == .none && insert == .none && remove == .none) }
 }

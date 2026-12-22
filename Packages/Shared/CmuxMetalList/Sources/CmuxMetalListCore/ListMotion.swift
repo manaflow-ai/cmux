@@ -110,6 +110,27 @@ public struct ListMotion: Hashable, Sendable {
     /// Reduce Motion: movement becomes a cross-fade, springs become short fades.
     public var reduced = false
 
+    // Core Animation parity (the Mac sidebar, whose row views move on CASpringAnimations). All off by default, so a
+    // host that never sets them (the phone) moves exactly as before.
+
+    /// Springs of tagged primitives follow Core Animation's closed form from their start (`ListSpring.progress`) and end
+    /// at their settling time within `springSettle`, as a `CASpringAnimation` does, instead of being stepped.
+    public var closedForm = false
+    /// The fraction of its travel a spring has left when it ends (`CASpringAnimation.duration` is the settling time
+    /// within it: the sidebar's `settlingTime(within: 0.002)`).
+    public var springSettle: Double = 0.002
+    /// Rows move as additive Core Animation springs: each change adds one more closed-form term from the change's begin
+    /// time, and the terms in flight keep running, so a row drawn mid-move is the sum of every move it is in (as the
+    /// sidebar's `SidebarDragSpring`). Fades start from the opacity drawn and replace the one running.
+    public var additive = false
+    /// With `additive`: a new row opens from zero height at the top of its run of new rows (clipped to its open height),
+    /// and a removed row closes to zero height at the top of its run, as the sidebar's row views do.
+    public var insertGrows = false
+    public var removeShrinks = false
+    /// With `additive`: how far a row's edges are drawn from their slots at the start of a change (the sidebar's insert
+    /// travel cap); nil is the whole distance, 0 lands every row at once.
+    public var travel: Double?
+
     public init() {}
 
     public static let `default` = ListMotion()
@@ -149,6 +170,9 @@ public struct ListAnimatedValue: Sendable {
     private var start: Double = 0
     private var time: Double = 0
     public private(set) var isAnimating = false
+    /// Set: a spring runs Core Animation's closed form from where it started, with no initial velocity (a non-additive
+    /// `CASpringAnimation` from the presented value), and lands at its settling time within this fraction.
+    public var closedFormSettle: Double?
 
     public init(_ value: Double) {
         self.value = value
@@ -205,6 +229,14 @@ public struct ListAnimatedValue: Sendable {
                 set(target)
             } else {
                 value = from + (target - from) * bezier.value(at: progress)
+            }
+        case let .spring(spring) where closedFormSettle != nil:
+            let elapsed = now - start
+            if elapsed >= spring.settlingTime(within: closedFormSettle ?? 0.002) {
+                set(target)
+            } else {
+                value = from + (target - from) * spring.progress(at: elapsed)
+                velocity = 0
             }
         case let .spring(spring):
             // Semi-implicit Euler in steps of at most 1/480 s: stable for any response the API allows.

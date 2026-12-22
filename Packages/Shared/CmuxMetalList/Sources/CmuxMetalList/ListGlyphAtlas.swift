@@ -14,6 +14,11 @@ import Metal
 /// dark-on-light ink as AppKit does.
 ///
 /// When an atlas fills it is cleared and `generation` moves on; the frame in progress is built again.
+///
+/// Two sides, for a renderer that draws off the main thread (`ListSurface.rendersOffMain`): the textures, the entries,
+/// the packers and the settings they are drawn with belong to the thread that builds frames (the render queue, or the
+/// main thread); the host's pictures (`hostImages`, `imageProvider`, `symbolSource`, `hostImage`, `symbolImage`)
+/// belong to the main thread, which hands a frame the pictures it draws (`ListFramePictures`).
 final class ListGlyphAtlas {
     struct Entry: Equatable {
         /// The pixels in the atlas.
@@ -31,7 +36,9 @@ final class ListGlyphAtlas {
     private(set) var generation = 0
     private var entries: [UInt64: Entry] = [:]
     private var symbols: [SymbolKey: Entry] = [:]
-    private var images: [String: Entry] = [:]
+    /// Uploaded host images by key, with the version of the picture uploaded (`hostImage`): a new picture for a key,
+    /// or one the host cache dropped and made again, uploads again.
+    private var images: [String: (entry: Entry, version: UInt64)] = [:]
     private var monoPacker: ListShelfPacker
     private var colorPacker: ListShelfPacker
     private let fonts: ListFontRegistry
@@ -42,12 +49,17 @@ final class ListGlyphAtlas {
     private(set) var rasterized = 0
 
     /// Rasterizes an SF Symbol as a mask (any opaque ink; only alpha is read) at a scale; the host sets it.
-    var symbolSource: ((ListSymbol, CGFloat) -> CGImage?)?
+    var symbolSource: ((ListSymbol, CGFloat) -> CGImage?)? { didSet { symbolImages.removeAll() } }
     /// Host images by key (`MetalListView.setImage(_:forKey:)`), least recently drawn evicted over the limits
     /// (`ListSurface.imageCacheLimits`); an evicted one comes back from `imageProvider` when a row draws it again.
     let hostImages = ListLRUCache<String, CGImage>(limits: .init(bytes: 64 << 20, count: 1_024))
     /// Makes a host image the cache does not hold (never set, or evicted); nil: the image is not drawn.
     var imageProvider: ((String) -> CGImage?)?
+    /// Host side: the version of each picture `hostImages` holds (a picture set or made anew takes a new one).
+    private var versions: [String: UInt64] = [:]
+    private var nextVersion: UInt64 = 1
+    /// Host side: SF Symbols rasterized for frames built off the main thread, by symbol and scale.
+    private var symbolImages: [SymbolImageKey: CGImage?] = [:]
 
     static let subpixelSteps = 4
     static var sRGB: CGColorSpace { CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB() }
@@ -68,7 +80,8 @@ final class ListGlyphAtlas {
         #endif
         monoPacker = ListShelfPacker(size: size)
         colorPacker = ListShelfPacker(size: size)
-        hostImages.onEvict = { [weak self] key, _ in self?.images[key] = nil }
+        // Host side only: the uploaded entry stays until the atlas resets, and the version tells it is stale.
+        hostImages.onEvict = { [weak self] key, _ in self?.versions[key] = nil }
     }
 
     private static func texture(_ device: MTLDevice, _ format: MTLPixelFormat, _ size: Int) -> MTLTexture? {
@@ -116,11 +129,12 @@ final class ListGlyphAtlas {
         var width: Int, height: Int
     }
 
-    /// An SF Symbol's mask, drawn by the host's rasterizer at the screen's scale.
-    func symbol(_ symbol: ListSymbol) -> Entry? {
+    /// An SF Symbol's mask, drawn by the host's rasterizer at the screen's scale: `source` (the host side, or what the
+    /// main thread resolved for the frame) is asked only when the atlas does not hold it.
+    func symbol(_ symbol: ListSymbol, source: (ListSymbol, CGFloat) -> CGImage?) -> Entry? {
         let key = SymbolKey(symbol: symbol, width: 0, height: 0)
         if let entry = symbols[key] { return entry.width == 0 ? nil : entry }
-        guard let image = symbolSource?(symbol, scale) else {
+        guard let image = source(symbol, scale) else {
             symbols[key] = .empty
             return nil
         }
@@ -129,28 +143,64 @@ final class ListGlyphAtlas {
         return entry
     }
 
+    /// The symbol drawn on the main thread for a frame built elsewhere, rasterized once per symbol and scale.
+    func symbolImage(_ symbol: ListSymbol, scale: CGFloat) -> CGImage? {
+        let key = SymbolImageKey(symbol: symbol, scale: scale)
+        if let image = symbolImages[key] { return image }
+        let image = symbolSource?(symbol, scale)
+        symbolImages[key] = image
+        return image
+    }
+
+    struct SymbolImageKey: Hashable {
+        var symbol: ListSymbol
+        var scale: CGFloat
+    }
+
+    /// Host side.
     func setImage(_ image: CGImage?, forKey key: String) {
         if let image {
             hostImages.insert(image, for: key, cost: image.bytesPerRow * image.height)
+            versions[key] = takeVersion()
         } else {
             hostImages.removeValue(for: key)
+            versions[key] = nil
         }
-        images[key] = nil
     }
 
-    /// A frame starts: images it draws are not evicted while it is built.
+    /// A frame starts: images it draws are not evicted while it is built. Host side.
     func beginFrame() { hostImages.beginPass() }
 
+    /// The host's picture for `key` and its version, made by `imageProvider` when the cache does not hold it. Host
+    /// side: the provider is the host's (the Mac sidebar's reads its own main-thread cache).
+    func hostImage(_ key: String) -> ListHostImage? {
+        if let held = hostImages.value(for: key), let version = versions[key] {
+            return ListHostImage(image: held, version: version)
+        }
+        guard let image = imageProvider?(key) else { return nil }
+        hostImages.insert(image, for: key, cost: image.bytesPerRow * image.height)
+        let version = takeVersion()
+        versions[key] = version
+        return ListHostImage(image: image, version: version)
+    }
+
+    private func takeVersion() -> UInt64 {
+        defer { nextVersion &+= 1 }
+        return nextVersion
+    }
+
     /// A host image in the colour atlas (an avatar, a favicon); one larger than 256 pixels a side is scaled down.
-    func image(_ key: String) -> Entry? {
-        let held = hostImages.value(for: key)
-        if held != nil, let entry = images[key] { return entry.width == 0 ? nil : entry }
-        guard let image = held ?? imageProvider?(key) else { return nil }
-        if held == nil { hostImages.insert(image, for: key, cost: image.bytesPerRow * image.height) }
-        let entry = upload(image, premultiply: true, maxSide: 256)
-        images[key] = entry ?? .empty
+    /// The drawing side: `host` is what `hostImage` gave for this frame.
+    func image(_ key: String, host: ListHostImage?) -> Entry? {
+        guard let host else { return nil }
+        if let held = images[key], held.version == host.version { return held.entry.width == 0 ? nil : held.entry }
+        let entry = upload(host.image, premultiply: true, maxSide: 256)
+        images[key] = (entry ?? .empty, host.version)
         return entry
     }
+
+    /// Both sides at once, for a frame built on the main thread.
+    func image(_ key: String) -> Entry? { image(key, host: hostImage(key)) }
 
     private func upload(_ image: CGImage, premultiply: Bool, maxSide: Int = 1024) -> Entry? {
         var width = image.width, height = image.height
@@ -259,6 +309,12 @@ final class ListGlyphAtlas {
         return Entry(x: UInt16(ax), y: UInt16(ay), width: UInt16(width), height: UInt16(height),
                      left: Int16(x0), top: Int16(y1), color: isColor)
     }
+}
+
+/// A host picture and the version the atlas uploads it under (`ListGlyphAtlas.hostImage`).
+struct ListHostImage {
+    let image: CGImage
+    let version: UInt64
 }
 
 /// Rows ("shelves") of glyphs, each as tall as its tallest glyph.

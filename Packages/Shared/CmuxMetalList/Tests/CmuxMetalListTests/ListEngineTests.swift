@@ -90,6 +90,24 @@ func makeEngine(_ fixture: ListFixture, motion: ListMotion = .none, height: Doub
         #expect(engine.textFrame("title", ofRow: target.id) != nil)
     }
 
+    /// `layOutVisible` lays out what the next frame shows, so the frame lays out nothing itself (a host laying rows out
+    /// with its own views does it in the turn that changed them, not in the display link's tick).
+    @MainActor @Test func rowsLaidOutAheadLeaveTheFrameNothingToLayOut() {
+        let engine = makeEngine(ListFixture.make(count: 500))
+        #expect(engine.layOutVisible() > 0)
+        let first = engine.frame(at: 1)
+        #expect(first.syncLayouts == 0)
+        #expect(first.blankRows == 0)
+        let target = first.rows.compactMap(\.row)[2]
+        engine.invalidateRows([target.id])
+        engine.scroll(by: 400, phase: .wheel)
+        #expect(engine.layOutVisible() > 0)
+        #expect(engine.layOutVisible() == 0)
+        let next = engine.frame(at: 2)
+        #expect(next.syncLayouts == 0)
+        #expect(next.blankRows == 0)
+    }
+
     @MainActor @Test func theRowTheReaderSeesStaysPutWhenRowsAreInsertedAbove() {
         var fixture = ListFixture.make(count: 500)
         let engine = makeEngine(fixture)
@@ -133,5 +151,26 @@ func makeEngine(_ fixture: ListFixture, motion: ListMotion = .none, height: Doub
             #expect(found.index == expected || heights[found.index] == 0 || heights[expected] == 0)
         }
         #expect(abs(index.total - heights.reduce(0, +)) < 1e-6)
+    }
+
+    /// A probe of the frame the list would draw leaves the due frame due: the r19 pins stills showed the rows 4 pt up
+    /// because the stills probe built a frame with `frame(at:)`, which cleared `needsDisplay` before the scroll's frame
+    /// reached the screen.
+    @MainActor @Test func aProbedFrameLeavesTheDueFrameDue() {
+        let engine = makeEngine(ListFixture.make(count: 500))
+        let first = engine.frame(at: 1)
+        #expect(!engine.needsDisplay)
+        engine.scroll(by: 200, phase: .wheel)
+        #expect(engine.needsDisplay)
+        let frames = engine.counters.frames
+        let probe = engine.probeFrame(at: engine.now)
+        #expect(probe.offset != first.offset)
+        #expect(engine.needsDisplay)
+        #expect(engine.lastFrame.offset == first.offset)
+        #expect(engine.counters.frames == frames)
+        // The drawn frame still comes, and matches the probe.
+        let drawn = engine.frame(at: engine.now)
+        #expect(drawn.offset == probe.offset)
+        #expect(!engine.needsDisplay)
     }
 }

@@ -25,6 +25,8 @@ final class WorkingRowPresenter: ListRowPresenter {
     @MainActor private func surface() throws -> ListSurface {
         let surface = try #require(ListSurface(presenter: WorkingRowPresenter(), motion: .none, scale: 3))
         surface.engine.backgroundLayout = false
+        // iOS's behaviour (its default there); the Mac builds every frame whole (`keepsStillQuadsWhereTheyCameFrom`).
+        surface.renderer.keepsStillQuads = true
         surface.engine.setViewport(width: 240, height: 100, scale: 3)
         let rows = (0..<4).map { ListRow(id: "row\($0)", content: $0) }
         surface.engine.apply(ListSnapshot(sections: [ListSection(id: "s", rows: rows)]), animated: false)
@@ -63,5 +65,20 @@ final class WorkingRowPresenter: ListRowPresenter {
         #expect(kept.renderer.framesKeptStill == 0)
         kept.renderer.build(kept.engine.frame(at: 1.2), scale: 3)
         #expect(kept.renderer.framesKeptStill == 1)
+    }
+
+    /// Keeping still quads is iOS's (msb-ios-metal): it draws a frame's time-driven items last. The Mac builds every
+    /// frame whole, in its items' order, as before the engines merged.
+    @MainActor @Test func keepsStillQuadsWhereTheyCameFrom() throws {
+        #if os(iOS)
+        #expect(ListRenderer.keepsStillQuadsByDefault)
+        #else
+        #expect(!ListRenderer.keepsStillQuadsByDefault)
+        let mac = try surface()
+        mac.renderer.keepsStillQuads = false
+        mac.renderer.build(mac.engine.frame(at: 1), scale: 3)
+        mac.renderer.build(mac.engine.frame(at: 1.35), scale: 3)
+        #expect(mac.renderer.framesKeptStill == 0)
+        #endif
     }
 }

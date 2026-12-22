@@ -96,6 +96,8 @@ public struct ListDrawItem: Sendable {
     public var color: ListColor
     public var radius: CGFloat = 0
     public var corners: ListCorners = .all
+    /// How the rounded corners bend (rectangles, images, shadows).
+    public var cornerCurve: ListCornerCurve = .circular
     public var stroke: ListStroke?
     public var glyphRange: Range<Int> = 0..<0
     public var symbol: ListSymbol?
@@ -114,6 +116,11 @@ public struct ListDrawItem: Sendable {
     public var rotation: CGFloat = 0
     public var opacity: CGFloat = 1
     public var tag: ListTag = .none
+    /// Glyphs: the top-left, row coordinates, of the bitmap the platform rasterizes this text into (a text layer's
+    /// own backing store, composited where the layer is). The pen is rounded to a pixel of that bitmap and each glyph
+    /// takes its quarter-pixel phase from its offset in it, as Core Text drawing into the layer does. Nil: the pen and
+    /// phase come from the glyph's absolute position on screen (text drawn straight into the window's pixels).
+    public var rasterOrigin: CGPoint?
 
     public init(kind: Kind, frame: CGRect, color: ListColor) {
         (self.kind, self.frame, self.color) = (kind, frame, color)
@@ -125,35 +132,6 @@ public struct ListHitRegion: Sendable {
     public var name: String
     public var frame: CGRect
     public init(name: String, frame: CGRect) { (self.name, self.frame) = (name, frame) }
-}
-
-/// A laid-out row: its height and its primitives, in draw order. Immutable and shared: the cache keeps one per row
-/// and frames read it without copying.
-public final class ListRowDisplay: @unchecked Sendable {
-    public let key: ListLayoutKey
-    public let height: CGFloat
-    public let items: [ListDrawItem]
-    public let glyphs: [ListGlyph]
-    /// Text frames by name (`"title"`): where the host overlays a native text field to rename.
-    public let textFrames: [String: CGRect]
-    public let regions: [ListHitRegion]
-    /// Whether it draws something that moves on its own: a spinner, dots or a shimmer (the frame loop keeps
-    /// running while one is on screen).
-    public let hasSpinner: Bool
-
-    init(key: ListLayoutKey, height: CGFloat, items: [ListDrawItem], glyphs: [ListGlyph],
-         textFrames: [String: CGRect], regions: [ListHitRegion]) {
-        self.key = key
-        self.height = height
-        self.items = items
-        self.glyphs = glyphs
-        self.textFrames = textFrames
-        self.regions = regions
-        hasSpinner = items.contains { $0.kind == .spinner || $0.kind == .dots || ($0.kind == .glyphs && $0.period > 0) }
-    }
-
-    /// The index of the first item with `tag`.
-    public func item(tagged tag: ListTag) -> Int? { items.firstIndex { $0.tag == tag } }
 }
 
 /// What a presenter draws a row with. Primitives draw in the order they are added (later on top).
@@ -183,10 +161,12 @@ public struct ListDisplayBuilder {
 
     /// A filled rectangle (a selection pill, a badge's capsule, a presence dot with `radius` half its side).
     public mutating func rect(_ frame: CGRect, fill: ListColor, radius: CGFloat = 0, corners: ListCorners = .all,
-                              stroke: ListStroke? = nil, opacity: CGFloat = 1, tag: ListTag = .none) {
+                              stroke: ListStroke? = nil, opacity: CGFloat = 1, tag: ListTag = .none,
+                              curve: ListCornerCurve = .circular) {
         var item = ListDrawItem(kind: .rect, frame: frame, color: fill)
         item.radius = radius
         item.corners = corners
+        item.cornerCurve = curve
         item.stroke = stroke
         item.opacity = opacity
         item.tag = tag
@@ -202,9 +182,10 @@ public struct ListDisplayBuilder {
 
     /// A soft shadow under a card.
     public mutating func shadow(_ frame: CGRect, color: ListColor, radius: CGFloat, blur: CGFloat,
-                                tag: ListTag = .none) {
+                                tag: ListTag = .none, curve: ListCornerCurve = .circular) {
         var item = ListDrawItem(kind: .shadow, frame: frame, color: color)
         item.radius = radius
+        item.cornerCurve = curve
         item.blur = blur
         item.tag = tag
         add(item)
@@ -223,7 +204,7 @@ public struct ListDisplayBuilder {
     /// ascent). `name` records the box for the host's rename overlay.
     @discardableResult
     public mutating func text(_ line: ListTextLine, at origin: CGPoint, color: ListColor, opacity: CGFloat = 1,
-                              name: String? = nil, tag: ListTag = .none) -> CGRect {
+                              name: String? = nil, tag: ListTag = .none, rasterOrigin: CGPoint? = nil) -> CGRect {
         let baseline = context.snap(origin.y)
         let box = CGRect(x: origin.x, y: baseline - line.ascent, width: line.width, height: line.ascent + line.descent)
         // Named text is tagged by its name: hosts hide it under a rename field, and it moves smoothly when a
@@ -238,6 +219,7 @@ public struct ListDisplayBuilder {
             item.glyphRange = start..<glyphs.count
             item.opacity = opacity
             item.tag = tag
+            item.rasterOrigin = rasterOrigin
             add(item)
         }
         if let name { textFrames[name] = box }
@@ -277,10 +259,11 @@ public struct ListDisplayBuilder {
     /// A host image (an avatar, a favicon) by key, filling `frame`, with rounded corners. The host hands the
     /// image to the view (`setImage(_:forKey:)`); until then nothing draws there.
     public mutating func image(_ key: String, in frame: CGRect, radius: CGFloat = 0, opacity: CGFloat = 1,
-                               tag: ListTag = .none) {
+                               tag: ListTag = .none, curve: ListCornerCurve = .circular) {
         var item = ListDrawItem(kind: .image, frame: frame, color: .white)
         item.imageKey = key
         item.radius = radius
+        item.cornerCurve = curve
         item.opacity = opacity
         item.tag = tag
         add(item)
@@ -374,5 +357,54 @@ public struct ListDisplayBuilder {
     func finish(key: ListLayoutKey, height: CGFloat) -> ListRowDisplay {
         ListRowDisplay(key: key, height: height, items: items, glyphs: glyphs, textFrames: textFrames,
                        regions: regions)
+    }
+}
+
+/// What a stretch of a builder's drawing added (`ListDisplayBuilder.record`), for a host to add it again
+/// (`replay`) instead of drawing it anew: the Mac sidebar keeps each row's drawing by what the row shows, so a row the
+/// hover leaves draws as it did before the hover came, with no row view laid out or displayed again.
+public struct ListDisplayRecording: @unchecked Sendable {
+    let items: [ListDrawItem]
+    /// Glyph ranges in `items` count from the recording's first glyph.
+    let glyphs: [ListGlyph]
+    let textFrames: [String: CGRect]
+    let regions: [ListHitRegion]
+
+    /// Bytes the recording holds, for a byte-capped cache (`ListLRUCache`).
+    public var cost: Int {
+        items.count * MemoryLayout<ListDrawItem>.stride + glyphs.count * MemoryLayout<ListGlyph>.stride
+            + regions.count * MemoryLayout<ListHitRegion>.stride + textFrames.count * 64
+    }
+}
+
+extension ListDisplayBuilder {
+    /// Runs `body`, drawing into this builder as it would, and returns what it added. Items keep the clip and fade they
+    /// were drawn under, so `replay` belongs under the same clip.
+    public mutating func record(_ body: (inout ListDisplayBuilder) -> Void) -> ListDisplayRecording {
+        let (itemStart, glyphStart, regionStart, namesBefore) = (items.count, glyphs.count, regions.count, textFrames)
+        body(&self)
+        let recorded = items[itemStart...].map { item -> ListDrawItem in
+            var item = item
+            if !item.glyphRange.isEmpty {
+                item.glyphRange = (item.glyphRange.lowerBound - glyphStart)..<(item.glyphRange.upperBound - glyphStart)
+            }
+            return item
+        }
+        return ListDisplayRecording(items: recorded, glyphs: Array(glyphs[glyphStart...]),
+                                    textFrames: textFrames.filter { namesBefore[$0.key] != $0.value },
+                                    regions: Array(regions[regionStart...]))
+    }
+
+    /// Adds `recording` as `record` returned it, after what this builder holds.
+    public mutating func replay(_ recording: ListDisplayRecording) {
+        let base = glyphs.count
+        glyphs.append(contentsOf: recording.glyphs)
+        items.reserveCapacity(items.count + recording.items.count)
+        for var item in recording.items {
+            if !item.glyphRange.isEmpty { item.glyphRange = (item.glyphRange.lowerBound + base)..<(item.glyphRange.upperBound + base) }
+            items.append(item)
+        }
+        textFrames.merge(recording.textFrames) { $1 }
+        regions.append(contentsOf: recording.regions)
     }
 }

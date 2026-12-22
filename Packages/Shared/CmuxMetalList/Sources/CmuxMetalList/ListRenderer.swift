@@ -7,9 +7,61 @@ import Metal
 import QuartzCore
 import simd
 
+/// What a frame is drawn with besides its rows: the surface's settings when the main thread made the frame, so a
+/// renderer drawing on its own queue never reads them from the main thread's objects.
+struct ListRenderSettings: Equatable {
+    /// The clear colour; nil clears to transparent (a list over a translucent sidebar material).
+    var background: ListColor?
+    /// Draws row bounds and marks rows laid out on the main thread this frame (`CMUX_METAL_LIST_DEBUG=1`).
+    var debugOverlay = false
+    /// The Mac's font smoothing (the atlas rasterizes again when it changes).
+    var fontSmoothing: Bool
+}
+
+/// One frame to draw, made on the main thread. Everything in it is a value or immutable (`ListRowDisplay` is a
+/// final class of `let`s, shared with the layout cache), so the main thread can go on to the next frame while a
+/// render queue draws this one.
+struct ListRenderJob {
+    var frame: ListFrame
+    var scale: CGFloat
+    var settings: ListRenderSettings
+    /// Where the frame's host images and symbols come from (`ListPictures`).
+    var pictures: ListPictures = .live
+    /// When the frame's work started (its display-link tick), and whether it is part of motion a bench measures.
+    var started: CFTimeInterval = 0
+    var active = false
+    /// Whether the renderer records the frame's main-thread statistics. Off the main thread the surface records its
+    /// own part (the frame made, handed over), which is what a bench compares.
+    var recordsFrame = true
+    /// Presented inside the main thread's Core Animation transaction (`ListSurface.presentsWithTransaction`): the frame
+    /// shows in the same screen update as the views that transaction moves.
+    var inTransaction = false
+    /// When the main thread finished laying the frame out (`ListFrameSteps.layout`); 0: at `started`.
+    var laidOut: CFTimeInterval = 0
+}
+
+/// Where a frame's host pictures come from.
+enum ListPictures {
+    /// The frame is built on the main thread: ask the atlas's host side as each picture is drawn.
+    case live
+    /// The frame is built on the render queue: what the main thread resolved for it (`ListSurface.pictures(for:)`).
+    case resolved(ListFramePictures)
+}
+
+/// The host images and symbols one frame draws, resolved on the main thread.
+struct ListFramePictures {
+    var images: [String: ListHostImage] = [:]
+    var symbols: [ListSymbol: CGImage] = [:]
+}
+
 /// Draws a `ListFrame` into a CAMetalLayer (or an offscreen texture): every highlight, rectangle, glyph, symbol,
 /// image, shadow and spinner of the visible rows in one instanced draw. A frame's CPU work is placing each
-/// visible primitive and an atlas lookup per glyph; layout happened before (and is cached per row).
+/// visible primitive and an atlas lookup per glyph run (`ListRenderer+Glyphs`); layout happened before (and is cached
+/// per row).
+///
+/// Its state (the atlas's drawing side, the buffers, the quads, the glyph runs) belongs to one thread at a time: the
+/// main thread, or the surface's render queue (`ListRenderQueue`) when it draws off the main thread. `stats` and
+/// `drawables` are locked and read from any thread.
 final class ListRenderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -18,106 +70,100 @@ final class ListRenderer {
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
     private let inFlight = DispatchSemaphore(value: 3)
-    private(set) var quads: [ListQuad] = []
-    /// The clear colour; nil clears to transparent (a list over a translucent sidebar material).
-    var background: ListColor?
+    var quads: [ListQuad] = []
+    /// The clear colour of the frame being drawn (`ListRenderSettings`).
+    private(set) var background: ListColor?
     let stats = ListFrameStats()
-    /// Draws row bounds and marks rows laid out on the main thread this frame (`CMUX_METAL_LIST_DEBUG=1`).
+    /// The drawables handed out and not on screen yet: a frame waits a tick when every one is in use (`ListSurface`).
+    let drawables = ListDrawableGate()
+    /// Row bounds over the frame being drawn (`ListRenderSettings`).
     var debugOverlay = false
     /// The frame's Reduce Motion: dots hold still and breathe, shimmers do not draw.
-    private var reducedMotion = false
+    var reducedMotion = false
+    /// The pictures of the frame being built.
+    var pictures: ListPictures = .live
+    /// Glyph runs placed this frame and the one before, and the atlas generation they were placed in
+    /// (`ListRenderer+Glyphs`).
+    var glyphRuns: [ListGlyphRunKey: ListGlyphRun] = [:]
+    var previousGlyphRuns: [ListGlyphRunKey: ListGlyphRun] = [:]
+    var glyphRunsGeneration = -1
+    /// Glyph runs found placed already, and placed anew (tests read them).
+    var glyphRunHits = 0, glyphRunMisses = 0
+    /// A quad of this frame has a continuous corner: the corner field is bound (made the first time).
+    var drawsContinuousCorners = false
+    private var cornerField: MTLTexture?
+    private let noCornerField: MTLTexture
 
-    /// A frame where nothing but time moved (rows, highlights and the atlas as the last one's; no motion) differs
-    /// from the last only in its time-driven items, a working row's dots and its shimmer: their quads are made again
-    /// and the rest kept. A visible working row redraws the list every frame, and making every glyph's quad again
-    /// cost the iPhone list about 1 ms of main thread a frame (2026-12-22).
-    private struct Still: Equatable {
-        struct Row: Equatable {
-            var id: String
-            var display: ObjectIdentifier
-            var origin: CGPoint
-            var opacity: CGFloat
-            var scale: CGFloat
-        }
-        struct Highlight: Equatable {
-            var rowID: String
-            var kind: ListHighlightKind
-            var highlight: ListHighlight
-            var opacity: CGFloat
-        }
-        var rows: [Row]
-        var highlights: [Highlight]
-        var scale: Float
-        var reducedMotion: Bool
-        var generation: Int
-    }
-    private struct Timed {
-        var item: ListDrawItem
-        var display: ListRowDisplay
-        var place: Placement
-        var override: ListPrimitiveOverride?
-    }
-    private var still: Still?
-    private var stillQuads: [ListQuad] = []
-    private var timed: [Timed] = []
+    /// Keeps a frame's quads when only time moved in it (`ListRenderer+Build`'s still frames): on for iOS, where it
+    /// came from (msb-ios-metal); off on the Mac, which builds every frame whole in its items' order.
+    var keepsStillQuads = ListRenderer.keepsStillQuadsByDefault
+    #if os(iOS)
+    static let keepsStillQuadsByDefault = true
+    #else
+    static let keepsStillQuadsByDefault = false
+    #endif
+    /// The last still frame's key, its quads before its time-driven items, whether they drew a continuous corner, and
+    /// its time-driven items (`ListRenderer+Build`).
+    var still: Still?
+    var stillQuads: [ListQuad] = []
+    var stillDrawsContinuousCorners = false
+    var timed: [Timed] = []
     /// Frames whose static quads were kept (tests).
-    private(set) var framesKeptStill = 0
-
-    /// The frame's still key, or nil when something in it moves (a spring, a fade, a lifted row, a debug overlay).
-    private func stillKey(_ frame: ListFrame, scale: Float) -> Still? {
-        guard !debugOverlay else { return nil }
-        var rows: [Still.Row] = []
-        rows.reserveCapacity(frame.rows.count)
-        for row in frame.rows {
-            guard row.overrides.isEmpty, row.fadingOut.isEmpty, row.under.isEmpty, !row.isLifted else { return nil }
-            rows.append(Still.Row(id: row.id, display: ObjectIdentifier(row.display), origin: row.origin,
-                                  opacity: row.opacity, scale: row.scale))
-        }
-        let highlights = frame.highlights.map {
-            Still.Highlight(rowID: $0.rowID, kind: $0.kind, highlight: $0.highlight, opacity: $0.opacity)
-        }
-        return Still(rows: rows, highlights: highlights, scale: scale, reducedMotion: frame.reducedMotion,
-                     generation: atlas.generation)
-    }
-
-    private static func isTimed(_ item: ListDrawItem) -> Bool { item.kind == .dots || (item.kind == .glyphs && item.period > 0) }
+    var framesKeptStill = 0
 
     init?(fonts: ListFontRegistry, scale: CGFloat, pipelines: ListPipelineCache,
           device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
-        guard let device, let queue = device.makeCommandQueue() else { return nil }
+        guard let device, let queue = device.makeCommandQueue(),
+              let placeholder = ListContinuousCorner.placeholder(device) else { return nil }
         self.device = device
         self.queue = queue
+        noCornerField = placeholder
         guard let pipeline = try? pipelines.state(for: device) else { return nil }
         self.pipeline = pipeline
         guard let atlas = ListGlyphAtlas(device: device, fonts: fonts, scale: scale) else { return nil }
         self.atlas = atlas
     }
 
-    func configure(_ layer: CAMetalLayer) {
+    /// Main thread, before any frame.
+    func configure(_ layer: CAMetalLayer, background: ListColor?) {
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
         layer.isOpaque = background.map { $0.a >= 1 } ?? false
         layer.maximumDrawableCount = 3
+        // Presented by the command buffer unless the surface presents with the transaction
+        // (`ListSurface.presentsWithTransaction`, set per frame on the main thread).
+        layer.presentsWithTransaction = false
         #if os(macOS)
         layer.displaySyncEnabled = true
         #endif
+    }
+
+    /// Takes a frame's settings: the atlas rasterizes again when the font smoothing changed.
+    func apply(_ settings: ListRenderSettings) {
+        background = settings.background
+        debugOverlay = settings.debugOverlay
+        if settings.fontSmoothing != atlas.fontSmoothing {
+            atlas.fontSmoothing = settings.fontSmoothing
+            atlas.reset()
+        }
     }
 
     // MARK: Frames
 
     /// Builds and presents one frame. Returns false when no drawable was available (the frame is skipped).
     @discardableResult
-    func draw(_ frame: ListFrame, layer: CAMetalLayer, scale: CGFloat, started: CFTimeInterval, laidOut: CFTimeInterval,
-              active: Bool) -> Bool {
-        if scale != atlas.scale { atlas.reset(scale: scale) }
-        build(frame, scale: Float(scale))
+    func draw(_ job: ListRenderJob, layer: CAMetalLayer) -> Bool {
+        apply(job.settings)
+        if job.scale != atlas.scale { atlas.reset(scale: job.scale) }
+        build(job.frame, scale: Float(job.scale), pictures: job.pictures)
         let built = CACurrentMediaTime()
         inFlight.wait()
-        let waited = CACurrentMediaTime()
-        let drawable = layer.nextDrawable()
+        let asked = CACurrentMediaTime()
+        let next = layer.nextDrawable()
         let drew = CACurrentMediaTime()
-        guard let drawable, let commands = queue.makeCommandBuffer() else {
+        drawables.waited((drew - asked) * 1000)
+        guard let drawable = next, let commands = queue.makeCommandBuffer() else {
             inFlight.signal()
             return false
         }
@@ -128,7 +174,10 @@ final class ListRenderer {
         let encoded = CACurrentMediaTime()
         let stats = stats
         let semaphore = inFlight
+        let drawables = drawables
+        drawables.took(now: encoded)
         let quadCount = quads.count
+        let active = job.active
         #if targetEnvironment(simulator)
         let recordsPresent = active
         #endif
@@ -137,25 +186,43 @@ final class ListRenderer {
             #if targetEnvironment(simulator)
             // The simulator's drawables have no present callback: the GPU's end time stands in.
             if recordsPresent { stats.recordPresented(buffer.gpuEndTime) }
+            drawables.shown()
             #endif
             semaphore.signal()
         }
         #if !targetEnvironment(simulator)
-        if active { drawable.addPresentedHandler { stats.recordPresented($0.presentedTime) } }
+        drawable.addPresentedHandler { shown in
+            if active { stats.recordPresented(shown.presentedTime) }
+            drawables.shown()
+        }
         #endif
-        commands.present(drawable)
-        commands.commit()
-        let steps = ListFrameSteps(layout: (laidOut - started) * 1000, build: (built - laidOut) * 1000,
-                                   gpuWait: (waited - built) * 1000, drawableWait: (drew - waited) * 1000,
-                                   encode: (encoded - drew) * 1000)
-        stats.recordFrame(started: started, cpuMs: (encoded - started) * 1000, frame: frame, quads: quadCount, steps: steps)
+        if job.inTransaction {
+            // The present joins the current transaction: commit, wait until the GPU work is scheduled, then present on
+            // this (main) thread, as `presentsWithTransaction` asks.
+            commands.commit()
+            commands.waitUntilScheduled()
+            drawable.present()
+        } else {
+            commands.present(drawable)
+            commands.commit()
+        }
+        if job.recordsFrame {
+            // Where the frame's time went, from its start to its encode (`ListFrameSteps`).
+            let laidOut = job.laidOut > 0 ? job.laidOut : job.started
+            let steps = ListFrameSteps(layout: (laidOut - job.started) * 1000, build: (built - laidOut) * 1000,
+                                       gpuWait: (asked - built) * 1000, drawableWait: (drew - asked) * 1000,
+                                       encode: (encoded - drew) * 1000)
+            stats.recordFrame(started: job.started, cpuMs: (encoded - job.started) * 1000, frame: job.frame,
+                              quads: quadCount, steps: steps)
+        }
         return true
     }
 
     /// Renders a frame into a new texture and waits for the GPU (tests, context-menu previews).
-    func renderOffscreen(_ frame: ListFrame, pixelWidth: Int, pixelHeight: Int, scale: CGFloat) -> MTLTexture? {
-        if scale != atlas.scale { atlas.reset(scale: scale) }
-        build(frame, scale: Float(scale))
+    func renderOffscreen(_ job: ListRenderJob, pixelWidth: Int, pixelHeight: Int) -> MTLTexture? {
+        apply(job.settings)
+        if job.scale != atlas.scale { atlas.reset(scale: job.scale) }
+        build(job.frame, scale: Float(job.scale), pictures: job.pictures)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: max(1, pixelWidth),
                                                                   height: max(1, pixelHeight), mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
@@ -202,11 +269,20 @@ final class ListRenderer {
         encoder.setVertexBytes(&viewport, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
         encoder.setFragmentTexture(atlas.mono, index: 0)
         encoder.setFragmentTexture(atlas.color, index: 1)
+        encoder.setFragmentTexture(cornerFieldForFrame(), index: 2)
         if !quads.isEmpty {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: quads.count)
         }
         encoder.endEncoding()
         return true
+    }
+
+    /// The continuous corner field when this frame draws a continuous corner (made the first time), else the 1x1
+    /// placeholder: a list that never draws one never computes or uploads it.
+    private func cornerFieldForFrame() -> MTLTexture {
+        guard drawsContinuousCorners else { return noCornerField }
+        if cornerField == nil { cornerField = ListContinuousCorner.texture(device) }
+        return cornerField ?? noCornerField
     }
 
     /// The next of three instance buffers, grown to hold `count` quads.
@@ -226,327 +302,5 @@ final class ListRenderer {
             buffers[bufferIndex] = grown
         }
         return buffers[bufferIndex]
-    }
-
-    // MARK: Building quads
-
-    func build(_ frame: ListFrame, scale: Float) {
-        atlas.beginFrame()
-        let generation = atlas.generation
-        buildOnce(frame, scale: scale)
-        // The atlas filled mid-frame and started over: entries placed before that point are stale.
-        if atlas.generation != generation { buildOnce(frame, scale: scale) }
-    }
-
-    private func buildOnce(_ frame: ListFrame, scale: Float) {
-        let key = stillKey(frame, scale: scale)
-        reducedMotion = frame.reducedMotion
-        if let key, key == still {
-            framesKeptStill += 1
-            quads.removeAll(keepingCapacity: true)
-            quads.append(contentsOf: stillQuads)
-            emitTimed(time: frame.time)
-            return
-        }
-        still = nil
-        timed.removeAll(keepingCapacity: true)
-        quads.removeAll(keepingCapacity: true)
-        for placed in frame.highlights {
-            let h = placed.highlight
-            var quad = ListQuad(origin: SIMD2(Float(h.frame.minX), Float(h.frame.minY)) * scale,
-                                size: SIMD2(Float(h.frame.width), Float(h.frame.height)) * scale,
-                                color: Self.rgba(h.fill, opacity: Float(placed.opacity)), kind: .rect)
-            quad.radius = Float(h.radius) * scale
-            if let stroke = h.stroke {
-                quad.stroke = Float(stroke.width) * scale
-                quad.strokeColor = Self.rgba(stroke.color, opacity: Float(placed.opacity))
-            }
-            quads.append(quad)
-        }
-        for row in frame.rows {
-            var place = Placement(row: row, scale: scale)
-            for item in row.under { emit(item, display: row.display, place: &place, override: nil, opacity: 1, time: frame.time) }
-            for fading in row.fadingOut where fading.display.items.indices.contains(fading.item) {
-                emit(fading.display.items[fading.item], display: fading.display, place: &place, override: nil,
-                     opacity: Float(fading.opacity), time: frame.time)
-            }
-            for item in row.display.items {
-                if item.tag != .none, row.hidden.contains(item.tag) { continue }
-                let override = item.tag == .none ? nil : row.overrides[item.tag]
-                // A still frame keeps its time-driven items apart, drawn last: nothing overlaps in a still frame.
-                if key != nil, Self.isTimed(item) {
-                    timed.append(Timed(item: item, display: row.display, place: place, override: override))
-                    continue
-                }
-                emit(item, display: row.display, place: &place, override: override, opacity: 1, time: frame.time)
-            }
-            if debugOverlay {
-                var quad = ListQuad(origin: place.point(.zero), size: SIMD2(Float(row.display.key.width),
-                                                                           Float(row.display.height)) * scale * place.s,
-                                    color: SIMD4(0, 0, 0, 0), kind: .rect)
-                quad.stroke = 1
-                quad.strokeColor = row.isLifted ? SIMD4(0.2, 0.5, 1, 0.8) : row.index == nil ? SIMD4(1, 0.5, 0, 0.8)
-                    : SIMD4(1, 0, 0.6, 0.5)
-                quads.append(quad)
-            }
-        }
-        if let key, !timed.isEmpty {
-            still = key
-            stillQuads = quads
-            emitTimed(time: frame.time)
-        }
-    }
-
-    private func emitTimed(time: Double) {
-        for index in timed.indices {
-            var place = timed[index].place
-            emit(timed[index].item, display: timed[index].display, place: &place, override: timed[index].override, opacity: 1,
-                 time: time)
-        }
-    }
-
-    /// Row-to-pixel mapping: the row's origin, its scale about its centre, the screen's scale.
-    struct Placement {
-        var origin: SIMD2<Float>
-        var center: SIMD2<Float>
-        var s: Float
-        var scale: Float
-        var opacity: Float
-        /// The row's x and the screen's scale in Double, for text pens (`penX`).
-        var originX: Double
-        var scaleX: Double
-
-        init(row: ListVisibleRow, scale: Float) {
-            origin = SIMD2(Float(row.origin.x), Float(row.origin.y))
-            originX = Double(row.origin.x)
-            scaleX = Double(scale)
-            center = SIMD2(Float(row.display.key.width), Float(row.display.height)) * 0.5
-            s = Float(row.scale)
-            self.scale = scale
-            opacity = Float(row.opacity)
-        }
-
-        /// A row-local point in pixels.
-        @inline(__always)
-        func point(_ p: SIMD2<Float>) -> SIMD2<Float> { (origin + center + (p - center) * s) * scale }
-    }
-
-    private func emit(_ item: ListDrawItem, display: ListRowDisplay, place: inout Placement,
-                      override: ListPrimitiveOverride?, opacity extra: Float, time: Double) {
-        // Primitives that move on their own draw as plain ones placed for this frame's time.
-        if item.kind == .dots {
-            for dot in Self.dots(item, time: time, reducedMotion: reducedMotion) {
-                emit(dot, display: display, place: &place, override: override, opacity: extra, time: time)
-            }
-            return
-        }
-        if item.kind == .glyphs, item.period > 0 {
-            guard !reducedMotion else { return }
-            for half in Self.shimmer(item, time: time) {
-                emit(half, display: display, place: &place, override: override, opacity: extra, time: time)
-            }
-            return
-        }
-        let dx = Float(override?.dx ?? 0), dy = Float(override?.dy ?? 0)
-        let opacity = place.opacity * Float(item.opacity) * Float(override?.opacity ?? 1) * extra
-        guard opacity > 0.001 else { return }
-        let scale = place.scale, s = place.s
-        let rotation = Float(item.rotation + (override?.rotation ?? 0))
-        let topLeft = place.point(SIMD2(Float(item.frame.minX) + dx, Float(item.frame.minY) + dy))
-        let size = SIMD2(Float(item.frame.width), Float(item.frame.height)) * scale * s
-        var clip = ListQuad.noClip
-        if let c = item.clip {
-            let a = place.point(SIMD2(Float(c.minX) + dx, Float(c.minY) + dy))
-            let b = place.point(SIMD2(Float(c.maxX) + dx, Float(c.maxY) + dy))
-            clip = SIMD4(a.x, a.y, b.x, b.y)
-        }
-        var fade = SIMD2<Float>.zero
-        if let f = item.fade {
-            let from = place.point(SIMD2(Float(f.lowerBound) + dx, 0)).x
-            let to = place.point(SIMD2(Float(f.upperBound) + dx, 0)).x
-            fade = item.fadeReversed ? SIMD2(to, from) : SIMD2(from, to)
-        }
-        func finish(_ quad: inout ListQuad) {
-            quad.clip = clip
-            quad.fade = fade
-            quads.append(quad)
-        }
-        switch item.kind {
-        case .rect:
-            var quad = ListQuad(origin: topLeft, size: size, color: Self.rgba(item.color, opacity: opacity), kind: .rect)
-            quad.radius = Float(item.radius) * scale * s
-            quad.corners = UInt32(item.corners.rawValue)
-            quad.rotation = rotation
-            if let stroke = item.stroke {
-                quad.stroke = Float(stroke.width) * scale * s
-                quad.strokeColor = Self.rgba(stroke.color, opacity: opacity)
-            }
-            finish(&quad)
-        case .shadow:
-            let blur = Float(item.blur) * scale * s
-            var quad = ListQuad(origin: topLeft - blur, size: size + 2 * blur,
-                                color: Self.rgba(item.color, opacity: opacity), kind: .shadow)
-            quad.radius = Float(item.radius) * scale * s
-            quad.param0 = blur
-            finish(&quad)
-        case .dots:
-            return
-        case .spinner:
-            var quad = ListQuad(origin: topLeft, size: size, color: Self.rgba(item.color, opacity: opacity), kind: .spinner)
-            let period = max(0.05, Double(item.period))
-            let turn = (time / period).truncatingRemainder(dividingBy: 1)
-            quad.rotation = rotation + Float(turn * 2 * .pi)
-            quad.param0 = Float(item.lineWidth) * scale * s
-            quad.param1 = Float(item.sweep)
-            finish(&quad)
-        case .symbol:
-            guard let symbol = item.symbol, let entry = atlas.symbol(symbol) else { return }
-            let center = topLeft + size / 2
-            let entrySize = SIMD2(Float(entry.width), Float(entry.height)) * s
-            var origin = center - entrySize / 2
-            if s == 1 { origin = origin.rounded(.toNearestOrAwayFromZero) }
-            var quad = ListQuad(origin: origin, size: entrySize, color: Self.rgba(item.color, opacity: opacity), kind: .mask)
-            quad.uv = SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height))
-            quad.rotation = rotation
-            finish(&quad)
-        case .image:
-            guard let key = item.imageKey, let entry = atlas.image(key) else { return }
-            var quad = ListQuad(origin: topLeft, size: size, color: SIMD4(1, 1, 1, opacity), kind: .image)
-            quad.uv = SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height))
-            quad.radius = Float(item.radius) * scale * s
-            quad.corners = UInt32(item.corners.rawValue)
-            quad.rotation = rotation
-            finish(&quad)
-        case .glyphs:
-            let color = Self.rgba(item.color, opacity: opacity)
-            let lightInk = atlas.fontSmoothing && item.color.luminance > 0.5
-            let steps = Float(ListGlyphAtlas.subpixelSteps)
-            let range = item.glyphRange.clamped(to: 0..<display.glyphs.count)
-            for index in range {
-                let glyph = display.glyphs[index]
-                let pen = place.point(SIMD2(Float(item.frame.minX + glyph.x) + dx, Float(item.frame.minY) + glyph.y + dy))
-                // The quarter pixel the pen falls in; the atlas draws each quarter as CoreGraphics' default text
-                // drawing draws any position inside it (ListGlyphAtlas.rasterize). Worked out in Double, in
-                // CoreGraphics' order (line origin plus glyph position, then the screen's scale), and on its grid of
-                // 1/64 pixel: a pen 1/1024 pixel short of a pixel is drawn from that pixel, not the one before
-                // (ListRenderTests.textLandsOnThePlatformsPixelsAtEveryOffset sweeps every 1/128 pixel).
-                var whole = pen.x
-                var subpixel = 0
-                if s == 1 {
-                    let exact = (Double(item.frame.minX) + glyph.x + place.originX + Double(dx)) * place.scaleX
-                    let x = (exact * Self.penGrid).rounded() / Self.penGrid
-                    let floorX = x.rounded(.down)
-                    whole = Float(floorX)
-                    subpixel = min(ListGlyphAtlas.subpixelSteps - 1, Int(((x - floorX) * Double(steps)).rounded(.down)))
-                }
-                guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel,
-                                              lightInk: lightInk) else { continue }
-                let baseline = s == 1 ? pen.y.rounded() : pen.y
-                let left = s == 1 ? whole : pen.x
-                var quad = ListQuad(origin: SIMD2(left + Float(entry.left) * s, baseline - Float(entry.top) * s),
-                                    size: SIMD2(Float(entry.width), Float(entry.height)) * s,
-                                    color: entry.color ? SIMD4(1, 1, 1, opacity) : color,
-                                    kind: entry.color ? .colorGlyph : .coverageGlyph)
-                quad.uv = SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height))
-                finish(&quad)
-            }
-        }
-    }
-
-    // MARK: Primitives that move on their own
-
-    /// Unix time minus media time, read once: the phase of dots and shimmers comes from the wall clock, as
-    /// CmuxSpinner's and the cells' shimmer do, so every row's are in step.
-    private static let epoch = Date().timeIntervalSince1970 - CACurrentMediaTime()
-
-    /// Where in its cycle a loop of `period` seconds is at media time `time`, 0..<1.
-    static func phase(_ time: Double, period: Double) -> Double {
-        let p = max(0.05, period)
-        let t = ((time + epoch) / p).truncatingRemainder(dividingBy: 1)
-        return t < 0 ? t + 1 : t
-    }
-
-    /// CmuxSpinner's `.dots` at `item.frame` (its side the frame's shorter one) for `time`: three discs `max(2.5,
-    /// side / 5)` across with gaps of 3/4 of one; each rises from 28% to full ink and from 86% to full size by 28% of
-    /// the cycle, falls back by 62%, then rests, the next a sixth of a cycle later. Reduce Motion: the rest frame
-    /// (ink 100, 70, 40%) breathing to 45% and back once per 2 s.
-    static func dots(_ item: ListDrawItem, time: Double, reducedMotion: Bool) -> [ListDrawItem] {
-        let side = min(item.frame.width, item.frame.height)
-        let d = max(2.5, side * 0.2)
-        let gap = d * 0.75
-        let left = item.frame.midX - (3 * d + 2 * gap) / 2
-        let cycle = Double(item.period)
-        let breathe = reducedMotion ? 1 - 0.55 * easeInOut(1 - abs(1 - 2 * phase(time, period: cycle / 0.7))) : 1
-        return (0..<3).map { index in
-            var ink: Double, size: Double
-            if reducedMotion {
-                ink = max(0, 1 - 0.3 * Double(index)) * breathe
-                size = 1
-            } else {
-                let t = phase(time - Double(index) * cycle / 6, period: cycle)
-                ink = keyframe(t, values: [0.28, 1, 0.28, 0.28], times: [0, 0.28, 0.62, 1])
-                size = keyframe(t, values: [0.86, 1, 0.86, 0.86], times: [0, 0.28, 0.62, 1])
-            }
-            let w = d * CGFloat(size)
-            let center = CGPoint(x: left + CGFloat(index) * (d + gap) + d / 2, y: item.frame.midY)
-            var dot = ListDrawItem(kind: .rect, frame: CGRect(x: center.x - w / 2, y: center.y - w / 2, width: w, height: w),
-                                   color: item.color)
-            dot.radius = w / 2
-            dot.opacity = item.opacity * CGFloat(ink)
-            return dot
-        }
-    }
-
-    /// The shimmer over a glyph run at `time`: the run again, seen through a band `max(40% of the line, 30 pt)` wide
-    /// whose middle is full ink and whose edges fade to nothing, its leading edge going from 40% of the line before
-    /// it to its trailing end once per `item.period` (`ShimmerHighlightView`). Two halves: each a clip and a fade.
-    static func shimmer(_ item: ListDrawItem, time: Double) -> [ListDrawItem] {
-        let width = item.frame.width
-        guard width > 0 else { return [] }
-        let band = max(width * 0.4, 30)
-        let start = item.frame.minX - width * 0.4 + CGFloat(phase(time, period: Double(item.period))) * width * 1.4
-        let middle = start + band / 2, end = start + band
-        var leading = item, trailing = item
-        leading.period = 0
-        trailing.period = 0
-        leading.clip = CGRect(x: start, y: -100_000, width: band / 2, height: 200_000)
-        leading.fade = start...middle
-        leading.fadeReversed = true
-        trailing.clip = CGRect(x: middle, y: -100_000, width: end - middle, height: 200_000)
-        trailing.fade = middle...end
-        return [leading, trailing]
-    }
-
-    /// A keyframed value at `t` (0...1), eased in and out between keys (CAKeyframeAnimation with easeInEaseOut).
-    static func keyframe(_ t: Double, values: [Double], times: [Double]) -> Double {
-        for index in 1..<times.count where t <= times[index] {
-            let span = times[index] - times[index - 1]
-            let local = span > 0 ? (t - times[index - 1]) / span : 1
-            return values[index - 1] + (values[index] - values[index - 1]) * easeInOut(local)
-        }
-        return values.last ?? 0
-    }
-
-    /// `CAMediaTimingFunction(name: .easeInEaseOut)`: the cubic Bezier (0.42, 0), (0.58, 1).
-    static func easeInOut(_ x: Double) -> Double {
-        let x = min(1, max(0, x))
-        func bezier(_ t: Double, _ a: Double, _ b: Double) -> Double {
-            let u = 1 - t
-            return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t
-        }
-        var lo = 0.0, hi = 1.0
-        for _ in 0..<24 {
-            let mid = (lo + hi) / 2
-            if bezier(mid, 0.42, 0.58) < x { lo = mid } else { hi = mid }
-        }
-        return bezier((lo + hi) / 2, 0, 1)
-    }
-
-    /// Where CoreGraphics puts a glyph's pen before it picks the glyph's pixel: the nearest 1/64 pixel.
-    static let penGrid = 64.0
-
-    @inline(__always)
-    static func rgba(_ color: ListColor, opacity: Float) -> SIMD4<Float> {
-        SIMD4(color.r, color.g, color.b, color.a * opacity)
     }
 }
