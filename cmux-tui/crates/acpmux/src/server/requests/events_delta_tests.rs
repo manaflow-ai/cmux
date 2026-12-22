@@ -104,6 +104,8 @@ fn events_delta_rejects_filter_and_shaping_params() {
         json!({"sessionId": "delta-chat", "afterHash": GENESIS_HASH, "limit": 0}),
         json!({"sessionId": "delta-chat", "afterHash": GENESIS_HASH, "afterSeq": -1}),
         json!({"sessionId": "delta-chat", "afterHash": GENESIS_HASH, "maxBytes": "bad"}),
+        json!({"sessionId": "delta-chat", "afterHash": GENESIS_HASH, "maxBytes": 0}),
+        json!({"sessionId": "delta-chat", "afterHash": GENESIS_HASH, "lean": true}),
     ];
     for params in bad_cases {
         let err = handle(&hub, method::MUX_EVENTS, &params, None)

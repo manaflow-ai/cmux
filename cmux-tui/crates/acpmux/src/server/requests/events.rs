@@ -379,22 +379,15 @@ fn handle_delta_events(
     let epoch = hub.session_ownership_epoch(s).map_err(EpochFenceError::into_rpc_error)?;
     let created = s.read_meta(|meta| meta.created_at);
     let cursor = DeltaSyncCursor { after_seq, after_hash };
-    let delta = hub
+    let page = hub
         .delta_events_page(s, &cursor, limit, max_bytes)
         .map_err(|e| RpcError::internal(format!("delta events failed: {e}")))?;
-    let log_stamp = hub.page_log_stamp(&s.id);
-    Ok(match delta {
+    let log_stamp = page.log_stamp;
+    Ok(match page.result {
         DeltaResult::InSync { head_seq, head_hash } => json!({
-            "events": [],
-            "hasMore": false,
-            "lastSeq": head_seq,
-            "pageThrough": head_seq,
-            "pageHash": head_hash,
-            "createdAt": created,
-            "logStamp": log_stamp,
-            "deltaStatus": "in_sync",
-            "headHash": head_hash,
-            "ownershipEpoch": epoch,
+            "events": [], "hasMore": false, "lastSeq": head_seq, "pageThrough": head_seq,
+            "pageHash": head_hash, "createdAt": created, "logStamp": log_stamp,
+            "deltaStatus": "in_sync", "headHash": head_hash, "ownershipEpoch": epoch,
         }),
         DeltaResult::Delta {
             from_seq,
@@ -405,29 +398,15 @@ fn handle_delta_events(
             head_hash,
             has_more,
         } => json!({
-            "events": values(&s.id, events),
-            "hasMore": has_more,
-            "fromSeq": from_seq,
-            "lastSeq": head_seq,
-            "pageThrough": page_through,
-            "pageHash": page_hash,
-            "createdAt": created,
-            "logStamp": log_stamp,
-            "deltaStatus": "delta",
-            "headHash": head_hash,
-            "ownershipEpoch": epoch,
+            "events": values(&s.id, events), "hasMore": has_more, "fromSeq": from_seq,
+            "lastSeq": head_seq, "pageThrough": page_through, "pageHash": page_hash,
+            "createdAt": created, "logStamp": log_stamp, "deltaStatus": "delta",
+            "headHash": head_hash, "ownershipEpoch": epoch,
         }),
         DeltaResult::ResetRequired { reason, head_seq, head_hash } => json!({
-            "events": [],
-            "hasMore": false,
-            "lastSeq": head_seq,
-            "pageThrough": 0,
-            "createdAt": created,
-            "logStamp": log_stamp,
-            "deltaStatus": "reset_required",
-            "resetReason": reason.as_str(),
-            "headHash": head_hash,
-            "ownershipEpoch": epoch,
+            "events": [], "hasMore": false, "lastSeq": head_seq, "pageThrough": 0,
+            "createdAt": created, "logStamp": log_stamp, "deltaStatus": "reset_required",
+            "resetReason": reason.as_str(), "headHash": head_hash, "ownershipEpoch": epoch,
         }),
     })
 }

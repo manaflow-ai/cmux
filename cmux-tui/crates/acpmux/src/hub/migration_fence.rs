@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::{self, Write as _};
-use std::sync::Mutex;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 /// Raw SHA-256 chain digest of an empty session log (`seq == 0`).
 pub const GENESIS_DIGEST: [u8; 32] = [0u8; 32];
@@ -66,22 +66,21 @@ pub enum EpochFenceError {
 
 impl EpochFenceError {
     pub fn into_rpc_error(self) -> RpcError {
-        match self {
-            Self::Stale(err) => RpcError::new(-32000, err.to_string()).with_data(json!({
-                "reason": "stale_ownership_epoch",
-                "currentEpoch": err.current_epoch,
-                "incomingEpoch": err.incoming_epoch,
-            })),
-            Self::Invalid => RpcError::new(
-                -32000,
-                "ownership_epoch_invalid: session ownership history is unreadable",
-            )
-            .with_data(json!({ "reason": "ownership_epoch_invalid" })),
-            Self::Saturated => {
-                RpcError::new(-32000, "ownership_epoch_saturated: ownership epoch is at u64::MAX")
-                    .with_data(json!({ "reason": "ownership_epoch_saturated" }))
-            }
-        }
+        let (msg, data) = match self {
+            Self::Stale(e) => (
+                e.to_string(),
+                json!({"reason": "stale_ownership_epoch", "currentEpoch": e.current_epoch, "incomingEpoch": e.incoming_epoch}),
+            ),
+            Self::Invalid => (
+                "ownership_epoch_invalid: session ownership history is unreadable".to_owned(),
+                json!({"reason": "ownership_epoch_invalid"}),
+            ),
+            Self::Saturated => (
+                "ownership_epoch_saturated: ownership epoch is at u64::MAX".to_owned(),
+                json!({"reason": "ownership_epoch_saturated"}),
+            ),
+        };
+        RpcError::new(-32000, msg).with_data(data)
     }
 }
 
@@ -145,6 +144,17 @@ pub enum DeltaResult {
     },
 }
 
+/// Delta sync result paired with the exact `log_stamp` under which it was verified.
+#[derive(Debug, Clone)]
+pub struct DeltaPage {
+    pub result: DeltaResult,
+    pub log_stamp: Option<u64>,
+}
+
+fn reset(reason: DeltaResetReason, head_seq: u64, head_hash: String) -> DeltaResult {
+    DeltaResult::ResetRequired { reason, head_seq, head_hash }
+}
+
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte.wrapping_sub(b'0')),
@@ -164,18 +174,13 @@ pub fn parse_hex_digest(hex: &str) -> Option<[u8; 32]> {
     let mut chunks = bytes.chunks_exact(2);
     for slot in &mut out {
         let pair = chunks.next()?;
-        let hi = hex_nibble(*pair.first()?)?;
-        let lo = hex_nibble(*pair.get(1)?)?;
-        *slot = (hi << 4) | lo;
+        *slot = (hex_nibble(*pair.first()?)? << 4) | hex_nibble(*pair.get(1)?)?;
     }
     Some(out)
 }
 
 fn constant_time_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= *x ^ *y;
-    }
+    let diff = a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (*x ^ *y));
     std::hint::black_box(diff) == 0
 }
 
@@ -194,13 +199,21 @@ pub fn parse_ownership_epoch_param(params: &Value) -> Result<Option<u64>, RpcErr
 pub fn parse_after_hash_param(params: &Value) -> Result<Option<[u8; 32]>, RpcError> {
     match params.get("afterHash") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => parse_hex_digest(s).map(Some).ok_or_else(|| {
+        Some(v) => v.as_str().and_then(parse_hex_digest).map(Some).ok_or_else(|| {
             RpcError::invalid_params("afterHash must be a 64-character hex SHA-256 digest")
         }),
-        Some(_) => {
-            Err(RpcError::invalid_params("afterHash must be a 64-character hex SHA-256 digest"))
-        }
     }
+}
+
+fn parse_pos_u64(params: &Value, key: &str) -> Result<Option<u64>, RpcError> {
+    let Some(v) = params.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let n = v
+        .as_u64()
+        .ok_or_else(|| RpcError::invalid_params(format!("{key} must be an unsigned integer")))?;
+    if n == 0 {
+        return Err(RpcError::invalid_params(format!("{key} must be at least 1")));
+    }
+    Ok(Some(n))
 }
 
 /// Rejects unsupported filter/shaping/window params and strictly parses `(after_seq, limit, max_bytes)`.
@@ -213,13 +226,10 @@ pub fn validate_delta_params(params: &Value) -> Result<(u64, usize, usize), RpcE
         }
     }
     for key in UNSUPPORTED_DELTA_FLAGS {
-        match params.get(*key) {
-            None | Some(Value::Null | Value::Bool(false)) => {}
-            Some(_) => {
-                return Err(RpcError::invalid_params(format!(
-                    "afterHash cannot be combined with {key}"
-                )));
-            }
+        if !matches!(params.get(*key), None | Some(Value::Null | Value::Bool(false))) {
+            return Err(RpcError::invalid_params(format!(
+                "afterHash cannot be combined with {key}"
+            )));
         }
     }
     let after_seq = match params.get("afterSeq") {
@@ -228,24 +238,9 @@ pub fn validate_delta_params(params: &Value) -> Result<(u64, usize, usize), RpcE
             .as_u64()
             .ok_or_else(|| RpcError::invalid_params("afterSeq must be an unsigned integer"))?,
     };
-    let limit = match params.get("limit") {
-        None | Some(Value::Null) => 5000,
-        Some(v) => {
-            let n = v
-                .as_u64()
-                .ok_or_else(|| RpcError::invalid_params("limit must be an unsigned integer"))?;
-            if n == 0 {
-                return Err(RpcError::invalid_params("limit must be at least 1"));
-            }
-            usize::try_from(n).unwrap_or(usize::MAX)
-        }
-    };
-    if let Some(v) = params.get("maxBytes")
-        && !v.is_null()
-        && v.as_u64().is_none()
-    {
-        return Err(RpcError::invalid_params("maxBytes must be an unsigned integer"));
-    }
+    let limit =
+        parse_pos_u64(params, "limit")?.map_or(5000, |n| usize::try_from(n).unwrap_or(usize::MAX));
+    let _ = parse_pos_u64(params, "maxBytes")?;
     Ok((after_seq, limit, super::page_bytes(params)))
 }
 
@@ -277,8 +272,30 @@ pub fn chain_hash_of(events: &[EventRecord]) -> String {
     if events.is_empty() {
         return GENESIS_HASH.to_owned();
     }
-    let digest = events.iter().fold(GENESIS_DIGEST, |acc, ev| chain_step(&acc, ev));
-    encode_hex(&digest)
+    encode_hex(&events.iter().fold(GENESIS_DIGEST, |acc, ev| chain_step(&acc, ev)))
+}
+
+/// Checks empty-log, pruned-prefix, future-cursor, and exact-head cases shared by pure & Hub paths.
+fn check_head_or_empty(
+    first_seq: u64,
+    head_seq: u64,
+    head_digest: &[u8; 32],
+    head_hash: &str,
+    cursor: &DeltaSyncCursor,
+) -> Option<DeltaResult> {
+    let hh = || head_hash.to_owned();
+    if (head_seq > 0 && first_seq > 1) || cursor.after_seq > head_seq {
+        return Some(reset(DeltaResetReason::Pruned, head_seq, hh()));
+    }
+    if cursor.after_seq == head_seq {
+        let expected = if head_seq == 0 { &GENESIS_DIGEST } else { head_digest };
+        return Some(if constant_time_eq_32(&cursor.after_hash, expected) {
+            DeltaResult::InSync { head_seq, head_hash: hh() }
+        } else {
+            reset(DeltaResetReason::HashMismatch, head_seq, hh())
+        });
+    }
+    None
 }
 
 #[derive(Debug, Clone)]
@@ -288,7 +305,6 @@ struct SessionHashState {
     head_seq: u64,
     head_digest: [u8; 32],
     recent: VecDeque<(u64, [u8; 32])>,
-    last_used: u64,
 }
 
 impl SessionHashState {
@@ -299,7 +315,6 @@ impl SessionHashState {
             head_seq: 0,
             head_digest: GENESIS_DIGEST,
             recent: VecDeque::new(),
-            last_used: 0,
         }
     }
 
@@ -322,16 +337,12 @@ impl SessionHashState {
             .and_then(|idx| self.recent.get(idx))
             .map(|(_, digest)| *digest)
     }
-
-    fn oldest_recent_seq(&self) -> Option<u64> {
-        self.recent.front().map(|(seq, _)| *seq)
-    }
 }
 
 #[derive(Debug, Default)]
 struct DeltaHashCacheInner {
     tick: u64,
-    sessions: HashMap<String, SessionHashState>,
+    sessions: HashMap<String, (Arc<SessionHashState>, u64)>,
 }
 
 /// Bounded per-session rolling prefix-hash cache invalidated on `log_stamp` changes.
@@ -347,34 +358,41 @@ pub(crate) struct DeltaHashCache {
 }
 
 impl DeltaHashCache {
-    fn get_if_valid(&self, id: &str, stamp: u64, target_seq: u64) -> Option<SessionHashState> {
+    fn get_if_valid(&self, id: &str, stamp: u64, target_seq: u64) -> Option<Arc<SessionHashState>> {
         let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.tick = guard.tick.saturating_add(1);
         let tick = guard.tick;
-        let entry = guard.sessions.get_mut(id)?;
-        if entry.log_stamp == Some(stamp) && entry.head_seq <= target_seq {
-            entry.last_used = tick;
-            Some(entry.clone())
+        let (state, last_used) = guard.sessions.get_mut(id)?;
+        if state.log_stamp == Some(stamp) && state.head_seq <= target_seq {
+            *last_used = tick;
+            Some(Arc::clone(state))
         } else {
             None
         }
     }
 
-    fn put(&self, id: &str, mut state: SessionHashState) {
+    fn put(&self, id: &str, state: Arc<SessionHashState>) {
         let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.tick = guard.tick.saturating_add(1);
-        state.last_used = guard.tick;
-        if !guard.sessions.contains_key(id) && guard.sessions.len() >= MAX_CACHED_SESSIONS {
-            let victim = guard
-                .sessions
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(key, _)| key.clone());
-            if let Some(key) = victim {
-                guard.sessions.remove(&key);
-            }
+        if let Some((existing, _)) = guard.sessions.get(id)
+            && existing.log_stamp == state.log_stamp
+            && existing.head_seq > state.head_seq
+        {
+            return;
         }
-        guard.sessions.insert(id.to_owned(), state);
+        guard.tick = guard.tick.saturating_add(1);
+        let tick = guard.tick;
+        if !guard.sessions.contains_key(id)
+            && guard.sessions.len() >= MAX_CACHED_SESSIONS
+            && let Some(key) =
+                guard.sessions.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| k.clone())
+        {
+            guard.sessions.remove(&key);
+        }
+        guard.sessions.insert(id.to_owned(), (state, tick));
+    }
+
+    fn invalidate(&self, id: &str) {
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sessions.remove(id);
     }
 }
 
@@ -390,13 +408,13 @@ struct PageBuilder {
 }
 
 impl PageBuilder {
-    fn new(anchor_digest: [u8; 32], limit: usize, max_bytes: usize) -> Self {
+    fn new(page_digest: [u8; 32], limit: usize, max_bytes: usize) -> Self {
         Self {
             limit: limit.max(1),
             max_bytes,
             page: Vec::new(),
             used_bytes: 0,
-            page_digest: anchor_digest,
+            page_digest,
             page_through: 0,
             has_more: false,
             oversized: false,
@@ -424,18 +442,10 @@ impl PageBuilder {
 
     fn finish(self, head_seq: u64, head_hash: String) -> DeltaResult {
         if self.oversized {
-            return DeltaResult::ResetRequired {
-                reason: DeltaResetReason::Oversized,
-                head_seq,
-                head_hash,
-            };
+            return reset(DeltaResetReason::Oversized, head_seq, head_hash);
         }
         let Some(first) = self.page.first() else {
-            return DeltaResult::ResetRequired {
-                reason: DeltaResetReason::Pruned,
-                head_seq,
-                head_hash,
-            };
+            return reset(DeltaResetReason::Pruned, head_seq, head_hash);
         };
         DeltaResult::Delta {
             from_seq: first.seq,
@@ -456,20 +466,8 @@ pub fn compute_delta_page(
     limit: usize,
     max_bytes: usize,
 ) -> DeltaResult {
-    let reset =
-        |reason, head_seq, head_hash| DeltaResult::ResetRequired { reason, head_seq, head_hash };
-    let Some(first) = events.first() else {
-        let head_hash = GENESIS_HASH.to_owned();
-        return if cursor.after_seq > 0 {
-            reset(DeltaResetReason::Pruned, 0, head_hash)
-        } else if constant_time_eq_32(&cursor.after_hash, &GENESIS_DIGEST) {
-            DeltaResult::InSync { head_seq: 0, head_hash }
-        } else {
-            reset(DeltaResetReason::HashMismatch, 0, head_hash)
-        };
-    };
-
-    let head_seq = events.last().map_or(first.seq, |e| e.seq);
+    let first_seq = events.first().map_or(0, |e| e.seq);
+    let head_seq = events.last().map_or(0, |e| e.seq);
     let mut digest = GENESIS_DIGEST;
     let mut matched: Option<(usize, [u8; 32])> = None;
     for (idx, event) in events.iter().enumerate() {
@@ -479,9 +477,8 @@ pub fn compute_delta_page(
         }
     }
     let head_hash = encode_hex(&digest);
-
-    if first.seq > 1 || cursor.after_seq > head_seq {
-        return reset(DeltaResetReason::Pruned, head_seq, head_hash);
+    if let Some(early) = check_head_or_empty(first_seq, head_seq, &digest, &head_hash, cursor) {
+        return early;
     }
     let (skip_count, anchor_digest) = if cursor.after_seq == 0 {
         if !constant_time_eq_32(&cursor.after_hash, &GENESIS_DIGEST) {
@@ -495,12 +492,8 @@ pub fn compute_delta_page(
         if !constant_time_eq_32(&matched_digest, &cursor.after_hash) {
             return reset(DeltaResetReason::HashMismatch, head_seq, head_hash);
         }
-        if cursor.after_seq == head_seq {
-            return DeltaResult::InSync { head_seq, head_hash };
-        }
         (matched_idx.saturating_add(1), matched_digest)
     };
-
     let mut builder = PageBuilder::new(anchor_digest, limit, max_bytes);
     for event in events.iter().skip(skip_count) {
         if !builder.push(event.clone()) {
@@ -508,6 +501,20 @@ pub fn compute_delta_page(
         }
     }
     builder.finish(head_seq, head_hash)
+}
+
+/// Increments `session.ownership_epoch` under `session.append_lock`, failing closed at `u64::MAX`.
+pub(super) fn bump_session_epoch_locked(session: &Session) -> Result<u64, EpochFenceError> {
+    let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !session.ownership_epoch_is_valid() {
+        return Err(EpochFenceError::Invalid);
+    }
+    session
+        .ownership_epoch
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| cur.checked_add(1))
+        .ok()
+        .and_then(|prev| prev.checked_add(1))
+        .ok_or(EpochFenceError::Saturated)
 }
 
 impl Hub {
@@ -557,19 +564,9 @@ impl Hub {
         }
     }
 
-    /// Increments the session's authoritative ownership epoch under `session.append_lock`,
-    /// failing closed at `u64::MAX` (never wraps to `0`).
+    /// Increments the session's ownership epoch under `session.append_lock` (fails closed at `u64::MAX`).
     pub fn bump_session_ownership_epoch(&self, session: &Session) -> Result<u64, EpochFenceError> {
-        let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !session.ownership_epoch_is_valid() {
-            return Err(EpochFenceError::Invalid);
-        }
-        session
-            .ownership_epoch
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| cur.checked_add(1))
-            .ok()
-            .and_then(|prev| prev.checked_add(1))
-            .ok_or(EpochFenceError::Saturated)
+        bump_session_epoch_locked(session)
     }
 
     /// Appends an event only if `incoming_epoch >= session.ownership_epoch()`, checking the
@@ -597,22 +594,27 @@ impl Hub {
         Ok(record)
     }
 
-    fn load_hash_state(&self, session: &Session, target_seq: u64) -> Result<SessionHashState> {
+    fn load_hash_state(
+        &self,
+        session: &Session,
+        target_seq: u64,
+    ) -> Result<(Arc<SessionHashState>, bool)> {
         let stamp = self.page_log_stamp(&session.id);
         let cached = stamp.and_then(|s| self.delta_hashes.get_if_valid(&session.id, s, target_seq));
-        let mut state = match cached {
+        let state = match cached {
             Some(mut existing) => {
                 if existing.head_seq == target_seq {
                     #[cfg(test)]
                     self.delta_hashes.cache_hits.fetch_add(1, Ordering::Relaxed);
-                    return Ok(existing);
+                    return Ok((existing, false));
                 }
                 let resume_after = existing.head_seq;
+                let s = Arc::make_mut(&mut existing);
                 self.store.scan(&session.id, resume_after, &mut |rec| {
                     if rec.seq > target_seq {
                         return false;
                     }
-                    existing.push_record(&rec);
+                    s.push_record(&rec);
                     true
                 })?;
                 #[cfg(test)]
@@ -630,16 +632,17 @@ impl Hub {
                 })?;
                 #[cfg(test)]
                 self.delta_hashes.full_rebuilds.fetch_add(1, Ordering::Relaxed);
-                fresh
+                Arc::new(fresh)
             }
         };
-        if let Some(s) = stamp
-            && self.page_log_stamp(&session.id) == Some(s)
-        {
-            state.log_stamp = Some(s);
-            self.delta_hashes.put(&session.id, state.clone());
+        let stamp_after = self.page_log_stamp(&session.id);
+        if stamp_after != stamp {
+            return Ok((state, true));
         }
-        Ok(state)
+        if stamp.is_some() {
+            self.delta_hashes.put(&session.id, Arc::clone(&state));
+        }
+        Ok((state, false))
     }
 
     fn resolve_anchor_digest(
@@ -654,7 +657,7 @@ impl Hub {
         if let Some(digest) = state.lookup_recent(after_seq) {
             return Ok(Some(digest));
         }
-        if state.oldest_recent_seq().is_some_and(|oldest| after_seq >= oldest) {
+        if state.recent.front().is_some_and(|(oldest, _)| after_seq >= *oldest) {
             return Ok(None);
         }
         let mut digest = GENESIS_DIGEST;
@@ -673,82 +676,63 @@ impl Hub {
         Ok(matched)
     }
 
-    /// Computes a paginated, byte-bounded `afterHash` delta sync against `session`, using the
-    /// rolling prefix-hash cache so `InSync` polls are O(1) and tail polls read only missing events.
+    /// Computes a paginated, byte-bounded `afterHash` delta sync against `session`, re-verifying
+    /// `log_stamp` after anchor lookup and tail scan so concurrent rewrites never yield torn hashes.
     pub fn delta_events_page(
         &self,
         session: &Session,
         cursor: &DeltaSyncCursor,
         limit: usize,
         max_bytes: usize,
-    ) -> Result<DeltaResult> {
-        self.catch_up_tail(session);
-        let target_seq = session.read_meta(|m| m.last_seq);
-        let state = self.load_hash_state(session, target_seq)?;
-        let head_seq = state.head_seq;
-        let head_hash = encode_hex(&state.head_digest);
-
-        if head_seq == 0 {
-            return Ok(if cursor.after_seq > 0 {
-                DeltaResult::ResetRequired {
-                    reason: DeltaResetReason::Pruned,
-                    head_seq: 0,
-                    head_hash,
-                }
-            } else if constant_time_eq_32(&cursor.after_hash, &GENESIS_DIGEST) {
-                DeltaResult::InSync { head_seq: 0, head_hash }
+    ) -> Result<DeltaPage> {
+        let mut last = (0u64, GENESIS_HASH.to_owned(), None);
+        for attempt in 0..2u8 {
+            self.catch_up_tail(session);
+            let target_seq = session.read_meta(|m| m.last_seq);
+            let (state, load_raced) = self.load_hash_state(session, target_seq)?;
+            let head_seq = state.head_seq;
+            let head_hash = encode_hex(&state.head_digest);
+            let result = if load_raced {
+                None
+            } else if let Some(early) = check_head_or_empty(
+                state.first_seq,
+                head_seq,
+                &state.head_digest,
+                &head_hash,
+                cursor,
+            ) {
+                Some(early)
             } else {
-                DeltaResult::ResetRequired {
-                    reason: DeltaResetReason::HashMismatch,
-                    head_seq: 0,
-                    head_hash,
+                match self.resolve_anchor_digest(&session.id, &state, cursor.after_seq)? {
+                    None => Some(reset(DeltaResetReason::Pruned, head_seq, head_hash.clone())),
+                    Some(anchor) if !constant_time_eq_32(&anchor, &cursor.after_hash) => {
+                        Some(reset(DeltaResetReason::HashMismatch, head_seq, head_hash.clone()))
+                    }
+                    Some(anchor) => {
+                        let mut builder = PageBuilder::new(anchor, limit, max_bytes);
+                        self.store.scan(&session.id, cursor.after_seq, &mut |rec| {
+                            if rec.seq > head_seq {
+                                return false;
+                            }
+                            builder.push(rec)
+                        })?;
+                        Some(builder.finish(head_seq, head_hash.clone()))
+                    }
                 }
-            });
-        }
-        if state.first_seq > 1 || cursor.after_seq > head_seq {
-            return Ok(DeltaResult::ResetRequired {
-                reason: DeltaResetReason::Pruned,
-                head_seq,
-                head_hash,
-            });
-        }
-        if cursor.after_seq == head_seq {
-            return Ok(if constant_time_eq_32(&cursor.after_hash, &state.head_digest) {
-                DeltaResult::InSync { head_seq, head_hash }
-            } else {
-                DeltaResult::ResetRequired {
-                    reason: DeltaResetReason::HashMismatch,
-                    head_seq,
-                    head_hash,
-                }
-            });
-        }
-
-        let Some(anchor_digest) =
-            self.resolve_anchor_digest(&session.id, &state, cursor.after_seq)?
-        else {
-            return Ok(DeltaResult::ResetRequired {
-                reason: DeltaResetReason::Pruned,
-                head_seq,
-                head_hash,
-            });
-        };
-        if !constant_time_eq_32(&anchor_digest, &cursor.after_hash) {
-            return Ok(DeltaResult::ResetRequired {
-                reason: DeltaResetReason::HashMismatch,
-                head_seq,
-                head_hash,
-            });
-        }
-
-        let mut builder = PageBuilder::new(anchor_digest, limit, max_bytes);
-        self.store.scan(&session.id, cursor.after_seq, &mut |rec| {
-            if rec.seq > head_seq {
-                return false;
+            };
+            let stamp_after = self.page_log_stamp(&session.id);
+            if let Some(res) = result
+                && stamp_after == state.log_stamp
+            {
+                return Ok(DeltaPage { result: res, log_stamp: state.log_stamp });
             }
-            builder.push(rec)
-        })?;
-        Ok(builder.finish(head_seq, head_hash))
+            self.delta_hashes.invalidate(&session.id);
+            last = (head_seq, head_hash, stamp_after);
+            if attempt == 1 {
+                break;
+            }
+        }
+        Ok(DeltaPage { result: reset(DeltaResetReason::Pruned, last.0, last.1), log_stamp: last.2 })
     }
 }
 

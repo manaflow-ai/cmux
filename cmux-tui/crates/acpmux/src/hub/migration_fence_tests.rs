@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::Config;
 use crate::store::{MemoryStore, SessionMeta, Store};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Barrier};
 use std::thread;
 
@@ -50,19 +51,22 @@ fn session_epoch_fence_is_per_session_monotonic_and_fail_closed() {
     assert_eq!(hub.advance_session_ownership_epoch(s1, 5), Ok(5));
     assert_eq!(hub.advance_session_ownership_epoch(s1, 5), Ok(5));
     assert_eq!(hub.session_ownership_epoch(s1), Ok(5));
+    assert_eq!(s1.bump_ownership_epoch(), 6);
+    assert_eq!(hub.session_ownership_epoch(s1), Ok(6));
     assert_eq!(hub.session_ownership_epoch(s2), Ok(0));
 
     assert_eq!(
-        hub.validate_session_ownership_epoch(s1, 4),
-        Err(EpochFenceError::Stale(StaleEpochError { current_epoch: 5, incoming_epoch: 4 }))
+        hub.validate_session_ownership_epoch(s1, 5),
+        Err(EpochFenceError::Stale(StaleEpochError { current_epoch: 6, incoming_epoch: 5 }))
     );
     assert_eq!(
         hub.advance_session_ownership_epoch(s1, 3),
-        Err(EpochFenceError::Stale(StaleEpochError { current_epoch: 5, incoming_epoch: 3 }))
+        Err(EpochFenceError::Stale(StaleEpochError { current_epoch: 6, incoming_epoch: 3 }))
     );
 
     assert_eq!(hub.advance_session_ownership_epoch(s1, u64::MAX), Ok(u64::MAX));
     assert_eq!(hub.bump_session_ownership_epoch(s1), Err(EpochFenceError::Saturated));
+    assert_eq!(s1.bump_ownership_epoch(), u64::MAX);
     assert_eq!(hub.session_ownership_epoch(s1), Ok(u64::MAX));
 
     s2.invalidate_ownership_epoch();
@@ -108,7 +112,7 @@ fn append_fenced_linearizes_with_epoch_advance_no_toctou() {
     let advancer = thread::spawn(move || {
         adv_barrier.wait();
         thread::yield_now();
-        assert_eq!(adv_hub.advance_session_ownership_epoch(&adv_session, 2), Ok(2));
+        assert_eq!(adv_session.bump_ownership_epoch(), 2);
         adv_hub
             .append_fenced(
                 &adv_session,
@@ -209,10 +213,10 @@ fn hub_delta_events_page_paginates_with_page_hash_max_bytes_and_cache() {
     let mut collected = Vec::new();
     let expected_head;
     loop {
-        let res = hub
+        let page = hub
             .delta_events_page(session, &cursor, 2, super::super::paging::DEFAULT_PAGE_BYTES)
             .expect("delta page");
-        match res {
+        match page.result {
             DeltaResult::Delta {
                 events,
                 page_through,
@@ -250,7 +254,7 @@ fn hub_delta_events_page_paginates_with_page_hash_max_bytes_and_cache() {
         .delta_events_page(session, &cursor, 10, super::super::paging::DEFAULT_PAGE_BYTES)
         .expect("in_sync poll");
     assert!(
-        matches!(sync, DeltaResult::InSync { head_seq: 5, ref head_hash } if head_hash == &expected_head)
+        matches!(sync.result, DeltaResult::InSync { head_seq: 5, ref head_hash } if head_hash == &expected_head)
     );
     assert_eq!(hub.delta_hashes.full_rebuilds.load(Ordering::Relaxed), rebuilds_before);
     assert_eq!(hub.delta_hashes.cache_hits.load(Ordering::Relaxed), hits_before.saturating_add(1));
@@ -263,7 +267,7 @@ fn hub_delta_events_page_paginates_with_page_hash_max_bytes_and_cache() {
             400,
         )
         .expect("byte-bounded page");
-    match small_res {
+    match small_res.result {
         DeltaResult::Delta { events, page_through, page_hash, head_hash, has_more, .. } => {
             assert_eq!(events.len(), 1);
             assert_eq!(page_through, 1);
@@ -279,7 +283,7 @@ fn hub_delta_events_page_paginates_with_page_hash_max_bytes_and_cache() {
     let tail = hub
         .delta_events_page(session, &cursor, 10, super::super::paging::DEFAULT_PAGE_BYTES)
         .expect("incremental tail");
-    match tail {
+    match tail.result {
         DeltaResult::Delta { from_seq, events, page_through, has_more, head_seq, .. } => {
             assert_eq!(from_seq, 6);
             assert_eq!(events.len(), 2);
@@ -295,11 +299,19 @@ fn hub_delta_events_page_paginates_with_page_hash_max_bytes_and_cache() {
         inc_before.saturating_add(1)
     );
 
-    let mut state = SessionHashState::empty(Some(1));
-    state.push_record(&make_event(1, "a"));
-    hub.delta_hashes.put("stamp-test", state);
-    assert!(hub.delta_hashes.get_if_valid("stamp-test", 1, 1).is_some());
-    assert!(hub.delta_hashes.get_if_valid("stamp-test", 2, 1).is_none());
+    // Zero-copy Arc hit + no-regress put + stamp invalidation.
+    let mut newer = SessionHashState::empty(Some(1));
+    newer.push_record(&make_event(1, "a"));
+    newer.push_record(&make_event(2, "b"));
+    let mut older = SessionHashState::empty(Some(1));
+    older.push_record(&make_event(1, "a"));
+    hub.delta_hashes.put("stamp-test", Arc::new(newer));
+    hub.delta_hashes.put("stamp-test", Arc::new(older));
+    let hit1 = hub.delta_hashes.get_if_valid("stamp-test", 1, 2).expect("hit 1");
+    let hit2 = hub.delta_hashes.get_if_valid("stamp-test", 1, 2).expect("hit 2");
+    assert_eq!(hit1.head_seq, 2);
+    assert!(Arc::ptr_eq(&hit1, &hit2));
+    assert!(hub.delta_hashes.get_if_valid("stamp-test", 2, 2).is_none());
 }
 
 #[test]
@@ -335,14 +347,115 @@ fn delta_hash_cache_invalidates_on_local_store_log_stamp_bump() {
     hub.append(&session, "in", "agent_message_chunk", json!({"text": "one"}));
 
     let cursor = DeltaSyncCursor { after_seq: 0, after_hash: GENESIS_DIGEST };
-    let _ = hub
+    let first = hub
         .delta_events_page(&session, &cursor, 10, super::super::paging::DEFAULT_PAGE_BYTES)
         .expect("first disk poll");
+    assert_eq!(first.log_stamp, Some(0));
     assert_eq!(hub.delta_hashes.full_rebuilds.load(Ordering::Relaxed), 1);
 
     hub.store.bump_log_stamp(&session.id, 1).expect("bump disk log_stamp");
-    let _ = hub
+    let second = hub
         .delta_events_page(&session, &cursor, 10, super::super::paging::DEFAULT_PAGE_BYTES)
         .expect("poll after bump");
+    assert_eq!(second.log_stamp, Some(1));
     assert_eq!(hub.delta_hashes.full_rebuilds.load(Ordering::Relaxed), 2);
+}
+
+struct StampRacingStore {
+    inner: MemoryStore,
+    stamp: Arc<AtomicU64>,
+    remaining_races: Arc<AtomicUsize>,
+}
+
+impl Store for StampRacingStore {
+    fn list(&self) -> Result<Vec<SessionMeta>> {
+        self.inner.list()
+    }
+    fn load(&self, id: &str) -> Result<Option<SessionMeta>> {
+        self.inner.load(id)
+    }
+    fn save(&self, meta: &SessionMeta) -> Result<()> {
+        self.inner.save(meta)
+    }
+    fn append(&self, id: &str, record: &EventRecord) -> Result<()> {
+        self.inner.append(id, record)
+    }
+    fn events(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        self.inner.events(id, after, limit)
+    }
+    fn delete(&self, id: &str) -> Result<()> {
+        self.inner.delete(id)
+    }
+    fn log_stamp(&self, _id: &str) -> Result<u64> {
+        Ok(self.stamp.load(Ordering::SeqCst))
+    }
+    fn scan(&self, id: &str, after: u64, visit: &mut dyn FnMut(EventRecord) -> bool) -> Result<()> {
+        self.inner.scan(id, after, visit)?;
+        if self
+            .remaining_races
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            self.stamp.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn delta_events_page_retries_once_on_log_stamp_race_and_fails_closed_when_persistent() {
+    let make_racing_hub = || {
+        let inner = MemoryStore::default();
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "race-s1",
+            "name": "race-s1",
+            "harness": "fake",
+            "cwd": "/tmp",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "lastSeq": 0,
+            "eventCount": 0,
+        }))
+        .expect("valid meta");
+        inner.save(&meta).expect("save meta");
+        let stamp = Arc::new(AtomicU64::new(10));
+        let races = Arc::new(AtomicUsize::new(0));
+        let store = StampRacingStore {
+            inner,
+            stamp: Arc::clone(&stamp),
+            remaining_races: Arc::clone(&races),
+        };
+        let mut cfg = Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let hub = Hub::new(cfg, Box::new(store));
+        let session = hub.resolve("race-s1").expect("resolve");
+        hub.append(&session, "in", "agent_message_chunk", json!({"text": "m1"}));
+        hub.append(&session, "in", "agent_message_chunk", json!({"text": "m2"}));
+        (hub, session, stamp, races)
+    };
+
+    // Single mid-flight stamp bump during delta_events_page: retries cleanly and returns post-bump stamp.
+    let (hub, session, stamp, races) = make_racing_hub();
+    races.store(1, Ordering::SeqCst);
+    let cursor = DeltaSyncCursor { after_seq: 0, after_hash: GENESIS_DIGEST };
+    let page = hub
+        .delta_events_page(&session, &cursor, 10, super::super::paging::DEFAULT_PAGE_BYTES)
+        .expect("retried delta page");
+    assert_eq!(stamp.load(Ordering::SeqCst), 11);
+    assert_eq!(page.log_stamp, Some(11));
+    assert!(matches!(page.result, DeltaResult::Delta { page_through: 2, head_seq: 2, .. }));
+
+    // Continuous mid-flight stamp racing across both attempts: fails closed (no torn hash).
+    let (hub2, session2, stamp2, races2) = make_racing_hub();
+    races2.store(10, Ordering::SeqCst);
+    let page2 = hub2
+        .delta_events_page(&session2, &cursor, 10, super::super::paging::DEFAULT_PAGE_BYTES)
+        .expect("fail-closed racing page");
+    assert!(stamp2.load(Ordering::SeqCst) >= 12);
+    assert!(matches!(
+        page2.result,
+        DeltaResult::ResetRequired { reason: DeltaResetReason::Pruned, .. }
+    ));
 }
