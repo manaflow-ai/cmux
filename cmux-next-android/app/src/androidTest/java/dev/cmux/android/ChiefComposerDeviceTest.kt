@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 class ChiefComposerDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    private fun launch(scene: String, verify: (ActivityScenario<MainActivity>) -> Unit) {
+    private fun launch(scene: String, appearance: String = "light", verify: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
@@ -37,7 +37,7 @@ class ChiefComposerDeviceTest {
             val intent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 putExtra("screen", scene)
-                putExtra("appearance", "light")
+                putExtra("appearance", appearance)
             }
             ActivityScenario.launch<MainActivity>(intent).use {
                 compose.waitForIdle()
@@ -289,6 +289,33 @@ class ChiefComposerDeviceTest {
         tag("chief.replyThread").assertDoesNotExist()
         tag("chief.composer").assertTextContains("Keep this reply")
         tag("chief.message.approval").assertIsDisplayed()
+    }
+
+    /** reply-to-reply-in-thread */
+    @Test fun replyToAReplyAppearsInTheOpenThread() {
+        for (appearance in listOf("light", "dark")) launch("chief", appearance) { scenario ->
+            awaitTag("chief.message.thanks")
+            tag("chief.message.approval").assertIsDisplayed()
+            // Swipe the reply itself. The chief-reply fixture targets its parent.
+            tag("chief.message.thanks").assertIsDisplayed().performTouchInput {
+                swipeRight(startX = width * .1f)
+            }
+            awaitTag("chief.replyThread")
+            assertDocked(scenario)
+            val inThread = hasAnyAncestor(hasTestTag("chief.replyThread"))
+            compose.onNode(hasTestTag("chief.message.finished") and inThread).assertIsDisplayed()
+            compose.onNode(hasTestTag("chief.message.thanks") and inThread).assertIsDisplayed()
+            tag("chief.message.approval").assertDoesNotExist()
+
+            val message = "Please share the build"
+            tag("chief.composer").assertIsFocused().performTextInput(message)
+            compose.onNodeWithContentDescription("Send").performClick()
+            tag("chief.replyThread").assertIsDisplayed()
+            compose.onNode(hasText(message) and inThread).assertIsDisplayed()
+            compose.onNode(hasTestTag("chief.message.thanks") and inThread).assertIsDisplayed()
+            compose.onNode(hasTestTag("chief.message.finished") and inThread).assertIsDisplayed()
+            tag("chief.message.approval").assertDoesNotExist()
+        }
     }
 
     @Test fun sendingRepliesKeepsTheThreadOpenUntilDismissed() = launch("chief-reply") {

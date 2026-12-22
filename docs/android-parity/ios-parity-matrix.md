@@ -337,6 +337,7 @@ Several comparisons still need more than the linked tests cover.
 | `quick-slide-dock-landing` | WS-07 | `WorkspaceTabsQuickSlideTest#dockedCardIsClampedAndScalesWithoutJump WorkspaceTabsQuickSlideTest#landingInterpolatesEveryEdgeAndTimingHasExactEnds WorkspaceTabsQuickSlideTest#firstMiddleAndLastLandMonotonicallyAcrossEveryFrame WorkspaceTabsQuickSlideTest#cancelledDragClearsThePreviewAndSelectionKeepsTheLiftedCard` |
 | `read-first-kept-chat-first-frame` | AC-03 | `AgentKeptTest#firstFrameShowsCachedRowsWhileAttachIsSlowAndNeverClaimsOfflineWithCache` |
 | `reconnect-after-drop` | RU-01 | `LiveRecoveryTest#daemonReattachesAfterTenAndSixtySecondOutages` |
+| `reply-to-reply-in-thread` | CH-02 | `ChiefReplyThreadTest#replyToAChildKeepsTheWireTargetAndShowsTheReply ChiefComposerDeviceTest#replyToAReplyAppearsInTheOpenThread` |
 | `screen-share-portrait-refused` | SH-02 | `StreamOrientationDeviceTest#closingLandscapeViewerLeavesSystemOrientationUntouched` |
 | `screen-share-vnc-rules` | SH-01 | `StreamDeviceTest#symbolsAndDeliveryComeFromRust` |
 | `scroll-indicator-runs-to-composer` | GE-04 | `ChiefGestureDeviceTest#indicatorTrackEndsAtComposerAndClearsHeader AgentReadingDeviceTest#indicatorTrackEndsAtTheComposerBeforeAndAfterDraftGrowth` |

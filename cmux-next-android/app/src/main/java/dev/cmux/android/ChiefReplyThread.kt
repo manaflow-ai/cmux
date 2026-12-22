@@ -24,20 +24,36 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+// Match ConversationRunPlan's limit for cyclic or corrupted reply chains.
+private const val MAX_REPLY_DEPTH = 64
+
 /** Keep the wire target separate from the loaded root. Neither holds stale
  * message content, and loading older history never changes the open root. */
 internal data class ChiefReplyTarget(val id: String, val rootID: String) {
     fun valid(indexed: Map<String, ChiefBubble>): Boolean =
         indexed[id]?.retracted == false && indexed[rootID]?.retracted == false
 
-    fun contains(row: ChiefBubble): Boolean = row.id == rootID || row.replyTo == rootID
+    fun contains(row: ChiefBubble, indexed: Map<String, ChiefBubble>): Boolean {
+        if (row.id == rootID) return true
+        var next = row.replyTo
+        repeat(MAX_REPLY_DEPTH) {
+            val parent = next ?: return false
+            if (parent == rootID) return true
+            next = indexed[parent]?.replyTo
+        }
+        return false
+    }
 }
 
 internal fun chiefReplyTarget(id: String, rows: List<ChiefBubble>): ChiefReplyTarget? {
-    val target = rows.firstOrNull { it.id == id && !it.retracted } ?: return null
-    val parent = target.replyTo?.let { parentID -> rows.firstOrNull { it.id == parentID } }
-    if (parent?.retracted == true) return null
-    return ChiefReplyTarget(id, parent?.id ?: id)
+    val indexed = rows.associateBy { it.id }
+    var root = indexed[id]?.takeUnless { it.retracted } ?: return null
+    repeat(MAX_REPLY_DEPTH) {
+        val parent = indexed[root.replyTo] ?: return ChiefReplyTarget(id, root.id)
+        if (parent.retracted) return null
+        root = parent
+    }
+    return ChiefReplyTarget(id, id)
 }
 
 /** Adjacent replies already have their context in the transcript. */
@@ -64,7 +80,9 @@ internal fun chiefReplyHeading(
 }
 
 @Composable
-internal fun BoxScope.ChiefReplyThread(ui: ChiefThreadState, target: ChiefReplyTarget, embedded: Boolean) {
+internal fun BoxScope.ChiefReplyThread(
+    ui: ChiefThreadState, target: ChiefReplyTarget, embedded: Boolean, indexed: Map<String, ChiefBubble>,
+) {
     // The Teams drawer reserves the leading 20 dp above the whole app. While
     // replying, the transcript owns that margin for outside taps and swipes.
     val enableDrawer = LocalDrawerEnabled.current
@@ -73,7 +91,7 @@ internal fun BoxScope.ChiefReplyThread(ui: ChiefThreadState, target: ChiefReplyT
         onDispose { enableDrawer(true) }
     }
     val rows = ui.session.rows
-    val thread = remember(rows, target) { rows.filter(target::contains) }
+    val thread = remember(rows, target) { rows.filter { target.contains(it, indexed) } }
     val latest = thread.lastOrNull { it.mine && !it.retracted && it.seq != null }
     val list = rememberLazyListState()
     val last = thread.lastOrNull()

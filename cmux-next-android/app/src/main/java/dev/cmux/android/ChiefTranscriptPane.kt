@@ -67,7 +67,7 @@ internal fun BoxScope.ChiefTranscriptPane(
         ChiefThreadList(ui, title, embedded, indexed, leading, reply)
     }
     if (reply != null) {
-        key(reply.rootID) { ChiefReplyThread(ui, reply, embedded) }
+        key(reply.rootID) { ChiefReplyThread(ui, reply, embedded, indexed) }
     } else {
         if (rows.isEmpty()) ChiefThreadPlaceholder(session, offlineMac, open, reconnect)
         if (ui.list.isScrollInProgress) ChiefScrollTrack(ui, embedded, indexed)
@@ -201,7 +201,7 @@ private fun ChiefThreadList(
         itemsIndexed(rows.asReversed(), key = { _, row -> row.id }) { index, row ->
             val previous = rows.getOrNull(rows.lastIndex - index - 1)
             val quote = chiefInlineQuote(row, previous, indexed)
-            val hidden = covering?.contains(row) == true
+            val hidden = covering?.contains(row, indexed) == true
             Box(if (hidden) Modifier.drawWithContent {} else Modifier) {
                 ChiefTranscriptMessage(ui, row, newest, offset, quote, covered = covering != null)
             }

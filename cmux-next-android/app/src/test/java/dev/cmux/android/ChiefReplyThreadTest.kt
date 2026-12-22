@@ -14,12 +14,33 @@ class ChiefReplyThreadTest {
     private val other = ChiefBubble("other", "Unrelated")
     private val rows = listOf(root, child, other, sibling, nested)
 
-    @Test fun replyToAChildKeepsTheWireTargetAndOnlyTheImmediateThread() {
+    @Test fun replyToAChildKeepsTheWireTargetAndShowsTheReply() {
         val target = requireNotNull(chiefReplyTarget(child.id, rows))
         assertEquals(root.id, target.rootID)
         assertEquals(child.id, ChiefDraft("Answer", null, target.id).pending().replyTo)
-        assertEquals(listOf(root, child, sibling), rows.filter(target::contains))
-        assertEquals(child.id, chiefReplyTarget(nested.id, rows)?.rootID)
+        assertEquals(listOf(root, child, sibling, nested), rows.thread(target))
+        assertEquals(root.id, chiefReplyTarget(nested.id, rows)?.rootID)
+    }
+
+    @Test fun deepRepliesKeepTheOldestLoadedRootAndExcludeOtherConversations() {
+        val leaf = ChiefBubble("leaf", "Last", replyTo = nested.id)
+        val window = rows.drop(1) + leaf + ChiefBubble("outside", "Other", replyTo = other.id)
+        val target = requireNotNull(chiefReplyTarget(leaf.id, window))
+        assertEquals(child.id, target.rootID)
+        assertEquals(listOf(child, nested, leaf), window.thread(target))
+        assertEquals(root.id, chiefReplyTarget(leaf.id, rows + leaf)?.rootID)
+    }
+
+    @Test fun circularRepliesDoNotJoinAnotherThreadOrLoop() {
+        val cyclic = listOf(root.copy(replyTo = child.id), child, other)
+        val target = requireNotNull(chiefReplyTarget(child.id, cyclic))
+        assertEquals(child.id, target.rootID)
+        assertEquals(listOf(other), cyclic.thread(requireNotNull(chiefReplyTarget(other.id, cyclic))))
+    }
+
+    private fun List<ChiefBubble>.thread(target: ChiefReplyTarget): List<ChiefBubble> {
+        val indexed = associateBy { it.id }
+        return filter { target.contains(it, indexed) }
     }
 
     @Test fun unloadedParentDoesNotPreventReplyingAndLoadingItDoesNotMoveTheThread() {
@@ -27,7 +48,7 @@ class ChiefReplyThreadTest {
         val target = requireNotNull(chiefReplyTarget(child.id, window))
         assertEquals(child.id, target.rootID)
         assertTrue(target.valid(rows.associateBy { it.id }))
-        assertEquals(listOf(child, nested), rows.filter(target::contains))
+        assertEquals(listOf(child, nested), rows.thread(target))
     }
 
     @Test fun removalOrUnsendInvalidatesTheThreadWithoutKeepingTheOldBody() {
@@ -50,7 +71,7 @@ class ChiefReplyThreadTest {
     @Test fun theReviewSceneUsesTheSameThreadAsASwipeOnTheBuildResult() {
         val samples = ChiefSamples.thread("chief-reply")
         val target = requireNotNull(chiefReplyTarget("finished", samples))
-        val thread = samples.filter(target::contains)
+        val thread = samples.thread(target)
         assertEquals(listOf("finished", "thanks"), thread.map { it.id })
         assertTrue(chiefShouldShowRead(thread.last(), thread.last(), 7))
         assertEquals("Today 5:54 AM", chiefReplyHeading(thread.first()))

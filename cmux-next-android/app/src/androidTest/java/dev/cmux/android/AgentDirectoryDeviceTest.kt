@@ -200,6 +200,7 @@ class AgentDirectoryDeviceTest {
     private fun sendFirstPrompt() {
         ui.onNodeWithTag("agent.composer.field").performTextInput("Check the layout")
         ui.onNodeWithTag("agent.composer.primary").assertIsDisplayed().performClick()
+        ui.waitUntil(10_000) { ui.onNodeWithTag("agent.transcript").isDisplayed() }
         ui.onNodeWithTag("agent.transcript").assertIsDisplayed()
     }
 
