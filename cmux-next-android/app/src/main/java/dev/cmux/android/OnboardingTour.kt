@@ -39,16 +39,16 @@ internal enum class TourPage(
     val dark: Int, val light: Int,
 ) {
     TERMINAL("terminal", "Your terminals", "Ghostty terminals on your phone, with smooth scrolling.",
-        "Codex in a terminal on your Mac, with the key row.",
+        "A terminal with build output and a row of shortcut keys.",
         R.drawable.onboarding_terminal_dark, R.drawable.onboarding_terminal_light),
     AGENT("agent", "Your agent sessions", "Agent chats, diff views and session artifacts in one place.",
-        "An agent asks which transport to use, under its diff.",
+        "An agent shows a file change and asks which transport to use on cellular.",
         R.drawable.onboarding_agent_dark, R.drawable.onboarding_agent_light),
     CHIEF("chief", "Chief", "Orchestrate your cmux experience with Chief.",
         "A conversation with Chief, which starts agents on your Mac.",
         R.drawable.onboarding_chief_dark, R.drawable.onboarding_chief_light),
     BROWSER("browser", "Your browser", "Stream your browser sessions.",
-        "A browser tab on your Mac, open on the phone.",
+        "The workspace guide open in a browser tab with Find on Page and the keyboard.",
         R.drawable.onboarding_browser_dark, R.drawable.onboarding_browser_light),
 }
 
@@ -97,16 +97,19 @@ internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () ->
                         .fillMaxWidth().testTag("setup.intro.tour").onboardingRise(1),
                 ) { position ->
                     val page = pages[position]
+                    val shot = painterResource(if (dark) page.dark else page.light)
                     val shape = RoundedCornerShape(26.dp)
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Image(
-                            painterResource(if (dark) page.dark else page.light), page.description,
-                            Modifier.heightIn(max = shotLimit).fillMaxHeight().aspectRatio(402f / 874f).graphicsLayer {
-                                val behind = abs((pager.currentPage - position) + pager.currentPageOffsetFraction).coerceAtMost(1f)
-                                scaleX = 1 - behind * .06f
-                                scaleY = scaleX
-                                alpha = 1f - behind * .4f
-                            }.shadow(12.dp, shape).clip(shape).border(.5.dp, colors.outlineVariant, shape),
+                            shot, page.description,
+                            Modifier.heightIn(max = shotLimit)
+                                .aspectRatio(shot.intrinsicSize.width / shot.intrinsicSize.height, matchHeightConstraintsFirst = true)
+                                .graphicsLayer {
+                                    val behind = abs((pager.currentPage - position) + pager.currentPageOffsetFraction).coerceAtMost(1f)
+                                    scaleX = 1 - behind * .06f
+                                    scaleY = scaleX
+                                    alpha = 1f - behind * .4f
+                                }.shadow(12.dp, shape).clip(shape).border(.5.dp, colors.outlineVariant, shape),
                         )
                     }
                 }

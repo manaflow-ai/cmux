@@ -1,4 +1,5 @@
-// Share the iOS first-run tour, font and launch artwork without a second copy.
+// Share branding and fonts. Screenshots live in Android's own drawable-nodpi
+// directory so the tour, notification preview and sample attachments show Android.
 // Sync owns this directory so removed source files also disappear from the APK.
 val iosApp = rootProject.file("../cmux-next-ios")
 val kitResources = iosApp.resolve("CmuxMobileKit/Sources/CmuxMobileOnboarding/Resources")
@@ -30,20 +31,6 @@ val onboardingResources = tasks.register<Sync>("syncOnboardingResources") {
             from(image.resolve("dark.png")) {
                 into("mipmap-xxhdpi")
                 rename { "cmux_icon_automatic_night.png" }
-            }
-        }
-    }
-    val catalog = kitResources.resolve("Assets.xcassets")
-    from(catalog.resolve("OnboardingPushes.imageset/pushes.png")) {
-        into("drawable-nodpi")
-        rename { "onboarding_pushes.png" }
-    }
-    listOf("Terminal", "Agent", "Chief", "Browser").forEach { page ->
-        val base = page.lowercase()
-        listOf("light", "dark").forEach { theme ->
-            from(catalog.resolve("OnboardingTour$page.imageset/$base-$theme.jpg")) {
-                into("drawable-nodpi")
-                rename { "onboarding_${base}_$theme.jpg" }
             }
         }
     }

@@ -189,9 +189,28 @@ per batch. It rejects an existing results directory, skips, and ad-hoc class or
 JUnit selectors. The test command always targets an emulator, never a USB
 phone.
 
+### Refresh the Android screenshots
+
+The tour, sample attachments and notification preview use Android captures in
+`app/src/main/res/drawable-nodpi/onboarding_*.jpg`. Capture both appearances
+on a dedicated emulator with a matching debug and instrumentation APK.
+
+```sh
+python3 -IB scripts/capture-scenes.py --serial emulator-5562 --tag ios-parity \
+  --scenes terminal agent chief browser-find --themes dark light --output evidence/tour/shots
+```
+
+Check that each page has loaded. Use the full display including Android system
+bars and the keyboard for Find on Page. Save the browser-find capture as
+`onboarding_browser_<theme>.jpg`. For `onboarding_pushes_<theme>.jpg`, use
+only the cmux cards from the Android notification shade with synthetic approval,
+completion and Chief messages. Exclude other notifications and personal data.
+Keep the terminal in JPEG format because the attachment demos also share its bytes.
+The APK check compares each packaged image to the Android sources.
+
 ## Build a debug APK
 
-Use a complete checkout. The build reads the iOS onboarding assets, agent symbols, localized strings, Temml math renderer, shared public client configuration and terminal assets from outside this directory. Set `JAVA_HOME` to a JDK 17 installation and `ANDROID_HOME` to an Android SDK with platform 35, build tools and platform tools. Prepare **both** native libraries using [the Rust build instructions](FFI.md).
+Use a complete checkout. The build reads the shared launch mark, fonts, icons, agent symbols, localized strings, Temml math renderer, shared public client configuration and terminal assets from outside this directory. Set `JAVA_HOME` to a JDK 17 installation and `ANDROID_HOME` to an Android SDK with platform 35, build tools and platform tools. Prepare **both** native libraries using [the Rust build instructions](FFI.md).
 
 From `cmux-next-android/`, run
 

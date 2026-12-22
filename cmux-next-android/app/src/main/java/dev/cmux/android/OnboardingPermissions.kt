@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -332,10 +333,13 @@ private fun NotificationPrimer(granted: Boolean, requesting: Boolean, ask: () ->
             OnboardingButton("Not now", primary = false, enabled = !requesting, onClick = skip)
         }
     }) {
+        val dark = MaterialTheme.colorScheme.background.luminance() < .5f
+        val shot = painterResource(if (dark) R.drawable.onboarding_pushes_dark else R.drawable.onboarding_pushes_light)
         Image(
-            painterResource(R.drawable.onboarding_pushes),
+            shot,
             "cmux notifications with an approval request, a finished task and a message from Chief",
-            Modifier.widthIn(max = 340.dp).fillMaxWidth().aspectRatio(804f / 560f).clip(RoundedCornerShape(28.dp))
+            Modifier.widthIn(max = 340.dp).fillMaxWidth()
+                .aspectRatio(shot.intrinsicSize.width / shot.intrinsicSize.height).clip(RoundedCornerShape(24.dp))
                 .onboardingRise(0).testTag("setup.notifications.shot"),
         )
         PermissionHeading("See what needs you, as it happens")
