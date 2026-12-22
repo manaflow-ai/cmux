@@ -540,11 +540,10 @@ pub(crate) fn run_server(
     local_owner::install_key_from_launcher(&mux, args.owner_install_key_fd);
     // Headless sessions have no host terminal to query. The first
     // interactive client may provide a private host-color handoff; use it
-    // only to fill unspecified config values before any surface is created.
-    mux.seed_default_colors_if_no_durable_override(owner_startup_defaults(
-        config.terminal_defaults,
-        owner_host_colors,
-    ));
+    // only to fill unspecified config values before any surface is created,
+    // and on every config reload (the mux keeps it as its own layer).
+    mux.set_owner_host_default_colors(owner_host_colors);
+    mux.seed_default_colors_if_no_durable_override(config.terminal_defaults);
     mux.configure_sidebar_plugin(config.sidebar.plugin.clone());
     mux.configure_journal_plugin(config.agents.plugin.clone());
     // Check installed plugins in the background so a remote Git host never

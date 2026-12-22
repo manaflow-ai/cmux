@@ -28,6 +28,6 @@ extension TerminalDefaultColors {
     /// The default colors of the applied Ghostty theme.
     init(_ theme: GhosttyThemeColors) {
         func hex(_ color: GhosttyThemeColors.RGB) -> String { String(format: "#%02x%02x%02x", color.r, color.g, color.b) }
-        self.init(foreground: hex(theme.foreground), background: hex(theme.background), cursor: theme.cursor.map(hex))
+        self.init(foreground: hex(theme.foreground), background: hex(theme.background), cursor: theme.cursor.map(hex), palette: Dictionary(uniqueKeysWithValues: theme.palette.enumerated().map { (String($0.offset), hex($0.element)) }))
     }
 }
