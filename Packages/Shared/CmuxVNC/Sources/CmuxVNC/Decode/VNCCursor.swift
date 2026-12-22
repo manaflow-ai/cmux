@@ -1,6 +1,8 @@
-import Foundation
 #if canImport(CoreGraphics)
+import Foundation
 public import CoreGraphics
+#else
+public import Foundation
 #endif
 
 /// One physical display inside the framebuffer (ExtendedDesktopSize).

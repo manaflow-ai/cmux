@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why an RFB session failed. Apps map these to their own localized copy;
 /// `description` is for logs only.

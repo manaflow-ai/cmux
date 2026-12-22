@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What a device keeps of its connectivity events, per ``ConnectivityAudience``.
 ///

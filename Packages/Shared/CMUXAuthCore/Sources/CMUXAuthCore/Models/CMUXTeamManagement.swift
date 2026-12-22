@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The signed-in user's role in a team, as the cmux team API (`/api/teams`) reports it.
 public enum CMUXTeamRole: String, Codable, Equatable, Sendable {

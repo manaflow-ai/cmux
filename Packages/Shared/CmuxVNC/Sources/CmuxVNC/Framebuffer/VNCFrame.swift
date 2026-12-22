@@ -1,6 +1,5 @@
-import Foundation
-
 #if canImport(CoreVideo) && canImport(CoreGraphics)
+import Foundation
 public import CoreGraphics
 public import CoreVideo
 
@@ -88,6 +87,7 @@ final class FramePublisher {
     }
 }
 #else
+public import Foundation
 /// One presented state of the remote screen, represented as packed BGRA words on Linux.
 public struct VNCFrame: Sendable, Equatable {
     public let pixels: [UInt32]
