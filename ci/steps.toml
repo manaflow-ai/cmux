@@ -4239,6 +4239,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/*",
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/*",
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/tests/*",
+  "cmux-tui/crates/cmux-tui-core/src/terminal_metadata/*",
   "cmux-tui/crates/cmux-tui-core/src/tool_packs/*",
   "cmux-tui/crates/cmux-tui-core/src/tree_wire/*",
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/*",

@@ -6,9 +6,11 @@ import Testing
 /// the busy mark (plans/cmux-next/osc-titles.md); a user's name wins over both.
 @MainActor
 struct TerminalTitleTabItemTests {
-    private func store(title: String, activity: TerminalTitle.Activity? = nil, name: String? = nil) -> DaemonStore {
+    private func store(title: String, activity: TerminalTitle.Activity? = nil, name: String? = nil, cwd: String? = nil) -> DaemonStore {
         let store = DaemonStore()
-        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, name: name, title: title, titleActivity: activity)])
+        var tab = TabSnapshot(surface: 1, name: name, title: title, titleActivity: activity)
+        tab.cwd = cwd
+        let pane = PaneSnapshot(id: 1, tabs: [tab])
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
         store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "workspace-1", screens: [screen])]))
         return store
@@ -35,22 +37,19 @@ struct TerminalTitleTabItemTests {
 
     @Test(arguments: ["~", "zsh", "bash"])
     func aUserNameThatLooksLikeAShellTitleKeepsItsName(name: String) throws {
-        let tab = try #require(store(title: "zsh", name: name).tab(surface: 1))
-        tab.setObservedCwd("/tmp/cmux-demo")
+        let tab = try #require(store(title: "zsh", name: name, cwd: "/tmp/cmux-demo").tab(surface: 1))
         #expect(TabItemMapping.shared.item(tab, fallbackTitle: "Terminal").title == name)
     }
 
     @Test func aBareShellTitleUsesTheReportedFolder() throws {
-        let tab = try #require(store(title: "~").tab(surface: 1))
-        tab.setObservedCwd("/tmp/cmux-demo")
+        let tab = try #require(store(title: "~", cwd: "/tmp/cmux-demo").tab(surface: 1))
         let item = TabItemMapping.shared.item(tab, fallbackTitle: "Terminal")
         #expect(item.title == "/tmp/cmux-demo")
         #expect(item.subtitle == "/tmp/cmux-demo")
     }
 
     @Test func aDefaultShellTitleUsesTheReportedFolder() throws {
-        let tab = try #require(store(title: "zsh").tab(surface: 1))
-        tab.setObservedCwd("/tmp/cmux-demo")
+        let tab = try #require(store(title: "zsh", cwd: "/tmp/cmux-demo").tab(surface: 1))
         #expect(TabItemMapping.shared.item(tab, fallbackTitle: "Terminal").title == "/tmp/cmux-demo")
     }
 }

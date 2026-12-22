@@ -14,22 +14,17 @@ extension TerminalCursorDefault {
 /// Tells one terminal view about daemon facts its stream cannot: the
 /// terminal's process ended (tab `dead`), its shell's host link is down
 /// (tab `terminal_state`, a labeled stall), or the terminal or the daemon connection came
-/// back (a new `connectionEpoch`, even one missed between hops), which re-attaches a disconnected view. Tells the
-/// store the folder the shell reported to the view (OSC 7). Observation
+/// back (a new `connectionEpoch`, even one missed between hops), which re-attaches a disconnected view. Observation
 /// only (re-armed after each change); nothing polls.
 @MainActor
 final class TerminalLinkWatch {
     private weak var store: DaemonStore?
     private weak var io: DaemonTerminalIO?
-    private weak var model: TerminalSurfaceModel?
     private weak var session: TerminalSession?
     private let surface: SurfaceID
     private var epoch: Int
     private var dead: Bool
     private var stall: TerminalShellStall?
-    /// The shell's folder last told to the store; only a new one is sent, so
-    /// a reconnect never repeats an old view's folder onto a reused surface.
-    private var directory: String?
     private var stopped = false
     private var registration: CancellableTracking.Held? // ends with the watch
 
@@ -42,14 +37,12 @@ final class TerminalLinkWatch {
         self.surface = surface
         self.io = io
         self.session = session
-        model = session.model
         epoch = store.connectionEpoch
         dead = store.tab(surface: surface)?.dead ?? false
         if dead { io.processExited() }
         stall = Self.shellStall(store.tab(surface: surface))
         session.shellStall = stall
         forwardHostLoss()
-        forwardDirectory()
         arm()
     }
 
@@ -63,7 +56,6 @@ final class TerminalLinkWatch {
             _ = store.tab(surface: surface)?.dead
             _ = store.tab(surface: surface)?.end
             _ = store.tab(surface: surface)?.terminalState
-            _ = model?.workingDirectory
         } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the watch
             Task { @MainActor [weak self] in self?.changed() }
@@ -92,7 +84,6 @@ final class TerminalLinkWatch {
         stall = nowStall
         session?.shellStall = nowStall
         forwardHostLoss()
-        forwardDirectory()
         arm()
     }
 
@@ -136,12 +127,6 @@ final class TerminalLinkWatch {
              .unadoptableHostEnded, .other, nil:
             return .hostEnded
         }
-    }
-
-    private func forwardDirectory() {
-        guard let reported = model?.workingDirectory, reported != directory else { return }
-        directory = reported
-        store?.noteTerminalDirectory(reported, surface: surface)
     }
 
     private static func isConnected(_ state: DaemonConnectionState) -> Bool {

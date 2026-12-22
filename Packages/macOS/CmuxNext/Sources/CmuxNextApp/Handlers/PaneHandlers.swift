@@ -99,13 +99,14 @@ enum PaneHandlers {
         let tool: ToolSplitDecision = insertion != nil ? .split : ctx.services.toolSplit(from: pane, edge: edge(direction), byPerson: invocation.origin == .user)
         // The plan is Rust's (cmux-window-rules `tabs::panes::split`): the folder is the explicit one,
         // else home when Ghostty's `split-inherit-working-directory` is false (NewTerminalStart), else the
-        // split tab's (a terminal's, or an agent chat's exact folder), else the selected or first tab's.
+        // split tab's (a terminal's, or an agent chat's exact folder), else the shown tab's.
+        let selected = CloudChatFocus.shownTab(of: pane, services: ctx.services)
         let explicit = invocation["cwd"]?.stringValue
-        let uninherited = explicit == nil ? NewTerminalStart.uninherited(.split, services: ctx.services, daemon: daemon, besides: controller?.selectedTab) : nil
+        let uninherited = explicit == nil ? NewTerminalStart.uninherited(.split, services: ctx.services, daemon: daemon, besides: selected) : nil
         let folders = WindowRules.SplitFolders(
             explicit: explicit, uninherited: uninherited,
-            inherited: (explicit ?? uninherited) == nil ? NewTerminalStart.inherited(besides: controller?.selectedTab, in: pane, services: ctx.services) : nil,
-            selected: controller?.selectedTab?.cwd, first: pane.tabs.first?.cwd
+            inherited: (explicit ?? uninherited) == nil ? NewTerminalStart.inherited(besides: selected, in: pane, services: ctx.services) : nil,
+            selected: selected?.cwd, first: nil
         )
         let toolName = switch tool {
         case .split: "split"

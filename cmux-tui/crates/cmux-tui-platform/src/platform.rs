@@ -1344,7 +1344,7 @@ fn windows_path_is_rooted_local_drive(path: &str) -> bool {
         && bytes.get(2).is_some_and(|separator| matches!(*separator, b'\\' | b'/'))
 }
 
-fn terminal_pwd_host_is_local(host: &str) -> bool {
+pub fn terminal_pwd_host_is_local(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host == "127.0.0.1"
         || host == "::1"
