@@ -1,6 +1,6 @@
 import CmuxNextCompat
 import CmuxUpdater
-public import Foundation
+import Foundation
 
 /// Per-PR kill switches (leo-workspace briefs/2026-10-20-gui-push/partial-rollback.md, section 2):
 /// reads the signed `notes/flags.json` beside the updater's feed and applies the list it turns off

@@ -79,7 +79,7 @@ async fn a_reload_lends_only_to_the_machine_and_the_add_it_read() {
             hub.reload_saved_peers(&mut current, &next, read);
         }
     };
-    hub.add_peer_lending("m", url, None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", url, None, None, Some(false), None, false).await.unwrap();
 
     // The file names `m` at another url: neither the saved peer nor the running one lends.
     let read = hub.peer_read_gen().await;
@@ -88,7 +88,7 @@ async fn a_reload_lends_only_to_the_machine_and_the_add_it_read() {
 
     // The reload read the file, then `peer_add` took lending away (same url): it holds.
     let read = hub.peer_read_gen().await;
-    hub.add_peer_lending("m", url, None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", url, None, None, Some(false), None, false).await.unwrap();
     reload(file(lent(url)), read).await;
     assert!(!peer().github_broker(), "a later add takes it away for good");
     assert!(!hub.config.read().await.peers["m"].github_broker);
@@ -109,7 +109,9 @@ async fn a_wait_that_runs_out_says_it_did_not_settle() {
     cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), None, false)
+        .await
+        .unwrap();
     // An attempt that never settles.
     let (_never, mut settled) = tokio::sync::watch::channel(0);
     let budget = std::time::Duration::from_millis(50);
@@ -138,7 +140,7 @@ async fn a_reload_or_reconnect_waits_for_a_peer_change_in_progress() {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
     let url = "ws://127.0.0.1:9/m";
-    hub.add_peer_lending("m", url, None, None, Some(true), false).await.unwrap();
+    hub.add_peer_lending("m", url, None, None, Some(true), None, false).await.unwrap();
     let wait = std::time::Duration::from_millis(200);
 
     // A change in progress: counted, not yet saved (what `peer_add` does under the lock).
@@ -166,7 +168,9 @@ async fn a_removed_peer_is_never_started_again_by_a_reconnect_in_progress() {
     cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(true), false).await.unwrap();
+    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(true), None, false)
+        .await
+        .unwrap();
 
     // A reconnect in progress: it read the config and holds it through its start.
     let held = hub.config.read().await;
@@ -775,7 +779,9 @@ async fn every_peer_row_carries_its_group() {
     cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), None, false)
+        .await
+        .unwrap();
     let group =
         |hub: &Hub| hub.peers().into_iter().find(|p| p["name"] == "m").unwrap()["group"].clone();
     assert_eq!(group(&hub), "own");
@@ -784,4 +790,46 @@ async fn every_peer_row_carries_its_group() {
     hub.peer_by_name("m").unwrap().set_group_override(Some("own".into()));
     assert_eq!(group(&hub), "own", "the person's placing wins");
     hub.peer_by_name("m").unwrap().stop();
+}
+
+#[tokio::test]
+async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+
+    hub.add_peer_from(&json!({
+        "name": "home-vm",
+        "url": "ws://127.0.0.1:9/home-vm",
+        "vmBoundary": true,
+        "wait": false
+    }))
+    .await
+    .unwrap();
+    assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
+    assert!(hub.peer_by_name("home-vm").unwrap().vm_boundary());
+    assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], true);
+
+    hub.add_peer_from(&json!({
+        "name": "home-vm",
+        "url": "ws://127.0.0.1:9/home-vm",
+        "wait": false
+    }))
+    .await
+    .unwrap();
+    assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
+
+    hub.add_peer_from(&json!({
+        "name": "home-vm",
+        "url": "ws://127.0.0.1:9/home-vm",
+        "vmBoundary": false,
+        "wait": false
+    }))
+    .await
+    .unwrap();
+    assert!(!hub.config.read().await.peers["home-vm"].vm_boundary);
+    assert!(!hub.peer_by_name("home-vm").unwrap().vm_boundary());
+    assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], false);
+    hub.peer_by_name("home-vm").unwrap().stop();
 }

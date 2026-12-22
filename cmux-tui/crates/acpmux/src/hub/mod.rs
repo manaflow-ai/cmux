@@ -1469,7 +1469,7 @@ pub struct Hub {
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
-    pub(crate) migration_fence: migration_fence::OwnershipEpochFence,
+    pub(crate) delta_hashes: migration_fence::DeltaHashCache,
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,

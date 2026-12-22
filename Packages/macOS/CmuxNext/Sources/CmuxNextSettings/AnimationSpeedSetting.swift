@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `ui.animationSpeed` in cmux.json: "fast" (default), "normal" or "off"
 /// (plans/cmux-next/motion.md).

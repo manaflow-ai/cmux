@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextHomeEngine
+import CmuxNextHomeEngine
 
 /// The Chief's large computer pages in the pane beside Home (cmux issue 31488): one tab per conversation,
 /// each tab's route its conversation, so a relaunched tab shows the same Chief. The App registers it as the

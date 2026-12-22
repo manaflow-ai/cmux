@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Reads a verification email's codes, origin-bound line and https links
 /// (plans/cmux-next/email-verification-autofill/DESIGN.md). It reports what

@@ -1,4 +1,4 @@
-public import CmuxNextActions
+import CmuxNextActions
 
 /// The searchable text and ranking inputs of one item. Sendable, so an
 /// index can be built and searched off the main actor.

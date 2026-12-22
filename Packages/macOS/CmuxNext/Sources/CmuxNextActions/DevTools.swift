@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Developer tools (Debug Settings and other `isDebugOnly` actions) exist in
 /// DEV builds (a Debug compile, `com.cmuxterm.app.debug[.<tag>]`) and in

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Chrome enterprise policies an organization deployed for Google Chrome
 /// (plans/cmux-next/chrome-enterprise-policy-DESIGN.md). Keys are Chrome's

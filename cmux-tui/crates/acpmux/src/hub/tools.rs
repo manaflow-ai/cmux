@@ -220,7 +220,7 @@ impl Hub {
         let meta = session.meta();
         let kind = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map_err(RpcError::invalid_params)?
                 .kind
         };
@@ -302,7 +302,7 @@ impl Hub {
         let meta = session.meta();
         let kind = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map_err(RpcError::invalid_params)?
                 .kind
         };

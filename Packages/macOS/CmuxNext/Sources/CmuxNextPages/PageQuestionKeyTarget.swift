@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One pending question read by the native agent-pane owner, never a page-supplied request.
 /// The IDs identify the card; the isolated channel keeps its authentication secret separately.

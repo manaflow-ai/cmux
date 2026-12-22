@@ -809,10 +809,9 @@ impl Session {
         self.ownership_epoch_valid.store(false, Ordering::SeqCst);
     }
 
-    /// Transfer ownership to a new daemon incarnation. Epoch zero is the legacy value; every
-    /// move gets a strictly larger value, including a move retried after an abort.
+    /// Transfer ownership to a new daemon incarnation, serialized under `append_lock`.
     pub(super) fn bump_ownership_epoch(&self) -> u64 {
-        self.ownership_epoch.fetch_add(1, Ordering::SeqCst) + 1
+        super::migration_fence::bump_session_epoch_locked(self).unwrap_or(u64::MAX)
     }
 
     /// Restore an epoch observed in the durable transfer log without ever moving it backwards.

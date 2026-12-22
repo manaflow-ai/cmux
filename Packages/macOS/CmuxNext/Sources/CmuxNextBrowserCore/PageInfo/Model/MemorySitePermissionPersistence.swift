@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// In-memory persistence for tests and demos.
 public actor MemorySitePermissionPersistence: SitePermissionPersistence {
