@@ -1,6 +1,7 @@
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
+import { claudeTranscriptId } from "../../harnessStatusCardModel";
 import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
 import { gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
@@ -49,6 +50,8 @@ export type EnvironmentInput = {
   onOpenCloudEnvironment?: () => void;
   onAddCloudRepository?: (rect?: NativeInfoRect) => void;
   onOpenFolder?: (path: string) => void;
+  /// Copies the Claude Code transcript id through the native pasteboard.
+  onCopyText?: (text: string) => void;
   projectLook?: ProjectRowLook;
   /// Opens the repository's and the branch's GitHub links (the web rows' `href`).
   onOpenUrl?: (url: string) => void;
@@ -268,6 +271,18 @@ export function environmentSection(
       ...(input.screenShareNote ? { subtitle: input.screenShareNote } : {}),
     });
   }
+  const claudeSessionId = claudeTranscriptId(summary);
+  if (claudeSessionId)
+    rows.push({
+      id: "claude-session-id",
+      symbol: "doc.on.doc",
+      title: t("sessionInfo.environment.claudeSessionId"),
+      detail: claudeSessionId,
+      help: claudeSessionId,
+      ...(input.onCopyText
+        ? { action: actions.add("environment.copyClaudeSessionId", () => input.onCopyText?.(claudeSessionId)) }
+        : {}),
+    });
   if (cloudSession && input.cloudRepositoryAvailable) {
     rows.push({
       id: "cloud-default",

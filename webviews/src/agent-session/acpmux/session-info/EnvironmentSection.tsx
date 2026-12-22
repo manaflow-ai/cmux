@@ -11,10 +11,13 @@
 // repository is there, which the pane opens in the browser as it opens a reply's link, and Changes
 // opens the diff.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { claudeTranscriptId } from "../harnessStatusCardModel";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
 import { machineColor } from "../machineColor";
+import { copyTextResult } from "../conversation/clipboard";
+import { COPIED_MS } from "../conversation/copyButtonModel";
 
 import { chatMachine, type ChatPlace } from "../chatMachine";
 import { cloudV2Machine, isCloudV2Chat } from "../cloudV2";
@@ -23,6 +26,7 @@ import { chatProject } from "./chatFolders";
 import { Counts } from "../changes/Counts";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { Switch } from "../../../ui/Switch";
 import "../../../ui/controls.css";
 import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
@@ -112,6 +116,50 @@ function Row({
       >
         {content}
       </button>
+    </li>
+  );
+}
+
+function ClaudeSessionIdRow({ id, label, copiedLabel }: { id: string; label: string; copiedLabel: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+    };
+  }, []);
+  const copy = async () => {
+    const done = await copyTextResult(id);
+    if (!alive.current || !done) return;
+    window.clearTimeout(timer.current);
+    setCopied(true);
+    timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+  };
+  return (
+    <li>
+      <Tooltip /* tooltip-allow: the panel truncates the ID, show the entire value on hover. */ label={id}>
+        <Button
+          bare
+          className="acpmux-session-info-row acpmux-session-info-row--button"
+          data-action="copy-claude-session-id"
+          data-copied={copied || undefined}
+          aria-label={`${label}: ${id}`}
+          onClick={() => void copy()}
+        >
+          <Icon name="terminal" size={ROW_ICON} row fit />
+          <span className="acpmux-session-info-row__name">{label}</span>
+          <span className="acpmux-session-info-row__detail">{id}</span>
+          <span className="acpmux-session-info-row__end" aria-hidden="true">
+            <Icon name={copied ? "action.confirm" : "action.copy"} size={ROW_ICON} />
+          </span>
+          <output className="acpmux-hidden-label" aria-live="polite">
+            {copied ? copiedLabel : ""}
+          </output>
+        </Button>
+      </Tooltip>
     </li>
   );
 }
@@ -240,6 +288,7 @@ export function EnvironmentSection({
     repositoryUrl && branch
       ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
       : undefined;
+  const claudeSessionId = claudeTranscriptId(summary);
   // Save keeps a project: a chat in a scratch folder has nothing worth keeping.
   const canSave = Boolean(onSave && project);
   const handleSave = () => {
@@ -377,6 +426,14 @@ export function EnvironmentSection({
         </li>
       )}
       {screenSharingLook !== "grouped" && screenSharingRows}
+      {claudeSessionId && (
+        <ClaudeSessionIdRow
+          key={claudeSessionId}
+          id={claudeSessionId}
+          label={t("sessionInfo.environment.claudeSessionId")}
+          copiedLabel={t("turn.copied")}
+        />
+      )}
       {canUseCloudRepositories && cloudSession && (
         <>
           <li className="acpmux-session-info-row acpmux-cloud-environment-row">

@@ -440,6 +440,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           pendingCloudRepos: cloud.pendingRepos,
           onOpenFolder: props.onOpenFolder,
           onOpenUrl: props.onOpenUrl,
+          onCopyText: (text) => postNative("pane.copyText", { text }).catch(() => copyText(text)),
           onShareScreen: screenSharing.run,
           screenShareKind: screenSharing.kind,
           screenShareNote: screenSharing.note,
