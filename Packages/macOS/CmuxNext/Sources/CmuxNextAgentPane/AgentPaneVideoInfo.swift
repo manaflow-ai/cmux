@@ -12,8 +12,6 @@ import UniformTypeIdentifiers
 /// video itself, so AVFoundation reads it here, off the main actor: only the frames it asks for,
 /// never the whole file.
 nonisolated enum AgentPaneVideoInfo {
-    /// The longest side of the poster, the chip's and the bubble's tile.
-    static let posterSide = 320
     /// The longest side of a key frame: as large as a model reads a picture well, without
     /// sending a 4K frame's bytes.
     static let frameSide = 1024
@@ -126,15 +124,16 @@ nonisolated enum AgentPaneVideoInfo {
         guard isRegularFile(file) else { return nil }
         let asset = ownMedia(file)
         guard let shape = await shape(of: asset) else { return nil }
+        let targetSide = posterTargetSide(width: shape.width, height: shape.height)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: posterSide, height: posterSide)
+        generator.maximumSize = CGSize(width: targetSide, height: targetSide)
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
         // The first key frame's time, or the next when it does not decode.
         for time in frameTimes(duration: shape.seconds, count: frameCount) {
             guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)),
-                  let poster = scaled(frame.image, toFit: posterSide).flatMap(jpeg) else { continue }
+                  let poster = scaled(frame.image, toFit: targetSide).flatMap(jpeg) else { continue }
             return Info(durationMs: Int((shape.seconds * 1000).rounded()), width: shape.width, height: shape.height,
                         poster: poster.base64EncodedString(), frames: [], more: true)
         }

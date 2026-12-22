@@ -323,6 +323,11 @@ pub(crate) struct RingPipe {
 }
 
 impl RingPipe {
+    /// A nonempty ring replay precedes any new bytes in the pipe.
+    pub(super) fn live_pipe(&self) -> Option<RawFd> {
+        (!self.eof && self.read_off == self.end).then(|| self.pipe.get_ref().as_raw_fd())
+    }
+
     /// Reads from `from` on: a replacement host re-reads what its daemon did not log.
     pub(crate) fn new(
         pipe: OwnedFd,

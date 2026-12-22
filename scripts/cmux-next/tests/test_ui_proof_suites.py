@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -17,7 +19,95 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import ui_proof_suites as ups  # noqa: E402
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    suites = ups.load_suites()
+    TestSemanticPRSelection.suites = suites
+    TestWarmWebSelectionAndRecommendedBackend.suites = suites
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class TestRegistryValidation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestRegistryValidation:
+            _ensure_fork_pool()
+
+    @_fork_case("TestRegistryValidation")
     def test_shipped_suites_all_valid(self) -> None:
         suites = ups.load_suites()
         names = {s["name"] for s in suites}
@@ -32,11 +122,18 @@ class TestRegistryValidation(unittest.TestCase):
             "composer-menus",
             "composer-tables-markdown",
             "thread-minimap-rail",
+            "newtab-composer",
+            "webtheme-glass-fonts",
+            "settings-panel",
+            "diff-review",
+            "media-player",
+            "agent-session-shell",
         }
         self.assertTrue(expected.issubset(names), f"missing expected suites: {expected - names}")
         for s in suites:
             self.assertEqual(ups.problems(s), [], f"suite {s['name']} failed validation")
 
+    @_fork_case("TestRegistryValidation")
     def test_rejects_click_without_readback(self) -> None:
         suites = ups.load_suites()
         bad = json.loads(json.dumps(suites[0]))
@@ -48,6 +145,7 @@ class TestRegistryValidation(unittest.TestCase):
         self.assertTrue(any("preceded by a matching look" in e for e in errs))
         self.assertTrue(any("verified by a look" in e for e in errs))
 
+    @_fork_case("TestRegistryValidation")
     def test_rejects_invalid_fps_and_backend(self) -> None:
         suites = ups.load_suites()
         bad = json.loads(json.dumps(suites[0]))
@@ -61,8 +159,12 @@ class TestRegistryValidation(unittest.TestCase):
 class TestSemanticPRSelection(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.suites = ups.load_suites()
+        if cls is TestSemanticPRSelection:
+            _ensure_fork_pool()
+        if not getattr(cls, "suites", None):
+            cls.suites = ups.load_suites()
 
+    @_fork_case("TestSemanticPRSelection")
     def test_real_pr_81433_transcript_and_composer_shifts(self) -> None:
         # Real changed paths from cmux#81433 (commit 757b5492c20)
         files = [
@@ -92,6 +194,7 @@ class TestSemanticPRSelection(unittest.TestCase):
         self.assertEqual(len(plan["ignored_non_visual_files"]), 3)
         self.assertIn("VirtualTranscript", plan["selected"][0]["matched_symbols"])
 
+    @_fork_case("TestSemanticPRSelection")
     def test_real_pr_81373_onboarding_and_settings(self) -> None:
         # Real changed paths from cmux#81373 (commit 614e702d712)
         files = [
@@ -114,6 +217,7 @@ class TestSemanticPRSelection(unittest.TestCase):
         self.assertIn("appearance-glass", names)
         self.assertNotIn("terminal-input-120hz", names)
 
+    @_fork_case("TestSemanticPRSelection")
     def test_annotation_and_composer_selection(self) -> None:
         files = [
             "webviews/src/annotations/AnnotationOverlay.tsx",
@@ -123,6 +227,7 @@ class TestSemanticPRSelection(unittest.TestCase):
         self.assertEqual(plan["status"], "run")
         self.assertEqual([s["name"] for s in plan["selected"]], ["annotation-composer"])
 
+    @_fork_case("TestSemanticPRSelection")
     def test_terminal_and_sidebar_and_model_picker_selection(self) -> None:
         term = ups.plan_suites(
             self.suites,
@@ -144,6 +249,7 @@ class TestSemanticPRSelection(unittest.TestCase):
         )
         self.assertIn("model-picker-auth", [s["name"] for s in auth["selected"]])
 
+    @_fork_case("TestSemanticPRSelection")
     def test_zero_false_triggers_on_backend_ci_docs_and_tests(self) -> None:
         cases = [
             # Real cmux#82085 Rust test-only PR
@@ -168,6 +274,7 @@ class TestSemanticPRSelection(unittest.TestCase):
             self.assertFalse(plan["visual_required"])
             self.assertEqual(plan["selected"], [])
 
+    @_fork_case("TestSemanticPRSelection")
     def test_visual_none_in_pr_body_skips_cleanly(self) -> None:
         plan = ups.plan_suites(
             self.suites,
@@ -177,6 +284,7 @@ class TestSemanticPRSelection(unittest.TestCase):
         self.assertEqual(plan["status"], "skipped")
         self.assertIn("Visual: none", plan["skip_reason"])
 
+    @_fork_case("TestSemanticPRSelection")
     def test_explicit_suite_picker_cli_body_and_labels(self) -> None:
         # PR body explicit pick overrides non-visual skip
         plan_body = ups.plan_suites(
@@ -203,6 +311,12 @@ class TestSemanticPRSelection(unittest.TestCase):
 
 
 class TestHostWorldFixtureMaterializer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestHostWorldFixtureMaterializer:
+            _ensure_fork_pool()
+
+    @_fork_case("TestHostWorldFixtureMaterializer")
     def test_deterministic_digest_and_token_substitution(self) -> None:
         suites = {s["name"]: s for s in ups.load_suites()}
         suite = suites["annotation-composer"]
@@ -220,6 +334,12 @@ class TestHostWorldFixtureMaterializer(unittest.TestCase):
 
 
 class TestCLISubcommands(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestCLISubcommands:
+            _ensure_fork_pool()
+
+    @_fork_case("TestCLISubcommands")
     def test_cli_validate_list_plan_and_run_dry(self) -> None:
         script = str(SCRIPTS_DIR / "ui_proof_suites.py")
         val = subprocess.run([sys.executable, "-I", script, "validate", "--json"], check=True, capture_output=True, text=True)
@@ -255,6 +375,11 @@ class TestCLISubcommands(unittest.TestCase):
 
 
 class TestHostWorldFlowExecution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestHostWorldFlowExecution:
+            _ensure_fork_pool()
+
     @staticmethod
     def _load_hot_verify():
         import importlib.util
@@ -264,10 +389,11 @@ class TestHostWorldFlowExecution(unittest.TestCase):
         spec.loader.exec_module(mod)
         return mod
 
+    @_fork_case("TestHostWorldFlowExecution")
     def test_suite_to_flow_compiles_and_validates_all_seven_suites(self) -> None:
         hv = self._load_hot_verify()
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 10)
+        self.assertEqual(len(suites), 16)
         kit_valid_kinds = set(hv.STEP_KINDS) | {"click", "look", "scroll"}
         with tempfile.TemporaryDirectory() as tmp:
             for suite in suites:
@@ -294,6 +420,7 @@ class TestHostWorldFlowExecution(unittest.TestCase):
                             self.assertIn(sc["direction"], ("up", "down", "left", "right"))
                             self.assertGreaterEqual(sc["pages"], 1)
 
+    @_fork_case("TestHostWorldFlowExecution")
     def test_build_look_command_and_host_world_launch_args_match_real_hot_verify(self) -> None:
         import ui_proof_exec
         hv = self._load_hot_verify()
@@ -359,6 +486,7 @@ class TestHostWorldFlowExecution(unittest.TestCase):
                 ],
             )
 
+    @_fork_case("TestHostWorldFlowExecution")
     def test_run_execute_drives_hot_verify_packages_clip_and_fails_on_bad_receipt_or_missing_clip(self) -> None:
         script = str(SCRIPTS_DIR / "ui_proof_suites.py")
         with tempfile.TemporaryDirectory() as tmp:
@@ -434,11 +562,17 @@ class TestHostWorldFlowExecution(unittest.TestCase):
 
 
 class TestWarmWebValidationAndGalleryRefs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestWarmWebValidationAndGalleryRefs:
+            _ensure_fork_pool()
+
+    @_fork_case("TestWarmWebValidationAndGalleryRefs")
     def test_every_web_shot_gallery_entry_exists_uniquely_in_webviews(self) -> None:
         import re as _re
 
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 10)
+        self.assertEqual(len(suites), 16)
         gallery_root = REPO_ROOT / "webviews" / "src"
         gallery_texts = {
             p: p.read_text(encoding="utf-8", errors="ignore")
@@ -468,8 +602,9 @@ class TestWarmWebValidationAndGalleryRefs(unittest.TestCase):
                             f"{suite['name']}/{shot['name']}: variant {variant!r} missing in {hits[0]}",
                         )
                     checked += 1
-        self.assertGreaterEqual(checked, 20)
+        self.assertGreaterEqual(checked, 45)
 
+    @_fork_case("TestWarmWebValidationAndGalleryRefs")
     def test_rejects_invalid_web_shots(self) -> None:
         suites = {s["name"]: s for s in ups.load_suites()}
         bad = json.loads(json.dumps(suites["composer-menus"]))
@@ -493,8 +628,12 @@ class TestWarmWebValidationAndGalleryRefs(unittest.TestCase):
 class TestWarmWebSelectionAndRecommendedBackend(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.suites = ups.load_suites()
+        if cls is TestWarmWebSelectionAndRecommendedBackend:
+            _ensure_fork_pool()
+        if not getattr(cls, "suites", None):
+            cls.suites = ups.load_suites()
 
+    @_fork_case("TestWarmWebSelectionAndRecommendedBackend")
     def test_pure_webview_prs_select_new_suites_and_recommend_warm_web_daemon(self) -> None:
         # Pure-webview composer menus PR (e.g. SendMenu / followUpMode / ComposerQueue)
         menus = ups.plan_suites(
@@ -549,6 +688,105 @@ class TestWarmWebSelectionAndRecommendedBackend(unittest.TestCase):
         self.assertEqual([s["name"] for s in dual_web["selected"]], ["annotation-composer"])
         self.assertEqual(dual_web["recommended_backend"], "warm-web-daemon")
 
+        # Real PR #87524: New Tab composer keystroke lag (mixed newtab + composer + MarkdownField)
+        newtab_87524 = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/agent-session/acpmux/MarkdownField.tsx",
+                "webviews/src/agent-session/acpmux/composer/plainDocAgentText.ts",
+                "webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx",
+                "webviews/src/agent-session/acpmux/newtab/boot.ts",
+                "webviews/src/agent-session/acpmux/newtab/useComposerLift.ts",
+                "webviews/src/agent-session/acpmux/newtab/useNewTabCommand.tsx",
+                "webviews/src/agent-session/acpmux/newtab/useSteadyRows.ts",
+            ],
+            pr_title="perf(webviews): eliminate New Tab composer keystroke lag (#87524)",
+        )
+        self.assertEqual(newtab_87524["status"], "run")
+        self.assertEqual(newtab_87524["selected"][0]["name"], "newtab-composer")
+        self.assertEqual(newtab_87524["recommended_backend"], "warm-web-daemon")
+
+        # WebTheme / glass / fonts PR
+        glass = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/ui/glass/Glass.tsx",
+                "webviews/src/ui/glass/glass.css",
+                "webviews/src/theme/appTheme.ts",
+                "webviews/src/agent-session/acpmux/chatFonts/fontPack.ts",
+            ],
+            pr_title="fix(glass): sharpen WebTheme glass borders and font smoothing",
+        )
+        self.assertEqual(glass["status"], "run")
+        self.assertEqual(glass["selected"][0]["name"], "webtheme-glass-fonts")
+        self.assertEqual(glass["recommended_backend"], "warm-web-daemon")
+
+        # Settings & Keybindings panel PR
+        settings = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/pages/keybindings/KeybindingsPage.tsx",
+                "webviews/src/pages/debug-settings/DebugSettingsPage.tsx",
+            ],
+            pr_title="fix(settings): refine keybindings filter and debug settings controls",
+        )
+        self.assertEqual(settings["status"], "run")
+        self.assertEqual(settings["selected"][0]["name"], "settings-panel")
+        self.assertEqual(settings["recommended_backend"], "warm-web-daemon")
+
+        # Diff viewer / review PR
+        diff_pr = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/diff/pageBoot.ts",
+                "webviews/src/pages/diff/main.tsx",
+                "webviews/src/diff-viewer/useRenderDiff.ts",
+            ],
+            pr_title="fix(diff): eliminate split diff horizontal overflow",
+        )
+        self.assertEqual(diff_pr["status"], "run")
+        self.assertEqual(diff_pr["selected"][0]["name"], "diff-review")
+        self.assertEqual(diff_pr["recommended_backend"], "warm-web-daemon")
+
+        # Media player PR (webviews files from #87215)
+        media = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/agent-session/acpmux/chips/ReplyMedia.tsx",
+                "webviews/src/agent-session/acpmux/chips/chips.css",
+            ],
+            pr_title="fix(media): crisp Retina video posters and external scrubber",
+        )
+        self.assertEqual(media["status"], "run")
+        self.assertIn("media-player", [s["name"] for s in media["selected"]])
+        self.assertEqual(media["recommended_backend"], "warm-web-daemon")
+
+        # Agent session shell / toast PR (#87214) + transcript list PR (#87488)
+        toast = ups.plan_suites(
+            self.suites,
+            ["webviews/src/ui/notice.css"],
+            pr_title="fix(ui): keep single-line toasts with actions on one compact row (#87214)",
+        )
+        self.assertEqual(toast["status"], "run")
+        self.assertEqual(toast["selected"][0]["name"], "agent-session-shell")
+        self.assertEqual(toast["recommended_backend"], "warm-web-daemon")
+
+        transcript_87488 = ups.plan_suites(
+            self.suites,
+            [
+                "webviews/src/agent-session/acpmux/conversation/conversation.css",
+                "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+                "webviews/src/agent-session/acpmux/list/tanStackRooms.ts",
+                "webviews/src/agent-session/acpmux/transcript/rowFrames.tsx",
+                "webviews/src/ui/useChatVirtualizer.ts",
+            ],
+            pr_title="fix(transcript): eliminate sent-message fade delay and room gaps (#87488)",
+        )
+        self.assertEqual(transcript_87488["status"], "run")
+        self.assertEqual(transcript_87488["selected"][0]["name"], "transcript-scroll-120hz")
+        self.assertEqual(transcript_87488["recommended_backend"], "warm-web-daemon")
+
+    @_fork_case("TestWarmWebSelectionAndRecommendedBackend")
     def test_native_and_mixed_prs_recommend_native_or_dual(self) -> None:
         swift_sidebar = ups.plan_suites(
             self.suites,
@@ -578,6 +816,11 @@ class TestWarmWebSelectionAndRecommendedBackend(unittest.TestCase):
 
 
 class TestWarmWebDaemonExecution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestWarmWebDaemonExecution:
+            _ensure_fork_pool()
+
     def _write_fake_daemon(self, path: Path) -> None:
         # Standalone Python script emulating `bun webviews/scripts/visual-proof-daemon.ts shot ... --json`
         path.write_text(
@@ -652,6 +895,7 @@ class TestWarmWebDaemonExecution(unittest.TestCase):
             encoding="utf-8",
         )
 
+    @_fork_case("TestWarmWebDaemonExecution")
     def test_build_warm_web_shot_command_and_backend_resolution(self) -> None:
         import ui_proof_exec
 
@@ -713,6 +957,7 @@ class TestWarmWebDaemonExecution(unittest.TestCase):
         self.assertIn("--warm-gallery", argv_warm)
         self.assertIn("--auto-start", argv_warm)
 
+    @_fork_case("TestWarmWebDaemonExecution")
     def test_run_execute_warm_web_daemon_diff_proof_bundle_and_violation_propagation(self) -> None:
         script = str(SCRIPTS_DIR / "ui_proof_suites.py")
         with tempfile.TemporaryDirectory() as tmp:
@@ -823,6 +1068,9 @@ class TestWarmWebDaemonExecution(unittest.TestCase):
             self.assertEqual(slow_run["status"], "violations")
             self.assertFalse(slow_run["frame_budgets"]["within_budget"])
             self.assertIn("frame-budget-p95", slow_run["error"])
+
+
+_FORK_CLASSES.update({"TestRegistryValidation": TestRegistryValidation, "TestSemanticPRSelection": TestSemanticPRSelection, "TestHostWorldFixtureMaterializer": TestHostWorldFixtureMaterializer, "TestCLISubcommands": TestCLISubcommands, "TestHostWorldFlowExecution": TestHostWorldFlowExecution, "TestWarmWebValidationAndGalleryRefs": TestWarmWebValidationAndGalleryRefs, "TestWarmWebSelectionAndRecommendedBackend": TestWarmWebSelectionAndRecommendedBackend, "TestWarmWebDaemonExecution": TestWarmWebDaemonExecution})
 
 
 if __name__ == "__main__":

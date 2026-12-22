@@ -141,18 +141,22 @@ const callText = (command: string) =>
 export const pullRequestSourceCommand = (command: string): string => shellCommands(callText(command)).join("\n");
 
 /// Only explicit JSON title fields or a `.title` query are title evidence.
+const JQ_TITLE_RE = /(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/;
+
 function outputTitle(tool: Tool): string | undefined {
   const output = tool.output?.trim();
   if (!output) return undefined;
-  try {
-    const value: unknown = JSON.parse(output);
-    if (value && typeof value === "object" && typeof (value as { title?: unknown }).title === "string") {
-      return (value as { title: string }).title.trim() || undefined;
+  if (output.charCodeAt(0) === 123) {
+    try {
+      const value: unknown = JSON.parse(output);
+      if (value && typeof value === "object" && typeof (value as { title?: unknown }).title === "string") {
+        return (value as { title: string }).title.trim() || undefined;
+      }
+    } catch {
+      // `gh pr view --jq .title` emits a plain line rather than JSON.
     }
-  } catch {
-    // `gh pr view --jq .title` emits a plain line rather than JSON.
   }
-  if (/(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/.test(tool.command ?? "") && !output.includes("\n")) return output;
+  if (tool.command && JQ_TITLE_RE.test(tool.command) && output.indexOf("\n") < 0) return output;
   return undefined;
 }
 
@@ -184,9 +188,9 @@ function callTarget(rest: string): { ref: Ref; number: number } | undefined {
       if (!word.includes("=") && !SWITCHES.has(word)) index++;
       continue;
     }
-    const url = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).exec(word);
+    const url = QUOTED_PR_URL.exec(word);
     if (url) return { ref: { kind: "full", repo: url[1]! }, number: Number(url[2]) };
-    const issue = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).exec(word);
+    const issue = QUOTED_ISSUE_URL.exec(word);
     if (issue) return { ref: { kind: "full", repo: issue[1]! }, number: Number(issue[2]) };
     const ref = OWNER_REPO_REF.exec(word);
     if (ref) return { ref: { kind: "full", repo: `${ref[1]}/${ref[2]}` }, number: Number(ref[3]) };

@@ -17,7 +17,7 @@ tokio = ["dep:tokio", "cmux-deadline/tokio"]
 [dependencies]
 cmux-deadline.workspace = true
 serde = { workspace = true, features = ["derive"] }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "time"], optional = true }
 tracing = "0.1"
 
 [dev-dependencies]
@@ -25,4 +25,4 @@ serde_json.workspace = true
 # span-locations: a finding's line number comes from its span.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "test-util", "time"] }

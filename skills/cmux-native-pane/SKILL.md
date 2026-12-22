@@ -1,6 +1,6 @@
 ---
 name: cmux-native-pane
-description: "Build a native macOS app (a SwiftUI or AppKit view) and show it live in a cmux pane: the pane SDK that matches this cmux, scaffold, build, sign, open, iterate. Use for a macOS app, native app, Swift view, or AppKit or SwiftUI in a cmux pane or tab. Not for a web or HTML panel."
+description: "Build a native macOS app (a SwiftUI or AppKit view) and show it live in a cmux pane: the pane SDK that matches this cmux, scaffold, build, sign, open, iterate. Use for a cmux helper app, the helper SDK (CmuxRemoteLayerKit, remote layer), embedding an app as a tab or pane, a native app, Swift view, or AppKit or SwiftUI in a cmux pane or tab. Not for a web or HTML panel."
 cmux-managed: true
 ---
 
@@ -437,5 +437,23 @@ Views:
 - **Title and changes.** `helper.setTitle("...")` names the tab. After a change
   no input caused (a timer, finished work), call `helper.contentDidChange()` so
   the accessibility tree and caret follow.
+- **Keep it cheap.** Every main-thread wake sends cmux a frame signal, and
+  nothing tells the app its tab is hidden: no repeating timers or polling on
+  the main thread, stop animations when nothing changes, and stop work in
+  `helper.onConnection = { connected in ... }` when it is false. Call
+  `helper.run()` before loading data. `helper.cmux.call` opens a connection
+  and `helper.cmux.run` starts a process each time: never in a draw, a timer
+  or a per-item loop; use one `cmux.events` stream and notify once per real
+  change. Details: the SDK's `PROTOCOL.md`, "Performance".
 - **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
   starts another copy.
+
+## Performance and functionality
+
+- Draw only when visible and dirty. Pause display links and timers when hidden.
+  Sleep between events when idle. Bound caches and release old frames on resize.
+- Honor each resize fence. Draw, attach the fence, commit and flush, then send
+  `resized`. If you cannot commit in time, release it and send `fenceReleased`.
+- Answer `ping` on the main thread with `ack` and the same `seq` within 3 seconds,
+  even when hidden. On `quit` or EOF, stop work and exit cleanly within 2 seconds.
+- Run `cmux helper doctor` to check the helper before handing it off.

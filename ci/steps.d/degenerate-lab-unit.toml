@@ -1,0 +1,23 @@
+# cmux-next-degenerate-lab.yml's PR unit test suite (scripts/cmux-next/degenerate-lab/test_lab.py).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/cmux-next-degenerate-lab.yml
+# so the step-table linux job runs it directly in <1s without spawning plan/run/report jobs on PRs.
+[step.degenerate-lab-unit]
+job = "linux"
+# reads_diff = false: pure-tree unit tests of scripts/cmux-next/degenerate-lab; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "Degenerate lab unit tests"
+about = "python3 -I scripts/cmux-next/degenerate-lab/test_lab.py (cmux-next-degenerate-lab.yml)"
+inputs = [
+  "ci/steps.d/degenerate-lab-unit.toml",
+  "scripts/cmux-next/degenerate-lab/**",
+  "webviews/bench/degenerate-chat-frames.bench.ts",
+  ".github/workflows/cmux-next-degenerate-lab.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+python3 -I scripts/cmux-next/degenerate-lab/test_lab.py
+'''

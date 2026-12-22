@@ -388,6 +388,7 @@ const PREFERENCES: &[Preference] = &[
     ),
     // General
     pref(&["appearance", "mode"], Read::Text("appearanceMode", Map::Same)),
+    pref(&["app", "appIcon"], Read::Text("appIconMode", Map::Same)),
     pref(&["app", "language"], Read::Text("appLanguage", Map::Same)),
     pref(
         &["workspaces", "newPlacement"],

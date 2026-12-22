@@ -4,6 +4,7 @@ use crate::{Error, Result};
 pub type ChunkId = [u8; 32];
 
 const ID_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk id key";
+#[cfg(any(test, feature = "seal"))]
 const SEAL_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk seal key";
 
 /// A pair's two bundle keys, derived from a secret only the pair's two ends hold (for the phone
@@ -11,6 +12,7 @@ const SEAL_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk seal key";
 #[derive(Clone)]
 pub struct PairKey {
     id: [u8; 32],
+    #[cfg(any(test, feature = "seal"))]
     seal: [u8; 32],
 }
 
@@ -19,6 +21,7 @@ impl PairKey {
     pub fn derive(secret: &[u8]) -> Self {
         Self {
             id: blake3::derive_key(ID_CONTEXT, secret),
+            #[cfg(any(test, feature = "seal"))]
             seal: blake3::derive_key(SEAL_CONTEXT, secret),
         }
     }
@@ -32,6 +35,7 @@ impl PairKey {
         blake3::Hasher::new_keyed(&self.id)
     }
 
+    #[cfg(feature = "seal")]
     pub(crate) fn seal_key(&self) -> &[u8; 32] {
         &self.seal
     }

@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave13.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 13 false-hit closures and doc/fixture ignores across ci/steps.d/; run python3 tests/test_ci_step_results_wave13.py after editing ci/steps.d/."

@@ -284,7 +284,7 @@ impl Hub {
     /// Sends the cards orphaned tasks owe (module docs) on each local close or delete, at the
     /// start and after a lag. Ends when the hub's event channel closes or the hub is dropped.
     pub(super) fn watch_orphans(self: &Arc<Self>) {
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         // The start's pass runs before the hub is handed out: a card a crash left owed.
         self.send_owed_cards(true);
         let hub = Arc::downgrade(self);

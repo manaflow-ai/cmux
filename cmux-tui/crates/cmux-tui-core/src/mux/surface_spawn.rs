@@ -2,6 +2,10 @@
 
 use super::*;
 
+// A sibling of this module (`mux.rs` is past its line budget).
+#[path = "unhosted_browsers.rs"]
+mod unhosted_browsers;
+
 impl Mux {
     pub(super) fn spawn_surface_in_workspace(
         self: &Arc<Self>,
@@ -587,6 +591,11 @@ impl Mux {
             .context("browser surface omitted its public tab identity")?
             .tab_id
             .clone();
+        // No provider will ever start it and the app is here: the app draws it, from its first
+        // `tab-added` (an empty pane otherwise, `unhosted_browsers`). Its bootstrap then skips it.
+        if let Err(error) = self.host_unhosted_browser_in_frontend(&surface) {
+            eprintln!("cmux: a new browser tab stays the daemon's: {error:#}");
+        }
         self.start_browser_bootstrap(
             surface.clone(),
             BrowserBootstrap::Provider { tab_id, url },

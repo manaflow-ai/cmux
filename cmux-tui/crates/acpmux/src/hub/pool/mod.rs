@@ -471,8 +471,14 @@ impl Drop for ReaperClaim<'_> {
 pub(super) fn key_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeMap<&str, &str> {
+    // Chief captures the browser workspace in its MCP server at
+    // launch. A warm server cannot be retargeted when it is claimed.
+    let chief = env.contains_key(crate::config::chief_builtins::APP_ROUTE);
     env.iter()
-        .filter(|(k, _)| !crate::session_env::POOL_KEY_IGNORES.contains(&k.as_str()))
+        .filter(|(k, _)| {
+            (chief && k.as_str() == "CMUX_WORKSPACE_ID")
+                || !crate::session_env::POOL_KEY_IGNORES.contains(&k.as_str())
+        })
         // The session manifest's markers are the session's, not its launch's (`session_manifest.rs`).
         .filter(|(k, _)| {
             k.as_str() != crate::session_manifest::RECORDED_ENV

@@ -17,7 +17,6 @@ testing = ["dep:rcgen"]
 
 [dependencies]
 cmux-egress.workspace = true
-anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
 bytes.workspace = true
@@ -28,6 +27,8 @@ cmux-transport.workspace = true
 cmux-wg.workspace = true
 # One deflate stream over a channel's messages (src/stream_deflate.rs).
 flate2.workspace = true
+# One zstd stream over an acpmux channel's messages, 16 MiB window (src/stream_zstd.rs).
+zstd.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 reqwest.workspace = true

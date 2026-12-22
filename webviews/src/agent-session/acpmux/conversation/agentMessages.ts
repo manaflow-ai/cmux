@@ -26,16 +26,30 @@ export type AgentMessage = {
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 /// The message a tool call sends, or nil for every other call.
+const OPTCHAT_TELL_RE = /^(?:optchat\.)?tell$/;
+const SEND_MESSAGE_RE = /^(?:run\s+)?send[ _]?message$/i;
+const SEND_TO_SESSION_RE = /^(?:(?:mcp__)?cmux-sessions(?:__|\.))?send_to_session$/;
+const ACPMUX_SEND_RE = /^(?:cmux\.)?acpmux_send$/;
+
 export function agentMessage(tool: Tool): AgentMessage | undefined {
   if (tool.command) return commandMessage(tool.command);
-  const input = parseInput(tool.inputSummary);
+  const title = tool.title.trim();
   const chief = mcpCall(tool);
+  let parsedInput: Record<string, unknown> | undefined;
+  let parsedReady = false;
+  const getInput = () => {
+    if (!parsedReady) {
+      parsedReady = true;
+      parsedInput = parseInput(tool.inputSummary);
+    }
+    return parsedInput;
+  };
   const tell = chief
     ? chief.server === "optchat" && chief.tool === "tell"
       ? chief.args
       : undefined
-    : /^(?:optchat\.)?tell$/.test(tool.title.trim())
-      ? input
+    : OPTCHAT_TELL_RE.test(title)
+      ? getInput()
       : undefined;
   if (tell && typeof tell === "object" && !Array.isArray(tell)) {
     const args = tell as Record<string, unknown>;
@@ -45,50 +59,59 @@ export function agentMessage(tool: Tool): AgentMessage | undefined {
   // Claude Code's `SendMessage` and Antigravity's `send_message` (whose live ACP title is
   // `Run send_message`), by exact name: an MCP tool such as `mcp__gmail__send_message` is not a
   // message to an agent.
-  if (input && /^(?:run\s+)?send[ _]?message$/i.test(tool.title.trim())) {
-    const to =
-      typeof input.to === "string"
-        ? input.to
-        : typeof input.Recipient === "string"
-          ? input.Recipient
-          : typeof input.recipient === "string"
-            ? input.recipient
-            : undefined;
-    if (to !== undefined) {
-      const body = input.message ?? input.Message ?? input.summary ?? input.content;
-      const text = typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body, null, 2);
-      return {
-        channel: "agent",
-        to,
-        ...(tool.recipient ? { toName: tool.recipient } : {}),
-        text: oneMessage(text),
-      };
+  if (SEND_MESSAGE_RE.test(title)) {
+    const input = getInput();
+    if (input) {
+      const to =
+        typeof input.to === "string"
+          ? input.to
+          : typeof input.Recipient === "string"
+            ? input.Recipient
+            : typeof input.recipient === "string"
+              ? input.recipient
+              : undefined;
+      if (to !== undefined) {
+        const body = input.message ?? input.Message ?? input.summary ?? input.content;
+        const text = typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body, null, 2);
+        return {
+          channel: "agent",
+          to,
+          ...(tool.recipient ? { toName: tool.recipient } : {}),
+          text: oneMessage(text),
+        };
+      }
     }
   }
   // The cmux-sessions MCP server's message to a chat (session_mcp.rs, #21858), as a harness names
   // an MCP tool: `mcp__cmux-sessions__send_to_session`, `cmux-sessions.send_to_session` or bare.
-  if (
-    input &&
-    /^(?:(?:mcp__)?cmux-sessions(?:__|\.))?send_to_session$/.test(tool.title.trim()) &&
-    typeof input.session === "string"
-  )
-    return { channel: "agent", to: input.session, text: oneMessage(typeof input.text === "string" ? input.text : "") };
+  if (SEND_TO_SESSION_RE.test(title)) {
+    const input = getInput();
+    if (input && typeof input.session === "string") {
+      return {
+        channel: "agent",
+        to: input.session,
+        text: oneMessage(typeof input.text === "string" ? input.text : ""),
+      };
+    }
+  }
   // The acpmux MCP server's send (acpmux_mcp.rs): `acpmux_send` behind the cmux server
   // (`mcp__cmux__acpmux_send`, Codex's `{server: "cmux", tool: "acpmux_send"}`), `send` on the
   // acpmux server itself, or the tool's bare or dotted name.
-  const acpmux = acpmuxSendArgs(tool);
+  const acpmux = acpmuxSendArgs(chief, title, getInput);
   if (acpmux && typeof acpmux.to === "string" && acpmux.to.trim())
     return {
       channel: "agent",
       to: acpmux.to.trim(),
       text: oneMessage(typeof acpmux.text === "string" ? acpmux.text : ""),
     };
-  const team = acpmuxTeamMessage(tool);
-  if (team) return team;
+  if (chief) {
+    const team = acpmuxTeamMessage(tool, chief);
+    if (team) return team;
+  }
   // A file tool that creates or appends to a message in a mailbox. A rewrite of an existing
   // file is an edit, whatever folder it is in.
-  const diffs = tool.diffs ?? [];
-  if (diffs.length === 1) {
+  const diffs = tool.diffs;
+  if (diffs && diffs.length === 1) {
     const diff = diffs[0]!;
     const to = mailboxRecipient(diff.path);
     const before = diff.oldText ?? "";
@@ -98,8 +121,11 @@ export function agentMessage(tool: Tool): AgentMessage | undefined {
   return undefined;
 }
 
-function acpmuxSendArgs(tool: Tool): Record<string, unknown> | undefined {
-  const call = mcpCall(tool);
+function acpmuxSendArgs(
+  call: ReturnType<typeof mcpCall>,
+  title: string,
+  getInput: () => Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
   if (call) {
     const named =
       (call.server === "cmux" && call.tool === "acpmux_send") || (call.server === "acpmux" && call.tool === "send");
@@ -107,7 +133,7 @@ function acpmuxSendArgs(tool: Tool): Record<string, unknown> | undefined {
       ? (call.args as Record<string, unknown>)
       : undefined;
   }
-  return /^(?:cmux\.)?acpmux_send$/.test(tool.title.trim()) ? parseInput(tool.inputSummary) : undefined;
+  return ACPMUX_SEND_RE.test(title) ? getInput() : undefined;
 }
 
 /// The acpmux MCP server's other two messages (acpmux_mcp.rs): `team_send` `{to, body}` to a team
@@ -115,8 +141,7 @@ function acpmuxSendArgs(tool: Tool): Record<string, unknown> | undefined {
 /// names its recipient only in its JSON result (`sessionId`); most harnesses keep the text ("Sent
 /// into thread …"), so the recipient falls back to the sender a `from:<sender>[/pr:N]` thread
 /// names, else the thread (`pr:N`, `topic:T`) (hub/inbox.rs `thread_key`).
-function acpmuxTeamMessage(tool: Tool): AgentMessage | undefined {
-  const call = mcpCall(tool);
+function acpmuxTeamMessage(tool: Tool, call: ReturnType<typeof mcpCall>): AgentMessage | undefined {
   if (call?.server !== "acpmux" || !call.args || typeof call.args !== "object" || Array.isArray(call.args))
     return undefined;
   const args = call.args as Record<string, unknown>;
@@ -139,6 +164,14 @@ function acpmuxTeamMessage(tool: Tool): AgentMessage | undefined {
 
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
+  let i = 0;
+  const len = summary.length;
+  while (i < len) {
+    const c = summary.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
   try {
     const value = JSON.parse(summary);
     return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
@@ -147,11 +180,14 @@ function parseInput(summary: string | undefined): Record<string, unknown> | unde
   }
 }
 
+const MAILBOX_RE = /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/;
+
 /// The recipient of a coordinator mailbox, `coordinator-inbox/<name>.jsonl`, the one mailbox
 /// convention agents write. Any other folder named inbox (`first-party-apps/inbox/strings/`,
 /// `src/inbox/reducer.ts`) holds source files.
 export function mailboxRecipient(path: string): string | undefined {
-  return /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/.exec(path)?.[1];
+  if (!path.includes("coordinator-inbox/")) return undefined;
+  return MAILBOX_RE.exec(path)?.[1];
 }
 
 /// Steps that only set up the shell (`cd x && tell-coordinator …`). Any other step does work of
@@ -178,8 +214,18 @@ export function commandMessage(command: string): AgentMessage | undefined {
 const commandMessages = new Map<string, AgentMessage | null>();
 
 function readCommandMessage(command: string): AgentMessage | undefined {
-  const heredoc = heredocBody(command);
-  const steps = shellStepParts(withoutHeredoc(command)).map(({ text, pipesNext }) => {
+  if (
+    !command.includes("tell-coordinator") &&
+    !command.includes("cmux") &&
+    !command.includes("coordinator-inbox") &&
+    !command.includes("'") &&
+    !command.includes('"') &&
+    !command.includes("\\")
+  ) {
+    return undefined;
+  }
+  const { body: heredoc, stripped } = splitHeredoc(command);
+  const steps = shellStepParts(stripped).map(({ text, pipesNext }) => {
     const { words, redirects } = parseStep(text);
     // `CMUX_TAG=x scripts/cmux-debug-cli.sh send …`: assignments before the program are not it.
     const program = words.findIndex((word) => !/^\w+=/.test(word));
@@ -303,13 +349,45 @@ export function messageDelivery(
 /// message was not delivered" is the message, not its receipt) and without the recipient's name
 /// after "to" (a session named `undelivered` is not a failure). Only whole lines and the name are
 /// cut, so a short message ("not") never erases the receipt's words.
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const TO_STRIP_CACHE = new Map<string, RegExp>();
+const SENT_LINE_RE = /^\s*sent (queued|held|delivered|steered) id=\S* to=/;
+const OUTCOME_LINE_RE = /^\s*outcome\s*:\s*(queued|done|noop|refused)\b/i;
+const ERROR_LINE_RE = /^\s*(?:error|failed|failure)\b/im;
+const UNDELIVERED_RE =
+  /(?:\bnot|\bnever|n['’]t)\s+(?:be\s+|been\s+)?(?:delivered|sent|queued)\b|\bfailed to (?:deliver|send|queue)\b|(?<![\w-])undeliver(?:able|ed)?(?![\w-])/i;
+const QUEUED_WORD_RE = /\bqueued\b/i;
+const STEERED_LINE_RE = /^\s*steered\s*$/im;
+const DELIVERED_WORD_RE = /\bdelivered\b/i;
+
+function hasNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 0x7f) return true;
+  }
+  return false;
+}
+
+function toStripRegex(target: string): RegExp {
+  let re = TO_STRIP_CACHE.get(target);
+  if (!re) {
+    re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
+    if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
+    TO_STRIP_CACHE.set(target, re);
+  }
+  return re;
+}
+
 function receiptWords(text: string, message?: Pick<AgentMessage, "text" | "to">): string {
   let rest = text.trim();
   const echoed = message?.text.trim();
   if (echoed && (rest === echoed || rest.startsWith(`${echoed}\n`))) rest = rest.slice(echoed.length).trim();
   const to = message?.to?.trim();
-  if (to)
-    rest = rest.replace(new RegExp(`\\bto\\s+${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"), "to");
+  if (to && rest.length >= to.length + 3) {
+    const lowerRest = rest.toLowerCase();
+    if (lowerRest.includes("to") && (hasNonAscii(to) || lowerRest.includes(to.toLowerCase()))) {
+      rest = rest.replace(toStripRegex(to), "to");
+    }
+  }
   return rest;
 }
 
@@ -317,25 +395,20 @@ function receiptWords(text: string, message?: Pick<AgentMessage, "text" | "to">)
 function deliveryWords(text: string): Delivery {
   // `acpmux send`'s stable first line, `sent STATE id=ID to=TARGET`: its state alone, so a
   // recipient named like a failure word is never read as one.
-  const sent = /^\s*sent (queued|held|delivered|steered) id=\S* to=/.exec(text)?.[1];
+  const sent = SENT_LINE_RE.exec(text)?.[1];
   if (sent) return sent === "queued" || sent === "held" ? "queued" : "delivered";
   // Chief's tell tool returns a plain-text outcome rather than JSON. Refusals are
   // successful tool calls at the transport layer, so the generic empty-output
   // fallback would otherwise label a cancelled or deleted agent as Sent.
-  const outcome = /^\s*outcome\s*:\s*(queued|done|noop|refused)\b/i.exec(text)?.[1]?.toLowerCase();
+  const outcome = OUTCOME_LINE_RE.exec(text)?.[1]?.toLowerCase();
   if (outcome === "refused") return "failed";
   if (outcome === "queued") return "queued";
   if (outcome === "done" || outcome === "noop") return "sent";
-  if (/^\s*(?:error|failed|failure)\b/im.test(text)) return "failed";
+  if (ERROR_LINE_RE.test(text)) return "failed";
   // "could not be delivered", "wasn't delivered", "failed to deliver", "undeliverable".
-  if (
-    /(?:\bnot|\bnever|n['’]t)\s+(?:be\s+|been\s+)?(?:delivered|sent|queued)\b|\bfailed to (?:deliver|send|queue)\b|(?<![\w-])undeliver(?:able|ed)?(?![\w-])/i.test(
-      text,
-    )
-  )
-    return "failed";
-  if (/\bqueued\b/i.test(text)) return "queued";
-  if (/^\s*steered\s*$/im.test(text) || /\bdelivered\b/i.test(text)) return "delivered";
+  if (UNDELIVERED_RE.test(text)) return "failed";
+  if (QUEUED_WORD_RE.test(text)) return "queued";
+  if (STEERED_LINE_RE.test(text) || DELIVERED_WORD_RE.test(text)) return "delivered";
   return "sent";
 }
 
@@ -377,22 +450,51 @@ function parseJson(text: string): unknown {
 
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n/;
 
-/// The body of the command's first here-document (`<<'EOF' … EOF`).
-function heredocBody(command: string): string | undefined {
-  const start = HEREDOC.exec(command);
-  if (!start) return undefined;
-  const body = command.slice(start.index + start[0].length);
-  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(body);
-  return end ? body.slice(0, end.index) : body;
+function findHeredocEnd(command: string, from: number, delimiter: string): { start: number; end: number } | undefined {
+  const len = command.length;
+  const dLen = delimiter.length;
+  let lineStart = from;
+  while (lineStart <= len) {
+    const nl = command.indexOf("\n", lineStart);
+    const lineEnd = nl === -1 ? len : nl;
+    if (lineEnd - lineStart >= dLen) {
+      let s = lineStart;
+      while (s < lineEnd) {
+        const c = command.charCodeAt(s);
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
+        s += 1;
+      }
+      let e = lineEnd;
+      while (e > s) {
+        const c = command.charCodeAt(e - 1);
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
+        e -= 1;
+      }
+      if (e - s === dLen && command.startsWith(delimiter, s)) {
+        return { start: lineStart, end: lineEnd };
+      }
+    }
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  return undefined;
 }
 
-/// The command with its here-document's body cut, so the body's lines are not read as steps.
-function withoutHeredoc(command: string): string {
+/// Splits the command's first here-document (`<<'EOF' … EOF`) into its body and the command with
+/// that body cut out in one pass so the body's lines are not read as shell steps.
+function splitHeredoc(command: string): { body: string | undefined; stripped: string } {
+  if (!command.includes("<<")) return { body: undefined, stripped: command };
   const start = HEREDOC.exec(command);
-  if (!start) return command;
-  const rest = command.slice(start.index + start[0].length);
-  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(rest);
-  return command.slice(0, start.index + start[0].length) + (end ? rest.slice(end.index + end[0].length) : "");
+  if (!start) return { body: undefined, stripped: command };
+  const bodyStart = start.index + start[0].length;
+  const end = findHeredocEnd(command, bodyStart, start[2]!);
+  if (!end) {
+    return { body: command.slice(bodyStart), stripped: command.slice(0, bodyStart) };
+  }
+  return {
+    body: command.slice(bodyStart, end.start),
+    stripped: command.slice(0, bodyStart) + command.slice(end.end),
+  };
 }
 
 /// A command line's steps, split at `&&`, `||`, `|`, `&`, `;` and line breaks outside quotes.
@@ -404,33 +506,39 @@ export function shellSteps(command: string): string[] {
 /// The steps, each with whether it pipes into the next (`|`, not `||`).
 function shellStepParts(command: string): { text: string; pipesNext: boolean }[] {
   const steps: { text: string; pipesNext: boolean }[] = [];
-  let step = "";
-  let quote: "'" | '"' | undefined;
-  for (let index = 0; index < command.length; index++) {
-    const char = command[index]!;
-    if (quote) {
-      step += char;
-      if (char === quote) quote = undefined;
-      else if (char === "\\" && quote === '"' && index + 1 < command.length) step += command[++index];
+  const len = command.length;
+  let stepStart = 0;
+  let quote = 0;
+  for (let index = 0; index < len; index += 1) {
+    const code = command.charCodeAt(index);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      else if (code === 92 && quote === 34 && index + 1 < len) index += 1;
       continue;
     }
-    if (char === "\\") {
-      step += char + (command[++index] ?? "");
+    if (code === 92) {
+      if (index + 1 < len) index += 1;
       continue;
     }
-    if (char === "'" || char === '"') quote = char;
-    const redirect = char === "&" && (command[index - 1] === ">" || command[index + 1] === ">");
-    if (char === ";" || char === "\n" || char === "|" || (char === "&" && !redirect)) {
-      const doubled = command[index + 1] === char;
-      if (doubled) index++;
-      steps.push({ text: step.trim(), pipesNext: char === "|" && !doubled });
-      step = "";
+    if (code === 39 || code === 34) {
+      quote = code;
       continue;
     }
-    step += char;
+    const redirect =
+      code === 38 &&
+      ((index > 0 && command.charCodeAt(index - 1) === 62) ||
+        (index + 1 < len && command.charCodeAt(index + 1) === 62));
+    if (code === 59 || code === 10 || code === 124 || (code === 38 && !redirect)) {
+      const doubled = index + 1 < len && command.charCodeAt(index + 1) === code;
+      const text = command.slice(stepStart, index).trim();
+      if (text) steps.push({ text, pipesNext: code === 124 && !doubled });
+      if (doubled) index += 1;
+      stepStart = index + 1;
+    }
   }
-  steps.push({ text: step.trim(), pipesNext: false });
-  return steps.filter((part) => part.text);
+  const tail = command.slice(stepStart).trim();
+  if (tail) steps.push({ text: tail, pipesNext: false });
+  return steps;
 }
 
 /// What `echo` or `printf` prints, when the step is one.

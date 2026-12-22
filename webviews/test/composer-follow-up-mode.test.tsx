@@ -9,7 +9,6 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { followUpSteers, readFollowUpMode, returnQueues } from "../src/agent-session/acpmux/followUpMode";
-import { translate } from "../src/agent-session/acpmux/i18n";
 import { annotationComposer } from "../src/agent-session/acpmux/annotations/annotationModel";
 import { assistant, noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
@@ -236,17 +235,17 @@ test("Follow-Up Messages set to Queue leaves an idle chat's Return alone", async
   expect(sent).toEqual([{ text: "Add retries", steer: true }]);
 });
 
-test("running turn with an existing queued prompt: plain Return and Send queue FIFO instead of shooting above", async () => {
+test("running turn with an existing queued prompt: plain Return queues FIFO and Command-Return still steers", async () => {
   const queued = [{ id: "q-1", prompt: "First follow-up" }];
   const { field, sent } = await composer(chat(true, true, { queue: queued }), "Second follow-up");
   const send = host.querySelector<HTMLButtonElement>("button.acpmux-send")!;
-  expect(send.title).toBe(translate("composer.queueTooltip"));
+  expect(send.title).toBe("↵ queue · ⌘↵ steer");
   await press(field, {});
   expect(sent).toEqual([{ text: "Second follow-up", steer: false }]);
 
   const next = await composer(chat(true, true, { queue: queued }), "Third follow-up");
   await press(next.field, { metaKey: true });
-  expect(next.sent).toEqual([{ text: "Third follow-up", steer: false }]);
+  expect(next.sent).toEqual([{ text: "Third follow-up", steer: true }]);
 });
 
 test("running turn with only non-own (agent) queue entries still steers on plain Return", async () => {
@@ -280,19 +279,23 @@ test("Follow-Up Messages set to Queue with non-empty ownQueue: Return queues FIF
   ]);
 });
 
-test("actively streaming assistant reply: Return and annotation send queue after the turn, then Return steers once streaming ends", async () => {
+test("actively streaming assistant reply: default steer mode keeps Return and annotation send steering while Command-Return queues", async () => {
   const streamingRows = [
     user("Check freeze", 1),
     { ...assistant("Froze immediately on exit with **0 µs guest CPU over", 2), streaming: true },
   ];
   const snap = chat(true, true, { rows: streamingRows });
-  const { field, sent } = await composer(snap, "Follow up after reply");
+  const { field, sent } = await composer(snap, "Steer mid-stream");
   const send = host.querySelector<HTMLButtonElement>("button.acpmux-send")!;
-  expect(send.title).toBe(translate("composer.queueTooltip"));
+  expect(send.title).toBe("↩ steer · ⌘↩ queue");
   await press(field, {});
-  expect(sent).toEqual([{ text: "Follow up after reply", steer: false }]);
+  expect(sent).toEqual([{ text: "Steer mid-stream", steer: true }]);
 
-  // Sending an annotation while the assistant is streaming text also queues after the turn.
+  const queued = await composer(chat(true, true, { rows: streamingRows }), "Queue explicitly");
+  await press(queued.field, { metaKey: true });
+  expect(queued.sent).toEqual([{ text: "Queue explicitly", steer: false }]);
+
+  // Sending an annotation in default steer mode steers even when the composer draft is empty.
   const annSnap = chat(true, true, { rows: streamingRows });
   const ann = await composer(annSnap, "");
   let taken = false;
@@ -313,12 +316,16 @@ test("actively streaming assistant reply: Return and annotation send queue after
   });
   expect(taken).toBe(true);
   expect(ann.sent.length).toBe(1);
-  expect(ann.sent[0]!.steer).toBe(false);
+  expect(ann.sent[0]!.steer).toBe(true);
   expect(ann.sent[0]!.text).toContain("0 ms Exec-Exit Boundary Freeze");
 
-  // Once streaming finishes (e.g. agent moved on to a tool call), plain Return steers again.
-  const toolRows = [user("Check freeze", 1), { ...assistant("Let me check the logs.", 2), streaming: false }];
-  const after = await composer(chat(true, true, { rows: toolRows }), "Steer during tool");
-  await press(after.field, {});
-  expect(after.sent).toEqual([{ text: "Steer during tool", steer: true }]);
+  // In explicit queue mode, Return and annotation send still queue while Command-Return steers.
+  setComposerSettings({ followUpMode: "queue" });
+  const qSnap = chat(true, true, { rows: streamingRows });
+  const qComposer = await composer(qSnap, "Queue in queue mode");
+  await press(qComposer.field, {});
+  expect(qComposer.sent).toEqual([{ text: "Queue in queue mode", steer: false }]);
+  const qSteer = await composer(chat(true, true, { rows: streamingRows }), "Steer in queue mode");
+  await press(qSteer.field, { metaKey: true });
+  expect(qSteer.sent).toEqual([{ text: "Steer in queue mode", steer: true }]);
 });

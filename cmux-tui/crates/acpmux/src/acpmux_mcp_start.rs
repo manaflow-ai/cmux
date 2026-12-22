@@ -274,9 +274,19 @@ async fn machine_start(args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    let cmux = crate::login_env::cmux_cli();
+    let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = cmux_process::Command::new(cmux);
-    command.args(&argv).envs(crate::tool_env::scoped());
+    let mut pins = crate::tool_env::chief_app_args().peekable();
+    if crate::tool_env::var("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.is_empty()) {
+        if pins.peek().is_none() {
+            return error_result("the Chief owner app is unavailable".into());
+        }
+        // Older CLIs cannot interpret this as a headless VM action.
+        command.args(pins).args(["vm", "--require-app-socket"]).args(argv.iter().skip(1));
+    } else {
+        command.args(&argv);
+    }
+    crate::tool_env::bounded_child(&mut command);
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {
         Ok(out) => {
             let record = serde_json::from_str::<Value>(out.trim()).unwrap_or(json!({}));
@@ -327,7 +337,7 @@ async fn run_cli(
     // The chat's env, caller token included, as its own shell's `acpmux` would have: in the
     // daemon's gateway it is the request's scope, which a child does not inherit.
     let mut command = me.process_command(argv);
-    command.envs(crate::tool_env::scoped());
+    crate::tool_env::bounded_child(&mut command);
     // In the chat's folder, as its own shell's `acpmux` runs: in the daemon's gateway the
     // process folder is the daemon's state directory, which a `new` with no folder took as its
     // own (sessions in `~/.acpmux`, a trust card for it).

@@ -63,6 +63,7 @@ mod steer;
 mod transcript;
 mod turn_actions;
 mod turns;
+mod usage_limit_hold;
 mod wakes;
 mod watches;
 pub use reaction_wake::{JudgeAsk, ReactionJudge};
@@ -871,6 +872,7 @@ impl Queued {
                 requires_approval: true
             } | Source::ReplyCheck {
                 requires_approval: true,
+                ..
             } | Source::Resume {
                 requires_approval: true,
                 ..
@@ -904,8 +906,12 @@ enum Source {
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
-    /// A retry preserves the original request's permission floor.
-    ReplyCheck { requires_approval: bool },
+    /// A reply check is still work for the same messages, including
+    /// their original permission floor.
+    ReplyCheck {
+        answers: Vec<String>,
+        requires_approval: bool,
+    },
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub
@@ -919,6 +925,7 @@ enum Source {
     /// The note that resumes a turn a host stop cut (`HostState::resumes`),
     /// with the cut messages' full text for the turn's prompt.
     Resume {
+        answers: Vec<String>,
         remote: bool,
         requires_approval: bool,
         cut: Vec<String>,
@@ -973,6 +980,7 @@ pub struct Brain {
     handled: u64,
     queue: VecDeque<Queued>,
     last_arrival: u64,
+    usage_limit_hold_arrival: u64,
     phase: Phase,
     agents_up: bool,
     /// The new link can be ready before the old worker reports its cut.
@@ -1250,10 +1258,6 @@ pub struct Brain {
     /// None when the Chief is not in it (its messages are not read), else
     /// each participant and whether it is a person.
     side_member: HashMap<String, Option<HashMap<String, bool>>>,
-    /// The thread a reply to a waking group message goes into, by message
-    /// id: `(thread_root, parent)` (`membership::thread_target`). In memory
-    /// only: after a restart such a reply goes to the top level.
-    reply_threads: HashMap<String, (String, String)>,
     /// The seq of each user message of the Chief conversation, by id, and
     /// the newest seq it has (any author): whether a reply would sit right
     /// under the message it answers (`replies.rs`). In memory only: after a
@@ -1401,6 +1405,7 @@ impl Brain {
             handled,
             queue: VecDeque::new(),
             last_arrival: 0,
+            usage_limit_hold_arrival: 0,
             phase: Phase::Idle,
             agents_up: false,
             reconnected_during_turn: false,
@@ -1520,7 +1525,6 @@ impl Brain {
             side_handled: HashMap::new(),
             mux_pending: HashMap::new(),
             side_member: HashMap::new(),
-            reply_threads: HashMap::new(),
             message_seqs: HashMap::new(),
             newest_seq: 0,
             reacted: std::collections::HashSet::new(),
@@ -1573,6 +1577,7 @@ impl Brain {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
                     cut: resume.messages,
+                    answers: resume.answers,
                 },
                 images: Vec::new(),
                 conversation: resume.conversation,
@@ -2398,6 +2403,7 @@ impl Brain {
             }
             Input::Previews { key, parts } => self.previews_fetched(&key, parts),
         }
+        self.finish_unclaimed_relays();
     }
 
     /// Whether a turn can start now: the memory writes, and the engine's

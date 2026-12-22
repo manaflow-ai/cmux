@@ -88,7 +88,9 @@ final class OnboardingService {
     /// The migration run in flight or last finished: a new run waits for it.
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
     private var classicRestoreProgressHandle: ClassicRestoreProgressHandle?
-    lazy var classicRestoreProgress = ClassicRestoreProgressCoordinator(modal: { [weak self] in self?.setupModalController }, showPanel: { [weak self] progress in if let self, self.classicRestoreProgressHandle == nil { self.classicRestoreProgressHandle = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, progress: progress) } }, updatePanel: { [weak self] progress in self?.classicRestoreProgressHandle?.update(progress) }, dismissPanel: { [weak self] in self?.classicRestoreProgressHandle?.dismiss(); self?.classicRestoreProgressHandle = nil })
+    lazy var classicRestoreProgress = ClassicRestoreProgressCoordinator(
+        waitingForWelcome: services.environment.noActivate || services.environment.relaunchBehind != nil,
+        modal: { [weak self] in self?.setupModalController }, showPanel: { [weak self] progress in if let self, self.classicRestoreProgressHandle == nil { self.classicRestoreProgressHandle = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, progress: progress) } }, updatePanel: { [weak self] progress in self?.classicRestoreProgressHandle?.update(progress) }, dismissPanel: { [weak self] in self?.classicRestoreProgressHandle?.dismiss(); self?.classicRestoreProgressHandle = nil })
 
     /// Keep in Sync's watches (imported cookies' too); `start` also seeds each profile's omnibar with its imported pages.
     private(set) lazy var historySync = BrowserFolderAccess().historySync(store: importStore, reader: services.browserDataReader, cookies: ChromiumCookieDestination { [cef = services.cache.cef] in try await cef.importCookies($0, into: $1) },
@@ -285,11 +287,13 @@ final class OnboardingService {
                             // An immediate Set up can precede the end of workspace restore.
                             guard let self else { return }
                             await services.settings?.applyClassicUpgradeDefaults(marker: firstLaunchDefaults, log: services.daemon.logger)
-                        }, onClose: { [weak self] _ in self?.classicRestoreProgress.modalDidClose() }, makeModel: { makeOnboardingModel() })
-        if setupModal.controller?.isPresented == true {
+                        }, onClose: { [weak self] didPresent in self?.classicRestoreProgress.modalDidClose(); if upgradingClassic && didPresent { self?.setupNotice.offer() } }, makeModel: { makeOnboardingModel() })
+        if let controller = setupModal.controller, controller.isPresented {
             setupNotice.dismiss()
-            // The welcome already offers the switch. Do not ask again underneath it.
-            if upgradingClassic { updater.classicSidebar.dismiss() }
+            if upgradingClassic && controller.state.upgradingClassic {
+                classicRestoreProgress.welcomeDidOpen(in: controller.state)
+                updater.classicSidebar.dismiss()
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -76,6 +77,77 @@ class SwiftIsolationTypecheck(unittest.TestCase):
             "build --package-path Packages/Shared/First --target Broken",
             "build --package-path Packages/Shared/First --target Core",
             "build --package-path Packages/Shared/Second --target Core",
+        ])
+
+    def test_transitive_dependencies_pruned_using_target_graph(self):
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        for tgt in ("Base", "Mid", "Top"):
+            p = pkg / "Sources" / tgt / "File.swift"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.touch()
+        (pkg / "Package.swift").touch()
+        (pkg / "ci-target-graph.json").write_text(json.dumps({
+            "targets": {
+                "Base": {"kind": "library", "targets": []},
+                "Mid": {"kind": "library", "targets": ["Base"]},
+                "Top": {"kind": "library", "targets": ["Mid"]},
+            }
+        }))
+        subprocess.run(["git", "add", "Packages"], cwd=self.root, check=True)
+        self.commit()
+        result = self.check_targets("HEAD^")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target Top",
+        ])
+
+    def test_wide_diff_collapses_to_smallest_covering_umbrella_target(self):
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        for tgt in ("A", "B", "C", "D"):
+            p = pkg / "Sources" / tgt / "File.swift"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.touch()
+        (pkg / "Package.swift").touch()
+        (pkg / "ci-target-graph.json").write_text(json.dumps({
+            "targets": {
+                "A": {"kind": "library", "targets": []},
+                "B": {"kind": "library", "targets": []},
+                "C": {"kind": "library", "targets": []},
+                "D": {"kind": "library", "targets": []},
+                "Extra": {"kind": "library", "targets": []},
+                "SmallUmbrella": {"kind": "library", "targets": ["A", "B", "C", "D"]},
+                "BigUmbrella": {"kind": "library", "targets": ["SmallUmbrella", "Extra"]},
+            }
+        }))
+        subprocess.run(["git", "add", "Packages"], cwd=self.root, check=True)
+        self.commit()
+        result = self.check_targets("HEAD^")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target SmallUmbrella",
+        ])
+
+    def test_wide_diff_without_single_umbrella_collapses_to_package_build(self):
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        for tgt in ("A", "B", "C", "D"):
+            p = pkg / "Sources" / tgt / "File.swift"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.touch()
+        (pkg / "Package.swift").touch()
+        (pkg / "ci-target-graph.json").write_text(json.dumps({
+            "targets": {
+                "A": {"kind": "library", "targets": []},
+                "B": {"kind": "library", "targets": []},
+                "C": {"kind": "library", "targets": []},
+                "D": {"kind": "library", "targets": []},
+            }
+        }))
+        subprocess.run(["git", "add", "Packages"], cwd=self.root, check=True)
+        self.commit()
+        result = self.check_targets("HEAD^")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext",
         ])
 
 

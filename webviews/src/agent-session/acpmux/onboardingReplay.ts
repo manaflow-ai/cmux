@@ -2,6 +2,7 @@
 // Drives the real Agent Chat transcript via `replaceRows(rows, fields)` with `isWorking: true`
 // while the agent thinks and runs tools so cmux's REAL thinking shimmer, live in-flight tool
 // lines, inline diffs, and streaming Markdown response animate 1:1 with zero fabricated UI.
+import { onboardingPrompt, onboardingPromptText } from "./onboardingPrompt";
 import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
@@ -291,6 +292,7 @@ export function startOnboardingReplay(
   scenario: OnboardingReplayScenario = "webapp",
   placeTranscript?: (rowId: string | null) => boolean,
 ): { started: true; scenario: OnboardingReplayScenario } {
+  onboardingPrompt.clear();
   installOnboardingInteractionGuard();
   const group = scenario === "api" ? "api" : "webapp";
   activeCancels.get(group)?.();
@@ -504,7 +506,7 @@ export function startOnboardingReplay(
     version: 1,
     at,
     kind: "user",
-    text: "Add dark mode support across the dashboard and verify contrast in the live browser.",
+    text: onboardingPromptText,
   };
 
   const thought1: AcpmuxActivity = {

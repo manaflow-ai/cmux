@@ -44,7 +44,7 @@ cmux-egress = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 base64.workspace = true
 cmux-wg = { path = "../cmux-wg", optional = true }
-futures-util = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 getrandom = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
@@ -53,13 +53,13 @@ rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [[test]]

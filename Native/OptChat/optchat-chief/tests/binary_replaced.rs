@@ -6,7 +6,7 @@
 //! starts the new build. It waits for idle with no 10-minute cut: a host that
 //! still works is no reason to stop a turn.
 
-mod common;
+use crate::common;
 
 use std::io::Write;
 use std::time::{Duration, Instant};

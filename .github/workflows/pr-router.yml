@@ -94,8 +94,10 @@ jobs:
       # The land tier's `cmux/land-tier` commit status (below).
       statuses: write
     outputs:
-      # The handoff queue's key (the callee jobs' `concurrency:`): the head on a land handoff, else this run.
-      qkey: ${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
+      # The handoff queue's key (the callee jobs' `concurrency:`): the head on every non-edited PR run (so a push and a
+      # subsequent ready_for_review or ready-to-land/full-ci handoff at the same SHA serialize instead of running
+      # duplicate pipelines concurrently, e.g. cmux#87417 runs 50723584819 & 50723869784), else this run.
+      qkey: ${{ github.event.action != 'edited' && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
       start: ${{ steps.route.outputs.start }}
       android: ${{ steps.android.outputs.android }}
       # The change's CI areas (docs/benches/relevance-map.toml, pr_router.py change_areas) as a JSON list, or `all`
@@ -1561,7 +1563,7 @@ jobs:
     if: ${{ (failure() && needs.pipeline.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     concurrency:
-      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-fail-fast-${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-fail-fast-${{ github.event.action != 'edited' && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
       cancel-in-progress: false
     with:
       workflow: pr-router.yml

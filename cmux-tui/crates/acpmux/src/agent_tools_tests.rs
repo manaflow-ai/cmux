@@ -390,57 +390,25 @@ fn the_github_status_server_reaches_every_harness_kind() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Chief's engine file reaches only the `cmux` server (its `cloud_computer` default machine),
-/// and a daemon's own value never does.
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn the_chief_engine_file_reaches_only_the_cmux_server() {
-    let server = |name: &str, env: Vec<(String, String)>| super::McpServer {
-        name: name.to_owned(),
-        command: "x".into(),
-        args: vec![],
-        env,
-    };
-    let stale = vec![(super::CHIEF_ENGINE_ENV.to_owned(), "/stale/engine.json".to_owned())];
-    let tools = super::AgentTools {
-        servers: vec![server("cmux", stale.clone()), server("cmux-cua", stale)],
-        cmux_for_agents: true,
-        ..Default::default()
-    };
-    let env = std::collections::BTreeMap::from([(
-        super::CHIEF_ENGINE_ENV.to_owned(),
-        "/chief/optchat/engine.json".to_owned(),
-    )]);
-    let scoped = tools.clone().scoped(&env);
-    let engine = |s: &super::McpServer| {
-        s.env
-            .iter()
-            .filter(|(k, _)| k == super::CHIEF_ENGINE_ENV)
-            .map(|(_, v)| v.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(engine(&scoped.servers[0]), ["/chief/optchat/engine.json"]);
-    assert!(engine(&scoped.servers[1]).is_empty());
-    let unset = tools.scoped(&std::collections::BTreeMap::new());
-    assert!(unset.servers.iter().all(|s| engine(s).is_empty()));
-}
+#[path = "agent_tools_chief_tests.rs"]
+mod chief;
 
 #[cfg(acpmux_tests_rest)]
 #[test]
 fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
-    let off = super::materialize(state.path(), |skill| skill != "cmux-quota").unwrap();
+    let off = super::materialize(state.path(), |skill| skill != "cmux-rich-output").unwrap();
     assert_ne!(on, off, "each set of skills gets its own folder");
-    assert!(on.join("skills/cmux-quota/SKILL.md").is_file());
-    assert!(!on.join("skills/cmux-chat").exists(), "cmux-chat behavioral skill removed");
-    assert!(!off.join("skills/cmux-quota").exists());
+    assert!(on.join("skills/cmux-rich-output/SKILL.md").is_file());
+    let gone = ["cmux-chat", "cmux-live", "cmux-ui-preview", "cmux-quota"];
+    assert!(gone.iter().all(|k| !on.join("skills").join(k).exists()));
+    assert!(!off.join("skills/cmux-rich-output").exists());
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
-/// A chat without computer use or the secrets server is not told about their skills: the
-/// fitted plugin leaves out `cmux-computer-use` and `cmux-sudo`, keeps the rest (the chat skill
-/// as the full plugin had it), and the tool rows and context sources say the same.
+/// A chat without computer use or the secrets server omits `cmux-computer-use` and `cmux-sudo`
+/// from the fitted plugin, tool rows, and context sources while keeping the remaining skills.
 #[cfg(acpmux_tests_rest)]
 #[test]
 fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
@@ -469,7 +437,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "agents", "cmux-rich-output"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("skills/cmux-chat").exists());

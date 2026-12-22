@@ -563,27 +563,6 @@ impl Hub {
         *session.stream.lock().unwrap_or_else(|e| e.into_inner()) = StreamState::default();
     }
 
-    /// Whether an `answers_earlier_prompt_early` agent (`agy acp`) is actively streaming reply
-    /// text right now: implicit mid-turn steers queue for after the turn instead of triggering an
-    /// immediate RPC handoff while Gemini is mid-sentence with no `messageId`, while idle pauses
-    /// after a step-boundary `usage_update` (e.g. waiting on subagents) still steer immediately.
-    pub(super) fn agy_reply_streaming_held(
-        session: &Session,
-        send_now: bool,
-        steer_only: bool,
-    ) -> bool {
-        !send_now
-            && !steer_only
-            && session.read_meta(|m| {
-                super::steer_end::answers_earlier_prompt_early(m.agent_info.as_ref())
-            })
-            && session
-                .stream
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_reply_streaming_actively()
-    }
-
     /// Error fields for `turn_result`: the text and code of the failure, and
     /// the sequences of trailing `agent_message_chunk` records whose text is
     /// exactly that error (a harness that streamed the error as a message).
