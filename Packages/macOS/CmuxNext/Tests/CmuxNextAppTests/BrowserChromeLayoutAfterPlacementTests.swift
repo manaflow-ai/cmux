@@ -21,7 +21,7 @@ import Testing
         let page: WebKitTab
         let chrome: BrowserChromeView
 
-        init(projected: CGSize?) {
+        init(_ projection: Projection) {
             window = NSWindow(contentRect: root.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = root
@@ -30,12 +30,19 @@ import Testing
             pane.toolbarPosition = .top
             pane.frame = .zero
             pane.contentHost.frame = .zero
-            pane.projectedContentSize = { projected }
             page = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory()).makeWebKitTab()
             chrome = BrowserChromeView(tab: page)
+            pane.projectedContentSize = { [weak pane] in
+                guard let pane else { return nil }
+                let exact = CGSize(width: paneFrame.width, height: paneFrame.height - pane.stripHeight)
+                return switch projection {
+                case .none: nil
+                case .exact: exact
+                case .narrower: CGSize(width: exact.width / 2, height: exact.height)
+                case .taller: CGSize(width: exact.width, height: paneFrame.height)
+                }
+            }
         }
-
-        var finalContent: CGSize { CGSize(width: paneFrame.width, height: paneFrame.height - pane.stripHeight) }
 
         func tearDown() {
             chrome.closePopupPanels()
@@ -59,15 +66,7 @@ import Testing
 
     @Test(arguments: Projection.allCases, Path.allCases)
     func aBrowserShownBeforeItsPaneIsPlacedHasItsToolbarOnTop(_ projection: Projection, _ path: Path) {
-        let strip = PaneChromeMetrics.current.resolvedStripHeight(scale: 2)
-        let exact = CGSize(width: Self.paneFrame.width, height: Self.paneFrame.height - strip)
-        let projected: CGSize? = switch projection {
-        case .none: nil
-        case .exact: exact
-        case .narrower: CGSize(width: exact.width / 2, height: exact.height)
-        case .taller: CGSize(width: exact.width, height: exact.height + strip)
-        }
-        let bench = Bench(projected: projected)
+        let bench = Bench(projection)
         defer { bench.tearDown() }
         let parent = NSView(frame: bench.root.bounds)
         bench.root.addSubview(parent)
