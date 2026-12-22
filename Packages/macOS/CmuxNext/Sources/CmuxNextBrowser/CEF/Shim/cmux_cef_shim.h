@@ -52,7 +52,7 @@ typedef enum {
   CMUX_SHIM_PROGRESS = 11,        // a = progress * 1000
   CMUX_SHIM_FULLSCREEN = 12,      // a = 1 entering
   CMUX_SHIM_DEVTOOLS_RESULT = 13, // request = message id, a = success, s1 = JSON
-  CMUX_SHIM_FIND_RESULT = 14,     // request = find id, a = count, b = active | final << 32
+  CMUX_SHIM_FIND_RESULT = 14,     // request = find id, a = count, b = active | final << 32, s1 = final match rect (viewport DIPs)
   CMUX_SHIM_CLOSE_REQUESTED = 15, // the page asked to close (window.close)
   CMUX_SHIM_TAB_EVENT = 16,       // request = cmux_tab_event_t, a = window id, b = value
   CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture; request -1:

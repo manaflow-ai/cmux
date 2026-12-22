@@ -26,7 +26,7 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     case progress(browser: Int32, value: Double)
     case fullscreen(browser: Int32, entering: Bool)
     case devToolsResult(browser: Int32, messageID: Int32, success: Bool, json: String)
-    case findResult(browser: Int32, count: Int, activeOrdinal: Int, isFinal: Bool)
+    case findResult(browser: Int32, count: Int, activeOrdinal: Int, isFinal: Bool, selection: CGRect)
     case closeRequested(browser: Int32)
     case tab(CEFForkTabEvent, browser: Int32, window: Int32, value: Int)
     case popup(browser: Int32, url: String, disposition: Int, userGesture: Bool)
@@ -166,7 +166,8 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         case 14:
             self = .findResult(
                 browser: browser, count: Int(a),
-                activeOrdinal: Int(Int32(truncatingIfNeeded: b)), isFinal: (b >> 32) & 1 != 0
+                activeOrdinal: Int(Int32(truncatingIfNeeded: b)), isFinal: (b >> 32) & 1 != 0,
+                selection: s1.isEmpty ? .zero : NSRectFromString(s1)
             )
         case 15: self = .closeRequested(browser: browser)
         case 16:
