@@ -4690,7 +4690,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if verdict == .ignore { return }
             // A link opens unless the app asked for the mouse: then the tap is its click.
             if !surface.capturesMouse, let url = tuiLink(at: tap.location(in: tuiHost)) {
-                model.openLink(url)
+                // The selection's Open Link path, so a tap and the menu open a link one way.
+                tuiSelection.openLink?(url, .tap)
                 return
             }
             if verdict == .click { surface.click(at: tap.location(in: surface)) }
@@ -4704,17 +4705,23 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
            let url = shellLink(at: tap.location(in: scrollView)) {
             model.session.noteInteraction()
-            model.openLink(url)
+            // The selection's Open Link path, so a tap and the menu open a link one way.
+            selection.openLink?(url, .tap)
             return
         }
         terminalTapped()
     }
 
-    /// The web link under `point` (scroll view content) on the shell's rows: the tapped
-    /// cell's row and the rows a program may have broken the link across.
+    /// The link a tap at `point` (scroll view content) on the shell's rows opens: the OSC 8
+    /// link the program set on the tapped cell (a page, or a file the Mac opens), else the web
+    /// link in the text of the cell's row and the rows a program may have broken it across.
     private func shellLink(at point: CGPoint) -> URL? {
         guard let cell = selection.cellAt(point),
               selection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if let row = rowReader.space.viewport(TerminalAbsoluteRow(cell.row))?.index,
+           let url = surface.tapLink(atViewport: TerminalCellPoint(row: row, column: cell.column)) {
+            return url
+        }
         return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
     }
 
@@ -4731,9 +4738,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             .link(row: cell.row, column: cell.column)
     }
 
-    /// The web link under `point` (TUI host) on a full-screen app's screen.
+    /// The link a tap at `point` (TUI host) on a full-screen app's screen opens: the OSC 8
+    /// link on the tapped cell, else the web link in the text there.
     private func tuiLink(at point: CGPoint) -> URL? {
         guard let cell = tuiSelection.cellAt(point), tuiSelection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if let url = surface.tapLink(atViewport: cell) { return url }  // viewport rows here
         return tuiTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
     }
 
