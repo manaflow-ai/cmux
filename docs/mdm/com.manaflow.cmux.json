@@ -2444,7 +2444,8 @@
       "enum" : [
         "flat",
         "shell",
-        "connected-tab-sheet"
+        "connected-tab-sheet",
+        "classic"
       ],
       "title" : "Window Style",
       "type" : "string"

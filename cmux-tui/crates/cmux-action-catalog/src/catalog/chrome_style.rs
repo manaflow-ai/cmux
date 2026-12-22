@@ -41,4 +41,15 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "settings window-style-connected-tab-sheet",
         ..Action::DEFAULT
     },
+    Action {
+        id: "appearance.chromeStyle.classic",
+        group: GROUP,
+        title: t("SettingsActions", "action.appearance.chromeStyle.classic", "Window Style: Classic"),
+        keywords: &["window", "style", "chrome", "appearance", "look", "classic", "previous", "legacy", "tab bar", "sidebar", "dividers"],
+        category: "settings",
+        symbol: "macwindow",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
+        cli_name: "settings window-style-classic",
+        ..Action::DEFAULT
+    },
 ];

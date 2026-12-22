@@ -47991,6 +47991,29 @@
    }
   },
   "SettingsActions": {
+   "action.appearance.chromeStyle.classic": {
+    "ar": "نمط النافذة: كلاسيكي",
+    "bs": "Stil prozora: Klasični",
+    "da": "Vinduesstil: Klassisk",
+    "de": "Fensterstil: Klassisch",
+    "en": "Window Style: Classic",
+    "es": "Estilo de ventana: Clásico",
+    "fr": "Style de fenêtre: Classique",
+    "it": "Stile finestra: Classico",
+    "ja": "ウインドウスタイル：クラシック",
+    "km": "រចនាប័ទ្មបង្អួច: បុរាណ",
+    "ko": "창 스타일: 클래식",
+    "nb": "Vindusstil: Klassisk",
+    "pl": "Styl okna: Klasyczny",
+    "pt-BR": "Estilo da janela: Clássico",
+    "ru": "Стиль окна: Классический",
+    "th": "สไตล์หน้าต่าง: คลาสสิก",
+    "tr": "Pencere Stili: Klasik",
+    "uk": "Стиль вікна: Класичний",
+    "vi": "Kiểu cửa sổ: Cổ điển",
+    "zh-Hans": "窗口样式：经典",
+    "zh-Hant": "視窗樣式：經典"
+   },
    "action.appearance.chromeStyle.connectedTabSheet": {
     "ar": "نمط النافذة: ورقة ألسنة متصلة",
     "bs": "Stil prozora: Povezani list kartica",

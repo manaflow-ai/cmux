@@ -106,6 +106,10 @@ def design(doc):
         switch(doc, "floating", "var floatingPanes: Bool",
                lambda s: "true" if s["implies"].get("chrome.floatingPanes") else "false",
                "Every pane is its own unshaded card on the shaded chrome, with one even gap (`Metrics.floatingPanes`)."),
+        switch(doc, "stripTone", "var stripTone: Bool",
+               lambda s: "true" if s["implies"].get("chrome.stripTone") else "false",
+               "The sidebar and each tab strip take one quiet tone darker than the content, with a hairline under the strip "
+               "and the selected tab in the content's colour (`ThemeTokens.chromeStripTone`)."),
     ]
     shade_lines = ["    /// The separate surface's shade; nil keeps the tunable's default.",
                    "    public func separateShade(isDark: Bool) -> CGFloat? {", "        switch self {"]
