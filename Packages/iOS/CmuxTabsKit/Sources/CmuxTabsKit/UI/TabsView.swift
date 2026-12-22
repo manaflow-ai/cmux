@@ -60,9 +60,9 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // the bar's row, measured in this column on iPad and from the status bar on iPhone.
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
                     // A host that hides the bars under the kit: the window's bottom inset, never more.
-                    let safeBottom = theme.metrics.ownsBottomEdge
+                    let safeBottom = popCarry.safeBottom(theme.metrics.ownsBottomEdge
                         ? windowBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom
-                        : outer.safeAreaInsets.bottom
+                        : outer.safeAreaInsets.bottom)
                     let safeTop = hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top
                     let hostBarBottom = hostBarTop == nil ? 0 : outer.safeAreaInsets.top
                     let safeLeading = outer.safeAreaInsets.leading, safeTrailing = outer.safeAreaInsets.trailing

@@ -28,6 +28,8 @@ final class KeyboardPopCarry {
     @ObservationIgnored private var hold: MobileKeyboardPopHold?
     /// The keyboard height the screen was last laid out on, outside a hold (`keyboard(inset:)`).
     @ObservationIgnored private var laidOut: CGFloat = 0
+    /// The bottom safe area while nothing holds the keyboard (`safeBottom`).
+    @ObservationIgnored private var laidOutBottom: CGFloat?
     @ObservationIgnored private weak var view: UIView?
     @ObservationIgnored private let observers = Observers()
 
@@ -68,6 +70,15 @@ final class KeyboardPopCarry {
         if let held { return held }
         if inset < laidOut, let view, MobileKeyboardPopHold.popCarrying(view) != nil { return laidOut }
         laidOut = inset
+        return inset
+    }
+
+    /// The screen's bottom safe area. While a finger takes the keyboard through the last points over the
+    /// screen's edge, SwiftUI counts that part of the inset as the keyboard's and not the screen's, down to
+    /// half of it and back: the row went 15 pt below its resting place and came up again. Held as it was.
+    func safeBottom(_ inset: CGFloat) -> CGFloat {
+        if held != nil { return laidOutBottom ?? inset }
+        laidOutBottom = inset
         return inset
     }
 
