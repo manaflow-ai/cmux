@@ -55,10 +55,23 @@ struct SidebarMetalFoldPaintTests {
             let view: SidebarRowView?
             if let metal = list.metal { view = metal.templates.existing(row.key) } else { view = list.rowViews[row.key] }
             guard let view else { continue }
+            // A test host may never display the window: paint the view as AppKit would before reading its layers.
+            if list.metal == nil { SidebarMetalList.settle(view) }
             let header = view as? GroupHeaderRowView
             let state = "selected=\(view.isSelected) hovered=\(view.isHovered) drop=\(header?.isDropTarget ?? false) "
                 + "fades=\(view.fadesNextFill) appearance=\(view.effectiveAppearance.name.rawValue)"
             found["\(row.key)"] = state + " " + Self.colors(view.layer, depth: 0).joined(separator: " ")
+            if let metal = list.metal {
+                let id = SidebarMetalRow.id(row.key)
+                for placed in metal.view.engine.lastFrame.rows where placed.id == id {
+                    let items = placed.display.items.map { item in
+                        let c = item.color
+                        return "\(item.kind)(\(Int(item.frame.minX)),\(Int(item.frame.minY)),\(Int(item.frame.width))x\(Int(item.frame.height)) "
+                            + String(format: "%.3f,%.3f,%.3f,%.3f", c.r, c.g, c.b, c.a) + " r\(item.radius))"
+                    }
+                    print("METALFOLDITEMS \(row.key) y=\(placed.origin.y) \(items.joined(separator: " "))")
+                }
+            }
         }
         return found
     }

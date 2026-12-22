@@ -233,11 +233,12 @@ struct SidebarMetalPinTests {
     }
 
     /// Draws frames until the engine has nothing to draw and nothing moving: the idle turn spares are stocked on. A test
-    /// host's display link may not tick, so a frame is drawn here.
+    /// host's display link may not tick (on CI the engine's motion never ended), so its clock and frames move here.
     private func idle(_ metal: SidebarMetalList) {
         var frames = 0
-        while frames < 20, !Self.busy(metal).isEmpty {
+        while frames < 80, !Self.busy(metal).isEmpty {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            metal.view.engine.advance(to: CACurrentMediaTime())
             _ = metal.view.surface.renderImage()
             frames += 1
         }
