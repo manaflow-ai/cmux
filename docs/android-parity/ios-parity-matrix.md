@@ -449,6 +449,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-tap-osc8-link` | TE-08 | `TerminalLinksDeviceTest#linkMetadataMatchesIosFinderVectorsAcrossWrapsAndSelection TerminalLinksDeviceTest#selectingAnOsc8LabelOffersItsDestinationWithoutOpeningIt TerminalLinksDeviceTest#tappingAPublicAddressOpensOnceWithoutASelectionMenu` |
 | `toast-action-centered-two-lines` | GE-04 | `AppearanceAndNoticeDeviceTest#retryCentersOnWholeFailureMessageInBothThemes` |
 | `top-bar-glass-match` | GE-04 | `WorkspacePresentationTest#toolbarContrastsWithThePageUnderIt` |
+| `transcript-drag-keeps-composer` | GE-09 | Missing |
 | `workspace-title-sidebar-label` | WS-03 | `AndroidWorkspaceTitleParityTest#explicitAndMacLabelsWinBeforeTheFrontTabFallback AndroidWorkspaceTitleParityTest#homeDockIsExcludedFromTheWorkspaceList` |
 | `workspaces-archive-pin-in-group` | WS-03 | `WorkspaceArrangementParityTest#onlyRootPinsMoveInTheBandAndGroupPinsHonorInheritedArchive WorkspacePlanDeviceTest#pinnedBandContainsOnlyRootTilesAndTheMacStartsWithItsPinnedGroup` |
 | `workspaces-pinned-matches-mac` | WS-03 | `WorkspaceArrangementParityTest#bandOnlyMacDoesNotFallBackToItsOldPersonalGroup WorkspaceArrangementParityTest#onlyRootPinsMoveInTheBandAndGroupPinsHonorInheritedArchive WorkspacePlanDeviceTest#pinnedBandContainsOnlyRootTilesAndTheMacStartsWithItsPinnedGroup` |
