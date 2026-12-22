@@ -4,6 +4,7 @@ import type { Translate } from "../i18n";
 import type { TranscriptView } from "../conversation/transcriptView";
 import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import type { MetalRow } from "./schema";
+import type { Wraps } from "./wraps";
 
 export type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -34,6 +35,10 @@ export type MetalEnv = {
   readOnly: boolean;
   countsWork: boolean;
   turn: MetalTurnEnv;
+  /** Whether each kind of card wraps: only the open cards are redrawn as it changes. */
+  wraps: Wraps;
+  /** What `turnOpen` reads: another object when a turn's fold may have changed. */
+  folds: unknown;
   turnOpen: (rowId: string) => boolean;
   toggleTurn: (rowId: string) => void;
   fork: ((throughSeq: number) => void) | undefined;
@@ -74,7 +79,7 @@ export function pressShown(rowId: string, label: string): void {
  * A place for rows read from the row's own component (CapturedRow.tsx): `row` is what it draws.
  * `whole`: it is the transcript's row itself, so a press can go to the one React has on screen.
  */
-export type Capture = { capture: string; row: AcpmuxRow; whole: boolean };
+export type Capture = { capture: string; row: AcpmuxRow; whole: boolean; run?: string[] };
 
 /** The rows in order, and each one's presses by row id. */
 export type Drawn = { parts: (MetalRow | Capture)[]; press: Map<string, Press> };

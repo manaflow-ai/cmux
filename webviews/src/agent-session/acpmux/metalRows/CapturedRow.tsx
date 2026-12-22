@@ -11,7 +11,7 @@ const WATCHED: MutationObserverInit = {
   childList: true,
   characterData: true,
   attributes: true,
-  attributeFilter: ["aria-expanded", "aria-label", "open", "disabled", "data-undo"],
+  attributeFilter: ["aria-expanded", "aria-label", "open", "disabled", "data-undo", "data-wrap"],
 };
 
 export type Reads = {

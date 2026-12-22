@@ -23,6 +23,7 @@ import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { RowSource } from "./RowSource";
 import { pressCaptured } from "./press";
 import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
+import { useWraps } from "./wraps";
 
 export type SourceProps = {
   /// What VirtualTranscript draws, in its order.
@@ -74,7 +75,12 @@ export default function Source(props: SourceProps) {
   );
   const env = useMetalEnv(props);
   useLayoutEffect(() => {
-    source.update(rows, { ...env, turnOpen: (id) => expanded.has(id), toggleTurn: (id) => onToggleActivity(id) });
+    source.update(rows, {
+      ...env,
+      folds: expanded,
+      turnOpen: (id) => expanded.has(id),
+      toggleTurn: (id) => onToggleActivity(id),
+    });
   }, [source, rows, env, expanded, onToggleActivity]);
   useEffect(() => {
     source.resume();
@@ -123,7 +129,7 @@ export default function Source(props: SourceProps) {
 const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.current?.rowSeq(id);
 
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
-function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOpen" | "toggleTurn"> {
+function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);
@@ -138,6 +144,7 @@ function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOp
   const reconnecting = useContext(LiveReconnectingContext);
   const counts = useContext(WorkingCountsContext);
   const capacityWait = useContext(CapacityWaitContext);
+  const wraps = useWraps();
   const forks = !fork ? undefined : forkAny ? ("any" as const) : (forkSeq ?? -1);
   const interrupted = waiting !== undefined || reconnecting !== undefined;
   const sendsAgain = canSendPromptAgain === true;
@@ -169,10 +176,11 @@ function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "turnOp
       readOnly,
       countsWork,
       turn,
+      wraps,
       fork,
       recordOf: recordsOf(client),
       now: Date.now,
     }),
-    [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, fork, client],
+    [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, wraps, fork, client],
   );
 }

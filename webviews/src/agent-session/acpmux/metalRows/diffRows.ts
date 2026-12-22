@@ -23,14 +23,15 @@ function unchanged(a: MetalRow, b: MetalRow): boolean {
 /**
  * The ops that turn `sent` into `next`, in order, each place counted after the ops before it. Rows
  * keep their object while they are unchanged, so both ends are skipped by identity, and a streamed
- * chunk costs one `text` op however long the chat is. O(rows) compares.
+ * chunk costs one `text` op however long the chat is. `head` and `tail`: rows at each end known to be
+ * the same, which are not looked at.
  */
-export function diffRows(sent: readonly MetalRow[], next: readonly MetalRow[]): MetalOp[] {
-  let from = 0;
-  const shorter = Math.min(sent.length, next.length);
+export function diffRows(sent: readonly MetalRow[], next: readonly MetalRow[], head = 0, tail = 0): MetalOp[] {
+  let from = head;
+  const shorter = Math.min(sent.length, next.length) - tail;
   while (from < shorter && sent[from] === next[from]) from += 1;
-  let sentEnd = sent.length;
-  let nextEnd = next.length;
+  let sentEnd = sent.length - tail;
+  let nextEnd = next.length - tail;
   while (sentEnd > from && nextEnd > from && sent[sentEnd - 1] === next[nextEnd - 1]) {
     sentEnd -= 1;
     nextEnd -= 1;

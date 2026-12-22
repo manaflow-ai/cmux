@@ -418,6 +418,9 @@
          "icon": "tool.shell",
          "label": "sort shed.txt",
          "toggle": "toggle",
+         "run": [
+          "group:commands:call-2"
+         ],
          "row": "activity-7",
          "seq": 7
         },
@@ -428,6 +431,9 @@
          "icon": "tool.shell",
          "label": "uniq shed.txt",
          "toggle": "toggle",
+         "run": [
+          "group:commands:call-2"
+         ],
          "row": "activity-7",
          "seq": 7
         }
