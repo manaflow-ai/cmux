@@ -285,6 +285,11 @@ final class WorkspacesMetalController: NSObject {
         shownSections = next.sections
         show(animated: animated, changed: changed, moved: moved)
         shownVersion = next.version
+        // Rows went and the rest no longer fill the screen with the search field tucked: the drawer opens, as over
+        // the UICollectionView list (its content size is the engine's once this turn's layout ran).
+        if let scroll = list?.scrollView {
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { PullDownSearchLists.revealIfShort(scroll) } }
+        }
     }
 
     /// Draws `shownSections` and `items`. `changed`: the only items that differ from the ones shown (a patched

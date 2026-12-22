@@ -22,6 +22,27 @@ public enum PullDownSearchLists {
         let inset = scroll.adjustedContentInset
         return scroll.contentSize.height + inset.top - field + inset.bottom >= scroll.bounds.height
     }
+
+    /// The drawer's field height as the tuck measured it (0: no tuck yet).
+    static var fieldHeight: CGFloat = 0
+
+    /// Whether a list whose drawer is tucked should open it: it rests at its top (no finger, no fling) and its content
+    /// no longer fills the screen with the field hidden (its rows went). A UICollectionView that short opens the drawer
+    /// again; the empty Workspaces list shows Search.
+    static func needsReveal(_ field: CGFloat, over scroll: UIScrollView, fieldHidden: Bool) -> Bool {
+        guard fieldHidden, field > 0, !scroll.isTracking, !scroll.isDecelerating,
+              abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 0.5 else { return false }
+        return !canHide(field, over: scroll)
+    }
+
+    /// Opens the tucked drawer over `scroll` when it `needsReveal`: the list is pulled down by the field's height, the
+    /// move a person's pull makes, and the navigation bar opens the drawer.
+    public static func revealIfShort(_ scroll: UIScrollView) {
+        guard contains(scroll), scroll.window != nil, let bar = PullDownSearch.searchBar(over: scroll), bar.window != nil,
+              needsReveal(fieldHeight, over: scroll, fieldHidden: bar.searchTextField.bounds.height <= 1) else { return }
+        SearchDrawerLedger.note("reveal:\(Int(scroll.contentSize.height))")
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top - fieldHeight), animated: false)
+    }
 }
 
 public extension View {
@@ -93,6 +114,7 @@ struct PullDownSearch: UIViewRepresentable {
             done = true
             SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
+            if height > 0 { PullDownSearchLists.fieldHeight = height }
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else {
                 return SearchDrawerLedger.note("tuck.skip.offset:\(Int(scroll.contentOffset.y)):\(Int(scroll.adjustedContentInset.top))")
             }

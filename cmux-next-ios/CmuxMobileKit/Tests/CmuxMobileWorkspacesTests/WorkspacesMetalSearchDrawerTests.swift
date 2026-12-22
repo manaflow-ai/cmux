@@ -79,6 +79,37 @@ import UIKit
                 "offset \(list.contentOffset.y), top \(list.adjustedContentInset.top)")
     }
 
+    /// The list opened with rows (the tuck hid the field), then its rows went: resting at its top and too short to
+    /// keep the field hidden, it asks the drawer open again, as the UICollectionView list's empty screen shows Search
+    /// (the list bench's empty still, 2026-12-22: the Metal screen kept the drawer closed). Rows that fill the screen,
+    /// or a finger on the list, leave it closed.
+    @Test func aListWhoseRowsWentOpensTheTuckedDrawer() throws {
+        let (window, scroll) = shown(rows: 50)
+        defer { window.isHidden = true }
+        let list = try #require(scroll)
+        #expect(!PullDownSearchLists.needsReveal(Self.field, over: list, fieldHidden: true))
+        let (empty, emptyScroll) = shown(rows: 0)
+        defer { empty.isHidden = true }
+        let emptyList = try #require(emptyScroll)
+        #expect(PullDownSearchLists.needsReveal(Self.field, over: emptyList, fieldHidden: true),
+                "content \(emptyList.contentSize.height), offset \(emptyList.contentOffset.y)")
+        #expect(PullDownSearchLists.needsReveal(Self.field, over: Self.short(), fieldHidden: true))
+        #expect(!PullDownSearchLists.needsReveal(Self.field, over: Self.short(), fieldHidden: false))
+        let away = Self.short()
+        away.contentOffset.y += 20
+        #expect(!PullDownSearchLists.needsReveal(Self.field, over: away, fieldHidden: true))
+    }
+
+    /// An empty list's scroll view at its top, under the bar with the field tucked.
+    static func short() -> UIScrollView {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset = UIEdgeInsets(top: 116, left: 0, bottom: 83, right: 0)
+        scroll.contentSize = CGSize(width: 402, height: 68)
+        scroll.contentOffset.y = -116
+        return scroll
+    }
+
     /// The rule alone: the content plus the insets left with the field hidden must fill the scroll view.
     @Test func theRuleIsTheContentFillingTheScreenWithTheFieldHidden() {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
