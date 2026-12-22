@@ -147,4 +147,21 @@ import Testing
         gate.shown()
         #expect(gate.count == 0, "a late present does not go below zero")
     }
+
+    /// The renderer's waits for a drawable are kept for the bench: the longest, and how many passed 50 ms, since the
+    /// last time they were read. A fold on cmux23 (r19) showed no new Metal frame for 1.06 s while today's views moved;
+    /// the main thread's frame times do not see a wait on the render thread.
+    @Test func theLongestWaitForADrawableIsKeptUntilRead() {
+        let gate = ListDrawableGate()
+        let none = gate.takeWaits()
+        #expect(none.longestMs == 0 && none.over50 == 0)
+        gate.waited(0.2)
+        gate.waited(1_040)
+        gate.waited(60)
+        let waits = gate.takeWaits()
+        #expect(waits.longestMs == 1_040)
+        #expect(waits.over50 == 2)
+        let again = gate.takeWaits()
+        #expect(again.longestMs == 0 && again.over50 == 0, "reading the waits starts them again")
+    }
 }

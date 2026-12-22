@@ -12,6 +12,8 @@ public final class ListDrawableGate: @unchecked Sendable {
     private let lock = NSLock()
     private var queued = 0
     private var lastTaken = 0.0
+    private var longestWait = 0.0
+    private var slowWaits = 0
     public let limit: Int
     public let patience: Double
 
@@ -41,6 +43,24 @@ public final class ListDrawableGate: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         queued = max(0, queued - 1)
+    }
+
+    /// The layer took `ms` to hand out a drawable (or to give up, after its one-second timeout): from any thread. While
+    /// it waits nothing reaches the screen. A fold on cmux23 (r19) showed no new frame for 1.04 to 1.06 s, the layer's
+    /// timeout, while today's views moved on every frame.
+    public func waited(_ ms: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        longestWait = max(longestWait, ms)
+        if ms > 50 { slowWaits += 1 }
+    }
+
+    /// The longest wait for a drawable and the waits over 50 ms since the last call, which starts them again.
+    public func takeWaits() -> (longestMs: Double, over50: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { (longestWait, slowWaits) = (0, 0) }
+        return (longestWait, slowWaits)
     }
 
     /// Drawables taken and not shown yet.

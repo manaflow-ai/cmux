@@ -51,6 +51,8 @@ public final class ListSurface {
     public var onFrameDue: (() -> Void)?
     /// Frames the renderer took and could not draw, each then drawn again (`frameLost`).
     public private(set) var framesLost = 0
+    /// The longest wait for a drawable and the waits over 50 ms since the last call (`ListDrawableGate.waited`).
+    public func takeDrawableWaits() -> (longestMs: Double, over50: Int) { renderer.drawables.takeWaits() }
     public private(set) var scale: CGFloat
 
     /// Nil when the device has no Metal.

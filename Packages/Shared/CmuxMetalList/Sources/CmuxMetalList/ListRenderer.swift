@@ -151,7 +151,10 @@ final class ListRenderer {
         if job.scale != atlas.scale { atlas.reset(scale: job.scale) }
         build(job.frame, scale: Float(job.scale), pictures: job.pictures)
         inFlight.wait()
-        guard let drawable = layer.nextDrawable(), let commands = queue.makeCommandBuffer() else {
+        let asked = CACurrentMediaTime()
+        let next = layer.nextDrawable()
+        drawables.waited((CACurrentMediaTime() - asked) * 1000)
+        guard let drawable = next, let commands = queue.makeCommandBuffer() else {
             inFlight.signal()
             return false
         }

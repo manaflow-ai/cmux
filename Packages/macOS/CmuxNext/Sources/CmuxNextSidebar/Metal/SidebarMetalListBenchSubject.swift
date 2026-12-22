@@ -12,6 +12,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
     let base: SidebarListBenchSubject
     private var engineSeen = ListEngineCounters()
     private var deferredSeen = 0
+    private var lostSeen = 0
     private var sparesSeen = (made: 0, taken: 0)
 
     /// The Metal subject over `base`'s list, or nil when that list draws with views.
@@ -91,6 +92,13 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.linesReplayed"] = Double(own.linesReplayed)
         counters["metal.framesDeferred"] = Double(metal.view.surface.framesDeferred - deferredSeen)
         deferredSeen = metal.view.surface.framesDeferred
+        // Frames the render thread found no drawable for, and how long it waited for one: the screen shows no new
+        // frame meanwhile, and the main thread's frame times do not show it (a fold on cmux23, r19: 1.06 s).
+        counters["metal.framesLost"] = Double(metal.view.surface.framesLost - lostSeen)
+        lostSeen = metal.view.surface.framesLost
+        let waits = metal.view.surface.takeDrawableWaits()
+        counters["metal.drawableWaitMaxMs"] = waits.longestMs
+        counters["metal.drawableWaitsOver50"] = Double(waits.over50)
         counters["metal.flushMs"] = own.flushMs
         counters["metal.flushMsMax"] = own.flushMsMax
         counters["metal.drawMs"] = own.drawMs
