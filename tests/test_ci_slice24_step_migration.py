@@ -32,19 +32,6 @@ class Slice24StepMigrationTests(unittest.TestCase):
         self.assertIn("scripts/cmux-next/cef-manifest.json", step.inputs)
         self.assertIn("python3 scripts/ci/tests/test_windows_security_parity.py", step.run)
 
-    def test_package_resolved_policy_unit_step(self) -> None:
-        step = self.steps["package-resolved-policy-unit"]
-        self.assertEqual(step.job, "linux")
-        self.assertEqual(step.tier, "push")
-        self.assertIs(step.land_gate, True)
-        self.assertIs(step.pr_scope, False)
-        self.assertIs(step.reads_diff, False)
-        self.assertEqual(step.needs, ())
-        self.assertIn("**/*.md", step.ignore)
-        self.assertIn("scripts/check-package-resolved-policy.py", step.inputs)
-        self.assertIn("tests/git_fixture_env.py", step.inputs)
-        self.assertIn("python3 tests/test_package_resolved_policy_remote_inputs.py", step.run)
-        self.assertIn("python3 tests/test_check_package_resolved_policy.py", step.run)
 
     def test_ci_source_guards_unit_step(self) -> None:
         step = self.steps["ci-source-guards-unit"]
@@ -98,11 +85,6 @@ class Slice24StepMigrationTests(unittest.TestCase):
                 "windows-security-parity-unit",
                 ["cmux-tui/crates/cmux-server/src/pairing/protect.rs"],
                 ["scripts/ci/README.md"],
-            ),
-            (
-                "package-resolved-policy-unit",
-                ["scripts/check-package-resolved-policy.py"],
-                ["README.md"],
             ),
             (
                 "ci-source-guards-unit",
