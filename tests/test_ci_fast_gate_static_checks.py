@@ -187,10 +187,11 @@ class ControllerBeforeCheckout(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", self.probe["if"])
         self.assertIn("format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'", self.probe["if"])
         self.assertEqual(self.probe["env"]["BASH_ENV"], "")
-        self.assertEqual(self.probe["timeout-minutes"], 1)
+        self.assertEqual(self.probe["timeout-minutes"], 8)
         for step in self.steps[1:]:
             self.assertIn("steps.controller-precheckout.outputs.verdict != 'pass'", step["if"], step["name"])
         late = next(step for step in self.steps if step.get("id") == "controller")
+        self.assertIn("steps.controller-precheckout.outputs.checked != 'true'", late["if"])
         self.assertIn("--wait 360 --no-record 0 --queued-max 30", late["run"])
         self.assertEqual({k: self.probe["env"][k] for k in late["env"]}, late["env"])
 
@@ -204,7 +205,7 @@ class ControllerBeforeCheckout(unittest.TestCase):
                 "import os, sys\n"
                 "assert sys.argv[1:] == ['--sha', 'a'*40, '--base', 'b'*40, "
                 "'--repo', 'manaflow-ai/cmux', '--pr', '42', '--phase', 'fast-static-checks', "
-                "'--wait', '2', '--no-record', '0', '--queued-max', '1'], sys.argv\n"
+                "'--wait', '360', '--no-record', '0', '--queued-max', '30', '--down-after', '30'], sys.argv\n"
                 "print(os.environ['VERDICT'])\n"
                 "sys.exit(int(os.environ['READER_RC']))\n"
             )
@@ -218,11 +219,11 @@ class ControllerBeforeCheckout(unittest.TestCase):
                 "cp \"$READER_FIXTURE\" \"$2\"\n"
                 "exit \"$CURL_RC\"\n"
             )
-            # Simulate the wall timeout without waiting 20 seconds.
+            # Simulate the wall timeout without waiting 420 seconds.
             timeout = bin_dir / "timeout"
             timeout.write_text(
                 "#!/bin/bash\n"
-                "[[ $1 == 20s ]] || exit 99\n"
+                "[[ $1 == 420s ]] || exit 99\n"
                 "shift\n"
                 "[[ $TIMED_OUT == 1 ]] && exit 124\n"
                 "exec \"$@\"\n"
@@ -254,15 +255,19 @@ class ControllerBeforeCheckout(unittest.TestCase):
         self.assertIn("static checks failed", proc.stdout)
 
     def test_inconclusive_and_errors_preserve_original_fallback(self):
-        for word, reader_rc, curl_rc, timed_out in (
-            ("pending", 0, 0, False), ("none", 0, 0, False), ("down", 0, 0, False),
-            ("superseded", 0, 0, False), ("pass", 1, 0, False),
-            ("pass", 0, 1, False), ("pass", 0, 0, True),
+        for word, reader_rc, curl_rc, timed_out, expected_out in (
+            ("pending", 0, 0, False, "checked=true\n"),
+            ("none", 0, 0, False, "checked=true\n"),
+            ("down", 0, 0, False, "checked=true\n"),
+            ("superseded", 0, 0, False, "checked=true\n"),
+            ("pass", 1, 0, False, ""),
+            ("pass", 0, 1, False, ""),
+            ("pass", 0, 0, True, ""),
         ):
             with self.subTest(word=word, reader_rc=reader_rc, curl_rc=curl_rc, timed_out=timed_out):
                 proc, output, _ = self.run_probe(word, reader_rc, curl_rc, timed_out)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-                self.assertEqual(output, "")
+                self.assertEqual(output, expected_out)
                 self.assertIn("using the normal checkout", proc.stdout)
 
 
