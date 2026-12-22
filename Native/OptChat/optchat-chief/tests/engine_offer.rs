@@ -122,6 +122,9 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
 /// This machine's harnesses in the fake's `_acpmux/models` answer.
 fn catalog() -> Value {
     json!({"harnesses": [
+        {"harness":"nameless","kind":"acp","models":[
+            {"id":"quick","fast":true},{"id":"standard","fast":false}
+        ]},
         {"harness": "codex", "kind": "acp", "catalog": {"modelSource":"catalog"}, "topModels":["gpt-6-sol"], "models": [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol"},
         ]},
@@ -396,7 +399,7 @@ fn the_offered_speeds_follow_the_turn_harness() {
     let dir = tempfile::tempdir().unwrap();
     let mut brain = brain(
         dir.path(),
-        &[("claude-sr", Family::Claude), ("codex", Family::Codex)],
+        &[("claude-sr", Family::Claude), ("codex", Family::Codex), ("nameless", Family::Other)],
     );
     let answer = engine(&mut brain, EngineRequest::Show);
     assert_eq!(
@@ -404,20 +407,22 @@ fn the_offered_speeds_follow_the_turn_harness() {
         json!(["default", "fast"]),
         "{answer:#}"
     );
-    let codex = engine(
-        &mut brain,
-        EngineRequest::Set {
-            turn_routing: None,
-            harness: Some("codex".to_owned()),
-            model: None,
-            effort: None,
-            speed: None,
-            compactor_speed: None,
-            compactor_harness: None,
-            compactor_model: None,
-            reactions: Default::default(),
-        },
-    );
+    let pick = |h: &str, m: &str| EngineRequest::Set {
+        turn_routing: None,
+        harness: Some(h.to_owned()),
+        model: Some(m.to_owned()),
+        effort: None,
+        speed: Some("fast".into()),
+        compactor_speed: None,
+        compactor_harness: None,
+        compactor_model: None,
+        reactions: Default::default(),
+    };
+    let selected = engine(&mut brain, pick("nameless", "quick"));
+    assert_eq!(selected["offered"]["speeds"], json!(["default","fast"]), "{selected}");
+    let refused = engine(&mut brain, pick("nameless", "standard"));
+    assert_eq!(refused["error"]["code"], "invalid_speed", "{refused}");
+    let codex = engine(&mut brain, pick("codex", "gpt-6-sol"));
     assert_eq!(
         codex["offered"]["speeds"],
         json!(["default", "fast"]),
