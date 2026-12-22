@@ -8,6 +8,7 @@ import json
 import os
 import random
 import re
+import subprocess
 import time
 
 from .ax_tier import App, CuaClient, Invalid, Raw, scroll_at
@@ -84,7 +85,63 @@ def click_and_judge(app: App, want: str, x: float, y: float) -> tuple[bool, dict
     return changed == {want: 1}, changed
 
 
-def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, looks: int, session: int) -> None:
+class Typesafe:
+    """typesafe-computer-use's perception, in its own Python (ax/typesafe_look.py)."""
+
+    def __init__(self, python: str):
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ax", "typesafe_look.py")
+        self.p = subprocess.Popen([python, here], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def ask(self, **q) -> dict:
+        self.p.stdin.write(json.dumps(q) + "\n")
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(10)
+
+
+def tool_look(tool: Typesafe, app: App, cua: CuaClient, speed: int, path: str, titles: set[str], rng: random.Random) -> dict:
+    """The same look through the public tool: how many of its items it tied to an element, how far off they are, and
+    whether acting on one, its own way, does the right thing once."""
+    data, error, text, _ = cua.call("get_window_state", pid=app.pid, window_id=cua.window_id or cua.window(), include_screenshot=True,
+                                    screenshot_out_file=path, include_accessibility_tree=False)
+    if error or not os.path.exists(path):
+        raise RuntimeError(f"no screenshot: {text[:200]}")
+    seen = tool.ask(op="look", shot=os.path.abspath(path), window=app.find_window()["frame"], pid=app.pid, app="app")
+    if seen.get("error"):
+        raise RuntimeError(seen["error"])
+    frames = [(key(n.get(a)), n["frame"]) for n in app.raw.ask("tree", pid=app.pid)["nodes"] if n.get("frame") and n["frame"][2] > 0
+              for a in ("AXTitle", "AXDescription", "AXValue") if n.get(a)]
+    found = [i for i in seen["items"] if known(key(i["text"]), titles)]
+    off = []
+    for i in found:
+        near = [abs(f[1] + f[3] / 2 - i["at"][1]) for k, f in frames if k == key(i["text"]) and abs(f[0] - i["at"][0]) < f[2] + 60]
+        if near:
+            off.append([key(i["text"]), round(min(near), 2)])
+    row = {"items": len(seen["items"]), "boxes": len(found), "matched": sum(i["source"] != "ocr" for i in found),
+           "both": sum(i["source"] == "ax+ocr" for i in found), "off": off, "look_ms": seen["ms"], "timing": seen["timing"], "clicks": []}
+    rows = sorted((i for i in found if re.fullmatch(r"open\d+", key(i["text"]))), key=lambda i: i["at"][1])
+    inside = [i for i in rows if app.feed_top + 20 < i["at"][1] < app.feed_top + 180] if speed else rows[1:-1]
+    if speed:
+        picks = inside[len(inside) // 2:][:1]
+    else:
+        picks = [i for i in found if key(i["text"]) in CLICKS] + inside
+        picks = rng.sample(picks, min(2, len(picks)))
+    for i in picks:
+        k = key(i["text"])
+        want = CLICKS.get(k) or f"feed-open-{k[4:]}"
+        before = dict(app.state().get("counts") or {})
+        did = tool.ask(op="act", i=i["i"])
+        time.sleep(0.9)
+        after = app.state().get("counts") or {}
+        changed = {c: v - before.get(c, 0) for c, v in after.items() if v != before.get(c, 0)}
+        row["clicks"].append({"how": did.get("by") or did.get("error"), "source": i["source"], "want": want, "ok": changed == {want: 1}, "changed": changed})
+    return row
+
+
+def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, looks: int, session: int, typesafe: str | None = None) -> None:
     raw = Raw(axclient)
     os.makedirs(out, exist_ok=True)
     app = App(condition, app_path, os.path.join(out, f"run-ocr-{condition}-{session}"), raw, cua_bin)
@@ -92,6 +149,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, lo
     try:
         app.start()
         cua = CuaClient(app, os.path.join(app.run, "cua.stderr"))
+        tool = Typesafe(typesafe) if typesafe else None
         titles = {key(f"{WORDS[i % len(WORDS)]} {i + 1}") for i in range(60)}
         with open(os.path.join(out, "ax-ocr.jsonl"), "a") as f:
             for speed in (0, 120, 600):
@@ -148,7 +206,30 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, lo
                     print(condition, speed, i, row.get("matched"), "/", row.get("boxes"), "moving", row.get("moving_matched"), "/", row.get("moving_boxes"), "off", row.get("moving_off", [])[:3],
                           [(c["how"], c["ok"], c["changed"]) for c in row.get("clicks", [])], row.get("invalid") or row.get("error") or "",
                           row.get("unmatched"), flush=True)
+                    if not tool:
+                        continue
+                    row = {k: row[k] for k in ("condition", "session", "speed", "look")} | {"tier": "ax-ocr-typesafe", "at": time.time()}
+                    try:
+                        app.ready()
+                        if speed:
+                            scroll_at(speed)(None, app)
+                        path = os.path.join(app.run, f"typesafe-{speed}-{i}.png")
+                        row.update(tool_look(tool, app, cua, speed, path, titles, rng))
+                        if i:
+                            os.unlink(path)
+                    except Invalid as e:
+                        row["invalid"] = str(e)
+                    except Exception as e:
+                        row["error"] = f"{type(e).__name__}: {e}"
+                    raw.ask("forget")
+                    app.window = app.find_window()
+                    f.write(json.dumps(row) + "\n")
+                    f.flush()
+                    print(condition, "typesafe", speed, i, row.get("matched"), "/", row.get("boxes"), row.get("off", [])[:3], row.get("look_ms"),
+                          row.get("clicks"), row.get("invalid") or row.get("error") or "", flush=True)
         cua.close()
+        if tool:
+            tool.close()
     finally:
         app.stop()
         raw.close()

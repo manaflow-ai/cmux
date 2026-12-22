@@ -40,6 +40,7 @@ def main(argv=None) -> int:
     ax.add_argument("--tool", action="append", default=[], metavar="NAME=PATH", help="another client (ax_clients.py), more than once")
     ax.add_argument("--serve", action="store_true", help="the test Mac's side of ax-agent")
     ax.add_argument("--notes", action="store_true", help="what a tool author meets: processes, notifications, menus, a frozen helper")
+    ax.add_argument("--typesafe", metavar="PYTHON", help="with --ocr: also look through typesafe-computer-use, installed in this Python")
     ax.add_argument("--ocr", type=int, metavar="LOOKS", help="the screenshot, OCR and click tier instead, LOOKS per scroll speed")
     ax.add_argument("--out", default="out")
 
@@ -128,7 +129,7 @@ def main(argv=None) -> int:
             ax_notes.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
             return 0
         if a.ocr:
-            ax_ocr.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.ocr, a.session)
+            ax_ocr.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.ocr, a.session, a.typesafe)
             return 0
         ax_tier.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session, a.only, a.clients, a.tool)
         return 0
