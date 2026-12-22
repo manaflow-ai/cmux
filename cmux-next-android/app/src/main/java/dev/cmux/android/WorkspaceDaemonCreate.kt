@@ -31,21 +31,19 @@ internal fun clearPendingWorkspaceStart(macId: String, workspaceId: String) {
     }
 }
 
-internal fun agentWorkspaceDirectory(path: String, known: List<String>): String? {
+internal fun agentWorkspaceDirectory(path: String, home: String? = null): String? {
     if (path.isEmpty()) return null
     if ('\u0000' in path || ".." in path.split('/')) throw LiveError("invalid_directory")
     if (path.startsWith("/")) return path
     if (path != "~" && !path.startsWith("~/")) throw LiveError("invalid_directory")
-    val homes = known.distinct().mapNotNull {
-        val parts = it.split('/', limit = 4)
-        if (parts.size >= 3 && parts[0].isEmpty() && parts[1] in setOf("Users", "home") &&
-            parts[2] !in setOf("", "Shared", ".", "..")) "/${parts[1]}/${parts[2]}" else null
-    }
-    val home = homes.groupingBy { it }.eachCount().entries
-        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-        .firstOrNull()?.key ?: throw LiveError("invalid_directory")
+    // Only the selected Mac can expand ~. Even a single workspace may
+    // belong to another user or point at a mounted home directory.
+    val root = home?.trimEnd('/')?.takeIf {
+        it.startsWith('/') && !it.startsWith("//") && '\u0000' !in it &&
+            it.split('/').none { part -> part == "." || part == ".." }
+    } ?: throw LiveError("invalid_directory")
     val suffix = path.drop(1).trim('/')
-    return if (suffix.isEmpty()) home else "$home/$suffix"
+    return if (suffix.isEmpty()) root else "$root/$suffix"
 }
 
 internal fun workspaceDirectoryLine(path: String): String? {
@@ -81,10 +79,7 @@ internal fun LiveError.browserUnavailable(): Boolean = code in setOf(
 internal suspend fun LiveDaemon.createAgent(
     macId: String, key: String, directory: String, harness: String?, sessionId: String? = null,
 ): WsItem {
-    val known = if (directory.startsWith("~")) {
-        listDaemonWorkspaces(this, macId).map { it.folder }
-    } else emptyList()
-    val cwd = agentWorkspaceDirectory(directory, known)
+    val cwd = agentWorkspaceDirectory(directory)
     val origin = "android-new-workspace"
     val made = request("create-workspace", JSONObject().put("name", "New Chat").put("key", key)
         .put("origin", origin).put("mutation_id", key))

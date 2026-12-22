@@ -93,6 +93,18 @@ internal data class WorkspaceFolderEntry(
     val locked: Boolean = false,
 )
 
+/** Read the paired Mac's explicit home only with existing folder access.
+ * Opening a tilde link must never grant access on its own. */
+internal suspend fun LiveSession.workspaceHome(macId: String): String? = withContext(Dispatchers.IO) {
+    if (folderMode(macId) != "allow") return@withContext null
+    try {
+        val listing = folderRequest(macId, JSONObject().put("op", "list").put("path", "~").put("hidden", "0"))
+        (listing.opt("home") as? String)?.takeIf { folderMode(macId) == "allow" }
+    } catch (_: WorkspaceFolderError) {
+        null
+    }
+}
+
 /** Fetch a full listing for the selected Mac. */
 internal suspend fun workspaceFolderListing(
     live: LiveSession,

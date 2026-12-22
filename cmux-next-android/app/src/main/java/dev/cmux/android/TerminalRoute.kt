@@ -807,7 +807,6 @@ private fun TerminalPage(
         TerminalLinkMenu(
             link = destination,
             tapped = tapped,
-            cwd = if (demo) "/Users/demo/cmux-next" else place?.cwd,
             dismiss = { link = null; if (!tapped) done() },
             notice = { controller.notice = it },
         )

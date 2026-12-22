@@ -28,7 +28,6 @@ import androidx.compose.ui.window.DialogProperties
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import uniffi.cmux_mobile_link_ffi.LinkOpenSide
 import uniffi.cmux_mobile_link_ffi.linkOpenSide
 
@@ -129,24 +128,12 @@ internal fun terminalLinkTarget(
     return TerminalLinkTarget(url, URI(url).rawAuthority, file = false, phone = phone)
 }
 
-/** Resolve the home marker only on explicit Open. The terminal's own home
- * wins over other folders on that Mac. Copy Path keeps the printed tilde. */
-internal fun terminalMacPath(path: String, cwd: String?, mac: String, rows: List<JSONObject>): String? {
+/** Copy Path keeps the printed tilde. Only Open resolves it on the source Mac. */
+internal fun terminalMacPath(path: String, home: String?): String? {
     val checked = terminalLinkTarget(path) { LinkOpenSide.NOT_WEB }?.value ?: return null
-    if (checked.startsWith('/')) return checked
-    if (!checked.startsWith("~/")) return null
-    fun resolve(known: List<String>) = try {
-        agentWorkspaceDirectory(checked, known)?.takeUnless { it.any(::unsafeLinkChar) }
+    return try {
+        agentWorkspaceDirectory(checked, home)?.takeUnless { it.any(::unsafeLinkChar) }
     } catch (_: LiveError) { null }
-    resolve(listOfNotNull(cwd))?.let { return it }
-    val known = buildList {
-        for (row in rows) if (row.text("macId") == mac) {
-            for (screen in row.workspaceEntries("screens")) for (pane in screen.workspaceEntries("panes")) {
-                for (tab in pane.workspaceEntries("tabs")) tab.text("cwd")?.let { add(it) }
-            }
-        }
-    }
-    return resolve(known)
 }
 
 internal fun terminalFileUrl(path: String): String = URI("file", "", path, null, null).toASCIIString()
@@ -175,7 +162,6 @@ internal fun TerminalLinkMenu(
     dismiss: () -> Unit,
     notice: (String) -> Unit,
     tapped: Boolean = false,
-    cwd: String? = null,
 ) {
     val target = remember(link) { terminalLinkTarget(link) }
     if (target == null) {
@@ -210,7 +196,13 @@ internal fun TerminalLinkMenu(
                 when (action) {
                     TerminalLinkAction.PREVIEW -> {
                         if (source != null && source == workspace && (demo || live.macId.value == source)) {
-                            val path = terminalMacPath(target.value, cwd, source, live.workspaces.value)
+                            val home = when {
+                                !target.value.startsWith("~/") -> null
+                                demo -> "/Users/demo"
+                                else -> live.workspaceHome(source)
+                            }
+                            if (!demo && live.macId.value != source) return@launch dismiss()
+                            val path = terminalMacPath(target.value, home)
                             if (path == null) {
                                 dismiss()
                                 notice("cmux couldn't tell which folder on the Mac ~ stands for.")

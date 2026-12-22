@@ -51,6 +51,19 @@ internal fun browserHistoryMove(index: Int, cursor: Int, heldUrl: String?, curre
     return index - cursor
 }
 
+/** Keeps stale WebView callbacks from touching a renderer after AndroidView releases it. */
+internal class BrowserViewLease<T : Any> {
+    private var active: T? = null
+
+    fun attach(view: T) { active = view }
+
+    fun release(view: T) {
+        if (active === view) active = null
+    }
+
+    fun isCurrent(view: T?): Boolean = view != null && active === view
+}
+
 @Composable
 fun BrowserRoute(start: String, tabId: String, open: (String) -> Unit) {
     val demo = LocalDemo.current
@@ -157,6 +170,10 @@ private fun NativeBrowserRoute(
         mutableStateOf(initialUrl.takeIf { demo && scene == "browser-localhost-consent" })
     }
     var stopped by remember { mutableStateOf(false) }
+    // onRelease runs while Compose is disposing the node. Keep this outside
+    // Compose state so stale callbacks can be rejected without re-entering the
+    // SlotTable during disposal.
+    val browserLease = remember { BrowserViewLease<WebView>() }
     val mirror: () -> Unit = { showMirror(state.url) }
     var restored by remember { mutableStateOf(false) }
     val tab by rememberUpdatedState(LocalWorkspaceTab.current)
@@ -170,7 +187,7 @@ private fun NativeBrowserRoute(
     DisposableEffect(view, lifecycle) {
         val browser = view
         val observer = LifecycleEventObserver { _, event ->
-            if (view === browser) {
+            if (browserLease.isCurrent(browser)) {
                 when (event) {
                     Lifecycle.Event.ON_RESUME -> if (browser != null && (demo || browserProfileActive(browser))) browser.onResume()
                     Lifecycle.Event.ON_PAUSE -> {
@@ -197,7 +214,7 @@ private fun NativeBrowserRoute(
     fun isolated(url: String) = BrowserUrlPolicy.isHtmlFile(url) || BrowserPreview.parse(url) != null
     fun history(offset: Int) {
         state.error = null
-        view?.goBackOrForward(offset)
+        view?.takeIf(browserLease::isCurrent)?.goBackOrForward(offset)
     }
 
     fun navigate(url: String) {
@@ -222,17 +239,17 @@ private fun NativeBrowserRoute(
             stopped = true
             state.closePreview()
             state.endSiteImport()
-            view?.stopLoading()
+            view?.takeIf(browserLease::isCurrent)?.stopLoading()
             state.progress = 0
         } else if (stopped || state.error != null || !profileReady) {
             if (state.error == BrowserProblem.Renderer || state.error == BrowserProblem.Profile) generation++
             navigate(state.url)
         } else if (demo || BrowserUrlPolicy.isHtmlFile(state.url) || BrowserPreview.parse(state.url) != null) {
             navigate(state.url)
-        } else view?.reload()
+        } else view?.takeIf(browserLease::isCurrent)?.reload()
     }
     fun closePanel() {
-        if (state.panel == "find") view?.clearMatches()
+        if (state.panel == "find") view?.takeIf(browserLease::isCurrent)?.clearMatches()
         state.panel = null
     }
 
@@ -246,13 +263,13 @@ private fun NativeBrowserRoute(
     val findPreviewInk = if (demo && scene == "browser-find") colors.onBackground.toArgb() else null
     LaunchedEffect(profileReady, view, page, attempts, previewApproved, stopped, findPreviewInk) {
         val browser = view ?: return@LaunchedEffect
-        if (stopped || !profileReady || browser.tag != generation || (demo && attempts == 0 && scene in listOf("browser-error", "browser-loading", "browser-localhost-down"))) {
+        if (!browserLease.isCurrent(browser) || stopped || !profileReady || browser.tag != generation || (demo && attempts == 0 && scene in listOf("browser-error", "browser-loading", "browser-localhost-down"))) {
             return@LaunchedEffect
         }
         if (!demo && !browserProfileActive(browser)) return@LaunchedEffect
         if (restored && attempts == 0) return@LaunchedEffect
         val load = attempts
-        fun current() = view === browser && load == attempts && browser.tag == generation &&
+        fun current() = browserLease.isCurrent(browser) && load == attempts && browser.tag == generation &&
             !stopped && browserProfileActive(browser)
         val preview = BrowserPreview.parse(page)
         browser.stopLoading()
@@ -345,12 +362,13 @@ private fun NativeBrowserRoute(
                                         restored = web.restoreState(saved.pages) != null
                                         if (restored) {
                                             state.onPageChange(web, web.url)
-                                            web.post { if (view === web) web.scrollTo(saved.x, saved.y) }
+                                            web.post { if (browserLease.isCurrent(web)) web.scrollTo(saved.x, saved.y) }
                                         }
                                     }
                                 } else {
                                     state.error = BrowserProblem.Profile
                                 }
+                                browserLease.attach(web)
                                 view = web
                             }
                         },
@@ -364,6 +382,7 @@ private fun NativeBrowserRoute(
                             // Do not write Compose state here. Re-entering composition during
                             // SlotTable disposal can corrupt the slot gap when ActivityScenario
                             // destroys this screen after a preview consent is cancelled.
+                            browserLease.release(web)
                             if (state.error != BrowserProblem.Renderer && state.error != BrowserProblem.Profile) {
                                 if (!demo && profileReady && browserProfileActive(web) && state.error == null && web.tag == generation && BrowserUrlPolicy.isAllowed(state.url)) {
                                     val pages = Bundle()
@@ -395,7 +414,7 @@ private fun NativeBrowserRoute(
         }
         val web = view
         fun visit(index: Int, heldUrl: String?) {
-            if (web == null || view !== web) return
+            if (web == null || !browserLease.isCurrent(web)) return
             val current = web.copyBackForwardList()
             if (index !in 0 until current.size) return
             val move = browserHistoryMove(index, current.currentIndex, heldUrl, current.getItemAtIndex(index)?.url)
@@ -408,12 +427,12 @@ private fun NativeBrowserRoute(
                 update = { text ->
                     state.findText = text
                     if (text.isEmpty()) {
-                        web?.clearMatches()
+                        web?.takeIf(browserLease::isCurrent)?.clearMatches()
                         state.matches = ""
-                    } else web?.findAllAsync(text)
+                    } else web?.takeIf(browserLease::isCurrent)?.findAllAsync(text)
                 },
                 matches = state.matches,
-                next = { web?.findNext(it) },
+                next = { web?.takeIf(browserLease::isCurrent)?.findNext(it) },
                 close = ::closePanel,
             )
         } else if (state.panel == "address") {
@@ -454,7 +473,7 @@ private fun NativeBrowserRoute(
                 BrowserBar(
                     state, canSignIn, { history(-1) }, { history(1) }, ::reload,
                     pages = { direction ->
-                        val held = web?.takeIf { it === view }?.copyBackForwardList()
+                        val held = web?.takeIf { browserLease.isCurrent(it) }?.copyBackForwardList()
                         if (held == null) emptyList() else {
                             browserHistoryPages(direction, held.size, held.currentIndex) { index ->
                                 held.getItemAtIndex(index)?.let { item ->
@@ -471,7 +490,7 @@ private fun NativeBrowserRoute(
         if (state.panel == "history") {
             // copyBackForwardList is already an immutable snapshot. Keep it for this dialog
             // only, and resolve a relative move from the live cursor when a page is chosen.
-            val held = remember(web) { web?.copyBackForwardList() }
+            val held = remember(web) { web?.takeIf(browserLease::isCurrent)?.copyBackForwardList() }
             val closeHistory = remember(state) { { state.panel = null } }
             val choose = rememberMenuAction<Int> { offset ->
                 closeHistory()

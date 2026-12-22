@@ -55,13 +55,22 @@ class WorkspaceDaemonCreateWireTest {
         }
     }
 
-    @Test fun homeExpansionBelongsToTheChosenMac() {
-        val known = listOf("/Users/ba/work", "/Users/ba/other", "/Users/aa/work", "/Users/Shared/common")
-        assertEquals("/Users/ba/dev", agentWorkspaceDirectory("~/dev", known))
-        assertEquals("/Users/ba", agentWorkspaceDirectory("~", known))
-        assertNull(agentWorkspaceDirectory("", known))
-        assertThrows(LiveError::class.java) { agentWorkspaceDirectory("~/dev", emptyList()) }
-        assertThrows(LiveError::class.java) { agentWorkspaceDirectory("/private/../etc", known) }
+    @Test fun homeExpansionRequiresTheSelectedMacsActualHome() {
+        val home = "/Volumes/Team/ba/"
+        assertEquals("/Volumes/Team/ba/dev", agentWorkspaceDirectory("~/dev", home))
+        assertEquals("/Volumes/Team/ba", agentWorkspaceDirectory("~", home))
+        assertNull(agentWorkspaceDirectory(""))
+        for (invalid in listOf(null, "", "/", "relative", "/Users/../other", "/Users/bad\u0000path")) {
+            assertThrows(LiveError::class.java) { agentWorkspaceDirectory("~/dev", invalid) }
+        }
+        assertThrows(LiveError::class.java) { agentWorkspaceDirectory("/private/../etc", home) }
+    }
+
+    @Test fun unresolvedHomeFailsBeforeLookingAtWorkspacesOrMutatingTheMac() {
+        assertThrows(LiveError::class.java) {
+            exchange { it.createAgent("test-mac", "key-a", "~/project", null) }
+        }
+        assertTrue(transcript.isEmpty())
     }
 
     @Test fun sameCreateKeyAddressesWorkspaceAndFirstTabAcrossChannels() {

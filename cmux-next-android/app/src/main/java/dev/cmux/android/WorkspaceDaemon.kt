@@ -116,7 +116,13 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
             else -> null
         }
         if (kind != null) {
-            val folder = if (action == "directory" || action == "agent-directory") value else ""
+            val folder = when (action) {
+                "directory" -> value
+                "agent-directory" -> if (value == "~" || value.startsWith("~/")) {
+                    agentWorkspaceDirectory(value, live.workspaceHome(mac)).orEmpty()
+                } else value
+                else -> ""
+            }
             val harness = value.takeIf { action == "agent-harness" }
             return createWithRecovery(kind == "agent", creationKey) { key ->
                 live.withDaemon(mac) { daemon ->

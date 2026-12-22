@@ -2,7 +2,6 @@ package dev.cmux.android
 
 import android.view.MotionEvent
 import dev.cmux.android.TerminalLinkAction.*
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -87,24 +86,16 @@ class TerminalLinksTest {
     }
 
     @Test fun tildeIsCopiedAsPrintedAndResolvedFromOnlyTheSourceMacOnOpen() {
-        fun listed(mac: String, cwd: String) = JSONObject(
-            """{"macId":"$mac","screens":[{"panes":[{"tabs":[{"cwd":"$cwd"}]}]}]}""",
-        )
-        val known = listOf(
-            listed("other", "/Users/elsewhere"),
-            listed("studio", "/Users/b/repo"), listed("studio", "/Users/b/docs"),
-            listed("studio", "/Users/a/repo"), listed("studio", "/Users/Shared/files"),
-        )
         for (raw in listOf("~/reports/App.html", "file:///~/reports/App.html")) {
             val link = checkNotNull(terminalLinkTarget(raw) { error("Mac paths bypass web routing") })
             assertEquals("~/reports/App.html", link.value)
             assertNull(link.phoneIntent(sheet = true))
-            assertEquals("/Users/a/reports/App.html", terminalMacPath(link.value, "/Users/a/own", "studio", known))
-            assertEquals("/home/me/reports/App.html", terminalMacPath(link.value, "/home/me", "studio", known))
-            assertEquals("/Users/b/reports/App.html", terminalMacPath(link.value, "/tmp", "studio", known))
-            assertNull(terminalMacPath(link.value, "/Users/Shared/work", "unknown", known))
+            assertEquals("/Users/a/reports/App.html", terminalMacPath(link.value, "/Users/a"))
+            assertEquals("/Volumes/homes/me/reports/App.html", terminalMacPath(link.value, "/Volumes/homes/me"))
+            assertNull(terminalMacPath(link.value, null))
+            assertNull(terminalMacPath(link.value, "/Users/../other"))
         }
-        assertEquals("/Users/a/report.html", terminalMacPath("~/report.html", null, "studio", known.drop(2)))
+        assertEquals("/tmp/report.html", terminalMacPath("/tmp/report.html", null))
     }
 
     @Test fun onlyATerminalCanOpenAnEncodedMacFileTab() {
