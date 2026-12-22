@@ -106,6 +106,10 @@ impl Client {
         let stream = crate::local_stream::connect(path)
             .await
             .with_context(|| format!("connect {}", path.display()))?;
+        Ok(Self::from_socket(path, stream))
+    }
+
+    pub(crate) fn from_socket(path: &Path, stream: crate::local_stream::Stream) -> Arc<Self> {
         let (rd, mut wr) = crate::local_stream::split(stream);
         let (out, mut out_rx) = mpsc::channel::<String>(1024);
         tokio::spawn(async move {
@@ -119,7 +123,7 @@ impl Client {
             let line = lines.next_line().await.ok()??;
             Some((line, lines))
         });
-        Ok(Self::from_lines(path, out, lines))
+        Self::from_lines(path, out, lines)
     }
 
     /// The holder drives an authorized hub move against this exact daemon through its usual RPCs.
@@ -219,7 +223,7 @@ impl Client {
         self.print_admission_waiting.store(true, Ordering::Relaxed);
     }
 
-    async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
+    pub(crate) async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
         let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::build_info::VERSION}});
         // Inside an acpmux session: say which, with the caller token the
         // daemon put in that session's env (`hub/person.rs` (a)), only to

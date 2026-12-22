@@ -32,7 +32,6 @@ import Foundation
         // NIGHTLY's Chief runs on this daemon (ChiefHome.usesAppAcpmux): acpmux's built-in Chief
         // presets read its Chief home from the daemon's own environment (chief_builtins.rs).
         let chief = ChiefHome.resolve(tag: build?.tag, environment: environment)
-        let chiefMuxHome = chief.usesAppAcpmux ? chief.muxHome.path : nil
         // A DEV build with `CMUX_NEXT_ACPMUX_ATTACH` reads that home's daemon, as a second copy reads its build's (`forSecondCopy`);
         // its host never starts, upgrades or hands that daemon off (``AcpmuxEnvironment/isAttached``).
         let attach = AcpmuxEnvironment.attachHome(build: build, environment: environment)
@@ -40,7 +39,7 @@ import Foundation
             AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: environment,
                                       launchEnvironment: launch.terminalEnvironment).map { own in
                 var resolved = attach.map { own.attached(to: $0) } ?? (secondCopy ? own.forSecondCopy(build: build) : own)
-                if let chiefMuxHome { resolved.childEnvironment[AcpmuxEnvironment.chiefMuxHomeKey] = chiefMuxHome }
+                chief.configureAgentMessaging(&resolved, ownsDaemon: attach == nil && !secondCopy)
                 return resolved
             }
         }

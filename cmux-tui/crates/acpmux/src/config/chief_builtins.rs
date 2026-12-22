@@ -181,6 +181,10 @@ pub(super) fn is_chief_codex_cache_key(key: &str) -> bool {
 }
 
 impl Builtin {
+    pub(crate) fn default_turn(&self, root: &Path) -> bool {
+        matches!(self.role, Role::Turn(_)) && self.home_id == path_home_id(root)
+    }
+
     #[cfg(unix)]
     fn requires_home(&self) -> bool {
         matches!(self.role, Role::Turn(TurnKind::Codex | TurnKind::Brain))
@@ -239,7 +243,7 @@ pub fn parse(name: &str) -> Option<Builtin> {
 }
 
 /// Use only our launch configuration or this daemon home's restart binding.
-fn chief_home() -> Option<PathBuf> {
+pub(crate) fn chief_home() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os(CHIEF_MUX_HOME_ENV) {
         return value.into_string().ok().map(PathBuf::from).filter(|p| p.is_absolute());
     }
