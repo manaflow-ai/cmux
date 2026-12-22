@@ -1,6 +1,7 @@
 // The Metal Workspaces list's rows near the screen: converted ahead of it, the rest held `pending`.
 #if os(iOS)
 @preconcurrency import CmuxMetalListCore
+import CmuxMobileModel
 import Foundation
 
 extension WorkspacesMetalController {
