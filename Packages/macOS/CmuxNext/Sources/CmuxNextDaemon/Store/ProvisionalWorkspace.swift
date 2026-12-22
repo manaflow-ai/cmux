@@ -132,6 +132,30 @@ extension DaemonStore {
         set { intentLog.workspaceModels = newValue }
     }
 
+    /// Build a hidden workspace for a device which already knows the durable
+    /// identity. It stays outside the store until that device publishes it.
+    package func prepareWorkspace(_ snapshot: WorkspaceSnapshot) -> WorkspaceModel {
+        WorkspaceModel(snapshot)
+    }
+
+    /// Reuse the existing create-intent handoff for this snapshot only. A
+    /// pending local intent always wins, even in the event of a key collision.
+    package func apply(snapshot tree: DaemonTree, adopting prepared: WorkspaceModel?) {
+        guard let prepared, let key = prepared.key,
+              provisionalWorkspaces.workspacesByID[prepared.id] == nil,
+              tree.workspaces.contains(where: { $0.key == key && $0.id == prepared.handle }) else {
+            apply(snapshot: tree)
+            return
+        }
+        provisionalWorkspaces.workspacesByID[prepared.id] = prepared
+        defer {
+            if provisionalWorkspaces.workspacesByID[prepared.id] === prepared {
+                provisionalWorkspaces.workspacesByID[prepared.id] = nil
+            }
+        }
+        apply(snapshot: tree)
+    }
+
     /// The reserved next Cmd-N workspace, if any.
     public var reservedWorkspace: ReservedWorkspace? { provisionalWorkspaces.reserved }
 
