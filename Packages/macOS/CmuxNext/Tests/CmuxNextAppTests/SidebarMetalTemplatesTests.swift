@@ -99,6 +99,25 @@ struct SidebarMetalTemplatesTests {
         #expect(fresh == scrolled, "rows drawn from spares do not draw as rows given new views do")
     }
 
+    /// A hover that moved onto a row with no view gives that row its view, hidden under the Metal row, without another
+    /// realize pass of the list. Regression: the flush ran the list's whole realize pass for it, twice a frame in a
+    /// fling under a still pointer (n5000 over-list fling on cmux19: 4,158 passes in 2,141 frames; old 2,361 in 2,362).
+    @Test func aHoverWithNoViewTakesOneWithoutARealizePass() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        let w5 = SidebarRowKey.workspace(WorkspaceID("w5"))
+        run.list.hoveredKey = nil
+        metal.flush()
+        try #require(run.list.rowViews[w5] == nil, "w5 had a view with no hover")
+        let realizes = SidebarPerfCounters.count(.scrollRealizes)
+        run.list.hoveredKey = w5
+        metal.flush()
+        let view = try #require(run.list.rowViews[w5], "the hovered row has no view")
+        #expect(SidebarPerfCounters.count(.scrollRealizes) == realizes, "the hover's view came with a realize pass")
+        #expect(view.layer?.isHidden == true, "the hovered row's view draws over its Metal row")
+    }
+
     /// A hover a scroll moved under a still pointer draws as the list's views take it: at once, with no marquee.
     /// Regression: a template sits on the Metal list's shelf and is configured in the Metal frame, after the scroll's
     /// tick, so its `hoverChanged` found no list and no scroll, and started a marquee (and a synchronous layout) on every

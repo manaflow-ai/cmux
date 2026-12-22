@@ -309,8 +309,6 @@ final class SidebarMetalList {
         if all {
             looks.removeAll()
             lineLooks.removeAll()
-        }
-        if all {
             drawnInputs.removeAll()
             drawnListInputs = listInputs(list)
             engine.invalidateAllRows()
@@ -320,10 +318,13 @@ final class SidebarMetalList {
         keepDrawnInputs(for: list.displayed)
         lastHidden = hidden
         clipMoved()
+        // A kept row with no view (the hover a scroll moved): its view alone, not another realize pass of the list
+        // (the stuck header, the lines, the hover again), which the n5000 over-list fling ran twice a frame.
         if !realizesRows, keptKeys(list).contains(where: { list.rowViews[$0] == nil && list.displayed.row(for: $0) != nil }) {
-            list.realizeVisibleRows()
+            realizeKept()
+        } else {
+            hideRowViews(list)
         }
-        hideRowViews(list)
     }
 
     /// A new snapshot of the held rows around the visible ones (`SidebarMetalWindow`), for a layout whose rows moved.
