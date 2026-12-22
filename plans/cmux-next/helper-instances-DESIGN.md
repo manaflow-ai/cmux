@@ -50,6 +50,9 @@ a folder for anything larger (SQLite, files).
 - Owner: the terminal daemon, which already owns tabs, closed history and extension storage. The app only
   relays, over the helper's own socket. One file, `helper-storage.sqlite`, beside `apps-storage.sqlite`;
   folders are `helper-data/<helper key>/<shared or tab id>`, mode 0700.
+- The file has a format version (`PRAGMA user_version`, 1). A cmux older than the file refuses it with
+  `storage_newer` and changes nothing: its helpers keep their values in memory and say so. A file SQLite cannot
+  read is renamed (`helper-storage.sqlite.damaged-<time>`), never deleted, and a new one begins; the folders stay.
 - Semantics are `app.storage`'s: keys of 1 to 256 bytes, values up to 64 KiB of JSON, null deletes. The
   shared values hold 1 MiB and an instance 256 KiB, less than an extension's 4 MiB: they travel in one message
   as the helper starts, and cmux ends a helper that leaves 4 MiB unread. Folders have no quota (a helper can write anywhere anyway).

@@ -1,0 +1,46 @@
+{
+  "tables": {
+    "entries": "CREATE TABLE entries ( helper TEXT NOT NULL, instance TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(helper, instance, key))",
+    "scopes": "CREATE TABLE scopes ( helper TEXT NOT NULL, instance TEXT NOT NULL, created_ms INTEGER NOT NULL, orphaned_ms INTEGER, PRIMARY KEY(helper, instance))"
+  },
+  "scopes": [
+    {
+      "helper": "h00000000000000000000000000000001",
+      "instance": "",
+      "created_ms": 1797951525714,
+      "orphaned_ms": null
+    },
+    {
+      "helper": "h00000000000000000000000000000001",
+      "instance": "tab_0000000000000000000000000000000a",
+      "created_ms": 1797951525716,
+      "orphaned_ms": null
+    },
+    {
+      "helper": "h00000000000000000000000000000002",
+      "instance": "tab_0000000000000000000000000000000b",
+      "created_ms": 1797951528795,
+      "orphaned_ms": 1797951528999
+    }
+  ],
+  "entries": [
+    {
+      "helper": "h00000000000000000000000000000001",
+      "instance": "tab_0000000000000000000000000000000a",
+      "key": "presses",
+      "value": "3"
+    },
+    {
+      "helper": "h00000000000000000000000000000001",
+      "instance": "tab_0000000000000000000000000000000a",
+      "key": "checked",
+      "value": "true"
+    },
+    {
+      "helper": "h00000000000000000000000000000001",
+      "instance": "",
+      "key": "choice",
+      "value": "\"Gamma\""
+    }
+  ]
+}

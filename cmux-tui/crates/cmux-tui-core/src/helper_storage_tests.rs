@@ -222,3 +222,157 @@ fn deleted_folders_are_emptied() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+/// The names beside the values' file, but for SQLite's own `-wal` and `-shm`.
+fn files(root: &Root) -> Vec<String> {
+    let mut names =
+        folder_names(&root.0, |name| !name.ends_with("-wal") && !name.ends_with("-shm"));
+    names.sort();
+    names
+}
+
+/// A session of a build without helper storage has no file: nothing is made
+/// until a helper opens its storage, which then starts empty.
+#[test]
+fn a_session_from_before_helper_storage_starts_empty() {
+    let root = Root::new();
+    let storage = root.daemon();
+    storage.sweep(0, |_| Ok(false)).unwrap();
+    storage.retire(&[TAB_A.into()], |_| Ok(false)).unwrap();
+    storage.delete(ONE).unwrap();
+    assert_eq!(files(&root), Vec::<String>::new());
+    assert_eq!(values(&storage, ONE, Some(TAB_A)), json!({}));
+    save(&storage, ONE, Some(TAB_A), json!({"count": 1}));
+    assert_eq!(values(&root.daemon(), ONE, Some(TAB_A)), json!({"count": 1}));
+}
+
+/// An older cmux on a newer one's file: every request is refused with the
+/// reason, and no byte of the file or its folders changes.
+#[test]
+fn a_newer_file_is_refused_and_left_as_it_is() {
+    let root = Root::new();
+    save(&root.daemon(), ONE, Some(TAB_A), json!({"count": 1}));
+    let path = root.0.join(DATABASE);
+    let folder = root.0.join(FOLDERS).join(ONE).join(TAB_A);
+    std::fs::write(folder.join("large.bin"), "kept").unwrap();
+    let newer = Connection::open(&path).unwrap();
+    newer.pragma_update(None, "user_version", FORMAT_VERSION + 1).unwrap();
+    newer.pragma_update(None, "journal_mode", "DELETE").unwrap();
+    drop(newer);
+    let before = std::fs::read(&path).unwrap();
+
+    let storage = root.daemon();
+    let refused = |refusal: Result<(), Refusal>| {
+        assert_eq!(refusal.unwrap_err().reason, "storage_newer");
+    };
+    refused(storage.open(ONE, Some(TAB_A), 0).map(drop));
+    refused(storage.write(ONE, Some(TAB_A), &map(json!({"count": 2}))));
+    refused(storage.delete(ONE));
+    refused(storage.retire(&[TAB_A.into()], |_| Ok(false)));
+    refused(storage.sweep(i64::MAX, |_| Ok(false)));
+
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(folder.join("large.bin")).unwrap(), "kept");
+    // The newer cmux finds everything again.
+    let newer = Connection::open(&path).unwrap();
+    assert_eq!(read_values(&newer, ONE, TAB_A).unwrap(), map(json!({"count": 1})));
+}
+
+/// A file SQLite cannot read is kept under another name; helpers save again in
+/// a new one, and their folders are still theirs.
+#[test]
+fn a_damaged_file_is_kept_aside_and_storage_goes_on() {
+    for damage in [&b"this is no database, but it is somebody's data"[..], &[0xff; 8192]] {
+        let root = Root::new();
+        save(&root.daemon(), ONE, Some(TAB_A), json!({"count": 1}));
+        let folder = root.0.join(FOLDERS).join(ONE).join(TAB_A);
+        std::fs::write(folder.join("large.bin"), "kept").unwrap();
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(root.0.join(format!("{DATABASE}{suffix}")));
+        }
+        std::fs::write(root.0.join(DATABASE), damage).unwrap();
+
+        let storage = root.daemon();
+        storage.sweep(0, |_| Ok(false)).unwrap();
+        assert_eq!(values(&storage, ONE, Some(TAB_A)), json!({}));
+        save(&storage, ONE, Some(TAB_A), json!({"count": 5}));
+        assert_eq!(values(&root.daemon(), ONE, Some(TAB_A)), json!({"count": 5}));
+        assert_eq!(std::fs::read_to_string(folder.join("large.bin")).unwrap(), "kept");
+
+        let names = files(&root);
+        let aside = names.iter().find(|name| name.contains(".damaged-")).expect("kept aside");
+        assert_eq!(std::fs::read(root.0.join(aside)).unwrap(), damage);
+        assert_eq!(names.len(), 3, "the folders, the new file and the damaged one: {names:?}");
+    }
+}
+
+/// The tables as SQLite keeps them, spaces evened out.
+fn tables(connection: &Connection) -> Value {
+    let mut statement = connection
+        .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap();
+    let rows = statement
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .map(|(name, sql)| {
+            (name, Value::String(sql.split_whitespace().collect::<Vec<_>>().join(" ")))
+        });
+    Value::Object(rows.collect())
+}
+
+/// Each file an older build wrote opens with every value in it, and the
+/// writer's shape is the newest fixture's: a changed table ships its fixture.
+#[test]
+fn cmux_next_persisted_helper_storage() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../persisted-formats/helper-storage");
+    for version in 1..=FORMAT_VERSION {
+        let text = std::fs::read_to_string(format!("{folder}/v{version}.json")).unwrap();
+        let fixture: Value = serde_json::from_str(&text).unwrap();
+        let root = Root::new();
+        {
+            let old = Connection::open(root.0.join(DATABASE)).unwrap();
+            for sql in fixture["tables"].as_object().unwrap().values() {
+                old.execute_batch(sql.as_str().unwrap()).unwrap();
+            }
+            for scope in fixture["scopes"].as_array().unwrap() {
+                old.execute(
+                    "INSERT INTO scopes(helper, instance, created_ms, orphaned_ms) VALUES(?1, ?2, ?3, ?4)",
+                    params![
+                        scope["helper"].as_str(),
+                        scope["instance"].as_str(),
+                        scope["created_ms"].as_i64(),
+                        scope["orphaned_ms"].as_i64()
+                    ],
+                )
+                .unwrap();
+            }
+            for entry in fixture["entries"].as_array().unwrap() {
+                old.execute(
+                    "INSERT INTO entries(helper, instance, key, value) VALUES(?1, ?2, ?3, ?4)",
+                    params![
+                        entry["helper"].as_str(),
+                        entry["instance"].as_str(),
+                        entry["key"].as_str(),
+                        entry["value"].as_str()
+                    ],
+                )
+                .unwrap();
+            }
+            old.pragma_update(None, "user_version", version).unwrap();
+        }
+        let storage = root.daemon();
+        assert_eq!(values(&storage, ONE, Some(TAB_A)), json!({"presses": 3, "checked": true}));
+        assert_eq!(values(&storage, ONE, None), json!({"choice": "Gamma"}));
+        assert_eq!(values(&storage, TWO, Some(TAB_B)), json!({}));
+        if version == FORMAT_VERSION {
+            let written = Root::new();
+            save(&written.daemon(), ONE, None, json!({"key": 1}));
+            let written = Connection::open(written.0.join(DATABASE)).unwrap();
+            assert_eq!(tables(&written), fixture["tables"]);
+            let stamped: u32 =
+                written.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+            assert_eq!(stamped, FORMAT_VERSION);
+        }
+    }
+}

@@ -22,6 +22,13 @@
 //! goes whole when the person asks ([`HelperStorage::delete`]). A tab of an
 //! incognito workspace gets no scope: nothing of it is kept.
 //!
+//! # The file
+//!
+//! `PRAGMA user_version` is [`FORMAT_VERSION`]. A file of a newer cmux is refused and
+//! left as it is: helpers then keep their values in memory and say so. A file
+//! SQLite cannot read is renamed `helper-storage.sqlite.damaged-<unix ms>`,
+//! never deleted, and a new one begins; the folders stay.
+//!
 //! A deleted folder is moved to `helper-data/.trash` at once and emptied on a
 //! thread of its own: it can be large, a helper that is quitting can still
 //! write in it, and the app's connection waits for the answer.
@@ -47,6 +54,10 @@ pub(crate) const MAX_SHARED_BYTES: usize = 1024 * 1024;
 pub(crate) const ORPHAN_GRACE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const DATABASE: &str = "helper-storage.sqlite";
+/// The file's format (`cmux-tui/persisted-formats/formats.toml`,
+/// `helper-storage`). Raise it for a change an older cmux would misread, with a
+/// step in [`prepare`] that brings an older file up to it.
+const FORMAT_VERSION: u32 = 1;
 const FOLDERS: &str = "helper-data";
 /// The instance column of values every tab of a helper shares.
 const SHARED: &str = "";
@@ -227,6 +238,8 @@ impl HelperStorage {
         if !self.exists() {
             return Ok(());
         }
+        // A file it may not touch (a newer cmux's) is refused before anything goes.
+        self.with(|_| Ok(()))?;
         // Folders first: a failure after them is reported and asked again.
         if let Some(root) = &self.root {
             self.discard(&root.join(FOLDERS).join(helper))?;
@@ -410,17 +423,69 @@ impl HelperStorage {
 }
 
 fn open_database(root: Option<&Path>) -> Result<Connection, Refusal> {
-    let connection = match root {
-        Some(root) => Connection::open(root.join(DATABASE)),
-        None => Connection::open_in_memory(),
+    let Some(root) = root else {
+        let mut connection = Connection::open_in_memory().map_err(Refusal::failed)?;
+        prepare(&mut connection)?;
+        return Ok(connection);
+    };
+    let path = root.join(DATABASE);
+    match read_format(&path) {
+        Err(error) if is_damaged(&error) => set_aside(root)?,
+        other => check_format(other.map_err(Refusal::failed)?)?,
     }
-    .map_err(Refusal::failed)?;
+    let mut connection = Connection::open(&path).map_err(Refusal::failed)?;
+    prepare(&mut connection)?;
+    Ok(connection)
+}
+
+/// The format of the file at `path`, 0 for a new one. Reads the schema too, so
+/// a file that is no database, or whose first page is torn, says so here.
+fn read_format(path: &Path) -> rusqlite::Result<u32> {
+    let connection = Connection::open(path)?;
+    connection.query_row("SELECT COUNT(*) FROM sqlite_master", [], |_| Ok(()))?;
+    connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+fn check_format(format: u32) -> Result<(), Refusal> {
+    if format > FORMAT_VERSION {
+        return Err(Refusal::new(
+            "storage_newer",
+            "a newer cmux wrote this storage; update cmux to use it",
+        ));
+    }
+    Ok(())
+}
+
+fn is_damaged(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    matches!(error.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))
+}
+
+/// Renames the damaged file, and the log beside it, out of the way.
+fn set_aside(root: &Path) -> Result<(), Refusal> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis());
+    let kept = format!("{DATABASE}.damaged-{now}");
+    for suffix in ["-wal", "-shm", ""] {
+        let from = root.join(format!("{DATABASE}{suffix}"));
+        if from.exists() {
+            std::fs::rename(from, root.join(format!("{kept}{suffix}"))).map_err(Refusal::failed)?;
+        }
+    }
+    eprintln!("cmux: helper storage could not be read; it was kept as {kept} and a new one begins");
+    Ok(())
+}
+
+/// Sets `connection` up and brings its file to [`FORMAT_VERSION`].
+fn prepare(connection: &mut Connection) -> Result<(), Refusal> {
     connection.pragma_update(None, "journal_mode", "WAL").ok();
     // Atomic across a crash of cmux or a helper; a power cut can lose the
     // newest writes, never tear one.
     connection.pragma_update(None, "synchronous", "NORMAL").map_err(Refusal::failed)?;
     connection.pragma_update(None, "secure_delete", "ON").map_err(Refusal::failed)?;
-    connection
+    let transaction = connection.transaction().map_err(Refusal::failed)?;
+    transaction
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS scopes (
                helper TEXT NOT NULL, instance TEXT NOT NULL, created_ms INTEGER NOT NULL,
@@ -430,7 +495,8 @@ fn open_database(root: Option<&Path>) -> Result<Connection, Refusal> {
                value TEXT NOT NULL, PRIMARY KEY(helper, instance, key));",
         )
         .map_err(Refusal::failed)?;
-    Ok(connection)
+    transaction.pragma_update(None, "user_version", FORMAT_VERSION).map_err(Refusal::failed)?;
+    transaction.commit().map_err(Refusal::failed)
 }
 
 fn read_values(

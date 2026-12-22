@@ -53,6 +53,18 @@ downgrade = "refuses"
 downgrade_note = "an older acpmux does not adopt a record whose record_version it does not read (load_records lists it unreadable); it keeps the file and ends that host only by its start nonce and pid (end_unresolved), so the chat's turn in flight is lost, its transcript is not"
 
 [[format]]
+file = "crates/cmux-tui-core/src/helper_storage.rs"
+const = "FORMAT_VERSION"
+name = "helper-storage"
+about = "<session state>/helper-storage.sqlite (PRAGMA user_version): what helper apps save through cmux, per tab and per helper"
+policy = "migrate"
+floor = 1
+fixtures = "helper-storage"
+test = "cmux_next_persisted_helper_storage"
+downgrade = "refuses"
+downgrade_note = "an older cmux refuses a newer file (storage_newer) and changes nothing in it or in helper-data/; its helpers keep their values in memory and say so. A cmux from before helper storage never opens the file"
+
+[[format]]
 file = "crates/acpmux/src/catalog/schema.rs"
 const = "SCHEMA_VERSION"
 name = "acpmux/schema#SCHEMA_VERSION"
