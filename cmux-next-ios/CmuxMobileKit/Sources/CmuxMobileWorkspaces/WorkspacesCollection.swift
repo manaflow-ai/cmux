@@ -142,6 +142,8 @@ struct WorkspacesCollectionActions {
     /// (the answer: false when the Mac refused it or it could not be sent).
     var canDrag: ((String, WorkspacesListItem) -> Bool)? = nil
     var drop: ((WorkspacesListItem, WorkspaceDropGap, @escaping @MainActor (Bool) -> Void) -> Void)? = nil
+    /// Whether the Mac would refuse the item dropped at the gap: no line there, no drop.
+    var refusesDrop: ((WorkspacesListItem, WorkspaceDropGap) -> Bool)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -567,6 +569,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     var intoHighlight: UIView?
     /// The line between rows where a dragged row would land.
     var dropLine: UIView?
+    /// The drop session the line follows once a display frame, and the finger's last place asked.
+    var dropFollower: CADisplayLink?
+    weak var followedSession: (any UIDropSession)?
+    var followedLocation: CGPoint?
     /// Drags begun and drops made (tests).
     var rowDragBegan = 0
     var rowDropCount = 0

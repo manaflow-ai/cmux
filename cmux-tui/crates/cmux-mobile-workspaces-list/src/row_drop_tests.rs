@@ -484,3 +484,37 @@ fn a_pending_drop_whose_row_is_gone_is_dropped() {
     assert_eq!(dropped, vec!["k1".to_string()]);
     assert_eq!(s1(&doc_of(&shown)), strs(&["w2", "w3", "w4"]));
 }
+
+/// `base()` with a pinned group PG [g1 g2] in the Pinned section after p3, as the Mac pins a group.
+fn with_pinned_group() -> Doc {
+    let mut items: Vec<Item> = base().items_unordered().cloned().collect();
+    let mut header = Item::new(
+        &group("PG"),
+        "sec_pinned",
+        Body::Group { name: "PG".into(), color: None, icon: None, collapsed: false, profile: None },
+    );
+    header.order = "zz".into();
+    items.push(header);
+    for (member, key) in ["g1", "g2"].iter().zip(order_key::spread(2)) {
+        let mut item = Item::workspace(WorkspaceRef::new(S1, member), "sec_pinned");
+        item.parent = Some(group("PG"));
+        item.order = key;
+        items.push(item);
+    }
+    let base = base();
+    Doc::from_parts(7, base.sections().to_vec(), items)
+}
+
+#[test]
+fn over_a_pinned_group_is_the_pinned_band() {
+    let doc = with_pinned_group();
+    // The phone draws PG first in the Workspaces part. Over its header is the Pinned band's top
+    // level: a Workspaces row would pin there, refused, so the phone forbids that gap while dragging.
+    assert_eq!(refused(&doc, &drop(ws(S1, "w2"), None, header("PG", true))), "pinned");
+    // Among its members the row joins the group, as on the Mac.
+    let mac = moved(&doc, &drop(ws(S1, "w2"), row(ws(S1, "g1")), row(ws(S1, "g2"))));
+    assert_eq!(
+        outline(&mac, "sec_pinned"),
+        strs(&["p1", "p2", "p3", "PG:", "PG/g1", "PG/w2", "PG/g2"])
+    );
+}
