@@ -2,11 +2,8 @@ import { type RefObject, useLayoutEffect } from "react";
 
 // The composer's controls row never cuts a label (Leo 2026-10-14: "Claude Opus …", "Medi…"). A
 // narrower pane swaps whole units, never letters: the model, effort (its own chip, Leo 2026-10-15:
-// "move it back out"; Leo 2026-10-20 made it the model button's detail; its own chip again since
-// Aziz, 2026-12-15: match the iPhone composer's model and effort pickers) and the permission mode
-// each take a shorter form, and +, the access glyph, the mic, Send or Stop and every chevron always
-// stay. The model button's detail is still drawn where the chip is not (a held pick, a start level
-// the model lacks), and steps the same way.
+// "move it back out"; since Leo 2026-10-20 the model button's detail) and the permission mode each
+// take a shorter form, and +, the access glyph, the mic, Send or Stop and every chevron always stay.
 // Claude Code's Fast mode is a row of the model button's menu; Codex's bolt beside the mic never
 // leaves (it is Codex's only speed control), as the mic never does.
 //
@@ -36,7 +33,7 @@ import { type RefObject, useLayoutEffect } from "react";
 export const COMPOSER_FIT_STEPS = {
   /** The location strip tightens its gap and caps its controls' width. */
   locationTight: 480,
-  /** The effort chip (or the model button's effort) shows the level's short name ("Med"). */
+  /** The model button's effort shows the level's short name ("Med"). */
   effortShort: 470,
   /** The location strip's machine shows its laptop icon alone. */
   machineIconOnly: 460,

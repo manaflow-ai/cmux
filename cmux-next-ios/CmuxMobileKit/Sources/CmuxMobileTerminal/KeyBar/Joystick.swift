@@ -107,6 +107,15 @@ final class JoystickEngine {
         }
     }
 
+    /// The drag ended without `onEnded`: SwiftUI drops it when the system cancels the gesture
+    /// (the keyboard toggles, the row scrolls, an edge swipe takes the touch) or the key bar goes
+    /// away mid-drag. Without this the floating thumb stayed where the drag left it, beside the
+    /// circle's own, and the held arrow kept repeating (Aziz, 2026-12-18).
+    func cancel() {
+        guard touching else { return }
+        release()
+    }
+
     /// The finger is on the joystick.
     var touching = false {
         didSet { if touching { returnTask?.cancel(); returning = false } }
@@ -146,15 +155,32 @@ final class JoystickEngine {
 /// springs back on release.
 struct JoystickThumbOverlay: View {
     let engine: JoystickEngine
+    /// Developer > Switches > Cursor Knob Look (`JoystickLook`).
+    @AppStorage(JoystickLook.defaultsKey) private var lookSwitch = ""
 
     var body: some View {
+        let look = JoystickLook(stored: lookSwitch)
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
-            if engine.showsFloatingThumb {
-                Circle()
-                    .fill(Color.white.opacity(0.9))
-                    .frame(width: 12, height: 12)
-                    .scaleEffect(engine.touching ? 1.2 : 1)
+            if engine.showsFloatingThumb, let diameter = look.floatingThumbDiameter {
+                Group {
+                    if look == .stick { StickCap() } else {
+                        JoystickThumb(diameter: diameter, edge: look != .dot && look != .bloom)
+                    }
+                }
+                    // The arrow looks' lit arrow sits on the rim, under the thumb at the end of its
+                    // travel, so the thumb wears it: an arrow drawn on the thumb, pointing the way the
+                    // cursor goes. Drawn ahead of the thumb it ran into the next key (Aziz, 2026-12-17).
+                    .overlay {
+                        if look.leadsWithArrow, let heading = engine.direction?.heading {
+                            Chevron()
+                                .stroke(Color.black.opacity(0.6), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                                .frame(width: 3, height: 5.6)
+                                .offset(x: 0.6)
+                                .rotationEffect(.radians(heading.angle))
+                        }
+                    }
+                    .scaleEffect(engine.touching ? (look == .stick ? 1.06 : 1.2) : 1)
                     .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                     .position(x: engine.center.x - origin.x + engine.thumb.width,
                               y: engine.center.y - origin.y + engine.thumb.height)
@@ -168,16 +194,21 @@ struct JoystickThumbOverlay: View {
 
 struct Joystick: View {
     let engine: JoystickEngine
+    /// Developer > Switches > Cursor Knob Look (`JoystickLook`).
+    @AppStorage(JoystickLook.defaultsKey) private var lookSwitch = ""
+    /// True while the drag lives; SwiftUI resets it on a cancel too, where `onEnded` never runs.
+    @GestureState private var dragging = false
 
     var body: some View {
-        // Classic cmux iOS's arrow nub: a 28 pt circle with a 12 pt dot.
+        // Classic cmux iOS's arrow nub: a 28 pt circle with a 12 pt dot, or one of the
+        // prototypes that read as a knob (`JoystickLook`, `JoystickFace`).
         let size = JoystickGeometry.circle
-        Circle()
-            .fill(Color.white.opacity(0.9))
-            .frame(width: 12, height: 12)
-            // While dragged the dot is drawn above the key row
+        let look = JoystickLook(stored: lookSwitch)
+        JoystickFace(look: look, pose: JoystickPose(
+            touching: engine.touching, gear: engine.gear, heading: engine.direction?.heading,
+            // While dragged the thumb is drawn above the key row
             // (`JoystickThumbOverlay`), at most on the circle's edge.
-            .opacity(engine.showsFloatingThumb ? 0 : 1)
+            thumbFloats: engine.showsFloatingThumb && look.floatingThumbDiameter != nil))
             .frame(width: size, height: size)
             // A glass circle under the dot, as classic's nub (`UIGlassEffect`);
             // not interactive: the drag owns the touch. The dot draws on top,
@@ -194,6 +225,7 @@ struct Joystick: View {
         .contentShape(.rect)
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($dragging) { _, state, _ in state = true }
                 .onChanged { value in
                     if !engine.touching { engine.touching = true }
                     engine.update(value.translation)
@@ -202,6 +234,10 @@ struct Joystick: View {
                     engine.release()
                 }
         )
+        .onChange(of: dragging) { _, live in
+            if !live { engine.cancel() }
+        }
+        .onDisappear { engine.cancel() }
         .accessibilityElement()
         .accessibilityLabel("Cursor joystick")
         .accessibilityHint("Drag to move the cursor; farther moves faster.")

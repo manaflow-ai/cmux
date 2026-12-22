@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxDeviceHub
 import CmuxMobileAgentChat
+import CmuxMobileArtifacts
 import CmuxMobileAuth
 import CmuxMobileBrowserStream
 import CmuxMobileChief
@@ -107,9 +108,21 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: workspacesSplit ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: workspacesSplit)
         case .search: 0
         }
+    }
+
+    /// Settings' pushed pages. In the wide layout (``workspacesSplit`` follows it) the path's first
+    /// route is the page beside the list (`SettingsScreen`'s split), not a push.
+    static func settingsDepth(_ path: [SettingsRoute], split: Bool) -> Int {
+        split ? max(path.count - 1, 0) : path.count
+    }
+
+    /// Settings' path once its tab is tapped again: back to the root, or in the wide layout back to
+    /// the page beside the list, which stays chosen.
+    static func settingsRoot(_ path: [SettingsRoute], split: Bool) -> [SettingsRoute] {
+        split ? Array(path.prefix(1)) : []
     }
 
     func popToRoot(of tab: RootTab) {
@@ -117,7 +130,9 @@ final class ShellModel {
         case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }
         case .workspaces: if !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
         case .feed: if !feedPath.isEmpty { feedPath.removeAll() }
-        case .settings: if !settingsPath.isEmpty { settingsPath.removeAll() }
+        case .settings:
+            let root = Self.settingsRoot(settingsPath, split: workspacesSplit)
+            if settingsPath != root { settingsPath = root }
         case .search: break
         }
     }
@@ -697,10 +712,11 @@ final class ShellModel {
             // Browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
             StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
-            NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
-                guard let live else { throw CancellationError() }
-                return try await live.macHTMLPage(url, macID: macID)
-            }
+            NativeBrowserTabs.shared.macFiles = LinkMacFileReader(macName: { [store] macID in
+                await MainActor.run {
+                    store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac")
+                }
+            }, link: { macID in await StreamedBrowserDirectory.shared.fileLink(macID: macID) })
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
             // Nil until the Mac's `version` answers on this launch's link.
@@ -727,7 +743,7 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
-            NativeBrowserTabs.shared.readMacHTML = nil
+            NativeBrowserTabs.shared.macFiles = nil
             NativeBrowserTabs.shared.siteData = nil
             NativeBrowserTabs.shared.macHandsSiteData = { _ in false }
             NativeBrowserTabs.shared.macHasSiteDataSwitch = { _ in false }
@@ -969,7 +985,7 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: split)
         // Never selected (``openWorkspacesSearch()``).
         case .search: 0
         }

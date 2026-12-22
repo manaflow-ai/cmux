@@ -852,6 +852,10 @@ strip = false
 # and Release builds (and cut dsymutil link time).
 [profile.release.package."*"]
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
 
 [profile.release.package.cmux-tui]
 opt-level = "z"
@@ -963,6 +967,10 @@ strip = false
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
 codegen-units = 16
 
 # acpmux's own code does not make its tests faster when optimized (rbx,
@@ -1277,6 +1285,10 @@ strip = false
 [profile.fast-test.package."*"]
 opt-level = 0
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
 
 # Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
 # SQLite compaction tests stay well within nextest timeouts. Version-qualify
