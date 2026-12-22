@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextFiles
 import CmuxNextIcons
+import CmuxNextDaemon
 import CmuxNextPages
 
 extension InternalPageID {
@@ -57,6 +58,32 @@ final class FilesPaneService: InternalPageProvider {
         guard services.pages.openNew(.filesPane, in: window, focus: focus) != nil else {
             pendingFolder = nil
             throw ActionFailure(message: RefusalStrings.noWindowOpen)
+        }
+    }
+
+    /// Open a Files page in a new right split, even for automation that leaves focus alone.
+    func openInSplit(folder: URL? = nil, focus: Bool) throws {
+        guard let services, let window = services.windows.active else { throw ActionFailure(message: RefusalStrings.noWindowOpen) }
+        if focus { window.leaveTopPage() }
+        guard let content = window.workspaceContent, let model = content.pageTabModelPane else {
+            throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
+        }
+        let daemon = content.daemon
+        guard case .connected = daemon.store.connectionState else {
+            throw ActionFailure(message: daemon.notConnectedReason ?? daemon.daemonConnectingMessage)
+        }
+        for capability in [DaemonCapability.pageTabs, .conversationTabSplit, .splitClientKeys]
+            where !daemon.supports(capability.rawValue) {
+            throw ActionFailure.needsDaemonCapability(capability.rawValue)
+        }
+        // The daemon reads the route before the page view is made.
+        let key = LocalPageTab.makeKey(.filesPane)
+        tabs[key] = Tab(folder: (folder ?? defaultFolder(in: window)).standardizedFileURL)
+        guard services.pages.openStoreTab(.filesPane, in: model, of: daemon, services: services,
+                                          controller: content.controller(for: model), window: window, focus: focus,
+                                          key: key, splitRightFor: "palette.openFilesPane") != nil else {
+            tabs[key] = nil
+            throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
         }
     }
 
