@@ -155,7 +155,8 @@ fn release_launch_copies_the_chats_its_restored_tabs_name() {
     shared_snapshot(
         &home,
         vec![
-            tab(Some("install:mac-1"), "019a0000-0000-7000-8000-0000000000a1"),
+            // An older snapshot's `acp:` form of a binding.
+            tab(Some("install:mac-1"), "acp:019a0000-0000-7000-8000-0000000000a1"),
             tab(None, "019a0000-0000-7000-8000-0000000000b1"),
             tab(Some("chief:default"), "019a0000-0000-7000-8000-0000000000c1"),
             tab(Some("install:mac-1"), "019a0000-0000-7000-8000-0000000000d1"),
@@ -166,7 +167,20 @@ fn release_launch_copies_the_chats_its_restored_tabs_name() {
     let marker = home.join("Library/Application Support/cmux-next/tags/rc/legacy-session-adopted");
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     fs::write(&marker, "").unwrap();
-    let (shared_before, rc_before) = (files(&shared.join("sessions")), files(&rc));
+    // NIGHTLY's home is idle with a daemon lock and a journal its daemon has not replayed: the copy only reads it.
+    fs::write(shared.join("daemon.lock"), "").unwrap();
+    fs::create_dir_all(shared.join("journal")).unwrap();
+    fs::write(shared.join("journal/00000000000000000000.wal"), "pending record").unwrap();
+    fs::write(shared.join("journal-projected.json"), "{\"lsn\":0}").unwrap();
+    let shared_state = |shared: &Path| {
+        let mut state = files(&shared.join("sessions"));
+        state.extend(files(&shared.join("journal")));
+        for name in ["daemon.lock", "journal-projected.json"] {
+            state.push((PathBuf::from(name), fs::read(shared.join(name)).unwrap_or_default()));
+        }
+        state
+    };
+    let (shared_before, rc_before) = (shared_state(&shared), files(&rc));
 
     let launch = launch_as(RELEASE, &home);
     let got = answer(&launch);
@@ -190,8 +204,11 @@ fn release_launch_copies_the_chats_its_restored_tabs_name() {
     if name_of(&release, "019a0000-0000-7000-8000-0000000000d1").as_deref() != Some("release-own") {
         wrong.push("a session the release home had was replaced".to_owned());
     }
-    if files(&shared.join("sessions")) != shared_before || files(&rc) != rc_before {
+    if shared_state(&shared) != shared_before || files(&rc) != rc_before {
         wrong.push("a source home changed".to_owned());
+    }
+    if !fs::File::open(shared.join("daemon.lock")).is_ok_and(|f| f.try_lock().is_ok()) {
+        wrong.push("the source's daemon lock is still held after the launch".to_owned());
     }
     if got["sessions"] != "adopted:copy" || got["sessions_copied"] != 2 {
         wrong.push(format!("answer {got}"));

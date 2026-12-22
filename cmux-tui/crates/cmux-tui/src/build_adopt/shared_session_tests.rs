@@ -12,9 +12,14 @@ fn chat_sessions_take_this_macs_tabs_only() {
         {"kind": "conversation", "agent_session": {"host": "install:mac", "session": "../escape"}},
         {"kind": "conversation", "agent_session": {"host": "install:mac", "session": ".hidden"}},
         {"kind": "conversation", "agent_session": {"host": "install:mac", "session": "s-local"}},
+        {"kind": "conversation", "agent_session": {"host": "install:mac", "session": "acp:s-older"}},
+        {"kind": "conversation", "agent_session": {"host": "chief:home", "session": "acp:s-chief2"}},
     ]}]}]}]}});
     let bytes = serde_json::to_vec(&snapshot).unwrap();
-    assert_eq!(chat_sessions(&bytes), vec!["s-local".to_owned(), "s-no-host".to_owned()]);
+    assert_eq!(
+        chat_sessions(&bytes),
+        vec!["s-local".to_owned(), "s-no-host".to_owned(), "s-older".to_owned()]
+    );
     assert!(chat_sessions(b"not json").is_empty());
 }
 

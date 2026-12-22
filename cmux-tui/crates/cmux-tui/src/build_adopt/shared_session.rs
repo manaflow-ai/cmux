@@ -17,9 +17,10 @@
 //!
 //! - Copied, never moved: the other build keeps its chats unchanged (no data loss; the Chief adoption copies
 //!   too). Files are APFS clones, databases copied consistently ([`super::copy`]).
-//! - A source home whose daemon is not running first gets its event journal written into its chat folders (the
-//!   replay its own daemon makes at its next start), so the copy has every acknowledged change. A running source is
-//!   copied as its folders are (its daemon keeps the journal).
+//! - A source home is only read: no lock taken, no journal replayed, nothing written. Its daemon writes each event
+//!   to the chat's own `events/` log before its journal record (acpmux `journal_store`), so the copy has every
+//!   event that reached the log. It lags the source only by lines an OS crash or power loss took from a log that
+//!   only the source's journal still holds; the source keeps them and its own daemon replays them at its next start.
 //! - Never into a home whose daemon runs: the app stops it (`daemon shutdown --keep-agents`), the CLI defers.
 //! - A session already in this home is never replaced. A chat no home holds stays unknown: its tab shows
 //!   "session not found" (the app's part).
@@ -29,7 +30,6 @@
 //! nothing to copy reads one snapshot and stats a folder per chat tab.
 
 use std::collections::BTreeSet;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use cmux_agent_pane_policy::build_identity::{BuildIdentity, NIGHTLY_BUNDLE_ID};
@@ -96,8 +96,8 @@ pub(crate) fn snapshot(user_home: &Path) -> Option<PathBuf> {
 }
 
 /// The acpmux sessions of this Mac's chat tabs in a launch snapshot's bytes, in order: every `agent_session`
-/// object with a `session` id whose `host` is absent or `install:<id>`. An id that is no plain path component is
-/// left out.
+/// object with a `session` id whose `host` is absent or `install:<id>`, an `acp:<id>` binding read as `<id>` (as
+/// `tab_agent.rs` and `cli/agents/chat.rs` read it). An id that is no plain path component is left out.
 pub(crate) fn chat_sessions(bytes: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else { return Vec::new() };
     let mut found = Vec::new();
@@ -128,6 +128,7 @@ fn local_session(binding: &Value) -> Option<&str> {
         Some(_) => false,
     };
     let id = binding.get("session")?.as_str()?;
+    let id = id.strip_prefix("acp:").unwrap_or(id);
     (local && is_session_id(id)).then_some(id)
 }
 
@@ -235,12 +236,6 @@ fn copy_locked(
         Ok(locks) => locks,
         Err(why) => return Outcome::Deferred(why),
     };
-    let mut sources: Vec<PathBuf> = wanted.iter().map(|(_, from)| from.clone()).collect();
-    sources.dedup();
-    let mut held: Vec<File> = Vec::new();
-    for source in sources.iter().filter(|s| s.as_path() != home) {
-        held.extend(catch_up_if_idle(source, steps));
-    }
     let (_, at) = super::now_stamps();
     let mut entries = Vec::new();
     for (id, from) in wanted {
@@ -266,7 +261,6 @@ fn copy_locked(
             }
         }
     }
-    drop(held);
     if !entries.is_empty() {
         let path = home.join(RECORD);
         let mut record: serde_json::Map<String, Value> = std::fs::read(&path)
@@ -287,34 +281,6 @@ fn copy_locked(
         return Outcome::Deferred("no session could be copied".into());
     }
     Outcome::Adopted("copy")
-}
-
-/// Holds the daemon lock of `source` when no daemon runs there and writes its event journal into its chat folders
-/// (the replay its own daemon makes at start). A running source is read as it is; a home no daemon ever ran in
-/// (no `daemon.lock`) is not written at all.
-fn catch_up_if_idle(source: &Path, steps: &mut Steps) -> Option<File> {
-    let lock = source.join("daemon.lock");
-    if super::held(&lock) {
-        steps.step(format!(
-            "the acpmux daemon of {} runs: its chat folders are copied as they are",
-            source.display()
-        ));
-        return None;
-    }
-    // No lock file: no daemon ever ran there, so it has no journal to write (and nothing is created in it).
-    let file = std::fs::OpenOptions::new().write(true).open(&lock).ok()?;
-    if file.try_lock().is_err() {
-        return None;
-    }
-    if let Err(error) =
-        acpmux::store::catch_up_journal(&acpmux::config::StoreConfig::default(), source)
-    {
-        steps.step(format!(
-            "the event journal of {} did not replay ({error:#}): copied as it is",
-            source.display()
-        ));
-    }
-    Some(file)
 }
 
 #[cfg(test)]
