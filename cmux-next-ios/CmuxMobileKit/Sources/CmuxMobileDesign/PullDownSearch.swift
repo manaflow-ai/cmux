@@ -93,8 +93,13 @@ struct PullDownSearch: UIViewRepresentable {
             done = true
             SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
-            guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else { return }
-            if !(scroll is UICollectionView), !PullDownSearchLists.canHide(height, over: scroll) { return }
+            guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else {
+                return SearchDrawerLedger.note("tuck.skip.offset:\(Int(scroll.contentOffset.y)):\(Int(scroll.adjustedContentInset.top))")
+            }
+            if !(scroll is UICollectionView), !PullDownSearchLists.canHide(height, over: scroll) {
+                return SearchDrawerLedger.note("tuck.skip.short")
+            }
+            SearchDrawerLedger.note("tuck:\(Int(scroll.contentOffset.y)):\(Int(scroll.adjustedContentInset.top)):\(Int(height))")
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)
             // The collapsed drawer shrinks the top inset; settle on the new top
             // so the first row sits right under the bar.
