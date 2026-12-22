@@ -55,7 +55,8 @@ key="$("$pin" key)"
 # The published tree key identifies source, not environment profile overrides.
 # Keep local output variants separate so switching LTO/CGUs/incremental settings
 # cannot return a previously built executable before Cargo sees the new settings.
-profile_key="$(BUILD_ARCH="$arch" python3 - <<'PY'
+compute_cmux_tui_profile_key() {
+  BUILD_ARCH="$1" python3 - <<'PY'
 import hashlib, json, os
 
 extra = {
@@ -96,7 +97,8 @@ if arch != "native":
     payload["arch"] = arch
 print(hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest())
 PY
-)"
+}
+profile_key="$(compute_cmux_tui_profile_key "$arch")"
 out="$repo_root/cmux-tui/target/client-local/$key/$profile_key"
 # Uncommitted edits (an nx-remote warm tree syncs them) are not in the key:
 # such a tree always rebuilds, incrementally, and never replaces the clean set.

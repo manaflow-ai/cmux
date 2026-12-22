@@ -303,7 +303,7 @@ class RustCacheAndKeyUnificationTest(unittest.TestCase):
 
     def test_build_cmux_tui_client_profile_key_ignores_transparent_cache_wrappers(self) -> None:
         script = (ROOT / "scripts/cmux-next/build-cmux-tui-client.sh").read_text(encoding="utf-8")
-        m = re.search(r'profile_key="\$\(BUILD_ARCH="\$arch" python3 - <<\x27PY\x27\n(.*?)\nPY\n\)"', script, re.S)
+        m = re.search(r'compute_cmux_tui_profile_key\(\) \{\n\s*BUILD_ARCH="\$1" python3 - <<\x27PY\x27\n(.*?)\nPY\n\}', script, re.S)
         self.assertIsNotNone(m, "profile_key python snippet not found")
         snippet = m.group(1)
 
