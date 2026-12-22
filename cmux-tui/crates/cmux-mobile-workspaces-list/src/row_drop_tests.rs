@@ -393,6 +393,19 @@ fn same_spot_unchanged() {
 }
 
 #[test]
+fn own_place_changes_group() {
+    // The group's last member dropped at its own place, lower half: it leaves the group and stays
+    // where it is (dogfood 2026-12-21: this drop moved nothing on the phone and was never sent).
+    let mac = moved(&base(), &drop(ws(S1, "a3"), row(ws(S1, "a2")), row(ws(S1, "w2"))));
+    assert_eq!(s1(&mac)[..6], strs(&["w1", "GA:", "GA/a1", "GA/a2", "a3", "w2"]));
+    // The loose row under the group, upper half of its own place: it joins the group.
+    let mut request = drop(ws(S1, "w2"), row(ws(S1, "a3")), header("GF", false));
+    request.inner = true;
+    let mac = moved(&base(), &request);
+    assert_eq!(s1(&mac)[..6], strs(&["w1", "GA:", "GA/a1", "GA/a2", "GA/a3", "GA/w2"]));
+}
+
+#[test]
 fn vanished_neighbour() {
     // The row above the gap was closed on the Mac: the row below places the drop.
     let mac = moved(&base(), &drop(ws(S1, "w1"), row(ws(S1, "gone")), row(ws(S1, "w4"))));

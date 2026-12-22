@@ -31,6 +31,8 @@ struct RowDrag {
     var destination: IndexPath?
     /// The finger is on a group header's middle: that header's item id.
     var intoHeader: String?
+    /// A drop at the finger changes the row's place or its group (false at its own place, same group).
+    var moves = false
     /// The session began moving (the menu went): models are held from here.
     var began = false
     var dropped = false
@@ -192,7 +194,9 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
 
     /// The gap at `destination` (in the list as it will be: without the dragged row), if the row
     /// may land there. `location`: the finger, for the half of a gap that closes a group.
-    private func gap(for drag: RowDrag, at destination: IndexPath, location: CGPoint, in view: UICollectionView) -> WorkspaceDropGap? {
+    private func gap(for drag: RowDrag, at destination: IndexPath, location: CGPoint, in view: UICollectionView,
+                     closes closesGroup: inout String?) -> WorkspaceDropGap? {
+        closesGroup = nil
         guard let dataSource, let section = dataSource.sectionIdentifier(for: destination.section),
               let list = itemsWithout(drag, in: section) else { return nil }
         let at = min(max(destination.item, 0), list.count)
@@ -211,9 +215,19 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
                 return nil
             }
             let closes = belowID == nil || belowGroup != group.id
-            if closes, let top = frame(of: aboveID, in: view)?.maxY {
-                let bottom = belowID.flatMap { frame(of: $0, in: view)?.minY } ?? (top + (frame(of: aboveID, in: view)?.height ?? 44))
-                gap.inner = location.y < (top + bottom) / 2
+            if closes, let last = frame(of: aboveID, in: view) {
+                // The finger is in this gap from the last member's middle down to the next row's
+                // middle (a group header's: the top of its "into" band). The split is that
+                // stretch's middle, so leaving the group gets as much room as joining it, also
+                // when the next row is another group's header.
+                let bottom: CGFloat = belowID.flatMap { id in
+                    frame(of: id, in: view).map { next -> CGFloat in
+                        if case .group? = items[id] { return next.minY + next.height * 0.25 }
+                        return next.midY
+                    }
+                } ?? (last.maxY + last.height)
+                gap.inner = location.y < (last.midY + bottom) / 2
+                closesGroup = group.id
             }
         }
         return gap
@@ -336,17 +350,26 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         if destination != drag.destination {
             dragLog.debug("gap y=\(Int(location.y)) at=\(destination.map { "\($0)" } ?? "-", privacy: .public)")
         }
-        guard let destination, let gap = gap(for: drag, at: destination, location: location, in: collectionView) else {
+        var closes: String?
+        guard let destination, let gap = gap(for: drag, at: destination, location: location, in: collectionView, closes: &closes) else {
             clearDropLine()
             drag.gap = nil
             drag.destination = nil
+            drag.moves = false
             rowDrag = drag
             return UICollectionViewDropProposal(operation: .forbidden)
         }
+        let own = ownIndex(of: drag) == destination.item
         drag.gap = gap
         drag.destination = destination
+        drag.moves = !own || closes.map { (gap.inner ? $0 : nil) != draggedGroup(drag) } == true
         rowDrag = drag
-        showDropLine(for: drag, at: destination.item, inner: gap.inner, in: collectionView)
+        guard drag.moves else {
+            // Its own place, its own group: no line, the drop leaves the row as it is.
+            clearDropLine()
+            return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
+        }
+        showDropLine(for: drag, at: destination.item, inner: gap.inner, own: own, in: collectionView)
         if gap.inner, case let .workspace(above)? = gap.above { highlightGroup(ofWorkspace: above) }
         return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
     }
@@ -363,6 +386,16 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
             if let frame = frame(of: list[mid], in: view), frame.midY < location.y { low = mid + 1 } else { high = mid }
         }
         return IndexPath(item: low, section: section)
+    }
+
+    /// The dragged row's index in its section as shown (the gap at its own place has this index).
+    private func ownIndex(of drag: RowDrag) -> Int? {
+        shownSections.first { $0.id == drag.section }?.items.firstIndex(of: drag.id)
+    }
+
+    private func draggedGroup(_ drag: RowDrag) -> String? {
+        if case let .row(model) = drag.item { return model.workspace.group?.id }
+        return nil
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: UIDropSession) {
@@ -410,8 +443,10 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         let settle = DropSettle(id: drag.id, above: at.flatMap { $0 > 0 ? list[$0 - 1] : nil },
                                 below: at.flatMap { $0 + 1 < list.count ? list[$0 + 1] : nil }, hidden: hidden,
                                 deadline: CACurrentMediaTime() + Self.settleLimit)
-        let moved = sections != shownSections
-        if moved {
+        let reordered = sections != shownSections
+        // At its own place a drop can still move the row into or out of the group above it.
+        let moved = reordered || (drag.intoHeader == nil && drag.moves)
+        if reordered {
             // The row lands in the gap in this frame.
             showDropped(sections)
             if hidden {
@@ -491,11 +526,13 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     // MARK: Between rows: a line says where
 
     /// A line in the gap before item `at` of the dragged row's section (counted without the row).
-    private func showDropLine(for drag: RowDrag, at: Int, inner: Bool, in view: UICollectionView) {
+    /// `own`: the gap is the row's own place (its cell still between the rows around it).
+    private func showDropLine(for drag: RowDrag, at: Int, inner: Bool, own: Bool, in view: UICollectionView) {
         guard let list = itemsWithout(drag, in: drag.section) else { return }
         let above = at > 0 ? frame(of: list[at - 1], in: view) : nil
         let below = at < list.count ? frame(of: list[at], in: view) : nil
-        guard let y = Self.dropLineY(above: above, below: below) else {
+        let cell = own ? frame(of: drag.id, in: view) : nil
+        guard let y = Self.dropLineY(above: above, below: below, own: cell, inner: inner) else {
             clearDropLine()
             return
         }
@@ -514,8 +551,11 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         line.frame = CGRect(x: leading, y: y - 1.5, width: max(view.bounds.width - leading - 20, 0), height: 3)
     }
 
-    /// The line's middle: between the rows around the gap, or at the edge of the one there is.
-    static func dropLineY(above: CGRect?, below: CGRect?) -> CGFloat? {
+    /// The line's middle: between the rows around the gap, or at the edge of the one there is. At
+    /// the row's own place (`own`, its cell) the line is at that cell's edge, never across its
+    /// middle: the top edge to join the group above it (`inner`), the bottom edge to leave it.
+    static func dropLineY(above: CGRect?, below: CGRect?, own: CGRect? = nil, inner: Bool = false) -> CGFloat? {
+        if let own { return inner ? own.minY : own.maxY }
         switch (above, below) {
         case let (above?, below?): (above.maxY + below.minY) / 2
         case let (above?, nil): above.maxY

@@ -58,7 +58,7 @@ settle); "Dogfood" is a recorded drag on a paired simulator with the Mac sidebar
 | 1 | Top to bottom of a Mac's rows (scrolling) | Autoscroll at the bottom edge; drop after the last row: last at the top level. | Plan `top_to_bottom`; Model `topToBottomShowsAtOnceAndReachesTheMac`; Dogfood |
 | 2 | Bottom to top (scrolling) | Autoscroll at the top edge; drop before the first row: first at the top level. | Plan `bottom_to_top`; Dogfood |
 | 3 | Gap between a group's last member and the next loose row, finger in the upper half of the gap | Into the group, after its last member. The group's header tints while this is the target. | Plan `boundary_upper_half_joins_group`; Model `boundaryIntoGroupAndOut`; Dogfood |
-| 4 | The same gap, lower half | Out of the group, before the loose row. | Plan `boundary_lower_half_leaves_group`; Model `boundaryIntoGroupAndOut`; Dogfood |
+| 4 | The same gap, lower half | Out of the group, before the loose row. The gap runs from the last member's middle to the next row's middle (a header's: the top of its "into" band), split at its middle, so leaving gets as much room as joining. | Plan `boundary_lower_half_leaves_group`; Model `boundaryIntoGroupAndOut`; Dogfood |
 | 5 | Gap right under an open group's header | First in the group (after its pinned members: the reducer keeps pinned members first). | Plan `under_header_is_first_member`, `under_header_after_pinned_members` |
 | 6 | Onto the middle of a group header (open or collapsed) | Into the group, at its end (the Mac's header "into" band, 25–75% of its height). | Plan `into_header_appends`; List `aDropIntoAFoldedGroupIsShownByItsAbsence`; Dogfood |
 | 7 | Gap under a collapsed group's header | After the group, at the top level (its members are not on screen, so the gap is after the group). | Plan `under_collapsed_header_is_after_group` |
@@ -72,7 +72,7 @@ settle); "Dogfood" is a recorded drag on a paired simulator with the Mac sidebar
 | 15 | Member pinned inside its group | Moves among the group's pinned members; an unpinned row dropped above them lands right under them (the reducer's pinned side). | Plan `pinned_member_side` |
 | 16 | Row of Mac A to Mac B's rows | Not offered: the gap only opens among the dragged row's Mac; the plan refuses it too (`cross_machine`). | Plan `another_machines_rows_refuse` |
 | 17 | Single row in the list | Lifts and drops back; nothing is sent. | Plan `single_row_unchanged` |
-| 18 | Drop at the same spot | Nothing is sent; nothing moves. | Plan `same_spot_unchanged`; Model `dropInPlaceSendsNothing` |
+| 18 | Drop at the same spot | No line shows (not one across the row's own empty cell); nothing is sent; nothing moves. At its own place a group's last member can still leave the group (lower half: the line at its cell's bottom edge) and a loose row under a group can join it (upper half: the indented line at its top edge); that drop is sent. | Plan `same_spot_unchanged`, `own_place_changes_group`; Model `dropInPlaceSendsNothing`; List `theGapFollowsTheFingerNotThePlaceholder` (line) |
 | 19 | Rows not loaded yet (paging, 100 per page) | Lift loads every page of the Macs' rows once, then holds; the whole list is reachable. Paging resumes after the drop. | Dogfood (a long list) |
 | 20 | Search or filter active | No drag: the rows shown are not neighbours in the Mac's order. Long press shows the menu only. | Dogfood (`WorkspacesList.canDragRow`) |
 | 21 | Group by Folder | No drag (the folders are this phone's view, not the Mac's order). | Dogfood (`WorkspacesList.canDragRow`) |
