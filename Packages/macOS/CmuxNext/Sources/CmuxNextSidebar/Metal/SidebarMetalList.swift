@@ -35,6 +35,8 @@ final class SidebarMetalList {
         var templatesKept = 0, templatesRetaken = 0, templatesMade = 0
         /// Times a scroll moved the held rows (`SidebarMetalWindow`).
         var windowMoves = 0
+        /// Layouts handed to the engine as changed rows in place, with no snapshot (`updateInPlace`).
+        var updatesInPlace = 0
     }
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
@@ -63,6 +65,8 @@ final class SidebarMetalList {
     var drawnInputs: [SidebarRowKey: Int] = [:]
     var drawnListInputs: Int?
     private var movingWindow = false
+    /// What the last snapshot was made from (`updateInPlace`).
+    var applied: SidebarMetalApplied?
     /// The rows that draw sections as blocks (the top band, Pinned): their tiles take presses and drags themselves
     /// (`SidebarRegionView`), so they keep their views.
     private var blockKeys: [SidebarRowKey] = []
@@ -128,6 +132,7 @@ final class SidebarMetalList {
         flushObserver = MainRunLoopObserver(activities: .beforeWaiting, order: 1_000_000) { [weak self] _ in self?.runScheduledFlush() }
         layoutDirty = true
         contentDirty = true
+        applied = nil
         flush()
     }
 
@@ -248,17 +253,7 @@ final class SidebarMetalList {
             layoutDirty = false
             let animated = (pendingAnimated ?? true) && hasRows
             pendingAnimated = nil
-            engine.motion = SidebarMetalMotion.motion(in: list.window)
-            let layout = list.displayed
-            held = SidebarMetalWindow.around(list.enclosingScrollView?.contentView.bounds, in: layout)
-            let snapshot = SidebarMetalSnapshot.make(list, window: held)
-            hasRows = !layout.rows.isEmpty
-            blockKeys = layout.rows.compactMap { if case .block = $0.key { $0.key } else { nil } }
-            // The rows above the held ones stand in the top inset, the rows below in the bottom one: the held rows are
-            // at the layout's y and the scroll range is the list's.
-            engine.contentInsetTop = Double(held.top)
-            engine.contentInsetBottom = Double(max(0, layout.totalHeight - held.bottom))
-            view.apply(snapshot, animated: animated)
+            if !updateInPlace(list, animated: animated) { applySnapshot(list, animated: animated) }
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
         var all = contentDirty
@@ -292,6 +287,23 @@ final class SidebarMetalList {
             list.realizeVisibleRows()
         }
         hideRowViews(list)
+    }
+
+    /// A new snapshot of the held rows around the visible ones (`SidebarMetalWindow`), for a layout whose rows moved.
+    private func applySnapshot(_ list: SidebarListView, animated: Bool) {
+        let engine = view.engine
+        engine.motion = SidebarMetalMotion.motion(in: list.window)
+        let layout = list.displayed
+        held = SidebarMetalWindow.around(list.enclosingScrollView?.contentView.bounds, in: layout)
+        let snapshot = SidebarMetalSnapshot.make(list, window: held)
+        hasRows = !layout.rows.isEmpty
+        blockKeys = layout.rows.compactMap { if case .block = $0.key { $0.key } else { nil } }
+        // The rows above the held ones stand in the top inset, the rows below in the bottom one: the held rows are
+        // at the layout's y and the scroll range is the list's.
+        engine.contentInsetTop = Double(held.top)
+        engine.contentInsetBottom = Double(max(0, layout.totalHeight - held.bottom))
+        view.apply(snapshot, animated: animated)
+        applied = SidebarMetalApplied(layout: layout, shape: shape(of: list), rows: snapshot.sections.first?.rows ?? [])
     }
 
     // MARK: Row views the list keeps
