@@ -28,7 +28,7 @@ final class AgentPaneMetalSide {
     /// The newest seq the view has drawn (an injected record goes after it).
     private(set) var newestSeq = 0
     /// The chat whose kept records seeded the view (``seed(_:)``).
-    private var seeded: String?
+    private(set) var seeded: String?
     /// Images already decoded into the view: a rebuild hands every image again, and these are not decoded twice.
     private var imagesSet: Set<String> = []
     /// When the pane's window was first seen on screen, and whether the first frame with content was logged.
@@ -56,7 +56,9 @@ final class AgentPaneMetalSide {
     private var loggedPlace = false
     private var blank = AgentPaneMetalBlankClock()
     /// The pane, for whether its page drew (``AgentPaneModel/hasPainted``): before it, nothing on either half.
-    private weak var pane: AgentPaneView?
+    private(set) weak var pane: AgentPaneView?
+    /// Keeps the reader's place while this view is the one they read (Metal only).
+    let keeper = AgentPaneMetalPlaceKeeper()
     /// What happened since the last seed, ms after it (`place_steps`): the tail, the reset, the place, the frame.
     private var seedTime = Date()
     private(set) var steps: [String] = []
@@ -195,6 +197,7 @@ final class AgentPaneMetalSide {
     /// of records would. The page's records then join them by seq (the same seqs are skipped), so nothing redraws.
     private func seed(_ pane: AgentPaneView) {
         guard let session = pane.model.sessionId, seeded != session else { return }
+        keeper.leave(self)
         seeded = session
         // Where React's page opens: the last quit's (or a release's) wake state for the tab when it knows (its place,
         // or nil at its latest message), else the chat's kept place. The page then writes the wake's place over the
@@ -249,6 +252,7 @@ final class AgentPaneMetalSide {
         noteBlank()
         // A covered frame is not seen: the marks count from the first the reader sees.
         guard cover.isHidden else { return }
+        keeper.drew(self)
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
         let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
