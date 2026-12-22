@@ -6,6 +6,7 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
+mod sidebar_open;
 mod status_share;
 mod update_turns;
 
@@ -88,7 +89,6 @@ pub(super) fn summary_title(title: &str) -> String {
 }
 
 pub use crate::meta_fields::SPAWNED_BY_TAG;
-const COORDINATOR_PARENT_TAG: &str = "mux.parent";
 
 /// The direct parent has the same precedence as lineage_of(), without walking
 /// ancestors to calculate a root that chat decoration never uses.
@@ -129,26 +129,6 @@ pub(super) fn parent_print_of(m: &SessionMeta) -> u64 {
 fn live_activity_tag<'a>(m: &'a SessionMeta, key: &str, at: u64) -> Option<&'a str> {
     let tag = m.tags.get(key)?;
     tag.expires_at.is_none_or(|expires| expires > at).then_some(tag.value.as_str())
-}
-
-/// Whether a session is agent-started or ephemeral background work and therefore must be
-/// explicitly opened before a client projects it into an automatic sidebar row. An ephemeral
-/// one-shot (`acpmux exec`, `run --ephemeral`, fs-slot-gate's probes) lives for seconds: drawn,
-/// it is a row that appears and is gone (Leo, 2026-11-30: "the sidebar keeps redrawing adjusting
-/// things keep moving and getting added"). The durable `parent` and validated `spawnedBy`
-/// fields cover current and older daemons; the raw tags preserve the classification when a
-/// parent is gone or a coordinator child predates lineage recording.
-fn sidebar_requires_open(summary: &Value) -> bool {
-    let nonempty = |value: Option<&Value>| {
-        value.and_then(Value::as_str).is_some_and(|value| !value.is_empty())
-    };
-    let tags = summary.get("tags");
-    summary.get("ephemeral").and_then(Value::as_bool) == Some(true)
-        || nonempty(summary.get("parent"))
-        || nonempty(summary.get("spawnedBy"))
-        || nonempty(tags.and_then(|tags| tags.get(SPAWNED_BY_TAG)))
-        || nonempty(tags.and_then(|tags| tags.get(COORDINATOR_PARENT_TAG)))
-        || nonempty(tags.and_then(|tags| tags.get(super::lane_reports::TAG)))
 }
 
 /// The session's status dot, decided here once so every client draws the
@@ -326,7 +306,7 @@ pub fn lane(summary: &Value) -> Value {
         if state == "working" { summary["turn"]["stalledSince"].clone() } else { Value::Null };
     json!({"state": state, "since": since, "error": error, "step": lane_step(summary),
            "title": lane_title(summary), "stalledSince": stalled,
-           "requiresOpen": sidebar_requires_open(summary)})
+           "requiresOpen": sidebar_open::requires_open(summary)})
 }
 
 /// The lane's step, one line: the running turn's prompt, else the agent's
