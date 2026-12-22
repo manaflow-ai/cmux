@@ -348,7 +348,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
             break (viewer_sizes, size, cell_pixels, term);
         };
         let colors = term.color_overrides();
-        let (osc_progress, shell_activity, program_status, remote_directory) = {
+        let (osc_progress, shell_activity, program_status, marker) = {
             let metadata = host.terminal_metadata.lock().recover_poison();
             // The parser feeds the records under the terminal lock held
             // here, so they match the replay.
@@ -358,10 +358,13 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                 records.snapshot()
             });
             let shell_activity = shell_activity_negotiated.then(|| metadata.activity.snapshot());
-            (metadata.osc_progress().to_owned(), shell_activity, records, metadata.remote_directory)
+            (
+                metadata.osc_progress().to_owned(),
+                shell_activity,
+                records,
+                metadata.directory_host.marker(),
+            )
         };
-        let marker =
-            if remote_directory { crate::terminal_metadata::REMOTE_DIRECTORY } else { &[] };
         let budget = crate::surface::VT_REPLAY_MAX_BYTES - marker.len();
         let mut replay = term.vt_replay_bounded_theme_portable_with_aliases(budget)?;
         replay.bytes.extend_from_slice(marker);

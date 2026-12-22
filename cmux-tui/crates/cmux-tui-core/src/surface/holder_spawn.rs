@@ -225,9 +225,7 @@ fn holder_prologue(pty: &PtySurface, max_bytes: usize, at_point: &mut dyn FnMut(
         // VT replay restores the directory but loses the separate host.
         // Restore its foreign status after replay without retaining the
         // original identity, before any pending or live CurrentDir.
-        if metadata.remote_directory {
-            progress.extend_from_slice(crate::terminal_metadata::REMOTE_DIRECTORY);
-        }
+        progress.extend_from_slice(metadata.directory_host.marker());
         // First, where only this prologue can put it: the prompt or command the shell is at.
         // The replay carries no OSC 133 marks, and a daemon that adopts the shell after an
         // update must see it at its prompt to park it when PTYs run low
