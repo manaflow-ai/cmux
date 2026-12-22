@@ -53,6 +53,8 @@ enum AppStoreHandlers {
             } catch {
                 throw Self.failure(error)
             }
+            // A local development app's pane shows in this caller's masked captures, new or already open (AppPaneCaptureOwnership).
+            services.apps.appPaneOwners.claim(appID: appID, for: invocation)
             if let work { registry.track(work) }
         })
         // The root palette lists "Open <App>" and the commands of visible apps.

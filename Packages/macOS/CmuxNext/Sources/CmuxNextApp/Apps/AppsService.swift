@@ -29,6 +29,8 @@ final class AppsService {
     /// The App Store page per tab key: React (apps-web-DESIGN.md), or native (Debug `apps.store.surface`).
     private var webStorePages: [String: PageWebView] = [:]
     private var nativeStorePages: [String: AppStoreNativeView] = [:]
+    /// Which local development app panes each caller opened, for its masked captures (``AppPaneCaptureOwnership``).
+    var appPaneOwners = AppPaneCaptureOwnership()
     /// The route of the show running now, for the page it makes (``makeView(for:in:)``).
     private var pendingRoute: String?
     private var machineCatalog: MachineCatalogPublisher?
