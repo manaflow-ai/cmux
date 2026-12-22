@@ -74,3 +74,30 @@ async fn a_cli_updated_under_the_daemon_turns_its_live_list_stale_once() {
     assert_eq!(hub.live_models_for("codex"), Some(vec![live("gpt-a")]), "served while stale");
     assert!(hub.changed_live_binaries().await.is_empty(), "one probe per update");
 }
+
+// A wrapper that launches `codex app-server` under a family of its own has its list read from the
+// wrapper, so an update to the wrapper turns that list stale.
+#[tokio::test]
+async fn an_updated_codex_wrapper_turns_its_live_list_stale_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrapper = dir.path().join("jarvis-codex.sh");
+    std::fs::write(&wrapper, b"v1").unwrap();
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {
+            "jarvis-codex": {"argv": [wrapper, "app-server"], "family": "jarvis-codex"},
+        },
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let read_from = crate::live_models::CacheKey::of(&wrapper).unwrap();
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_live("jarvis-codex", vec![live("gpt-a")], Some(read_from), stamp);
+    assert!(hub.changed_live_binaries().await.is_empty(), "the same wrapper");
+
+    std::fs::write(&wrapper, b"v2, a longer wrapper").unwrap();
+    let changed = hub.changed_live_binaries().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["jarvis-codex".to_owned()]));
+    assert!(hub.changed_live_binaries().await.is_empty(), "one probe per update");
+}

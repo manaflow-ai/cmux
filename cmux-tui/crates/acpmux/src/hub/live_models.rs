@@ -40,10 +40,14 @@ fn runs_codex(name: &str, profile: &HarnessProfile) -> bool {
 }
 
 /// The program a live list is read from, without resolving a profile launch's credentials
-/// (`target` may consult the credential store): Claude Code's own argv, else the real `codex`.
-fn live_program(name: &str, profile: &HarnessProfile) -> Option<String> {
+/// (`target` may consult the credential store): Claude Code's own argv, a profile launch's own
+/// program (a wrapper such as `jarvis-codex.sh`), else the real `codex`.
+fn live_program(cfg: &Config, name: &str, profile: &HarnessProfile) -> Option<String> {
     match live_cli(name, profile)? {
         Cli::Claude => profile.argv.first().cloned(),
+        Cli::Codex if crate::codex_app_server::is_profile_launch(&profile.argv) => {
+            crate::harness_login::catalog_program(cfg, name, profile)
+        }
         Cli::Codex => {
             profile.env.get("CODEX_PATH").cloned().or_else(crate::managed_codex::codex_binary)
         }
@@ -254,7 +258,7 @@ impl Hub {
                 .iter()
                 .filter(|(name, _)| self.probes(name))
                 .filter_map(|(name, profile)| {
-                    let program = std::path::PathBuf::from(live_program(name, profile)?);
+                    let program = std::path::PathBuf::from(live_program(&cfg, name, profile)?);
                     let read_from = self.model_lists.live_binary(name)??;
                     Some((name.clone(), read_from, program))
                 })

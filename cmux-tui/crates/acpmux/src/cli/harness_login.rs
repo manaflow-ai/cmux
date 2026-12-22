@@ -251,6 +251,40 @@ fn codex_cli_at(
     cwd: &std::path::Path,
     home: &std::path::Path,
 ) -> Result<CodexCli> {
+    let layered = resolved(&expanded(cfg, id, profile, cwd, home))?;
+    let (program, args) =
+        codex_program(&layered).ok_or_else(|| anyhow!("{id} has an empty argv"))?;
+    Ok(CodexCli { program, globals: codex_config_args(args), env: layered.env })
+}
+
+/// The program `catalog_launch` runs, read without resolving the env's references (which may
+/// consult the credential store).
+pub(crate) fn catalog_program(cfg: &Config, id: &str, profile: &HarnessProfile) -> Option<String> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let home = dirs::home_dir().unwrap_or_default();
+    codex_program(&expanded(cfg, id, profile, &cwd, &home)).map(|(program, _)| program)
+}
+
+/// The bridge's program and the args after the profile's command.
+fn codex_program(layered: &HarnessProfile) -> Option<(String, &[String])> {
+    let (command, args) = layered.argv.split_first()?;
+    // A gateway launcher (`sr2 codex app-server`) runs its own codex: `CODEX_PATH` never replaces it.
+    let program = layered
+        .env
+        .get("CODEX_PATH")
+        .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&layered.argv))
+        .cloned()
+        .unwrap_or_else(|| command.clone());
+    Some((program, args))
+}
+
+fn expanded(
+    cfg: &Config,
+    id: &str,
+    profile: &HarnessProfile,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+) -> HarnessProfile {
     let defaults = cfg.defaults_for(id);
     let model = defaults.model.unwrap_or_default();
     let mut layered = profile.clone();
@@ -263,17 +297,7 @@ fn codex_cli_at(
     for a in layered.argv.iter_mut() {
         *a = crate::hub::expand_env_value(a, cwd, home, &model);
     }
-    let layered = resolved(&layered)?;
-    let (command, args) =
-        layered.argv.split_first().ok_or_else(|| anyhow!("{id} has an empty argv"))?;
-    // A gateway launcher (`sr2 codex app-server`) runs its own codex: `CODEX_PATH` never replaces it.
-    let program = layered
-        .env
-        .get("CODEX_PATH")
-        .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&layered.argv))
-        .cloned()
-        .unwrap_or_else(|| command.clone());
-    Ok(CodexCli { program, globals: codex_config_args(args), env: layered.env })
+    layered
 }
 
 /// Codex also accepts config overrides after app-server. Carry them into a
