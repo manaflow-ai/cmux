@@ -124,6 +124,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASELINE = os.path.join(HERE, "crash-safety-baseline.json")
@@ -830,7 +831,7 @@ def in_scope(lang, module):
 
 
 def _dir_prefix(base):
-    return (base.rstrip(os.sep) + os.sep) if base else ""
+    return (base + ("" if base.endswith(os.sep) else os.sep)) if base else ""
 
 
 def _rel_from(path, base, base_prefix):
@@ -866,7 +867,7 @@ def tracked_files(repo, root, exported):
 def _tracked_files_by_roots(repo, rel_roots, exported):
     """Batch tracked_files across REL_ROOTS in one git ls-files -s -z call.
     Returns ({rel_root: [joined_path, ...]}, {symlink_rel_path, ...})."""
-    norm_roots = [r.rstrip("/") for r in rel_roots]
+    norm_roots = list(dict.fromkeys(r.rstrip("/") for r in rel_roots))
     by_root = {r: [] for r in norm_roots}
     symlinks = set()
     if not norm_roots:
@@ -917,7 +918,11 @@ def _start_git_grep(repo, needles, rel_roots, word=False):
     existing = [r for r in rel_roots if os.path.isdir(os.path.join(repo, r))]
     if not existing:
         return None
-    cmd = ["git", "-c", "core.quotePath=false", "-c", "grep.ignoreCase=false", "-C", repo, "grep", "-alwFz" if word else "-alFz"]
+    cmd = [
+        "git", "-c", "core.quotePath=false", "-c", "grep.ignoreCase=false",
+        "-c", "grep.fullName=false", "-C", repo, "grep",
+        "--no-color", "--no-recurse-submodules", "-alwFz" if word else "-alFz",
+    ]
     for needle in needles:
         cmd.extend(["-e", needle])
     cmd.append("--")
@@ -926,6 +931,26 @@ def _start_git_grep(repo, needles, rel_roots, word=False):
         return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError:
         return None
+
+
+def _abort_proc(proc):
+    if proc is None:
+        return
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait()
+    except OSError:
+        pass
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
 
 
 def _finish_git_grep(proc):
@@ -1101,7 +1126,7 @@ def _collections_of_file(item):
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
             lines = handle.read().split("\n")
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return module, (set(), set(), set())
     return module, collection_kinds(lines)
 
@@ -1125,7 +1150,7 @@ def _worker_count(items):
 
 def _create_pool(total_items):
     workers = _worker_count(total_items)
-    if workers <= 1:
+    if workers <= 1 or threading.active_count() > 1:
         return None, 1
     try:
         return multiprocessing.get_context("fork").Pool(workers), workers
@@ -1133,15 +1158,20 @@ def _create_pool(total_items):
         return None, 1
 
 
-def _close_pool(pool):
+def _close_pool(pool, terminate=False):
     if pool is None:
+        return
+    if terminate:
+        pool.terminate()
+        pool.join()
         return
     try:
         pool.close()
         pool.join()
-    except Exception:  # noqa: BLE001
+    except BaseException:
         pool.terminate()
         pool.join()
+        raise
 
 
 def _pool_map(pool, workers, fn, items):
@@ -1292,12 +1322,16 @@ def scan_tree(repo, exported, _tracked=None):
         collections={},
     )
     pool, workers = _create_pool(len(swift_items) + len(rust_paths))
+    ok = False
     try:
         _scan_swift_items(scan, swift_items, pool, workers)
         rust_grep_hits = _finish_git_grep(rust_grep_proc)
+        rust_grep_proc = None
         _scan_rust_paths(repo, scan, rust_paths, pool, workers, rust_grep_hits, symlinks)
+        ok = True
     finally:
-        _close_pool(pool)
+        _abort_proc(rust_grep_proc)
+        _close_pool(pool, terminate=not ok)
     return scan
 
 
@@ -1370,10 +1404,12 @@ def scan_swift(repo, scan, exported):
         collections={},
     )
     pool, workers = _create_pool(len(items))
+    ok = False
     try:
         _scan_swift_items(scan, items, pool, workers)
+        ok = True
     finally:
-        _close_pool(pool)
+        _close_pool(pool, terminate=not ok)
 
 
 def replay(scan, events):
@@ -1392,7 +1428,7 @@ def _swift_file_events(item):
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return []
     in_index = rel in INDEX_MODULES
     in_render = rel in RENDER_MODULES
@@ -1518,7 +1554,7 @@ def _env_write_file_hits(item):
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return ()
     if b"setenv" not in raw and b"unsetenv" not in raw and b"putenv" not in raw and b"environ" not in raw:
         return ()
@@ -1627,7 +1663,7 @@ def _rust_test_decls_of_file(path):
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return (), ()
     if b"mod " not in raw or b"cfg(" not in raw:
         return (), ()
@@ -1712,7 +1748,7 @@ def _rust_file_combined(item):
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return norm, (), (), ()
     want_decls = b"mod " in raw and b"cfg(" in raw
     want_events = crate is not None and any(n in raw for n in _RUST_NEEDLES)
@@ -1774,10 +1810,12 @@ def scan_rust(repo, scan, exported):
     if not exported and SCOPE is None and paths:
         grep_hits = _finish_git_grep(_start_git_grep(repo, _RUST_GREP_NEEDLES, ("cmux-tui/crates",)))
     pool, workers = _create_pool(len(paths))
+    ok = False
     try:
         _scan_rust_paths(repo, scan, paths, pool, workers, grep_hits, symlinks)
+        ok = True
     finally:
-        _close_pool(pool)
+        _close_pool(pool, terminate=not ok)
 
 
 # Set to 1 to read with the old cut (everything after the first inline test module dropped): hidden_debt's second
@@ -1850,7 +1888,7 @@ def _rust_file_events(item):
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return []
     if not any(n in raw for n in _RUST_NEEDLES):
         return []
@@ -2124,31 +2162,35 @@ def main():
     env_grep_proc = None
     if not updating and not opts.exported_tree and SCOPE is None:
         env_grep_proc = _start_git_grep(opts.repo, _ENV_GREP_NEEDLES, ENV_WRITE_ROOTS, word=True)
-    scan = scan_tree(opts.repo, opts.exported_tree, _tracked=tracked_batch)
-    if updating:
-        return update_baseline(opts.repo, scan, opts.base, opts.record_waivers)
-    counts, waived = scan.counts, scan.waived
-    baseline = load_baseline(BASELINE) or {}
-    grown, shrunk = [], 0
-    for found, known_section, suffix in ((counts, baseline, ""), (waived, baseline.get(WAIVED, {}), ".waived")):
-        for lang, kinds in found.items():
-            for kind, files in kinds.items():
-                known = known_section.get(lang, {}).get(kind, {})
-                for rel, hits in sorted(files.items()):
-                    if hits > known.get(rel, 0):
-                        grown.append(f"{lang} {rel}: {kind}{suffix} {known.get(rel, 0)} -> {hits}")
-            for kind, files in known_section.get(lang, {}).items():
-                if kind in banned_kinds(lang):
-                    continue
-                files = {m: n for m, n in files.items() if (kind, m) not in banned_in(lang)}
-                for rel, hits in files.items():
-                    if in_scope(lang, rel) and found[lang].get(kind, {}).get(rel, 0) < hits:
-                        shrunk += 1
-    banned_over, banned_notes = check_banned(scan.banned_files)
-    grown.extend(banned_over)
-    for line in banned_notes if SCOPE is None else ():  # an unscanned file reads as 0 hits
-        print("crash-ratchet: note: " + line)
-    env_grep_hits = _finish_git_grep(env_grep_proc)
+    try:
+        scan = scan_tree(opts.repo, opts.exported_tree, _tracked=tracked_batch)
+        if updating:
+            return update_baseline(opts.repo, scan, opts.base, opts.record_waivers)
+        counts, waived = scan.counts, scan.waived
+        baseline = load_baseline(BASELINE) or {}
+        grown, shrunk = [], 0
+        for found, known_section, suffix in ((counts, baseline, ""), (waived, baseline.get(WAIVED, {}), ".waived")):
+            for lang, kinds in found.items():
+                for kind, files in kinds.items():
+                    known = known_section.get(lang, {}).get(kind, {})
+                    for rel, hits in sorted(files.items()):
+                        if hits > known.get(rel, 0):
+                            grown.append(f"{lang} {rel}: {kind}{suffix} {known.get(rel, 0)} -> {hits}")
+                for kind, files in known_section.get(lang, {}).items():
+                    if kind in banned_kinds(lang):
+                        continue
+                    files = {m: n for m, n in files.items() if (kind, m) not in banned_in(lang)}
+                    for rel, hits in files.items():
+                        if in_scope(lang, rel) and found[lang].get(kind, {}).get(rel, 0) < hits:
+                            shrunk += 1
+        banned_over, banned_notes = check_banned(scan.banned_files)
+        grown.extend(banned_over)
+        for line in banned_notes if SCOPE is None else ():  # an unscanned file reads as 0 hits
+            print("crash-ratchet: note: " + line)
+        env_grep_hits = _finish_git_grep(env_grep_proc)
+        env_grep_proc = None
+    finally:
+        _abort_proc(env_grep_proc)
     env_over = scan_env_writes(opts.repo, opts.exported_tree, _tracked=tracked_batch, _grep_hits=env_grep_hits)
     for module, details in sorted(env_over.items()):
         hits = sum(int(d.rsplit(" ", 1)[1]) for d in details)

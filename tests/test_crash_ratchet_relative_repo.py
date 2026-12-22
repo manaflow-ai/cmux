@@ -138,8 +138,26 @@ class FastPathEquivalenceTests(unittest.TestCase):
             s_exp = crash_ratchet.scan_tree(root, True)
             self.assertEqual((s_git.counts, s_git.waived, s_git.banned_files, s_git.lines),
                              (s_exp.counts, s_exp.waived, s_exp.banned_files, s_exp.lines))
-            self.assertEqual(crash_ratchet.scan_env_writes(root, False),
-                             crash_ratchet.scan_env_writes(root, True))
+            env_git = crash_ratchet.scan_env_writes(root, False)
+            env_exp = crash_ratchet.scan_env_writes(root, True)
+            self.assertEqual(env_git, env_exp)
+            self.assertTrue(s_git.counts["rust"], "rust hits must be detected")
+            self.assertTrue(env_git, "env_write hits must be detected")
+
+            # Regression test: git color.ui=always / color.grep=always must not corrupt filenames in git grep
+            prev_cfg = os.environ.get("GIT_CONFIG_PARAMETERS")
+            os.environ["GIT_CONFIG_PARAMETERS"] = "'color.ui=always' 'color.grep=always'"
+            try:
+                s_color = crash_ratchet.scan_tree(root, False)
+                env_color = crash_ratchet.scan_env_writes(root, False)
+            finally:
+                if prev_cfg is None:
+                    os.environ.pop("GIT_CONFIG_PARAMETERS", None)
+                else:
+                    os.environ["GIT_CONFIG_PARAMETERS"] = prev_cfg
+            self.assertEqual((s_color.counts, s_color.waived, s_color.banned_files, s_color.lines),
+                             (s_exp.counts, s_exp.waived, s_exp.banned_files, s_exp.lines))
+            self.assertEqual(env_color, env_exp)
         finally:
             shutil.rmtree(root)
 
