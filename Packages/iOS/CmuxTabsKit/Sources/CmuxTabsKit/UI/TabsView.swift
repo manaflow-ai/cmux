@@ -1071,6 +1071,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .opacity(opacity)
                 .allowsHitTesting(opacity > 0.5)
                 .accessibilityLabel("Close \(activeTab?.title ?? "")")
+                .accessibilityIdentifier("xmark")
                 .modifier(GridFollowOffset(origin: CGPoint(x: close.minX - OverviewLayout.closeInset, y: close.minY - OverviewLayout.closeInset),
                                            scroll: gridScroll))
                 // Under the bars it fades as the page does (`PageEdgeFade` on the grid).

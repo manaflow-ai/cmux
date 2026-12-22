@@ -417,6 +417,8 @@ final class PageStageController: UIViewController {
         g.safeAreaRegions = []
         g.view.backgroundColor = .clear
         g.view.isUserInteractionEnabled = false
+        // A picture of the button riding the zoom: the settled grid's button is the one to find.
+        g.view.accessibilityElementsHidden = true
         addChild(g)
         stageView.closeView.addSubview(g.view)
         g.didMove(toParent: self)
