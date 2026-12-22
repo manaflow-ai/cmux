@@ -123,6 +123,7 @@ export default settingsPageEntry({
     "pages/settings/components/ModelProviderPicker.tsx#ModelProviderPicker",
     "pages/settings/components/ModelConnectionDialog.tsx#ModelConnectionDialog",
     "pages/settings/components/ModelsCard.tsx#CloudModelsCard",
+    "pages/settings/components/ProviderUsageOverview.tsx#ProviderUsageOverview",
     "pages/settings/components/ChatGPTDevicePanel.tsx#ChatGPTDeviceForm",
     "pages/settings/components/ChatGPTDevicePanel.tsx#ChatGPTBrowserForm",
     "pages/settings/components/ClaudeSetupTokenForm.tsx#ClaudeSetupTokenForm",
@@ -158,6 +159,81 @@ export default settingsPageEntry({
       },
       note: "Each account's plan and its 5-hour and weekly usage, with the time until each resets; amber from 80%.",
       steps: [shown],
+    },
+    "usage-mixed": {
+      ...page,
+      models: mockModels.macLogins,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        accounts: [
+          usageAccount("codex-login", "codex", "ChatGPT (Codex CLI login)", "pro", 51, 14),
+          usageAccount("claude-login", "claude", "Claude Code login", "max", 82, 37),
+        ],
+      },
+      note: "Multiple provider accounts with synthetic weekly data and explicit unavailable states for providers without a native quota.",
+      steps: [shown],
+    },
+    "usage-limits": {
+      ...page,
+      models: mockModels.macOnly,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        nativeUsage: {
+          "codex-login": {
+            windows: [{ id: "secondary", windowMins: 10080, usedPercent: 80, resetsAt: nowSeconds + 4 * 86400 }],
+          },
+          "claude-login": { windows: [{ id: "weekly", usedPercent: 100 }] },
+        },
+      },
+      note: "A seven-day quota at the warning threshold and a full week with no reset timestamp.",
+    },
+    "usage-loading": {
+      ...page,
+      models: mockModels.macOnly,
+      harnesses: { loading: true, problem: null, harnesses: [] },
+    },
+    "usage-unreachable": {
+      ...page,
+      models: mockModels.macOnly,
+      harnesses: { loading: false, problem: "unreachable", harnesses: [] },
+    },
+    "usage-reset": {
+      ...page,
+      models: mockModels.macOnly,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        nativeUsage: {
+          "codex-login": { windows: [{ id: "weekly", usedPercent: 99, resetsAt: nowSeconds - 60 }] },
+          "claude-login": {
+            windows: [
+              { id: "session", usedPercent: 12 },
+              { id: "weekly_opus", usedPercent: 80, windowMins: 10080 },
+            ],
+          },
+        },
+      },
+      note: "The week reset for one account. The other reports only session and model-specific data.",
+    },
+    "usage-many": {
+      ...page,
+      models: mockModels.empty,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        accounts: Array.from({ length: 36 }, (_, i) => ({
+          ...usageAccount(`profile-${i}`, "codex", `Project ${i + 1}`, "pro", 20, (i * 13) % 101),
+          builtin: false,
+          email: `account-${i}@example.com`,
+        })),
+      },
+      note: "The overview shares the Settings scroll area for long account lists.",
     },
     "chatgpt-pending": variant(
       mockModels.chatgptPending,
