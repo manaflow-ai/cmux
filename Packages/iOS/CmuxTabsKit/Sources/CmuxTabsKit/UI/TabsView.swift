@@ -384,7 +384,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard : accessoryRest)
-                    .modifier(KeyboardPopCarry.PulledRow(carry: keyboardCarry, room: keyboard - accessoryRest))
+                    // Only the row on screen follows the finger; the live tabs beside it go down with the keyboard.
+                    .modifier(KeyboardPopCarry.PulledRow(carry: isActive ? keyboardCarry : nil, room: keyboard - accessoryRest))
                     // Between the side insets: its controls stay clear of a side bar.
                     .padding(.leading, safeLeading)
                     .padding(.trailing, safeTrailing)

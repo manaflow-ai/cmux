@@ -547,7 +547,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         keyboard.subscribeToDrops(self) { [weak self] in self?.keyboardMoved(up: false, duration: 0) }
         surface.scroller = self
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
-        surface.stackMoved = { [weak self] in self?.externalMetricsChanged() }
+        surface.stackMoved = { [weak self] in
+            // Under a finger the stack is nowhere near where it rests: read again once the keyboard lands.
+            guard let self, !self.keyboardDock.isPulled else { return }
+            self.externalMetricsChanged()
+        }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
         if placement == .external { externalMetricsChanged() }
         #if DEBUG

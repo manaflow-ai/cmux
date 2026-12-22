@@ -131,12 +131,13 @@ final class KeyboardPopCarry {
 
     /// The bottom row under a finger's pull: its own view, so a drag's frame updates nothing else.
     struct PulledRow: ViewModifier {
-        let carry: KeyboardPopCarry
+        /// Nil for a row that is not on screen: it reads nothing, so a pull does not run it.
+        let carry: KeyboardPopCarry?
         /// From the docked row down to where it rests with no keyboard.
         let room: CGFloat
 
         func body(content: Content) -> some View {
-            content.offset(y: min(carry.pulled, max(0, room)))
+            content.offset(y: min(carry?.pulled ?? 0, max(0, room)))
         }
     }
 
