@@ -50,6 +50,13 @@ final class TabZoomStressUITests: XCTestCase {
         launchArguments = ["-tabs-transition", "still"]
         bench(.stress, shape: "safari", appearance: "light")
     }
+    /// S safari with the app's present probe (`PresentProbe`): each row adds the frames the render
+    /// server composited during the zoom (`presentMissed`), a frame it dropped included. The probe
+    /// changes the screen on every frame of a zoom, so this run's screen recording says nothing.
+    @MainActor func testStressSafariPresent() {
+        extraEnv = ["CMUX_TABS_PRESENT_PROBE": "1"]
+        bench(.stress, shape: "safari", appearance: "light")
+    }
 
     /// A card tapped while the grid arrives, alone on M: each tap opens its card, and Done brings
     /// the page back after it. The bench's M runs from 434ca472 on lost these taps and then every
@@ -233,6 +240,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var withoutEnv: [String] = []
     /// Launch arguments added to this launch (`testStressSafariStill`).
     private var launchArguments: [String] = []
+    /// Environment added to this launch (`testStressSafariPresent`).
+    private var extraEnv: [String: String] = [:]
     private var results: [Result] = []
     private var consumed = 0
     private var tabsPoint = CGPoint.zero
@@ -426,6 +435,7 @@ final class TabZoomStressUITests: XCTestCase {
             env["CMUX_MOBILE_MOCK_COLD_TABS"] = "6"
         }
         for key in withoutEnv { env[key] = nil }
+        env.merge(extraEnv) { _, new in new }
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance, "-devswitch.tabs.cardShape", shape] + launchArguments

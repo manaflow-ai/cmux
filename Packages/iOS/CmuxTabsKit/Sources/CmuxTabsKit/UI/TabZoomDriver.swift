@@ -140,6 +140,8 @@ final class TabZoomDriver {
     /// commit that carried it, and the inputs that turned it: what the display showed, beside the
     /// main thread's frames (`frameLog`, the display link here).
     @ObservationIgnored private var renderClock: RenderFrameClock?
+    /// The render server's presented frames over the same window (`PresentProbe`, a bench's).
+    @ObservationIgnored private var presentProbe: PresentProbe?
     @ObservationIgnored private var renderedFlight = false
     @ObservationIgnored private var renderRetargets: [Double] = []
 
@@ -152,6 +154,8 @@ final class TabZoomDriver {
         let maxFPS = Int((1 / max(0.001, nominalFrame)).rounded())
         let vsyncs = renderClock?.stop() ?? []
         renderClock = nil
+        let presented = presentProbe?.stop()
+        presentProbe = nil
         let rendered = renderedFlight
         renderedFlight = false
         let retargets = renderRetargets
@@ -182,6 +186,19 @@ final class TabZoomDriver {
             extra["committedMedia"] = (committed * 1000).rounded() / 1000
             if let end = renderer?.motionEndAt { extra["motionEndMedia"] = (end * 1000).rounded() / 1000 }
         }
+        if let presented {
+            // The frames the render server composited, from the first moving frame (the commit
+            // for a flight on the render server, else the input) to the settle.
+            let from = rendered ? (renderer?.committedAt ?? windowStart) : windowStart
+            let p = RenderFrames(vsyncs: presented.shown.map { RenderFrames.Vsync(vsync: $0, target: $0) },
+                                 committed: from, input: windowStart, settled: CACurrentMediaTime())
+            extra["presentFrames"] = p.frames
+            extra["presentMissed"] = p.missed
+            extra["presentMissedWorstMs"] = p.missedWorstMs
+            extra["presentWorstMs"] = p.worstMs
+            extra["presentInputMs"] = p.inputMs
+            extra["presentUnstamped"] = presented.unstamped
+        }
         TransitionProbe.write(summary, extra: extra)
     }
 
@@ -194,6 +211,15 @@ final class TabZoomDriver {
         let clock = RenderFrameClock()
         clock.start()
         renderClock = clock
+        _ = presentProbe?.stop()
+        presentProbe = nil
+        if PresentProbe.enabled {
+            let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            if let probe = PresentProbe.probe(in: window) {
+                probe.start()
+                presentProbe = probe
+            }
+        }
     }
     #endif
 

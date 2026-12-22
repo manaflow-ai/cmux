@@ -1,5 +1,6 @@
 #if os(iOS) && DEBUG
 import Darwin
+import Metal
 import ObjectiveC
 import QuartzCore
 import UIKit
@@ -176,6 +177,8 @@ final class RenderFrameClock: NSObject, @unchecked Sendable {
     private var thread: Thread?
     private var link: CADisplayLink?
     private var stopped = false
+    /// Runs on the clock's thread at each tick (`PresentProbe`), set before `start`.
+    var onTick: (@Sendable () -> Void)?
 
     func start() {
         let t = Thread { [weak self] in
@@ -207,6 +210,7 @@ final class RenderFrameClock: NSObject, @unchecked Sendable {
         lock.lock()
         if ticks.count < 2048 { ticks.append(Tick(vsync: link.timestamp, target: link.targetTimestamp)) }
         lock.unlock()
+        onTick?()
     }
 
     /// Stops the clock and returns its ticks.
@@ -219,6 +223,94 @@ final class RenderFrameClock: NSObject, @unchecked Sendable {
     }
 
     func cancel() { _ = stop() }
+}
+
+/// The render server's own frames, for a bench (`CMUX_TABS_PRESENT_PROBE=1`). A one-point Metal layer
+/// in the window's bottom-left corner presents a drawable on each tick of a clock of its own while a
+/// zoom runs. A drawable is shown only in a frame the render server composites, so the times they
+/// are shown are the display's frames, and a frame the render server dropped shows as a gap: the
+/// vsyncs `RenderFrameClock` counts cannot show it. The corner is outside the display's rounded
+/// mask. The layer changes the screen on every frame of a zoom, so a run with it says nothing from
+/// its screen recording.
+final class PresentProbe: @unchecked Sendable {
+    static let enabled = ProcessInfo.processInfo.environment["CMUX_TABS_PRESENT_PROBE"] == "1"
+    @MainActor private static var installed: PresentProbe?
+
+    private let layer: CAMetalLayer
+    private let queue: MTLCommandQueue
+    private let lock = NSLock()
+    private var shown: [Double] = []
+    private var unstamped = 0
+    private var clock: RenderFrameClock?
+
+    private init(layer: CAMetalLayer, queue: MTLCommandQueue) {
+        self.layer = layer
+        self.queue = queue
+    }
+
+    /// The probe, its layer added to `window` once; nil unless the bench asked for it.
+    @MainActor static func probe(in window: UIWindow?) -> PresentProbe? {
+        guard enabled else { return nil }
+        if let installed { return installed }
+        guard let window, let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+        let layer = CAMetalLayer()
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = true
+        layer.isOpaque = true
+        layer.contentsScale = 1
+        layer.drawableSize = CGSize(width: 1, height: 1)
+        layer.frame = CGRect(x: 0, y: window.bounds.height - 1, width: 1, height: 1)
+        layer.zPosition = 10_000
+        window.layer.addSublayer(layer)
+        let probe = PresentProbe(layer: layer, queue: queue)
+        installed = probe
+        return probe
+    }
+
+    /// Presents a drawable on every display frame until `stop`.
+    func start() {
+        lock.lock()
+        shown = []
+        unstamped = 0
+        lock.unlock()
+        let c = RenderFrameClock()
+        c.onTick = { [weak self] in self?.present() }
+        c.start()
+        clock = c
+    }
+
+    private func present() {
+        guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        buffer.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
+        drawable.addPresentedHandler { [weak self] d in
+            let at = d.presentedTime
+            let now = CACurrentMediaTime()
+            guard let self else { return }
+            self.lock.lock()
+            if self.shown.count < 4096 {
+                if at > 0 { self.shown.append(at) } else { self.shown.append(now); self.unstamped += 1 }
+            }
+            self.lock.unlock()
+        }
+        buffer.present(drawable)
+        buffer.commit()
+    }
+
+    /// Stops presenting; the times its drawables were shown (sorted), and how many of them had no
+    /// presentation time and carry the handler's instead.
+    func stop() -> (shown: [Double], unstamped: Int) {
+        clock?.cancel()
+        clock = nil
+        lock.lock()
+        defer { lock.unlock() }
+        return (shown.sorted(), unstamped)
+    }
 }
 
 /// Frame times of a grid reflow after a close (a card's ✕ or a swipe), on its own display link:
