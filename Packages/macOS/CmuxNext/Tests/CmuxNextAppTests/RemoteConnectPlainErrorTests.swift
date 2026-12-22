@@ -13,9 +13,9 @@ import Testing
         cmux/remote/sessions/bWFpbg/daemon.log
         """
 
-    @Test func aSessionAnotherDaemonOwnsSaysUpdateTheMachine() {
+    @Test func aSessionAnotherDaemonOwnsSuggestsANewSession() {
         let text = RemoteStrings.plainFailure(Self.sessionInUse, machine: "cmux-lawrence")
-        #expect(text == "Another cmux on cmux-lawrence holds this session. Update cmux on cmux-lawrence, then choose Retry.")
+        #expect(text == "Another cmux daemon on cmux-lawrence owns this session. Start a new connection with `cmux ssh cmux-lawrence --session <name>`, then choose Retry.")
     }
 
     /// An older cmux-tui says only `exit status: 1; inspect <log>`: a bare number is no cause.
@@ -28,7 +28,7 @@ import Testing
         let text = RemoteStrings.plainFailure("remote mux owner exited exit status: 1: disk full (/var/tmp/x.sock: errno 28); inspect /Users/a/daemon.log",
                                               machine: "box")
         #expect(text == "cmux on box stopped: disk full.")
-        for raw in ["/Users/", "try_lock", "--session", "daemon.log", "exit status"] {
+        for raw in ["/Users/", "try_lock", "daemon.log", "exit status"] {
             #expect(!RemoteStrings.plainFailure(Self.sessionInUse, machine: "m").contains(raw))
             #expect(!text.contains(raw))
         }
