@@ -39,6 +39,47 @@ struct SidebarMetalStuckFoldTests {
         #expect(drawnTwice(list, metal).isEmpty, "rows drawn by their view and the Metal list at once, settled")
     }
 
+    /// The bench's stills in their order: the light pass's `selection` pose leaves a workspace of the top group selected,
+    /// and the dark pass's `collapsed` pose folds that group, so its header holds the selection and the list keeps its
+    /// view. In dark its translucent glass bar came out twice as strong (Metal (63,124,181) against (52,92,129)); in
+    /// light the bar is almost opaque. Fails when a row's view shows while the Metal list draws it, or when the Metal
+    /// frame places the header more than once.
+    @Test(arguments: ["dark", "light"]) func aFoldedHeaderHoldingTheSelectionDrawsOnce(_ look: String) throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            NSApp.appearance = nil
+        }
+        ListBenchAppearance.begin(look)
+        _ = ListBenchAppearance.settle(look, view: subject.hostView)
+        let list = subject.list
+        try Self.settleHost(subject)
+        SidebarMetalList.force(list, true)
+        let metal = try #require(list.metal, "the Metal list did not attach")
+        try Self.settleHost(subject)
+        metal.flush()
+        _ = subject.pose("selection")
+        for pose in ["groups", "pins", "collapsed"] { _ = subject.pose(pose) }
+        try Self.settleHost(subject)
+        for moment in ["now", "settled"] {
+            if moment == "settled" { RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5)) }
+            metal.flush()
+            _ = metal.view.surface.renderImage()
+            report("selected-fold-\(moment)", list, metal, stuckBefore: nil)
+            let top = try #require(list.displayed.rows.first { if case .group = $0.key { true } else { false } }, "no group")
+            let id = SidebarMetalRow.id(top.key)
+            let placed = metal.view.engine.lastFrame.rows.filter { $0.id == id }
+            let content = metal.view.engine.item(id).map { String(describing: $0.row.content) } ?? "-"
+            print("METALSELFOLD \(moment) top=\(top.key) selected=\(String(describing: list.selectedRowKey)) "
+                  + "collapsed=\(top.isCollapsed) placed=\(placed.count) hides=\(metal.hides(top.key, in: list)) "
+                  + "view=\(list.rowViews[top.key].map { "hidden=\($0.isHidden)/\($0.layer?.isHidden ?? false) super=\($0.superview.map { "\(type(of: $0))" } ?? "-")" } ?? "none") "
+                  + "content=\(content)")
+            #expect(drawnTwice(list, metal).isEmpty, "rows drawn by their view and the Metal list at once (\(moment))")
+            #expect(placed.count <= 1, "the Metal frame places \(top.key) \(placed.count) times (\(moment))")
+        }
+    }
+
     /// Lays the bench window out the way its first display would: the sidebar's height comes from constraints on the
     /// window's content, which a layout of the sidebar's own subtree does not resolve (its clip stayed 0 pt tall on
     /// the fleet's test hosts). Fails, with the frames up to the window, when the clip still has no height.
