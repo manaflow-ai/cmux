@@ -70,12 +70,13 @@ public final class ClassicCloudMachineSession {
         }
         try Task.checkCancellation()
         if vm.stage == "paused" { try await vms.resume(machineID) }
-        let fingerprint = try await deviceFingerprint()
+        let deviceID = try await deviceFingerprint()
+        let wireguard = ClassicCloudWireGuardIdentity()
+        let fingerprint = wireguard.fingerprint(deviceID: deviceID, machineID: machineID)
         try Task.checkCancellation()
         let attach = try await vms.attach(machineID, deviceFingerprint: fingerprint)
         try Task.checkCancellation()
-        let wireguard = ClassicCloudWireGuardIdentity()
-        let enrolled = try await vms.enroll(publicKey: wireguard.publicKey, deviceID: fingerprint,
+        let enrolled = try await vms.enroll(publicKey: wireguard.publicKey, deviceID: deviceID,
                                             deviceFingerprint: fingerprint, deviceName: deviceName)
         try Task.checkCancellation()
         let link = link

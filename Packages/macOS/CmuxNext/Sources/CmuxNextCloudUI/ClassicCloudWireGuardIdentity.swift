@@ -5,6 +5,13 @@ import Foundation
 nonisolated struct ClassicCloudWireGuardIdentity: Sendable {
     private let key = Curve25519.KeyAgreement.PrivateKey()
 
+    /// Classic rotates the peer key on re-enrollment of the same fingerprint and purpose.
+    /// Each independent VM link needs its own peer while sharing the Mac's access grant.
+    func fingerprint(deviceID: String, machineID: String) -> String {
+        let identity = "cmux-next/terminal/\(deviceID)/\(machineID)"
+        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
 
     enum ConfigurationError: Error { case missingInterface }

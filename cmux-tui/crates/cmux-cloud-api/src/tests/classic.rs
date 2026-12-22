@@ -129,7 +129,7 @@ fn enroll_sends_the_public_key_and_device_and_answers_the_config() {
         &origin,
         Auth::Stack,
         json!({ "verb": "enroll", "client_public_key": "pub", "device_id": "mac-1",
-            "device_fingerprint": "fp-1", "tunnel_purpose": "cmux-next-terminal", "device_name": "Mac" }),
+            "device_fingerprint": "fp-1", "tunnel_purpose": "terminal", "device_name": "Mac" }),
     )
     .unwrap();
     assert_eq!(answer["tunnelId"], "t1");
@@ -139,7 +139,7 @@ fn enroll_sends_the_public_key_and_device_and_answers_the_config() {
     assert_eq!(
         seen[0].json(),
         json!({ "clientPublicKey": "pub", "deviceId": "mac-1", "deviceFingerprint": "fp-1",
-            "tunnelPurpose": "cmux-next-terminal", "deviceName": "Mac" })
+            "tunnelPurpose": "terminal", "deviceName": "Mac" })
     );
 }
 

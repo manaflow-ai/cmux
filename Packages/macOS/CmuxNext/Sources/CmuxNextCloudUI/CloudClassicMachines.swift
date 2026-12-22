@@ -49,7 +49,7 @@ public nonisolated struct CloudClassicVMs: Sendable {
     public func enroll(publicKey: String, deviceID: String, deviceFingerprint: String, deviceName: String) async throws -> String {
         struct Reply: Decodable { var clientConfig: String }
         let args: [String: any Sendable] = ["verb": "enroll", "client_public_key": publicKey, "device_id": deviceID,
-                                            "device_fingerprint": deviceFingerprint, "tunnel_purpose": "cmux-next-terminal",
+                                            "device_fingerprint": deviceFingerprint, "tunnel_purpose": "terminal",
                                             "device_name": deviceName]
         return try JSONDecoder().decode(Reply.self, from: await call(args, .seconds(30))).clientConfig
     }
