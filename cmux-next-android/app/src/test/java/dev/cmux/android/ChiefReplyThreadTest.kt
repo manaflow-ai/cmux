@@ -77,6 +77,20 @@ class ChiefReplyThreadTest {
         assertEquals("Parent", chiefInlineQuote(sibling, other, indexed))
     }
 
+    @Test fun replyCountIncludesNestedAnswersAndExcludesOtherThreads() {
+        val outside = ChiefBubble("outside", "Elsewhere", replyTo = other.id, seq = 10)
+        val removed = sibling.copy(id = "unsent", retracted = true, seq = 11)
+        val notice = sibling.copy(id = "notice", isNotice = true, seq = 12)
+        val thread = listOf(root, child, other, sibling.copy(seq = 8), nested.copy(seq = 9))
+        val transcript = thread + listOf(outside, removed, notice)
+        fun count(rows: List<ChiefBubble>) = chiefReplyCounts(rows.associateBy { it.id })
+        assertEquals(mapOf(root.id to 1), count(listOf(root, other, child)))
+        assertEquals(mapOf(root.id to 3, other.id to 1), count(transcript))
+        assertEquals(2, count(transcript.filterNot { it.id == nested.id })[root.id])
+        assertEquals(mapOf(child.id to 1), count(listOf(child, nested)))
+        assertTrue(count(listOf(child.copy(replyTo = nested.id), nested)).isEmpty())
+    }
+
     @Test fun theReviewSceneUsesTheSameThreadAsASwipeOnTheBuildResult() {
         val samples = ChiefSamples.thread("chief-reply")
         val target = requireNotNull(chiefReplyTarget("finished", samples))

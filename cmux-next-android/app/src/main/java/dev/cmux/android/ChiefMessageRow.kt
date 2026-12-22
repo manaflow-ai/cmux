@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.Modifier
@@ -34,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +62,7 @@ internal fun ChiefMessageRow(
     translatedText: String? = null,
     translationCaption: String? = null,
     toggleTranslation: () -> Unit = {},
+    quoteReplies: Int = 0, quoteMine: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val chiefColors = LocalChiefColors.current
@@ -141,6 +142,10 @@ internal fun ChiefMessageRow(
     val side = if (row.mine) Alignment.End else Alignment.Start
     val displayText = translatedText ?: row.body
     val body = remember(displayText) { chiefText(displayText) }
+    val connector = if (quote != null && quoteReplies > 0) {
+        remember(row.id, quote, quoteMine, row.mine, dark) { ChiefReplyConnector(quoteMine, row.mine, dark) }
+    } else null
+    val measureReply = if (connector == null) Modifier else Modifier.onSizeChanged { connector.replyHeight = it.height }
     // Chief asks in the bubble. Replies use the regular composer, including Reply and swipe.
     Box(Modifier.fillMaxWidth()) {
         if (selecting && !row.retracted) {
@@ -172,12 +177,17 @@ internal fun ChiefMessageRow(
                         alpha = progress
                     }, tint = colors.onSurfaceVariant)
             }
-            Column(Modifier.fillMaxWidth().graphicsLayer { translationX = rowTranslation.dp.toPx() },
-                horizontalAlignment = side) {
-                if (quote != null) Text(remember(quote) { chiefText(quote) }, Modifier.graphicsLayer { translationX = -displacement.dp.toPx() }.widthIn(max = width).padding(horizontal = 8.dp, vertical = 4.dp),
-                    color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(
+                Modifier.fillMaxWidth().graphicsLayer { translationX = rowTranslation.dp.toPx() }
+                    .then(connector?.line ?: Modifier),
+                horizontalAlignment = side,
+            ) {
+                if (quote != null) {
+                    ChiefReplyQuote(quote, quoteReplies, quoteMine, width, displacement, connector)
+                }
                 if (row.body.isNotEmpty()) Box(
                     Modifier.widthIn(max = width).then(anchor).testTag("chief.message.${row.id}")
+                        .then(measureReply)
                         .then(swipe)
                         .combinedClickable(onClick = { if (selecting) toggleSelection() },
                             onLongClick = if (selecting) null else options,
@@ -212,7 +222,7 @@ internal fun ChiefMessageRow(
                     }
                 }
                 if (row.attachment != null) Box(
-                    swipe.then(if (row.body.isEmpty()) anchor else Modifier)
+                    swipe.then(if (row.body.isEmpty()) anchor.then(measureReply) else Modifier)
                         .combinedClickable(onClick = { if (selecting) toggleSelection() },
                             onLongClick = if (selecting) null else options,
                             onLongClickLabel = "Message actions")
@@ -238,7 +248,7 @@ internal fun ChiefMessageRow(
                 }
                 row.files.forEachIndexed { index, file ->
                     Box(
-                        swipe.then(if (index == 0 && row.body.isEmpty() && row.attachment == null) anchor else Modifier)
+                        swipe.then(if (index == 0 && row.body.isEmpty() && row.attachment == null) anchor.then(measureReply) else Modifier)
                             .combinedClickable(onClick = { if (selecting) toggleSelection() },
                                 onLongClick = if (selecting) null else options,
                                 onLongClickLabel = "Message actions")

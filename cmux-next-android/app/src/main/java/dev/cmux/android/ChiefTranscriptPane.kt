@@ -139,6 +139,7 @@ private fun ChiefThreadList(
 ) {
     val session = ui.session
     val rows = session.rows
+    val replyCounts = remember(indexed) { chiefReplyCounts(indexed) }
     val newest = rows.lastOrNull()
     val list = ui.list
     val colors = MaterialTheme.colorScheme
@@ -201,9 +202,14 @@ private fun ChiefThreadList(
         itemsIndexed(rows.asReversed(), key = { _, row -> row.id }) { index, row ->
             val previous = rows.getOrNull(rows.lastIndex - index - 1)
             val quote = chiefInlineQuote(row, previous, indexed)
+            val quoteReplies = if (quote == null) 0 else {
+                val root = chiefReplyTarget(row.id, indexed)?.rootID
+                replyCounts[root] ?: 1
+            }
+            val quoteMine = row.replyTo?.let { indexed[it]?.mine } ?: false
             val hidden = covering?.contains(row, indexed) == true
             Box(if (hidden) Modifier.drawWithContent {} else Modifier) {
-                ChiefTranscriptMessage(ui, row, newest, offset, quote, covered = covering != null)
+                ChiefTranscriptMessage(ui, row, newest, offset, quote, quoteReplies, quoteMine, covered = covering != null)
             }
         }
         if (session.hasOlder) item {
@@ -217,7 +223,8 @@ private fun ChiefThreadList(
 @Composable
 internal fun ChiefTranscriptMessage(
     ui: ChiefThreadState, row: ChiefBubble, latest: ChiefBubble?, offset: Float = 0f,
-    quote: String? = null, covered: Boolean = false, stamp: String? = row.stamp,
+    quote: String? = null, quoteReplies: Int = 0, quoteMine: Boolean = false,
+    covered: Boolean = false, stamp: String? = row.stamp,
 ) {
     val display = if (stamp == row.stamp) row else row.copy(stamp = stamp)
     val failedRetry = ui.retryTurn?.takeIf {
@@ -250,6 +257,8 @@ internal fun ChiefTranscriptMessage(
             translatedText = ui.translations.translatedText(row),
             translationCaption = ui.translations.translationCaption(row),
             toggleTranslation = { ui.translations.toggleTranslation(row) },
+            quoteReplies = quoteReplies,
+            quoteMine = quoteMine,
         )
     }
 }

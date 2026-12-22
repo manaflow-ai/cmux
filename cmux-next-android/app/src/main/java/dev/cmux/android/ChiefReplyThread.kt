@@ -55,8 +55,10 @@ internal data class ChiefReplyTarget(val id: String, val rootID: String) {
     }
 }
 
-internal fun chiefReplyTarget(id: String, rows: List<ChiefBubble>): ChiefReplyTarget? {
-    val indexed = rows.associateBy { it.id }
+internal fun chiefReplyTarget(id: String, rows: List<ChiefBubble>): ChiefReplyTarget? =
+    chiefReplyTarget(id, rows.associateBy { it.id })
+
+internal fun chiefReplyTarget(id: String, indexed: Map<String, ChiefBubble>): ChiefReplyTarget? {
     var root = indexed[id]?.takeUnless { it.retracted } ?: return null
     repeat(MAX_REPLY_DEPTH) {
         val parent = indexed[root.replyTo] ?: return ChiefReplyTarget(id, root.id)
@@ -73,6 +75,18 @@ internal fun chiefInlineQuote(
     val id = row.replyTo ?: return null
     if (previous?.id == id || previous?.replyTo == id) return null
     return indexed[id]?.body ?: "Original message"
+}
+
+/** Use the swipe target’s oldest loaded ancestor, including when older history is missing. */
+internal fun chiefReplyCounts(indexed: Map<String, ChiefBubble>): Map<String, Int> {
+    val counts = mutableMapOf<String, Int>()
+    for (row in indexed.values) {
+        if (row.replyTo == null || row.isNotice || row.retracted) continue
+        val root = chiefReplyTarget(row.id, indexed)?.rootID ?: continue
+        if (root == row.id || indexed[root]?.isNotice == true) continue
+        counts[root] = (counts[root] ?: 0) + 1
+    }
+    return counts
 }
 
 internal fun chiefReplyHeading(

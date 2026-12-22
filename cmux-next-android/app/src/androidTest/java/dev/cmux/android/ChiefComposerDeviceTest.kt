@@ -2,9 +2,31 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -12,6 +34,8 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -289,6 +313,85 @@ class ChiefComposerDeviceTest {
         tag("chief.replyThread").assertDoesNotExist()
         tag("chief.composer").assertTextContains("Keep this reply")
         tag("chief.message.approval").assertIsDisplayed()
+    }
+
+    private fun captureReplyQuote(theme: String, scale: Int, count: Int) {
+        if (InstrumentationRegistry.getArguments().getString("captureReplyQuotes") != "1") return
+        check(BuildConfig.DEBUG && Build.HARDWARE in setOf("goldfish", "ranchu", "cuttlefish"))
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(app.filesDir, "reply-quote-evidence")
+        check(directory.isDirectory || directory.mkdir())
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(directory, "$theme-$scale-$count.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun checkReplyQuote(parent: ChiefBubble, count: Int) {
+        val label = if (count == 1) "1 Reply" else "2 Replies"
+        compose.onNodeWithContentDescription("${parent.body}, $label").assertIsDisplayed()
+        val body = compose.onNodeWithText(parent.body, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val counter = compose.onNodeWithText(label, useUnmergedTree = true)
+            .assertIsDisplayed().assertTextEquals(label).fetchSemanticsNode().boundsInRoot
+        val bubble = tag("chief.message.answer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Reply count must clear both balloons", body.bottom <= counter.top && counter.bottom <= bubble.top)
+    }
+
+    /** reply-quote-line-gap. Keep the three font scales local to this row. */
+    @Test fun replyQuoteShowsTheAccessibleThreadCountAboveTheSwipeableReply() {
+        val parent = ChiefBubble("parent", "Browser Dark Mode now follows the app.", seq = 1)
+        val first = ChiefBubble("first", "First answer", mine = true, replyTo = parent.id, seq = 2)
+        val other = ChiefBubble("other", "Another topic", seq = 3)
+        val answer = ChiefBubble("answer", "That works for me", mine = true, replyTo = parent.id, seq = 4)
+        for (theme in listOf("light", "dark")) launch("chief-empty", theme) { scenario ->
+            val scale = mutableStateOf(1f)
+            val transcript = mutableStateOf(listOf(parent, other, answer))
+            var replies = 0
+            scenario.onActivity { activity ->
+                val prefs = activity.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+                activity.setContent {
+                    val scope = rememberCoroutineScope()
+                    val session = remember {
+                        val identity = IdentityService(activity.applicationContext)
+                        ChiefSession(true, "chief-empty", null, null, LiveSession(identity, prefs, true), identity, prefs, scope)
+                    }
+                    val rows = transcript.value
+                    val indexed = rows.associateBy { it.id }
+                    val density = Density(LocalDensity.current.density, scale.value)
+                    CompositionLocalProvider(LocalDensity provides density, LocalPrefs provides prefs, LocalDemo provides true) {
+                        val scheme = if (theme == "dark") {
+                            darkColorScheme(background = Color.Black, primary = Color(0xff0a84ff))
+                        } else lightColorScheme(background = Color.White, primary = Color(0xff007aff))
+                        MaterialTheme(colorScheme = scheme) {
+                            Surface(color = scheme.background) {
+                                Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center) {
+                                    ChiefMessageRow(
+                                        row = answer, session = session, accent = Color(0xff1696fa),
+                                        quote = chiefInlineQuote(answer, other, indexed),
+                                        quoteReplies = chiefReplyCounts(indexed).getValue(parent.id),
+                                        zoom = 1f, offset = 0f, showRead = false, reply = { replies++ }, options = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (size in listOf(80, 100, 160)) {
+                compose.runOnIdle { scale.value = size / 100f }
+                for (count in 1..2) {
+                    compose.runOnIdle {
+                        transcript.value = if (count == 1) listOf(parent, other, answer) else listOf(parent, first, other, answer)
+                    }
+                    checkReplyQuote(parent, count)
+                    captureReplyQuote(theme, size, count)
+                }
+            }
+            tag("chief.message.answer").performTouchInput { swipeRight(startX = width * .1f) }
+            compose.runOnIdle { assertEquals(1, replies) }
+        }
     }
 
     /** reply-to-reply-in-thread */
