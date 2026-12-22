@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG
+import CallKit
 import CmuxMobileModel
 import CmuxMobileVoice
 import UIKit
@@ -23,6 +24,24 @@ extension DemoDriver {
         shell.store.updateWorkspaces(macID: workspace.macID, rows: rows)
         await pause(12)
         UIApplication.shared.endBackgroundTask(background)
+    }
+
+    /// The call placed from `call-scope`'s page goes on hold as another phone call would put it:
+    /// the system's own hold request, 4 s after it connects, and back 20 s later.
+    func callHeld() async {
+        await callScope()
+        let observer = CXCallObserver()
+        let controller = CXCallController(queue: .main)
+        for _ in 0..<120 {
+            await pause(0.5)
+            guard let call = observer.calls.first(where: { $0.hasConnected && !$0.hasEnded }) else { continue }
+            await pause(4)
+            for held in [true, false] {
+                try? await controller.request(CXTransaction(action: CXSetHeldCallAction(call: call.uuid, onHold: held)))
+                if held { await pause(20) }
+            }
+            return
+        }
     }
 }
 #endif

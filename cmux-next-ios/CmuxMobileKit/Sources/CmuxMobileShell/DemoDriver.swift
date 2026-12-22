@@ -182,6 +182,7 @@ struct DemoDriver {
         case "chief-settings": await chiefSettings()
         case "call-scope": await callScope()
         case "call-incoming": await callIncoming()
+        case "call-held": await callHeld()
         case "call-scope-home":
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
             shell.tab = .chief

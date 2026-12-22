@@ -13,6 +13,8 @@ final class ChiefCallKitUITests: XCTestCase {
 
     @MainActor func testOutgoingLight() { outgoing(.light) }
     @MainActor func testOutgoingDark() { outgoing(.dark) }
+    @MainActor func testHeldLight() { held(.light) }
+    @MainActor func testHeldDark() { held(.dark) }
     @MainActor func testIncomingLight() { incoming(.light) }
     @MainActor func testIncomingDark() { incoming(.dark) }
     @MainActor func testIncomingLockedLight() { incomingLocked(.light) }
@@ -50,6 +52,28 @@ final class ChiefCallKitUITests: XCTestCase {
         end.tap()
         XCTAssertTrue(app.buttons["chief.call.done"].firstMatch.waitForExistence(timeout: 5))
         capture("ended-app", look)
+    }
+
+    /// The system puts the call on hold (as a second phone call does) and takes it off again.
+    @MainActor private func held(_ look: XCUIDevice.Appearance) {
+        let app = launch("call-held", look)
+        defer { app.terminate() }
+        let call = app.buttons["chief.settings.call"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 30), app.debugDescription)
+        call.tap()
+        allowMicrophone()
+        let onHold = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'On hold'")).firstMatch
+        XCTAssertTrue(onHold.waitForExistence(timeout: 30), app.debugDescription)
+        capture("held-app", look)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        expandIsland()
+        capture("held-island", look)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(onHold.waitForNonExistence(timeout: 30), "the call comes back from hold")
+        XCTAssertTrue(app.buttons["chief.call.end"].firstMatch.exists, "and is still up")
+        capture("resumed-app", look)
     }
 
     /// An agent starts waiting while cmux is in the background: Chief rings; answer it.
