@@ -46,12 +46,11 @@ public final class CloudClassicAppWiring {
         let vms = CloudClassicVMs(auth: auth, configuration: auth.configuration)
         // task-owner: this inventory; a newer plan, account change or sign-out cancels the read.
         refreshTask = Task { [weak self] in
-            async let migration = try? op("cloud.migration.status", .object([:]), nil, .script)
             guard let listed = try? await vms.list() else { return }
-            let status = await migration.flatMap(CloudClassicMigrationStatus.init)
             guard !Task.isCancelled, auth.accountKey == scope else { return }
-            let visible = Set(CloudClassicMigrationStatus.inventory(listed, status: status).machines.map(\.id))
-            self?.replace(with: listed.filter { visible.contains($0.id) })
+            // Classic Cloud remains independently usable after a NEXT migration. Keep every
+            // Classic VM in the sidebar. Migration is a separate NEXT concern.
+            self?.replace(with: listed)
         }
     }
 
