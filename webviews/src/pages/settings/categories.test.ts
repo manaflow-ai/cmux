@@ -46,6 +46,13 @@ test("the web page draws every row on the page the schema layout homes it on", (
   expect(drift).toEqual([]);
 });
 
+test("helper source trust is visible under Privacy and Security without developer mode", () => {
+  const helpers = PHASE1_LAYOUT.pages.privacy?.sections.find((section) => section.id === "helpers");
+  expect(helpers?.visibleWhen).toBeUndefined();
+  expect(helpers?.rows.map((row) => row.key)).toContain("helpers.allowedSources");
+  expect(homes.get("helpers.allowedSources")?.category).toBe("privacy");
+});
+
 // User 2026-12-08: "move Borders to the Panes and Splits area at the bottom".
 test("Borders is the last row of Panes and Splits on Tabs and Panes", () => {
   expect(homes.get("appearance.borders")?.category).toBe("tabs");

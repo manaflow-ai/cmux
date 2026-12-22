@@ -64,10 +64,14 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         return RemoteLayerOwnCode {
             let me = try? RemoteLayerCode.process(getpid()).get()
             let app = me.map { [$0.withFileBuilds().signer] } ?? []
-            let helpers = [(try? RemoteLayerCode.file(sample).get())?.signer].compactMap { $0 }
-                .filter { sampleSigner($0, app: me?.signer) }
-            return Signers(app: app, helpers: helpers, home: me?.signer.path)
+            return Signers(app: app, helpers: sampleHelpers(at: sample, app: me?.signer), home: me?.signer.path)
         }
+    }
+
+    /// The sample at `path`, read off its file, when it is signed as the sample cmux ships (``sampleSigner(_:app:)``);
+    /// nothing otherwise.
+    static func sampleHelpers(at path: String, app: RemoteLayerHelperSigner?) -> [RemoteLayerHelperSigner] {
+        [(try? RemoteLayerCode.file(path).get())?.signer].compactMap { $0 }.filter { sampleSigner($0, app: app) }
     }
 
     /// The identifier release signing gives the sample helper (scripts/sign-cmux-bundle-helpers.sh).
@@ -75,8 +79,12 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
 
     /// Whether `signer`, read off the file at the sample's path, is the sample cmux ships: its identifier, and the app's
     /// own team. Every build carries the sample now, so a file at that path signed by anyone else is never cmux's own.
+    /// With no signer read for this app, nothing is the sample: a missing team on both sides is not a match then. Own
+    /// code is only an exemption from the person's list; the helper source policy (``RemoteLayerHelperSourcePolicy``)
+    /// is checked before it, so under Developer ID a sample that is not distribution signed is refused like any other.
     static func sampleSigner(_ signer: RemoteLayerHelperSigner, app: RemoteLayerHelperSigner?) -> Bool {
-        signer.identifier == sampleIdentifier && signer.teamID == app?.teamID
+        guard let app else { return false }
+        return signer.identifier == sampleIdentifier && signer.teamID == app.teamID
     }
 
     /// Whether `code` is cmux's own: this app or a helper it carries, run from this app's bundle and whole. `launched`:

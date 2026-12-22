@@ -19,7 +19,9 @@
   },
   "triggers": {
     "paths": [
-      "webviews/src/agent-session/acpmux/threadMinimap/**"
+      "webviews/src/agent-session/acpmux/threadMinimap/**",
+      "webviews/src/agent-session/acpmux/chatMinimap/**",
+      "webviews/src/ui/MinimapTick*"
     ],
     "symbols": [
       "ThreadMinimap",

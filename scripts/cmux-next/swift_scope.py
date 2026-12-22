@@ -46,6 +46,18 @@ _SPEC.loader.exec_module(main_actor_scope)
 
 # Every guardrails rule reads each changed line's code, so one push asks for the same line once per rule (25 rules:
 # 635,018 calls and 1.75 of 3.4 s for an 8,600-line file); the answer depends on the line alone.
+# Matches a closed string literal (group 1), an unclosed string literal to EOL (group 2), or a `//` comment.
+_CODE_OF_RE = re.compile(r'("(?:\\.|[^"\\])*")|("(?:\\.|[^"\\])*\\?$)|//.*', re.S)
+
+
+def _code_of_repl(match: re.Match) -> str:
+    if match.group(1) is not None:
+        return '""'
+    if match.group(2) is not None:
+        return '"'
+    return ""
+
+
 @functools.lru_cache(maxsize=1 << 16)
 def code_of(line: str) -> str:
     """LINE without a trailing `//` comment (outside string literals) and with string contents blanked."""
@@ -53,27 +65,10 @@ def code_of(line: str) -> str:
         return line
     if COMMENT_LINE.match(line):
         return ""
-    out, in_string, i = [], False, 0
-    while i < len(line):
-        c = line[i]
-        if in_string:
-            if c == "\\":
-                i += 2
-                continue
-            if c == '"':
-                in_string = False
-                out.append(c)
-            i += 1
-            continue
-        if c == '"':
-            in_string = True
-            out.append(c)
-        elif line.startswith("//", i):
-            break
-        else:
-            out.append(c)
-        i += 1
-    return "".join(out)
+    if '"' not in line:
+        idx = line.find("//")
+        return line if idx < 0 else line[:idx]
+    return _CODE_OF_RE.sub(_code_of_repl, line)
 
 
 def escaped(lines: list[str], index: int, marker: re.Pattern) -> bool:

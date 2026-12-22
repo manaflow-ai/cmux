@@ -51,7 +51,7 @@ pub(crate) const COLD_CHANGED: &str = "cold_archive";
 /// An unlogged event of `session`'s row: `dir` routes it (`server::deliver`), `kind` names it.
 fn unlogged_row_event(session: &Session, kind: &str) -> HubEvent {
     HubEvent {
-        session_id: session.id.clone(),
+        session_id: session.id_shared.clone(),
         record: Arc::new(EventRecord {
             seq: 0,
             at: now_ms(),

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import { changedWebviewsFiles } from "./changed-files-scope.mjs";
 import { checkFrameReadsSource } from "./check-frame-reads";
 import {
   isStringLiteral,
@@ -207,6 +208,27 @@ export function checkGalleryFrameSource(file: string, text: string): string[] {
 }
 
 const WORKER_TAG = "check-browser-test-lanes";
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-browser-test-lanes.ts",
+  "webviews/scripts/check-frame-reads.ts",
+  "webviews/scripts/oxcAst.ts",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+
+function isBrowserLaneTarget(relFromWebviews: string): boolean {
+  const parts = relFromWebviews.split("/");
+  if (parts[0] !== "test" && parts[0] !== "src") return false;
+  const name = parts.at(-1) ?? "";
+  return /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(name);
+}
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed test/spec files under `test/` or `src/`, or null for a full scan. */
+export function changedBrowserLaneFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed.filter(isBrowserLaneTarget).map((rel) => path.join(root, rel));
+}
 
 function scanBrowserLanesBatch(batch: readonly IndexedItem<string>[]): Array<[number, string[]]> {
   const out: Array<[number, string[]]> = [];
@@ -236,29 +258,38 @@ if (
   const { items } = workerData as { items: IndexedItem<string>[] };
   parentPort.postMessage(scanBrowserLanesBatch(items));
 } else if (import.meta.main) {
+  const scopedFiles = changedBrowserLaneFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
   const files: string[] = [];
-  function collect(directory: string) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) collect(file);
-      else if (/[._](?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
-        files.push(file);
+  if (scopedFiles !== null) {
+    files.push(...scopedFiles);
+  } else {
+    function collect(directory: string) {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const file = path.join(directory, entry.name);
+        if (entry.isDirectory()) collect(file);
+        else if (/[._](?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
+          files.push(file);
+        }
       }
     }
+    collect(path.join(root, "test"));
+    collect(path.join(root, "src"));
   }
-  collect(path.join(root, "test"));
-  collect(path.join(root, "src"));
-  const indexedErrors = await runOxcWorkers({
-    scriptUrl: import.meta.url,
-    tag: WORKER_TAG,
-    items: files,
-    runInline: scanBrowserLanesBatch,
-    merge: (parts) => parts.flat().sort((a, b) => a[0] - b[0]),
-  });
+  const indexedErrors =
+    files.length === 0
+      ? []
+      : await runOxcWorkers({
+          scriptUrl: import.meta.url,
+          tag: WORKER_TAG,
+          items: files,
+          runInline: scanBrowserLanesBatch,
+          merge: (parts) => parts.flat().sort((a, b) => a[0] - b[0]),
+        });
   const errors: string[] = indexedErrors.flatMap(([, errs]) => errs);
   for (const name of EVERY_ENTRY_PENDING.keys())
     if (!existsSync(path.join(root, name))) errors.push(`${name}: is gone; remove it from EVERY_ENTRY_PENDING`);
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;
+  else if (scopedFiles !== null) console.log(`Browser test lane imports checked (scoped: ${files.length} file(s)).`);
   else console.log("Browser test lane imports checked.");
 }

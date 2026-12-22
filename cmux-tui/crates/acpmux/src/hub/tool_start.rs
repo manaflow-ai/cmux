@@ -46,7 +46,7 @@ pub fn tool_start(ev: &HubEvent) -> Option<ToolStart> {
         .and_then(Value::as_str)
         .unwrap_or("");
     Some(ToolStart {
-        session_id: ev.session_id.clone(),
+        session_id: ev.session_id.as_str().to_owned(),
         tool_call_id: id.to_owned(),
         tool: tool.to_owned(),
         at: ev.record.at,

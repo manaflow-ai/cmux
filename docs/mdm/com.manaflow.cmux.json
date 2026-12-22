@@ -1386,6 +1386,22 @@
       "title" : "Download Announcements",
       "type" : "boolean"
     },
+    "app.appIcon" : {
+      "default" : "automatic",
+      "description" : "Follow macOS or choose a fixed Dock icon.",
+      "enum" : [
+        "automatic",
+        "light",
+        "dark",
+        "mono",
+        "tinted",
+        "tintedDark",
+        "clear",
+        "clearDark"
+      ],
+      "title" : "App icon",
+      "type" : "string"
+    },
     "app.captureScreenshotGlobalHotKey" : {
       "default" : false,
       "description" : "Capture Screenshot to Chat (⌃⌥⌘S) works while another app is in front. Change its key in Keyboard Shortcuts.",
@@ -5303,6 +5319,25 @@
       "description" : "Agents can use the free cmux model while signed out. cmux checks this is a real Mac.",
       "title" : "Free AI Model Without Sign-In",
       "type" : "boolean"
+    },
+    "helpers.allowedSources" : {
+      "default" : "any",
+      "description" : "Choose which signed helpers may start in cmux panes.",
+      "enum" : [
+        "any",
+        "developerID"
+      ],
+      "title" : "Helpers: Allowed Sources",
+      "type" : "string"
+    },
+    "HelpersAllowedSources" : {
+      "description" : "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code.",
+      "enum" : [
+        "any",
+        "developerID"
+      ],
+      "title" : "HelpersAllowedSources",
+      "type" : "string"
     },
     "history.closed.maxAgeDays" : {
       "default" : 0,

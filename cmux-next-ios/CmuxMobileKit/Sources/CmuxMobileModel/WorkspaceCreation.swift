@@ -686,6 +686,9 @@ public final class WorkspaceCreator {
         case failed(String)
     }
 
+    /// A workspace in the list now (a made one: `phases`' `.created` id).
+    public func workspace(id: String) -> Workspace? { store.workspace(id: id) }
+
     /// By placeholder id.
     public private(set) var phases: [String: Phase] = [:]
     /// Bumped when a group with no workspace is made or deleted from here: the list reads it, since

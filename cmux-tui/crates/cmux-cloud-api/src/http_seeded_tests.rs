@@ -27,6 +27,7 @@ fn seeded(auth: Auth, tag: &str) -> Request {
         team: Some("team-seeded".into()),
         app_version: Some("cmux-next".into()),
         local_only: false,
+        cloud_backend: None,
         args: serde_json::Map::new(),
     }
 }

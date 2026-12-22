@@ -143,6 +143,7 @@ impl Brain {
             || !self.agents_up
             || self.phase != super::Phase::Idle
             || self.daemon.is_none()
+            || self.usage_limit_held()
             || self.queue.iter().any(super::Queued::wakes)
         {
             return;

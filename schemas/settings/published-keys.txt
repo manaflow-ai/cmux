@@ -175,6 +175,7 @@ agents.trust.ownOrgs
 agents.trust.projectRoots
 announcements.enabled
 announcements.fetch
+app.appIcon
 app.captureScreenshotGlobalHotKey
 app.confirmQuit
 app.globalHotKey
@@ -601,6 +602,7 @@ focusRing.showWhenSinglePane
 focusRing.style
 focusRing.width
 freeModel.enabled
+helpers.allowedSources
 history.closed.maxAgeDays
 history.closed.maxGroups
 history.commandRetentionDays

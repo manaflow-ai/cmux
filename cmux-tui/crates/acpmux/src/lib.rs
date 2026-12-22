@@ -276,6 +276,8 @@ pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+#[path = "daemon/vsock_listener.rs"]
+pub(crate) mod vsock_listener;
 /// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
 #[doc(hidden)]
 pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};

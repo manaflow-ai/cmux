@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 902,
+  "count": 904,
   "sections": [
     {
       "id": "general",
@@ -3319,6 +3319,24 @@
           "kind": "choice_or_number",
           "default": 800,
           "group": "Agent Chat"
+        },
+        {
+          "key": "app.appIcon",
+          "title": "App icon",
+          "help": "Follow macOS or choose a fixed Dock icon.",
+          "kind": "choice",
+          "default": "automatic",
+          "group": "App Theme",
+          "values": [
+            "automatic",
+            "light",
+            "dark",
+            "mono",
+            "tinted",
+            "tintedDark",
+            "clear",
+            "clearDark"
+          ]
         },
         {
           "key": "app.uiScale",
@@ -9361,6 +9379,18 @@
           "kind": "toggle",
           "default": false,
           "group": "Experiments"
+        },
+        {
+          "key": "helpers.allowedSources",
+          "title": "Helpers: Allowed Sources",
+          "help": "Choose which signed helpers may start in cmux panes.",
+          "kind": "choice",
+          "default": "any",
+          "group": "Helpers",
+          "values": [
+            "any",
+            "developerID"
+          ]
         },
         {
           "key": "labs.agentCustomization",

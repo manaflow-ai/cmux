@@ -18,9 +18,11 @@ The package has three products:
 
 ## Versions
 
-The protocol version is `1` (`remoteLayerProtocolVersion`). cmux sends it in `hello`; the helper sends its own in
-`ready`. cmux compares the two exactly: a helper whose `ready.version` differs is ended, and the pane shows it as
-crashed with "the helper speaks protocol N, cmux 1".
+The protocol version is `2` (`remoteLayerProtocolVersion`). Version `1` remains accepted for existing one-pane
+helpers. Either side can speak first. cmux advertises `versions: [1, 2]` in `hello` and uses `version: 1` until the
+helper selects a version in `ready`. A helper can send its selection immediately. cmux queues surface traffic until
+then. Unknown versions end the connection. Version 1 keeps the original single-pane messages and the SDK's
+`RemoteLayerHelper(name:view:)` initializer. A second simultaneous pane requires a version 2 helper.
 
 Messages with a `t` the reader doesn't know are skipped, and extra keys in a known message are ignored. New message
 types and new optional fields can therefore be added without a version change. Changing or removing a field, or
@@ -43,7 +45,8 @@ should exit (the SDK does, with status 0).
 - given an admission (`start(listen:admitting:)`), also asks it about each such peer, off the main thread, with the
   peer's audit token (`LOCAL_PEERTOKEN`, taken by the kernel at the peer's `connect`), and closes a connection it
   refuses; it takes no other connection while it asks. Without one, any process of the user is taken;
-- serves one pane at a time; when that pane closes, it waits for the next connection. It does not watch the socket
+- serves one helper connection; version 2 can host many surfaces on that connection. Version 1 waits for the current
+  pane to close before accepting the next one. It does not watch the socket
   meanwhile: a second connection waits in the backlog.
 
 cmux checks the same thing from its side: after connecting, it refuses a helper that runs as another user.
@@ -51,7 +54,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 ## Wire format
 
 - One message per line: a JSON object followed by `\n` (newline-delimited JSON). Empty lines are skipped.
-- The key `t` names the message type. The other keys of the same object are its fields; there is no nested payload.
+- The key `t` names the message type. The other keys of the same object are its fields; only `surface.message` wraps another message. Nested envelopes are invalid.
 - Every field in the tables below is required unless it is marked optional. A known message missing a field, or a
   line that isn't a JSON object with a string `t`, is a protocol error.
 - A line may be at most 8 MiB (`RemoteLayerFraming.maxLine`). A longer line is a protocol error.
@@ -60,10 +63,80 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 - `modifiers` is `NSEvent.ModifierFlags.rawValue`. Phases are `NSEvent.Phase.rawValue`. Drag operations are
   `NSDragOperation.rawValue`.
 
+## Helper runtime and surfaces
+
+Version 2 starts one process per added helper and reuses its connection for every pane. A listening helper is
+identified by its socket. The process receives `hello.cmux` even with no pane. Its initial geometry can be a 1×1
+placeholder. Draw only when cmux sends `surface.open` with an id,
+geometry, appearance, focus and surface arguments. Later messages use a `surface.message` envelope containing that id
+and the existing v1 message as `message`. A helper can ask cmux for another pane with `surface.request`, which opens a
+new tab in the active workspace without taking focus. The request can supply arguments and a title. It cannot
+select another executable. A tab waiting to be mounted starts hidden with placeholder geometry and gets its
+actual size on reveal. Closing a surface sends `surface` with `closed`, followed by `surface.close`. Ignore
+traffic for closed IDs. Process messages (`hello`, `ready`, `access`, `accessRequest`, `lifecycle`, `surface.request`
+and `quit`) have no surface ID.
+
+The helper sends one process-level `ready`. For each `surface.open`, it sends the resulting Core Animation `context`
+inside a message addressed to that surface. cmux keeps that context id with the surface, so another surface can be
+opened, resized, focused or hidden without replacing its sibling's hosted layer.
+
+The helper receives `surface` lifecycle messages with `state` `focused`, `visible`, `hidden` or `closed`. `reason` is
+one of `tab_switched`, `workspace_switched`, `window_minimized`, `occluded` or `app_hidden`. SDKs map an unknown
+future state to `unknown` and pause drawing. Hidden surfaces receive no frame or resize work.
+
+App lifecycle messages use `t: "lifecycle"` and an `event` of `appearance`, `cmuxActive`, `cmuxInactive`, `idle`,
+`resumed`, `willQuit` or `accessChanged`. `willQuit` gives the helper approximately two seconds to flush. Access,
+control socket, terminal daemon, events and notifications have the same values with or without a surface. A crashed
+background helper restarts even with no surfaces. Retries wait 1, 2, 4, 8, 16 and then 30 seconds, resetting
+after a minute of stable running. Existing surfaces reopen with their current geometry, appearance, focus and
+arguments. An intentional successful exit stops retries. Sleep, display sleep and leaving the login session
+produce a single `idle` until all three conditions clear. `accessChanged` carries the current access facts.
+
+A signed helper can declare `CMUXHelperBackground` as a Boolean in its `Info.plist`. When the person's open-at-launch
+choice is enabled, cmux starts that helper during launch with the same access grant and keeps supervising it even while
+it has no surface. The default for helpers that declare the key is enabled. A pane opened later joins the process with
+its own `surface.open` arguments. The helper tab menu's **Open at Launch** overrides the signed default in either
+direction. Only approved, sealed builds qualify. The `remoteLayer.helpers.check` result includes the signed
+`background` flag and effective `open_at_launch` choice for an added helper. Removing the approval stops the
+helper. Use `open.args` for each surface. For compatibility, the first launch can also supply process arguments.
+
+The SDK keeps `helper.cmux` alive across surface closes. Use its existing access, event and notification APIs
+at process scope. The factory creates a separate view, window, input state and Core Animation context per ID.
+The SDK pauses frame signals and drawing while hidden. Stop any custom renderer in `onSurfaceState` too.
+App-level state does not depend on a surface: `helper.isActive`, `helper.isIdle` and `helper.theme` read the same
+with no pane open as with several, and reset when cmux disconnects. Unknown `state`, `reason` and `event` values
+decode as `unknown`; treat an unknown surface state as hidden.
+
+```swift
+let helper = RemoteLayerHelper(name: "Monitor") { open, cmux in
+    let surface = RemoteLayerSurface(view: MonitorView(arguments: open.args))
+    surface.setTitle(open.args.first ?? "Monitor")
+    return surface
+}
+helper.onSurfaceState = { state in print(state.id, state.state, state.reason as Any) }
+helper.onIdle = { idle in print("idle", idle) }
+helper.onWillQuit = { savePendingChanges() }
+helper.run()
+```
+
+Call `helper.requestSurface(args: ["history"])` from a running helper to show another pane.
+
+The v2 additions use these shapes:
+
+| `t` | Fields | Direction |
+| --- | --- | --- |
+| `surface.open` | `id`, `geometry`, `appearance`, `focus`, `args` | cmux to helper |
+| `surface.close` | `id`, `reason` (optional) | cmux to helper |
+| `surface` | `id`, `state`, `reason` (optional) | cmux to helper |
+| `surface.message` | `id`, `message` (a v1 message object) | both directions |
+| `surface.request` | `args`, `title` (optional) | helper to cmux |
+| `lifecycle` | `event`, `appearance` or `access` when applicable | cmux to helper |
+
 ```json
-{"t":"ready","version":1,"pid":4242,"name":"Color Picker"}
-{"t":"context","id":2193827}
-{"t":"ack","seq":1}
+{"t":"ready","version":2,"pid":4242,"name":"Color Picker"}
+{"t":"surface.message","id":"a","message":{"t":"context","id":2193827}}
+{"t":"surface.message","id":"a","message":{"t":"ack","seq":1}}
+{"t":"surface","id":"a","state":"hidden","reason":"tab_switched"}
 ```
 
 ## Messages
@@ -72,7 +145,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -235,7 +308,7 @@ and the call waits for their answer (see [Which helpers cmux shows](#which-helpe
 | --- | --- |
 | `path` (+ `args`) | Start this executable or `.app` bundle (its `CFBundleExecutable`) with these arguments. `~` is expanded. |
 | `socket` | Connect to a helper listening on this Unix socket. `~` is expanded. |
-| `sample: true` | Start the sample helper. Only development builds carry it. |
+| `sample: true` | Start the sample helper every build carries. |
 | `empty: true` | An empty pane with a "Choose Helper..." button. |
 | `pane` | The pane to open in (optional; default the focused pane of the active window). |
 | `focus` | Whether to focus the new tab (optional; default false: a program never moves the person's focus unasked). |
@@ -324,7 +397,7 @@ can move without telling the pane), so anything the helper opens on input lands 
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
 | Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
 | Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |
-| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed` or `not_signed`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code. |
+| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed`, `not_signed` or `not_allowed_source`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code, or a trust-settings explanation when the source policy rejects it. |
 
 "Crashed" covers: a signal or nonzero exit status, a launch failure (for example, the path isn't executable or no
 helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, a fatal
@@ -373,6 +446,12 @@ any of them add itself.
 - **Unsigned code and scripts are never shown.** A script's process is its interpreter, whose signature says nothing
   about the script. `codesign --sign - --options runtime PATH` signs a helper on this Mac (sealed, as above);
   `remoteLayer.helpers.check` says what cmux would do with a file.
+- **The helper source policy can require distribution signing.** `helpers.allowedSources` defaults to `any`, which
+  keeps the approval and Preview flow for unsealed code. `developerID` permits only sealed helpers whose leaf
+  certificate is a Developer ID Application certificate. The forced managed policy key `HelpersAllowedSources` can
+  set either value. A helper rejected by this rule is blocked in its pane, and Show Once cannot bypass it. The rule
+  comes before every exemption, cmux's own code included: a build whose sample is not Developer ID signed (a
+  development build) refuses it under `developerID`.
 - **cmux's approval card** asks the person. It comes in at the top right of the cmux window, under the title bar,
   belongs to that window (never over other apps) and never takes the keyboard. It names the helper with its icon, who
   signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI, shells and terminal
@@ -397,9 +476,11 @@ any of them add itself.
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
   **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
   the file; Preview gives such a build nothing it did not already have.
-- cmux's own code (cmux itself, and the sample a DEV build carries) is part of cmux and needs no adding. cmux knows
-  it by its code signature, as it knows an added helper: a file swapped in at the sample's path is any other code,
-  and the running process is checked as any helper's is.
+- cmux's own code (cmux itself, and the sample every build carries) is part of cmux and needs no adding. cmux knows
+  it by its code signature, as it knows an added helper: the sample is own code only when it is signed with the
+  identifier `cmux-remote-layer-sample` by cmux's own team, and only when cmux could read its own signature. A file
+  swapped in at the sample's path is any other code, and the running process is checked as any helper's is. Own code
+  skips the person's list, never the helper source policy above.
 - **Own code with the hardened runtime must run from cmux's own bundle, whole.** cmux's Release and Nightly builds
   turn library validation off (`com.apple.security.cs.disable-library-validation`), so a check of a running copy's
   executable says nothing of the frameworks it loaded. When the kernel runs the code with the hardened runtime, cmux
@@ -470,7 +551,7 @@ any of them add itself.
   writes without the SDK and blocks on its writes blocks there. cmux handles the messages it read in slices of 64 per
   turn of its main thread, so input and drawing go on during a burst. The SDK reads cmux the same way.
 - A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.
-- When a pane closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
+- After the last pane of a foreground helper closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
   is killed with SIGKILL. Force Quit sends SIGKILL at once.
 - cmux doesn't own an attached helper's process. Ending one only closes the socket.
 - cmux sends Mach messages (resize fences) only to a fence inbox named for the pid on the other end of the pane's
@@ -536,7 +617,7 @@ Hooks and calls:
 | `onTheme: (Theme) -> Void` | cmux's look changed (and once on connect). `NSApp.appearance` already follows it. |
 | `onFocus: (Bool) -> Void` | The pane got or lost the keyboard. |
 | `onResize: (NSSize) -> Void` | The pane's size changed; the view is already resized. |
-| `onConnection: (Bool) -> Void` | A pane connected or closed. |
+| `onConnection: (Bool) -> Void` | The helper connected or disconnected. In version 2, the initial access grant is available on connection. |
 | `setTitle(_:)` | Sets the tab's title, any time (before `run()` too): each pane that connects gets the last one; an empty string goes back to the helper's name. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
@@ -644,7 +725,7 @@ forever. Narrowing is never asked for this way.
 | --- | --- |
 | `access: Access` | The level in effect: `.none`, `.see` or `.control` (they compare: `access >= .see`). `.none` until cmux says otherwise. |
 | `blocked: String?` | `"preview"`, `"not_sealed"`, or nil. |
-| `isAvailable: Bool` | False with an older cmux, and while no pane is connected. |
+| `isAvailable: Bool` | False with an older cmux, and while the helper is disconnected. |
 | `onAccess: ((Access) -> Void)?` | Called when `access` or `blocked` changed. |
 | `call(_ method: String, _ params: [String: CmuxJSON] = [:]) async throws -> CmuxJSON` | Calls a control method and returns its `result`. |
 | `run(_ arguments: String...) async throws -> String` | Runs `cmux ARGUMENTS` and returns its standard output. Also takes an array. Cancelling the task ends the command. |
@@ -685,9 +766,9 @@ for try await event in helper.cmux.events(["workspace"]) {
 }
 ```
 
-`requestAccess` returns at once when the helper already has that much, when no pane is connected, and with an older
+`requestAccess` returns at once when the helper already has that much, when the helper is disconnected, and with an older
 cmux. Otherwise it waits for cmux's answer and returns the level in effect then: a declined request returns the level
-as it was. It also returns when the pane closes, when cmux gives that much another way, and after about three minutes
+as it was. It also returns when the helper disconnects, when cmux gives that much another way, and after about three minutes
 without an answer (an older cmux, which skips the message). It never changes the level itself.
 
 `call` and `run` never block the main thread. Both pass through to this cmux's control methods and command line, and
@@ -705,7 +786,7 @@ anyone can have written it.
 | --- | --- |
 | `helper_access` | The helper's level is too low. The message names the level needed. With no access at all the SDK throws it before anything is sent. |
 | `person_only` | Only the person may do this, at any level. |
-| `unavailable` | This cmux offers helpers nothing (an older cmux), no pane is connected, or cmux could not be reached. |
+| `unavailable` | This cmux offers helpers nothing (an older cmux), the helper is disconnected, or cmux could not be reached. |
 | `failed` | The command line exited with an error and named no code. The message is what it printed. |
 | `closed` | cmux ended an event stream. |
 
@@ -729,7 +810,7 @@ its own environment only when cmux gave a level but no path.
 
 ### Older cmux
 
-The protocol version stays `1`. An older cmux sends no `hello.cmux` and no `access`: `isAvailable` is false, `access`
+An older cmux speaks protocol `1` and sends no `hello.cmux` or `access`: `isAvailable` is false, `access`
 is `.none`, and every call fails with `unavailable`. An older helper skips both, as it skips any message or field it
 does not know.
 
@@ -766,7 +847,7 @@ QuartzCore. At minimum:
 6. Send `frame` after each Core Animation commit that changed your picture (see
    [Showing each frame](#showing-each-frame)); without it your picture changes on screen only when cmux's window
    happens to commit.
-7. Exit when the socket closes or `quit` arrives.
+7. Exit when the socket closes or `quit` arrives. For multiple panes, follow [Helper runtime and surfaces](#helper-runtime-and-surfaces).
 
 Send every required field, even when it is 0 or empty. Parse numbers as 64-bit integers where they can be large:
 `NSNotFound` in `text` ranges is 9223372036854775807. Everything else (cursor, text state, drags, accessibility,
@@ -800,7 +881,48 @@ the other controls:
 - "Hang Helper" blocks the main thread forever, to show the not-responding state.
 - "Quit Helper" exits with status 0, to show the quit state.
 
-Development builds of cmux carry it inside the app and open it with `remoteLayer.open {"sample": true}`.
+Every build of cmux carries it inside the app and opens it with `remoteLayer.open {"sample": true}` or
+`remoteLayer.open {"helper": "cmux.sample"}`.
+
+## Performance
+
+A helper's picture reaches the screen only through cmux's window, so a slow or busy helper costs cmux too. What the
+SDK does, and what that asks of your app:
+
+- **Every main run-loop pass that wakes sends a `frame`.** The SDK cannot tell a pass that changed nothing from one
+  that did ([Showing each frame](#showing-each-frame)): any pass costs one `frame` line, at most one a refresh, and
+  each makes cmux commit its window. A repeating `Timer` on the main run loop, a polling loop that hops to the main
+  actor, or a `CADisplayLink` left running keeps that going while nothing on screen changes. Do background work off
+  the main thread and come back to it only with a change to show; stop animations and timers when they have nothing
+  to draw. An idle helper's run loop sleeps and sends nothing.
+- **Nothing says the pane is hidden.** cmux sends no message when the pane's tab is not selected or its window is
+  minimized or on another Space; `activation` says only whether cmux's window is key. Animations and polling keep
+  running for no one, so keep them driven by changes, not by a clock. `onConnection(false)` is the only "no one is
+  looking": a helper cmux started exits when its pane closes, and one listening on a socket hides its window and
+  waits for the next pane, so stop its work there.
+- **Draw within a frame, and cheaply while resizing.** A resize is drawn inside the commit that carries cmux's fence;
+  a draw that misses the fence's deadline shows the new size a frame or more late ([Resizing in
+  step](#resizing-in-step)). Between `onLiveResize(true)` and `onLiveResize(false)` (views read `inLiveResize`) skip
+  expensive content and animations. Keep `onResize` short: it runs inside that commit. Move work that does not need
+  the new size (fetching, decoding, layout of hidden content) off the main thread.
+- **The main thread answers input.** Every input is acknowledged once the main thread has handled it; 3 seconds
+  without an ack shows the pane as not responding ([Input and acknowledgements](#input-and-acknowledgements)). Never
+  block it on disk, network, or `cmux.call`/`run` (they are `async` and run off it; `await` them in a `Task`).
+- **Connect first, load later.** The SDK sends `ready` as soon as `run()` connects, before the view draws, and a
+  helper has 30 seconds from its start to send it. Work done before `RemoteLayerHelper(...)` and `run()` delays the
+  pane past its spinner: build a light view, call `run()`, and load data afterwards, showing it when it arrives.
+- **Memory.** The SDK's canvas is the size of the pane's screen, not the pane, and keeps that size: its backing store
+  is a fixed cost, so do not add your own full-screen layers or images behind the view. Each pane cmux starts is its
+  own process (one copy per tab), so a cache of tens of megabytes is paid per open pane; size caches to the pane, not
+  to the screen. `snapshot` (cmux's screenshots) draws the view again with `cacheDisplay` unless `onPicture` gives a
+  picture: return one you already have, not a fresh render.
+- **Calls to cmux are not free.** `cmux.call` opens a new connection to cmux's control socket per call, and
+  `cmux.run` starts the `cmux` command line as a new process per call. Do not call them from a draw, a timer tick or
+  a per-event loop: read once and follow changes with one `cmux.events` stream, and send a notification or status
+  once per real change, not once per frame or item. `setTitle` sends a message every call, even with the same text:
+  call it when the title changes. `contentDidChange()` sends only what changed and is cheap to call often.
+- **Message volume.** A peer's unread messages over 4 MiB close the connection ([Limits](#limits)); a helper that
+  floods `title`, `error` or `cursor` messages faster than cmux reads them loses its pane.
 
 ## Limits
 
