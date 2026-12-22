@@ -519,6 +519,7 @@
               "appearance.sidebarSurface",
               "sidebar.border",
               "sidebar.borderWidth",
+              "sidebar.selectedWorkspaceOutline",
               "sidebar.sectionLook",
               "sidebar.noFade",
               "sidebar.controlsOnHover",
@@ -89018,6 +89019,150 @@
       "title" : {
         "key" : "settings.sidebar.borderWidth",
         "text" : "Border Width"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "#1a2B3c",
+        "#1A2B3C80",
+        "1a2b3c"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : null,
+      "default_label" : {
+        "key" : "settings.default.off",
+        "text" : "Off"
+      },
+      "group" : {
+        "key" : "settings.group.sidebar",
+        "text" : "Sidebar"
+      },
+      "help" : {
+        "key" : "settings.sidebar.selectedWorkspaceOutline.help",
+        "text" : "An outline in this color around the active workspace row. Unset, no outline."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sidebar.selectedWorkspaceOutline",
+      "keywords" : [
+        "sidebar",
+        "workspace",
+        "selected",
+        "active",
+        "outline",
+        "border",
+        "selection",
+        "color",
+        "colour"
+      ],
+      "kind" : "color",
+      "page_hidden" : false,
+      "path" : [
+        "sidebar",
+        "selectedWorkspaceOutline"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "red",
+        "#12345",
+        "#1234567",
+        "#12345g",
+        0
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:sidebar.selectedWorkspaceOutline"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sidebar.selectedWorkspaceOutline",
+        "text" : "Selected Workspace Outline"
       },
       "validation" : "portable"
     },

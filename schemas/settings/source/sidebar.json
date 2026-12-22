@@ -114,6 +114,38 @@
           }
         },
         {
+          "key": "sidebar.selectedWorkspaceOutline",
+          "title": {
+            "key": "settings.sidebar.selectedWorkspaceOutline",
+            "text": "Selected Workspace Outline"
+          },
+          "help": {
+            "key": "settings.sidebar.selectedWorkspaceOutline.help",
+            "text": "An outline in this color around the active workspace row. Unset, no outline."
+          },
+          "kind": "color",
+          "default": null,
+          "default_label": {
+            "key": "settings.default.off",
+            "text": "Off"
+          },
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          },
+          "keywords": [
+            "sidebar",
+            "workspace",
+            "selected",
+            "active",
+            "outline",
+            "border",
+            "selection",
+            "color",
+            "colour"
+          ]
+        },
+        {
           "key": "sidebar.sectionLook",
           "name": "look",
           "title": {
