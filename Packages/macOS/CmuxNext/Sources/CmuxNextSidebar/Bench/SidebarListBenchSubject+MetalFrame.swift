@@ -18,7 +18,7 @@ extension SidebarListBenchSubject {
             "last_time": last.time, "now": engine.now, "offset": last.offset, "last_rows": Self.rowsLine(last),
         ]
         // The frame the Metal list draws now, rendered offscreen: each header's middle, premultiplied RGBA (alpha is the coat).
-        let current = engine.frame(at: engine.now)
+        let current = engine.probeFrame(at: engine.now)
         state["now_rows"] = Self.rowsLine(current)
         if let image = metal.view.surface.renderImage(current) {
             let scale = Double(image.height) / max(1, Double(current.viewportSize.height))

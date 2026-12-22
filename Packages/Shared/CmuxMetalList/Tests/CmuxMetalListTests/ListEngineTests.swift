@@ -152,4 +152,25 @@ func makeEngine(_ fixture: ListFixture, motion: ListMotion = .none, height: Doub
         }
         #expect(abs(index.total - heights.reduce(0, +)) < 1e-6)
     }
+
+    /// A probe of the frame the list would draw leaves the due frame due: the r19 pins stills showed the rows 4 pt up
+    /// because the stills probe built a frame with `frame(at:)`, which cleared `needsDisplay` before the scroll's frame
+    /// reached the screen.
+    @MainActor @Test func aProbedFrameLeavesTheDueFrameDue() {
+        let engine = makeEngine(ListFixture.make(count: 500))
+        let first = engine.frame(at: 1)
+        #expect(!engine.needsDisplay)
+        engine.scroll(by: 200, phase: .wheel)
+        #expect(engine.needsDisplay)
+        let frames = engine.counters.frames
+        let probe = engine.probeFrame(at: engine.now)
+        #expect(probe.offset != first.offset)
+        #expect(engine.needsDisplay)
+        #expect(engine.lastFrame.offset == first.offset)
+        #expect(engine.counters.frames == frames)
+        // The drawn frame still comes, and matches the probe.
+        let drawn = engine.frame(at: engine.now)
+        #expect(drawn.offset == probe.offset)
+        #expect(!engine.needsDisplay)
+    }
 }

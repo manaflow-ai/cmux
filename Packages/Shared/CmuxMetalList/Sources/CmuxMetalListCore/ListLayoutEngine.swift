@@ -810,6 +810,18 @@ public final class ListLayoutEngine {
         return range
     }
 
+    /// The frame `frame(at:)` would build, for a probe: the due frame stays due and the last frame and counters stay
+    /// count as they were (rows it lays out stay laid out), so looking does not eat the frame the screen still owes (the r19 pins stills showed the rows 4 pt
+    /// up because a probe had cleared `needsDisplay` before the scroll's frame was drawn).
+    public func probeFrame(at time: Double) -> ListFrame {
+        let due = needsDisplay, last = lastFrame, frames = counters.frames
+        let probe = frame(at: time)
+        lastFrame = last
+        counters.frames = frames
+        if due { needsDisplay = true }
+        return probe
+    }
+
     /// Builds the frame for `time`: advances motion, lays out what is about to show (on this thread only what the
     /// background has not done), and places every drawn row.
     public func frame(at time: Double) -> ListFrame {
