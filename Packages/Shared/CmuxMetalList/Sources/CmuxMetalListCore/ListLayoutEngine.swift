@@ -991,19 +991,24 @@ public final class ListLayoutEngine {
 
     public enum ScrollPosition: Sendable { case top, center, bottom, nearest }
 
-    /// Scrolls so `id` shows (nil: not in the list).
+    /// Scrolls so `id` shows (nil: not in the list), in the part of the viewport the content insets leave clear (the
+    /// bars over an iPhone list), as UIKit's scroll positions do: at `.top` the row sits under the top bar, not
+    /// behind it, and at `.bottom` over the bottom one.
     @discardableResult
     public func scrollToRow(_ id: String, position: ScrollPosition = .nearest, animated: Bool) -> Bool {
         guard let index = indexByID[id] else { return false }
         let top = geometry.top(index), height = geometry.heights.height(index)
+        let clearTop = contentInsetTop, clearHeight = max(0, viewportHeight - contentInsetTop - contentInsetBottom)
         let target: Double
         switch position {
-        case .top: target = top
-        case .center: target = top + height / 2 - viewportHeight / 2
-        case .bottom: target = top + height - viewportHeight
+        case .top: target = top - clearTop
+        case .center: target = top + height / 2 - clearTop - clearHeight / 2
+        case .bottom: target = top + height - clearTop - clearHeight
         case .nearest:
-            if top < scroller.offset { target = top } else if top + height > scroller.offset + viewportHeight {
-                target = top + height - viewportHeight
+            if top - clearTop < scroller.offset {
+                target = top - clearTop
+            } else if top + height > scroller.offset + clearTop + clearHeight {
+                target = top + height - clearTop - clearHeight
             } else { return true }
         }
         scroller.scroll(to: target, animated: animated && !motion.reducedOrNone, now: now, spring: motion.scroll)
