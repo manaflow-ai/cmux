@@ -67,10 +67,16 @@ def hits_in_source(text: str, rel: str) -> list[str]:
 
 
 def check_root(root: Path, files: list[str], changed_range: str = "") -> list[str]:
-    listed = traps.swift_files(root, files)
-    if changed_range:
+    if files:
+        listed = traps.swift_files(root, files)
+    elif changed_range:
         changed = traps.changed_files_in_range(root, changed_range)
-        listed = [(path, rel) for path, rel in listed if rel in changed]
+        if not changed:
+            return []
+        listed = [(root / rel, rel) for rel in sorted(changed) if (root / rel).is_file()]
+    else:
+        grepped = traps._git_grep_swift_files(root, tuple(NIL_FROM_APPKIT), word=False)
+        listed = grepped if grepped is not None else traps.swift_files(root, [])
     findings = []
     for path, rel in listed:
         try:
