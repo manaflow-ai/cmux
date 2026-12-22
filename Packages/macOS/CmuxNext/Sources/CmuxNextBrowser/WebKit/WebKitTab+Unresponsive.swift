@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import Foundation
+import Foundation
 public import WebKit
 import os
 

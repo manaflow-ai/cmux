@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A Ghostty theme spec as the `theme` config key takes it: one theme name
 /// (`Nord`) or a light/dark pair (`light:Rose Pine Dawn,dark:Rose Pine`).

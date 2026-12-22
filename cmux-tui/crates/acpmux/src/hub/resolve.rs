@@ -17,8 +17,7 @@ impl Hub {
     ) -> Result<(HarnessProfile, crate::config::SessionDefaults), RpcError> {
         self.refresh_waking_model(meta).await;
         let cfg = self.config.read().await;
-        let profile = session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-            .map_err(RpcError::invalid_params)?;
+        let profile = session_profile_for_meta(&cfg, meta).map_err(RpcError::invalid_params)?;
         Ok((profile, cfg.defaults_for(&meta.harness)))
     }
 
@@ -40,6 +39,58 @@ impl Hub {
         preset: &Option<String>,
         model: Option<&str>,
         remote: bool,
+        cwd: Option<&Path>,
+    ) -> Result<Resolved, RpcError> {
+        self.resolve_new_with_boundary(cfg, harness, preset, model, remote, false, cwd)
+    }
+
+    /// Compact two-flag form of [`Self::resolve_new_with_boundary`] (`(remote, vm_boundary)`).
+    pub(super) fn resolve_at(
+        &self,
+        cfg: &crate::config::Config,
+        harness: Option<String>,
+        preset: &Option<String>,
+        model: Option<&str>,
+        flags: (bool, bool),
+        cwd: Option<&Path>,
+    ) -> Result<Resolved, RpcError> {
+        self.resolve_new_with_boundary(cfg, harness, preset, model, flags.0, flags.1, cwd)
+    }
+
+    /// Resolves a retargeted fork (`hub/fork.rs`), preserving `parent.vm_boundary` only when
+    /// the retarget itself is not forced remote.
+    pub(super) fn resolve_retarget(
+        &self,
+        cfg: &crate::config::Config,
+        parent: &SessionMeta,
+        retarget: &super::fork::Retarget,
+        cwd: &Path,
+    ) -> Result<Resolved, RpcError> {
+        let remote = parent.remote_origin || retarget.remote;
+        let vm = parent.vm_boundary && !retarget.remote;
+        self.resolve_new_with_boundary(
+            cfg,
+            Some(retarget.harness.clone()),
+            &None,
+            retarget.model.as_deref(),
+            remote,
+            vm,
+            Some(cwd),
+        )
+    }
+
+    /// [`Self::resolve_new`], carrying whether the caller asked for a dedicated VM boundary
+    /// (`vm_boundary.rs`). Executable hygiene and launch-shape checks still run for every remote
+    /// start; only the Web asking-mode table check is bypassed on a Linux VM taking the boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resolve_new_with_boundary(
+        &self,
+        cfg: &crate::config::Config,
+        harness: Option<String>,
+        preset: &Option<String>,
+        model: Option<&str>,
+        remote: bool,
+        vm_boundary: bool,
         cwd: Option<&Path>,
     ) -> Result<Resolved, RpcError> {
         let preset_cfg = match preset {
@@ -119,7 +170,9 @@ impl Hub {
         // (`admit_remote_profile`): what the session's start records (`Resolved::launch_digest`).
         let launch_digest = profile.launch_digest();
         if remote {
-            admit_remote_profile(cfg, &resolved, &mut profile, &d.env, cwd)?;
+            let require_asking =
+                super::vm_boundary::remote_profile_requires_asking_mode(true, vm_boundary, cfg);
+            admit_remote_profile_with(cfg, &resolved, &mut profile, &d.env, cwd, require_asking)?;
         }
         Ok(Resolved {
             agent: resolved,
@@ -261,12 +314,42 @@ fn refuse_remote_launch_shape<'a>(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn admit_remote_profile(
     cfg: &crate::config::Config,
     name: &str,
     profile: &mut HarnessProfile,
     defaults_env: &std::collections::BTreeMap<String, String>,
     cwd: Option<&Path>,
+) -> Result<(), RpcError> {
+    admit_remote_profile_with(cfg, name, profile, defaults_env, cwd, true)
+}
+
+pub(super) fn admit_remote_profile_for_meta(
+    cfg: &crate::config::Config,
+    meta: &SessionMeta,
+    profile: &mut HarnessProfile,
+    defaults_env: &std::collections::BTreeMap<String, String>,
+) -> Result<(), RpcError> {
+    let require_asking =
+        super::vm_boundary::remote_profile_requires_asking_mode(true, meta.vm_boundary, cfg);
+    admit_remote_profile_with(
+        cfg,
+        &meta.harness,
+        profile,
+        defaults_env,
+        Some(meta.cwd.as_path()),
+        require_asking,
+    )
+}
+
+pub(super) fn admit_remote_profile_with(
+    cfg: &crate::config::Config,
+    name: &str,
+    profile: &mut HarnessProfile,
+    defaults_env: &std::collections::BTreeMap<String, String>,
+    cwd: Option<&Path>,
+    require_asking_mode: bool,
 ) -> Result<(), RpcError> {
     refuse_remote_launch_shape(
         profile.argv.iter().chain(profile.env.values()).chain(defaults_env.values()),
@@ -289,12 +372,17 @@ pub(super) fn admit_remote_profile(
     if let Some(cwd) = cwd {
         refuse_remote_cwd_executable(&program, cwd)?;
     }
-    crate::web_modes::remote_start_for_config(cfg, name, profile).map(|_| ()).map_err(|_| {
-        RpcError::invalid_params(
-            "this harness has no reviewed asking mode for a remote WebSocket connection",
-        )
-        .with_data(json!({"reason": "remote.mode_not_asking"}))
-    })
+    if require_asking_mode {
+        crate::web_modes::remote_start_for_config(cfg, name, profile).map(|_| ()).map_err(
+            |_| {
+                RpcError::invalid_params(
+                    "this harness has no reviewed asking mode for a remote WebSocket connection",
+                )
+                .with_data(json!({"reason": "remote.mode_not_asking"}))
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// The profile a session's harness name runs at a spawn: the catalog's, else
@@ -312,11 +400,41 @@ pub(super) fn session_profile(
 /// `session_profile` with the refusal's reason (`data.reason`) kept, for a
 /// caller that records or answers it: a held prompt whose agent may not start
 /// ends with the reason (`queue.rs` `resume_queues`).
+pub(super) fn session_profile_for_meta(
+    cfg: &crate::config::Config,
+    meta: &SessionMeta,
+) -> Result<HarnessProfile, String> {
+    session_profile_for_meta_checked(cfg, meta).map_err(|e| e.message)
+}
+
+pub(super) fn session_profile_for_meta_checked(
+    cfg: &crate::config::Config,
+    meta: &SessionMeta,
+) -> Result<HarnessProfile, RpcError> {
+    session_profile_checked_with(
+        cfg,
+        &meta.harness,
+        &meta.cwd,
+        meta.remote_origin,
+        meta.vm_boundary,
+    )
+}
+
 pub(super) fn session_profile_checked(
     cfg: &crate::config::Config,
     harness: &str,
     cwd: &Path,
     remote: bool,
+) -> Result<HarnessProfile, RpcError> {
+    session_profile_checked_with(cfg, harness, cwd, remote, false)
+}
+
+fn session_profile_checked_with(
+    cfg: &crate::config::Config,
+    harness: &str,
+    cwd: &Path,
+    remote: bool,
+    vm_boundary: bool,
 ) -> Result<HarnessProfile, RpcError> {
     let profile = if let Some(p) = cfg.profile(harness) {
         p.clone()
@@ -326,7 +444,7 @@ pub(super) fn session_profile_checked(
             None => Err(RpcError::invalid_params(format!("unknown harness {harness:?}"))),
         }?
     };
-    if remote {
+    if super::vm_boundary::remote_profile_requires_asking_mode(remote, vm_boundary, cfg) {
         crate::web_modes::remote_start_for_config(cfg, harness, &profile).map_err(|_| {
             RpcError::invalid_params(
                 "this harness has no reviewed asking mode for a remote WebSocket connection",
@@ -565,12 +683,22 @@ impl Hub {
             RpcError::invalid_params(format!("--cwd {cwd:?} is not a folder on this machine"))
                 .with_data(json!({"reason": "restart.cwd_missing", "cwd": cwd}))
         })?;
-        let (harness, remote) = session.read_meta(|m| (m.harness.clone(), m.remote_origin));
+        let (harness, remote, vm_boundary) =
+            session.read_meta(|m| (m.harness.clone(), m.remote_origin, m.vm_boundary));
         if remote {
             let cfg = self.config.read().await;
             let mut profile = session_profile_checked(&cfg, &harness, &folder, false)?;
             let defaults_env = cfg.defaults_for(&harness).env;
-            admit_remote_profile(&cfg, &harness, &mut profile, &defaults_env, Some(&folder))?;
+            let require_asking =
+                super::vm_boundary::remote_profile_requires_asking_mode(true, vm_boundary, &cfg);
+            admit_remote_profile_with(
+                &cfg,
+                &harness,
+                &mut profile,
+                &defaults_env,
+                Some(&folder),
+                require_asking,
+            )?;
         }
         // The folder the caller named stays the chat's folder (lexically absolute): a name that is a
         // symlink (`~/Projects/app` -> a versioned folder elsewhere) must not become its target. The
@@ -585,6 +713,10 @@ impl Hub {
         Ok(kept)
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub, unix))]
+#[path = "vm_boundary_resolve_tests.rs"]
+mod vm_boundary_resolve_tests;
 
 #[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {

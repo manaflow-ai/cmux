@@ -2966,7 +2966,7 @@ def main():
                       "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]}
             if m == "session/set_model" and params.get("modelId") != os.environ.get("FAKE_REFUSE_ID"):
                 PICKER_MODELS[sid] = params.get("modelId")
-            options = [effort] + ([{"id": "model", "name": "Model", "category": "model", "type": "select",
+            options = [effort] + json.loads(os.environ.get("FAKE_SPEED_OPTIONS", "[]")) + ([{"id": "model", "name": "Model", "category": "model", "type": "select",
                                     "currentValue": PICKER_MODELS.get(sid, "default"),
                                     "options": [{"value": v, "name": n} for v, n in claude_models()]}] if claude_like else [])
             if m == "session/new":

@@ -9,6 +9,8 @@ import CmuxRemoteLayerKit
 //                           `debug.remote_layer {op: "ring"}`)
 //   --draw-delay MS         take MS milliseconds more to lay out each new size, as a heavy app does (how a slow helper
 //                           paces a live resize, and how cmux stops waiting for one that falls too far behind)
+//   --glass                 Liquid Glass over the helper's own content and over the pane's background, instead of the
+//                           input sample (SampleGlass.swift); with --opaque-canvas, over the old opaque canvas
 //   Crash / Hang / Quit     end the process with a signal / block its main thread / exit cleanly
 // It is a v2 helper: one process serves every pane opened on it (Open Another Pane asks cmux for one more), declares
 // CMUXHelperBackground in its embedded Info.plist (Info.plist beside Package.swift), and logs its lifecycle to
@@ -28,6 +30,10 @@ enum SampleMain {
         weak var running: RemoteLayerHelper?
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
             panes += 1
+            // An open's own arguments, else the process's: one process serves every pane, so a flag the first open
+            // launched it with must not reach the next pane that asked without it.
+            func has(_ flag: String) -> Bool { open.args.isEmpty ? arguments.contains(flag) : open.args.contains(flag) }
+            if has("--glass"), let glass = SampleGlass.surface(opaqueCanvas: has("--opaque-canvas")) { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
             view.showPane(open.id, number: panes)
             view.onOpenAnother = { running?.requestSurface(args: ["--from", open.id]) }
@@ -46,6 +52,7 @@ enum SampleMain {
             view.log("connected to cmux")
             view.cmuxRow.follow(cmux)
             view.cmuxRow.connectionChanged()
+            view.attentionRow.follow(surface)
             view.onTitle = { [weak surface] in surface?.setTitle($0) }
             view.onContent = { [weak surface] in surface?.contentDidChange() }
             return surface
@@ -78,6 +85,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let hoverZone = HoverZone()
     /// The access to cmux this helper has, and a button that uses it (SampleCmuxRow.swift).
     let cmuxRow = SampleCmuxRow()
+    /// Notify, Badge +1 and Clear Badge (SampleAttentionRow.swift).
+    let attentionRow = SampleAttentionRow()
     private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
     private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
     private let quit = NSButton(title: "Quit Helper", target: nil, action: nil)
@@ -126,6 +135,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         dropZone.log = { [weak self] in self?.log($0) }
         hoverZone.log = { [weak self] in self?.log($0) }
         cmuxRow.log = { [weak self] in self?.log($0) }
+        attentionRow.log = { [weak self] in self?.log($0) }
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.string = (1...60).map { "Line \($0): scroll me with the trackpad or a wheel" }.joined(separator: "\n")
@@ -142,7 +152,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder
-        for view in [header, subtitle, field, button, checkbox, slider, popup, cmuxRow, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit, another] as [NSView] {
+        for view in [header, subtitle, field, button, checkbox, slider, popup, cmuxRow, attentionRow, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit, another] as [NSView] {
             addSubview(view)
         }
         log("sample helper pid \(getpid())")
@@ -192,7 +202,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         let anotherWidth = min(another.fittingSize.width, max(column - min(120, column) - 8, 40))
         another.frame = NSRect(x: w - pad - anotherWidth, y: 96, width: anotherWidth, height: 28)
         cmuxRow.frame = NSRect(x: pad, y: 130, width: w - pad * 2, height: 26)
-        let top: CGFloat = 164
+        attentionRow.frame = NSRect(x: pad, y: 162, width: w - pad * 2, height: 26)
+        let top: CGFloat = 196
         let statesRow: CGFloat = 28, statesGap: CGFloat = 16
         let row = max((bounds.height - top - statesRow - statesGap) * 0.42, 60)
         canvas.frame = NSRect(x: pad, y: top, width: column, height: row)

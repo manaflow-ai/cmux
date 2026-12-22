@@ -724,11 +724,9 @@ impl Hub {
         // Claude Code itself (claude-stdio) or a Claude adapter (family
         // claude): both read the user's Claude settings.
         let stdio = match self.config.try_read() {
-            Ok(cfg) => {
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .ok()
-                    .map(|p| p.kind == crate::config::HarnessKind::ClaudeStdio)
-            }
+            Ok(cfg) => super::resolve::session_profile_for_meta(&cfg, meta)
+                .ok()
+                .map(|p| p.kind == crate::config::HarnessKind::ClaudeStdio),
             Err(_) => None,
         };
         let family = crate::web_modes::family_of(meta) == "claude";

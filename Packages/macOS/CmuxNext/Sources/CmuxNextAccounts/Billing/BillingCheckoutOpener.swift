@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The open rule of `cmux billing checkout|portal` (paid-product-DESIGN.md
 /// section 4). The cmux browser is used only while it is on; the default

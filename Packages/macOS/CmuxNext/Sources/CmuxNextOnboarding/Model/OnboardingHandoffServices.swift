@@ -1,6 +1,6 @@
-public import AppKit
-public import CmuxNextBrowserImport
-public import Foundation
+import AppKit
+import CmuxNextBrowserImport
+import Foundation
 import CmuxNextSettings
 
 /// The app's onboarding services with every hand-off routed through `OnboardingHandoffRouter`:

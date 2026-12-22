@@ -623,6 +623,7 @@ function ThreadMinimapView({
   /// The offset read at a scroll event, placed by that frame's callback without reading layout again.
   /// A placement by the transcript in between (`placed` below) is newer and replaces it.
   const scrollSeenTop = useRef<number | undefined>(undefined);
+  const scrollFrame = useRef<number | undefined>(undefined);
   /// The band's first turn as of the last commit (kept by the older-turns effect below).
   const anchor = useRef<Anchor | undefined>(undefined);
   /// When a commit adds turns above the anchored one, offsets move by how far its prompt did, and
@@ -813,7 +814,7 @@ function ThreadMinimapView({
     const node = scroller.current;
     if (!node) return;
     const place = () => {
-      frame = undefined;
+      scrollFrame.current = undefined;
       const { turns: all, tops, total, viewportHeight: height, onScreen: drawn, sessionId: session } = live.current;
       const top = scrollSeenTop.current ?? layoutScrollTop(node);
       scrollSeenTop.current = undefined;
@@ -837,15 +838,17 @@ function ThreadMinimapView({
     // Capture scrollTop once per frame on the capture-phase scroll event (before bubble-phase
     // virtualizer commits mount new rows and dirty layout), then update the band in rAF without
     // forcing a synchronous layout read inside the animation frame callback.
-    let frame: number | undefined;
     const scrolled = () => {
-      if (frame === undefined) {
+      if (scrollFrame.current === undefined) {
         scrollSeenTop.current = layoutScrollTop(node);
-        frame = requestAnimationFrame(place);
+        scrollFrame.current = requestAnimationFrame(place);
       }
     };
     const moved = () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (scrollFrame.current !== undefined) {
+        cancelAnimationFrame(scrollFrame.current);
+        scrollFrame.current = undefined;
+      }
       scrollSeenTop.current = undefined;
       place();
     };
@@ -855,7 +858,10 @@ function ThreadMinimapView({
     node.addEventListener("scroll", scrolled, { capture: true, passive: true });
     node.addEventListener(MOTION_SCROLL_EVENT, moved);
     return () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (scrollFrame.current !== undefined) {
+        cancelAnimationFrame(scrollFrame.current);
+        scrollFrame.current = undefined;
+      }
       node.removeEventListener("scroll", scrolled, { capture: true });
       node.removeEventListener(MOTION_SCROLL_EVENT, moved);
     };
@@ -907,9 +913,13 @@ function ThreadMinimapView({
       const node = scroller.current;
       if (!node) return;
       const top = settled ?? layoutScrollTop(node);
-      // This placement is newer than the offset a scroll event saved for the coming frame: that frame
-      // places from it, still with no layout read (the transcript calls this on each of its scroll events).
-      scrollSeenTop.current = top;
+      // This placement already updates `domTop` and the band from the transcript's scroll/layout
+      // pass, so cancel any redundant pending rAF `place()` queued by the capture-phase scroll event.
+      if (scrollFrame.current !== undefined) {
+        cancelAnimationFrame(scrollFrame.current);
+        scrollFrame.current = undefined;
+      }
+      scrollSeenTop.current = undefined;
       // The chat's height as this commit laid it out; a token the rail did not render for changed it.
       const layoutNow = sourceNow.current.current?.layout;
       if (layoutNow) live.current.total = layoutNow.totalHeight;

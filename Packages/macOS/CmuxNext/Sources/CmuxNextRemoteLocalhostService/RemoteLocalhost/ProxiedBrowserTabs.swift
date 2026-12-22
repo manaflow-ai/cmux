@@ -1,5 +1,5 @@
 package import CmuxNextBrowser
-package import CmuxNextRemoteLocalhost
+import CmuxNextRemoteLocalhost
 package import Foundation
 
 /// Browser tabs whose Chromium store goes through a Cloud machine's proxy

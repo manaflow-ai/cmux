@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// What a hibernated item keeps while it sleeps: a row of facts, not a live object. Its last frame is a
 /// file in a ``HibernationSnapshots`` store (on disk, under that store's budget), and the record names

@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import Foundation
+import Foundation
 
 /// ``ChiefAvatarRegistry`` over this Mac's Chief owner: `chief.profile.list`,
 /// `chief.profile.avatar.get` and `chief.profile.avatar.set`, the operations the `profile` and

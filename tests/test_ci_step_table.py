@@ -873,7 +873,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -1004,9 +1004,9 @@ class NightlyGateTest(unittest.TestCase):
                 # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "persisted-formats",
-                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
+                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety", "android-parity",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -2687,7 +2687,7 @@ class PipelineTest(unittest.TestCase):
         router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(router["jobs"]["route"]["outputs"]["table"], "${{ steps.route.outputs.table }}")
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
-            "jobs": "${{ needs.route.outputs.table || '' }}",
+            "jobs": "${{ needs.route.outputs.pipeline_jobs || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
             "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}",
             "kit": "${{ needs.route.outputs.kit == 'true' }}"})
@@ -2746,6 +2746,12 @@ class PipelineTest(unittest.TestCase):
         # No gateway head start for the ios job: its request key is per runner, so it never shared a build.
         self.assertNotIn("ios-ffi-fleet", wf["jobs"])
         for name, job in wf["jobs"].items():
+            if name == "android":
+                self.assertEqual(job["if"], "${{ !inputs.web_browser_only && contains(fromJSON(inputs.jobs || '[]'), 'android') }}")
+                self.assertEqual(job["uses"], "./.github/workflows/cmux-android-parity.yml")
+                self.assertEqual(job["permissions"], {"contents": "read"})
+                self.assertNotIn("android", on["workflow_call"]["inputs"])
+                continue
             if name == "mac-fallback":
                 continue  # MacFallbackTest: it runs on a linux step's request, not on the router's
             if name in ("ios-fast-runner", "ios-fast"):
@@ -4824,7 +4830,7 @@ class AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest(unittest.TestCase):
                 "agent-brands-swift",
                 "agent-brands.yml",
                 ("Packages/Shared/CmuxAgentBrands/Sources/CmuxAgentBrands/Brand.swift", "design/agent-icons/manifest.json"),
-                "swift build --package-path Packages/Shared/CmuxAgentBrands",
+                "swift test --package-path Packages/Shared/CmuxAgentBrands",
             ),
             (
                 "auth-refresh-tests",
@@ -5056,6 +5062,71 @@ class ReactAppsCheckBundleStepTest(unittest.TestCase):
         script = (ROOT / "scripts/cmux-next/build-web-bundles.sh").read_text(encoding="utf-8")
         self.assertIn('[ "${CMUX_SKIP_CLOUD_V2_BRIDGE:-0}" != 1 ]', script)
 
+
+class IOSWorkflowPathOverroutingTest(unittest.TestCase):
+    """iOS workflows must not wake up on unrelated Packages/macOS/CmuxNext or pure webviews diffs,
+    while still triggering on every iOS/shared/mobile-host path they genuinely depend on."""
+
+    @staticmethod
+    def _matches_paths(files: list[str], patterns: list[str]) -> bool:
+        for f in files:
+            matched = False
+            for pat in patterns:
+                neg = pat.startswith("!")
+                raw = pat[1:] if neg else pat
+                if ci_steps.glob_pattern(raw).match(f):
+                    matched = not neg
+            if matched:
+                return True
+        return False
+
+    def _pr_paths(self, wf_name: str) -> list[str]:
+        doc = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+        on = doc.get("on", doc.get(True))
+        paths = (on.get("pull_request") or {}).get("paths")
+        self.assertIsInstance(paths, list, f"{wf_name} must define on.pull_request.paths")
+        return paths
+
+    def test_macos_only_and_webviews_only_prs_do_not_wake_ios_workflows(self) -> None:
+        macos_cef = ["Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFTab.swift"]
+        webviews_only = ["webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx"]
+        for wf in ("test-ios.yml", "cmux-next-ios-verify-auto.yml", "ios-e2e.yml"):
+            paths = self._pr_paths(wf)
+            self.assertFalse(self._matches_paths(macos_cef, paths), f"{wf} must not trigger on {macos_cef}")
+            self.assertFalse(self._matches_paths(webviews_only, paths), f"{wf} must not trigger on {webviews_only}")
+
+    def test_genuine_ios_and_mobile_host_paths_still_wake_ios_workflows(self) -> None:
+        test_ios_paths = self._pr_paths("test-ios.yml")
+        for hit in (
+            "ios/CmuxiOS/Sources/App.swift",
+            "Packages/iOS/CmuxMobileSupport/Sources/A.swift",
+            "Packages/Shared/CMUXMobileCore/Sources/A.swift",
+            "Packages/macOS/CmuxPhonePush/Sources/A.swift",
+        ):
+            self.assertTrue(self._matches_paths([hit], test_ios_paths), f"test-ios.yml missed {hit}")
+
+        verify_paths = self._pr_paths("cmux-next-ios-verify-auto.yml")
+        for hit in (
+            "cmux-next-ios/App/Main.swift",
+            "Packages/iOS/CmuxTabsKit/Sources/A.swift",
+            "Packages/Shared/CmuxHomeCore/Sources/A.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostLaunch.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService.swift",
+        ):
+            self.assertTrue(self._matches_paths([hit], verify_paths), f"cmux-next-ios-verify-auto.yml missed {hit}")
+
+        e2e_paths = self._pr_paths("ios-e2e.yml")
+        for hit in (
+            "ios/CmuxiOS/Sources/App.swift",
+            "Packages/iOS/CmuxMobileSupport/Sources/A.swift",
+            "Packages/Shared/CMUXMobileCore/Sources/A.swift",
+            "Packages/macOS/CmuxPhonePush/Sources/A.swift",
+            "Packages/macOS/CmuxRemote/Sources/A.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService.swift",
+            "workers/iroh-v2/src/index.ts",
+            "scripts/e2e/ios-e2e-run.sh",
+        ):
+            self.assertTrue(self._matches_paths([hit], e2e_paths), f"ios-e2e.yml missed {hit}")
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One pane's start folder (cx-9aps): the store's answer (`workspace.agent_start.get`) and the
 /// rules that use it for the handshake, a folder the user picks (`workspace.useFolder`), the

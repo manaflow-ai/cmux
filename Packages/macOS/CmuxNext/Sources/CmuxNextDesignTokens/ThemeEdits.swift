@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Per-token color edits to Ghostty themes (`appearance.themeEdits` in cmux.json, cx-wqn5): a
 /// derived custom theme ("Rose Pine (custom)") that never changes the theme's own file. The theme

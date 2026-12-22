@@ -5179,6 +5179,10 @@ name = "docs:assets"
 paths = ["docs/assets/**"]
 
 [[unit]]
+name = "docs:android-parity"
+paths = ["docs/android-parity/**"]
+
+[[unit]]
 name = "docs:benches"
 paths = ["docs/benches/**"]
 
@@ -7077,6 +7081,18 @@ name = "cmux-next-android:gradle"
 paths = ["cmux-next-android/gradle/**"]
 
 [[unit]]
+name = "cmux-next-android:scripts"
+paths = ["cmux-next-android/scripts/**"]
+
+[[unit]]
+name = "cmux-next-android:parity"
+paths = ["cmux-next-android/parity/**"]
+
+[[unit]]
+name = "cmux-next-android:docs"
+paths = ["cmux-next-android/docs/**"]
+
+[[unit]]
 name = "cmux-next-android:(top level)"
 paths = ["cmux-next-android/*"]
 
@@ -7107,6 +7123,10 @@ paths = ["cmux-next-ios/NotificationContent/**"]
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:ShareExtension"
+paths = ["cmux-next-ios/ShareExtension/**"]
 
 [[unit]]
 name = "cmux-next-ios:Symbols"

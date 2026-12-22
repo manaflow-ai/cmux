@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A Cloud machine's acpmux `vmHost` (acpmux `hub/vm_host.rs`): whether it takes its owner's VM
 /// boundary when the owner's own app link asks for it, nothing more. The machine never decides

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">ライト</string>
+    <string name="icon_dark">ダーク</string>
+    <string name="icon_mono">モノ</string>
+    <string name="icon_tinted">色付き</string>
+    <string name="icon_tinted_dark">色付きダーク</string>
+    <string name="icon_clear">クリア</string>
+    <string name="icon_clear_dark">クリアダーク</string>
+    <string name="icon_note">自動ではシステムのアイコンを使用します。ランチャーによって形や色が変わる場合があります。変更の反映には少し時間がかかります。</string>
+    <string name="icon_failed">アイコンを変更できませんでした。もう一度お試しください。</string>
+    <string name="workspace_create_failure_title">ワークスペースを作成できませんでした。</string>
+    <string name="action_dismiss">閉じる</string>
+</resources>

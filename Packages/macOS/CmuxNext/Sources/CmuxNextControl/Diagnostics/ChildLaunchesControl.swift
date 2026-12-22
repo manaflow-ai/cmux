@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// `children.launches`: the child processes this app started, by what they run (`cmux cloud api`), since launch or
 /// the last `{"reset": true}` (``ChildLaunches``). Release too, counts only (`reset` the one write): two reads 10 s apart are a

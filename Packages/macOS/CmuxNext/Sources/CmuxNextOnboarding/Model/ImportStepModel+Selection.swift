@@ -1,7 +1,12 @@
 public import CmuxNextBrowserImport
+import Foundation
 
 /// Derive the offered choices, consent list and import plan from the current scan.
 extension ImportStepModel {
+    static func isSetupBrowser(_ browser: ImportBrowser, _: URL?) -> Bool {
+        browser.listsForBookmarks
+    }
+
     /// The kinds every profile row is shown for.
     public static let offeredKinds: [ImportDataKind] = [.bookmarks, .history, .openTabs, .extensions, .cookies, .searchEngines]
     /// Offered unchecked: the search engine is one setting for every profile, and open tabs and

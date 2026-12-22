@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
-package import CmuxNextScreenshots
+import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
@@ -32,7 +32,9 @@ public final class RemoteLayerPaneView: NSView {
     private let root = CALayer()
     private var remote: CALayer?
     /// Commits cmux's window after each of the helper's commits, so the window server shows the helper's new picture.
-    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self)
+    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self, trace: { [weak self] in
+        RemoteLayerLatencyTrace(pane: self?.contextID ?? 0)
+    })
     /// Sends the pane's new sizes to the helper: at once, or with pacing on (`debug.remote_layer`), at most once a
     /// refresh in a live resize of the window.
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
@@ -51,7 +53,7 @@ public final class RemoteLayerPaneView: NSView {
     var pinsPictureTop = true {
         didSet { placePicture() }
     }
-    private let status = RemoteLayerStatusView()
+    let status = RemoteLayerStatusView()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var seenGeometry: RemoteLayerMessage.Geometry?
@@ -192,8 +194,8 @@ public final class RemoteLayerPaneView: NSView {
     }
 
     /// The Preview strip over a build the person has not chosen to use, or none.
-    func showPreview(_ shown: Bool) {
-        status.showPreview(shown)
+    func showPreview(_ shown: Bool, notSealed: Bool = false) {
+        status.showPreview(shown, notSealed: notSealed)
     }
 
     // MARK: Geometry, look and window state
@@ -224,6 +226,11 @@ public final class RemoteLayerPaneView: NSView {
                      background: Self.hex(tokens.contentBackground), foreground: Self.hex(tokens.textPrimary),
                      accent: Self.hex(tokens.accent))
     }
+
+    /// What `helper shot` draws under the helper's picture: the pane's background, opaque. Under a running helper the
+    /// pane's own layers are clear and the content area behind them paints the ground (or, in a see-through window, the
+    /// window's glass or picture shows), which the helper's clear canvas lets show through.
+    var pictureGround: CGColor { themeScope.tokens.contentBackground.withAlpha(1).cgColor }
 
     /// `#rrggbb` (a theme color's description, without its alpha suffix).
     static func hex(_ color: ThemeRGB) -> String { String(color.description.prefix(7)) }

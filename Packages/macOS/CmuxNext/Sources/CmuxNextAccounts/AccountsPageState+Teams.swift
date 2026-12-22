@@ -1,5 +1,5 @@
-public import CMUXAuthCore
-public import Foundation
+import CMUXAuthCore
+import Foundation
 
 /// The Teams part of the Accounts screen as the Settings page draws it: one
 /// row per team with the person's role, the open team's details, and the
