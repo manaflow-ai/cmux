@@ -82,6 +82,7 @@ extension RemoteLayerSurface {
               let token = RemoteLayerRemoteElement.token(for: stage) else { return }
         pane.setWindow(cmuxWindow)
         stage.host = pane
+        RemoteLayerRemoteElement.present(stage, by: pid)
         window.hostWindowNumber = host.windowNumber.flatMap { $0 > 0 ? $0 : nil }
         send(.accessibilityElement(.init(token: token)))
     }

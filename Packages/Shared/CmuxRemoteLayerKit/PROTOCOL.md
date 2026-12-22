@@ -416,14 +416,17 @@ and nothing of the helper's own window.
 What a client finds below the pane is the helper's own accessibility tree, not a copy. Going from the pane to its child,
 the client goes on in the helper's process, as it does in an app of its own: every role, attribute, action, custom
 action, text selection and notification the app has is there, and `AXParent` and `AXWindow` lead back to cmux's pane and
-window. Observe the process an element belongs to (`AXUIElementGetPid`): its notifications come from the helper.
+window. An element says it is cmux's (`AXUIElementGetPid`), and a client observing cmux gets its notifications.
 
 The SDK does this. Without it: on `axHost`, make elements of both tokens with AppKit's private
 `NSAccessibilityRemoteUIElement` (`initWithRemoteToken:`), set the window's on the pane's (`setWindowUIElement:`,
-`setTopLevelUIElement:`), answer the pane's as your view's `accessibilityParent`, `windowNumber` as your window's `accessibilityWindowNumber`
-(a private method; clients compare the number to tell which window an element is in), call `setRemoteUIApp:` once, and answer
+`setTopLevelUIElement:`), answer the pane's as your view's `accessibilityParent`, call `setRemoteUIApp:` once, and answer
 `axElement` with `remoteTokenForLocalUIElement:` of your view. Your view must be an accessibility element, and answer
 `accessibilityHitTest:` for the whole view. cmux checks that the token is of your process and never calls it.
+
+A computer-use tool may leave out elements of another process or window, and press one of cmux's instead. So also name
+cmux's process on your view (`accessibilitySetPresenterProcessIdentifier:`) and answer `windowNumber` as your window's
+`accessibilityWindowNumber`. Both are private methods.
 
 - **Focus.** A client that sets `AXFocused` asks you, not cmux, and what it types next goes to cmux. Send `axFocus`, and
   answer the client only once `focus` says the pane has the keyboard (the SDK waits 0.3 s at most).

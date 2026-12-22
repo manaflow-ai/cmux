@@ -144,6 +144,22 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(number() == window.windowNumber, "an older cmux names no number")
     }
 
+    /// The same tool leaves out elements that say they are another process's, and pressed the nearest match of cmux's.
+    @Test func anElementSaysItIsCmuxs() async throws {
+        let pane = try Pane(NSButton(title: "Add", target: nil, action: nil))
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        let stage = try #require(pane.surface).stage
+        let selector = NSSelectorFromString("accessibilityPresenterProcessIdentifier")
+        try #require(stage.responds(to: selector), "this macOS has the method")
+        let read = unsafeBitCast(try #require(stage.method(for: selector)), to: (@convention(c) (NSObject, Selector) -> pid_t).self)
+        #expect(read(stage, selector) == 0)
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        #expect(read(stage, selector) == getpid(), "cmux's end of the socket is this process here")
+        #expect(RemoteLayerRemoteElement(token: try #require(pane.elements.last), of: getpid()) != nil, "cmux still takes it")
+    }
+
     @Test func aParentOfAnotherProcessIsNotTaken() async throws {
         let pane = try Pane(NSView())
         defer { pane.close() }

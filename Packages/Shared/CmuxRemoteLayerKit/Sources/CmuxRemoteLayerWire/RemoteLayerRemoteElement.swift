@@ -14,6 +14,8 @@ public import Foundation
     @objc(processIdentifier) func processIdentifier() -> pid_t
     @objc(setWindowUIElement:) func setWindowUIElement(_ element: Any?)
     @objc(setTopLevelUIElement:) func setTopLevelUIElement(_ element: Any?)
+    /// `-[NSObject accessibilitySetPresenterProcessIdentifier:]`.
+    @objc(accessibilitySetPresenterProcessIdentifier:) func setPresenterProcessIdentifier(_ pid: pid_t)
 }
 
 /// An accessibility element of another process, standing in this process's tree: an assistive app that reads the tree
@@ -75,6 +77,15 @@ public struct RemoteLayerRemoteElement {
                          #selector(RemoteLayerRemoteElementMethods.setTopLevelUIElement(_:))] where object.responds(to: selector) {
             object.perform(selector, with: window.object)
         }
+    }
+
+    /// Names `pid`, the process that shows `element`, as the one an assistive app is told it and everything in it
+    /// belong to (`AXUIElementGetPid`); requests still come here. A tool that keeps to the elements of the app it works
+    /// in left a helper's out and pressed one of cmux's (Peekaboo 4.11.0, 2026-12-22).
+    public static func present(_ element: NSObject, by pid: pid_t) {
+        let selector = #selector(RemoteLayerRemoteElementMethods.setPresenterProcessIdentifier(_:))
+        guard element.responds(to: selector), let method = element.method(for: selector) else { return }
+        unsafeBitCast(method, to: (@convention(c) (NSObject, Selector, pid_t) -> Void).self)(element, selector, pid)
     }
 
     /// Says that this process's elements stand in another's tree. Without it a lookup by place on screen, which starts
