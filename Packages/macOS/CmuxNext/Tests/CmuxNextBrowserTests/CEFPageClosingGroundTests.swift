@@ -145,6 +145,32 @@ import Testing
         #expect(Self.argb(tab.pageGround) == Self.navy, "the pane closes on the page's dark color, not the light one")
     }
 
+    /// Aziz, 2026-12-21: a page with no background of its own turned dark after an appearance change, its black text
+    /// over the pane's dark ground, in the light theme too, until a reload. Chromium drops the page background cmux set
+    /// when the page takes a new color scheme, and cmux's memo said white was already sent. The window's appearance
+    /// changes here as cmux's Light/Dark setting changes it; once the page has the new scheme its white goes again.
+    @Test func anAppearanceChangeSendsTheBackgroundOfAPageWithNoneOfItsOwnAgain() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.window.appearance = NSAppearance(named: .aqua)
+        let tab = try await rig.settledTab(answer: "\"light\"")
+        await rig.until(seconds: 1) { ShimLog.evaluates > 1 }
+        if ShimLog.evaluates > 1 { rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#) }
+        try #require(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "SETUP: the settled page is on Chromium's white")
+        try #require(ShimLog.transparent.last == 0, "SETUP: the settled page is opaque")
+        let reads = ShimLog.evaluates, sent = ShimLog.backgrounds.count
+
+        rig.window.appearance = NSAppearance(named: .darkAqua)
+        await rig.until { ShimLog.evaluates > reads }
+        try #require(ShimLog.evaluates > reads, "SETUP: the appearance change sent the page a new scheme and read it")
+        rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#)
+        await rig.until { ShimLog.backgrounds.count > sent }
+        #expect(ShimLog.backgrounds.count > sent, "the page's background goes again once it has the new scheme")
+        #expect(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "Chromium's white, not the theme's color")
+        #expect(ShimLog.transparent.last == 0, "and the page stays opaque")
+        #expect(tab.sentBackgroundARGB == PageBackground.engineDefaultARGB)
+    }
+
     // MARK: Rig (as CEFFirstPaintBaseTests')
 
     @MainActor final class Rig {
