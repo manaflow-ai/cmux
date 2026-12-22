@@ -95,6 +95,11 @@ final class WorkspacesListBench: NSObject {
         applyAppearance()
         let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
         settings.host["refreshHz"] = String(screen?.maximumFramesPerSecond ?? 0)
+        // What the app itself runs with: a slot's simulator keeps Reduce Motion and the text size across runs (both
+        // were found left on in one), and the script refuses a run whose app reads other than it asked.
+        settings.host["reduceMotion"] = UIAccessibility.isReduceMotionEnabled ? "on" : "off"
+        settings.host["contentSize"] = UIApplication.shared.preferredContentSizeCategory.rawValue
+        mark("LISTBENCH-HOST reduceMotion=\(settings.host["reduceMotion"] ?? "") contentSize=\(settings.host["contentSize"] ?? "") refreshHz=\(settings.host["refreshHz"] ?? "")")
         // The old list's counts and step timings from the start: the open's mount frame is counted too.
         if settings.renderer == "old" { OldWorkspacesBenchSurface.install() }
         mark("run start renderer=\(settings.renderer) fixtures=\(settings.fixtures.joined(separator: ",")) phases=\(settings.phases.joined(separator: ","))")
@@ -548,6 +553,7 @@ final class WorkspacesListBench: NSObject {
                     current!.blankSlots += slots.blank
                 }
                 if slots.uncoveredPt > 0 { current!.uncoveredFrames += 1 }
+                if surface.benchIsAnimating() { current!.record.counters["n.animatingFrames", default: 0] += 1 }
             }
             // The open's first frame with rows: the commit that put them on screen was shown at this tick.
             if openStart != nil, firstRowsAt == nil, slots.slots > slots.blank { firstRowsAt = link.timestamp }
@@ -690,6 +696,15 @@ final class OldWorkspacesBenchSurface: ListBenchSurface {
     private var collectionView: UICollectionView? { ListApplyProbe.shared.listView["workspaces"]?() as? UICollectionView }
 
     var benchScrollView: UIScrollView? { collectionView }
+
+    /// A visible cell, its content or the list itself has a Core Animation animation in flight (the diffable apply's
+    /// slides and fades, a fold, a drop settling).
+    func benchIsAnimating() -> Bool {
+        guard let view = collectionView else { return false }
+        func moving(_ layer: CALayer) -> Bool { !(layer.animationKeys() ?? []).isEmpty }
+        if moving(view.layer) { return true }
+        return view.visibleCells.contains { moving($0.layer) || moving($0.contentView.layer) }
+    }
 
     func benchScrollToRow(_ workspaceID: String) -> Bool {
         guard let view = collectionView,

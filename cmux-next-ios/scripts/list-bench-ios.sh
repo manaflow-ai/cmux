@@ -5,13 +5,16 @@
 #
 # Usage: list-bench-ios.sh [--fixture n500] [--appearance dark|light] [--phases open,fling,...] [--renderer old|metal]
 #                          [--video] [--sample PHASE:SECONDS[:DELAY]] [--still STATE] [--out DIR] [--timeout S]
-#                          [--content-size large] [--env KEY=VALUE]...
+#                          [--content-size large] [--reduce-motion off] [--env KEY=VALUE]...
 #   --sample fling:20      `sample` (1 ms) of the app on the slot's host for 20 s from the phase's start mark
 #   --sample launch:12     the same from the app's launch: the bench's store write of the fixture and the open's cold mount
 #   --still top            hold a state (top, middle, bottom, collapsed, empty) and take a screenshot
 #   --content-size large   the simulator's text size for the run (simctl's names: extra-small ... accessibility-
 #                          extra-extra-extra-large). Set on every run and read back into host.json: the simulator keeps
 #                          it across runs, and an accessibility size left by a stills run fits two rows on the screen
+#   --reduce-motion off    Reduce Motion in the simulator for the run (off or on), set the same way and read back. The
+#                          app's own reading (LISTBENCH-HOST) must match both, or the run is refused: with Reduce
+#                          Motion left on in a slot the Metal list drew no animation while the UIKit list did
 # Output (default artifacts/list-bench): <fixture>-<appearance>[-<label>].{jsonl,log,png,mp4,sample.txt,host.json}.
 # The app's launch environment goes through the slot's launch.env (what `ios-live relaunch` launches with), written
 # before the launch and removed when the script ends.
@@ -22,7 +25,7 @@ live="$top/scripts/ios-live/ios-live"
 die() { echo "list-bench-ios: $*" >&2; exit 1; }
 
 fixture=n500; appearance=dark; phases="open,fling,collapse,drag,pin,insert-remove,stream"; renderer=old
-video=0; sample=""; still=""; content_size=large; out="$top/artifacts/list-bench"; timeout=900; extra=(); label=""
+video=0; sample=""; still=""; content_size=large; reduce_motion=off; out="$top/artifacts/list-bench"; timeout=900; extra=(); label=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --fixture) fixture="${2:?}"; shift 2 ;;
@@ -35,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --out) out="${2:?}"; shift 2 ;;
     --label) label="${2:?}"; shift 2 ;;
     --content-size) content_size="${2:?}"; shift 2 ;;
+    --reduce-motion) reduce_motion="${2:?}"; shift 2 ;;
     --timeout) timeout="${2:?}"; shift 2 ;;
     --env) [[ "${2:-}" == [A-Z_]*=* ]] || die "--env KEY=VALUE"; extra+=("$2"); shift 2 ;;
     -h|--help) awk 'NR > 1 && /^set -/ {exit} NR > 1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -44,6 +48,19 @@ done
 [[ "$fixture" =~ ^(n[0-9]+|empty)$ && "$appearance" =~ ^(dark|light)$ && "$renderer" =~ ^(old|metal)$ ]] || die "bad --fixture/--appearance/--renderer"
 [[ "$content_size" =~ ^(extra-small|small|medium|large|extra-large|extra-extra-large|extra-extra-extra-large|accessibility-(medium|large|extra-large|extra-extra-large|extra-extra-extra-large))$ ]] \
   || die "bad --content-size $content_size"
+[[ "$reduce_motion" =~ ^(on|off)$ ]] || die "bad --reduce-motion $reduce_motion (on or off)"
+# UIKit's name for each size, as the app reports it (UIApplication.preferredContentSizeCategory).
+case "$content_size" in
+  extra-small) app_size=UICTContentSizeCategoryXS ;; small) app_size=UICTContentSizeCategoryS ;;
+  medium) app_size=UICTContentSizeCategoryM ;; large) app_size=UICTContentSizeCategoryL ;;
+  extra-large) app_size=UICTContentSizeCategoryXL ;; extra-extra-large) app_size=UICTContentSizeCategoryXXL ;;
+  extra-extra-extra-large) app_size=UICTContentSizeCategoryXXXL ;;
+  accessibility-medium) app_size=UICTContentSizeCategoryAccessibilityM ;;
+  accessibility-large) app_size=UICTContentSizeCategoryAccessibilityL ;;
+  accessibility-extra-large) app_size=UICTContentSizeCategoryAccessibilityXL ;;
+  accessibility-extra-extra-large) app_size=UICTContentSizeCategoryAccessibilityXXL ;;
+  accessibility-extra-extra-extra-large) app_size=UICTContentSizeCategoryAccessibilityXXXL ;;
+esac
 [[ "$phases" =~ ^[a-z,-]+$ && "$still" =~ ^[a-z]*$ && "$label" =~ ^[A-Za-z0-9_-]*$ ]] || die "bad --phases/--still/--label"
 name="$fixture-$appearance${label:+-$label}"
 
@@ -110,6 +127,12 @@ on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot appearance $appe
 on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size $content_size" >/dev/null 2>&1 || true
 content_size_read="$(on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size" 2>/dev/null | tr -d '[:space:]' || true)"
 [[ "$content_size_read" == "$content_size" ]] || die "the simulator's text size reads '$content_size_read', not $content_size"
+# Reduce Motion likewise (the simulator's own accessibility domain, never the host's), posted so the app reads it.
+rm_bool=false; [[ "$reduce_motion" == on ]] && rm_bool=true
+rm_want=0; [[ "$reduce_motion" == on ]] && rm_want=1
+on_host "xcrun simctl --set ~/$root/sims spawn cmux-ios-live-$slot defaults write com.apple.Accessibility ReduceMotionEnabled -bool $rm_bool; xcrun simctl --set ~/$root/sims spawn cmux-ios-live-$slot notifyutil -p com.apple.accessibility.reduce.motion.status" >/dev/null 2>&1 || true
+reduce_motion_read="$(on_host "xcrun simctl --set ~/$root/sims spawn cmux-ios-live-$slot defaults read com.apple.Accessibility ReduceMotionEnabled" 2>/dev/null | tr -d '[:space:]' || true)"
+[[ "${reduce_motion_read:-0}" == "$rm_want" ]] || die "the simulator's Reduce Motion reads '$reduce_motion_read', not $reduce_motion"
 
 launched=""
 for try in 1 2 3; do
@@ -153,10 +176,19 @@ done
 
 mkdir -p "$out"
 printf '%s\n' "$lines" >"$out/$name.log"
+# The app's own reading of what it ran with: a run at a Reduce Motion or text size it did not ask for is refused.
+app_host="$(grep -m1 'LISTBENCH-HOST' "$out/$name.log" || true)"
+app_reduce_motion="$(sed -n 's/.*reduceMotion=\([a-z]*\).*/\1/p' <<<"$app_host")"
+app_content_size="$(sed -n 's/.*contentSize=\([A-Za-z]*\).*/\1/p' <<<"$app_host")"
+app_refresh="$(sed -n 's/.*refreshHz=\([0-9]*\).*/\1/p' <<<"$app_host")"
 on_host "f=\$($docs); [ -n \"\$f\" ] && cat \"\${f%.log}.jsonl\"" >"$out/$name.jsonl" 2>/dev/null || true
 [[ -s "$out/$name.jsonl" ]] || rm -f "$out/$name.jsonl"
 load_after="$(on_host 'sysctl -n vm.loadavg' 2>/dev/null | tr -d '{}' | xargs || true)"
-printf '{"host": "%s", "slot": "%s", "contentSize": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$content_size_read" "$load_before" "$load_after" >"$out/$name.host.json"
+printf '{"host": "%s", "slot": "%s", "contentSize": "%s", "reduceMotion": "%s", "appContentSize": "%s", "appReduceMotion": "%s", "displayHz": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$content_size_read" "$reduce_motion" "$app_content_size" "$app_reduce_motion" "$app_refresh" "$load_before" "$load_after" >"$out/$name.host.json"
+if [[ -n "$app_host" ]]; then
+  [[ "$app_reduce_motion" == "$reduce_motion" ]] || die "the app ran with Reduce Motion $app_reduce_motion, not $reduce_motion: refused ($out/$name.host.json)"
+  [[ "$app_content_size" == "$app_size" ]] || die "the app ran at $app_content_size, not $app_size: refused ($out/$name.host.json)"
+fi
 "$live" shot "$out/$name.png" >/dev/null 2>&1 || echo "list-bench-ios: no screenshot came back" >&2
 if [[ -n "$sample" ]]; then
   for i in $(seq 1 60); do on_host "test -s ~/$root/list-bench-sample.log.rc" 2>/dev/null && break; sleep 5; done

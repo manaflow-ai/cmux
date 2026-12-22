@@ -51,6 +51,22 @@ class ListBenchContentSizeTests(unittest.TestCase):
             self.assertTrue(accepted.fullmatch(size), size)
         self.assertFalse(accepted.fullmatch("accessibility-small"))
 
+    def test_reduce_motion_is_pinned_read_back_and_checked_against_the_app(self) -> None:
+        # A slot left with Reduce Motion on: the Metal list drew no animation while the UIKit list did.
+        run = subprocess.run(["bash", str(SCRIPT), "--reduce-motion", "maybe"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("bad --reduce-motion maybe", run.stderr)
+        self.assertRegex(self.source, r"(?m)^video=0;.*\breduce_motion=off;")
+        write_at = self.source.index("defaults write com.apple.Accessibility ReduceMotionEnabled -bool $rm_bool")
+        check_at = self.source.index('[[ "${reduce_motion_read:-0}" == "$rm_want" ]] || die')
+        self.assertLess(write_at, check_at)
+        self.assertLess(check_at, self.source.index('hostsh "relaunch '))
+        self.assertIn('[[ "$app_reduce_motion" == "$reduce_motion" ]] || die', self.source)
+        self.assertIn('[[ "$app_content_size" == "$app_size" ]] || die', self.source)
+        line = next(l for l in self.source.splitlines() if "host.json" in l and l.startswith("printf"))
+        for field in ('"reduceMotion"', '"appReduceMotion"', '"appContentSize"', '"displayHz"'):
+            self.assertIn(field, line)
+
 
 if __name__ == "__main__":
     unittest.main()
