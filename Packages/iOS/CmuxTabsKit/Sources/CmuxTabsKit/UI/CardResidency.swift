@@ -210,8 +210,9 @@ struct GridCardView<Source: TabsDataSource>: View, Equatable {
         }
     }
 
+    // Experiment: never equal, so every grid body runs every card's body again.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.model == rhs.model && lhs.slot === rhs.slot && lhs.live === rhs.live
+        false
     }
 }
 
