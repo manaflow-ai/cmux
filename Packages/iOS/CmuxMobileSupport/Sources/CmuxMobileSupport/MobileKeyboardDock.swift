@@ -95,7 +95,7 @@ public final class MobileKeyboardDock: NSObject {
 
     /// What a finger does to the docked keyboard over a dock's view, for a view outside that view that
     /// sits on the same keyboard (a tab screen's bottom row over a chat page).
-    public enum Dismissal {
+    public enum Dismissal: Sendable {
         /// A drag over the shown keyboard began.
         case began
         /// The keyboard's top edge is this far (pt) below its docked place, under the finger.
@@ -105,13 +105,17 @@ public final class MobileKeyboardDock: NSObject {
         case ended(shown: Bool)
     }
 
-    private static var dismissalObservers: [(owner: () -> AnyObject?, handler: @MainActor (MobileKeyboardDock, UIWindow?, Dismissal) -> Void)] = []
+    /// Posted with every interactive dismissal a dock follows, in the notification center its tracker hears
+    /// the keyboard in, at once (so also inside the animation of ``Dismissal/ended(shown:)``).
+    public nonisolated static let dismissalNotification = Notification.Name("MobileKeyboardDock.dismissal")
+    private nonisolated static let dismissalKey = "dismissal", windowKey = "window"
 
-    /// Calls `handler` with every interactive dismissal any dock follows, and the window it is in, for as
-    /// long as `owner` lives.
-    public static func observeDismissals(_ owner: AnyObject, handler: @escaping @MainActor (MobileKeyboardDock, UIWindow?, Dismissal) -> Void) {
-        dismissalObservers.removeAll { $0.owner() == nil }
-        dismissalObservers.append((owner: { [weak owner] in owner }, handler: handler))
+    /// What a ``dismissalNotification`` says: the dock, the window the dismissal is in, and the dismissal.
+    public nonisolated static func dismissal(in notification: Notification) -> (dock: MobileKeyboardDock, window: UIWindow, dismissal: Dismissal)? {
+        guard let dock = notification.object as? MobileKeyboardDock,
+              let window = notification.userInfo?[windowKey] as? UIWindow,
+              let dismissal = notification.userInfo?[dismissalKey] as? Dismissal else { return nil }
+        return (dock, window, dismissal)
     }
 
     /// A dismissal was announced (`began`) and has not ended.
@@ -129,7 +133,9 @@ public final class MobileKeyboardDock: NSObject {
             guard announced else { return }
             announced = false
         }
-        for observer in Self.dismissalObservers where observer.owner() != nil { observer.handler(self, announcedWindow, dismissal) }
+        guard let announcedWindow else { return }
+        keyboard.notificationCenter.post(name: Self.dismissalNotification, object: self,
+                                         userInfo: [Self.windowKey: announcedWindow, Self.dismissalKey: dismissal])
     }
 
     /// - Parameters:

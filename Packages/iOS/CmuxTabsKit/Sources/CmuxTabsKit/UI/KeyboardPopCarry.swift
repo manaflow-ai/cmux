@@ -43,11 +43,6 @@ final class KeyboardPopCarry {
             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.25)) { self.held = nil }
         }
         self.hold = hold
-        MobileKeyboardDock.observeDismissals(view) { [weak self] dock, window, dismissal in
-            guard let self, let window, window === self.view?.window else { return }
-            self.pullingDock = dock
-            self.dismissal(dismissal)
-        }
         guard observers.tokens.isEmpty else { return }
         let names = [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification]
         observers.tokens = names.map { name in
@@ -56,6 +51,15 @@ final class KeyboardPopCarry {
                 MainActor.assumeIsolated { self?.keyboardChanged(end: end) }
             }
         }
+        // No queue: it runs inside the dock's post, and so inside the animation of a drag's end.
+        observers.tokens.append(NotificationCenter.default.addObserver(forName: MobileKeyboardDock.dismissalNotification, object: nil, queue: nil) { [weak self] note in
+            guard let (dock, window, dismissal) = MobileKeyboardDock.dismissal(in: note) else { return }
+            MainActor.assumeIsolated { // main-proof: MobileKeyboardDock, on the main actor, posts it
+                guard let self, window === self.view?.window else { return }
+                self.pullingDock = dock
+                self.dismissal(dismissal)
+            }
+        })
     }
 
     /// The keyboard height to lay the screen out on, from SwiftUI's keyboard inset (`inset`).
