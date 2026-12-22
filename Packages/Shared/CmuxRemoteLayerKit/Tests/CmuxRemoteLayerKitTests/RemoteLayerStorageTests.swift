@@ -212,7 +212,8 @@ struct RemoteLayerStorageTests {
         var sent: [Message] = []
         surface.bind { sent.append($0) }
         surface.storage.flush()
-        #expect(sent.compactMap { if case .storageSet(let set) = $0 { set.changes } else { nil } } == [["zoom": 1]])
+        let saved: [[String: CmuxJSON]] = sent.compactMap { if case .storageSet(let set) = $0 { set.changes } else { nil } }
+        #expect(saved == [["zoom": 1]])
         surface.close()
     }
 
