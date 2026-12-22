@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.Headers
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -61,6 +62,21 @@ class IdentityPresenceTest {
         assertNull(presenceRequest("team-1", device, "offline-fixture", null).header("X-Cmux-Build-Space"))
         assertThrows(IllegalArgumentException::class.java) { presenceRequest("../team", device, "", null) }
         assertThrows(IllegalArgumentException::class.java) { presenceRequest("team", "device?x=1", "", null) }
+    }
+
+    @Test fun presenceRequiresASingleOfferedWebSocketSubprotocol() {
+        fun accepts(vararg selections: String): Boolean {
+            val headers = Headers.Builder()
+            for (selection in selections) headers.add("sec-websocket-protocol", selection)
+            return acceptsPresenceHandshake(headers.build())
+        }
+        assertTrue(accepts("cmux-mobile.v1"))
+        assertFalse(accepts())
+        assertFalse(accepts("cmux-mobile.v2"))
+        assertFalse(accepts("CMUX-MOBILE.V1"))
+        assertFalse(accepts("cmux-mobile.v2", "cmux-mobile.v1"))
+        assertFalse(accepts("cmux-mobile.v1", "cmux-mobile.v1"))
+        assertFalse(accepts("cmux-mobile.v1, cmux-mobile.v2"))
     }
 
     @Test fun successfulPingsCannotMaskAMissingHello() {

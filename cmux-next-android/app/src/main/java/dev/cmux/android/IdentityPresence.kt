@@ -16,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -98,7 +99,16 @@ internal class IdentityPresenceWatch(start: Long) {
     }
 }
 
-private const val PROTOCOL = "cmux-mobile.v1"
+private const val SUBPROTOCOL_HEADER = "Sec-WebSocket-Protocol"
+private val presenceProtocols = listOf("cmux-mobile.v1")
+
+// Presence requires a negotiated subprotocol. RFC 6455 §4.2.2 permits only one offered token.
+// A last-value lookup would silently accept a second, conflicting header.
+internal fun acceptsPresenceHandshake(headers: Headers): Boolean {
+    val selected = headers.values(SUBPROTOCOL_HEADER).singleOrNull() ?: return false
+    return selected in presenceProtocols
+}
+
 private const val MAX_FRAME = 1_048_576
 private val client by lazy {
     OkHttpClient.Builder()
@@ -112,7 +122,7 @@ internal fun presenceRequest(team: String, device: String, access: String, space
     // OkHttp upgrades this HTTPS request to WSS. Credentials stay out of the URL.
     return Request.Builder().url(IdentityServer.MOBILE.base + "/v1/teams/$team/signal?deviceId=$device")
         .header("Authorization", "Bearer $access")
-        .header("Sec-WebSocket-Protocol", PROTOCOL)
+        .header(SUBPROTOCOL_HEADER, presenceProtocols.joinToString(", "))
         .apply { space?.let { header("X-Cmux-Build-Space", it) } }.build()
 }
 
@@ -131,7 +141,7 @@ private class PresenceSocket : WebSocketListener() {
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
-        if (response.header("Sec-WebSocket-Protocol") == PROTOCOL) send(PresenceEvent.Open)
+        if (acceptsPresenceHandshake(response.headers)) send(PresenceEvent.Open)
         else events.close()
     }
 
