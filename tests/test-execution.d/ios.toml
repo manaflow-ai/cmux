@@ -56,11 +56,6 @@ path = "tests/test_ios_cmux_testflight.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_embedded_extensions.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_embedded_extensions.py"
-
-[[test]]
 path = "tests/test_ios_fast_sparse_keeps_test_fixtures.py"
 lane = "linux-guard"
 
