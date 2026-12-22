@@ -35,6 +35,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     /// The selection highlight's fill for a context menu's preview (`highlight(.selection)`): rows draw their own.
     var drawsOwnSelection = true
+    /// The host turns a working row's spinner itself (`WorkspacesMetalSpinners`): the row draws an invisible mark
+    /// tagged `spinnerTag` where the dots go, and nothing timed. Set before the first layout.
+    var hostsSpinners = false
+    static var spinnerTag: ListTag { "spinner" }
 
     @MainActor init() {
         var palettes: [Int: Palette] = [:]
@@ -329,8 +333,12 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         case .working:
             // `CmuxSpinner(role: .thinking).controlSize(.mini)`: the dots style, 10 pt, moving only while on screen.
             let side: CGFloat = 10
-            builder.dots(in: CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side), color: palette.spinner,
-                         opacity: glyph, tag: "mark")
+            let box = CGRect(x: markX - side / 2, y: markY - side / 2, width: side, height: side)
+            if hostsSpinners {
+                builder.rect(box, fill: palette.spinner, opacity: 0, tag: Self.spinnerTag)
+            } else {
+                builder.dots(in: box, color: palette.spinner, opacity: glyph, tag: "mark")
+            }
         case let .color(stored):
             if let swatch = Self.swatch(stored, dark: context.appearance.isDark) {
                 let w = type.doneDisc / 2, h = type.doneDisc * 2
