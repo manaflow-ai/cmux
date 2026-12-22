@@ -19,6 +19,8 @@ public final class RemoteLayerPaneView: NSView {
     /// What the helper's first responder is (does it take text, where is its caret).
     var textState = RemoteLayerMessage.TextState(accepts: false)
     let accessibility = RemoteLayerAccessibilityMirror()
+    /// The helper's own element for its view (``ownElement`` says when assistive apps get it).
+    var helperElement: RemoteLayerRemoteElement?
     /// The helper's cursor over the pane.
     var cursor: NSCursor = .arrow
     var cursorName = RemoteLayerCursorName.arrow.rawValue
@@ -115,6 +117,7 @@ public final class RemoteLayerPaneView: NSView {
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
+            helperElement = nil
             accessibility.update([], in: self)
             pictureSize = nil
             awaitedFence = nil
@@ -272,6 +275,14 @@ public final class RemoteLayerPaneView: NSView {
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
     }
 
+    /// An assistive app is about to read the elements of a pane that is not seen, which gets no geometry as it moves:
+    /// they answer with their places on screen.
+    func placeWhileHidden() {
+        guard session?.surfaceHidden == true, let geometry = currentGeometry(), geometry != lastGeometry else { return }
+        lastGeometry = geometry
+        session?.sendState(.geometry(geometry))
+    }
+
     func reportActivation() {
         let active = isActive
         guard active != lastActive else { return }
@@ -314,6 +325,7 @@ public final class RemoteLayerPaneView: NSView {
         reportGeometry()
         reportActivation()
         session?.sendHelloIfReady()
+        session?.offerAccessibilityHost()
     }
 
     /// The window moved to a screen of another scale.
@@ -378,16 +390,6 @@ public final class RemoteLayerPaneView: NSView {
     var pixelSize: (width: Int, height: Int) {
         let scale = max(window?.backingScaleFactor ?? 1, 1)
         return (Int((bounds.width * scale).rounded(.up)), Int((bounds.height * scale).rounded(.up)))
-    }
-
-    // MARK: Accessibility
-
-    public override func accessibilityChildren() -> [Any]? {
-        accessibility.children(of: self)
-    }
-
-    public override func accessibilityLabel() -> String? {
-        session?.tabTitle
     }
 
     static let noActions: [String: any CAAction] = [

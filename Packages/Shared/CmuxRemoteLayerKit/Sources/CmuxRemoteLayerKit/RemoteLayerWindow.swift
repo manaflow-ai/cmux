@@ -20,6 +20,20 @@ public final class RemoteLayerApplication: NSApplication {
         return panes.first { $0.hostFocused } ?? panes.first
     }
 
+    /// The element with the keyboard, for an assistive app. AppKit asks a window of its own that is key, and tells a
+    /// field it is focused only if this names it. With cmux in the background there is no such window, and a field the
+    /// app had just focused read as not focused, where the same app in a window of its own says it is.
+    public override var accessibilityFocusedUIElement: Any? {
+        // main-proof: checked first
+        guard Thread.isMainThread, let pane = MainActor.assumeIsolated({ focusedPane }) else { return super.accessibilityFocusedUIElement }
+        return pane.accessibilityFocusedUIElement
+    }
+
+    /// The pane window with cmux's keyboard, unless a window of the helper's own (a panel) is key.
+    private var focusedPane: NSWindow? {
+        super.keyWindow == nil ? windows.first { ($0 as? RemoteLayerWindow)?.hostFocused == true } : nil
+    }
+
     /// Makes `app` the SDK's application when something made a plain `NSApplication` before the helper: an
     /// `NSHostingView` or a window made before ``RemoteLayerHelper/init(name:view:)`` makes one, and the helper then
     /// drew as an inactive app (gray selections, no caret blink, first clicks only activating) with nothing sent to no

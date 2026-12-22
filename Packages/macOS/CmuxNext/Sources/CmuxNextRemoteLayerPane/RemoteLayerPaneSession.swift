@@ -296,7 +296,9 @@ public final class RemoteLayerPaneSession {
         case .textState(let state): view.textState = state
         case .dragReply(let reply): view.dragReply(reply)
         case .accessibilityTree(let tree):
-            view.accessibility.update(tree.nodes, in: view)
+            view.accessibility.update(tree.nodes, stableIDs: tree.stableIDs == true, in: view)
+        case .accessibilityElement(let element): view.takeHelperElement(element, of: channel?.peerPID)
+        case .accessibilityFocus: view.focusForHelperElement()
         case .title(let title):
             self.title = title.text.isEmpty ? nil : title.text
             onTitle?(tabTitle)
@@ -323,6 +325,7 @@ public final class RemoteLayerPaneSession {
     private func show(context id: UInt32) {
         view.show(contextID: id)
         if phase == .starting, id != 0 { set(.running) }
+        offerAccessibilityHost()
     }
 
     func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {
