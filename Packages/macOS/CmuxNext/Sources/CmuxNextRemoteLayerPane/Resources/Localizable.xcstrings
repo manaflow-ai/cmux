@@ -7766,7 +7766,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ always gives them back to cmux, and a bar on the pane shows while the app has them. Stop Allowing on that bar turns this off."
+            "value": "%@ always gives them back to cmux. A bar on the pane shows while the app has them; Stop Allowing there turns this off."
           }
         },
         "ar": {

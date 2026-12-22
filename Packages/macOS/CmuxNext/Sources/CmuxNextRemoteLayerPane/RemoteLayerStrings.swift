@@ -126,7 +126,7 @@ nonisolated enum RemoteLayerStrings {
     }
     static func shortcutsWayOut(key: String) -> String {
         String(format: t("remoteLayer.shortcuts.wayOut",
-                         "%@ always gives them back to cmux, and a bar on the pane shows while the app has them. Stop Allowing on that bar turns this off."), key)
+                         "%@ always gives them back to cmux. A bar on the pane shows while the app has them; Stop Allowing there turns this off."), key)
     }
     static var shortcutsAllow: String { t("remoteLayer.shortcuts.allow", "Allow") }
     static func shortcutsWithHelper(_ name: String, key: String) -> String {
