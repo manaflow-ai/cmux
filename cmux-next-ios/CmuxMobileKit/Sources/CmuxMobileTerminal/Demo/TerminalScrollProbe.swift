@@ -111,6 +111,8 @@ public final class TerminalScrollProbe {
         /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
         /// it, where it belongs); nil with no thumb on screen.
         public var thumbOverBar: CGFloat?
+        /// The page is away from the prompt and Jump to bottom is not in the stack.
+        public var jumpRowMissing = false
         /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
         public var rebuilding = false
         /// How far rebuilds have moved the content under the page so far (points, summed).
@@ -186,6 +188,9 @@ public final class TerminalScrollProbe {
     private var topBounce = (frames: 0, pagePt: 0.0, shownPt: 0.0, bandPt: 0.0, thumbFrames: 0, thumbOverBarPt: -Double.infinity)
     /// The page at rest at the first row: how many times it came to rest there (20 frames in a row), and the frames it stayed.
     private var firstRow = (rests: 0, restFrames: 0, run: 0)
+    /// Frames without Jump to bottom on a page away from the prompt, past the first 30 in a row
+    /// (SwiftUI says a show a frame or two after the screen decided it).
+    private var jumpRowMissing = (frames: 0, run: 0)
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
@@ -614,6 +619,8 @@ public final class TerminalScrollProbe {
         } else {
             firstRow.run = 0
         }
+        jumpRowMissing.run = sample.jumpRowMissing ? jumpRowMissing.run + 1 : 0
+        if jumpRowMissing.run > 30 { jumpRowMissing.frames += 1 }
         if sample.legibleTop < 0 {
             topBounce.frames += 1
             topBounce.pagePt = max(topBounce.pagePt, Double(-sample.legibleTop))
@@ -1061,6 +1068,7 @@ public final class TerminalScrollProbe {
                               "bandPt": tenth(topBounce.bandPt), "thumbFrames": topBounce.thumbFrames,
                               "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
+                "jumpRowMissingFrames": jumpRowMissing.frames,
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }

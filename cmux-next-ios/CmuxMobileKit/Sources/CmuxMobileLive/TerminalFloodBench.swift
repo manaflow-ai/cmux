@@ -97,12 +97,12 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchHold 1` (with `-CmuxMobileFloodBenchScroll touch`): the label
 ///   `flood-bench.hold` shows once output waited for a reader near the oldest rows of a full copy,
 ///   and reads `first row` once the page came to rest on the oldest itself.
-/// - `-CmuxMobileFloodBenchButtons 1` (agent, with a history): three buttons above the page, for a
+/// - `-CmuxMobileFloodBenchButtons 1` (agent, with a history): four buttons above the page, for a
 ///   UI test: `flood-bench.key` types one letter as the software keyboard does, `flood-bench.send`
 ///   is the composer's Send of a draft (the fake Mac says it pastes drafts itself, as the daemon
 ///   does: `send-expect-agent-v1`), `flood-bench.clear` is the page menu's Clear. The fake Mac
 ///   answers that as the daemon does: the screen's rows scrolled away and the scrollback erased,
-///   in the attached view's output.
+///   in the attached view's output. `flood-bench.row` hides Jump to bottom and shows it in one step.
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -169,6 +169,7 @@ public struct TerminalFloodBenchRoot: View {
                     Button("Key") { bench.tapKey() }.accessibilityIdentifier("flood-bench.key")
                     Button("Send") { bench.sendDraft() }.accessibilityIdentifier("flood-bench.send")
                     Button("Clear") { bench.model.clearScreenAndScrollback() }.accessibilityIdentifier("flood-bench.clear")
+                    Button("Row") { bench.model.hideAndShowJumpRow() }.accessibilityIdentifier("flood-bench.row")
                 }
                 .frame(height: 44)
                 .padding(.leading, 16)

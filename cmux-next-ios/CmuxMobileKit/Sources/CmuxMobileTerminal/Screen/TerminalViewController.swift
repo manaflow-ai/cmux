@@ -549,6 +549,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
         sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
         sample.topLift = topBounceLift
+        sample.jumpRowMissing = model.isScrolledUp && !jumpRowShown && !model.isTUI
         if let thumb = scrollProbeThumb, thumb.alpha > 0.01, !thumb.isHidden {
             sample.thumbOverBar = chromeTop - (scrollView.convert(thumb.frame.origin, to: view).y - topBounceLift)
         }
@@ -4811,6 +4812,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         setScrollButton(visible: scrollButtonVisibility.update(
             offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
     }
+
+    #if DEBUG
+    /// The row hidden and shown in one step, as by a page a rebuild clamps to its end and moves back.
+    func hideAndShowJumpRow() {
+        setScrollButton(visible: false)
+        placeScrollButton()
+        probeNote("jump row hidden and shown in one step (scrolled up \(model.isScrolledUp), row shown \(jumpRowShown))")
+    }
+    #endif
 
     private func setScrollButton(visible requested: Bool) {
         // Following (a Jump to bottom tap, typing) hides the row at once,

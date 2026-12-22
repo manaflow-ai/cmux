@@ -584,7 +584,40 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         // rows drops output the fake Mac counted, and it waits for as many bytes more.)
         XCTAssertGreaterThanOrEqual(sum("reader-drained."), 3, "held output was not fed to its end after the key, the Send and the Clear: \(counters)")
         XCTAssertEqual(sum("reader-drain-late."), 0, "held output was not on screen in time: \(counters)")
+        XCTAssertEqual(scroll["jumpRowMissingFrames"] as? Int, 0, "frames without Jump to bottom on a page away from the prompt")
         XCTAssertNotNil(echoMax, "the key's echo was never on screen")
+    }
+
+    /// A reader on the oldest rows of a full copy had no Jump to bottom for the 20 s they stayed (a
+    /// run of the test above): a page that is clamped to its end and moved back in one step hides the
+    /// row and shows it again, and the row heard only that nothing had changed. It stayed away until
+    /// the page was back at the prompt.
+    @MainActor
+    func testJumpToBottomStaysWithAReaderWhenItIsHiddenAndShownInOneStep() throws {
+        let app = XCUIApplication()
+        app.launchArguments += Self.fullCopyArguments(seconds: 40) + ["-CmuxMobileFloodBenchButtons", "1"]
+        app.launch()
+        defer { app.terminate() }
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after a scroll up")
+        for time in 1...3 {
+            app.buttons["flood-bench.row"].tap()
+            hold(1)
+            XCTAssertTrue(jump.exists, "Jump to bottom did not come back (time \(time))")
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "jump-row-hidden-and-shown"
+        shot.lifetime = .keepAlways
+        add(shot)
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "Jump to bottom still shows after its tap")
     }
 
     /// A long session whose agent streams 120 rows a second, for a reader who goes to where the phone's copy is full.
@@ -718,6 +751,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThan(fetches.last?["omitted"] as? Int ?? 0, 20000, "the Mac did not hold far more rows than the phone's copy: \(fetches.last ?? [:])")
         XCTAssertLessThanOrEqual(over.count, 2, "\(over.count) fetches asked for more rows than the phone's copy holds (\(held)): fetch after fetch at its limit, asked \(over.compactMap { $0["asked"] as? Int }), replays of \(over.compactMap { $0["bytes"] as? Int }) bytes")
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+        XCTAssertEqual(scroll["jumpRowMissingFrames"] as? Int, 0, "frames without Jump to bottom on a page away from the prompt: \(timeline.filter { $0.contains("jump to bottom") })")
         let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
         XCTAssertFalse(phases.keys.filter { $0.hasPrefix("reading") }.isEmpty, "the page was never at rest above the prompt: \(phases.keys.sorted())")
