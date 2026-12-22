@@ -108,6 +108,7 @@ struct SidebarMetalRenderParityTests {
             print("METALCOUNTERS {\"state\":\"\(name)\",\"rows\":\(metalList.counters.rowsDrawn),\"rects\":\(metalList.counters.rects),\"texts\":\(metalList.counters.texts),\"pictures\":\(metalList.counters.pictures),\"spinners\":\(metalList.counters.spinners),\"dropped\":\(metalList.counters.dropped)}")
         }
         if state.name == "groups", !state.dark { Self.dumpTrees(old: old, metal: metal) }
+        if state.name.hasPrefix("fold") { Self.dumpTop(old, "old", name); Self.dumpTop(metal, "metal", name) }
         #expect(diff.max < 256)
     }
 
@@ -122,6 +123,29 @@ struct SidebarMetalRenderParityTests {
         SidebarMetalList.settle(template)
         print("METALTREE metal template=\(type(of: template)) frame=\(template.frame) superview=\(String(describing: template.superview.map { type(of: $0) })) window=\(template.window != nil)")
         dump(template.layer, "metal", 0)
+    }
+
+    /// What draws over the top rows on each list (`METALTOP` lines): the Metal frame's rows there, ghosts included, and
+    /// every shown layer of the list's own over them.
+    static func dumpTop(_ run: Run, _ side: String, _ name: String) {
+        let band = CGRect(x: 0, y: 0, width: run.list.bounds.width, height: 80)
+        if let frame = run.list.metal?.view.engine.lastFrame {
+            for row in frame.rows where row.origin.y < band.maxY {
+                print("METALTOP \(name) \(side) frame id=\(row.id) index=\(row.index.map(String.init) ?? "ghost") y=\(row.origin.y) op=\(row.opacity) items=\(row.display.items.count) under=\(row.under.count)")
+            }
+        }
+        func walk(_ layer: CALayer, _ depth: Int) {
+            guard !layer.isHidden, layer.opacity > 0, depth < 4 else { return }
+            let frame = run.list.layer.map { layer.convert(layer.bounds, to: $0) } ?? layer.frame
+            guard frame.intersects(band) else { return }
+            let view = layer.delegate as? NSView
+            if layer.backgroundColor != nil || layer.contents != nil || view is SidebarRowView {
+                print("METALTOP \(name) \(side) layer \(String(repeating: " ", count: depth))\(type(of: layer)) view=\(view.map { "\(type(of: $0))" } ?? "-") frame=\(frame) op=\(layer.opacity) bg=\(layer.backgroundColor.map { "\($0.components ?? [])" } ?? "-")")
+            }
+            for child in layer.sublayers ?? [] { walk(child, depth + 1) }
+        }
+        if let layer = run.list.layer { walk(layer, 0) }
+        print("METALTOP \(name) \(side) keys rowViews=\(run.list.rowViews.keys.map { "\($0)" }.sorted()) selected=\(String(describing: run.list.selectedRowKey)) stuck=\(String(describing: run.list.stuckHeader?.key))")
     }
 
     static func dump(_ layer: CALayer?, _ side: String, _ depth: Int) {
