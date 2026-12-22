@@ -113,7 +113,9 @@ import UIKit
         defer { window.isHidden = true }
         for id in ["a", "b", "a"] {
             model.show(id)
-            let web = try #require(source.browser(try #require(model.shownTab)) as? BrowserTabModel).webView
+            let tab = try #require(model.shownTab)
+            let page = try #require(source.browser(tab) as? BrowserTabModel)
+            let web = page.webView
             try await settle { web.window === window }
             #expect(web.window === window, "\(id) is on screen")
         }
