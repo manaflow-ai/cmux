@@ -55,12 +55,14 @@ extension SidebarMetalList {
         return hasher.finalize()
     }
 
-    /// The held rows' marks a gesture paints with no apply (`configure`): the hover pill, which a held drag turns off (1),
-    /// and the drop-target fill of a held drag's or a document's target (2). `flush` lays out the rows whose marks
-    /// changed, not every row: in the list inputs, each new drop target laid out every row on screen.
+    /// The held rows' marks a gesture paints with no apply (`configure`, `syncRowStates`): the hover pill, which a held
+    /// drag turns off (1), the drop-target fill of a held drag's or a document's target (2), and the selection (4).
+    /// `flush` lays out the rows whose marks changed, not every row: in the list inputs, each new drop target laid out
+    /// every row on screen.
     func rowMarks(_ list: SidebarListView) -> [SidebarRowKey: UInt8] {
         var marks: [SidebarRowKey: UInt8] = [:]
         if let hovered = list.hoveredKey, list.drag == nil { marks[hovered] = 1 }
+        if let selected = list.selectedRowKey { marks[selected, default: 0] |= 4 }
         guard list.drag != nil || list.external != nil else { return marks }
         let layout = list.displayed
         for row in layout.rows[held.rows.clamped(to: 0..<layout.rows.count)] {

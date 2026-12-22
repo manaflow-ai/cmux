@@ -196,7 +196,9 @@ final class SidebarMetalList {
         schedule()
     }
 
-    /// Row states the list pushes to its views at once (`syncRowStates`): every drawn row again.
+    /// Row states the list pushes to its views at once (`syncRowStates`, the end of every pointer gesture): the rows
+    /// whose state changed. Every row on screen laid out again cost the fling over the list a frame of each row's
+    /// layout (n50 over-list fling on cmux19: main thread 27 ms in that frame, CPU p95 old 21.1 ms, Metal 28.3).
     func statesChanged() {
         statesDirty = true
         schedule()
@@ -286,11 +288,11 @@ final class SidebarMetalList {
             applySnapshot(list, animated: animated)
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
-        let statesDirtyNow = statesDirty
         var all = contentDirty
         var ids = Set(changedRows.map(SidebarMetalRow.id))
         if statesDirty {
-            ids.formUnion(engine.lastFrame.rows.map(\.id))
+            // `syncRowStates`: the rows whose selection, on-screen or drop marks changed (`rereadRows`, `rowMarks`).
+            reread = true
             for key in hidden.symmetricDifference(lastHidden) { ids.insert(SidebarMetalRow.id(key)) }
         }
         let marks = rowMarks(list)
@@ -304,7 +306,7 @@ final class SidebarMetalList {
         reread = false
         statesDirty = false
         changedRows.removeAll()
-        if all || statesDirtyNow {
+        if all {
             looks.removeAll()
             lineLooks.removeAll()
         }

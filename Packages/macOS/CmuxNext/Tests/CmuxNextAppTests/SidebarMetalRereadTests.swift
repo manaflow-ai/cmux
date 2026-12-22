@@ -53,6 +53,50 @@ struct SidebarMetalRereadTests {
         print("METALREREAD visible=\(visible) headers=\(visibleHeaders) unchanged=\(unchanged) renamed=\(renamed)")
     }
 
+    /// The end of a pointer gesture (`syncRowStates`) lays out only the rows whose state changed: none but the rows with
+    /// no inputs when nothing did, and the row a multi-selection added, drawn as a list with nothing kept draws it.
+    /// Regression: it laid out every row on screen, a frame of every row's layout in the fling over the list (n50
+    /// over-list fling on cmux19: main thread 27 ms in that frame, CPU p95 old 21.1 ms, Metal 28.3).
+    @Test func aGesturesEndLaysOutOnlyTheRowsWhoseStateChanged() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        func frame() -> Data? {
+            metal.flush()
+            return metal.view.surface.renderImage().flatMap { $0.dataProvider?.data as Data? }
+        }
+        let first = try #require(frame(), "the Metal list rendered no frame")
+        let visible = metal.view.engine.lastFrame.rows.count
+        let headers = metal.view.engine.lastFrame.rows.filter { !$0.id.hasPrefix("w:") && !$0.id.hasPrefix("g:") }.count
+
+        var before = metal.view.engine.counters.rowsLaidOut
+        run.list.syncRowStates()
+        let same = try #require(frame(), "no frame after the gesture's end")
+        let unchanged = metal.view.engine.counters.rowsLaidOut - before
+        #expect(unchanged <= headers, "a gesture's end with no change laid out \(unchanged) of \(visible) rows (\(headers) headers)")
+        #expect(same == first, "a gesture's end with no change drew the list differently")
+
+        // A multi-selection (a command-click): its secondary fill reaches the Metal list only through `syncRowStates`.
+        let w5 = WorkspaceID("w5"), w7 = WorkspaceID("w7")
+        run.list.selectedRowKey = .workspace(w5)
+        run.list.model.selection = [w5]
+        _ = try #require(frame(), "no frame with w5 selected")
+        before = metal.view.engine.counters.rowsLaidOut
+        run.list.model.selection = [w5, w7]
+        run.list.syncRowStates()
+        let added = try #require(frame(), "no frame with w7 added to the selection")
+        let moved = metal.view.engine.counters.rowsLaidOut - before
+        print("METALSTATES visible=\(visible) headers=\(headers) unchanged=\(unchanged) added=\(moved)")
+        #expect(moved >= 1, "the row the selection added did not lay out again")
+        #expect(moved <= headers + 1, "adding one row to the selection laid out \(moved) of \(visible) rows (\(headers) headers)")
+
+        metal.looks.removeAll()
+        metal.lineLooks.removeAll()
+        metal.view.engine.invalidateAllRows()
+        let fresh = try #require(frame(), "no frame with nothing kept")
+        #expect(fresh == added, "the selection after the gesture's end does not draw as a list with nothing kept draws it")
+    }
+
     /// A group header lays out again when what it shows of its members changes, not on every member's tick.
     /// Regression: every apply laid out every header on screen (n500 stream CPU p95 old 3.6 ms, Metal 14.0 on cmux19).
     @Test func aMemberTickLaysOutOnlyTheHeaderItChanges() throws {
