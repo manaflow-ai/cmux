@@ -229,7 +229,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onOpenMachineFile: (@MainActor (String, Int?) async -> Bool)?
     /// Opens a turn's local web page in a browser tab beside the agent; `onOpenMachinePreview` opens a remote chat's loopback preview.
     @ObservationIgnored public var onOpenPreview: (@MainActor (URL) -> Bool)?
-    @ObservationIgnored public var onOpenMachinePreview: (@MainActor (URL) -> Bool)?
+    @ObservationIgnored public var onOpenMachinePreview: (@MainActor (URL) async -> Bool)?
     /// Opens an authenticated Cloud preview for this chat's machine.
     @ObservationIgnored public var onOpenCloudPreview: (@MainActor (Int) async throws -> Bool)?
     /// Reads the Mac-local Cloud repository catalog through the local cmux daemon frame protocol.
@@ -899,7 +899,7 @@ public final class AgentPaneModel {
         case .openFile(let path, let target): return await openFile(path, target: target)
         case .quickDismiss, .quickSetOnTop, .quickSetCollapsed, .quickFloatingState, .quickContext, .quickOpenInWindow, .quickStartInBackground:
             return await quick?.respond(to: request, in: self) ?? Self.unsupported(String(describing: request))
-        case .openPreview(let url): return AgentPaneMachinePreview.open(url, in: self)
+        case .openPreview(let url): return await openPreview(url)
         case .openCloudPreview(let port):
             guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             guard let onOpenCloudPreview else { return Self.unsupported("cloud.preview.open") }
@@ -960,6 +960,14 @@ public final class AgentPaneModel {
         }
     }
 
+    func openPreview(_ url: URL) async -> [String: Any] {
+        guard url.isAgentPanePreview, !chatIsElsewhere || (remoteChat && onOpenMachinePreview != nil) else {
+            return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+        }
+        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        let opened = chatIsElsewhere ? (await onOpenMachinePreview?(url) ?? false) : (onOpenPreview?(url) ?? false)
+        return opened ? AgentPaneReply.success() : AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+    }
     /// Leaves the New Tab page in place (e.g. onboarding replay promoting the composer into a chat).
     public func leaveNewTab() { newTab = nil }
 

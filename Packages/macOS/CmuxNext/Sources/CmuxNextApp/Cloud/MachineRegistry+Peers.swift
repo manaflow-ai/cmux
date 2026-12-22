@@ -18,34 +18,31 @@ extension MachineRegistry {
         return sshMachine(named: [wanted])?.machineID ?? servers.first { matches([$0.name]) }?.machineID
     }
 
-    /// The non-local daemon of an acpmux peer whose name matches a registered SSH/Cloud machine.
-    func peerDaemon(peer: String) -> DaemonService? { machineID(peer: peer).flatMap { daemon(machine: $0) }.flatMap { $0.isLocal ? nil : $0 } }
-
-    /// The non-local daemon for chat tab `chat` on `machine` (remote tree or matched acpmux peer).
+    /// Resolves a peer strictly by canonical route identity (never sidebar labels), failing closed on ambiguity.
+    func canonicalPeerMachineID(peer: String) -> String? {
+        let sshIDs = ssh.map { ($0.machineID, [$0.host.destination.host, $0.host.destination.displayName]) }
+        let serverIDs: [(String, [String])] = servers.compactMap { s in
+            switch s.reach.route { case .unix: nil; case .ssh(let h): (s.machineID, [h.destination.host, h.destination.displayName, s.reach.hostID, s.reach.installID]); case .overlay: (s.machineID, [s.reach.hostID, s.reach.installID]) }
+        }
+        return AgentPeerGitRoute.uniqueMatch(peer: peer, candidates: sshIDs + serverIDs)
+    }
+    func peerDaemon(peer: String) -> DaemonService? { canonicalPeerMachineID(peer: peer).flatMap { daemon(machine: $0) }.flatMap { $0.isLocal ? nil : $0 } }
     func remoteDaemon(forChat chat: String, machine: String, tabs: AgentTabStore) -> DaemonService? {
         guard let id = tabs.remoteMachineID(of: chat, machine: machine) else { return nil }
         return daemon(machine: id).flatMap { $0.isLocal ? nil : $0 } ?? tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))).flatMap { $0.isLocal ? nil : $0 }
     }
-
-    /// Git/diff link for `tab`: local, remote-tree/peer daemon, or nil (refused; never local fallback).
     func gitLink(for tab: TabModel, tabs: AgentTabStore, agentGit: AgentPaneGitLinks) -> AgentPaneGitLink? {
         guard let record = tab.agentSession else { return agentGit.local }
         let listed = daemon(forTab: tab), peer = tabs.peerName(of: tab.id, machine: listed.machineID)
-        switch AgentPeerGitRoute.resolve(hostKind: tabs.hostKind(record, listedHere: listed.isLocal), peer: peer) {
-        case .local: return agentGit.local
-        case .remoteTree: return ((try? agentDaemon(forTab: tab)) ?? peer.flatMap { peerDaemon(peer: $0) }).map { agentGit.link(for: $0) }
-        case .peer(let name): return peerDaemon(peer: name).map { agentGit.link(for: $0) }
-        }
+        switch AgentPeerGitRoute.resolve(hostKind: tabs.hostKind(record, listedHere: listed.isLocal), peer: peer) { case .local: return agentGit.local; case .remoteTree: return ((try? agentDaemon(forTab: tab)) ?? peer.flatMap { peerDaemon(peer: $0) }).map { agentGit.link(for: $0) }; case .peer(let name): return peerDaemon(peer: name).map { agentGit.link(for: $0) } }
     }
-
-    private static func normalizeHost(_ name: String) -> String { let s = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(); return s.hasSuffix(".") ? String(s.dropLast()) : s }
     func sshMachine(named names: [String]) -> SSHMachineSession? {
-        let wanted = Set(names.map(Self.normalizeHost).filter { !$0.isEmpty }); guard !wanted.isEmpty else { return nil }
-        return ssh.first { [$0.host.destination.host, $0.host.destination.displayName, $0.host.label].contains { wanted.contains(Self.normalizeHost($0)) } }
+        let wanted = Set(names.map(AgentPeerGitRoute.normalizeIdentity).filter { !$0.isEmpty }); guard !wanted.isEmpty else { return nil }
+        return ssh.first { [$0.host.destination.host, $0.host.destination.displayName, $0.host.label].contains { wanted.contains(AgentPeerGitRoute.normalizeIdentity($0)) } }
     }
     func sshMachine(routeNames names: [String]) -> SSHMachineSession? {
-        let wanted = Set(names.map(Self.normalizeHost).filter { !$0.isEmpty }); guard !wanted.isEmpty else { return nil }
-        return ssh.first { [$0.host.destination.host, $0.host.destination.displayName].contains { wanted.contains(Self.normalizeHost($0)) } }
+        let wanted = Set(names.map(AgentPeerGitRoute.normalizeIdentity).filter { !$0.isEmpty }); guard !wanted.isEmpty else { return nil }
+        return ssh.first { [$0.host.destination.host, $0.host.destination.displayName].contains { wanted.contains(AgentPeerGitRoute.normalizeIdentity($0)) } }
     }
 
     /// The other machines whose agent chats the sidebar's Priority view ranks: each reachable

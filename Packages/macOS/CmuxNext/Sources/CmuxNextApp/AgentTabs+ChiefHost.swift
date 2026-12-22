@@ -15,7 +15,7 @@ extension AgentTabStore {
         if let s = session(of: scoped.key, machine: scoped.machine), let p = machineLink.events.peerOf(s), !p.isEmpty { return p }
         return views[scoped]?.model.remotePeer.flatMap { $0.isEmpty ? nil : $0 }
     }
-    /// Remote machine ID for `key`: its remote daemon, or its acpmux peer via ``MachineRegistry/machineID(peer:)``.
+    /// Remote machine ID for `key`: its remote daemon, or its acpmux peer via canonical route identity.
     func remoteMachineID(of key: String, machine: String? = nil) -> String? {
         let scoped = tabKey(key, machine: machine); guard let (record, _) = record(for: scoped), let daemon = daemon(for: scoped) else { return nil }
         if !daemon.isLocal, hostKind(record, listedHere: false) == .remote { return daemon.machineID }

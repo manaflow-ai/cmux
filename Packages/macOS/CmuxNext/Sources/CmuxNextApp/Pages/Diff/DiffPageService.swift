@@ -101,6 +101,7 @@ final class DiffPageService: InternalPageProvider {
         guard services.locateTab(model: tab) != nil else { return nil }
         return services.machines.gitLink(for: tab, tabs: services.agentTabs, agentGit: services.agentGit)
     }
+    private func remoteDaemon(for link: AgentPaneGitLink?) -> DaemonService? { link.flatMap { $0.isLocal ? nil : services.machines.daemon(machine: $0.machineID).flatMap { $0.isLocal ? nil : $0 } } }
 
     init(services: AppServices, runtime: DiffPageRuntime? = nil, recents: DiffRecents? = nil, stores: DiffPageStores? = nil) {
         self.services = services
@@ -148,7 +149,7 @@ final class DiffPageService: InternalPageProvider {
         guard let repository = await tabRuntime.repository(at: folder) else { throw .notRepository }
         let chat = DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services))
         return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: tabRuntime,
-                    in: pane, focus: focus, chat: chat, created: created, failed: failed)
+                    in: pane, focus: focus, on: remoteDaemon(for: link), chat: chat, created: created, failed: failed)
     }
 
     /// Whether an open from a pane on the machine of `link` reads there. A selected chat's diff
@@ -310,9 +311,9 @@ final class DiffPageService: InternalPageProvider {
     /// A store tab came back on `route` (Reopen Closed, relaunch): it shows what that names, read again with its view.
     func restore(_ route: String, for key: String) {
         guard tabs[key] == nil else { return }
-        let restored = DiffTabRoute(route), link = restored?.machineID.flatMap { services.machines.daemon(machine: $0) }.flatMap { $0.isLocal ? nil : services.agentGit.link(for: $0) }
+        let restored = DiffTabRoute(route), daemon = restored?.machineID.flatMap { services.machines.daemon(machine: $0) }.flatMap { $0.isLocal ? nil : $0 }, link = daemon.map { services.agentGit.link(for: $0) }
         tabs[key] = Tab(repository: restored?.repository(reachable: link != nil), source: .default, gitLink: link ?? services.agentGit.local,
-                        runtime: runtime(for: link ?? services.agentGit.local), route: restored)
+                        runtime: runtime(for: link ?? services.agentGit.local), machine: daemon, route: restored)
     }
     func title(forRoute route: String) -> String? { DiffTabRoute(route)?.title }
 
@@ -373,12 +374,11 @@ final class DiffPageService: InternalPageProvider {
     /// A tab opens where a page's file link opens (``LinkOpener``, from the diff tab's pane), on
     /// ``filePage(for:line:)``; the editor app goes through `file.open`, Finder through the reveal.
     /// False when nothing opened (the page then says so).
-    fileprivate func openFile(_ file: URL, line: Int?, target: DiffFileTarget, from key: String) -> Bool {
+    func openFile(_ file: URL, line: Int?, target: DiffFileTarget, from key: String) -> Bool {
         guard let pane = services.linkOpener.source(tab: key) else { return false }
-        // A Cloud workspace's repository (#25581): the file's page reads it there. The provider
-        // sends only `.tab` for one.
-        if let machine = tabs[key]?.machine ?? tabs[key]?.gitLink.flatMap({ $0.isLocal ? nil : services.machines.daemon(machine: $0.machineID) }) {
-            guard target == .tab else { return false }
+        // Remote/peer diff tabs fail closed when their remote daemon is unavailable; never fall through locally.
+        if tabs[key]?.gitLink?.isLocal == false || tabs[key]?.machine != nil {
+            guard target == .tab, let machine = tabs[key]?.machine ?? remoteDaemon(for: tabs[key]?.gitLink), !machine.isLocal else { return false }
             return services.linkOpener.openFile(file, on: machine, from: pane, at: line.map { FilePosition(line: $0) })
         }
         switch target {
@@ -416,7 +416,7 @@ final class DiffPageService: InternalPageProvider {
         let chat = tab.route?.isChatPatch == true && lost == nil // a lost one takes a dropped folder like any empty tab
         let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0) } ?? diffGit
         let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
-                                        stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat, lost: lost)
+                                        stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost)
         let native = AppPageNativeProvider(services: services, page: .diff)
         // The page keeps its annotations of selected code until its send dock sends them (ViewerSendPageProvider).
         let send = services.agentTabs.paneShared.viewerAnnotations.map {
