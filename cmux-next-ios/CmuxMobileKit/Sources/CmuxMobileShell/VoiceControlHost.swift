@@ -19,24 +19,33 @@ struct VoiceControlHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: installed, initial: true) { _, on in
-                control.endOtherAudio = endOtherAudio
-                control.openMicrophoneSettings = {
-                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                    UIApplication.shared.open(url)
-                }
-                VoiceControlLauncher.shared.handler = on ? { [control] in control.toggle() } : nil
-                control.install(on ? ShellVoiceNavigator(shell: shell) : nil, listener: on ? VoiceListeners.make : nil)
-                if on, VoiceListeners.startsAtLaunch { control.start() }
-            }
-            .onChange(of: scenePhase, initial: true) { _, phase in control.set(.background, phase == .background) }
+            .onChange(of: installed, initial: true) { _, on in install(on) }
+            .onChange(of: scenePhase, initial: true) { (_, phase: ScenePhase) in control.set(.background, phase == .background) }
             .onChange(of: NotificationRouter.shared.appLocked, initial: true) { _, locked in control.set(.locked, locked) }
             .onChange(of: control.isOn, initial: true) { _, on in bar.show(on, control: control) }
-            .onDisappear {
-                VoiceControlLauncher.shared.handler = nil
-                control.install(nil, listener: nil)
-                bar.show(false, control: control)
-            }
+            .onDisappear { leave() }
+    }
+
+    private func install(_ on: Bool) {
+        guard on else {
+            VoiceControlLauncher.shared.handler = nil
+            control.install(nil, listener: nil)
+            return
+        }
+        control.endOtherAudio = endOtherAudio
+        control.openMicrophoneSettings = {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url)
+        }
+        control.install(ShellVoiceNavigator(shell: shell), listener: { VoiceListeners.make() })
+        // Last: a start asked for before the shell was up (the Action Button, Siri) runs as this is set.
+        VoiceControlLauncher.shared.handler = { [control] in control.toggle() }
+        if VoiceListeners.startsAtLaunch { control.start() }
+    }
+
+    private func leave() {
+        install(false)
+        bar.show(false, control: control)
     }
 }
 

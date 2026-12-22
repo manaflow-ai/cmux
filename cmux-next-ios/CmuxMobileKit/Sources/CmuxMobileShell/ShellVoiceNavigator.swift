@@ -312,8 +312,7 @@ final class ShellVoiceNavigator: VoiceNavigating {
             return .done(Say.closed)
         case .showAgentChats: return source.openAgentChats() ? .done(Say.agentChats) : .unavailable(Say.notHere)
         case .searchTabs:
-            source.closeCovers()
-            source.openPalette(.tabs)
+            source.openTabSearch()
             return .done(Say.search)
         case .showChat: return source.show(chatFace: true) ? .done(Say.chat) : .unavailable(Say.notHere)
         case .showTerminal: return source.show(chatFace: false) ? .done(Say.terminal) : .unavailable(Say.notHere)

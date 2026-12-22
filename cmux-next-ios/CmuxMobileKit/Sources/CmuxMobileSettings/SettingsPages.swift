@@ -926,7 +926,9 @@ struct Acknowledgement: Sendable {
         #if DEBUG
         [Group(title: "Voice", items: [
             Acknowledgement("FluidAudio", "Apache 2.0", "Runs the speech model on this iPhone", "https://github.com/FluidInference/FluidAudio"),
-            Acknowledgement("Parakeet Realtime EOU", "NVIDIA Open Model License", "Speech recognition", "https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1"),
+            Acknowledgement("Parakeet Ultra", "CC BY 4.0", "Speech recognition", "https://huggingface.co/FluidInference/parakeet-ultra-coreml"),
+            Acknowledgement("Parakeet TDT v3", "CC BY 4.0", "Speech recognition", "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml"),
+            Acknowledgement("Silero VAD", "MIT", "Hears when speech starts and stops", "https://huggingface.co/FluidInference/silero-vad-coreml"),
         ])]
         #else
         []

@@ -53,6 +53,11 @@ extension WorkspaceTabsSource {
         gridRequest = shown
     }
 
+    public func openTabSearch() {
+        closeCovers()
+        openPalette(.tabs)
+    }
+
     /// Goes to a listed tab, with nothing of the workspace over it. False when it is not listed.
     @discardableResult public func goTo(tab id: String) -> Bool {
         guard tabs.contains(where: { $0.id == id }) else { return false }
