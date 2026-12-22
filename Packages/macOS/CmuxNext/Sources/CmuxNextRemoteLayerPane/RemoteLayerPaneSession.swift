@@ -49,7 +49,7 @@ public final class RemoteLayerPaneSession {
     public private(set) var contextID: UInt32 = 0
     public internal(set) var lastError: String?
     /// Why cmux ended the helper (a broken protocol, Force Quit): its end is then a crash whatever its exit status.
-    private var endedByCmux: String?
+    var endedByCmux: String?
     public private(set) var starts = 0
     public private(set) var exits: [String] = []
     /// The pane's view; one for every helper the session starts.
@@ -58,7 +58,7 @@ public final class RemoteLayerPaneSession {
     public var onTitle: ((String) -> Void)?
     /// The count the running helper shows on its tab and its Settings row (``RemoteLayerMessage/Badge``), 0 for none.
     /// It is the running helper's: it goes when the helper ends.
-    public private(set) var badge = 0
+    public internal(set) var badge = 0
     /// ``badge`` changed.
     public var onBadge: ((Int) -> Void)?
     /// The helper posted a notification (`title`, `body`): the app posts it as `cmux notify` does, on the tab. Never
@@ -211,24 +211,6 @@ public final class RemoteLayerPaneSession {
         set(source == nil ? .empty : .paused)
     }
 
-    /// Kills the helper (Force Quit on a hung helper, or the crash check). Its pid, or 0 when cmux does not own one.
-    @discardableResult
-    public func forceQuit() -> pid_t {
-        let killed = pid
-        if endedByCmux == nil { endedByCmux = RemoteLayerStrings.forcedToQuit }
-        if let runtime { runtime.forceQuit() }
-        else if killed > 0 { Darwin.kill(killed, SIGKILL) }
-        else { channel?.close() }
-        return killed
-    }
-
-    func readyWaitEnded() {
-        guard !readySeen, channel != nil else { return }
-        lastError = RemoteLayerStrings.didNotConnect
-        endedByCmux = lastError
-        forceQuit()
-    }
-
     private func stop(reason: String?) {
         launching?.cancel()
         launching = nil
@@ -262,13 +244,6 @@ public final class RemoteLayerPaneSession {
         setBadge(0)
         access.ended()
         generation += 1
-    }
-
-    private func setBadge(_ count: Int) {
-        let count = max(count, 0)
-        guard count != badge else { return }
-        badge = count
-        onBadge?(count)
     }
 
     func set(_ phase: Phase) {
@@ -331,12 +306,7 @@ public final class RemoteLayerPaneSession {
             if !surfaceHidden { view.helperCommitted() }
         case .accessRequest(let request): access.onRequest?(request)
         case .badge(let badge): setBadge(badge.count)
-        case .notify(let note):
-            // SECURITY: the person's approval of this build is what lets a helper speak in cmux's notifications, as it is
-            // what lets their input reach it: a build in Preview (not approved yet) posts nothing. No rate limit: an
-            // approved helper is the person's own app (PROTOCOL.md, "Notifications and badges").
-            guard preview == nil else { return }
-            onNotify?(note.title, note.body)
+        case .notify(let note): notified(note)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
