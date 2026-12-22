@@ -58,12 +58,17 @@ struct InlineTaskComposer: View {
     @State private var loadingAttachments = 0
     /// Why the last picked file wasn't added (too large, unreadable, over the limit).
     @State private var attachRefusal: String?
+    /// + was used on the capsule at rest: what it adds (or why it couldn't) opens the card.
+    @State private var attachingAtRest = false
+    /// The + menu offers Paste Image. Kept, not read in `body`: it asks the pasteboard's server.
+    @State private var pasteboardHasImages = false
     /// What the menus do, kept for the composer's life (`InlineComposerMenus`).
     @State private var menuActions = InlineComposerMenuActions()
     /// The default folder held while the composer is open (``holdDefaultFolder()``).
     @State private var heldFolder: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
 
     // MARK: Metrics (the chat composer's, ChatComposerMetrics, so the two read as one family)
 
@@ -96,7 +101,9 @@ struct InlineTaskComposer: View {
     }
 
     private var hasDraft: Bool { !draft.trimmedPrompt.isEmpty }
-    private var hasAttachments: Bool { !draft.images.isEmpty || !draft.files.isEmpty || loadingAttachments > 0 }
+    /// The draft's photos and files, with the ones still being read.
+    private var attachmentTotal: Int { draft.images.count + draft.files.count + loadingAttachments }
+    private var hasAttachments: Bool { attachmentTotal > 0 }
     /// A picker is up: it takes the keyboard, and the composer stays open under it.
     /// A picker or Browse Folders… (its first-use note, then the folder browser) is on screen.
     private var picking: Bool {
@@ -158,7 +165,21 @@ struct InlineTaskComposer: View {
             attaching: attaching, photos: $choosingPhotos, camera: $usingCamera, files: $choosingFiles,
             loading: $loadingAttachments, refusal: $attachRefusal))
         .onChange(of: expanded) { _, now in
+            if now { attachingAtRest = false }
+            // Opened by an attachment while its picker still leaves: `picking` focuses it after.
+            if now, picking { return }
             if focused != now { focused = now }
+        }
+        // Attached from the capsule at rest: the card opens on what was added. A cancelled picker
+        // adds nothing, and the capsule stays as it was.
+        .onChange(of: attachmentTotal) { before, now in if now > before { openForAttachment() } }
+        .onChange(of: attachRefusal) { _, why in if why != nil { openForAttachment() } }
+        .onAppear { pasteboardHasImages = UIPasteboard.general.hasImages }
+        .onChange(of: scenePhase) { _, now in
+            if now == .active { pasteboardHasImages = UIPasteboard.general.hasImages }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            pasteboardHasImages = UIPasteboard.general.hasImages
         }
         // A start the Mac refused gives the draft back to the creator, with the Mac's words.
         .onChange(of: awaiting.flatMap { creator.phases[$0] }) { _, phase in made(phase) }
@@ -200,8 +221,8 @@ struct InlineTaskComposer: View {
                     .padding(.top, 8)
                     .transition(.opacity)
             }
-            HStack(alignment: expanded ? .top : .center, spacing: 10) {
-                if !expanded { leadingMark }
+            HStack(alignment: expanded ? .top : .center, spacing: 0) {
+                if !expanded { leading }
                 field
                 // At rest a draft's attachments still show, as a count beside its first line.
                 if !expanded, draft.images.count + draft.files.count > 0 {
@@ -210,11 +231,12 @@ struct InlineTaskComposer: View {
                         .font(theme.type.meta.weight(.medium))
                         .foregroundStyle(theme.colors.label2.color)
                         .fixedSize()
+                        .padding(.leading, 10)
                         .accessibilityLabel(attachmentSummary)
                         .accessibilityIdentifier("workspaces.inlineComposer.attachmentCount")
                 }
             }
-            .padding(.leading, expanded ? 16 : 18)
+            .padding(.leading, expanded ? 16 : (Self.restHeight - Self.target) / 2)
             .padding(.trailing, expanded ? 16 : 18)
             .padding(.top, expanded ? 14 : 0)
             .frame(minHeight: expanded ? nil : Self.restHeight)
@@ -281,41 +303,45 @@ struct InlineTaskComposer: View {
         return mac.map { "New task on \(sameNames.displayName($0))" } ?? "New task"
     }
 
-    /// The capsule's leading mark: the agent that would run the task, a check just after a start,
-    /// a warning while a refused draft waits.
-    private enum LeadingMark: Hashable { case started, failed, agent(String?) }
+    /// The capsule's leading control: +, which attaches (Aziz, 2026-12-21: in place of the agent's
+    /// mark; the agent is picked in the open card), or for a moment how a start went: a check just
+    /// after it, a warning while a refused draft waits.
+    private enum LeadingMark: Hashable { case started, failed, attach }
 
     private var leadingMarkKind: LeadingMark {
         if started != nil { return .started }
         if failure != nil { return .failed }
-        return .agent(agentFamily)
+        return .attach
     }
 
     /// One mark at a time, never two: the old one shrinks away before the new one grows in, so a
-    /// swap (agent to warning, warning to check) never draws them over each other mid-animation.
-    private var leadingMark: some View {
+    /// swap (+ to check, warning to +) never draws them over each other mid-animation.
+    private var leading: some View {
         ZStack {
-            leadingMarkImage(leadingMarkKind)
+            leadingContent(leadingMarkKind)
                 .id(leadingMarkKind)
                 .transition(Self.markSwap)
         }
-        .frame(width: 22, height: 22)
+        // A full target, + centered as far from the capsule's end as from its top and bottom.
+        .frame(width: Self.target, height: Self.target)
         .animation(reduceMotion ? nil : .default, value: leadingMarkKind)
-        .accessibilityHidden(true)
     }
 
-    @ViewBuilder private func leadingMarkImage(_ kind: LeadingMark) -> some View {
+    @ViewBuilder private func leadingContent(_ kind: LeadingMark) -> some View {
         switch kind {
         case .started:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.cmuxMobileSuccess)
                 .font(.body.weight(.semibold))
+                .accessibilityHidden(true)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Color.cmuxMobileWarning)
                 .font(.body.weight(.semibold))
-        case .agent(let family):
-            AgentBrandMark(agent: family, size: 18, style: .brand)
+                .accessibilityHidden(true)
+        case .attach:
+            InlineComposerAttachMenu(model: attachModel, probe: Self.probe(creator), actions: wiredMenuActions)
+                .equatable()
         }
     }
 
@@ -417,6 +443,12 @@ struct InlineTaskComposer: View {
         )
     }
 
+    private var attachModel: InlineComposerAttachModel {
+        InlineComposerAttachModel(
+            sending: sending, unavailable: unavailable != nil, photosFull: attaching.photosFull,
+            filesFull: attaching.filesFull, pasteboardHasImages: pasteboardHasImages, summary: attachmentSummary)
+    }
+
     /// The bottom row's menus' values (`InlineComposerMenus`): equal from one keystroke to the next.
     private var menusModel: InlineComposerMenusModel {
         let agents: InlineComposerMenusModel.Agents = switch phase {
@@ -438,8 +470,7 @@ struct InlineTaskComposer: View {
             }
         }
         return InlineComposerMenusModel(
-            agents: agents, sending: sending, photosFull: attaching.photosFull, filesFull: attaching.filesFull,
-            pasteboardHasImages: UIPasteboard.general.hasImages, attachmentSummary: attachmentSummary,
+            agents: agents, sending: sending, attach: attachModel,
             chipTitle: agentChipTitle, family: agentFamily, shownHarnessID: shownHarness?.id, shownModelID: shownModelID,
             startModels: startModels, effort: effort
         )
@@ -450,11 +481,14 @@ struct InlineTaskComposer: View {
         let actions = menuActions
         let attaching = attaching
         let loading = $loadingAttachments
-        actions.photos.run = { _ in choosingPhotos = true }
-        actions.camera.run = { _ in usingCamera = true }
-        actions.files.run = { _ in choosingFiles = true }
-        // task-owner: the pasted images' encodes.
-        actions.paste.run = { _ in Task { await attaching.pastePhotos(loading: loading) } }
+        actions.photos.run = { _ in attachingAtRest = !expanded; choosingPhotos = true }
+        actions.camera.run = { _ in attachingAtRest = !expanded; usingCamera = true }
+        actions.files.run = { _ in attachingAtRest = !expanded; choosingFiles = true }
+        actions.paste.run = { _ in
+            attachingAtRest = !expanded
+            // task-owner: the pasted images' encodes.
+            Task { await attaching.pastePhotos(loading: loading) }
+        }
         actions.pick.run = { pick($0.harness, model: $0.model) }
         actions.effort.run = { level in if let harness = shownHarness { setEffort(level, harness) } }
         actions.chooseMac.run = { creator.taskDraft.chooseMac($0) }
@@ -546,6 +580,12 @@ struct InlineTaskComposer: View {
     }
 
     // MARK: Actions
+
+    /// Opens the card on what + added from the capsule at rest; open already, it does nothing.
+    private func openForAttachment() {
+        guard attachingAtRest, !expanded else { return }
+        expanded = true
+    }
 
     /// With no folder picked, a task starts in the Mac's most recent project folder, an order its
     /// agents at work change several times a second: open, the composer holds the one its chip

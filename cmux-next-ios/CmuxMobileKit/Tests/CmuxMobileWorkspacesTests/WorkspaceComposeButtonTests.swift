@@ -61,12 +61,15 @@ import Testing
     }
 
     /// Aziz, 2026-12-09: the + was larger than Slack's, and New Workspace came in differently from
-    /// Slack's Message. Slack's + is 14 pt across (SF's plus at 17 pt); the pill's icon and words are one
-    /// centered group laid out at full size under the pill's clip, the + cross-fading into the compose
-    /// icon in place (no symbol replace effect, no words inserted mid-morph).
+    /// Slack's Message. The pill's icon and words are one centered group laid out at full size under the
+    /// pill's clip, the closed circle's icon cross-fading into the pill's in place (no symbol replace
+    /// effect, no words inserted mid-morph). Aziz, 2026-12-21: closed, the + is the system's compose icon.
     @Test func thePillComesInAsSlacksDoes() throws {
         let button = try Self.source("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
-        #expect(button.contains("static let plusFont = Font.system(size: 17, weight: .semibold)"))
+        #expect(button.contains("static let closedFont = Font.system(size: 20, weight: .medium)"))
+        #expect(!button.contains("Image(systemName: \"plus\")"), "the closed button is a compose icon, not a +")
+        #expect(button.components(separatedBy: "Image(systemName: \"square.and.pencil\")").count == 3,
+                "the same icon closed and open")
         #expect(!button.contains(".contentTransition(.symbolEffect(.replace"))
         #expect(!button.contains("if open {\n                    Text(\"New Workspace\")"))
         #expect(button.contains(".offset(x: open ? 0 : (wordsWidth + Self.spacing) / 2)"))

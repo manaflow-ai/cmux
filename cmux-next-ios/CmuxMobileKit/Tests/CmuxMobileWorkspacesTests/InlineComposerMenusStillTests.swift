@@ -27,12 +27,12 @@ import UIKit
     }
 
     /// The inline composer, open (as a tap opens it: its menus drawn), on the mock Macs; its agents load.
-    private func openComposer() throws -> (AppStore, WorkspaceCreator, UIWindow) {
+    private func openComposer(expanded: Bool = true) throws -> (AppStore, WorkspaceCreator, UIWindow) {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         try #require(creator.taskMac(for: creator.taskDraft) != nil, "the mock has no Mac that takes tasks")
         let composer = InlineTaskComposer(creator: creator, sameNames: MacNameDisambiguation(creator.availableMacs),
-                                          composeOpen: false, expanded: .constant(true))
+                                          composeOpen: false, expanded: .constant(expanded))
         let controller = UIHostingController(rootView: composer)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
@@ -77,6 +77,26 @@ import UIKit
             #expect(count == before[name],
                     "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work (the Mac and folder row ran \(place) more times; its last models: \(seen.joined(separator: " | ")))")
         }
+    }
+
+    /// At rest the capsule leads with + (Aziz, 2026-12-21: in place of the agent's mark), the same
+    /// attach menu: built there, and as still under agents at work; an attachment updates it.
+    @Test func theCapsulesPlusIsBuiltAtRestAndHoldsStill() throws {
+        let (store, creator, window) = try openComposer(expanded: false)
+        defer { window.isHidden = true }
+        let attach = "\(InlineTaskComposer.probe(creator)).attach"
+        let built = MenuBuildProbe.count(attach)
+        try #require(built > 0, "the capsule at rest has no attach menu")
+        #expect(MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).agent") == 0, "the model menu is the open card's")
+        let mac = try #require(store.workspace(id: "ws-web")?.macID)
+        for tick in 1 ... 20 {
+            var row = try #require(store.workspace(id: tick % 2 == 0 ? "ws-web" : "ws-ghostty"))
+            row.lastActivityAt = Date().addingTimeInterval(Double(tick))
+            store.updateWorkspaces(macID: mac, rows: [row])
+            settle(0.05)
+        }
+        settle()
+        #expect(MenuBuildProbe.count(attach) == built, "agents at work rebuilt the capsule's + menu")
     }
 
     /// What a menu shows still updates it: picking another agent rebuilds the model menu.

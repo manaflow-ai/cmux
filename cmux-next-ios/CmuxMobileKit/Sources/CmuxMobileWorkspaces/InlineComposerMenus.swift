@@ -33,6 +33,18 @@ private let theme = CmuxMobileTheme.standard
 
 // MARK: The bottom row: attach, model, effort
 
+/// What the + menu shows: the same in the capsule at rest and in the open card.
+struct InlineComposerAttachModel: Equatable {
+    var sending = false
+    /// Nothing can start (no Mac, no agent): + shows dimmed, as the capsule takes no tap.
+    var unavailable = false
+    var photosFull = false
+    var filesFull = false
+    var pasteboardHasImages = false
+    /// "2 photos, 1 file", VoiceOver's value.
+    var summary = ""
+}
+
 /// What the card's bottom-row menus show: none of it changes as the draft's text does.
 struct InlineComposerMenusModel: Equatable {
     enum Agents: Equatable {
@@ -51,10 +63,7 @@ struct InlineComposerMenusModel: Equatable {
 
     var agents: Agents
     var sending: Bool
-    var photosFull: Bool
-    var filesFull: Bool
-    var pasteboardHasImages: Bool
-    var attachmentSummary: String
+    var attach: InlineComposerAttachModel
     /// The model chip's words ("Opus 5.5") and its agent's mark.
     var chipTitle: String
     var family: String?
@@ -65,12 +74,12 @@ struct InlineComposerMenusModel: Equatable {
     var effort: Effort?
 }
 
-/// The attach menu, the model chip and the effort chip, in the card's bottom row.
-struct InlineComposerMenus: View, Equatable {
-    let model: InlineComposerMenusModel
-    /// The build counters' prefix (DEBUG, `MenuBuildProbe`): one composer's, so a test counts its own.
+/// The + that attaches photos (library, camera or the clipboard's) and files, sent with the first
+/// message. At rest it leads the capsule, where the agent's mark was (Aziz, 2026-12-21); open, the
+/// card's bottom row. The agent is picked from the model chip beside it in the open card.
+struct InlineComposerAttachMenu: View, Equatable {
+    let model: InlineComposerAttachModel
     var probe = "inline"
-    /// The composer's one actions object (the same instance on every run).
     let actions: InlineComposerMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -78,15 +87,6 @@ struct InlineComposerMenus: View, Equatable {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
-            attachMenu
-            agentMenu
-            effortMenu
-        }
-    }
-
-    /// Attach: photos (library or the clipboard's) and files, sent with the first message.
-    private var attachMenu: some View {
         Menu {
             #if DEBUG
             let _ = MenuBuildProbe.built("\(probe).attach")
@@ -119,14 +119,37 @@ struct InlineComposerMenus: View, Equatable {
             Image(systemName: "plus")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(theme.colors.label2.color)
+                .opacity(model.unavailable ? 0.4 : 1)
                 .frame(width: InlineTaskComposer.target, height: InlineTaskComposer.target)
                 .contentShape(.rect)
         }
         .menuOrder(.fixed)
-        .disabled(model.sending)
+        .disabled(model.sending || model.unavailable)
         .accessibilityLabel("Attach")
-        .accessibilityValue(model.attachmentSummary)
+        .accessibilityValue(model.summary)
         .accessibilityIdentifier("workspaces.inlineComposer.attach")
+    }
+}
+
+/// The attach menu, the model chip and the effort chip, in the card's bottom row.
+struct InlineComposerMenus: View, Equatable {
+    let model: InlineComposerMenusModel
+    /// The build counters' prefix (DEBUG, `MenuBuildProbe`): one composer's, so a test counts its own.
+    var probe = "inline"
+    /// The composer's one actions object (the same instance on every run).
+    let actions: InlineComposerMenuActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            InlineComposerAttachMenu(model: model.attach, probe: probe, actions: actions)
+                .equatable()
+            agentMenu
+            effortMenu
+        }
     }
 
     /// The model the task runs, named as the Mac's model chip names it ("Opus 5.5"), with its

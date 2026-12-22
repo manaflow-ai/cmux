@@ -377,6 +377,7 @@ final class InlineTaskComposerUITests: XCTestCase {
     @MainActor
     private func tapCapsule(_ app: XCUIApplication) {
         let card = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer").firstMatch
+        // Its middle: + leads it and takes its own tap.
         if card.exists { card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() } else { waitForField(app).tap() }
     }
 

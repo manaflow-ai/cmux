@@ -1,0 +1,18 @@
+{
+  "id": "compose-and-attach",
+  "title": "The button at the bottom right of Workspaces is a compose button that opens the New Workspace panel, and the composer bar beside it leads with a + that attaches photos, camera and files at rest; what is picked opens the card on it, a cancelled picker changes nothing, and the agent is picked in the open card",
+  "source": ["aziz:2026-12-21"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceComposeButtonTests",
+    "CmuxMobileWorkspacesTests/InlineComposerMenusStillTests"
+  ],
+  "ui": ["ComposeAndAttachUITests", "InlineTaskComposerUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineTaskComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineComposerMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineComposerAttachments.swift",
+    "cmux-next-ios/UITests/ComposeAndAttachUITests.swift",
+    "cmux-next-ios/UITests/InlineTaskComposerUITests.swift"
+  ]
+}
