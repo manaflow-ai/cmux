@@ -284,46 +284,66 @@ pub(super) async fn move_steps(
         }
         Ok::<_, anyhow::Error>(())
     };
-    // Store completed lane-data here so `tokio::try_join!` fast-cancelling a sibling still cleans
-    // up any remote lane-data stage that already finished before the failure.
-    let lane_data_slot: std::sync::Mutex<Option<data::Data>> = std::sync::Mutex::new(None);
+    // Run `lane_data_fut` with cooperative cancellation inside `tokio::join!` so it is never
+    // dropped mid-copy: if a sibling fails, `precopy_cancelable` shuts down active rsync/SSH
+    // endpoints and removes any remote stage dir before returning.
+    let (cancel_lane_tx, cancel_lane_rx) = tokio::sync::watch::channel(false);
+    let (cancel_main_tx, mut cancel_main_rx) = tokio::sync::watch::channel(false);
+    let main_fut = async {
+        let work = async { tokio::try_join!(precopy_fut, prestage_fut, prereqs_fut) };
+        let res = tokio::select! {
+            biased;
+            res = work => res,
+            _ = cancel_main_rx.wait_for(|v| *v) => Err(anyhow!("lane-data pre-copy failed")),
+        };
+        if res.is_err() {
+            let _ = cancel_lane_tx.send(true);
+        }
+        res
+    };
     let lane_data_fut = async {
         let started = std::time::Instant::now();
-        let data = if let Some(c) = &checkout {
+        let res = if let Some(c) = &checkout {
             waiting(
                 &name,
                 "pre-copying its lane data",
-                data::precopy(source.ssh(), &target.ssh, &c.top),
+                data::precopy_cancelable(source.ssh(), &target.ssh, &c.top, cancel_lane_rx),
             )
-            .await?
+            .await
         } else {
-            None
+            Ok(None)
         };
-        if let Some(data) = data {
-            *lane_data_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(data);
+        if res.is_err() {
+            let _ = cancel_main_tx.send(true);
         }
-        Ok::<_, anyhow::Error>(started.elapsed())
+        res.map(|data| (data, started.elapsed()))
     };
-    let joined = tokio::try_join!(precopy_fut, prestage_fut, prereqs_fut, lane_data_fut);
-    let mut lane_data =
-        lane_data_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-    let ((staged, precopy_elapsed), (ahead, prestage_elapsed), (), lane_data_elapsed) = match joined
-    {
-        Ok(v) => v,
+    let (main_res, lane_data_res) = tokio::join!(main_fut, lane_data_fut);
+    let (mut lane_data, lane_data_err) = match lane_data_res {
+        Ok((data, elapsed)) => {
+            o.stages.add_duration("data.precopy", elapsed);
+            (data, None)
+        }
+        Err(e) => (None, Some(e)),
+    };
+    let ((staged, precopy_elapsed), (ahead, prestage_elapsed), ()) = match main_res {
+        Ok(v) => match lane_data_err {
+            Some(e) => return Err(e),
+            None => v,
+        },
         Err(e) => {
             if let Some(mut data) = lane_data.take()
                 && let Err(clean_err) = data.cleanup(&target.ssh).await
             {
                 tracing::warn!(error = %clean_err, "lane-data stage cleanup failed");
             }
-            return Err(e);
+            return Err(if *cancel_lane_tx.borrow() { e } else { lane_data_err.unwrap_or(e) });
         }
     };
     o.stages.add_duration("precopy", precopy_elapsed);
     if ahead.is_some() {
         o.stages.add_duration("prestage", prestage_elapsed);
     }
-    o.stages.add_duration("data.precopy", lane_data_elapsed);
     if let Some(data) = &lane_data {
         o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
         o.data_paths = data.paths();
