@@ -18,6 +18,8 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
     @MainActor func testDarkAttachmentLimit() { walkAttachmentLimit(appearance: "dark") }
     @MainActor func testLightCombinedLimit() { walkAttachmentLimit(appearance: "light", combined: true) }
     @MainActor func testDarkCombinedLimit() { walkAttachmentLimit(appearance: "dark", combined: true) }
+    @MainActor func testLightAttachmentMenu() { walkAttachmentMenu(appearance: "light") }
+    @MainActor func testDarkAttachmentMenu() { walkAttachmentMenu(appearance: "dark") }
     @MainActor func testLightMessageLimit() { walkMessageLimit(appearance: "light") }
     @MainActor func testDarkMessageLimit() { walkMessageLimit(appearance: "dark") }
 
@@ -160,6 +162,20 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["settings.feedback.send"].firstMatch.isEnabled)
         XCTAssertEqual(app.staticTexts["settings.feedback.status"].firstMatch.label, "Shorten your feedback to 4,000 characters or fewer.")
         shot(app, "feedback-\(appearance)-limit")
+    }
+
+    @MainActor private func walkAttachmentMenu(appearance: String) {
+        let app = launch(appearance, outcome: "sending")
+        defer { app.terminate() }
+        let attach = app.buttons["settings.feedback.attach"].firstMatch
+        XCTAssertTrue(attach.isHittable, app.debugDescription)
+        attach.tap()
+        let photos = app.buttons["settings.feedback.photos"].firstMatch
+        let files = app.buttons["settings.feedback.files"].firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(files.exists, app.debugDescription)
+        shot(app, "feedback-\(appearance)-attachment-menu")
+        app.buttons["Cancel"].firstMatch.tap()
     }
 
     @MainActor
