@@ -4828,7 +4828,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         placingReader = true
         place()
         placingReader = false
-        if !model.isTUI { placeScrollButton() }
+        // (A move that waits for its frame decides once it is made: the page is not there yet.)
+        if !model.isTUI, !followAwaitsPresent { placeScrollButton() }
     }
 
     /// Jump to bottom for where the page is. Not while a reader's rows are being rebuilt: a
