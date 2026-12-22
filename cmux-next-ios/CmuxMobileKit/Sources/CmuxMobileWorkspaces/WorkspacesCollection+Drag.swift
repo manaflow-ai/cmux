@@ -556,7 +556,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     /// middle: the top edge to join the group above it (`inner`), the bottom edge to leave it.
     static func dropLineY(above: CGRect?, below: CGRect?, own: CGRect? = nil, inner: Bool = false) -> CGFloat? {
         if let own { return inner ? own.minY : own.maxY }
-        switch (above, below) {
+        return switch (above, below) {
         case let (above?, below?): (above.maxY + below.minY) / 2
         case let (above?, nil): above.maxY
         case let (nil, below?): below.minY
