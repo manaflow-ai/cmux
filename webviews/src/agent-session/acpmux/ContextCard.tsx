@@ -7,6 +7,41 @@ import { useT } from "./i18n";
 import { contextBreakdown, type Breakdown } from "./session-info/contextSectionModel";
 import { compactBreakdownRows, CACHE_SOON_MS, cacheTimeLeft, useCacheTimeLeft } from "./contextCardModel";
 import { intl } from "../../ui/intl";
+import type { CompactSource } from "./usageStats";
+
+/// The setting each `CompactSource` names, as the person writes it (not translated).
+const COMPACT_SETTING: Record<CompactSource, string> = {
+  settings: "autoCompactWindow",
+  env: "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+};
+
+/// Under the reading, when the chat compacts below its model's window: both windows, and the
+/// setting that chose the lower one when the harness said (cmux feedback: a 1M model whose ring
+/// read "/ 400K" with nothing saying why). The share stays of the compaction window (Leo,
+/// 2026-11-02), the window Claude Code's own /context reads against.
+export function CompactsAtLine({
+  size,
+  modelWindow,
+  source,
+  className,
+}: {
+  size: number;
+  modelWindow?: number;
+  source?: CompactSource;
+  className: string;
+}) {
+  const t = useT();
+  if (modelWindow === undefined || modelWindow <= size) return null;
+  const tokens = intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+  const line = t("context.compactsAt", { size: tokens.format(size), window: tokens.format(modelWindow) });
+  return (
+    <div className={className} data-compacts-at="">
+      <div>{line}</div>
+      {/* Its own line: a setting name never breaks off mid-sentence at a narrow card's edge. */}
+      {source && <div>{t("context.compactSetBy", { setting: COMPACT_SETTING[source] })}</div>}
+    </div>
+  );
+}
 /// The prompt cache's line: a countdown while warm, then "Cache expired". acpmux sends the expiry
 /// (claude_stdio/prompt_cache.rs) only for a harness that reports its cache and a known TTL.
 function CacheLine({ expiresAt, now }: { expiresAt: number; now?: () => number }) {
@@ -27,6 +62,8 @@ export const COMPACT_EMPHASIS_PERCENT = 80;
 export function ContextCardBody({
   used,
   size,
+  modelWindow,
+  compactSource,
   onOpenDetails,
   onCompact,
   compactDisabled = false,
@@ -35,7 +72,11 @@ export function ContextCardBody({
   now,
 }: {
   used: number;
+  /// The window the chat compacts at (`compactingUsage`).
   size: number;
+  /// The model's window, when the chat compacts below it.
+  modelWindow?: number;
+  compactSource?: CompactSource;
   setup?: number;
   onOpenDetails?(): void;
   /// Sends the agent's /compact, as typing it does (Leo 2026-11-25: "honestly do we want a compact
@@ -74,6 +115,12 @@ export function ContextCardBody({
           aria-valuetext={t("context.cardLine", { percent, used: tokens.format(used), size: tokens.format(size) })}
           value={percent}
           max={100}
+        />
+        <CompactsAtLine
+          size={size}
+          modelWindow={modelWindow}
+          source={compactSource}
+          className="acpmux-context-card-compacts-at"
         />
         {cacheExpiresAt !== undefined && <CacheLine expiresAt={cacheExpiresAt} now={now} />}
         {compactRows.length > 0 && (

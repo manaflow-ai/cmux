@@ -594,9 +594,10 @@ Files dropped into a chat (`_acpmux/file_put`, under `<home>/uploads/<session>/`
 deleted with the chat (`_acpmux/kill` with purge) and once older than `uploadsMaxAgeDays`
 (default 30; 0 keeps them), checked at the daemon's start and daily.
 
-A Claude Code chat runs with the autocompact its person chose (`--autocompact`,
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `autoCompactWindow` in a
-Claude settings file), else Claude Code's own. `agents.claudeAutocompactWindow` (tokens) in the
+A Claude Code chat runs with the autocompact window its person chose (`--autocompact`,
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `autoCompactWindow` in a Claude settings file), else Claude
+Code's own. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` names no window: Claude Code 2.1.353 reports the
+model's window with it set, so `usageStats.autocompactCap` never reads it as one. `agents.claudeAutocompactWindow` (tokens) in the
 cmux settings file names a window acpmux starts such a chat, and a terminal's `claude`, with when
 nothing of theirs decides it; unset, the default, acpmux adds none (`harness_limits.rs`).
 

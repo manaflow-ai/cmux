@@ -46,6 +46,7 @@ async fn a_turns_result_asks_for_the_context_and_its_answer_is_trimmed() {
             {"id": "free_space", "name": "Free space", "tokens": 196100, "color": "promptBorder", "kind": "free"},
         ],
         "totalTokens": 3900, "maxTokens": 200000, "rawMaxTokens": 200000, "percentage": 2,
+        "autocompactSource": "settings",
         "gridRows": [[{"color": "purple", "isFilled": true, "categoryName": "Messages", "tokens": 1, "percentage": 1, "squareFullness": 1}]],
         "model": "claude-haiku",
         "memoryFiles": [{"path": "/repo/CLAUDE.md", "type": "Project", "tokens": 120}],
@@ -75,6 +76,7 @@ async fn a_turns_result_asks_for_the_context_and_its_answer_is_trimmed() {
             "skills": [{"name": "pdf", "tokens": 30}],
             "totalTokens": 3900,
             "maxTokens": 200000,
+            "autocompactSource": "settings",
         })]
     );
     // It goes to the chat's own session, as a session_info_update.

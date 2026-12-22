@@ -11283,7 +11283,7 @@
           "description": "Whether something caps the context at which the harness compacts."
         },
         "autocompactCap": {
-          "description": "The cap, when `autocompact` is `capped` and its value is known (Claude\nCode's `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,\n`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` of a known window, `autoCompactWindow`;\nCodex's `model_auto_compact_token_limit`); null otherwise.",
+          "description": "The cap, when `autocompact` is `capped` and its value is known (Claude\nCode's `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,\n`autoCompactWindow`; Codex's `model_auto_compact_token_limit`); null\notherwise.",
           "format": "uint64",
           "minimum": 0,
           "type": [
