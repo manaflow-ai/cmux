@@ -30,9 +30,10 @@ enum SampleMain {
         weak var running: RemoteLayerHelper?
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
             panes += 1
-            // An open's own arguments, else the process's: one process serves every pane, so a flag the first open
-            // launched it with must not reach the next pane that asked without it.
-            func has(_ flag: String) -> Bool { open.args.isEmpty ? arguments.contains(flag) : open.args.contains(flag) }
+            // An open's own arguments; the process's only for its first pane (the one it was launched for): one
+            // process serves every pane, so a flag the first open launched it with must not reach a later one.
+            let launched = panes == 1 ? arguments : []
+            func has(_ flag: String) -> Bool { open.args.contains(flag) || launched.contains(flag) }
             if has("--glass"), let glass = SampleGlass.surface(opaqueCanvas: has("--opaque-canvas")) { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
             view.showPane(open.id, number: panes)

@@ -232,7 +232,9 @@ theme's background, so glass over a see-through window sampled one flat color.
   `isKeyWindow` and `NSApplication.isActive`, and AppKit's private active-appearance overrides do not change it. The same
   view in an inactive window of its own looks the same. Controls lose their accent color with it: `.glassEffect(.regular
   .tint(.blue))`, `.glassProminent` and `.borderedProminent` with `.tint(.blue)` draw blue in an active window and grey
-  in a pane (the sample's `--glass` row shows them), so a control's accent color alone must not carry meaning.
+  in a pane (the sample's `--glass` row shows them). A control that must keep its color draws its fill itself: a
+  `ButtonStyle` that puts the label on a `Color` shape (the row's "Own fill") stays that color in a pane, as the
+  view's own drawing does.
 - `picture` may be transparent where your view draws nothing. `cmux helper shot` draws the pane's background (the
   theme's, opaque) under it; cmux's window screenshots put it over the window's own drawing. Glass in a picture is
   AppKit's drawing of it (`cacheDisplay`), not the window server's: judge glass on screen.
