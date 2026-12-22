@@ -212,14 +212,20 @@ extension RemoteLayerSurface {
         send(.context(.init(id: id)))
     }
 
+    /// Whether cmux's copy of the tree follows the view: while the pane shows, and while it is hidden once an assistive
+    /// app acted on the copy (``RemoteLayerContentView/showToClient()``), so the app reads what its action did.
+    private var copyFollows: Bool { !drawingPaused || (isConnected && stage.host == nil && !stage.isHidden) }
+
     /// After input or a layout pass: a new context id, the text state and the accessibility tree, sent when changed.
     func contentChanged() {
-        guard !drawingPaused else { return }
-        publishContext()
-        let state = input.textState()
-        if state != lastTextState {
-            lastTextState = state
-            send(.textState(state))
+        guard copyFollows else { return }
+        if !drawingPaused {
+            publishContext()
+            let state = input.textState()
+            if state != lastTextState {
+                lastTextState = state
+                send(.textState(state))
+            }
         }
         guard !accessibilityPending else { return }
         accessibilityPending = true
@@ -244,7 +250,7 @@ extension RemoteLayerSurface {
             // (2026-12-22). The end of the loop, and of ``takeHostKeyboard()``'s wait, comes back here. Only once cmux
             // has the elements: a client of cmux's copy asks AppKit nothing here, and an open menu is such a loop too,
             // whose items the client has to see.
-            guard !self.drawingPaused, self.stage.host == nil || !self.input.tracking, !self.takingKeyboard else { return }
+            guard self.copyFollows, self.stage.host == nil || !self.input.tracking, !self.takingKeyboard else { return }
             if let tree = self.accessibility.treeIfChanged() {
                 self.accessibilitySent = .now()
                 self.send(.accessibilityTree(.init(nodes: tree, stableIDs: true)))

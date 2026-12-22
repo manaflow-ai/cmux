@@ -491,6 +491,9 @@ Each node of `axTree` is an element in the pane with its role, label, value, ide
   client's next request fails with `kAXErrorInvalidUIElement`. Before acting, check the control is still there: the
   SDK reads its view again first. Without `stableIDs`, ids are taken as places in the tree, and every element from the
   first place that changed on is ended at each change.
+- **While the pane is hidden** (cmux's window covered or minimized) the copy stays, and an action on it is done: the
+  SDK shows its view again first, since AppKit leaves a hidden view's elements out, and sends the tree as it changes
+  until the pane is next seen and hidden.
 - **Preview.** A [build in Preview](#which-helpers-cmux-shows) can be read and offers no action.
 - **Only what shows.** A pane whose tab is not selected is not on screen, so it is not in cmux's accessibility tree;
   neither are a list's rows the helper has not laid out. The card that adds a helper and **Use This Build** take only
