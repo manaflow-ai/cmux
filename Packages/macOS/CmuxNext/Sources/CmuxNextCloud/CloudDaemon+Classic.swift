@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 extension CloudDaemon {
     /// Classic cmux.com's `/api/vm` for the person's cmux Cloud classic VMs.
