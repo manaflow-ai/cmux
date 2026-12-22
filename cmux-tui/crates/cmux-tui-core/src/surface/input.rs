@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "line_editor.rs"]
+mod line_editor;
+
 /// How long hosted input waits for a lost host connection to come back (a
 /// reconnect or an in-place replacement host, cx-6so.49) before it fails.
 #[cfg(any(unix, windows))]

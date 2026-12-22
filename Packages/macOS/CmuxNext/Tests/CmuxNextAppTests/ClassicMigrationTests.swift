@@ -4,7 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextAppCore
 @testable import CmuxNextApp
 import CmuxNextBridge
-import CmuxNextDaemon
+@testable import CmuxNextDaemon
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding

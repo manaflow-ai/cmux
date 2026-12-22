@@ -449,7 +449,9 @@ impl WorkspaceRegistry {
                 let non_interactive = matches!(start, AgentStart::NonInteractive)
                     || stored.as_ref().is_some_and(|agent| agent[NON_INTERACTIVE] == true);
                 let kept = match start {
-                    AgentStart::Launch(launch) => Some(launch.clone()),
+                    AgentStart::Launch(launch) | AgentStart::Pending(launch) => {
+                        Some(launch.clone())
+                    }
                     _ => stored.as_ref().and_then(stored_agent_launch),
                 };
                 let mut record = json!({"harness": harness, "session_id": session_id});
@@ -470,6 +472,9 @@ impl WorkspaceRegistry {
                                 .collect(),
                         ),
                     );
+                }
+                if matches!(start, AgentStart::Pending(_)) {
+                    record[PENDING] = json!(true);
                 }
                 Some(record.to_string())
             }
@@ -498,12 +503,53 @@ pub(crate) enum AgentStart<'a> {
     Launch(&'a AgentLaunch),
     /// A non-interactive run (`claude -p`, `codex exec`): nothing to resume.
     NonInteractive,
+    /// A session imported from classic cmux, started like this, whose resume
+    /// is not typed yet.
+    Pending(&'a AgentLaunch),
 }
+
+/// The agent record field of [`AgentStart::Pending`]. The session's own hooks
+/// write a record without it.
+const PENDING: &str = "pending";
 
 /// The agent record field that marks a non-interactive run's session.
 const NON_INTERACTIVE: &str = "non_interactive";
 
 impl WorkspaceRegistry {
+    /// Whether the agent session of terminal `terminal_id` (its host id)
+    /// waits for its first resume ([`AgentStart::Pending`]).
+    pub(crate) fn relaunch_agent_is_pending(&self, terminal_id: &str) -> anyhow::Result<bool> {
+        let agent = self
+            .connection
+            .get()
+            .query_row(
+                "SELECT agent_json FROM terminal_relaunch WHERE terminal_id = ?1",
+                [terminal_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let agent = agent.and_then(|agent| serde_json::from_str::<Value>(&agent).ok());
+        Ok(agent.is_some_and(|agent| agent[PENDING] == true))
+    }
+
+    /// The resume of terminal `terminal_public_id`'s session was typed: it is
+    /// an ordinary record from now on. What its hooks wrote since stays.
+    pub(crate) fn settle_pending_relaunch_agent(
+        &mut self,
+        terminal_public_id: &str,
+    ) -> anyhow::Result<()> {
+        self.connection.get().execute(
+            "UPDATE terminal_relaunch SET agent_json = json_remove(agent_json, '$.pending')
+             WHERE terminal_id = (
+               SELECT terminal_id FROM resource_terminals
+               WHERE public_id = ?1 AND deleted_revision IS NULL
+             ) AND json_extract(agent_json, '$.pending')",
+            [terminal_public_id],
+        )?;
+        Ok(())
+    }
+
     /// The agent record stored for `harness` session `session_id` of terminal
     /// `terminal_public_id`, if that is the session its record names.
     fn stored_agent_of(
@@ -538,7 +584,10 @@ fn stored_agent_launch(agent: &Value) -> Option<AgentLaunch> {
     let args =
         args.iter().map(|arg| arg.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
     if !resumable_harness(harness) {
-        return None;
+        // Only an import records a launch of another CLI: its fixed resume
+        // command, with no flags.
+        return cmux_classic_import::model::terminal_resume(harness)
+            .map(|_| AgentLaunch::default());
     }
     let args = kept_agent_args(harness, &args);
     let env = account_env_key(harness)

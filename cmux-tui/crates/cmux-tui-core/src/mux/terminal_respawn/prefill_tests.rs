@@ -490,11 +490,11 @@ fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
 /// A bash with no integration to mark its prompt, as macOS's own /bin/bash
 /// always is; its startup files run for a second first.
 #[cfg(unix)]
-fn unmarked_bash(name: &str) -> (Arc<Mux>, Arc<Surface>, std::path::PathBuf) {
+fn unmarked_bash(name: &str, more: &str) -> (Arc<Mux>, Arc<Surface>, std::path::PathBuf) {
     let home = std::env::temp_dir().join(format!("cmux-tui-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join(".bashrc"), "echo 'Last login: test'\nsleep 1\nPS1='prompt> '\n")
-        .unwrap();
+    let startup = format!("echo 'Last login: test'\nsleep 1\nPS1='prompt> '\n{more}\n");
+    std::fs::write(home.join(".bashrc"), startup).unwrap();
     let mux = Mux::new_for_test(name, SurfaceOptions::default());
     let surface = Surface::spawn(
         1,
@@ -514,7 +514,7 @@ fn unmarked_bash(name: &str) -> (Arc<Mux>, Arc<Surface>, std::path::PathBuf) {
 #[cfg(unix)]
 #[test]
 fn a_bash_that_marks_no_prompt_still_gets_its_resume() {
-    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-bash");
+    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-bash", "");
     let prefill = Prefill {
         kind: Prefilled::Harness,
         text: "echo resumed-$((40+2))".into(),
@@ -537,12 +537,33 @@ fn a_bash_that_marks_no_prompt_still_gets_its_resume() {
     assert!(text.contains("resumed-42"), "the resume did not run: {text:?}");
 }
 
+/// `read -e` asks in the prompt's own line editor: only its line tells it
+/// from the prompt. Its answer is the person's.
+#[cfg(unix)]
+#[test]
+fn a_question_of_a_startup_file_is_not_answered_with_the_resume() {
+    let question = "read -e -p 'Load the work profile? [y/n] ' answer; echo \"got:$answer\"";
+    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-question", question);
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    let text = surface.try_with_terminal(|term| term.viewport_text()).unwrap().unwrap();
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Err("no_marked_prompt"), "{text:?}");
+    assert!(text.contains("profile?") && !text.contains("got:"), "{text:?}");
+}
+
 /// What a person typed on an unmarked prompt cannot be read back, so any
 /// input of theirs keeps the resume away.
 #[cfg(unix)]
 #[test]
 fn an_unmarked_prompt_someone_typed_on_is_left_alone() {
-    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-typed");
+    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-typed", "");
     surface.note_terminal_input();
     surface.write_bytes(b"git sta").unwrap();
     let prefill = Prefill {

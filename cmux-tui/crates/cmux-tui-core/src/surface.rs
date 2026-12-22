@@ -23,7 +23,6 @@ mod holder_spawn;
 mod host_launch;
 mod host_state;
 mod input;
-mod line_editor;
 mod local_output;
 mod metadata;
 mod mirror_park;
