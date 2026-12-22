@@ -41,6 +41,8 @@ final class SidebarMetalList {
         var contentPatches = 0
         /// Rows drawn from a kept recording, and rows recorded as they drew (`SidebarMetalLooks`).
         var looksReplayed = 0, looksRecorded = 0
+        /// Main thread time in `flush` and in drawing rows (`draw`), milliseconds: the sum and the longest one.
+        var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
     }
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
@@ -263,6 +265,12 @@ final class SidebarMetalList {
     func flush() {
         guard needsFlush, let list else { return }
         counters.flushes += 1
+        let started = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - started) * 1_000
+            counters.flushMs += ms
+            counters.flushMsMax = max(counters.flushMsMax, ms)
+        }
         let engine = view.engine
         if layoutDirty {
             layoutDirty = false

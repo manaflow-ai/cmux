@@ -11,6 +11,12 @@ extension SidebarMetalList {
     func draw(_ metal: SidebarMetalRow, into builder: inout ListDisplayBuilder) {
         guard let list, !hides(metal.key, in: list), let row = list.displayed.row(for: metal.key) else { return }
         counters.rowsDrawn += 1
+        let started = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - started) * 1_000
+            counters.drawMs += ms
+            counters.drawMsMax = max(counters.drawMsMax, ms)
+        }
         Self.joinTurnTransaction()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
