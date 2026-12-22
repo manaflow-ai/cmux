@@ -107,7 +107,7 @@ extension CmuxNextCloud.CloudChatFocus {
             guard services.machines.daemon(forTab: tab).isLocal, let record = tab.agentSession, services.agentTabs.hostKind(record, listedHere: true) != .remote else { return nil }
             return (link, nil, chat.key)
         }
-        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
+        guard let daemon = (try? services.machines.agentDaemon(forTab: tab)) ?? services.agentTabs.peerName(of: tab.id, machine: services.machines.daemon(forTab: tab).machineID).flatMap({ services.machines.peerDaemon(peer: $0) }) else { return nil }
         return (link, daemon, chat.key)
     }
 
