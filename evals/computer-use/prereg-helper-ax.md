@@ -90,3 +90,11 @@ probe, reported and not scored. No task, check or limit changed.
 **Changed 2026-12-22 after the first copy session, before any scored direct result.** Peekaboo's own daemon stopped taking commands
 ("operation session registry is at capacity") halfway through that session, so 75 of its 152 trials never began. They are invalid for that reason and stay in
 the raw data; two more Peekaboo rounds replace them. The harness now starts a new daemon every round.
+
+**Amended 2026-12-22, sixth time. After the unscored round on fdf551db (`shakeN`), the first copy session and part of the first
+standalone session; before any scored direct result.** `shakeN` and a separate probe found that an element a client holds keeps its
+old place after the window moves (direct only). The pull request answered with 84bd2d95, and `direct` is now that head. The task list and
+the limits stay. A test of its own, `--moves`, compares the three conditions for that fault: after each move a held element must show its
+true place, a click there must act on that control alone, and the first hit test at the true place must return the control. Direct passes
+when it is right in every trial where standalone is, for every way of moving. The wait allowed is standalone's longest or 100 ms, whichever is more.
+`copy-new` is the new cmux with an older helper, which it can only show as its copy; it is reported and judged by nothing.
