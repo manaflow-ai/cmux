@@ -16,9 +16,9 @@ import time
 
 from .ax_tier import SAMPLE, App, Invalid, Raw, cover, uncover, wait
 
-WINDOW = {"window set": 30, "title bar drag": 10, "left edge drag": 10, "bottom edge drag": 10, "other display": 10,
+WINDOW = {"window set": 30, "title bar drag": 10, "left edge drag": 10, "bottom edge drag": 10, "other display": 10, "during a title bar drag": 10,
           "background: window set": 10, "covered: window set": 10}
-PANE = {"divider drag": 10, "sidebar": 10, "background: sidebar": 10, "covered: sidebar": 10}
+PANE = {"divider drag": 10, "hidden tab: window set": 10, "sidebar": 10, "background: sidebar": 10, "covered: sidebar": 10}
 
 
 def close(a, b) -> bool:
@@ -40,6 +40,35 @@ class Moves:
 
     def drag(self, x, y, tx, ty):
         self.raw.ask("drag", x=x, y=y, tx=tx, ty=ty)
+
+    def tab(self, helpers: bool) -> None:
+        """Selects the helper's tab, or the other one of its pane."""
+        ours = self.app.tab
+        tabs = [e for e in self.raw.ask("find", pid=self.app.pid, role="AXRadioButton")["found"]
+                if str(e.get("AXIdentifier")).startswith("cmux.tabs.tab.") and e["frame"][0] < 900]
+        pick = [e for e in tabs if (ours in e["AXIdentifier"]) == helpers]
+        if not pick or self.raw.ask("action", h=pick[0]["h"], name="AXPress")["err"]:
+            raise Invalid(f"no tab to select: {[e['AXIdentifier'] for e in tabs]}")
+
+    def follow(self, i: int) -> dict:
+        """How far the held element's frame is behind the window while a hand drags it. Two readings of the window, before
+        and after the element's, bound where it can truly be."""
+        there, (x, y, *_) = i % 2 == 0, self.home
+        held, win = self.target(), self.app.find_window()
+        dx, dy = (held["frame"][k] - win["frame"][k] for k in (0, 1))
+        a, b = (x + 1000, y + 12), (x + 1160, y + 92)
+        a, b = (a, b) if there else (b, a)
+        rows = self.raw.ask("follow", h=held["h"], window=win["h"], x=a[0], y=a[1], tx=b[0], ty=b[1])["rows"]
+
+        def off(lo, hi, v):
+            lo, hi = min(lo, hi), max(lo, hi)
+            return max(0.0, lo - v, v - hi)
+        behind = [max(off(r[1] + dx, r[5] + dx, r[3]), off(r[2] + dy, r[6] + dy, r[4])) for r in rows]
+        moving = [v for r, q, v in zip(rows, rows[1:], behind[1:]) if r[1] != q[1]]
+        truth = self.target()["frame"]
+        return {"moved": bool(moving), "samples": len(rows), "behind_max": max(behind), "behind_moving": sorted(moving)[len(moving) // 2] if moving else None,
+                "behind_at_the_end": behind[-1], "truth": truth, "first_read_right": not moving or max(moving) < 1.5,
+                "right_after_ms": 0.0 if behind[-1] < 1.5 else None}
 
     def go(self, case: str, there: bool) -> None:
         x, y, w, h = self.home
@@ -81,11 +110,21 @@ class Moves:
             self.divider = (panes[0][0] + panes[0][2] + panes[-1][0]) / 2
 
     def trial(self, case: str, i: int) -> dict:
+        if case.startswith("during"):
+            return self.follow(i)
         there = i % 2 == 0
         row = {"case": case, "i": i, "to": "there" if there else "back"}
         held = self.target()
         from_ = held["frame"]
+        if case.startswith("hidden"):
+            self.tab(helpers=False)
+            time.sleep(0.8)
+            if self.raw.ask("find", pid=self.app.pid, role="AXButton", label="Kit Plain", first=True)["found"]:
+                raise Invalid("the helper's tab still shows")
         self.go(case, there)
+        if case.startswith("hidden"):
+            time.sleep(0.8)
+            self.tab(helpers=True)
         start, samples = time.monotonic(), []
         while (s := time.monotonic() - start) < 3:
             f = self.raw.ask("describe", h=held["h"]).get("frame")
@@ -143,7 +182,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, se
                                 row["invalid"] = f"{type(e).__name__}: {e}"
                             f.write(json.dumps(row) + "\n")
                             f.flush()
-                            print(condition, case, i, {k: row.get(k) for k in ("invalid", "moved", "first_read_right", "right_after_ms", "clicked", "hit") if row.get(k) is not None}, flush=True)
+                            print(condition, case, i, {k: row.get(k) for k in ("invalid", "moved", "behind_max", "behind_moving", "first_read_right", "right_after_ms", "clicked", "hit") if row.get(k) is not None}, flush=True)
                     except Exception as e:
                         f.write(json.dumps({"tier": "ax-moves", "condition": condition, "case": case, "invalid": f"{type(e).__name__}: {e}"}) + "\n")
                         print(condition, case, "INVALID", e, flush=True)

@@ -185,6 +185,20 @@ final class Client {
             usleep(100_000)
             post(.leftMouseUp, to)
             return [:]
+        case "follow":  // the drag above on another thread, and the held element's frame against the window's all the way
+            guard let e, let w = (q["window"] as? Int).flatMap({ held[$0] }) else { return ["error": "no element"] }
+            var rows: [[Double]] = []
+            let box = q.filter { $0.key != "op" }.merging(["op": "drag"]) { a, _ in a }
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread { _ = Client().answer(box); done.signal() }
+            let t = now()
+            var more = 40  // 0.4 s after the button is up
+            while more > 0 {
+                if done.wait(timeout: .now()) == .success { done.signal(); more -= 1 }
+                if let a = frame(w), let f = frame(e), let b = frame(w) { rows.append([now() - t, a.minX, a.minY, f.minX, f.minY, b.minX, b.minY]) }
+                usleep(10_000)
+            }
+            return ["rows": rows]
         case "wheel":
             post(.mouseMoved, point)
             let w = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(q["dy"] as? Int ?? 0), wheel2: 0, wheel3: 0)

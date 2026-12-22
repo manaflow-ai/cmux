@@ -98,3 +98,7 @@ the limits stay. A test of its own, `--moves`, compares the three conditions for
 true place, a click there must act on that control alone, and the first hit test at the true place must return the control. Direct passes
 when it is right in every trial where standalone is, for every way of moving. The wait allowed is standalone's longest or 100 ms, whichever is more.
 `copy-new` is the new cmux with an older helper, which it can only show as its copy; it is reported and judged by nothing.
+
+**The same day, before any result on either:** 84bd2d95 was replaced by cb6de7c3 (the same fix, written another way) and never ran here; `direct`
+is cb6de7c3. The moves test also moves the window while the helper's tab is hidden, and reads during a title bar drag. During the drag the held
+frame is compared with the window's own, read just before and just after it.
