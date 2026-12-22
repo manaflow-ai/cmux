@@ -15,7 +15,10 @@ enum BrowserChromeReveal {
         guard targetRect.width >= 1, targetRect.height >= 1 else { return }
         if chrome.frame != targetRect { chrome.frame = targetRect }
         chrome.needsLayout = true
-        chrome.layoutSubtreeIfNeeded()
+        // Not before it is in its pane: nothing holds the height of a view with no superview, so its constraints solve
+        // to the least they allow (the toolbar at y 0, the page area 0 high), and the chrome keeps those frames in the
+        // pane while its own size stays the same: the toolbar at the bottom of an empty pane.
+        if chrome.superview != nil { chrome.layoutSubtreeIfNeeded() }
         let contentBounds = chrome.contentContainer.bounds
         let pageRect = contentBounds.width >= 1 && contentBounds.height >= 1 ? contentBounds : CGRect(origin: .zero, size: targetRect.size)
         (chrome.tab.contentView as? any RevealPreparable)?.prepareForReveal(targetRect: pageRect, scale: resolvedScale(for: chrome))

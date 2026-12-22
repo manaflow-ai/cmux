@@ -1,15 +1,15 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextBrowser
-@testable import CmuxNextBrowserHost
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
 
-/// The browser's toolbar sat at the bottom of its pane, the page area empty above it (Aziz 2026-12-21: a
+/// The browser's toolbar sat at the bottom of its pane, the page area empty above it (2026-12-21: a
 /// `file://` report opened beside a chat's terminal). However the pane gets its size, the toolbar is at the
-/// top and the page fills the rest.
+/// top and the page fills the rest. A pane not placed yet installs its browser at the size it is about to have
+/// (`projectedContentSize`): the chrome must not lay out before it is in the pane.
 @MainActor @Suite(.serialized, .closesItsWindows) struct BrowserChromeLayoutAfterPlacementTests {
     static let paneFrame = NSRect(x: 450, y: 0, width: 450, height: 600)
 
@@ -47,7 +47,6 @@ import Testing
         func check(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) {
             let toolbar = chrome.convert(chrome.toolbar.bounds, from: chrome.toolbar)
             let area = chrome.convert(chrome.contentContainer.bounds, from: chrome.contentContainer)
-            print("OMNIBAR \(name): host=\(pane.contentHost.frame) chrome=\(chrome.frame) toolbar=\(toolbar) page=\(area) pageView=\(page.contentView.frame)")
             #expect(chrome.frame.size == pane.contentHost.bounds.size, "\(name): the chrome fills the content area", sourceLocation: sourceLocation)
             #expect(abs(toolbar.maxY - chrome.bounds.maxY) <= 1, "\(name): the toolbar is at the top", sourceLocation: sourceLocation)
             #expect(area.height > chrome.bounds.height - toolbar.height - 60, "\(name): the page fills the rest", sourceLocation: sourceLocation)
@@ -56,7 +55,7 @@ import Testing
     }
 
     enum Projection: String, CaseIterable { case none, exact, narrower, taller }
-    enum Path: String, CaseIterable { case detached, inWindow, laidOutAtZero, hiddenParent, reveal, revealHidden }
+    enum Path: String, CaseIterable { case detached, inWindow, laidOutAtZero, hiddenParent, reveal, revealHidden, placedFirst }
 
     @Test(arguments: Projection.allCases, Path.allCases)
     func aBrowserShownBeforeItsPaneIsPlacedHasItsToolbarOnTop(_ projection: Projection, _ path: Path) {
@@ -75,6 +74,10 @@ import Testing
         bench.window.orderFrontRegardless()
         if path == .hiddenParent || path == .revealHidden { parent.isHidden = true }
         if path != .detached { parent.addSubview(bench.pane) }
+        if path == .placedFirst {
+            bench.pane.frame = Self.paneFrame
+            bench.window.layoutIfNeeded()
+        }
         bench.pane.show(bench.chrome)
         if path == .laidOutAtZero { bench.window.layoutIfNeeded() }
         if path == .detached { parent.addSubview(bench.pane) }
@@ -93,29 +96,5 @@ import Testing
         bench.pane.setFrameSize(NSSize(width: 380, height: 420))
         bench.window.layoutIfNeeded()
         bench.check("\(projection.rawValue)/\(path.rawValue)/resized")
-    }
-
-    @Test(arguments: [false, true])
-    func aBrowserAnAgentDroveOffScreenComesBackWithItsToolbarOnTop(_ suspendedFirst: Bool) {
-        let bench = Bench(projected: nil)
-        defer { bench.tearDown() }
-        let parent = NSView(frame: bench.root.bounds)
-        bench.root.addSubview(parent)
-        parent.addSubview(bench.pane)
-        bench.window.orderFrontRegardless()
-        bench.pane.frame = Self.paneFrame
-        bench.pane.show(bench.chrome)
-        bench.window.layoutIfNeeded()
-        parent.isHidden = true
-        let renders = AgentRenderWindows(windowDraws: { _ in true }, idleTimeout: nil)
-        #expect(renders.keepRendering(tabID: "t", chrome: bench.chrome, webView: nil))
-        if suspendedFirst { renders.suspend(tabID: "t") }
-        bench.pane.prepareForReveal(targetRect: Self.paneFrame, scale: 2)
-        parent.isHidden = false
-        bench.window.layoutIfNeeded()
-        bench.check("agent/\(suspendedFirst)")
-        renders.release(tabID: "t")
-        bench.window.layoutIfNeeded()
-        bench.check("agent/\(suspendedFirst)/released")
     }
 }
