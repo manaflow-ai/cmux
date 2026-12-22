@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG // dev-nightly: debug.remote_layer's input for checks, a DEV-only method
 import AppKit
 
 /// Input for checks (`debug.remote_layer` in DEV builds): each event goes through the pane view's own event methods,
