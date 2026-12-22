@@ -31,8 +31,10 @@ EXPLICIT_OWNERS = {
     ("AgentChat", "mobile.agentChat.menu.copyLink"),
     ("Chief", "mobile.chief.colors.automatic"),
     ("Design", "recovery.retry"),
+    ("Model", "mobile.navigation.settings"),
     ("Model", "mobile.presence.offline"),
     ("Settings", "mobile.diagnostics.share"),
+    ("Settings", "mobile.link.section"),
     ("Settings", "mobile.signOut.confirm.cancel"),
     ("Voice", "chiefLive.button.send"),
 }
