@@ -143,9 +143,11 @@ import Testing
             }
             // The tab menu has no More ▸ dumpster and includes conditional rows (reloadTab, toggleTabAudioMute,
             // terminal.connectedDevices, tabGroup.removeTab) that never all show at once (at most 11-12 visible).
-            // The workspace row's also has Archive above Close and Mark as Read or Unread (one of the two, #44931).
-            let cap = context == .tab ? 15 : context == .workspaceRow ? 14 : context == .terminalSelection ? 13 : 12
-            // Rows of which the App shows one (Mark as Read or Unread) count once.
+            // The workspace row's also has Archive above Close and Mark as Read or Unread (one of the two, #44931);
+            // its identity header (name, description, No Color: `identityHeaderRows`) counts as one row, its
+            // color choices as another here (a choices row is not an `.action`).
+            let cap = context == .tab ? 15 : context == .workspaceRow ? 13 : context == .terminalSelection ? 13 : 12
+            // Rows of which the App shows one (Mark as Read or Unread), and the identity header's rows, count once.
             let shown = ContextMenuEssentials.shownRowCount(rows.compactMap { entry -> String? in if case .action(let id) = entry { id.rawValue } else { "" } })
             if !Self.countedAtItsBuilder.contains(context) {
                 #expect(shown <= cap, "\(context) has \(shown) top-level rows")

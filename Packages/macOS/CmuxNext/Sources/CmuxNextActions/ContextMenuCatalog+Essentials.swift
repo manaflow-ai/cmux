@@ -40,10 +40,19 @@ nonisolated enum ContextMenuEssentials {
     /// row's job on the selected workspace. Toggle Unread is classic's Option-Command-U (#44931).
     static let sharedShortcuts: [ActionID: ActionID] = ["palette.markWorkspaceRead": "toggleUnread", "palette.markWorkspaceUnread": "toggleUnread"]
 
-    /// How many top-level rows `ids` (a menu's top-level row ids) show at once: each `exclusiveRows` set counts once.
+    /// The workspace row's rows that `MenuIdentityHeader` folds into the one header at the top of the
+    /// menu: Rename and the description rows become its Name and Description fields, the color rows
+    /// its swatches (cmux-action-catalog `WORKSPACE_IDENTITY_HEADER`).
+    static let identityHeaderRows: Set<ActionID> = [
+        "renameWorkspace", "editWorkspaceDescription", "palette.clearWorkspaceDescription",
+        "palette.workspaceColor", "palette.resetWorkspaceColor",
+    ]
+
+    /// How many top-level rows `ids` (a menu's top-level row ids) show at once: each `exclusiveRows` set,
+    /// and the rows the identity header folds in (`identityHeaderRows`), count once.
     static func shownRowCount(_ ids: [String]) -> Int {
         let present = Set(ids.map(ActionID.init(rawValue:)))
-        return ids.count - exclusiveRows.map { max($0.intersection(present).count - 1, 0) }.reduce(0, +)
+        return ids.count - (exclusiveRows + [identityHeaderRows]).map { max($0.intersection(present).count - 1, 0) }.reduce(0, +)
     }
 
     static let menus: [ActionMenuContext: Rows] = [
@@ -58,7 +67,10 @@ nonisolated enum ContextMenuEssentials {
         // in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and removes
         // the row before display; `workspace.duplicate` and `notifications.dismissHighlight` are
         // promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
-        .workspaceRow: Rows(top: [.action("renameWorkspace"), .choices("palette.workspaceColor"), .action("palette.resetWorkspaceColor"),
+        // Edit and Clear Workspace Description sit with Rename: `MenuIdentityHeader` takes them into
+        // its Description field (`identityHeaderRows`), as classic's row menu offered them.
+        .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("editWorkspaceDescription"), .action("palette.clearWorkspaceDescription"),
+                                  .choices("palette.workspaceColor"), .action("palette.resetWorkspaceColor"),
                                   .action("palette.toggleWorkspacePin"), .action("palette.markWorkspaceRead"),
                                   .action("palette.markWorkspaceUnread"), .action("workspace.duplicate"),
                                   .action("notifications.dismissHighlight")],
