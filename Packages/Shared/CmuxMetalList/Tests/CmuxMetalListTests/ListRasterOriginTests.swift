@@ -98,6 +98,20 @@ import Testing
                 printDifferenceMap(name, pixels(metal), pixels(reference), width: metal.width, height: metal.height,
                                    scale: Int(scale))
                 print("METALRASTER \(name) best shift \(bestShift(pixels(metal), pixels(reference), width: metal.width, height: metal.height))")
+                // Every glyph's pen in device pixels from the bitmap's left edge, and how near a bin edge it sits.
+                let attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
+                let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: Self.text, attributes: attributes))
+                var pens: [String] = []
+                for run in (CTLineGetGlyphRuns(ctLine) as? [CTRun]) ?? [] {
+                    let count = CTRunGetGlyphCount(run)
+                    var positions = [CGPoint](repeating: .zero, count: count)
+                    CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+                    for p in positions {
+                        let x = (Self.padding + p.x) * scale
+                        pens.append(String(format: "%.5f", Double(x)))
+                    }
+                }
+                print("METALRASTER \(name) pens \(pens.joined(separator: " "))")
                 writePNG(metal, "\(name)-metal.png")
                 writePNG(reference, "\(name)-reference.png")
             }
