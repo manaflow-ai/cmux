@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextHome
 import CmuxNextHomeEngine
 
@@ -25,9 +26,7 @@ final class HomePageTab: InternalPageProvider {
     /// one width per key; one key per tab would grow without bound).
     static let widthKey = "home-tab"
 
-    init(services: AppServices) {
-        self.services = services
-    }
+    init(services: AppServices) { self.services = services }
 
     var page: InternalPageID { .homeTab }
     var title: String { HomeStrings.title }
@@ -49,5 +48,13 @@ final class HomePageTab: InternalPageProvider {
     /// Open Home tabs by provider key, in the order they opened.
     var tabs: [(key: String, view: TopHomePageView)] {
         order.compactMap { key in views[key].map { (key, $0) } }
+    }
+
+    static func open(_ services: AppServices, invocation: ActionInvocation) {
+        let targeted = invocation.target?.kind == .pane
+        let pane = targeted ? AppActions.scope(services, invocation).pane : nil
+        guard !targeted || pane != nil else { return }
+        let window = pane?.state.flatMap { services.windows.controller(for: $0.id) } ?? services.windows.active
+        services.pages.openNew(.homeTab, in: window, focus: invocation.allowsViewChange, target: pane)
     }
 }

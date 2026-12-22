@@ -85,6 +85,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "house",
         surfaces: PALETTE | MENU | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("newTab", "create", 4).label(t("HomeActions", "menu.home.newChiefTab", "New Chief Tab"))], ..SurfacePlan::DEFAULT },
+        targets: &["pane"],
         cli_name: "home tab",
         main_menu: Some("file"),
         ..Action::DEFAULT

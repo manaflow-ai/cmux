@@ -54,8 +54,7 @@ extension InternalPageTabStore {
         // workspace parked under a top page shows nothing of a pane the daemon changed meanwhile.
         guard let content = window.workspaceContent else { return nil }
         if let target, content.controller(for: target.pane) !== target { return nil }
-        let destination = target.map { content.pageTabPane(from: $0).pane } ?? content.pageTabModelPane
-        guard let model = destination else { return nil }
+        guard let model = target.map({ content.pageTabPane(from: $0).pane }) ?? content.pageTabModelPane else { return nil }
         let pane = content.controller(for: model)
         if let view = openStoreTab(page, in: model, of: content.daemon, services: window.services, controller: pane,
                                    window: window, focus: focus) { return view }

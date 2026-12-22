@@ -31793,7 +31793,7 @@
       ],
       "symbol" : "house",
       "targets" : [
-
+        "pane"
       ],
       "title" : "Open Chief in Tab",
       "waitsForKeyedCreate" : false,
