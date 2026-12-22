@@ -28,7 +28,7 @@ extension RemoteLayerPaneSession {
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
                 "frames_unseen": view.frameNudge.unseen,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
-                "preview": previewing, "preview_sealed": previewSealed]
+                "preview": previewing, "preview_sealed": previewSealed, "badge": badge]
         return state.merging(resizing.report) { mine, _ in mine }.merging(access.report) { mine, _ in mine }
             .merging(["context_held": firstPicture.held != 0, "first_picture_timeouts": firstPicture.timedOut]) { mine, _ in mine }
     }

@@ -177,6 +177,8 @@ The v2 additions use these shapes:
 | `dragReply` | `seq`, `operation`, `accepted` | Your answer to `drag` message `seq`: the operation you take, and for a drop whether you took it. |
 | `axTree` | `nodes` | Your accessibility tree, sent whenever it changes. Each node: `id`, `parent` (-1 at the top), `role`, `subrole`, `label`, `value`, `help`, `x`, `y`, `width`, `height`, `enabled`, `focused`, `actions` (verbs). cmux shows the nodes as the pane's accessibility children. |
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
+| `badge` | `count` | The count on your tab and on your row in Settings > Helper Apps; 0 clears it (see [Notifications and badges](#notifications-and-badges)). |
+| `notify` | `title`, `body` | Posts a notification through cmux, as `cmux notify` does (see [Notifications and badges](#notifications-and-badges)). |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
 | `accessRequest` | `id`, `access` | Asks cmux to show the person its card for `access` (`see` or `control`). cmux answers with an `access` message whose `request` is `id` (see [Using cmux from a helper](#using-cmux-from-a-helper)). It asks and nothing more: no message of yours sets a level. |
@@ -692,6 +694,42 @@ first and exits. A copy of the same build also shares the first one's terminal d
 build, not by the state root), so its workspaces and terminals are the first one's. cmux never launches itself as a
 helper: launched, it would start as a whole second cmux.
 
+## Notifications and badges
+
+A helper tells the person something needs them the way cmux's own tabs do: a notification, a badge, or both. Both
+go on the pane's own connection, so they need no access to cmux (see [Using cmux from a helper](#using-cmux-from-a-helper)),
+and cmux sets no rate on them: a helper the person added is their own app.
+
+- `notify` (`title`, `body`) is posted as `cmux notify` posts one, on the helper's tab: it marks the tab unread,
+  lists in cmux's notifications, and shows as a banner as the person's notification settings say. A click on it shows
+  the tab. cmux posts it for a helper it shows with the person's approval (an added helper, or the sample), and drops
+  it from a build in Preview, which none of the person's input reaches either: approve the build to notify.
+- `badge` (`count`) puts a count on the helper's tab, and on its row in Settings > Helper Apps the counts of all its
+  open tabs added. 0 clears it. The badge belongs to the running helper: it goes when the helper ends, and the SDK
+  sends the last count again to each pane that connects.
+
+```json
+{"t":"badge","count":3}
+{"t":"notify","title":"Build finished","body":"3 warnings"}
+```
+
+Under protocol 2 (see [Helper runtime and surfaces](#helper-runtime-and-surfaces)) both are a pane's: send them inside
+that pane's `surface.message`, and they reach that tab. A bare `notify` from a version 2 helper goes on its first open
+tab, and is dropped with none open; a bare `badge` reaches no tab and is ignored.
+
+```json
+{"t":"surface.message","id":"a","message":{"t":"badge","count":3}}
+```
+
+In Swift (`RemoteLayerHelper`; a factory helper's `setBadge` sets every open pane's and each later one's, and its
+`notify` is the bare one; `RemoteLayerSurface` has the same three calls for its own pane):
+
+| Call | What it does |
+| --- | --- |
+| `setBadge(_ count: Int)` | Sends `badge`; 0 or less clears it. Kept in `badge` and sent again to each pane that connects. |
+| `clearBadge()` | `setBadge(0)`. |
+| `notify(title: String, body: String = "") -> Bool` | Sends `notify`; false (nothing sent or kept) when no pane is connected. |
+
 ## Using cmux from a helper
 
 A helper can use cmux itself: read what is open, and with more access drive it, as the `cmux` command line does. It
@@ -906,6 +944,9 @@ from the text field when you press Return in it, and at no other time: cmux roll
 Its "cmux" row shows the access to cmux the person gave it (see [Using cmux from a helper](#using-cmux-from-a-helper)).
 "List Workspaces" runs `cmux workspace list` through `helper.cmux.run` and logs the first lines, or the refusal as
 `code: message`. "Request Access" asks for `control` through `helper.cmux.requestAccess` and logs the level it gets.
+
+Its notification row posts a notification with "Notify" (`helper.notify`), counts the badge up with "Badge +1"
+(`helper.setBadge`) and takes it off with "Clear Badge" (`helper.clearBadge`), and logs each.
 
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
 the other controls:

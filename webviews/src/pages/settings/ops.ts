@@ -1924,6 +1924,8 @@ export type HelperAppWire = {
   path: string;
   /** The sample, which comes with cmux: Open only, no Remove. */
   bundled: boolean;
+  /** The counts its open tabs show, added (PROTOCOL.md, "Notifications and badges"); 0 or absent: none. */
+  badge?: number;
   /** Found in the helpers folder and not added yet (`folder:NAME`): Open asks on cmux's card; nothing to remove. */
   inFolder?: boolean;
 };
@@ -3295,6 +3297,8 @@ export type SettingsStreams = {
   "cmux.settings.agents.changed": AgentsState;
   /** The Harnesses part changed (event carries the new state). */
   "cmux.settings.harnesses.changed": HarnessesState;
+  /** A helper's badge changed: the helpers' counts by path (the Helper Apps card reads its list again). */
+  "cmux.settings.helpers.changed": Record<string, number>;
   /** The Devices part changed (event carries the new state). */
   "cmux.settings.devices.changed": DevicesState;
   /** Settings > Models changed (connection, order, ChatGPT sign-in finishing). */
