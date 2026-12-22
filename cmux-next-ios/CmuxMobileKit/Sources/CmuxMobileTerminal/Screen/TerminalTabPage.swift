@@ -1,7 +1,10 @@
 #if os(iOS)
 import CmuxMobileDesign
+import os
 import SwiftUI
 import UIKit
+
+private let pageHomeLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal-page")
 
 /// One terminal tab inside a workspace (CmuxTabsKit): the model and its
 /// controller, kept alive while the tab exists so the Ghostty surface, the
@@ -77,6 +80,11 @@ public final class TerminalTabHost {
         for _ in 0..<8 {
             guard let newest = pageHomes.homes.last, !newest.holds(controller) else { return }
             newest.adopt(controller)
+        }
+        // Not reached as the code stands (only `adopt` puts the controller in a page, and only from
+        // here): the newest page would show no terminal until the tab's next page is made or goes.
+        if let newest = pageHomes.homes.last, !newest.holds(controller) {
+            pageHomeLog.fault("terminal page left without its terminal: the controller did not settle in the newest page in 8 moves")
         }
     }
 
@@ -572,7 +580,10 @@ final class TerminalPageHome: UIViewController {
         for _ in 0..<4 where !Self.isFree(controller) {
             Self.letGo(controller)
         }
-        guard Self.isFree(controller) else { return }
+        guard Self.isFree(controller) else {
+            pageHomeLog.error("terminal page could not free its terminal's controller in 4 passes; the next move tries again")
+            return
+        }
         addChild(controller)
         passInterfaceStyle()
         controller.view.frame = view.bounds
