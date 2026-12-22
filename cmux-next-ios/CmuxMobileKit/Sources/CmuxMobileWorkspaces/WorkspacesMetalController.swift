@@ -125,9 +125,7 @@ final class WorkspacesMetalController: NSObject {
     var rowDragBegan = 0
     var rowDropCount = 0
     private var applyScheduled = false
-    private(set) var membershipKey: Int?
-    /// The first rows shown are the owner's first page: the whole list follows the first frame (`+Pages`).
-    var wholeAfterFirstFrame = false
+    private var membershipKey: Int?
     /// The model whose rows are shown (its `version`); -1: none, or an order no model has (a drop the list made).
     private var shownVersion = -1
     /// Of the models waiting since the shown one, when each was patched from the one before (same sections): the
@@ -135,6 +133,9 @@ final class WorkspacesMetalController: NSObject {
     private var pendingItems: Set<String>?
     private var pendingMoves: Set<String> = []
     let snapshots = WorkspacesMetalSnapshotBuilder()
+    #if DEBUG
+    let frameWhy = WorkspacesMetalFrameWhy()
+    #endif
     /// The working rows' spinners and shimmers, turned by Core Animation over the drawing.
     let animations = WorkspacesMetalAnimations()
     private var hosted: [String: UIHostingController<AnyView>] = [:]
@@ -252,14 +253,11 @@ final class WorkspacesMetalController: NSObject {
         self.membershipKey = membershipKey
         if animated { pendingAnimated = true }
         // The renderer draws only the rows on screen, so it holds every page: a model of some pages is traded for
-        // the whole list's (the owner shows every page from then on); the list's first page, first, alone (`+Pages`).
+        // the whole list's (the owner shows every page from then on). Rows away from the screen stay `pending`.
         var model = model
-        if model.hasMore || (model.pageWindow?.lowerBound ?? 0) > 0 {
-            if showsFirstPageAlone(model) {
-                wholeAfterFirstFrame = true
-            } else if let whole = timed("ws.metal.wholeModel", { actions.modelForPages?(0..<WorkspacesListPages.wholeListPages) }) {
-                model = whole
-            }
+        if model.hasMore || (model.pageWindow?.lowerBound ?? 0) > 0,
+           let whole = timed("ws.metal.wholeModel", { actions.modelForPages?(0..<WorkspacesListPages.wholeListPages) }) {
+            model = whole
         }
         // A model updated from the one shown (or from the one already waiting), with the same sections: only its
         // changed items convert and draw again (`show(changed:)`). Anything else compares the whole list.
@@ -329,9 +327,11 @@ final class WorkspacesMetalController: NSObject {
             if changed.contains(where: { items[$0].map(WorkspacesMetalSnapshotBuilder.isHosted) == true }) {
                 timed("ws.metal.hosted") { updateHosted() }
             }
+            realizeNearRows()
             return
         }
         count(changed == nil ? "ws.metal.whole" : "ws.metal.moved")
+        snapshots.window = nearWindow()
         let snapshot = timed("ws.metal.snap") { snapshots.snapshot(shownSections, items: items, now: now, changed: changed) }
         timed("ws.metal.apply") { list.apply(snapshot, animated: animated) }
         timed("ws.metal.select") { updateSelection(changed) }
@@ -340,6 +340,7 @@ final class WorkspacesMetalController: NSObject {
                                 || hosted.keys.contains { items[$0] == nil } }) ?? true {
             timed("ws.metal.hosted") { updateHosted() }
         }
+        realizeNearRows()
     }
 
     /// The engine's selection from the items' `isSelected`: of `ids` only (the rest kept), or of every item.
@@ -469,6 +470,7 @@ final class WorkspacesMetalController: NSObject {
     }
 
     private func offsetChanged() {
+        realizeNearRows()
         pullToRefresh?.scrolled()
         if swipe != nil, list?.scrollView.isDragging == true { closeSwipe(animated: true) }
     }
@@ -586,8 +588,9 @@ final class WorkspacesMetalController: NSObject {
     private func frameDrawn(_ frame: ListFrame) {
         #if DEBUG
         if ListApplyProbe.shared.keepsFrameSteps, let list { ListApplyProbe.shared.record("metal.frame", ms: list.surface.stats.lastCpuMs) }
+        frameWhy.drawn(frame)
         #endif
-        if wholeAfterFirstFrame { scheduleWholeList() }
+        realizeNearRows()
         if let list {
             animations.place(frame, lineFont: presenter.type(list.engine.appearance.contentSizeCategory).subheadline)
         }

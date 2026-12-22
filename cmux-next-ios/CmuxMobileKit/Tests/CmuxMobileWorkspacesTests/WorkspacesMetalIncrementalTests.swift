@@ -69,6 +69,8 @@ import UIKit
         return model
     }
 
+    /// Row 2 is on screen; row 900 is far below it, held `pending` (`WorkspacesMetalNearRowsTests`): its new title
+    /// converts nothing until it comes near.
     @Test(arguments: [2, 900])
     func aSingleTitleUpdateTouchesOneRow(_ index: Int) throws {
         let host = host()
@@ -78,7 +80,9 @@ import UIKit
                                    animated: false, membershipKey: 0)
             turn()
         }
-        #expect(first.converted == 1000)
+        #expect(first.converted + host.controller.snapshots.pending.count == 1000)
+        #expect(first.converted < 200, "rows converted at the mount: \(first.converted)")
+        let offScreen = index >= first.converted
         let key = WorkspacesListModel.rowID("w\(index)")
         let shown = { host.controller.list?.engine.snapshot.sections.flatMap(\.rows).first { $0.id == key }?.contentHash }
         let was = try #require(shown())
@@ -87,12 +91,22 @@ import UIKit
                                    animated: false, membershipKey: 0)
             turn()
         }
-        #expect(one.converted == 1, "rows converted: \(one.converted)")
-        #expect(one.updated == 1)
+        #expect(one.converted == (offScreen ? 0 : 1), "rows converted: \(one.converted)")
+        #expect(one.updated == (offScreen ? 0 : 1))
         #expect(one.estimated == 0, "heights estimated: \(one.estimated)")
         #expect(one.laidOut <= 1, "rows laid out: \(one.laidOut)")
         #expect(one.applied == 0, "a whole snapshot was applied")
-        #expect(shown() != was, "the renamed row's content did not reach the engine")
+        if offScreen {
+            // Brought on screen, it draws the new title.
+            #expect(host.controller.list?.engine.scrollToRow(key, position: .top, animated: false) == true)
+            host.controller.realizeNearRows()
+            let content = try #require(host.controller.list?.engine.snapshot.sections.flatMap(\.rows).first { $0.id == key }?
+                .content(as: WorkspacesMetalContent.self))
+            guard case let .row(row) = content.body else { Issue.record("row 900 is still pending"); return }
+            #expect(row.title == "renamed \(index)")
+        } else {
+            #expect(shown() != was, "the renamed row's content did not reach the engine")
+        }
     }
 
     /// A model that is not patched from the one shown is compared whole, and still only its changed row measures.

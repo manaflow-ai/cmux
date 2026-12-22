@@ -1019,6 +1019,16 @@ public final class ListLayoutEngine {
     // MARK: Hit testing
 
     public func index(of id: String) -> Int? { indexByID[id] }
+
+    /// The rows from `above` points over the viewport's top to `below` points under its bottom, by index (a drag's
+    /// gap not counted): what a host makes ready ahead of the screen.
+    public func indices(above: Double, below: Double) -> Range<Int> {
+        guard !items.isEmpty else { return 0..<0 }
+        let top = scroller.offset - contentInsetTop
+        let first = geometry.heights.block(at: max(0, top - above)).index
+        let last = geometry.heights.block(at: max(0, top + viewportHeight + below)).index
+        return min(first, items.count - 1)..<min(items.count, last + 1)
+    }
     public func item(_ id: String) -> ListItem? { indexByID[id].map { items[$0] } }
 
     /// The row drawn at a viewport point (the lifted row and rows fading out are not hit).

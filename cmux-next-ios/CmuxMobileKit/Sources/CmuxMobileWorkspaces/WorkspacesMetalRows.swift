@@ -79,6 +79,9 @@ struct WorkspacesMetalContent: Hashable, Sendable {
         case folder(name: String, count: Int)
         /// A SwiftUI item over the list: its measured height (nil: not measured yet).
         case hosted(height: Double?, estimate: Double)
+        /// A workspace row away from the screen, not converted yet (`WorkspacesMetalSnapshotBuilder.window`): only
+        /// what its estimated height reads. Converted before it is drawn.
+        case pending(showsLine: Bool)
     }
 
     var body: Body
@@ -110,13 +113,16 @@ final class WorkspacesMetalSnapshotBuilder {
         let row: ListRow
         let isRow: Bool
         let isHosted: Bool
+        /// A `pending` row: its item is not converted yet.
+        let isPending: Bool
 
-        init(item: WorkspacesListItem, spacing: Double, minute: Date, stamp: Int?, row: ListRow) {
+        init(item: WorkspacesListItem, spacing: Double, minute: Date, stamp: Int?, row: ListRow, isPending: Bool = false) {
             self.item = item
             self.spacing = spacing
             self.minute = minute
             self.stamp = stamp
             self.row = row
+            self.isPending = isPending
             isRow = item.isRow
             isHosted = WorkspacesMetalSnapshotBuilder.isHosted(item)
         }
@@ -132,6 +138,15 @@ final class WorkspacesMetalSnapshotBuilder {
     var hostedHeights: [String: Double] = [:]
     /// Rows converted (a content built and hashed) since the list began: what an update cost, for the tests.
     private(set) var rowsConverted = 0
+    /// The places (over every section's rows, in order) of the rows the list may draw before the next `realize`:
+    /// workspace rows elsewhere are held `pending`, their height a row's estimate, until they come near. Nil: every
+    /// row converts. Converting all 5000 rows at the list's mount cost 51 ms of its first frame (iPhone 17 Pro
+    /// simulator, 2026-12-22) where the UICollectionView list mounts a 100-row page.
+    var window: Range<Int>?
+    /// The ids held `pending` now.
+    private(set) var pending: Set<String> = []
+    /// `pending` rows made since the list began.
+    private(set) var pendingMade = 0
     /// The rows a drag may lift (`isDraggable`): rows of Pinned and the list; the owner decides at the lift.
     static let draggableSections: Set<String> = ["pinned", "recent"]
 
@@ -150,12 +165,14 @@ final class WorkspacesMetalSnapshotBuilder {
             return changed.contains(id)
         }
         let walks = changed != nil && lastNow == now
+        var place = 0
         for (sectionIndex, section) in sections.enumerated() {
             var rows: [ListRow] = []
             rows.reserveCapacity(section.items.count)
             let before = walks ? lastSections.first { $0.id == section.id }?.rows ?? [] : []
             var cursor = 0
             for (index, id) in section.items.enumerated() {
+                let near = window.map { $0.contains(place + rows.count) } ?? true
                 let spacing = sectionIndex > 0 && index == 0 ? Double(WorkspacesListController.sectionSpacing) : 0
                 // Where it was in the last snapshot (the next row there, or one a few further: rows before it went),
                 // not changed since, not first in its section (its spacing), not a hosted view (its measured height):
@@ -178,7 +195,7 @@ final class WorkspacesMetalSnapshotBuilder {
                 // A row the model did not change, converted at this minute in this place: as it was (its item is
                 // not looked up).
                 if let changed, !changed.contains(id), let old = converted[id], old.spacing == spacing, !old.isHosted,
-                   old.minute == (old.isRow ? now : .distantPast) {
+                   old.isPending ? !near : old.minute == (old.isRow ? now : .distantPast) {
                     seen += 1
                     rows.append(old.row)
                     continue
@@ -186,8 +203,9 @@ final class WorkspacesMetalSnapshotBuilder {
                 guard let item = items[id] else { continue }
                 seen += 1
                 rows.append(row(id, item: item, section: section.id, spacing: spacing, now: now,
-                                compare: isChanged(id)))
+                                compare: isChanged(id), near: near))
             }
+            place += rows.count
             out.append(ListSection(id: section.id, rows: rows))
         }
         lastSections = out
@@ -212,6 +230,12 @@ final class WorkspacesMetalSnapshotBuilder {
         rows.reserveCapacity(ids.count)
         for id in ids {
             guard let item = items[id], let old = converted[id] else { return nil }
+            if old.isPending {
+                // Still away from the screen: its estimate's inputs alone (it converts when it comes near).
+                let row = row(id, item: item, section: nil, spacing: old.spacing, now: now, compare: true, near: false)
+                if row.contentHash != old.row.contentHash || row.isDraggable != old.row.isDraggable { rows.append(row) }
+                continue
+            }
             guard old.minute == (item.isRow ? now : .distantPast) else { return nil }
             let row = row(id, item: item, section: nil, spacing: old.spacing, now: now, compare: true)
             if row.contentHash != old.row.contentHash || row.isDraggable != old.row.isDraggable
@@ -225,11 +249,23 @@ final class WorkspacesMetalSnapshotBuilder {
     /// One item's row: the one converted before when it still holds (`compare`: check the item is the same value;
     /// otherwise trusted), else converted now.
     private func row(_ id: String, item: WorkspacesListItem, section: String?, spacing: Double, now: Date,
-                     compare: Bool) -> ListRow {
+                     compare: Bool, near: Bool = true) -> ListRow {
         // A row's time reads the minute: a row converted at another minute converts again, unless its time reads the
         // same then (`stamp`): a minute's turn converts the rows of the last hour, not all 5000 (88 ms at n5000).
         let minute = item.isRow ? now : .distantPast
-        if let old = converted[id], old.spacing == spacing, !compare || old.item == item,
+        if !near, case let .row(model) = item {
+            // Away from the screen: a row converted for this minute stays as it is, else it is held `pending`.
+            if let old = converted[id], old.spacing == spacing, !compare || old.item == item,
+               old.isPending || old.minute == minute {
+                if old.isPending, old.item != item {
+                    converted[id] = Converted(item: item, spacing: spacing, minute: .distantPast, stamp: nil, row: old.row,
+                                              isPending: true)
+                }
+                return old.row
+            }
+            return pendingRow(id, model: model, item: item, section: section, spacing: spacing)
+        }
+        if let old = converted[id], !old.isPending, old.spacing == spacing, !compare || old.item == item,
            !Self.isHosted(item) || old.row.content(as: WorkspacesMetalContent.self).map({ Self.height(of: $0) == hostedHeights[id] }) == true {
             if old.minute == minute { return old.row }
             if Self.stamp(item, now: now) == old.stamp {
@@ -243,8 +279,36 @@ final class WorkspacesMetalSnapshotBuilder {
         let sectionID = section ?? (before?.isDraggable == true || before?.acceptsInto == true ? "recent" : "")
         let row = Self.row(id: id, item: item, section: sectionID, spacing: spacing, now: now, hostedHeight: hostedHeights[id])
         rowsConverted += 1
+        pending.remove(id)
         converted[id] = Converted(item: item, spacing: spacing, minute: minute, stamp: Self.stamp(item, now: now), row: row)
         return row
+    }
+
+    /// A workspace row held until it comes near: a `pending` content with what its estimated height reads.
+    private func pendingRow(_ id: String, model: WorkspaceRowModel, item: WorkspacesListItem, section: String?,
+                            spacing: Double) -> ListRow {
+        let showsLine = WorkspaceRow.showsStatusLine(model.workspace, status: model.status, macName: model.macName,
+                                                     compact: model.compact)
+        let content = WorkspacesMetalContent(body: .pending(showsLine: showsLine), spacingAbove: spacing, label: "",
+                                             value: nil, hint: nil, actions: [], isHeading: false, identifier: "")
+        let draggable = section.map(Self.draggableSections.contains) ?? (converted[id]?.row.isDraggable ?? false)
+        let row = ListRow(id: id, kind: WorkspacesMetalKind.row.rawValue, content: content, isDraggable: draggable)
+        pendingMade += 1
+        pending.insert(id)
+        converted[id] = Converted(item: item, spacing: spacing, minute: .distantPast, stamp: nil, row: row, isPending: true)
+        return row
+    }
+
+    /// The `pending` rows of `ids`, converted (for `MetalListView.update(rows:)`): they came near the screen.
+    func realize(_ ids: [String], items: WorkspacesListItems, now: Date) -> [ListRow] {
+        var rows: [ListRow] = []
+        for id in ids {
+            guard let old = converted[id], old.isPending, let item = items[id] else { continue }
+            rows.append(row(id, item: item, section: nil, spacing: old.spacing, now: now, compare: true))
+        }
+        // The last snapshot's rows of these ids are no longer the ones drawn.
+        patchedSince.formUnion(rows.map(\.id))
+        return rows
     }
 
     /// What a row's time is at `now`, as a number: the unit and count `RelativeStamp` draws ("now", "4m", "3h", "2d")

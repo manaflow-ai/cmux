@@ -57,7 +57,13 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
         let drawn = Self.gaps(frame.rows.filter { $0.index != nil && $0.opacity > 0.01 }.map(\.frame), list: list, frame: frame)
         if drawn.points > 0 { animatedGapFrames += 1 }
         let slots = Self.gaps(list.engine.targetSlots(), list: list, frame: frame)
-        return ListBenchSlots(slots: frame.rows.count, blank: frame.blankRows + slots.runs, uncoveredPt: slots.points)
+        // A `pending` row drawn is an empty slot (its row was not converted in time): blank, as a slot with no layout.
+        let pending = frame.rows.filter { row in
+            guard row.index != nil, let content = row.row?.content(as: WorkspacesMetalContent.self) else { return false }
+            if case .pending = content.body { return true }
+            return false
+        }.count
+        return ListBenchSlots(slots: frame.rows.count, blank: frame.blankRows + slots.runs + pending, uncoveredPt: slots.points)
     }
 
     /// The runs of 24 pt or more between the viewport's content top and bottom that no rect covers.

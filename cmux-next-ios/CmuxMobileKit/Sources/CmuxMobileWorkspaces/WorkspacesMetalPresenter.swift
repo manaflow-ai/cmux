@@ -133,12 +133,9 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let spacing = CGFloat(content.spacingAbove)
         switch content.body {
         case let .row(row):
-            let scale = context.scale
-            if type.isAccessibility {
-                return spacing + 20 + Self.textHeight(type.body, lines: 2, scale: scale)
-                    + (row.showsLine ? 3 + Self.textHeight(type.subheadline, lines: 2, scale: scale) : 0)
-            }
-            return spacing + Self.rowHeight(type, showsLine: row.showsLine, scale: scale)
+            return spacing + Self.estimatedRowHeight(type, showsLine: row.showsLine, scale: context.scale)
+        case let .pending(showsLine):
+            return spacing + Self.estimatedRowHeight(type, showsLine: showsLine, scale: context.scale)
         case .title: return spacing + 14 + Self.textHeight(type.footnote, scale: context.scale) + 2
         case .group: return spacing + 4 + 10 + Self.textHeight(type.footnote, scale: context.scale) + 4
         case .folder: return spacing + 10 + 6 + Self.textHeight(type.footnote, scale: context.scale) + 2
@@ -166,7 +163,19 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             return top + layoutFolder(name: name, count: count, top: top, type: type, palette: palette, builder: &builder)
         case let .hosted(height, estimate):
             return top + CGFloat(height ?? estimate)
+        case let .pending(showsLine):
+            // Never drawn: the controller converts a row before it comes near the screen. Its room, if it were.
+            return top + Self.estimatedRowHeight(type, showsLine: showsLine, scale: context.scale)
         }
+    }
+
+    /// A workspace row's height before it is laid out (a converted row's and a `pending` row's alike).
+    static func estimatedRowHeight(_ type: Typography, showsLine: Bool, scale: CGFloat) -> CGFloat {
+        if type.isAccessibility {
+            return 20 + textHeight(type.body, lines: 2, scale: scale)
+                + (showsLine ? 3 + textHeight(type.subheadline, lines: 2, scale: scale) : 0)
+        }
+        return rowHeight(type, showsLine: showsLine, scale: scale)
     }
 
     func accessibility(for row: ListRow) -> ListRowAccessibility {
