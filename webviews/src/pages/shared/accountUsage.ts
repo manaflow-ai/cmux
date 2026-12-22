@@ -4,10 +4,11 @@
  * window resets, and which other account to switch to.
  *
  * Input is acpmux's `usageLimits` (`_acpmux/account/usage`): windows with `usedPercent` 0-100,
- * `resetsAt` in unix seconds and `windowMins`. Every function takes `nowSeconds`, so callers and
- * tests pass one clock.
+ * `resetsAt` in unix seconds and `windowMins`, and `readAt`, when the numbers were read (unix ms).
+ * Every function takes the clock (`nowSeconds`, or `nowMs`), so callers and tests pass one clock.
  */
 import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
+import { intl } from "../../ui/intl";
 
 export type UsageWindow = AcpmuxUsageLimits["windows"][number] & { group?: string };
 
@@ -46,6 +47,25 @@ export function backAt(windows: readonly UsageWindow[] | undefined, nowSeconds: 
   const full = (windows ?? []).filter((window) => windowHeadroom(window, nowSeconds) <= 0);
   if (!full.length || full.some((window) => window.resetsAt === undefined)) return undefined;
   return Math.max(...full.map((window) => window.resetsAt!));
+}
+
+/** A reading at least this old says its time under the bars, not only on hover. */
+export const OLD_READING_MS = 5 * 60_000;
+
+/** When `usage` was read (unix ms), if the reply said. */
+export function readAt(usage: { readAt?: unknown } | null | undefined): number | undefined {
+  const at = usage?.readAt;
+  return typeof at === "number" && Number.isFinite(at) && at > 0 ? at : undefined;
+}
+
+/** A reading's time in `locale`: the time of day when it is today ("10:42"), else the day too. */
+export function readingTime(at: number, nowMs: number, locale: string): string {
+  const date = new Date(at);
+  const today = new Date(nowMs).toDateString() === date.toDateString();
+  const options: Intl.DateTimeFormatOptions = today
+    ? { hour: "numeric", minute: "2-digit" }
+    : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  return intl.DateTimeFormat(locale, options).format(date);
 }
 
 /** A bar's tone from its share used: amber from 80%, red from 90%. */

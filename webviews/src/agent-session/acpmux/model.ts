@@ -1316,6 +1316,8 @@ export type AcpmuxUsageLimits = {
   }[];
   plan?: string;
   credits?: { balance?: string; unlimited?: boolean };
+  /// Settings account rows only: when these numbers were read (unix ms), the daemon's `updatedAt`.
+  readAt?: number;
 };
 
 /// Optional Labs workflow payload. acpmux doesn't emit it yet; the wire shape gives the future event a
