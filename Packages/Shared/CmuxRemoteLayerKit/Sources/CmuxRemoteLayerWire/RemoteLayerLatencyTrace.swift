@@ -5,7 +5,10 @@ import os
 /// (subsystem `com.cmux.remote-layer`, category `latency`): where a click's time goes between cmux taking it and the
 /// helper's new picture on screen. Each line carries the hop, the input's `seq` when it has one, and the host clock
 /// in nanoseconds (`CLOCK_UPTIME_RAW`), so lines from the two processes line up. Neither costs anything
-/// unless Instruments records or `log stream --level debug --predicate 'subsystem == "com.cmux.remote-layer"'` reads.
+/// unless Instruments records or `log stream --level debug --style ndjson --predicate 'subsystem ==
+/// "com.cmux.remote-layer" && category == "latency"'` reads, so it works in any build, a shipped one too.
+/// The helper's own work (its handler and Core Animation commit) is the time between `helper.posted` and the
+/// `helper.signal` after it; the rest is cmux and the SDK.
 ///
 /// Hops: `cmux.input` (cmux took the event; `ev` is the event's own time), `cmux.sent`, `helper.recv`,
 /// `helper.posted`, `helper.signal` (the run loop pass after a commit told cmux), `helper.deferred` (a pass inside the
