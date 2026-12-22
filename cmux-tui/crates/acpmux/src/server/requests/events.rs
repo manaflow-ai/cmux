@@ -26,11 +26,12 @@ pub(in crate::server) fn handle(
     params: &Value,
     caller: Option<&str>,
 ) -> Result<Value, RpcError> {
-    if let Some(incoming_epoch) = params.get("ownershipEpoch").and_then(Value::as_u64) {
-        hub.validate_ownership_epoch(incoming_epoch)
-            .map_err(crate::hub::migration_fence::StaleEpochError::into_rpc_error)?;
-    }
+    let incoming_epoch = crate::hub::migration_fence::parse_ownership_epoch_param(params)?;
     let s = hub.resolve(session_key(params)?)?;
+    if let Some(incoming_epoch) = incoming_epoch {
+        hub.validate_session_ownership_epoch(&s, incoming_epoch)
+            .map_err(crate::hub::migration_fence::EpochFenceError::into_rpc_error)?;
+    }
     if m == method::MUX_ATTACHMENT {
         let id =
             str_param(params, "id").ok_or_else(|| RpcError::invalid_params("id is required"))?;
@@ -39,6 +40,9 @@ pub(in crate::server) fn handle(
             return Ok(image);
         }
         return hub.prompt_image(&s.id, id);
+    }
+    if let Some(after_hash) = crate::hub::migration_fence::parse_after_hash_param(params)? {
+        return handle_delta_events(hub, &s, params, after_hash);
     }
     let pattern = str_param(params, "match");
     crate::hub::validate_match(pattern)?;
@@ -122,73 +126,6 @@ pub(in crate::server) fn handle(
             }));
         };
         after = seen;
-    }
-    if let Some(after_hash) = str_param(params, "afterHash") {
-        if since_seen || before.is_some() || turns.is_some() || prompt_index || turn_opener {
-            return Err(RpcError::invalid_params(
-                "afterHash cannot be combined with sinceSeen, beforeSeq, turns, promptIndex, or turnOpener",
-            ));
-        }
-        let cursor = crate::hub::migration_fence::DeltaSyncCursor {
-            after_seq: after,
-            after_hash: after_hash.to_owned(),
-        };
-        let delta = hub
-            .delta_events(&s.id, &cursor)
-            .map_err(|e| RpcError::internal(format!("delta events failed: {e}")))?;
-        let log_stamp = hub.page_log_stamp(&s.id);
-        let epoch = hub.ownership_epoch();
-        let (ev_out, has_more, last_seq, through, status, extra_k, extra_v, head_hash) = match delta
-        {
-            crate::hub::migration_fence::DeltaResult::InSync { head_seq, head_hash } => {
-                (Vec::new(), false, head_seq, head_seq, "in_sync", None, Value::Null, head_hash)
-            }
-            crate::hub::migration_fence::DeltaResult::Delta {
-                from_seq,
-                mut events,
-                head_seq,
-                head_hash,
-            } => {
-                let has_more = events.len() > limit;
-                if has_more {
-                    events.truncate(limit);
-                }
-                let through = if has_more { newest_seq(&events) } else { head_seq };
-                (
-                    values(&s.id, events),
-                    has_more,
-                    head_seq,
-                    through,
-                    "delta",
-                    Some("fromSeq"),
-                    json!(from_seq),
-                    head_hash,
-                )
-            }
-            crate::hub::migration_fence::DeltaResult::ResetRequired {
-                reason,
-                head_seq,
-                head_hash,
-            } => (
-                Vec::new(),
-                false,
-                head_seq,
-                0,
-                "reset_required",
-                Some("resetReason"),
-                json!(reason.as_str()),
-                head_hash,
-            ),
-        };
-        let mut reply = json!({
-            "events": ev_out, "hasMore": has_more, "lastSeq": last_seq, "pageThrough": through,
-            "createdAt": created, "logStamp": log_stamp, "deltaStatus": status,
-            "headHash": head_hash, "ownershipEpoch": epoch,
-        });
-        if let (Some(k), Some(obj)) = (extra_k, reply.as_object_mut()) {
-            obj.insert(k.to_owned(), extra_v);
-        }
-        return Ok(reply);
     }
     if after > last {
         return Err(RpcError::invalid_params(format!(
@@ -428,9 +365,80 @@ fn page_values(
         .collect()
 }
 
+fn handle_delta_events(
+    hub: &Arc<Hub>,
+    s: &Arc<crate::hub::Session>,
+    params: &Value,
+    after_hash: [u8; 32],
+) -> Result<Value, RpcError> {
+    use crate::hub::migration_fence::{
+        DeltaResult, DeltaSyncCursor, EpochFenceError, validate_delta_params,
+    };
+    let (after_seq, limit, max_bytes) = validate_delta_params(params)?;
+    hub.catch_up_tail(s);
+    let epoch = hub.session_ownership_epoch(s).map_err(EpochFenceError::into_rpc_error)?;
+    let created = s.read_meta(|meta| meta.created_at);
+    let cursor = DeltaSyncCursor { after_seq, after_hash };
+    let delta = hub
+        .delta_events_page(s, &cursor, limit, max_bytes)
+        .map_err(|e| RpcError::internal(format!("delta events failed: {e}")))?;
+    let log_stamp = hub.page_log_stamp(&s.id);
+    Ok(match delta {
+        DeltaResult::InSync { head_seq, head_hash } => json!({
+            "events": [],
+            "hasMore": false,
+            "lastSeq": head_seq,
+            "pageThrough": head_seq,
+            "pageHash": head_hash,
+            "createdAt": created,
+            "logStamp": log_stamp,
+            "deltaStatus": "in_sync",
+            "headHash": head_hash,
+            "ownershipEpoch": epoch,
+        }),
+        DeltaResult::Delta {
+            from_seq,
+            events,
+            page_through,
+            page_hash,
+            head_seq,
+            head_hash,
+            has_more,
+        } => json!({
+            "events": values(&s.id, events),
+            "hasMore": has_more,
+            "fromSeq": from_seq,
+            "lastSeq": head_seq,
+            "pageThrough": page_through,
+            "pageHash": page_hash,
+            "createdAt": created,
+            "logStamp": log_stamp,
+            "deltaStatus": "delta",
+            "headHash": head_hash,
+            "ownershipEpoch": epoch,
+        }),
+        DeltaResult::ResetRequired { reason, head_seq, head_hash } => json!({
+            "events": [],
+            "hasMore": false,
+            "lastSeq": head_seq,
+            "pageThrough": 0,
+            "createdAt": created,
+            "logStamp": log_stamp,
+            "deltaStatus": "reset_required",
+            "resetReason": reason.as_str(),
+            "headHash": head_hash,
+            "ownershipEpoch": epoch,
+        }),
+    })
+}
+
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "events_delta_tests.rs"]
+mod delta_tests;
 
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_lean_tests.rs"]
