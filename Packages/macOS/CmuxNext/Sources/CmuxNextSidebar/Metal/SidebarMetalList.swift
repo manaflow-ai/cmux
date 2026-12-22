@@ -47,6 +47,8 @@ final class SidebarMetalList {
     private var layoutDirty = false
     /// The apply's own animation flag (`applied`); nil: a drag look, a fold or a patch, which animate.
     private var pendingAnimated: Bool?
+    /// The motion of the change the next snapshot shows: a fold, an insert's motion, its begin (`SidebarMetalList+Fold`).
+    var change = SidebarMetalChange()
     /// The rows' content may have changed with no change to their layout rows (a reload reads the model again).
     private var contentDirty = false
     private var statesDirty = false
@@ -80,6 +82,7 @@ final class SidebarMetalList {
         guard let view = MetalListView(presenter: presenter, motion: SidebarMetalMotion.motion(in: list.window)) else { return nil }
         self.list = list
         self.view = view
+        view.surface.rendersOffMain = true
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
@@ -325,18 +328,13 @@ final class SidebarMetalList {
 
     /// A new snapshot of the held rows around the visible ones (`SidebarMetalWindow`), for a layout whose rows moved.
     private func applySnapshot(_ list: SidebarListView, animated: Bool) {
-        let engine = view.engine
-        engine.motion = SidebarMetalMotion.motion(in: list.window)
         let layout = list.displayed
         held = SidebarMetalWindow.around(list.enclosingScrollView?.contentView.bounds, in: layout)
         let snapshot = SidebarMetalSnapshot.make(list, window: held)
         hasRows = !layout.rows.isEmpty
         blockKeys = layout.rows.compactMap { if case .block = $0.key { $0.key } else { nil } }
-        // The rows above the held ones stand in the top inset, the rows below in the bottom one: the held rows are
-        // at the layout's y and the scroll range is the list's.
-        engine.contentInsetTop = Double(held.top)
-        engine.contentInsetBottom = Double(max(0, layout.totalHeight - held.bottom))
-        view.apply(snapshot, animated: animated)
+        // With the change's own motion, begin time and the held rows' insets (`SidebarMetalList+Fold`).
+        apply(snapshot, of: layout, in: list, animated: animated)
     }
 
     // MARK: Row views the list keeps

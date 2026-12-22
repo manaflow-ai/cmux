@@ -44,7 +44,11 @@ extension SidebarMetalLayerCompiler {
         }
         texts += 1
         let baseline = frame.minY + font.ascender.rounded()
-        b.clip(frame) { b in b.text(line, at: CGPoint(x: x, y: baseline), color: resolved, opacity: opacity, tag: tag ?? .none) }
+        // AppKit draws the field's text into the field's own backing store, at its frame's origin.
+        b.clip(frame) { b in
+            b.text(line, at: CGPoint(x: x, y: baseline), color: resolved, opacity: opacity, tag: tag ?? .none,
+                   rasterOrigin: frame.origin)
+        }
     }
 
     /// A ``ChromeLabel``: TextKit's line at the label's cell inset, the baseline its font's ascender rounded to a whole
@@ -82,7 +86,9 @@ extension SidebarMetalLayerCompiler {
             if let inked {
                 for tile in inked { b.image(tile.key, in: tile.rect, opacity: opacity, tag: tag ?? .none) }
             } else {
-                b.text(line, at: CGPoint(x: x, y: baseline), color: ink, opacity: opacity, tag: tag ?? .none)
+                // The label's glyph mask is drawn into a bitmap at the label's origin (`GlyphMask`).
+                b.text(line, at: CGPoint(x: x, y: baseline), color: ink, opacity: opacity, tag: tag ?? .none,
+                       rasterOrigin: frame.origin)
             }
         }
     }
@@ -117,7 +123,8 @@ extension SidebarMetalLayerCompiler {
                 if let inked {
                     for tile in inked { b.image(tile.key, in: tile.rect, opacity: opacity, tag: tag ?? .none) }
                 } else {
-                    b.text(line, at: pen, color: color, opacity: opacity, tag: tag ?? .none)
+                    // The layer draws its line into its own bitmap, whose top-left is the layer's.
+                    b.text(line, at: pen, color: color, opacity: opacity, tag: tag ?? .none, rasterOrigin: frame.origin)
                 }
             }
         }

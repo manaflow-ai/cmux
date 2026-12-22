@@ -68,6 +68,8 @@ extension SidebarListViewComponents {
         let slot = foldSlot(old: old, new: layout, group: id)
         let collapses = layout.totalHeight < old.totalHeight
         let closing = collapses ? slot : nil, opening = collapses ? nil : slot
+        // The Metal rows fold on the same band, curves and begin, or land in one step with these (`SidebarMetalList+Fold`).
+        metal?.folding(header: layout.row(for: .group(id)), collapsing: collapses, slot: slot, animated: animate)
         // The realized rows: kept ones move, ones the fold hid leave (first, so a new row can take a parked view).
         for (key, view) in Array(rowViews) {
             if let row = layout.row(for: key) {

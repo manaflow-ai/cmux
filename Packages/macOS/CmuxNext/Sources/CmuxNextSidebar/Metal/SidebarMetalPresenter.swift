@@ -1,4 +1,6 @@
+import CmuxMetalList
 import CmuxMetalListCore
+import CmuxNextDesign
 import CoreGraphics
 
 /// The Metal list's presenter: each row is drawn by its row view's own code (`SidebarMetalList.draw`), so it lays out
@@ -16,6 +18,10 @@ final class SidebarMetalPresenter: ListRowPresenter {
 
     func layout(_ row: ListRow, into builder: inout ListDisplayBuilder) -> CGFloat {
         guard let content = row.content(as: SidebarMetalRow.self) else { return 0 }
+        // The rows' text weighs what the views' `GlyphMask` does (`ProcessFontSmoothing.chrome`, which follows
+        // `appearance.fontSmoothing` live), read as each row lays out: the atlas rasterizes again in a new weight, and
+        // the setter does nothing when it is unchanged. The sidebar never set it, so Metal text kept the Mac's default.
+        owner?.view.surface.fontSmoothing = ProcessFontSmoothing.chrome.smoothsStems
         owner?.draw(content, into: &builder)
         return content.slot
     }

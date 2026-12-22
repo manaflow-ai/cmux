@@ -59,6 +59,13 @@ public struct ListCorners: OptionSet, Hashable, Sendable {
     public static let bottom: ListCorners = [.bottomLeft, .bottomRight]
 }
 
+/// How a rounded corner bends (`CALayer.cornerCurve`): a quarter circle, or Apple's continuous corner, which starts
+/// further along each edge (1.528 times the radius) and eases into the turn with no jump in curvature.
+public enum ListCornerCurve: UInt8, Hashable, Sendable {
+    case circular
+    case continuous
+}
+
 /// A border drawn inside a rectangle's edge (as `CALayer.borderWidth` does).
 public struct ListStroke: Hashable, Sendable {
     public var width: CGFloat

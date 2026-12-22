@@ -430,6 +430,7 @@ extension SidebarListViewComponents {
             // A lifted group's line rode on the card; the applies under the flight left it out while its rows were
             // hidden. It shows with its rows, in this transaction (u2455: it came back only at the next click).
             groupLineViews.showMissing(groupLines(displayed), in: self, above: decorations)
+            metal?.landed(showing: Array(shown)) // the refilled slot shows in the frame the card goes
         }
         // A group's card is gone: the runs it stood between draw in their own blocks again (`SidebarListView+LineBlocks`).
         releaseLines()
@@ -653,13 +654,5 @@ extension SidebarListViewComponents {
                 self.finishLeaving(view, generation: generation)
             }
         })
-    }
-}
-
-private extension NSRect {
-    /// Within half a point of `other` on every edge (a landing that needs no retarget).
-    func isSameFrame(as other: NSRect) -> Bool {
-        abs(minX - other.minX) <= 0.5 && abs(minY - other.minY) <= 0.5 && abs(width - other.width) <= 0.5
-            && abs(height - other.height) <= 0.5
     }
 }

@@ -66,7 +66,7 @@ struct SidebarMetalLayerCompiler {
             rects += 1
             b.rect(frame, fill: bar, radius: min(layer.cornerRadius, min(frame.width, frame.height) / 2),
                    corners: Self.corners(layer.maskedCorners, topDown: topDown), opacity: alpha,
-                   tag: tag ?? .none)
+                   tag: tag ?? .none, curve: Self.curve(of: layer))
             return
         }
         if Self.drawsPixels(layer) || (layer.mask != nil && Self.fade(of: layer, frame: frame) == nil) {
@@ -129,7 +129,13 @@ struct SidebarMetalLayerCompiler {
         rects += 1
         b.rect(frame, fill: fill ?? .clear, radius: min(layer.cornerRadius, min(frame.width, frame.height) / 2),
                corners: Self.corners(layer.maskedCorners, topDown: topDown), stroke: stroke,
-               opacity: opacity, tag: tag ?? .none)
+               opacity: opacity, tag: tag ?? .none, curve: Self.curve(of: layer))
+    }
+
+    /// The layer's corner curve: an unread badge's capsule and a selection's rounded fill draw continuous corners
+    /// (`CALayer.cornerCurve`), which the Metal list draws as Core Animation does (`ListCornerCurve`).
+    static func curve(of layer: CALayer) -> ListCornerCurve {
+        layer.cornerCurve == .continuous ? .continuous : .circular
     }
 
     /// Core Animation names corners in the layer's own space (min Y is the bottom in an unflipped one).

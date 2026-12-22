@@ -31,8 +31,11 @@ enum SidebarMetalSnapshot {
             let next = index + 1 < rows.count ? rows[index + 1].y : max(layout.totalHeight, row.y + row.height)
             var metal = SidebarMetalRow(layoutRow: row, frame: list.frame(for: row), slot: max(0, next - row.y))
             metal.lines = slices[index - held.lowerBound]
-            items.append(ListRow(id: SidebarMetalRow.id(row.key), kind: SidebarMetalRow.kind(row.key), content: metal,
-                                 isDraggable: false))
+            var item = ListRow(id: SidebarMetalRow.id(row.key), kind: SidebarMetalRow.kind(row.key), content: metal,
+                               isDraggable: false)
+            // A row opens and closes as its view did: its own frame's height, short of the spacing below it.
+            item.motionHeight = metal.frame.maxY
+            items.append(item)
         }
         return ListSnapshot(sections: [ListSection(id: "sidebar", rows: items)])
     }

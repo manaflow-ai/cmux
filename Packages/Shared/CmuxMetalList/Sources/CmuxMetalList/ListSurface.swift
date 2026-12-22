@@ -14,6 +14,31 @@ public final class ListSurface {
     public var stats: ListFrameStats { renderer.stats }
     /// Frames that waited a tick because every drawable was in use (`ListDrawableGate`).
     public private(set) var framesDeferred = 0
+    /// What every frame is drawn with (the renderer takes it with each frame, on whichever thread draws it).
+    var settings: ListRenderSettings
+    /// The queue that draws frames when `rendersOffMain` is on.
+    private(set) var renderQueue: ListRenderQueue?
+
+    /// Draws frames on a serial queue of the surface's own instead of the main thread (default off; the Mac sidebar
+    /// turns it on). The main thread makes each frame and hands it over; the queue builds the quads, encodes, takes a
+    /// drawable and presents. At most one frame waits: a newer one replaces it (`framesDropped`). Statistics then count
+    /// the main thread's part of each frame. Host images and symbols are still asked for on the main thread (so a host's
+    /// `imageProvider` runs there, as before), and `renderImage` draws on the queue and waits for it.
+    public var rendersOffMain = false {
+        didSet {
+            guard rendersOffMain != oldValue else { return }
+            if rendersOffMain {
+                renderQueue = ListRenderQueue(renderer: renderer)
+            } else {
+                // The renderer is the main thread's again only once the queue has drawn what it holds.
+                renderQueue?.waitUntilIdle()
+                renderQueue = nil
+            }
+        }
+    }
+
+    /// Frames handed to the render queue that a newer one replaced before they were drawn.
+    public var framesDropped: Int { renderQueue?.framesDropped ?? 0 }
     /// Set while a bench or a gesture moves the list, so frame statistics count presented frames.
     public var inMotion = false
     /// After each drawn frame (accessibility, the host's overlays).
@@ -27,30 +52,31 @@ public final class ListSurface {
         self.renderer = renderer
         self.scale = scale
         engine = ListLayoutEngine(presenter: presenter, motion: motion, fonts: fonts)
-        renderer.debugOverlay = ProcessInfo.processInfo.environment["CMUX_METAL_LIST_DEBUG"] == "1"
+        settings = ListRenderSettings(background: nil,
+                                      debugOverlay: ProcessInfo.processInfo.environment["CMUX_METAL_LIST_DEBUG"] == "1",
+                                      fontSmoothing: renderer.atlas.fontSmoothing)
     }
 
     /// The clear colour; nil (the default) is transparent, for a list over a material.
     public var backgroundColor: ListColor? {
-        get { renderer.background }
-        set { renderer.background = newValue; engine.setNeedsDisplay() }
+        get { settings.background }
+        set { settings.background = newValue; engine.setNeedsDisplay() }
     }
 
     /// The Mac's font smoothing (AppKit's text weight); off on iOS. A change rasterizes glyphs again.
     public var fontSmoothing: Bool {
-        get { renderer.atlas.fontSmoothing }
+        get { settings.fontSmoothing }
         set {
-            guard newValue != renderer.atlas.fontSmoothing else { return }
-            renderer.atlas.fontSmoothing = newValue
-            renderer.atlas.reset()
+            guard newValue != settings.fontSmoothing else { return }
+            settings.fontSmoothing = newValue
             engine.setNeedsDisplay()
         }
     }
 
     /// Row bounds and synchronous layouts drawn over the list (`CMUX_METAL_LIST_DEBUG=1`).
     public var debugOverlay: Bool {
-        get { renderer.debugOverlay }
-        set { renderer.debugOverlay = newValue; engine.setNeedsDisplay() }
+        get { settings.debugOverlay }
+        set { settings.debugOverlay = newValue; engine.setNeedsDisplay() }
     }
 
     /// SF Symbol rasterizer (the hosts set the platform's).
@@ -87,7 +113,7 @@ public final class ListSurface {
         return (cache.totalCost, cache.count, cache.evictions)
     }
 
-    func configure(_ layer: CAMetalLayer) { renderer.configure(layer) }
+    func configure(_ layer: CAMetalLayer) { renderer.configure(layer, background: settings.background) }
 
     public func setScale(_ newScale: CGFloat) {
         guard newScale != scale else { return }
@@ -98,9 +124,11 @@ public final class ListSurface {
     /// Whether a frame is due: something changed or moves.
     public var wantsFrame: Bool { engine.needsDisplay || engine.isAnimating || inMotion }
 
-    /// Draws a frame when one is due. Returns whether it drew.
+    /// Draws a frame when one is due. Returns whether it drew. Off the main thread (`rendersOffMain`) the frame is
+    /// handed to the render queue; `synchronously` then waits for it to be presented (a live resize, which must not
+    /// show a stretched frame).
     @discardableResult
-    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval) -> Bool {
+    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval, synchronously: Bool = false) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
         // Every drawable in use: the layer's next one would block until the screen lets one go. The frame waits a tick
@@ -110,21 +138,38 @@ public final class ListSurface {
             return true
         }
         let frame = engine.frame(at: now)
-        renderer.draw(frame, layer: layer, scale: scale, started: started, active: inMotion)
+        if let renderQueue {
+            let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
+                                    started: started, active: inMotion, recordsFrame: false)
+            renderQueue.submit(job, layer: layer)
+            if synchronously { renderQueue.waitUntilIdle() }
+            stats.recordFrame(started: started, cpuMs: (CACurrentMediaTime() - started) * 1000, frame: frame,
+                              quads: renderQueue.quadCount)
+        } else {
+            renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
+                                        active: inMotion), layer: layer)
+        }
         onFrame?(frame)
         return true
     }
 
     // MARK: Offscreen
 
-    /// Draws the current frame (or `frame`) offscreen at the surface's scale, as a CGImage (sRGB, premultiplied).
+    /// Draws the current frame (or `frame`) offscreen at the surface's scale, as a CGImage (sRGB, premultiplied). Off
+    /// the main thread it draws on the render queue, after the frames handed to it, and waits.
     public func renderImage(_ frame: ListFrame? = nil) -> CGImage? {
         let frame = frame ?? engine.frame(at: engine.now)
         let width = Int((frame.viewportSize.width * scale).rounded()), height = Int((frame.viewportSize.height * scale).rounded())
-        guard let texture = renderer.renderOffscreen(frame, pixelWidth: width, pixelHeight: height, scale: scale) else {
-            return nil
+        var job = ListRenderJob(frame: frame, scale: scale, settings: settings)
+        let texture: MTLTexture?
+        if let renderQueue {
+            job.pictures = .resolved(pictures(for: frame))
+            let renderer = renderer
+            texture = renderQueue.sync { renderer.renderOffscreen(job, pixelWidth: width, pixelHeight: height) }
+        } else {
+            texture = renderer.renderOffscreen(job, pixelWidth: width, pixelHeight: height)
         }
-        return Self.image(texture)
+        return texture.flatMap(Self.image)
     }
 
     /// One row drawn alone at its own size (a context menu's preview, a drag image).

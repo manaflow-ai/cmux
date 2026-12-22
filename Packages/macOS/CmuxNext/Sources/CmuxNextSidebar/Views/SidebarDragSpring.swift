@@ -64,6 +64,7 @@ import QuartzCore
         Motion.withoutAnimation { for (view, frame) in moving { view.animator().frame = frame } }
         // The springs start after the frame update, which can take a while at many rows, so none begins already advanced.
         let now = CACurrentMediaTime()
+        lastBatchBegin = now
         for ((view, _), start) in zip(moving, starts) {
             guard let layer = view.layer, var start else { continue }
             if let travel {
@@ -89,6 +90,10 @@ import QuartzCore
 
     /// The key prefix of the springs `move(_:in:)` adds (`stop` takes only those off).
     static let batchKey = "move"
+
+    /// The media time the last batch's springs (`move(_:in:)`) began at: the Metal list starts the same change's rows
+    /// from it (`SidebarMetalList+Motion`), so its rows and the views still drawn move from one begin time.
+    static private(set) var lastBatchBegin: CFTimeInterval?
 
     /// Springs a plain layer (a section card, a line) to `frame`.
     static func move(_ layer: CALayer, to frame: CGRect) {
