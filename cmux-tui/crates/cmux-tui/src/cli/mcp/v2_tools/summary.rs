@@ -64,6 +64,7 @@ pub(super) fn summary(wire: &str, target: &str) -> String {
         "report" => "Report an agent's state for a terminal".into(),
         "navigate" => "Navigate a browser to a URL".into(),
         "back" | "forward" => format!("Go {action} in a browser's history"),
+        // retry-prompt-ok: what the browser_reload tool does, for agents; no prompt
         "reload" => "Reload a browser's page".into(),
         "activate" => format!("Activate a {target}"),
         "profile list" => "List the browser profiles: names and ids, never their data".into(),
