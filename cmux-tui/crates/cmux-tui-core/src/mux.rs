@@ -351,7 +351,7 @@ pub(crate) mod terminal_archive;
 mod terminal_catalog_index;
 mod terminal_close;
 mod terminal_create;
-mod terminal_defaults;
+pub(crate) mod terminal_defaults;
 mod terminal_directory;
 mod terminal_lifecycle_commit;
 #[cfg(any(unix, windows))]
@@ -722,7 +722,7 @@ pub struct Mux {
     cell_pixel_operation: Mutex<Option<CellPixelOperationHook>>,
     #[cfg(test)]
     cell_pixel_fanout_timeout: Mutex<Option<Duration>>,
-    default_colors: crate::lock_rank::RankedMutex<DefaultColors>,
+    default_colors: crate::lock_rank::RankedMutex<terminal_defaults::DefaultColorLayers>,
     durable_terminal_defaults: AtomicBool,
     sidebar_plugin: Mutex<SidebarPluginRuntime>,
     journal_plugin: crate::journal_plugin::JournalPluginRuntime,

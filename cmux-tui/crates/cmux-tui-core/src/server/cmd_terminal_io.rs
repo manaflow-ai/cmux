@@ -651,8 +651,6 @@ pub(super) fn set_default_colors(
     palette: Option<BTreeMap<String, String>>,
     complete: bool,
 ) -> anyhow::Result<Value> {
-    let current = mux.default_colors();
-    let base = if complete { DefaultColors::default() } else { current };
     let palette = match palette {
         Some(entries) => {
             let mut palette = [None; 256];
@@ -665,42 +663,33 @@ pub(super) fn set_default_colors(
                     *slot = Some(color);
                 }
             }
-            palette
+            Some(palette)
         }
-        None => base.palette,
+        None => None,
     };
+    let color = |value: Option<String>| value.as_deref().map(parse_hex_color).transpose();
     let colors = DefaultColors {
-        fg: match fg {
-            Some(value) => Some(parse_hex_color(&value)?),
-            None => base.fg,
-        },
-        bg: match bg {
-            Some(value) => Some(parse_hex_color(&value)?),
-            None => base.bg,
-        },
-        cursor: match cursor {
-            Some(value) => Some(parse_hex_color(&value)?),
-            None => base.cursor,
-        },
-        selection_bg: match selection_bg {
-            Some(value) => Some(parse_hex_color(&value)?),
-            None => base.selection_bg,
-        },
-        selection_fg: match selection_fg {
-            Some(value) => Some(parse_hex_color(&value)?),
-            None => base.selection_fg,
-        },
+        fg: color(fg)?,
+        bg: color(bg)?,
+        cursor: color(cursor)?,
+        selection_bg: color(selection_bg)?,
+        selection_fg: color(selection_fg)?,
         cursor_style: match cursor_style.as_deref() {
             Some("block") => Some(ghostty_vt::CursorShape::Block),
             Some("underline") => Some(ghostty_vt::CursorShape::Underline),
             Some("bar") => Some(ghostty_vt::CursorShape::Bar),
             Some(value) => anyhow::bail!("invalid cursor style {value}"),
-            None => base.cursor_style,
+            None => None,
         },
-        cursor_blink: cursor_blink.or(base.cursor_blink),
-        palette,
+        cursor_blink,
+        palette: [None; 256],
     };
-    mux.set_default_colors(colors);
+    // The push goes over the configured colors as its own layer, so a config reload keeps it.
+    mux.push_default_colors(crate::mux::terminal_defaults::DefaultColorsPush {
+        colors,
+        palette,
+        complete,
+    });
     Ok(json!({}))
 }
 
