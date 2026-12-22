@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxRemoteLayerKit
 import CmuxRemoteLayerWire
+import SwiftUI
 import Testing
 
 /// The helper's side of storage: values are there at once, go out together, and a refused write is undone.
@@ -215,6 +216,51 @@ struct RemoteLayerStorageTests {
         let saved: [[String: CmuxJSON]] = sent.compactMap { if case .storageSet(let set) = $0 { set.changes } else { nil } }
         #expect(saved == [["zoom": 1]])
         surface.close()
+    }
+
+    private struct Counter: View {
+        final class Shown {
+            var count: Int?, step: Int?
+            func now(_ count: Int, _ step: Int) { (self.count, self.step) = (count, step) }
+        }
+        let shown: Shown
+        @CmuxStorage("count") private var count = 0
+        @CmuxStorage("step", scope: .shared) private var step = 1
+
+        var body: some View {
+            let _ = shown.now(count, step)
+            Button("Count \(count)") { count += step }
+        }
+    }
+
+    /// The scaffold every agent starts from: a SwiftUI view of `@CmuxStorage` values in a surface of its own per tab.
+    @Test func swiftUIViewsShowAndFollowTheirTabsValues() async throws {
+        _ = NSApplication.shared
+        let helper = RemoteLayerStorage(scope: .shared)
+        helper.load(.init(values: ["step": 5]))
+        func tab(_ id: String, count: CmuxJSON?) -> (RemoteLayerSurface, Counter.Shown) {
+            let shown = Counter.Shown()
+            let surface = RemoteLayerSurface(rootView: Counter(shown: shown))
+            surface.opened(.init(id: id, geometry: .init(width: 200, height: 80, screenX: 0, screenY: 0, scale: 1),
+                                 appearance: .init(dark: true, background: "#111111", foreground: "#eeeeee", accent: "#aa1177"),
+                                 focus: .init(focused: false), instance: "tab_\(id)", link: "cmux://tab/tab_\(id)",
+                                 storage: .init(values: count.map { ["count": $0] } ?? [:])), shared: helper)
+            surface.view.layoutSubtreeIfNeeded()
+            return (surface, shown)
+        }
+        let (one, first) = tab("one", count: 7), (two, second) = tab("two", count: nil)
+        #expect(first.count == 7 && first.step == 5)
+        #expect(second.count == 0 && second.step == 5)
+        two.storage["count"] = 3
+        helper["step"] = 2
+        let limit = ContinuousClock.now + .seconds(5)
+        while first.step != 2 || second.step != 2 || second.count != 3, ContinuousClock.now < limit { // test: bounded wait
+            for surface in [one, two] { surface.view.layoutSubtreeIfNeeded() }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(first.count == 7 && first.step == 2)
+        #expect(second.count == 3 && second.step == 2)
+        for surface in [one, two] { surface.close() }
     }
 
     /// `quit` ends the helper only once its last writes are sent, those its `onWillQuit` made included.

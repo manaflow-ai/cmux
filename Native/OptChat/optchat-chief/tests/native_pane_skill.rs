@@ -33,7 +33,6 @@ fn the_native_pane_skill_ships_to_every_chief() {
         ".package(path: \"CmuxRemoteLayerKit\")",
         // Several tabs of one app, each with its own saved state, by default.
         "@CmuxStorage(\"count\")",
-        "RemoteLayerApplication.shared",
         "RemoteLayerHelper(name: \"$NAME\") { open, cmux in",
         "RemoteLayerSurface(rootView: ContentView())",
         "--version | awk '$1 == \"app\"",
