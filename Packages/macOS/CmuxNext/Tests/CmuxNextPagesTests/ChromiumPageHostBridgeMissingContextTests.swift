@@ -7,7 +7,7 @@ import Testing
 /// Regression tests for permanently destroyed V8 execution contexts during post-update navigation/reload.
 @MainActor
 struct ChromiumPageHostBridgeMissingContextTests {
-    private enum MissingContextError: Error, CustomStringConvertible {
+    private struct MissingContextError: Error, CustomStringConvertible {
         var description: String {
             #"javaScript("{\"code\":-32000,\"message\":\"Cannot find context with specified id\"}")"#
         }
