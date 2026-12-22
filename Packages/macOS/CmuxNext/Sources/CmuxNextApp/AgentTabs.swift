@@ -662,7 +662,7 @@ final class AgentTabStore {
             // so the tab no longer answers for the outside chat it adopted (cmux://agent links).
             if let shown = sessions[scopedKey], shown != session { adoptions = adoptions.filter { $0.value != scopedKey.relaunchKeyCandidates[0] } }
             let switched = sessions[scopedKey] != session
-            sessions[scopedKey] = session; if let peer = peerName(of: key, machine: scoped.machine) { (views[scopedKey]?.model.remotePeer, views[scopedKey]?.model.remoteChat) = (peer, true) }
+            sessions[scopedKey] = session; if let peer = peerName(of: key, machine: scoped.machine), let m = views[scopedKey]?.model { (m.remotePeer, m.remoteChat) = (peer, true) }
             if switched { onTabSession() }
             if let wait = firstSessionWaits.removeValue(forKey: key) ?? firstSessionWaits.removeValue(forKey: provisional) { wait(session) }
             // Another machine's store keeps its own record of the session: its daemon bound it at
