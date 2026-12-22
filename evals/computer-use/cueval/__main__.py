@@ -28,6 +28,18 @@ def main(argv=None) -> int:
     m.add_argument("--out", default="out")
     m.add_argument("--settle", type=float, default=0.3)
 
+    ax = sub.add_parser("ax", help="a helper app in a cmux pane against its own window, by accessibility (a leased Mac)")
+    ax.add_argument("--condition", required=True, choices=["direct", "copy", "standalone"])
+    ax.add_argument("--app", required=True, help="the .app whose bundled sample has the reminders helper")
+    ax.add_argument("--axclient", required=True, help="ax/axclient.swift, built")
+    ax.add_argument("--cua-driver", required=True)
+    ax.add_argument("--rounds", type=int, default=4)
+    ax.add_argument("--session", type=int, default=0)
+    ax.add_argument("--only", help="a pattern of task names")
+    ax.add_argument("--notes", action="store_true", help="what a tool author meets: processes, notifications, menus, a frozen helper")
+    ax.add_argument("--ocr", type=int, metavar="LOOKS", help="the screenshot, OCR and click tier instead, LOOKS per scroll speed")
+    ax.add_argument("--out", default="out")
+
     ls = sub.add_parser("list", help="list tasks")
     ls.add_argument("--split", default="all")
 
@@ -92,6 +104,16 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "selftest":
         return selftest.main(a.out)
+    if a.cmd == "ax":
+        from . import ax_notes, ax_ocr, ax_tier
+        if a.notes:
+            ax_notes.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.session)
+            return 0
+        if a.ocr:
+            ax_ocr.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.ocr, a.session)
+            return 0
+        ax_tier.run(a.condition, a.app, a.out, a.axclient, a.cua_driver, a.rounds, a.session, a.only)
+        return 0
     if a.cmd == "tools":
         rs = tooltier.run(a.arm, a.out, settle=a.settle)
         for r in rs:
