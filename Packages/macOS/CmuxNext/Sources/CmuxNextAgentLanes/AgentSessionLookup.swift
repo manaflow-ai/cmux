@@ -56,12 +56,14 @@ public struct AgentSessionTabPlan: Sendable {
     }
 
     /// The plan from what acpmux says of `session` and of the target chat tab's session (`target`: nil when the
-    /// target names no chat tab; its `session` nil for a New Tab chat), both read through `read`.
-    public static func make(session: String, target: (session: String?, isChat: Bool)?,
+    /// target names no chat tab; its `session` nil for a New Tab chat), both read through `read`, this Mac's acpmux.
+    /// A target whose chat is not this Mac's (`isLocal` false: a Chief home's or another machine's) is never judged
+    /// dead by it: this Mac's acpmux not holding it says nothing of the acpmux that does.
+    public static func make(session: String, target: (session: String?, isChat: Bool, isLocal: Bool)?,
                             read: @Sendable (String?) async -> AgentSessionLookup) async -> AgentSessionTabPlan {
         let known = await read(session)
         if known.refuses { return AgentSessionTabPlan(refusal: AgentSessionOpenRefusal.noSuchSession(session).description, harness: nil, replacesTarget: false) }
-        guard let target, target.isChat, target.session != session else { return AgentSessionTabPlan(refusal: nil, harness: known.harness, replacesTarget: false) }
+        guard let target, target.isChat, target.isLocal, target.session != session else { return AgentSessionTabPlan(refusal: nil, harness: known.harness, replacesTarget: false) }
         let dead = AgentSessionLookup.isDead(boundTo: target.session, lookup: await read(target.session))
         return AgentSessionTabPlan(refusal: nil, harness: known.harness, replacesTarget: dead)
     }

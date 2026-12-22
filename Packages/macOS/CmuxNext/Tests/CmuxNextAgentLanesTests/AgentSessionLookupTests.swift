@@ -55,13 +55,21 @@ struct AgentSessionTabPlanTests {
 
     @Test func aDeadTargetChatTabIsReplacedInPlace() async {
         let read = Self.reader(["019a-good": "claude"])
-        let dead = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-dead", isChat: true), read: read)
+        let dead = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-dead", isChat: true, isLocal: true), read: read)
         #expect(dead.replacesTarget)
-        let live = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-good", isChat: true), read: read)
+        let live = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-good", isChat: true, isLocal: true), read: read)
         #expect(!live.replacesTarget, "the tab already shows it")
-        let terminal = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-dead", isChat: false), read: read)
+        let terminal = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-dead", isChat: false, isLocal: true), read: read)
         #expect(!terminal.replacesTarget, "only a chat tab is rebound")
-        let newChat = await AgentSessionTabPlan.make(session: "019a-good", target: (session: nil, isChat: true), read: read)
+        let newChat = await AgentSessionTabPlan.make(session: "019a-good", target: (session: nil, isChat: true, isLocal: true), read: read)
         #expect(!newChat.replacesTarget, "a New Tab chat is no dead chat")
+    }
+
+    @Test func aTargetThatIsNotThisMacsChatIsNeverReplaced() async {
+        // A live Chief (or peer) chat: this Mac's acpmux does not hold its session, its own acpmux does.
+        let chief = await AgentSessionTabPlan.make(session: "019a-good", target: (session: "019a-chief", isChat: true, isLocal: false),
+                                                   read: Self.reader(["019a-good": "claude"]))
+        #expect(chief.refusal == nil)
+        #expect(!chief.replacesTarget, "only this Mac's acpmux is read, so only this Mac's chat can be judged dead")
     }
 }

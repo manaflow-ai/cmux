@@ -39,8 +39,8 @@ enum AgentSessionTab {
         let daemon = services.daemon(for: pane), key = (DaemonCommandScope.current?.nextDerivedUUID("agent-session-tab") ?? UUID()).uuidString.lowercased() // a repeated run: the same tab
         let target = context.explicitTarget(invocation, kinds: [.tab]) == nil ? nil : context.daemonTab(invocation)?.tab
         let environment = host == nil || host == services.agentTabs.localHost ? QuitAgents.environment(services) : nil
-        let targetChat = target.map { (session: services.agentTabs.session(of: $0.id, machine: daemon.machineID), isChat: $0.kind == .conversation) }
-        // action-wait-allow: one read of this Mac's acpmux by exact id (AgentSessionTabPlan), before the tab is made
+        let targetChat = target.map { tab in (session: services.agentTabs.session(of: tab.id, machine: daemon.machineID), isChat: tab.kind == .conversation, isLocal: services.agentTabs.record(for: services.agentTabs.tabKey(of: tab)).map { services.agentTabs.hostKind($0.record, listedHere: daemon.isLocal) == .local } ?? false) }
+        // action-wait-allow: one read of this Mac's acpmux by exact id (AgentSessionTabPlan; a target is judged only when its chat is this Mac's), before the tab is made
         context.registry.track(result: Task { @MainActor in
             let plan = await AgentSessionTabPlan.make(session: session, target: targetChat, read: { await AgentSessionLookup.read($0, in: environment) })
             if let refusal = plan.refusal { return .failure(ActionWorkFailure(refusal: .notFound, reason: refusal)) }
