@@ -388,6 +388,7 @@ pub(super) async fn move_steps(
         same_folder,
         offer,
     });
+    begun.vm_boundary = target.vm_boundary;
     let stage = std::time::Instant::now();
     let finished = waiting(
         &name,
@@ -463,4 +464,24 @@ pub(super) async fn move_steps(
         o.name = name.to_owned();
     }
     Ok(())
+}
+
+/// Parses the initiating daemon's `_acpmux/peers` reply into `(name, ssh_destination, vm_boundary)`
+/// rows so `--from A --host B` always uses the initiating daemon's `vmBoundary` setting for `B`.
+pub(super) fn parse_peer_targets(peers: &Value) -> Vec<(String, String, bool)> {
+    peers
+        .get("peers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let name = p.get("name").and_then(Value::as_str)?;
+            let url = p.get("url").and_then(Value::as_str)?;
+            let t = crate::peer::ssh_target(url).ok()?;
+            let vm = p.get("vmBoundary") == Some(&Value::Bool(true))
+                || crate::hub::agent_vm::registry_agent_vm(name, url);
+            // The daemon's own socket is reached as the ssh login, not another user.
+            Some((name.to_owned(), t.destination, vm))
+        })
+        .collect()
 }

@@ -494,7 +494,7 @@ impl Hub {
         let m = session.meta();
         self.refresh_waking_model(&m).await;
         let cfg = self.config.read().await;
-        super::resolve::session_profile_checked(&cfg, &m.harness, &m.cwd, m.remote_origin)?;
+        super::resolve::session_profile_for_meta_checked(&cfg, &m)?;
         Ok(())
     }
 

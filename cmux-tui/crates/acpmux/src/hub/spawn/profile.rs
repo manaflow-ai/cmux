@@ -164,13 +164,7 @@ impl Hub {
     ) -> Option<(bool, std::collections::BTreeMap<String, String>)> {
         let (profile, defaults) = {
             let cfg = self.config.read().await;
-            let profile = crate::hub::resolve::session_profile(
-                &cfg,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
-            .ok()?;
+            let profile = crate::hub::resolve::session_profile_for_meta(&cfg, meta).ok()?;
             (profile, cfg.defaults_for(&meta.harness))
         };
         let p = self.read_profile_for(meta, &profile, &defaults.env).await.ok()?;

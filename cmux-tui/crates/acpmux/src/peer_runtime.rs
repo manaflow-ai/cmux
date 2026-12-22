@@ -962,7 +962,7 @@ impl Peer {
             "remoteBuild": self.remote_version.lock_or_recover().as_ref().map(|(_, b)| b.clone()),
             "localBuild": crate::hub::build(),
             "servedAs": self.served_as.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-            "peerTokenWithheld": self.withheld.load(Ordering::SeqCst),
+            "peerTokenWithheld": self.withheld.load(Ordering::SeqCst), "vmBoundary": self.vm_boundary(),
             "canonicalEndpoint": canonical_endpoint(&self.url),
             "outdated": self.remote_version.lock_or_recover().as_ref().map(|(_, b)| crate::build_info::lags(b, crate::hub::build())).unwrap_or(false),
             "state": link.state().as_str(),

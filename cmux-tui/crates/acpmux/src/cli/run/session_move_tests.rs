@@ -87,7 +87,7 @@ fn about_ok(free_gb: Option<u64>) -> RemoteDaemon {
 fn targets(names: &[&str]) -> Vec<Target> {
     names
         .iter()
-        .map(|n| Target { name: (*n).to_owned(), ssh: (*n).to_owned(), probed: None })
+        .map(|n| Target { name: (*n).to_owned(), ssh: (*n).to_owned(), ..Default::default() })
         .collect()
 }
 
@@ -299,7 +299,8 @@ fn local_names_this_machine_only() {
 
 #[test]
 fn this_machine_is_the_target_of_a_move_from_another_without_being_a_peer() {
-    let here = Target { name: "lawbook".into(), ssh: String::new(), probed: Some(about_ok(None)) };
+    let here =
+        Target { name: "lawbook".into(), probed: Some(about_ok(None)), ..Default::default() };
     let targets = Targets::with_here("local", &json!({"peers": []}), Some(here)).unwrap();
     assert_eq!(targets.named.as_deref(), Some("lawbook"));
     // Without --from, `local` is no peer.
@@ -414,7 +415,7 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         let client = Client::connect(&socket).await.unwrap();
         let about =
             RemoteDaemon { socket: target_socket.to_string_lossy().into_owned(), ..about_ok(None) };
-        let target = Target { name: "target".into(), ssh: String::new(), probed: Some(about) };
+        let target = Target { name: "target".into(), probed: Some(about), ..Default::default() };
         let mut targets =
             Targets::with_here("target", &json!({"peers": []}), Some(target)).unwrap();
         let args = MoveArgs {
@@ -1443,3 +1444,26 @@ fn every_push_a_move_makes_for_the_chat_names_its_lane() {
 
 #[path = "session_move_roundtrip_tests.rs"]
 mod roundtrip_tests;
+
+#[test]
+fn targets_carry_initiating_daemons_vm_boundary_across_from_source_move() {
+    let initiating_peers = json!({
+        "peers": [
+            {"name": "src-a", "url": "ssh://src-a", "vmBoundary": false},
+            {"name": "vm-b", "url": "ssh://vm-b", "vmBoundary": true},
+            {"name": "plain-c", "url": "ssh://plain-c", "vmBoundary": false},
+        ]
+    });
+    let mut targets = Targets::with_here("vm-b", &initiating_peers, None).unwrap();
+    let src = Source::Peer {
+        name: "src-a".into(),
+        ssh: "src-a".into(),
+        socket: "/tmp/src-a.sock".into(),
+    };
+    targets.exclude_source(&src, None).unwrap();
+    assert!(targets.target("src-a").is_none(), "source must be excluded from targets");
+    let vm = targets.target("vm-b").unwrap();
+    assert!(vm.vm_boundary, "--from A --host B must carry initiating daemon's vmBoundary for B");
+    let plain = targets.target("plain-c").unwrap();
+    assert!(!plain.vm_boundary, "plain peer must keep vm_boundary: false");
+}
