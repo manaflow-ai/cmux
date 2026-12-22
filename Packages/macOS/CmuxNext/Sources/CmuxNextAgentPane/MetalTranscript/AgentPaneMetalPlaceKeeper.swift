@@ -69,9 +69,7 @@ final class AgentPaneMetalPlaceKeeper {
     }
 
     /// Whether the reader reads `side`'s Metal transcript and not the page's.
-    private static func reads(_ side: AgentPaneMetalSide) -> Bool {
-        side.on && side.pane.map(AgentPaneMetalSolo.hidesTranscript) == true
-    }
+    private static func reads(_ side: AgentPaneMetalSide) -> Bool { side.on && side.pane != nil && side.hidesPageTranscript }
 
     /// Whether chat `session`'s place in tab `tab` is `side`'s to keep, so its page's report is not the reader's.
     static func keeps(_ side: AgentPaneMetalSide, _ session: String, tab: String?) -> Bool {

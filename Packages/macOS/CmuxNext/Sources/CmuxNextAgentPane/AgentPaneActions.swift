@@ -126,6 +126,9 @@ extension ActionRegistry {
             return .done
         }
         ActionTargetVisibility.hide(.customizeOpen, in: self) { _ in !customizeRows() }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        AgentPaneMetalLayoutAction().bind(into: self)
+        #endif
         return bind(.newAgentChat, invoke: openNewChat) && customize
     }
 

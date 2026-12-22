@@ -48,7 +48,7 @@ final class AgentPaneMetalPageRows {
     /// Asks `pane`'s page for its rows, or stops asking, when `on` or the pick changed since the last layout.
     func ask(_ pane: AgentPaneView, on: Bool) {
         watchPick()
-        let wants = on && AgentPaneMetalRowSource.current == .page && pane.page != nil
+        let wants = on && side?.picks.rows == .page && pane.page != nil
         guard wants != asked else { return }
         let first = asked == nil
         asked = wants
@@ -210,12 +210,12 @@ final class AgentPaneMetalPageRows {
     private var watcher: OwnedTask?
 
     private func watchPick() {
-        guard watcher == nil else { return }
-        let first = AgentPaneMetalRowSource.current
+        guard watcher == nil, let picks = side?.picks else { return }
+        let first = picks.rows
         // task-owner: this side's watcher of the Metal transcript rows pick, for the side's lifetime (DEBUG)
         watcher = Task { [weak self] in
             var last = first
-            for await pick in ObservationStream({ AgentPaneMetalRowSource.current }) where pick != last {
+            for await pick in ObservationStream({ picks.rows }) where pick != last {
                 last = pick
                 guard let side = self?.side, let pane = side.pane else { continue }
                 side.startAgain(pane)

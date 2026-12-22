@@ -24,6 +24,12 @@ final class AgentPaneMetalSide {
     private let presenter: MacAgentPanePresenter
     /// This pane's switch: its view shows and its feed reads frames while it is on.
     var on = AgentPaneMetalSwitch.atLaunch
+    /// Where it reads its layout and its rows' source (tests give their own, before the first layout).
+    var picks = AgentPaneMetalPicks()
+    /// Metal only, for this pane.
+    var solo = AgentPaneMetalSolo()
+    /// The reply streaming into its chat (`inject` with `stream`).
+    var stream: AgentPaneMetalStream?
     private(set) var feed: AgentPaneMetalFeed?
     /// The page's own rows, which draw over the records path's once there are any (``AgentPaneMetalRowSource``).
     private(set) lazy var rows = AgentPaneMetalPageRows(side: self)
@@ -145,7 +151,8 @@ final class AgentPaneMetalSide {
             let off = side(of: pane, create: false)
             off?.view.removeFromSuperview()
             off?.cover.removeFromSuperview()
-            if let off { AgentPaneMetalSolo.left(pane); off.rows.ask(pane, on: false) }
+            off?.showPageTranscript(pane)
+            off?.rows.ask(pane, on: false)
             return frame
         }
         if side.view.superview !== pane { pane.addSubview(side.view) }
@@ -156,8 +163,8 @@ final class AgentPaneMetalSide {
         side.seed(pane)
         if side.matchSelection(pane) { side.view.refreshPalette() }
         // Side by side the right half; Metal only the page's frame above its composer (``AgentPaneMetalSolo``).
-        side.presenter.footRoom = AgentPaneMetalSolo.footRoom
-        if let half = AgentPaneMetalSolo.metalFrame(pane, frame, current: side.view.frame) {
+        side.presenter.footRoom = side.footRoom
+        if let half = side.metalFrame(pane, frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }
             side.step("half \(Int(half.width))x\(Int(half.height))")
         }
@@ -165,7 +172,7 @@ final class AgentPaneMetalSide {
         if side.view.frame.width >= AgentPaneMetalResize.minimum, side.applyLaunchChanges(), let layer = side.view.layer as? CAMetalLayer, side.view.window?.isVisible == true {
             side.view.surface.drawIfNeeded(layer: layer, showsIndicator: false)
         }
-        return AgentPaneMetalSolo.pageFrame(pane, frame, side: side)
+        return side.pageFrame(pane, frame)
     }
 
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {

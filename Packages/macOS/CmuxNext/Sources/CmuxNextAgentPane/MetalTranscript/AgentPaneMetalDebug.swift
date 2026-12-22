@@ -280,8 +280,8 @@ public final class AgentPaneMetalDebug {
         var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSwitch.atLaunch || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
         // Metal only or side by side (``AgentPaneMetalLayout``), and each live pane's Metal and page frames, pane points.
-        out["layout"] = .string(AgentPaneMetalLayout.current.rawValue)
-        out["frames"] = .array(AgentPaneMetalSolo.frames.map { pair in
+        out["layout"] = .string(AgentPaneMetalPicks().layout.rawValue)
+        out["frames"] = .array(AgentPaneMetalSide.frames.map { pair in
             .object(["metal": Self.rect(pair.metal), "page": Self.rect(pair.page)])
         })
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {

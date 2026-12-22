@@ -9,9 +9,8 @@ import Foundation
 /// signed-in agent. The turn ends after the last chunk.
 @MainActor
 final class AgentPaneMetalStream {
-    /// The one stream under way; a new one replaces it.
-    private static var running: AgentPaneMetalStream?
-
+    /// The side whose chat it streams into, which holds it (``AgentPaneMetalSide/stream``); a new one replaces it.
+    private weak var side: AgentPaneMetalSide?
     private var records: AgentPaneMetalInject
     private let socket: AcpmuxPaneSocket
     private var rest: Substring
@@ -19,7 +18,8 @@ final class AgentPaneMetalStream {
     private let every: Duration
     private let timer = DemandTimer(owner: "agent-pane.metal.stream")
 
-    private init(records: AgentPaneMetalInject, socket: AcpmuxPaneSocket, text: String, chunk: Int, every: Duration) {
+    private init(side: AgentPaneMetalSide, records: AgentPaneMetalInject, socket: AcpmuxPaneSocket, text: String, chunk: Int, every: Duration) {
+        self.side = side
         self.records = records
         self.socket = socket
         rest = Substring(text)
@@ -34,11 +34,11 @@ final class AgentPaneMetalStream {
             AgentPaneMetalSide.side(of: $0, create: false)?.on == true && (session == nil || $0.model.sessionId == session)
         }), let id = pane.model.sessionId, let socket = pane.model.transport.socket,
             let side = AgentPaneMetalSide.side(of: pane, create: false) else { return nil }
-        running?.timer.cancel()
+        side.stream?.timer.cancel()
         var records = AgentPaneMetalInject(session: id, after: side.newestSeq)
         records.add([TranscriptItem(id: "stream-prompt", role: .user, kind: .text, string: "Stream a long reply")])
-        let stream = AgentPaneMetalStream(records: records, socket: socket, text: text, chunk: max(1, chunk), every: every)
-        running = stream
+        let stream = AgentPaneMetalStream(side: side, records: records, socket: socket, text: text, chunk: max(1, chunk), every: every)
+        side.stream = stream
         stream.send(from: 0)
         stream.tick()
         return id
@@ -53,7 +53,7 @@ final class AgentPaneMetalStream {
         guard !rest.isEmpty else {
             records.finishTurn()
             send(from: start)
-            if Self.running === self { Self.running = nil }
+            if side?.stream === self { side?.stream = nil }
             return
         }
         let piece = rest.prefix(chunk)

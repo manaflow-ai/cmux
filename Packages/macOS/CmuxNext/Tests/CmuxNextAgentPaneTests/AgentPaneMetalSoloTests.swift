@@ -31,8 +31,13 @@ struct AgentPaneMetalSoloTests {
         return store
     }
 
-    /// A chat's pane with its Metal side on, and every script it sends its page.
-    static func pane() throws -> (AgentPaneView, AgentPaneMetalSide, scripts: () -> [String]) {
+    /// What a pane reads in a build that is (`prototype`) or is not the prototype's, with Debug Settings' `store`.
+    static func picks(_ store: TunableStore, prototype: Bool = true) -> AgentPaneMetalPicks {
+        AgentPaneMetalPicks(store: store, prototype: prototype)
+    }
+
+    /// A chat's pane with its Metal side on, reading `picks`, and every script it sends its page.
+    static func pane(_ picks: AgentPaneMetalPicks) throws -> (AgentPaneView, AgentPaneMetalSide, scripts: () -> [String]) {
         let file = try #require(AgentPageTestRoot.page)
         let pane = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "solo-\(UUID().uuidString)"),
                                               source: .bundled(file)))
@@ -41,6 +46,7 @@ struct AgentPaneMetalSoloTests {
         pane.evaluateScript = { scripts.sent.append($0) }
         let side = try #require(AgentPaneMetalSide.side(of: pane, create: true))
         side.on = true
+        side.picks = picks
         return (pane, side, { scripts.sent })
     }
 
@@ -58,51 +64,40 @@ struct AgentPaneMetalSoloTests {
         return last.height - (try #require(last.controls.map(\.rect.maxY).max()))
     }
 
-    /// Runs `body` with the panes reading `store` in a build that is (`prototype`) or is not the prototype's, and puts the
-    /// app's back after. Synchronous: no other suite's pane lays out while the statics are this test's.
-    static func with(_ store: TunableStore, prototype: Bool, _ body: () throws -> Void) rethrows {
-        let (keptStore, keptPrototype) = (AgentPaneMetalLayout.store, AgentPaneMetalLayout.prototype)
-        AgentPaneMetalLayout.store = store
-        AgentPaneMetalLayout.prototype = prototype
-        defer { AgentPaneMetalLayout.store = keptStore; AgentPaneMetalLayout.prototype = keptPrototype }
-        try body()
-    }
-
     /// Metal only: the page keeps the whole frame (its composer stays where it is), Metal covers all of it above the
     /// stack the page reported at full width, as native UI the page leaves to it, over the page in the pane, and the
     /// page hides its own transcript. A taller stack (a draft's new line) lays the pane out again, Metal's foot at its top.
     @Test func metalOnlyDrawsMetalAtFullWidthOverAHiddenReactTranscript() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        try Self.with(Self.store(file: file), prototype: true) {
-            let (pane, side, scripts) = try Self.pane()
-            // The page's bottom stack: its top 120 CSS px above the page's foot, at zoom 1.
-            pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
-            let page = AgentPaneMetalSide.split(pane, Self.frame)
+        let picks = Self.picks(Self.store(file: file))
+        let (pane, side, scripts) = try Self.pane(picks)
+        // The page's bottom stack: its top 120 CSS px above the page's foot, at zoom 1.
+        pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
+        let page = AgentPaneMetalSide.split(pane, Self.frame)
 
-            #expect(AgentPaneMetalLayout.current == .metalOnly)
-            #expect(page == Self.frame, "the page lost width: its composer would move")
-            #expect(side.view.frame == NSRect(x: 0, y: 120, width: 800, height: 480))
-            #expect(side.view.superview === pane)
-            let order = pane.subviews
-            #expect((order.firstIndex(of: side.view) ?? -1) > (order.firstIndex(of: pane.pageContent) ?? Int.max),
-                    "Metal is under the page")
-            #expect(Self.pageMark(pane, scripts: scripts()) == "solo", "React's transcript was not hidden")
-            #expect(pane.metalNativeRects(in: pane.pageContent) == [pane.pageContent.convert(side.view.frame, from: pane)])
+        #expect(picks.layout == .metalOnly)
+        #expect(page == Self.frame, "the page lost width: its composer would move")
+        #expect(side.view.frame == NSRect(x: 0, y: 120, width: 800, height: 480))
+        #expect(side.view.superview === pane)
+        let order = pane.subviews
+        #expect((order.firstIndex(of: side.view) ?? -1) > (order.firstIndex(of: pane.pageContent) ?? Int.max),
+                "Metal is under the page")
+        #expect(Self.pageMark(pane, scripts: scripts()) == "solo", "React's transcript was not hidden")
+        #expect(pane.metalNativeRects(in: pane.pageContent) == [pane.pageContent.convert(side.view.frame, from: pane)])
 
-            // The draft grows: the stack's top rises 80 px; the pane lays out again before its next frame, and Metal's
-            // foot follows it there.
-            pane.needsLayout = false
-            pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 400, width: 800, height: 200), zoom: 1))
-            #expect(pane.needsLayout)
-            #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
-            #expect(side.view.frame == NSRect(x: 0, y: 200, width: 800, height: 400))
+        // The draft grows: the stack's top rises 80 px; the pane lays out again before its next frame, and Metal's
+        // foot follows it there.
+        pane.needsLayout = false
+        pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 400, width: 800, height: 200), zoom: 1))
+        #expect(pane.needsLayout)
+        #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
+        #expect(side.view.frame == NSRect(x: 0, y: 200, width: 800, height: 400))
 
-            // A page that has not reported its stack yet: Metal stops at the height the last report had, not the pane's foot.
-            let (fresh, freshSide, _) = try Self.pane()
-            _ = AgentPaneMetalSide.split(fresh, Self.frame)
-            #expect(freshSide.view.frame == NSRect(x: 0, y: 200, width: 800, height: 400))
-        }
+        // A page that has not reported its stack yet: Metal stops at the height the last report had, not the pane's foot.
+        let (fresh, freshSide, _) = try Self.pane(picks)
+        _ = AgentPaneMetalSide.split(fresh, Self.frame)
+        #expect(freshSide.view.frame == NSRect(x: 0, y: 200, width: 800, height: 400))
     }
 
     /// A page that waits out of the window for its first frame leaves Metal's rect uncovered already, where it will be once
@@ -111,18 +106,17 @@ struct AgentPaneMetalSoloTests {
     @Test func aPageHeldOutOfTheWindowLeavesMetalsRectForItsReturn() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        try Self.with(Self.store(file: file), prototype: true) {
-            let (pane, side, _) = try Self.pane()
-            pane.frame = Self.frame
-            let home = pane.topBar.pageFrame(in: pane.bounds)
-            pane.pageContent.frame = AgentPaneMetalSide.split(pane, home)
-            let shown = pane.metalNativeRects(in: pane.pageContent)
-            #expect(shown == [pane.pageContent.convert(side.view.frame, from: pane)])
-            pane.holdsPageAway = true
-            pane.pageContent.frame = pane.heldPageFrame(of: home)
-            #expect(!pane.pageContent.frame.intersects(pane.bounds))
-            #expect(pane.metalNativeRects(in: pane.pageContent) == shown)
-        }
+        let picks = Self.picks(Self.store(file: file))
+        let (pane, side, _) = try Self.pane(picks)
+        pane.frame = Self.frame
+        let home = pane.topBar.pageFrame(in: pane.bounds)
+        pane.pageContent.frame = AgentPaneMetalSide.split(pane, home)
+        let shown = pane.metalNativeRects(in: pane.pageContent)
+        #expect(shown == [pane.pageContent.convert(side.view.frame, from: pane)])
+        pane.holdsPageAway = true
+        pane.pageContent.frame = pane.heldPageFrame(of: home)
+        #expect(!pane.pageContent.frame.intersects(pane.bounds))
+        #expect(pane.metalNativeRects(in: pane.pageContent) == shown)
     }
 
     /// A tab opens over the stack it was closed with (a long draft's too), and one not seen yet over the newest.
@@ -144,49 +138,59 @@ struct AgentPaneMetalSoloTests {
         let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         let store = Self.store(file: file)
-        try Self.with(store, prototype: true) {
-            let registry = ActionRegistry(catalog: [])
-            AgentPaneMetalLayoutAction().bind(into: registry)
-            let id = AgentPaneMetalLayoutAction.id
-            #expect(registry.descriptor(for: id)?.cliName == "debug metal-transcript-layout")
-            #expect(registry.descriptor(for: id)?.isPaletteVisible == true)
-            let (pane, side, scripts) = try Self.pane()
-            pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
-            let footer = MacAgentPaneMarks.card + ["footer-end", "copy=action.copy"].joined(separator: MacAgentPaneMarks.field)
-            side.view.setItems([TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Four beds, one table."),
-                                TranscriptItem(id: "reply-footer-1", role: .assistant, kind: .tool, title: footer, text: [])])
-            #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
-            // The last row stands over the composer as it does on React's page: the composer's 88 px band is under the
-            // Metal view here, and in its right half side by side.
-            let soloRoom = try Self.footRoom(side)
+        let picks = Self.picks(store)
+        let registry = ActionRegistry(catalog: [])
+        AgentPaneMetalLayoutAction(picks: picks).bind(into: registry)
+        let id = AgentPaneMetalLayoutAction.id
+        #expect(registry.descriptor(for: id)?.cliName == "debug metal-transcript-layout")
+        #expect(registry.descriptor(for: id)?.isPaletteVisible == true)
+        let (pane, side, scripts) = try Self.pane(picks)
+        pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
+        let footer = MacAgentPaneMarks.card + ["footer-end", "copy=action.copy"].joined(separator: MacAgentPaneMarks.field)
+        side.view.setItems([TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Four beds, one table."),
+                            TranscriptItem(id: "reply-footer-1", role: .assistant, kind: .tool, title: footer, text: [])])
+        #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
+        // The last row stands over the composer as it does on React's page: the composer's 88 px band is under the
+        // Metal view here, and in its right half side by side.
+        let soloRoom = try Self.footRoom(side)
 
-            #expect(registry.perform(id))
-            #expect(AgentPaneMetalLayout.current == .sideBySide)
-            #expect(AgentPaneMetalLayout.tunable.override(in: store) == .sideBySide)
-            #expect(AgentPaneMetalSide.split(pane, Self.frame) == NSRect(x: 0, y: 0, width: 400, height: 600))
-            #expect(side.view.frame == NSRect(x: 400, y: 0, width: 400, height: 600))
-            #expect(Self.pageMark(pane, scripts: scripts()) == "split", "React's transcript stayed hidden")
-            #expect(pane.metalNativeRects(in: pane.pageContent).isEmpty)
-            #expect(try Self.footRoom(side) - soloRoom == 88)
+        #expect(registry.perform(id))
+        #expect(picks.layout == .sideBySide)
+        #expect(AgentPaneMetalLayout.tunable.override(in: store) == .sideBySide)
+        #expect(AgentPaneMetalSide.split(pane, Self.frame) == NSRect(x: 0, y: 0, width: 400, height: 600))
+        #expect(side.view.frame == NSRect(x: 400, y: 0, width: 400, height: 600))
+        #expect(Self.pageMark(pane, scripts: scripts()) == "split", "React's transcript stayed hidden")
+        #expect(pane.metalNativeRects(in: pane.pageContent).isEmpty)
+        #expect(try Self.footRoom(side) - soloRoom == 88)
 
-            #expect(registry.perform(id))
-            #expect(AgentPaneMetalLayout.current == .metalOnly)
-            #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
-            #expect(side.view.frame == NSRect(x: 0, y: 120, width: 800, height: 480))
-            #expect(Self.pageMark(pane, scripts: scripts()) == "solo")
-            #expect(try Self.footRoom(side) == soloRoom)
+        #expect(registry.perform(id))
+        #expect(picks.layout == .metalOnly)
+        #expect(AgentPaneMetalSide.split(pane, Self.frame) == Self.frame)
+        #expect(side.view.frame == NSRect(x: 0, y: 120, width: 800, height: 480))
+        #expect(Self.pageMark(pane, scripts: scripts()) == "solo")
+        #expect(try Self.footRoom(side) == soloRoom)
 
-            // A layout by name; a name it does not know is refused and changes nothing.
-            #expect(registry.perform(id, argument: "side-by-side"))
-            #expect(AgentPaneMetalLayout.current == .sideBySide)
-            _ = registry.perform(id, argument: "sideways")
-            #expect(AgentPaneMetalLayout.current == .sideBySide)
-            #expect(registry.perform(id, argument: "metal-only"))
-            #expect(AgentPaneMetalLayout.current == .metalOnly)
-        }
+        // A layout by name; a name it does not know is refused and changes nothing.
+        #expect(registry.perform(id, argument: "side-by-side"))
+        #expect(picks.layout == .sideBySide)
+        _ = registry.perform(id, argument: "sideways")
+        #expect(picks.layout == .sideBySide)
+        #expect(registry.perform(id, argument: "metal-only"))
+        #expect(picks.layout == .metalOnly)
+
+        // The pane follows a pick by itself, with no layout pass of its own: React's transcript shows again before the
+        // page gives up half its width, and Metal takes the width back at once.
+        let deadline = Date().addingTimeInterval(10)
+        #expect(registry.perform(id, argument: "side-by-side"))
+        while Self.pageMark(pane, scripts: scripts()) != "split", Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(Self.pageMark(pane, scripts: scripts()) == "split")
+        #expect(side.view.frame == NSRect(x: 0, y: 120, width: 800, height: 480))
+        pane.needsLayout = false
+        #expect(registry.perform(id, argument: "metal-only"))
+        while !pane.needsLayout, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(pane.needsLayout)
 
         // The next launch: Debug Settings' file, read as a launch reads it, opens in the last pick.
-        let deadline = Date().addingTimeInterval(10)
         while (try? String(contentsOf: file, encoding: .utf8))?.contains("\"metal-only\"") != true, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -212,14 +216,13 @@ struct AgentPaneMetalSoloTests {
 
         for (bundle, page) in [(prototype, Self.frame), (other, NSRect(x: 0, y: 0, width: 400, height: 600))] {
             let file = folder.appending(path: "tunables-\(UUID().uuidString).json")
-            try Self.with(Self.store(file: file), prototype: AgentPaneMetalLayout.isPrototype(bundle: bundle, debug: true)) {
-                let (pane, _, _) = try Self.pane()
-                #expect(AgentPaneMetalSide.split(pane, Self.frame) == page, "\(bundle.bundleIdentifier ?? "")")
-                // The pick wins over the build's own.
-                let picked: AgentPaneMetalLayout = page == Self.frame ? .sideBySide : .metalOnly
-                AgentPaneMetalLayout.store.set(AgentPaneMetalLayout.tunable.key, picked.tunableValue)
-                #expect(AgentPaneMetalLayout.current == picked)
-            }
+            let picks = Self.picks(Self.store(file: file), prototype: AgentPaneMetalLayout.isPrototype(bundle: bundle, debug: true))
+            let (pane, _, _) = try Self.pane(picks)
+            #expect(AgentPaneMetalSide.split(pane, Self.frame) == page, "\(bundle.bundleIdentifier ?? "")")
+            // The pick wins over the build's own.
+            let picked: AgentPaneMetalLayout = page == Self.frame ? .sideBySide : .metalOnly
+            picks.store.set(AgentPaneMetalLayout.tunable.key, picked.tunableValue)
+            #expect(picks.layout == picked)
         }
     }
 }

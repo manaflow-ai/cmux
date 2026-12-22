@@ -50,7 +50,6 @@ final class AgentPaneMetalPageReplay {
     let side: AgentPaneMetalSide
     /// The scripts the app ran in the page.
     private let scripts: AsyncStream<String>
-    private let solo: TunableStore?
 
     /// A chat of fixture `name` (none: the test posts its rows) in a new pane of `size`, its Metal half on. `session`: an
     /// earlier replay's chat, opened again, `wake` what its pane held then. `solo`: Metal only, by the pick in this store.
@@ -58,7 +57,6 @@ final class AgentPaneMetalPageReplay {
          wake: AgentPaneWakeState? = nil, solo: TunableStore? = nil) throws {
         let id = session ?? "page-rows-\(UUID().uuidString)"
         self.session = id
-        self.solo = solo
         steps = try name.map { try Self.steps($0, session: id) } ?? []
         let file = try #require(AgentPageTestRoot.page)
         let model = AgentPaneModel(host: NoHost(), sessionId: id)
@@ -70,6 +68,7 @@ final class AgentPaneMetalPageReplay {
         pane.evaluateScript = { sent.yield($0) }
         side = try #require(AgentPaneMetalSide.side(of: pane, create: true))
         side.on = true
+        if let solo { side.picks = AgentPaneMetalSoloTests.picks(solo) }
         layOut(size)
     }
 
@@ -88,9 +87,7 @@ final class AgentPaneMetalPageReplay {
     }
 
     func layOut(_ size: NSSize) {
-        let frame = NSRect(origin: .zero, size: size)
-        guard let solo else { _ = AgentPaneMetalSide.split(pane, frame); return }
-        AgentPaneMetalSoloTests.with(solo, prototype: true) { _ = AgentPaneMetalSide.split(pane, frame) }
+        _ = AgentPaneMetalSide.split(pane, NSRect(origin: .zero, size: size))
     }
 
     var document: TranscriptDocument { side.view.surface.document }

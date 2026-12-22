@@ -49,7 +49,8 @@ struct AgentPaneMetalKeptPlaceTests {
 
     /// One launch of the app: the chat's kept tail read as a launch reads it, and a pane for its tab, given `wake`, not laid
     /// out yet.
-    static func launch(_ session: String, tails: URL, wake: AgentPaneWakeState?) async throws -> (AgentPaneView, AgentPaneMetalSide) {
+    static func launch(_ session: String, tails: URL, wake: AgentPaneWakeState?,
+                       picks: AgentPaneMetalPicks = AgentPaneMetalPicks()) async throws -> (AgentPaneView, AgentPaneMetalSide) {
         await AgentPaneTailCache.shared.metalLaunch.start(tails).value
         let model = AgentPaneModel(host: NoHost(), sessionId: session)
         model.tabKey = { tab }
@@ -58,6 +59,7 @@ struct AgentPaneMetalKeptPlaceTests {
         let pane = try #require(AgentPaneView(model: model, source: .bundled(page)))
         let side = try #require(AgentPaneMetalSide.side(of: pane, create: true))
         side.on = true
+        side.picks = picks
         return (pane, side)
     }
 
@@ -105,12 +107,10 @@ struct AgentPaneMetalKeptPlaceTests {
         anchors.remember(stale, for: session, tab: Self.tab)
         AgentPaneScrollAnchors.shared = anchors
         defer { AgentPaneScrollAnchors.shared = previous }
-        let picks = AgentPaneMetalSoloTests.store(file: state.appending(path: "tunables.json"))
+        let picks = AgentPaneMetalSoloTests.picks(AgentPaneMetalSoloTests.store(file: state.appending(path: "tunables.json")))
+        #expect(picks.layout == .metalOnly)
         func layOut(_ pane: AgentPaneView, height: CGFloat = 600) {
-            AgentPaneMetalSoloTests.with(picks, prototype: true) {
-                #expect(AgentPaneMetalLayout.current == .metalOnly)
-                _ = AgentPaneMetalSide.split(pane, NSRect(x: 0, y: 0, width: 800, height: height))
-            }
+            _ = AgentPaneMetalSide.split(pane, NSRect(x: 0, y: 0, width: 800, height: height))
         }
         /// The page reports its place, as it does a moment after it opens.
         func pageReports() {
@@ -122,7 +122,7 @@ struct AgentPaneMetalKeptPlaceTests {
         }
 
         // The first launch opens on the kept prompt; the reader reads to the end, and quits there.
-        let (first, firstSide) = try await Self.launch(session, tails: tails, wake: nil)
+        let (first, firstSide) = try await Self.launch(session, tails: tails, wake: nil, picks: picks)
         layOut(first)
         #expect(firstSide.placeHow == "row")
         firstSide.view.surface.onFrame?()
@@ -134,7 +134,7 @@ struct AgentPaneMetalKeptPlaceTests {
         #expect(atEnd.place == .some(nil), "the quit kept the hidden page's place: \(String(describing: atEnd.scrollAnchor))")
 
         // The next one opens at the end. The reader goes up into the long reply, and quits there.
-        let (second, secondSide) = try await Self.launch(session, tails: tails, wake: atEnd)
+        let (second, secondSide) = try await Self.launch(session, tails: tails, wake: atEnd, picks: picks)
         layOut(second)
         #expect(secondSide.placeHow == "end")
         #expect(secondSide.view.surface.viewport.isAtBottom)
@@ -146,7 +146,7 @@ struct AgentPaneMetalKeptPlaceTests {
         #expect(up.scrollAnchor?.rowId == "assistant-14")
 
         // The one after opens on the same line at the same height, at the first size and at the one the window settles at.
-        let (third, thirdSide) = try await Self.launch(session, tails: tails, wake: up)
+        let (third, thirdSide) = try await Self.launch(session, tails: tails, wake: up, picks: picks)
         layOut(third, height: 640)
         #expect(thirdSide.placeHow == "row")
         for height in [640.0, 600] {

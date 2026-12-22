@@ -24,9 +24,4 @@ nonisolated enum AgentPaneMetalRowSource: String, Sendable, CaseIterable, Tunabl
             + "included; the app's reading of the records makes the rows again in Swift. A change loads the panes' pages again.",
         default: .page, code: "AgentPaneMetalRowSource.tunable")
 }
-
-extension AgentPaneMetalRowSource {
-    /// The pick, from the store the layout's is kept in; read in a tracked scope it follows the pick.
-    @MainActor static var current: AgentPaneMetalRowSource { tunable.value(in: AgentPaneMetalLayout.store) }
-}
 #endif
