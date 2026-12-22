@@ -31,7 +31,9 @@ extension WorkspacesMetalController {
     func installSwipe(on list: MetalListView) {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
         pan.delegate = self
-        pan.name = "workspaces.metal.swipe"
+        // The drawer's pan waits for a row's pan by this name: a row whose actions are open takes the rightward
+        // swipe to close them (Mail, and the UICollectionView list's rows).
+        pan.name = RowSwipeActions.panName
         list.scrollView.addGestureRecognizer(pan)
     }
 
@@ -81,7 +83,7 @@ extension WorkspacesMetalController {
         }
     }
 
-    private func openSwipe(_ id: String) {
+    func openSwipe(_ id: String) {
         guard let list, let item = items[id], let configuration = actions?.swipe(id, item), !configuration.actions.isEmpty,
               let drawn = list.engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
               let image = list.surface.renderRow(id) else { return }
@@ -128,12 +130,19 @@ extension WorkspacesMetalController {
         container.addSubview(swipe.row)
         list.scrollView.addSubview(container)
         self.swipe = swipe
+        // Open, the row is the shell's to close: a rightward swipe closes it instead of opening the team sidebar, as
+        // over the UICollectionView list (the scenes UI test at 0351d178 opened the sidebar over the open actions).
+        RowSwipeActions.shared.setOpen(swipeOwner, close: { [weak self] in self?.closeSwipe(animated: true) })
         placeSwipe(drawn.frame)
     }
+
+    /// This list's name among the shell's rows with open actions (`RowSwipeActions`).
+    var swipeOwner: String { "workspaces.metal.\(ObjectIdentifier(self).hashValue)" }
 
     func closeSwipe(animated: Bool) {
         guard let swipe else { return }
         self.swipe = nil
+        RowSwipeActions.shared.setOpen(swipeOwner, close: nil)
         let done = { swipe.container.removeFromSuperview() }
         guard animated, !UIAccessibility.isReduceMotionEnabled else { return done() }
         swipe.offset = 0
