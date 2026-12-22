@@ -24,6 +24,7 @@ extension AgentPaneView: CmuxToastAvoiding {
     /// the composer, and those of the window it left come back down. Says nothing when its window
     /// and its rect there are unchanged, so a layout pass with no move costs no toast work.
     func toastAvoidanceMoved() {
+        metalStackMoved() // DEBUG: the Metal transcript over the page ends at the stack's top (Metal only)
         let rect = window == nil || isHiddenOrHasHiddenAncestor || page?.isDrawnAway == true ? NSRect.zero : convert(toastAvoidanceRect, to: nil)
         let left = lastToastAvoidanceWindow
         guard rect != lastToastAvoidance || left !== window else { return }

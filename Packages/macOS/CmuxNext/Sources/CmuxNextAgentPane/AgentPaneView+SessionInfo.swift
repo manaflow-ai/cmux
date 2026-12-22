@@ -231,6 +231,7 @@ extension AgentPaneView {
             // The panel less the page's popups over it, so Chromium draws those whole.
             rects += panel.uncoveredRects().map { page.convert($0, from: panel) }
         }
+        rects += metalNativeRects(in: page) // DEBUG: the Metal transcript over the page, Metal only
         page.nativeRects = rects
     }
 }
