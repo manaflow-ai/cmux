@@ -51,12 +51,15 @@ struct RemoteLayerHelperLinkTests {
         }
     }
 
-    @Test func theHostedViewsOpenURLGoesToCmux() throws {
+    @Test func theHostedViewsOpenURLGoesToCmux() async throws {
         let (helper, record) = Self.helper()
         let action = RemoteLayerHelper.openURLAction { helper }
         action(try #require(URL(string: "https://github.com/manaflow-ai/cmux/pull/1")))
+        let mail = try #require(URL(string: "mailto:a@b.c"))
+        action(mail)
+        for _ in 0..<100 where record.sent.isEmpty || record.outside.isEmpty { await Task.yield() }
         #expect(record.sent == [.openLink(.init(url: "https://github.com/manaflow-ai/cmux/pull/1"))])
-        #expect(record.outside.isEmpty)
+        #expect(record.outside == [mail])
     }
 
     @Test func aSwiftUIHelperHostsItsViewSizedByThePane() {

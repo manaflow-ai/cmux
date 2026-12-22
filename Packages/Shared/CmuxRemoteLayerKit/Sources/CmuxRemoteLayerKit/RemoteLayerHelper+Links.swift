@@ -28,10 +28,12 @@ extension RemoteLayerHelper {
         if !sendLink(url, background: background) { openOutside(url) }
     }
 
-    /// The hosted view's `openURL`: a link cmux opens is handled; any other goes to the system, as SwiftUI would.
+    /// The hosted view's `openURL`: every link goes through ``open(_:background:)`` on the main actor, which sends a web
+    /// link to cmux and opens any other with the system, as SwiftUI would.
     static func openURLAction(_ helper: @escaping @MainActor () -> RemoteLayerHelper?) -> OpenURLAction {
         OpenURLAction { url in
-            MainActor.assumeIsolated { helper()?.sendLink(url, background: clickOpensInBackground) == true ? .handled : .systemAction }
+            Task { @MainActor in helper()?.open(url, background: clickOpensInBackground) }
+            return .handled
         }
     }
 
