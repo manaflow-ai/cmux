@@ -30,11 +30,17 @@ public protocol ListBenchSurface: AnyObject {
     /// The presentation times (`CAMetalDrawable.presentedTime`) of frames shown since the last call, when the
     /// renderer knows them; empty: the bench uses display-link timestamps.
     func benchTakePresentedTimes() -> [CFTimeInterval]
+    /// Scrolls the workspace's row to the top of the part the bars leave clear, at once, the way the list's own
+    /// `scrollTo(atTop:)` does; false when the list has no such row. A still of the list's middle shows the same rows
+    /// in both lists this way: a place given as a fraction of the content height lands on other rows, since each
+    /// list estimates the rows it has not laid out its own way.
+    func benchScrollToRow(_ workspaceID: String) -> Bool
 }
 
 extension ListBenchSurface {
     public func benchTakeCounters() -> [String: Double] { [:] }
     public func benchTakePresentedTimes() -> [CFTimeInterval] { [] }
+    public func benchScrollToRow(_ workspaceID: String) -> Bool { false }
 }
 
 /// One frame's row slots in the viewport.

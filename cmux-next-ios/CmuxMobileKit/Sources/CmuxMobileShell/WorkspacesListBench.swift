@@ -336,10 +336,18 @@ final class WorkspacesListBench: NSObject {
     /// A state held for a screenshot (the runner shoots it once `LISTBENCH-STILL` prints).
     private func holdStill(_ state: String) async {
         shell.tab = .workspaces
-        guard let scroll = await waitForSurface()?.benchScrollView else { return fail("still", "no scroll view") }
+        guard let surface = await waitForSurface(), let scroll = surface.benchScrollView else {
+            return fail("still", "no scroll view")
+        }
         switch state {
-        case "middle": place(scroll, fraction: 0.5)
-        case "bottom": place(scroll, fraction: 1)
+        case "middle": await placeMiddle(surface, scroll)
+        case "bottom":
+            // The end the list finds once the rows near it are measured: placed again as their heights land.
+            for _ in 0..<3 {
+                place(scroll, fraction: 1)
+                scroll.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(300))
+            }
         case "collapsed":
             for group in ListBenchRows.groups(fixture).values {
                 shell.store.setGroupCollapsed(group.id, on: ListBenchRows.macID, true)
@@ -351,6 +359,21 @@ final class WorkspacesListBench: NSObject {
         }
         try? await Task.sleep(for: .seconds(1.5))
         mark("LISTBENCH-STILL \(state)")
+    }
+
+    /// The middle workspace of the Mac's order (or the nearest one a folded group does not hide) at the top, twice:
+    /// the second lands where the first's measured rows put it.
+    private func placeMiddle(_ surface: ListBenchSurface, _ scroll: UIScrollView) async {
+        let rows = current(excluding: [])
+        guard !rows.isEmpty else { return }
+        let middle = rows.count / 2
+        let order = (0..<rows.count).sorted { abs($0 - middle) < abs($1 - middle) }
+        guard let target = order.first(where: { surface.benchScrollToRow(rows[$0].id) }) else {
+            return place(scroll, fraction: 0.5)
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        _ = surface.benchScrollToRow(rows[target].id)
+        mark("LISTBENCH-STILL-ROW \(rows[target].id)")
     }
 
     // MARK: Moving the list
@@ -652,6 +675,15 @@ final class OldWorkspacesBenchSurface: ListBenchSurface {
     private var collectionView: UICollectionView? { ListApplyProbe.shared.listView["workspaces"]?() as? UICollectionView }
 
     var benchScrollView: UIScrollView? { collectionView }
+
+    func benchScrollToRow(_ workspaceID: String) -> Bool {
+        guard let view = collectionView,
+              let path = (view.dataSource as? UICollectionViewDiffableDataSource<String, String>)?.indexPath(for: "ws.\(workspaceID)")
+        else { return false }
+        view.scrollToItem(at: path, at: .top, animated: false)
+        view.layoutIfNeeded()
+        return true
+    }
 
     func benchVisibleRowIDs() -> [String] {
         guard let view = collectionView else { return [] }
