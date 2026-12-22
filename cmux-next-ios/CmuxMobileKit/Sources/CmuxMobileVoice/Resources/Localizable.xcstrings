@@ -9919,55 +9919,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It only opens, shows and scrolls. Nothing was changed."
+            "value": "It only opens, shows and scrolls."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sprache öffnet, zeigt und scrollt nur. Nichts wurde geändert."
+            "value": "Sprache öffnet, zeigt und scrollt nur."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La voix ouvre, affiche et fait défiler. Rien n’a été modifié."
+            "value": "La voix ouvre, affiche et fait défiler."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La voz solo abre, muestra y desplaza. No se cambió nada."
+            "value": "La voz solo abre, muestra y desplaza."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声では開く、表示、スクロールのみできます。何も変更されていません。"
+            "value": "音声では開く、表示、スクロールのみできます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "음성은 열기, 보기, 스크롤만 합니다. 변경된 것은 없습니다."
+            "value": "음성은 열기, 보기, 스크롤만 합니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "语音只能打开、显示和滚动。未做任何更改。"
+            "value": "语音只能打开、显示和滚动。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "語音只能打開、顯示和捲動。未做任何更改。"
+            "value": "語音只能打開、顯示和捲動。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "الصوت يفتح ويعرض ويمرّر فقط. لم يتغير شيء."
+            "value": "الصوت يفتح ويعرض ويمرّر فقط."
           }
         }
       }

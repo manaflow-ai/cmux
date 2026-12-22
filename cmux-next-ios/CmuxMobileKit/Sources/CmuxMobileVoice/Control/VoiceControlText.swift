@@ -16,7 +16,7 @@ public enum VoiceControlText {
         String(format: String(localized: "voiceControl.refused", defaultValue: "Voice can’t do that (“%@”)", bundle: .module), word)
     }
     static var refusedDetail: String {
-        String(localized: "voiceControl.refused.detail", defaultValue: "It only opens, shows and scrolls. Nothing was changed.", bundle: .module)
+        String(localized: "voiceControl.refused.detail", defaultValue: "It only opens, shows and scrolls.", bundle: .module)
     }
     static var unsure: String { String(localized: "voiceControl.unsure", defaultValue: "Didn’t catch that", bundle: .module) }
     static var end: String { String(localized: "voiceControl.end", defaultValue: "End Voice", bundle: .module) }

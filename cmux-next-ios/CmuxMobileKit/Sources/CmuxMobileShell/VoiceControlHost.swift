@@ -90,11 +90,15 @@ final class VoiceControlWindow {
 /// The bar at the top of a clear page, as tall as its content.
 private final class VoiceControlBarController: UIViewController {
     private let bar: UIHostingController<VoiceControlBar>
+    private let control: VoiceControl
+    /// UIKit adds each page it presents to the app's window, a moment after the command that asked for it.
+    private var pages: NSKeyValueObservation?
     private lazy var top = bar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: gap)
     /// Just under the status bar, or clear of the screen's edge where there is none (an iPhone Duo).
     private var gap: CGFloat { max(2, 10 - view.safeAreaInsets.top) }
 
     init(control: VoiceControl) {
+        self.control = control
         bar = UIHostingController(rootView: VoiceControlBar(control: control))
         bar.sizingOptions = .intrinsicContentSize
         super.init(nibName: nil, bundle: nil)
@@ -130,6 +134,12 @@ private final class VoiceControlBarController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         makeRoom(true)
+        pages = under?.view.window?.layer.observe(\.sublayers) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.pages != nil else { return }
+                self.makeRoom(true)
+            }
+        }
     }
 
     /// Folding or turning the phone moves the status bar.
@@ -141,10 +151,21 @@ private final class VoiceControlBarController: UIViewController {
 
     /// Moves the app's own bars below this one, so Back and the page's title stay in reach.
     func makeRoom(_ made: Bool) {
-        let bottom = view.safeAreaInsets.top + gap + VoiceControlBar.room(for: traitCollection)
+        if !made { pages = nil }
+        var room = VoiceControlBar.room(for: traitCollection)
+        // A failure stays until it is answered, however many lines it takes.
+        if case .failed = control.phase { room = max(room, bar.sizeThatFits(in: view.bounds.size).height + 4) }
+        let bottom = view.safeAreaInsets.top + gap + room
         var page = under
         while let shown = page {
             page = shown.presentedViewController
+            // On its way in it is not where it will be.
+            if shown.isBeingPresented, let move = shown.transitionCoordinator {
+                move.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self, self.pages != nil else { return }
+                    self.makeRoom(true)
+                }
+            }
             // A question sits in the middle of the screen, and its layout is its own.
             guard !(shown is UIAlertController), let window = shown.viewIfLoaded?.window else { continue }
             // What reaches under this bar: the app itself, a page over all of it, a sheet at its full height.

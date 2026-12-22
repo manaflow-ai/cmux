@@ -79,7 +79,7 @@ final class VoiceControlUITests: XCTestCase {
         say(["open cmux", "open the refactor transport layer agent", "scroll to the top", "scroll to the bottom", "scroll up",
              "show session info", "go back", "show files", "show display settings", "find in this chat"], name: "chat",
             expect: ["done:cmux", "done:Refactor transport layer", "done:Top", "done:Bottom", "done:Scrolled up", "done:Info", "done:Back", "done:Files",
-                     "done:Text and width", "done:Search"]).terminate()
+                     "done:Text and width", "done:Search"], check: { index, app in if index == 7 { self.assertPageClearOfBar(app) } }).terminate()
     }
 
     @MainActor
@@ -95,7 +95,19 @@ final class VoiceControlUITests: XCTestCase {
         say(["show chief", "show chief info", "go back", "show chat colors", "go back", "new message", "go back", "scroll to the top",
              "scroll to the bottom"], name: "chief",
             expect: ["done:Chief", "done:Info", "done:Back", "done:Chat colors", "done:Back", "done:New message", "done:Back", "done:Top",
-                     "done:Bottom"]).terminate()
+                     "done:Bottom"], check: { index, app in if index == 5 { self.assertPageClearOfBar(app) } }).terminate()
+    }
+
+    /// A sheet at its full height has its title and its buttons under the bar, not behind it.
+    @MainActor
+    private func assertPageClearOfBar(_ app: XCUIApplication) {
+        let bar = app.otherElements["voiceControl.bar"].firstMatch
+        let clear = NSPredicate { _, _ in
+            guard let page = app.navigationBars.allElementsBoundByIndex.last else { return false }
+            return page.frame.minY >= bar.frame.maxY - 4
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 2), .completed,
+                       "bar \(bar.frame), pages \(app.navigationBars.allElementsBoundByIndex.map(\.frame))")
     }
 
     @MainActor
