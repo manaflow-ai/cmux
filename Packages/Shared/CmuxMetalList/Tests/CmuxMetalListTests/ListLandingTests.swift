@@ -11,11 +11,13 @@ import Testing
         var redraws = 0
     }
 
-    @MainActor private func engine(offset: Double) -> ListLayoutEngine {
+    /// `middle`: scrolled to half the list's height. The background lays out two screens each way past the frame's
+    /// overscan, nearest first and at most 48 rows a batch: the rows below come to fewer, so rows above share it.
+    @MainActor private func engine(middle: Bool) -> ListLayoutEngine {
         let engine = ListLayoutEngine(presenter: ListFixturePresenter(), motion: .none)
         engine.setViewport(width: 260, height: 600, scale: 2)
         engine.apply(ListFixture.make(count: 5_000).snapshot(), animated: false)
-        engine.setOffset(offset)
+        if middle { engine.setOffset((engine.contentHeight / 2).rounded()) }
         return engine
     }
 
@@ -33,7 +35,7 @@ import Testing
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func rowsLandingBelowTheScreenDrawNoFrame() async {
-        let engine = engine(offset: 0)
+        let engine = engine(middle: false)
         let calls = await land(engine, hook: true)
         #expect(calls.geometry == 1)
         #expect(calls.redraws == 0)
@@ -43,9 +45,8 @@ import Testing
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func rowsLandingAboveTheScreenDraw() async {
-        // In the middle the background lays out the rows below, then the ones above, which can move the anchor.
-        let engine = engine(offset: 40_000)
-        engine.prefetchScreens = 0.5
+        // In the middle one batch lands the rows below, then the ones above, which can move the anchor.
+        let engine = engine(middle: true)
         let calls = await land(engine, hook: true)
         #expect(calls.redraws == 1)
         #expect(calls.geometry == 0)
@@ -54,7 +55,7 @@ import Testing
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func aHostWithoutTheHookDrawsEveryLanding() async {
-        let engine = engine(offset: 0)
+        let engine = engine(middle: false)
         let calls = await land(engine, hook: false)
         #expect(calls.redraws == 1)
         #expect(engine.counters.landingsOffScreen == 0)
