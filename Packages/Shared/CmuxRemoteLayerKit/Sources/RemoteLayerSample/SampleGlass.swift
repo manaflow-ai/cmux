@@ -43,17 +43,31 @@ struct SampleGlassView: View {
                     }
                 }
             }
-            Text("Accent colors: blue in an active window, grey in a pane").font(.caption).foregroundStyle(.secondary)
+            Text("System accent colors go grey in a pane; a fill you draw keeps its color").font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Text("tint").padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular.tint(.blue), in: Capsule())
                 Text("interactive").padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular.interactive(), in: Capsule())
                 Button("Prominent tint") { }.buttonStyle(.glassProminent).tint(.blue)
                 Button("Filled") { }.buttonStyle(.borderedProminent).tint(.blue)
+                Button("Own fill") { }.buttonStyle(OwnFillButtonStyle(fill: .blue))
             }
             Spacer(minLength: 0)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A button that draws its own fill: not a system accent, so it keeps its color in a pane, where glass and system
+/// controls draw their inactive look (PROTOCOL.md, "The pane's background").
+struct OwnFillButtonStyle: ButtonStyle {
+    let fill: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .foregroundStyle(.white)
+            .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
     }
 }
 
