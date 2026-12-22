@@ -19,6 +19,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let settings: SettingsStore
     let leading: () -> Leading
     let inviteToTeam: (Team) -> Void
+    /// PROTOTYPE (`duo.teams` = settings): the team's page lists the teams to switch to (nil: it
+    /// does not, the drawer switches).
+    let switchTeam: ((String) -> Void)?
     /// Saves a team's color and icon: the same path as the sidebar's editor
     /// (`PUT /v1/teams/:id/prefs` when live, this iPhone only otherwise).
     let saveAppearance: (TeamAppearance, Team) -> Void
@@ -61,7 +64,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
     @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
-    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
+    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, switchTeam: ((String) -> Void)? = nil, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
         self.callChief = callChief
         self.screenSharing = screenSharing
@@ -74,6 +77,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         pathAccess = PathAccess(binding: path)
         self.inviteToTeam = inviteToTeam
         self.saveAppearance = saveAppearance
+        self.switchTeam = switchTeam
         self.leading = leading
     }
 
@@ -410,7 +414,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .account: AccountPage(auth: auth, directory: directory)
         case .team:
             if let team = store.activeTeam {
-                TeamPage(team: team, auth: auth, edit: { editingTeam = team }, invite: { inviteToTeam(team) })
+                TeamPage(team: team, auth: auth, edit: { editingTeam = team }, invite: { inviteToTeam(team) },
+                         teams: switchTeam == nil ? [] : store.teams, switchTeam: switchTeam)
             }
         case .transport: TransportPage(settings: settings, store: store, relayAvailable: directory?.relayAvailable)
         case .devices: DevicesPage(store: store, directory: directory, list: deviceList)

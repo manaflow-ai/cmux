@@ -18,6 +18,9 @@ public final class SidebarModel {
     public internal(set) var isOpen = false
     /// Whether an interactive open pan may begin (tab root, stack depth 1).
     public var allowsInteractiveOpen = true
+    /// PROTOTYPE (`duo.teams`): off where team switching lives elsewhere on a wide window; no
+    /// edge pan opens the drawer then.
+    public var drawerEnabled = true
 
     @ObservationIgnored weak var container: SidebarContainerViewController?
 
@@ -437,7 +440,7 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         if model.isOpen {
             return velocity.x < 0
         }
-        guard velocity.x > 0 else { return false }
+        guard velocity.x > 0, model.drawerEnabled else { return false }
         // Judged where the finger went down (design/gesture-matrix.md): the pan asks once it has moved.
         return mayOpen(at: currentTouchDown ?? pan.location(in: view))
     }

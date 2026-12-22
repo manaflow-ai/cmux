@@ -43,6 +43,8 @@ struct ShellTabs: View {
     /// read here so a flip redraws the bar live.
     @AppStorage(DevSwitch.tabsWorkspacesIcon.key) private var workspacesIconSwitch = ""
     @AppStorage(DevSwitch.tabsChiefMark.key) private var chiefMarkSwitch = ""
+    /// PROTOTYPE: where team switching lives on a wide window (``WideTeams``).
+    @AppStorage(DevSwitch.duoTeams.key) private var duoTeamsSwitch = ""
     /// `wide` puts the open workspace beside the list (`WorkspacesScreen`), so the bar stays.
     @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     // Each tab's page is in its own hosting controller, which does not inherit this view's
@@ -54,7 +56,7 @@ struct ShellTabs: View {
     var body: some View {
         ShellTabBar(
             shell: shell,
-            tabs: RootTab.shown(feedEnabled: shell.feedEnabled),
+            tabs: RootTab.shown(feedEnabled: shell.feedEnabled, teams: shell.wideTeams == .tab),
             selected: shell.tab,
             badges: [.chief: shell.tabBadges.chief, .workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
             icons: icons,
@@ -69,6 +71,7 @@ struct ShellTabs: View {
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         // From launch, before a restore or a notification opens a workspace.
         .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }
+        .onChange(of: WideTeams.mode(duoTeamsSwitch, layout: layoutClass), initial: true) { _, mode in shell.applyWideTeams(mode) }
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.
@@ -85,6 +88,7 @@ struct ShellTabs: View {
             .workspaces: .symbol(workspaces.symbol),
             .feed: .symbol(RootTab.feed.symbol),
             .settings: .symbol(RootTab.settings.symbol),
+            .teams: .symbol(RootTab.teams.symbol),
         ]
     }
 }
@@ -114,6 +118,7 @@ private struct ShellTabPage: View {
         case .workspaces: page(WorkspacesScreen(shell: shell))
         case .feed: page(FeedTabContent(shell: shell))
         case .settings: page(SettingsTabContent(shell: shell))
+        case .teams: page(TeamsTabContent(shell: shell))
         // Never selected (``ShellTabBarController``).
         case .search: EmptyView()
         }
@@ -134,6 +139,7 @@ extension RootTab {
         case .workspaces: MobileNavigationText.workspacesTab
         case .feed: "Feed"
         case .settings: MobileNavigationText.settings
+        case .teams: MobileNavigationText.teams
         case .search: "Search"
         }
     }
@@ -146,6 +152,7 @@ extension RootTab {
         case .workspaces: WorkspacesTabIcon.current.symbol
         case .feed: "bubble.left.and.text.bubble.right"
         case .settings: "gearshape"
+        case .teams: "person.2"
         case .search: "magnifyingglass"
         }
     }
@@ -350,9 +357,10 @@ private struct SettingsTabContent: View {
                 connectGitHub: { AnyView(GitHubConnectRow()) }
             ),
             inviteToTeam: { shell.invite(to: $0) },
-            saveAppearance: { shell.saveAppearance($0, for: $1) }
+            saveAppearance: { shell.saveAppearance($0, for: $1) },
+            switchTeam: shell.wideTeams == .settings ? { shell.switchTeam(to: $0) } : nil
         ) {
-            SidebarToolbarItem(sidebar: shell.sidebar)
+            TeamsToolbarItem(shell: shell)
         }
     }
 }
@@ -367,7 +375,7 @@ private struct FeedTabContent: View {
         @Bindable var shell = shell
         CmuxMobileFeed.FeedScreen(path: $shell.feedPath, reconnect: {
             await shell.live?.reconnectFeeds()
-        }) { SidebarToolbarItem(sidebar: shell.sidebar) }
+        }) { TeamsToolbarItem(shell: shell) }
     }
 }
 #endif

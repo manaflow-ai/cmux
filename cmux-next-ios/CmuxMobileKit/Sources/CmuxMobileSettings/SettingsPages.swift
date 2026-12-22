@@ -258,10 +258,38 @@ struct TeamPage: View {
     let auth: CmuxMobileAuthModel
     let edit: () -> Void
     let invite: () -> Void
+    /// PROTOTYPE (`duo.teams` = settings): every team, to switch to from here (empty: none shown).
+    var teams: [Team] = []
+    var switchTeam: ((String) -> Void)?
     @State private var members: SettingsLoad<[TeamMember]> = .loading
 
     var body: some View {
         List {
+            if let switchTeam, !teams.isEmpty {
+                Section {
+                    ForEach(teams) { other in
+                        Button { switchTeam(other.id) } label: {
+                            CmuxMobileGutterRow {
+                                SettingsTeamAvatar(team: other, size: 28)
+                            } content: {
+                                HStack {
+                                    Text(other.name).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                                    Spacer()
+                                    if other.id == team.id {
+                                        Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(theme.colors.label)
+                                    }
+                                }
+                            }
+                        }
+                        .accessibilityAddTraits(other.id == team.id ? .isSelected : [])
+                    }
+                } header: {
+                    Text("Teams")
+                } footer: {
+                    Text("Workspaces, Macs and chats follow the team you choose.")
+                }
+            }
             Section {
                 Button(action: edit) {
                     // Avatars centered on the icon column: every title, header

@@ -53,7 +53,7 @@ struct ChiefScreen: View {
                       },
                       // The app's connection toast, as Workspaces shows it ("Reconnecting…", "Offline", pairing).
                       linkNotice: { shell.banner.map { PageNotice($0, action: shell.bannerHasAction ? { shell.bannerAction() } : nil) } },
-                      openTeams: { shell.sidebar.open() },
+                      openTeams: { shell.openTeams() },
                       openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
                       open: { shell.openInChief($0) })
                 .agentChatDestinations()
@@ -185,7 +185,7 @@ struct WorkspacesScreen: View {
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
-                    SidebarToolbarItem(sidebar: shell.sidebar)
+                    TeamsToolbarItem(shell: shell)
                 }
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
                 .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
@@ -199,7 +199,7 @@ struct WorkspacesScreen: View {
         return NavigationSplitView(columnVisibility: $columns) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {
-                    SidebarToolbarItem(sidebar: shell.sidebar)
+                    TeamsToolbarItem(shell: shell)
                 }
                 // The workspace page's top row has the list's toggle (`WorkspaceSplitDetail`), where
                 // it stays as the list shows and hides; the split's own toggle in the list's bar was
