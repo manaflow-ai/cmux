@@ -304,7 +304,8 @@ struct SignedHelperStagingTests {
         #expect(await recorder.scanned.count == 1)
 
         // A copy that fails signature verification is never scanned.
-        var badOps = Self.operations(verify: false)
+        var badOps = Self.operations()
+        badOps.verify = { _, _ in false }
         badOps.scan = { await recorder.record($0) }
         let badHome = try Self.home()
         defer { try? FileManager.default.removeItem(at: badHome) }
