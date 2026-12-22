@@ -53,10 +53,11 @@ class Moves:
     def follow(self, i: int) -> dict:
         """How far the held element's frame is behind the window while a hand drags it. Two readings of the window, before
         and after the element's, bound where it can truly be."""
-        there, (x, y, *_) = i % 2 == 0, self.home
+        there, (x, y, w, _) = i % 2 == 0, self.home
         held, win = self.target(), self.app.find_window()
         dx, dy = (held["frame"][k] - win["frame"][k] for k in (0, 1))
-        a, b = (x + 1000, y + 12), (x + 1160, y + 92)
+        bar = x + 0.7 * w
+        a, b = (bar, y + 12), (bar + 160, y + 92)
         a, b = (a, b) if there else (b, a)
         rows = self.raw.ask("follow", h=held["h"], window=win["h"], x=a[0], y=a[1], tx=b[0], ty=b[1])["rows"]
 
@@ -79,7 +80,8 @@ class Moves:
         elif kind == "other display":
             r = self.raw.ask("set", h=win["h"], name="AXPosition", point=[x + 1500 * there, y + 100 * there])
         elif kind == "title bar drag":
-            a, b = (x + 1000, y + 12), (x + 1040, y + 52)
+            bar = x + 0.7 * w
+            a, b = (bar, y + 12), (bar + 40, y + 52)
             r = self.drag(*(a + b if there else b + a))
         elif kind == "left edge drag":
             r = self.drag(*((x + 1, y + 350, x + 41, y + 350) if there else (x + 41, y + 350, x + 1, y + 350)))
