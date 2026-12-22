@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextPagesTestSupport
 import Testing
 @testable import CmuxNextAgentPane
+@testable import CmuxNextPages
 
 /// A chat page's picture (the document cover's last frame, the next launch's first frame, a parked or released
 /// chat's stand-in) is drawn off the main thread, and what its pane gets back is a finished bitmap.
