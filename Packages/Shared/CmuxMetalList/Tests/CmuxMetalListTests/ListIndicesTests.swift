@@ -27,7 +27,10 @@ import Testing
     }
 
     @MainActor @Test func anEmptyListNamesNothing() {
-        let engine = makeEngine(ListFixture.make(count: 0))
+        // A fixture of no workspaces still has its section titles: an engine given no rows at all.
+        let engine = ListLayoutEngine(presenter: ListFixturePresenter(), motion: .none)
+        engine.setViewport(width: 320, height: 600, scale: 2)
+        #expect(engine.items.isEmpty)
         #expect(engine.indices(above: 100, below: 100).isEmpty)
     }
 }
