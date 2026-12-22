@@ -63,7 +63,7 @@ class AgentDesktop(Listing):
 
     def snapshot(self, **more) -> list[dict]:
         args = more or {"window_id": self.window}
-        data, error, text, _ = self.quiet.call("desktop_snapshot", max_depth=60, include_bounds=True, timeout_ms=10000, **args)
+        data, error, text, _ = self.quiet.call("desktop_snapshot", max_depth=60, include_bounds=True, **args)
         body = data.get("data") or {}
         self.last = {"complete": body.get("complete"), "refs": body.get("ref_count"), "text": text[:300] if error else ""}
         out = []
