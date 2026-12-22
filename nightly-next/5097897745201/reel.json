@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5097897745201",
+  "notes": "notes/5097897745201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87672,
+      "title": "Settings: show Extensions in the sidebar; list helpers from the helpers folder",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87672/hv-c4d694d913bc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
