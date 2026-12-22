@@ -494,7 +494,9 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.ref }}
-          sparse: scripts/ci
+          sparse: |
+            scripts/ci
+            .github/actions/ci-infra-lay
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         continue-on-error: true
@@ -504,10 +506,11 @@ jobs:
           ref: ${{ github.ref }}
           fetch-depth: 1
           filter: blob:none
-          sparse-checkout: scripts/ci
-      # The sparse checkout has no .github/actions, so the lay action is called by sha (RFD 0284).
+          sparse-checkout: |
+            scripts/ci
+            .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Mint the CI pool's tokens
