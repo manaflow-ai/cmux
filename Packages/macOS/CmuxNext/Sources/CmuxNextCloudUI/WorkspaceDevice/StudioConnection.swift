@@ -16,7 +16,9 @@ extension StudioDevice {
         packet["request"] = id
         packet["work"] = work
         packet["tab"] = tab
-        bridge.send(packet)
+        if !bridge.send(packet), let (_, done) = requests.removeValue(forKey: id) {
+            done(["type": "error", "text": "Reconnect to continue."])
+        }
         return id
     }
 
@@ -24,7 +26,10 @@ extension StudioDevice {
         guard accountRequest == nil, bridgeAlive, command == "login" || command == "logout" else { return }
         let id = StudioKey.make()
         accountRequest = id
-        bridge.send(["op":command, "request":id])
+        guard bridge.send(["op":command, "request":id]) else {
+            accountRequest = nil
+            return
+        }
         detail = command == "login" ? "Confirm sign-in in your browser." : "Signing out…"
         refreshPages()
     }
@@ -54,9 +59,7 @@ extension StudioDevice {
         switch type {
         case "device": restore(m); return
         case "saved":
-            guard awaitingSave.remove(req) != nil else { return }
-            if req == lastSaved { warning = "" }
-            saved.removeValue(forKey: req)?()
+            didSave(req)
             return
         case "authorize":
             if accountRequest == req { authorize(text) }
@@ -97,7 +100,7 @@ extension StudioDevice {
             prepareNextShell()
             return
         case "error":
-            if awaitingSave.contains(req) { saveFailed(req); return }
+            if saving?.id == req { saveFailed(req); return }
             if req == accountRequest { accountRequest = nil; detail = text; refreshPages(); return }
         default: break
         }

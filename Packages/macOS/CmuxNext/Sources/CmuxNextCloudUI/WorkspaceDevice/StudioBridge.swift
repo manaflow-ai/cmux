@@ -3,10 +3,18 @@ import CmuxNextWakeups
 import Darwin
 import Foundation
 
+@MainActor
+protocol StudioTransport: StudioSink {
+    func start(receive: @escaping @MainActor @Sendable (Data) -> Void,
+               ended: @escaping @MainActor @Sendable () -> Void)
+    func save(_ state: StudioLayout, receipt: String, failed: @escaping @MainActor @Sendable () -> Void)
+    func stop()
+}
+
 /// One pipe pair for the entire device. The helper owns sign-in, the
 /// authenticated transport, remote process lifetimes and preview listeners.
 @MainActor
-final class StudioBridge {
+final class StudioBridge: StudioTransport {
     private let input = Pipe()
     private let feed: PipeFeed
     private var stopped = false

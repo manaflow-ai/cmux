@@ -65,21 +65,22 @@ extension StudioDevice {
     }
 
     func submit(_ id: String) {
-        guard online, let tab = tab(id), !tab.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+        guard online, let tab = tab(id), tab.kind == .chat, !tab.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               tab.pending == nil, history.threads[id]?.busy != true else { return }
         guard tab.draft.utf8.count <= 256 << 10 else { return problem("Keep the message under 256 KiB.", tab:id) }
         let submission = StudioSubmission(id:StudioKey.make(), text:tab.draft, agent:tab.agent, model:tab.model,
                                           effort:tab.agent == .codex ? tab.effort : "", mode:tab.agent == .codex ? tab.mode : "")
+        stagedTurns[id] = submission.id
         update(id) { $0.pending = submission; $0.draft = "" }
         history.problems[id] = nil
         pages[id]?.refresh()
         // A killed app can always ask about the original submission id. It never
         // creates a replacement turn just because the acknowledgement was lost.
-        flush { [weak self] in self?.deliver(id) }
+        flush()
     }
 
     func deliver(_ id: String) {
-        guard online, let p = tab(id)?.pending, let i = position(id), launchesInFlight.insert(p.id).inserted else { return }
+        guard online, stagedTurns[id] == nil, let p = tab(id)?.pending, let i = position(id), launchesInFlight.insert(p.id).inserted else { return }
         history.retryable.remove(id)
         let work = layout.works[i.w]
         request("send", work:work.id, tab:id, fields:["id":p.id, "agent":p.agent.rawValue, "model":p.model, "effort":p.effort,
@@ -109,7 +110,8 @@ extension StudioDevice {
     }
 
     func reconcile(_ id: String) {
-        guard let p = tab(id)?.pending, let i = position(id), online else { return }
+        guard stagedTurns[id] == nil, let p = tab(id)?.pending, let i = position(id), online,
+              !launchesInFlight.contains(p.id) || history.cancelAfter.contains(id) else { return }
         let op = history.cancelAfter.contains(id) ? "withdraw" : "delivery"
         request(op, work:layout.works[i.w].id, tab:id, fields:["id":p.id]) { [weak self] event in
             guard let self, self.tab(id)?.pending?.id == p.id else { return }
@@ -124,8 +126,9 @@ extension StudioDevice {
         }
     }
 
-    private func returnToDraft(_ id: String) {
+    func returnToDraft(_ id: String) {
         guard let p = tab(id)?.pending else { return }
+        stagedTurns[id] = nil
         history.cancelAfter.remove(id)
         history.retryable.remove(id)
         history.problems[id] = nil
@@ -138,7 +141,9 @@ extension StudioDevice {
 
     func cancel(_ id: String) {
         guard let i = position(id), online else { return }
-        if tab(id)?.pending != nil {
+        if stagedTurns[id] != nil {
+            returnToDraft(id)
+        } else if tab(id)?.pending != nil {
             history.cancelAfter.insert(id)
             reconcile(id)
         } else if let run = history.threads[id], run.busy {

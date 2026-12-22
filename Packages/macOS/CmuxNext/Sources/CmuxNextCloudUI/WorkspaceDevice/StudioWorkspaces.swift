@@ -46,12 +46,16 @@ extension StudioDevice {
         return target.cloud || (target.local && layout.preferences.preferCloud == true)
     }
 
+    var acceptsWorkspace: Bool {
+        link != .missing && link != .unpaired && link != .recovery && host?.workspaceDeviceEnabled == true
+    }
+
     @discardableResult
     package func create(in window: String? = nil, mode requested: StudioMode? = nil, timestamp: Double? = nil,
                         focus: Bool = true, name: String = "", agent: StudioAgent? = nil,
                         template: String? = nil) -> String? {
         guard let host, host.workspaceDeviceEnabled else { return nil }
-        guard link != .recovery else { host.refuseDeviceAction(detail); return nil }
+        guard acceptsWorkspace else { host.refuseDeviceAction(detail); return nil }
         let target = host.deviceWindow(window)
         guard target?.incognito != true else {
             host.refuseDeviceAction("Open a regular window to use your cloud pool.")
@@ -94,7 +98,7 @@ extension StudioDevice {
     }
 
     package func add(_ kind: StudioKind, in pane: String, split: StudioSplit? = nil, url: String? = nil) {
-        guard host?.workspaceDeviceEnabled == true, link != .recovery,
+        guard acceptsWorkspace,
               let w = layout.works.firstIndex(where: { $0.panes.contains { $0.key == pane } }),
               let p = layout.works[w].panes.firstIndex(where: { $0.key == pane }) else { return }
         var tab = StudioTab(kind, agent: layout.preferences.agent)
@@ -176,6 +180,7 @@ extension StudioDevice {
 
     private func dismiss(_ keys: Set<String>) {
         let ids = Set(keys.compactMap(StudioKey.id))
+        for id in ids where stagedTurns[id] != nil { returnToDraft(id) }
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         let current = host?.deviceWindow(nil)?.workspace
         var next: StudioPane?
@@ -228,7 +233,7 @@ extension StudioDevice {
     }
 
     package func setPinned(_ key: String, pinned: Bool) {
-        guard let id = StudioKey.id(key), position(id) != nil else { return }
+        guard acceptsWorkspace, let id = StudioKey.id(key), let tab = tab(id), tab.pinned != pinned else { return }
         update(id) { $0.pinned = pinned }
         publish()
     }

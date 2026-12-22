@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct StudioDeviceTests {
     @MainActor
-    private final class Window: StudioHost {
+    final class Window: StudioHost {
         var workspaceDeviceEnabled = true
         var canWarmWorkspace = false
         var focusedDeviceTab: String?

@@ -23,7 +23,7 @@ package final class StudioDevice {
     @ObservationIgnored var layout = StudioLayout()
     @ObservationIgnored var scope = ""
     @ObservationIgnored var projection = StudioProjection()
-    @ObservationIgnored var bridge = StudioBridge()
+    @ObservationIgnored var bridge: any StudioTransport = StudioBridge()
     @ObservationIgnored var bridgeAlive = false
     @ObservationIgnored var generation = 0
     @ObservationIgnored var offers = [StudioWarmFrame]()
@@ -37,7 +37,8 @@ package final class StudioDevice {
     @ObservationIgnored var history = StudioHistory()
     @ObservationIgnored var samples = [String: [Double]]()
     @ObservationIgnored var saveTask = DemandTimer(owner: "workspaceDevice.save")
-    @ObservationIgnored var saved = [String: () -> Void]()
+    @ObservationIgnored var saving: StudioSave?
+    @ObservationIgnored var stagedTurns = [String: String]()
     @ObservationIgnored var requests = [String: (String, (StudioMessage) -> Void)]()
     @ObservationIgnored var accountRequest: String?
     @ObservationIgnored var warning = ""
@@ -45,10 +46,8 @@ package final class StudioDevice {
     @ObservationIgnored var lastIntent: TimeInterval = 0
     @ObservationIgnored var outstandingChanges = false
     @ObservationIgnored var metricsTask = DemandTimer(owner: "workspaceDevice.metrics")
-    @ObservationIgnored var lastSaved = ""
     @ObservationIgnored var launchesInFlight = Set<String>()
     @ObservationIgnored var menuTarget: StudioCommands?
-    @ObservationIgnored var awaitingSave = Set<String>()
 
     package init(host: any StudioHost, machineID: String, store: DaemonStore) {
         self.host = host
@@ -58,6 +57,7 @@ package final class StudioDevice {
     }
 
     package func stop() {
+        interruptSaves()
         flush()
         renewal.cancel()
         saveTask.cancel()
@@ -85,11 +85,7 @@ package final class StudioDevice {
             self.bridgeAlive = false
             self.bridge.stop()
             self.accountRequest = nil
-            if !self.awaitingSave.isEmpty {
-                self.outstandingChanges = true
-                self.awaitingSave.removeAll()
-                self.saved.removeAll()
-            }
+            self.interruptSaves()
             guard self.link != .recovery else { return }
             self.disconnected(.missing, message: "Cloud helper unavailable. Reconnect to retry.")
         })
@@ -117,7 +113,7 @@ package final class StudioDevice {
         if scope.isEmpty {
             scope = id
             if let text = message["text"] as? String, !text.isEmpty {
-                guard let restored = try? JSONDecoder().decode(StudioLayout.self, from: Data(text.utf8)), restored.validated() else {
+                guard let restored = StudioLayout.restoring(text) else {
                     link = .recovery
                     detail = "The saved layout uses a different format. Its file is unchanged."
                     bridgeAlive = false
@@ -150,6 +146,7 @@ package final class StudioDevice {
     func disconnected(_ state: Link, message: String) {
         link = state
         detail = message
+        restoreStagedDrafts()
         launches.stop()
         discardSpare()
         offers.removeAll()
@@ -172,33 +169,6 @@ package final class StudioDevice {
     func publish(save: Bool = true, adopting prepared: WorkspaceModel? = nil) {
         projection.publish(layout, scope: scope, into: store, adopting: prepared, title: title)
         if save { persist() }
-    }
-
-    func persist() {
-        outstandingChanges = true
-        saveTask.schedule(after: .milliseconds(130)) { @MainActor [weak self] in
-            self?.flush()
-        }
-    }
-
-    func flush(then: (() -> Void)? = nil) {
-        guard !scope.isEmpty, bridgeAlive, link != .recovery else { outstandingChanges = true; return }
-        guard outstandingChanges || then != nil else { return }
-        saveTask.cancel()
-        let id = StudioKey.make()
-        if let then { saved[id] = then }
-        lastSaved = id
-        awaitingSave.insert(id)
-        outstandingChanges = false
-        bridge.save(layout, receipt: id) { [weak self] in self?.saveFailed(id) }
-    }
-
-    func saveFailed(_ id: String) {
-        guard awaitingSave.remove(id) != nil else { return }
-        saved[id] = nil
-        outstandingChanges = true
-        warning = "This Mac couldn’t save your changes. Check free disk space before closing cmux."
-        refreshPages()
     }
 
     func sample(_ key: String, _ value: Double) {

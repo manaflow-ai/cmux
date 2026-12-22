@@ -6,8 +6,6 @@ import CmuxNextWakeups
     @discardableResult func send(_ message: StudioMessage) -> Bool
 }
 
-extension StudioBridge: StudioSink {}
-
 // The host sends a libghostty rendering of an unused, already-running
 // shell. Only this window gets the receipt. No cloud write is possible
 // until a matching, durable binding arrives on the device stream.
@@ -176,7 +174,7 @@ package final class StudioTerminal {
         }
     }
 
-    func bind(_ channel: StudioBridge) { bridge = channel }
+    func bind(_ channel: any StudioSink) { bridge = channel }
 
     func lostConnection() {
         guard state != .closed, state != .displaced else { return }

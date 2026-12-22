@@ -122,6 +122,26 @@ nonisolated struct StudioLayout: Codable {
     var works: [StudioWork] = []
     var closed: [StudioClosed] = []
 
+    /// Older layouts could leave stale focus after closing the selected tab.
+    /// Only repair references. Empty panes and identity collisions still fail.
+    static func restoring(_ text: String) -> StudioLayout? {
+        guard var saved = try? JSONDecoder().decode(StudioLayout.self, from: Data(text.utf8)) else { return nil }
+        for w in saved.works.indices {
+            var work = saved.works[w]
+            if !work.panes.contains(where: { $0.id == work.focused }), let first = work.panes.first {
+                work.focused = first.id
+            }
+            for p in work.panes.indices {
+                let pane = work.panes[p]
+                if !pane.tabs.contains(where: { $0.id == pane.selection }), let first = pane.tabs.first {
+                    work.panes[p].selection = first.id
+                }
+            }
+            saved.works[w] = work
+        }
+        return saved.validated() ? saved : nil
+    }
+
     func validated() -> Bool {
         guard version == 1, (1...12).contains(preferences.previews) else { return false }
         var keys = Set<String>()
