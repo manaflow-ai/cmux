@@ -1,6 +1,5 @@
 // Leo 2026-10-18: the model chip opens a short Claude Code style menu. Since Leo 2026-10-20 it is
-// every composer's one model button, with no bolt; since Aziz, 2026-12-15 its level is a chip of its
-// own after it (match the iPhone composer's model and effort pickers). Since Lucas
+// every composer's one model button ("Opus 5.5  Medium"): no effort chip and no bolt. Since Lucas
 // 2026-11-03 a menu with a harness rail is columns (QuickModelColumns): the rail (Starred, then each
 // harness), the tab's models, then the shown model's settings (Effort levels, Fast as a switch). The
 // account is an avatar in the search row whose card lists the acpmux routes that serve the chat and
@@ -338,10 +337,9 @@ const cardRow = (card: HTMLElement, name: string) => cardRows(card).find((row) =
 test("the compact chip names the model and its effort, and a click opens the short menu", async () => {
   await mount({ routes: [] });
   expect(chipButton().textContent).toContain("Opus 5.5");
-  // The level is its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
-  // effort pickers); the menu's Effort column still lists the shown model's levels.
-  expect(chipButton().textContent).not.toContain("Medium");
-  expect(host.querySelector(".acpmux-effort .acpmux-picker-button")?.textContent).toContain("Medium");
+  expect(chipButton().textContent).toContain("Medium");
+  // No separate effort chip: Effort is a column of the menu.
+  expect(host.querySelector(".acpmux-effort")).toBeNull();
   await open();
   expect(cols()).not.toBeNull();
   expect(chipButton().getAttribute("aria-expanded")).toBe("true");

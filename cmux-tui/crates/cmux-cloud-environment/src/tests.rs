@@ -423,6 +423,26 @@ fn the_launch_read_leaves_a_custom_origin_with_no_cache_to_the_fetch() {
     assert!(release.launch_read(Some("http://127.0.0.1:9")).is_err());
 }
 
+#[test]
+fn release_channels_ignore_launch_backend_overrides() {
+    let home = Home::new();
+    for bundle in ["com.cmuxterm.app", "com.cmuxterm.app.rc", "com.cmuxterm.app.nightly"] {
+        let resolver = Resolver::new(bundle, &home.0).unwrap();
+        for seed in [
+            Some("staging"),
+            Some("preview-17"),
+            Some("https://cloud-api-staging.cmux.dev"),
+            Some("http://127.0.0.1:47653"),
+        ] {
+            let selection = resolver.resolve(seed).unwrap();
+            assert_eq!(selection.name, "prod", "{bundle} accepted {seed:?}");
+            assert_eq!(selection.auth_web_origin, "https://cmux.com");
+            assert_eq!(selection.stack_project_id, PRODUCTION_STACK_PROJECT);
+            assert_eq!(selection.backend_override, None);
+        }
+    }
+}
+
 /// The launch read is the CLI's `get --cache-first` minus the fetch.
 #[cfg(feature = "fetch")]
 #[test]

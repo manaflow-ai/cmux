@@ -750,6 +750,42 @@ fn the_newest_channel_is_read_and_a_broken_one_falls_back() {
     assert_eq!(keys(&fallback).len(), 4);
 }
 
+/// The stable app updated in place while classic NIGHTLY stays open and saved last: stable's own
+/// workspaces come over instead of the launch waiting for NIGHTLY to quit. With NIGHTLY closed,
+/// the newest save still wins.
+#[cfg(unix)]
+#[test]
+fn an_open_other_channel_does_not_hold_back_the_updated_apps_own_save() {
+    let mux = Mux::new_for_test("classic-import-other-open", SurfaceOptions::default());
+    let home = home(true);
+    let nightly = home.session().with_file_name("session-com.cmuxterm.app.nightly.json");
+    std::fs::copy(home.session(), &nightly).unwrap();
+    let now = std::time::SystemTime::now();
+    std::fs::File::options().write(true).open(&nightly).unwrap().set_modified(now).unwrap();
+    let old = now - std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(home.session()).unwrap().set_modified(old).unwrap();
+    assert_eq!(
+        plan(&mux, &home, Mode::Automatic)["source"]["bundleID"],
+        "com.cmuxterm.app.nightly"
+    );
+
+    let lock = home.0.join(".local/state/cmux/cmux-nightly.sock.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let holder = cmux_file_lock::FileLock::try_take(
+        std::fs::File::open(&lock).unwrap(),
+        cmux_file_lock::Kind::Exclusive,
+    )
+    .unwrap();
+    let own = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(own["source"]["bundleID"], BUNDLE, "{own}");
+    assert_eq!(own["decision"], json!({"decision": "first_run"}));
+    assert_eq!(keys(&own).len(), 4);
+    // By hand the person still gets the newest save.
+    assert_eq!(plan(&mux, &home, Mode::Manual)["source"]["bundleID"], "com.cmuxterm.app.nightly");
+    drop(holder);
+}
+
 /// `outline: true` plans the same workspaces with every tab's scrollback left
 /// out; without it a terminal's scrollback is its replay text.
 /// The way back for a Claude tab an earlier import left at a shell: close
