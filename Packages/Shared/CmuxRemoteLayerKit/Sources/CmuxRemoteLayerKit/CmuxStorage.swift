@@ -21,7 +21,7 @@ public import SwiftUI
 /// (an older version's) reads as the default and stays stored until it is written.
 @MainActor
 @propertyWrapper
-public struct CmuxStorage<Value: Codable>: DynamicProperty {
+public struct CmuxStorage<Value: Codable>: @preconcurrency DynamicProperty {
     @Environment(\.cmuxStorageScopes) private var scopes
     @StateObject private var follower = CmuxStorageFollower()
     private let key: String
