@@ -286,6 +286,8 @@ final class ComposerPullDownFramesUITests: XCTestCase {
         var restEdge: CGFloat
         var tolerance: CGFloat
         var contentRides: Bool
+        /// How far the messages may be from the bar's edge in one frame, against the frame before.
+        var contentTolerance = 0.5
     }
 
     /// One display frame of the trace.
@@ -406,7 +408,7 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                     largestStep = step
                     largestStepAt = String(format: "t=%.3f edge=%.1f->%.1f", frame.t, last.edge, frame.edge)
                 }
-                if geometry.contentRides, moved, !frame.tracking, let ca = frame.ca, let was = last.ca, abs(ca - was) > 0.5 {
+                if geometry.contentRides, moved, !frame.tracking, let ca = frame.ca, let was = last.ca, abs(ca - was) > geometry.contentTolerance {
                     contentBreaks += 1
                     worstContent = max(worstContent, CGFloat(abs(ca - was)))
                 }

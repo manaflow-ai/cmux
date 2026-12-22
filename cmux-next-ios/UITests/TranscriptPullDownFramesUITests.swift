@@ -111,7 +111,9 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
             let after = settled(probe) { gesture == .reshow ? $0.keyboardTop != nil : $0.keyboardTop == nil }
             let text = trace(probe, from: mark)
             let geometry = Pull.Geometry(gap: top - bar, restEdge: .greatestFiniteMagnitude, tolerance: Pull.tolerance,
-                                         contentRides: !surface.streams)
+                                         contentRides: !surface.streams,
+                                         // Two pixels: the offset and the bar's edge are each drawn on one.
+                                         contentTolerance: 0.67)
             let report = Pull.PullReport(frames: Self.frames(in: text, docked: Double(top)), geometry: geometry, hides: Pull.hides(in: text))
             save(report, text, "\(tag)-\(gesture.rawValue)")
             let drag = Self.drag(in: text, docked: docked)
