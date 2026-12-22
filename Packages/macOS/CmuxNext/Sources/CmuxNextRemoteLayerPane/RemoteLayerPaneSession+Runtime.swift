@@ -1,7 +1,7 @@
 import Foundation
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
-import Darwin
+public import Darwin
 
 extension RemoteLayerPaneSession {
     func resolve(_ owner: RemoteLayerPanes, source: RemoteLayerHelperSource,
