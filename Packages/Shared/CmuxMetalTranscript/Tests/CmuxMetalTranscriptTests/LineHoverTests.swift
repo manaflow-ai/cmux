@@ -100,6 +100,8 @@ struct LineHoverTests {
         let host = try PaneHost(items: [PageLineTests.line("call", "Read beds.txt"), TranscriptItem(id: "card", role: .assistant, kind: .diff, title: title, string: "")])
         var ran: [String] = []
         host.view.onControl = { item, action in ran.append("\(item) \(action)") }
+        // A press is on what the last frame drew.
+        _ = host.view.surface.viewport.frame()
         let line = CGPoint(x: 500, y: 48)
         for count in 1...3 {
             try host.press(line, count: count)
@@ -206,7 +208,7 @@ struct LineHoverTests {
         let reply = try #require(block.block.controls.first { $0.action == "answer" })
         let line = try #require(block.block.controls.first { $0.action == "toggle" })
         #expect(reply.label == "Reply" && reply.rect.midY == line.rect.midY)
-        let shownLater = block.block.glyphs.filter(\.revealsOnHover)
+        let shownLater = with.document.inked(block.block.glyphs).filter(\.revealsOnHover)
         let words = shownLater.filter { CGFloat($0.x) < reply.rect.maxX }.map { CGFloat($0.x) }, age = shownLater.filter { CGFloat($0.x) >= reply.rect.maxX }
         let first = try #require(words.first)
         #expect(words.count == 5 && abs(first - reply.rect.minX) < 1.5)

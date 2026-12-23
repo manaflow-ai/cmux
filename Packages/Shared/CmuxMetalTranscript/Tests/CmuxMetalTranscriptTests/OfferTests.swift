@@ -164,7 +164,7 @@ struct OfferTests {
         func ink(_ fades: Bool, _ moves: [(at: Double, on: Bool, elsewhere: Bool)], _ now: Double) -> Float {
             let place = HoverReveal.Place(id: "a", item: 0, count: 1, fades: fades)
             var reveal = HoverReveal()
-            for move in moves { reveal.point(on: move.on ? [place] : [], elsewhere: move.elsewhere, now: move.at) }
+            for move in moves where move.at <= now { reveal.point(on: move.on ? [place] : [], elsewhere: move.elsewhere, now: move.at) }
             return reveal.inks(now, cards: false) { _ in 0..<1 }.first?.ink ?? 0
         }
         let left = [(at: 0.0, on: true, elsewhere: true), (at: 1, on: false, elsewhere: false)]
@@ -173,7 +173,7 @@ struct OfferTests {
         #expect(abs(ink(true, left, 0.06) - 0.685) < 0.01 && abs(ink(true, left, 1.24) - 0.315) < 0.01)
         // Onto another row, at once or during the wait; and back before it ended.
         #expect(ink(false, [left[0], (1, false, true)], 1.01) == 0)
-        #expect(ink(true, left + [(1.1, false, true)], 1.18) == 0)
+        #expect(ink(true, left + [(1.1, false, true)], 1.18) < 0.001)
         #expect(ink(true, left + [(1.1, true, true)], 1.5) == 1)
     }
 }

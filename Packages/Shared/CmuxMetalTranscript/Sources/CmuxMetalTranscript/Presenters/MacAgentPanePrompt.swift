@@ -9,6 +9,8 @@ extension MacAgentPanePresenter {
         static let pad = CGSize(width: 16, height: 10), share: CGFloat = 0.7
         /// A folded prompt's lines (`COLLAPSED_PROMPT_LINES`), and the row under them: 4 over a label 24 tall.
         static let lines: CGFloat = 20, more: CGFloat = 28
+        /// A browser's smallest unit: words as wide as the bubble's room are one line of it.
+        static let hair: CGFloat = 1 / 64
     }
 
     /// A row that is only room, where its first rectangle says (``TranscriptItem/isRoom``).
@@ -56,7 +58,7 @@ extension MacAgentPanePresenter {
         func offers(_ laid: LaidBlock) -> LaidBlock { last ? offering(laid, item, bubble: bubble(to: laid.height).rect, context: context) : laid }
         if let leaf {
             // Read by the page already (`cv-user__markdown`, or words as typed): its own blocks in the bubble.
-            var laid = rich(block, leaf, item: item, top: top + over, col: Column(left: words, right: words + textWidth + 1), context: context)
+            var laid = rich(block, leaf, item: item, top: top + over, col: Column(left: words, right: words + textWidth + Bubble.hair), context: context)
             guard let fold = item.fold, context.boxed, !leaf.isUnder else {
                 return offers(laid.with(height: laid.height + under, under: [bubble(to: laid.height + under)], glyphs: date))
             }
@@ -81,7 +83,7 @@ extension MacAgentPanePresenter {
             }
         }
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: words, top: top + over,
-                                           width: textWidth + 1, lineHeight: prose, inlineCode: inlineCodeStyle, asPage: true)
+                                           width: textWidth + Bubble.hair, lineHeight: prose, inlineCode: inlineCodeStyle, asPage: true)
         // A blank line between blocks of the prompt's text (pre-wrap); none between lines of one list or fence.
         let joined = block.kind == .codeLine || block.kind == .listItem || block.kind == .table
         let bottom = text.bottom + (last ? under : (joined ? 0 : 22.75))
@@ -93,12 +95,12 @@ extension MacAgentPanePresenter {
 
     // MARK: Fold
 
-    /// Show all, Show less and Raw stand under what they turn. A prompt's Show more holds the bubble's top wherever that is, so
-    /// the words grow below it; its Show less counts from the bubble, under the row's room.
+    /// Show all, Show less and Raw stand under what they turn. A prompt's count from the bubble, under the row's room: its Show more
+    /// is its Show less at the same place, and the words grow up from it.
     public func foot(of item: TranscriptItem, under action: String, context: BlockLayoutContext) -> Double? {
         switch action {
         case "unfold", "source": return 0
-        case "toggle" where item.role == .user && item.fold?.open == true:
+        case "toggle" where item.role == .user && item.fold != nil:
             return head(of: item, context: context)
         default: return nil
         }
@@ -111,7 +113,7 @@ extension MacAgentPanePresenter {
         guard item.text.count <= 4_000 else { return true }
         let most = Self.mostWords(column(context.width)), limit = shownLines(item) + 1
         let width = richWidth(leaves, item.text, most: most, context: context)
-        return richHeight(item, leaves.filter { !$0.isOver && !$0.isUnder }, col: Column(left: 0, right: width + 1), most: limit, context: context) > limit
+        return richHeight(item, leaves.filter { !$0.isOver && !$0.isUnder }, col: Column(left: 0, right: width + Bubble.hair), most: limit, context: context) > limit
     }
 
     /// How tall what shows of a folded prompt is.

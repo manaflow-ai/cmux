@@ -33,6 +33,9 @@ struct MessageDetailsTests {
         let view = try Boxes.view(Self.details(40)), viewport = view.surface.viewport
         let first = Boxes.shown(view), middle = try Boxes.middle(view)
         #expect(first.lines.first == "note 1" && !first.lines.contains("note 40") && first.band?.card != nil)
+        // So does one on its padding, over its first line.
+        let top = try #require(first.band).top
+        #expect(viewport.scrollBox(at: CGPoint(x: 400, y: top - 4), by: 10) == "call")
         #expect(viewport.scrollBox(at: middle, by: 10) == "call")
         #expect(viewport.scrollBox("call", by: 10_000))
         let end = Boxes.shown(view)

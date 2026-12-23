@@ -159,7 +159,7 @@ extension MacAgentPanePresenter {
     /// The room between the "…" over a long output's end and its lines: a shell's box parts its pieces by 8 (`.cv-shell__body`
     /// `gap`), any other's "…" is a line of its text.
     static func underCut(_ block: Block, _ item: TranscriptItem, shell: Bool) -> CGFloat {
-        guard shell, block.start == 0, let fold = item.fold, fold.cut, !fold.open, item.leaves == nil else { return 0 }
+        guard shell, block.flags.contains(.firstInGroup), let fold = item.fold, fold.cut, !fold.open, item.leaves == nil else { return 0 }
         return 8
     }
 

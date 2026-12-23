@@ -145,7 +145,7 @@ struct TipTests {
         var line = TranscriptItem(id: "l", role: .assistant, kind: .tool, title: "Trying again in 5 s", text: [])
         line.tip = "The service is busy"
         let host = try PaneHost(items: [line]), block = try #require(host.view.surface.viewport.frame().blocks.first)
-        let tip = try #require(block.block.tips.first), drawn = MacAgentPanePresenter.lineWidth("Trying again in 5 s", MacAgentPanePresenter.system(14, bold: false))
+        let tip = try #require(block.block.tips.first), drawn = MacAgentPanePresenter.lineWidth("Trying again in 5 s", MacAgentPanePresenter().row)
         #expect(tip.words == "The service is busy" && abs(tip.rect.width - drawn) < 2)
         #expect(words(host, at: CGPoint(x: tip.rect.midX, y: tip.rect.midY + CGFloat(block.y))) == "The service is busy")
         #expect(words(host, at: CGPoint(x: tip.rect.maxX + 40, y: tip.rect.midY + CGFloat(block.y))) == nil)

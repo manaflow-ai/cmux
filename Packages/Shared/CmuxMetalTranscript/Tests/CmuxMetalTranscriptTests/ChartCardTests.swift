@@ -92,11 +92,13 @@ struct ChartCardTests {
         #expect(abs(Int((color.r * 255).rounded()) - level) <= 1 && color.a == 1, "\(color)")
     }
 
-    /// A copy across a chart writes its source as a fence, whichever of the two shows; the page's own leaves the drawing out.
-    @Test(arguments: ["", #","code":true"#]) func aCopyWritesItsSource(more: String) throws {
-        let view = try ReplyPictureTests.view(Self.reply(more), width: 800)
+    /// A copy across a chart writes its source as a fence; the page's own leaves the drawing out. Its source once opened is a code card,
+    /// which in one message the page copies as it shows: its label, then its lines.
+    @Test(arguments: [false, true]) func aCopyWritesItsSource(opened: Bool) throws {
+        let written = opened ? "Chart source\n\n\n\(Self.source)\n" : "```mermaid\n\(Self.source)\n```\n\n"
+        let view = try ReplyPictureTests.view(Self.reply(opened ? #","code":true"# : "", label: #","label":"Chart source""#), width: 800)
         let plain = try RichCopyTests.copy(of: view, from: "The plan", to: "Water it.").plain
-        #expect(plain == "The plan:\n\n```mermaid\n\(Self.source)\n```\n\nWater it.", "\(plain)")
+        #expect(plain == "The plan:\n\n" + written + "Water it.", "\(plain)")
     }
 
     /// The press on Code changes the card alone: the words under it keep their layout and the reader their place.
@@ -104,7 +106,9 @@ struct ChartCardTests {
         var reply = try JSONDecoder().decode(PageReply.self, from: Data(Self.reply().utf8))
         let open = try JSONDecoder().decode(PageReply.self, from: Data(Self.reply(#","code":true"#).utf8))
         let change = reply.replace(1..<2, with: [open.blocks[1]])
-        #expect(change.range == 1..<2 && change.text.leaves.count == 2 && change.same == 2)
+        // The block after it is given its room again, and is the same words.
+        #expect(change.range == 1..<3 && change.text.leaves.count == 3 && change.same == 2)
+        #expect(change.now(2) == 3 && change.now(0) == 0)
         #expect(reply.rich == open.rich)
     }
 }

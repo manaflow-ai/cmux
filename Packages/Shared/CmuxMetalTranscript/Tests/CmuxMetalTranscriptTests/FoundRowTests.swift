@@ -49,7 +49,7 @@ struct FoundRowTests {
         // A file's name stands 17 under its row's top, as its count does, and a line's words 14 (verify react-search-cards.md, rsc-list).
         let below = rows.dropFirst().map { row in (row.block.lines.first?.origin.y ?? 0) - (row.block.height - (row.block.text.contains(".") ? 24 : 20)) }
         #expect(Array(below.prefix(3)) == [17, 14, 14])
-        #expect(Set(rows[4].block.glyphs.map(\.y)) == [2 + 17])
+        #expect(rows[4].block.glyphs.allSatisfy { $0.y == 2 + 17 })
     }
 
     /// Only a file the host has opens, at the line pressed.

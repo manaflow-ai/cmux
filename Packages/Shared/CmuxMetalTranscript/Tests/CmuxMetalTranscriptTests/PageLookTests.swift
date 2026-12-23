@@ -11,11 +11,11 @@ import Testing
 struct PageLookTests {
     static let words = "Rake `oak` beds.\n\n```swift\nlet beds = 12\n```\n"
 
-    /// The font families of the block that says `words`.
+    /// The font families of the text of the block that says `words`: a card's label is not of it.
     static func families(_ document: TranscriptDocument, _ words: String) throws -> Set<String> {
         let block = try #require((0..<document.blockCount).first { document.displayText($0).contains(words) })
-        let fonts = Set(document.laidBlock(block).block.glyphs.map(\.font))
-        return Set(fonts.map { CTFontCopyFamilyName(document.context.fonts.font($0)) as String })
+        let runs = document.laidBlock(block).block.lines.flatMap { (CTLineGetGlyphRuns($0.line) as? [CTRun]) ?? [] }
+        return Set(runs.compactMap { runFont(CTRunGetAttributes($0) as NSDictionary) }.map { CTFontCopyFamilyName($0) as String })
     }
 
     /// Code is drawn in the first of the page's families there is, in a line of text and in a card, as wide as that font sets it; the

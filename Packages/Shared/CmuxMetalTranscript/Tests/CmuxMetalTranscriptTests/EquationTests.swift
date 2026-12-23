@@ -76,7 +76,8 @@ struct EquationTests {
     @Test func anEquationStandsAmongItsWords() throws {
         let (view, source) = try Self.laid(#"{"b":"p","i":["Say ",\#(Self.inline)," now."]}"#)
         let document = view.surface.document, before = try #require(source.lines.first)
-        #expect(before.bottom - before.top == 22.75)
+        // A line with code on it, as the source is.
+        #expect(before.bottom - before.top == 23.75)
         #expect(document.equationsWaiting(in: 0..<1) == [Equation("a+b")])
 
         view.surface.setEquations(try Self.typeset(Self.sum))
@@ -170,8 +171,10 @@ struct EquationTests {
         surface.setOffset(document.top(of: bed) - 10, byReader: true)
         let before = try #require(surface.viewport.frame().blocks.first { $0.index == bed })
         surface.setEquations(try Self.typeset(Self.line.replacingOccurrences(of: #""up":1000"#, with: #""up":9000"#)))
-        for index in 0..<document.blockCount { _ = document.laidBlock(index) }
+        // What is over the view is laid out as the app does it: what it reads stays.
+        _ = surface.viewport.depth(below: 0)
         let after = try #require(surface.viewport.frame().blocks.first { $0.index == bed })
+        for index in 0..<document.blockCount { _ = document.laidBlock(index) }
         #expect(document.totalHeight > height + 1000 && abs(after.y - before.y) < 0.5, "\(before.y) to \(after.y)")
     }
 
@@ -213,6 +216,7 @@ struct EquationTests {
         let ink = ##"[{"c":"#ff0000","r":[[0,-500,3000,40]],"g":[[0,1000,0,"x",0]],"p":[[0,-1000,20000,1000,10000,1000,0,-1000,"M0 0h2v1h-2z"]]},{"g":[[0,1000,0,"y",1000]]}]"##
         let (view, block) = try Self.laid(#"{"b":"p","i":["Say ",\#(Self.inline)]}"#, #"{"tex":"a+b","w":3000,"up":1500,"down":1000,"fonts":["Main"],"ink":\#(ink)}"#)
         let line = try #require(block.lines.first), surface = view.surface, top = try #require(surface.viewport.frame().blocks.first).y
+        surface.renderer.atlas.reset(scale: 1)
         surface.renderer.build(surface.viewport.frame().blocks, document: surface.document, overlay: .init(), scale: 1, width: 800)
         let red = surface.renderer.instances.filter { $0.color == SIMD4(1, 0, 0, 1) }
         let rule = red.filter { $0.kind & 0xFF == 2 }, from = Float(Self.x(line, 4)), baseline = Float(top) + Float(line.origin.y)

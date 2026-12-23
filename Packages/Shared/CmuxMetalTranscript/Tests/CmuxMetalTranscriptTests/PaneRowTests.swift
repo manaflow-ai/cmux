@@ -9,19 +9,23 @@ import Testing
 struct PaneRowTests {
     typealias Line = PageLineTests
 
-    private static func block(_ item: TranscriptItem, now: Double = 0) throws -> LaidBlock {
+    private static func block(_ item: TranscriptItem, now: Double = 0) throws -> LaidBlock { try laid(item, now: now).block }
+
+    /// The row, and what its glyphs draw.
+    private static func laid(_ item: TranscriptItem, now: Double = 0) throws -> (block: LaidBlock, inked: [PlacedGlyph]) {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 400))
         view.surface.document.clock = { now }
         view.setItems([item])
-        return view.surface.document.laidBlock(0).block
+        let block = view.surface.document.laidBlock(0).block
+        return (block, view.surface.document.inked(block.glyphs))
     }
 
     /// How long a call has run stands at its row's end in room for the widest time of its shape, so a tick moves nothing.
     @Test func aRunningCallsTimeStandsAtItsRowsEnd() throws {
         func time(_ seconds: Double) throws -> [PlacedGlyph] {
             let item = Line.line("t", "Ran oak") { $0.clock = .init(before: "", after: "", base: 1000) }
-            return try Self.block(item, now: 1000 + seconds * 1000).glyphs.filter { $0.color == MacColor.muted.index }
+            return try Self.laid(item, now: 1000 + seconds * 1000).inked.filter { $0.color == MacColor.muted.index }
         }
         let nine = try time(9), ten = try time(10), minute = try time(75)
         try #require(nine.count == 2 && ten.count == 3 && minute.count == 5)
@@ -32,9 +36,9 @@ struct PaneRowTests {
     /// The lines an edit added and removed come 8 after its words and 4 apart, then "failed", then the chevron: 12 px, 1.8 after them.
     @Test func countsStandBeforeFailedAndTheChevron() throws {
         let item = Line.line("e", "Edited oak") { ($0.counts, $0.word) = (["+12", "-3"], "failed") }
-        let block = try Self.block(item)
+        let (block, inked) = try Self.laid(item)
         func run(_ color: MacColor) throws -> (from: CGFloat, count: Int) {
-            let glyphs = block.glyphs.filter { $0.color == color.index }
+            let glyphs = inked.filter { $0.color == color.index }
             let first = try #require(glyphs.first)
             return (CGFloat(first.x), glyphs.count)
         }
@@ -78,9 +82,9 @@ struct PaneRowTests {
 
     /// What became of a retry follows the card's buttons.
     @Test func whatARetryCameToFollowsTheButtons() throws {
-        let block = try Self.block(Self.card("e", ["error", "Busy.", "again=Try again=1", "529", "", "", "Failed again"]))
+        let (block, inked) = try Self.laid(Self.card("e", ["error", "Busy.", "again=Try again=1", "529", "", "", "Failed again"]))
         let button = try #require(block.controls.first { $0.action == "again" }).rect
-        let note = try #require(block.glyphs.first { $0.color == MacColor.muted.index })
+        let note = try #require(inked.first { $0.color == MacColor.muted.index })
         let at = CGPoint(x: CGFloat(note.x) - button.maxX, y: CGFloat(note.y))
         #expect(at.x >= 7.9 && at.x < 10)
         #expect(at.y > button.minY && at.y < button.maxY)

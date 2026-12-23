@@ -55,6 +55,8 @@ public struct PageReply: Sendable {
             var maker = PageLeaves(field: isField)
             maker.top(blocks[index], at: index)
             guard !maker.text.leaves.isEmpty else { continue }
+            // What was typed after a paste, or pasted after what was typed, is a line down in a copy too.
+            if blocks[index].isTyped, blocks[..<index].contains(where: \.isTyped) { maker.text.leaves[0].typed = .goesOn }
             maker.text.leaves[0].above += gap(over: index)
             if isField, index == blocks.count - 1 { maker.text.leaves[maker.text.leaves.count - 1].tail += blocks[index].fieldMargins.under }
             text.append(maker.text)
@@ -139,6 +141,8 @@ private extension PageBlock {
     var isMath: Bool { if case .math = self { true } else { false } }
     /// Words of a prompt as typed or pasted, in no Markdown, or what stands under them; and what a search or a read found.
     var isLiteral: Bool { switch self { case .typed, .paste, .strip, .hits, .peek: true; default: false } }
+    /// Words of a prompt as typed or pasted.
+    var isTyped: Bool { switch self { case .typed, .paste: true; default: false } }
     /// A `<p>`: words, or a row of pictures.
     var isParagraph: Bool { switch self { case .paragraph, .pictures: true; default: false } }
     /// Its own margins in an argument, whatever it is in; none where it keeps a message's.

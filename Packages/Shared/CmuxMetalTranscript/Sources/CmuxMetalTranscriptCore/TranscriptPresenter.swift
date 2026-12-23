@@ -22,6 +22,8 @@ public protocol TranscriptPresenter: AnyObject {
     var trimsFences: Bool { get }
     /// Whether a rectangle's edges draw on whole pixels, as a browser's do (else where they are laid out, blended).
     var snapsEdges: Bool { get }
+    /// Whether a full stop ends a word, as a browser's words go: "notes.md" is two, 3.14 one. The system's text has "notes.md" as one.
+    var stopsEndWords: Bool { get }
     /// The colors `ColorIndex` values name, per appearance.
     func palette(dark: Bool) -> TranscriptPalette
     /// The items whose ``RowOffer`` shows while the pointer is on `item` of `items` (a turn's buttons, for its rows).
@@ -77,6 +79,7 @@ public extension TranscriptPresenter {
     var toolFoldLines: Int { 12 }
     var trimsFences: Bool { false }
     var snapsEdges: Bool { false }
+    var stopsEndWords: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
     func takesNotes(_ item: TranscriptItem) -> Bool { false }
     var doneIcon: String? { nil }

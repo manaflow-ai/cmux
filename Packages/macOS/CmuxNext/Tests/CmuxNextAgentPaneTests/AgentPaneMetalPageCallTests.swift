@@ -17,13 +17,15 @@ struct AgentPaneMetalPageCallTests {
         return chat
     }
 
-    /// Where the rows of `id`'s parts begin, by the end of their ids.
+    /// Where the rows of `ids` (the ends of theirs) begin, were all of the opened run to show: it scrolls in a box, and a row past
+    /// the box's foot stands at it.
     private static func tops(_ chat: AgentPaneMetalPageReplay, _ ids: [String]) throws -> [Double] {
         let document = chat.document
-        for block in 0..<document.blockCount { _ = document.laidBlock(block) }
+        var tops = [0.0]
+        for block in 0..<document.blockCount { tops.append(tops[block] + Double(document.laidBlock(block).block.height)) }
         return try ids.map { id in
             let item = try #require(document.items.firstIndex { $0.id == "activity-4|" + id }, "no row \(id)")
-            return document.top(of: document.firstBlock(ofItem: item))
+            return tops[document.firstBlock(ofItem: item)]
         }
     }
 

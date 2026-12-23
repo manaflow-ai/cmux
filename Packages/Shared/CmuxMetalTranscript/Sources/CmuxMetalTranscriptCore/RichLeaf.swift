@@ -292,10 +292,12 @@ extension BlockScanner {
             }
             switch leaf.kind {
             case .paragraph:
-                guard let mark = leaf.marks.last else { add(.paragraph); continue }
+                // As typed, it is no paragraph of its own (``TranscriptSelection/pageBreak(after:before:)``).
+                let typed: BlockFlags = leaf.typed == nil ? [] : .literal
+                guard let mark = leaf.marks.last else { add(.paragraph, flags: typed); continue }
                 if case .bullet(let depth) = mark.kind { add(.listItem, meta: min(depth, 6)) }
                 else if case .number = mark.kind { add(.listItem, flags: .ordered) }
-                else if case .paste = mark.kind { add(.paragraph) }
+                else if case .paste = mark.kind { add(.paragraph, flags: typed) }
                 else { add(.listItem) }
             case .note: add(.listItem, flags: .ordered)
             case .heading(let level): add(.heading, meta: level)

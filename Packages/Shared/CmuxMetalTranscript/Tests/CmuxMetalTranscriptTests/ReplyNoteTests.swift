@@ -171,7 +171,8 @@ struct ReplyNoteTests {
         host.view.surface.notes.still = true
         frame(host)
         let grown = try #require(host.view.surface.notes.shown.first).card.rects.map(\.rect.height).max()
-        #expect(grown.map { near($0, 27 + 2) } == true)
+        // The mark and the line around it, 1.08 times as large.
+        #expect(grown.map { near($0, (25 + 2) * 1.08) } == true)
 
         try host.press(middle(mark, host))
         try host.release(middle(mark, host))

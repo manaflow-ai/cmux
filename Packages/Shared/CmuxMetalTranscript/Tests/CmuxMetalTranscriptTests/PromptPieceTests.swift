@@ -39,7 +39,7 @@ struct PromptPieceTests {
             for index in document.itemRange(ofItem: 0) {
                 let laid = document.laidBlock(index).block, dx = -origin.x, dy = CGFloat(document.top(of: index)) - origin.y
                 lines += laid.lines.map { (top: Double($0.top + dy), baseline: Double($0.origin.y + dy)) }
-                words += laid.glyphs.map { (ink: $0.color, x: Double(CGFloat($0.x) + dx), y: Double(CGFloat($0.y) + dy)) }
+                words += document.inked(laid.glyphs).map { (ink: $0.color, x: Double(CGFloat($0.x) + dx), y: Double(CGFloat($0.y) + dy)) }
                 rects += laid.rects.filter { $0.color != MacColor.bubble.index }.map { var rect = $0; rect.rect = rect.rect.offsetBy(dx: dx, dy: dy); return rect }
                 icons += laid.icons.map { var icon = $0; icon.rect = icon.rect.offsetBy(dx: dx, dy: dy); return icon }
                 pictures += laid.pictures.map { var picture = $0; picture.frame = picture.frame.offsetBy(dx: dx, dy: dy); return picture }
@@ -71,7 +71,7 @@ struct PromptPieceTests {
     /// Inline code in a bubble stands on the bubble's own wash, a table's too; in a reply on the page's (conversation.css
     /// `.cv-user__bubble .cv-code`). It was lighter than the bubble it is in. A table's buttons are the page's muted ones.
     @Test func codeStandsOnTheBubble() throws {
-        let code = #"{"t":"rake","s":"c"}"#, words = #"{"b":"p","i":["Use the ",\#(code)," first."]}"#
+        let code = #"{"t":"rake","f":8}"#, words = #"{"b":"p","i":["Use the ",\#(code)," first."]}"#
         let table = #"{"b":"t","head":["Tool"],"rows":[[[\#(code)]]]}"#
         let asked = try Self.drawn("[\(words),\(table)]")
         #expect(asked.plates(.bubbleCodeBackground).count == 2 && asked.plates(.inlineCodeBackground).isEmpty)
@@ -154,7 +154,7 @@ struct PromptPieceTests {
     @Test func filesStandAmongTheWords() throws {
         let files = [Self.file("doc", "watering-", "notes.md", "2.4 kB"), Self.file("doc", "south-terrace-nightshades-and-tomatoes-rotati", "on-v3.md", "15 byte"),
                      Self.file("folder", "seed-trays/"), Self.file("key", "greenhouse-inv", "ented.pem", "94 byte"), Self.file("archive", "seed-catal", "ogue.zip", "3.8 kB")]
-        let drawn = try Self.drawn(#"[{"b":"w","i":["PP4 files: ",\#(files.joined(separator: ",")),"\nend of files."]}]"#), chips = drawn.plates(.chipFill)
+        let drawn = try Self.drawn(#"[{"b":"w","i":["PP4 files:",\#(files.joined(separator: ",")),"\nend of files."]}]"#), chips = drawn.plates(.chipFill)
         #expect(drawn.bubble?.height == 150.75 && chips.count == 5)
         let page = [(80.375, 12.0, 199.766), (20, 48, 340), (368, 48, 111.469), (20, 84, 254.625), (282.625, 84, 201.547)]
         for (chip, at) in zip(chips, page) { #expect(Self.near(chip, at.0, at.1, at.2, 32), "\(chip), not at \(at)") }
@@ -238,7 +238,7 @@ struct PromptPieceTests {
     @Test func aLongPromptShowsItsFirstLines() throws {
         let view = try Self.view(try Self.long(30)), drawn = Self.Drawn(view)
         #expect(drawn.next == Double(535))
-        let band = try #require(view.surface.viewport.frame().blocks.flatMap(\.bands).first)
+        let band = try #require(ScrollBoxTests.box(view.surface.viewport.frame().blocks))
         #expect(band.bottom - band.top == 455 && band.fadeBottom == 22.75 && band.top == 42)
         // Its words draw at the bubble's foot, wherever the box ends.
         let more = try #require(drawn.controls.first)
@@ -289,6 +289,15 @@ struct PromptPieceTests {
                                                over: #"[{"look":"files","pieces":[{"p":"file","icon":"doc","head":"notes.md"}]}]"#))
         #expect(try RichCopyTests.copy(of: view, from: "Two  beds", to: "*Dig*").plain == "Two  beds: north,\n  south\n*Dig*")
         #expect(try RichCopyTests.copy(of: view, from: "Two  beds", to: "south").html?.contains("white-space: pre-wrap") == true)
+    }
+
+    /// Copied with a call after it, what was typed ends in one line end, as the page's own copy ends it, however long it is.
+    @Test func typedWordsEndInOneLineInAPagesCopy() throws {
+        let words = (1...200).map { "Line \($0) of the plan" }.joined(separator: "\n"), json = String(decoding: try JSONEncoder().encode(words), as: UTF8.self)
+        let call = TranscriptItem(id: "call", role: .assistant, kind: .tool, title: "Read beds.txt" + MacAgentPaneMarks.open, string: "north\nsouth")
+        let host = try PaneHost(items: [try Self.item(#"[{"b":"w","i":\#(json)}]"#), call])
+        #expect(host.document.itemRange(ofItem: 0).count > 1)
+        #expect(try RichCopyTests.copy(of: host.view, from: "Line 1 of", to: "south").plain == words + "\nnorth\nsouth")
     }
 }
 #endif

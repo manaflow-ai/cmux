@@ -82,7 +82,10 @@ struct AgentPaneMetalParityTests {
         let wrap = try #require(card.block.icons.first { $0.name == MacAgentPaneMarks.icon("text.wrap") })
         let button = CGPoint(x: wrap.rect.midX, y: card.y + wrap.rect.midY)
         #expect(viewport.item(at: button) == 1 && viewport.card(at: button)?.contains(card.index) == true)
-        #expect(viewport.item(at: CGPoint(x: 300, y: card.y + 4)) == 1 && viewport.card(at: CGPoint(x: 300, y: card.y + 4)) == nil)
+        let head = try #require(card.block.lines.first), line = CGPoint(x: 300, y: CGFloat(card.y) + head.origin.y - 4)
+        #expect(viewport.item(at: line) == 1 && viewport.card(at: line) == nil)
+        // The room over it is neither row's.
+        #expect(viewport.item(at: CGPoint(x: 300, y: card.y + 4)) == nil)
         #expect(viewport.card(at: CGPoint(x: 300, y: prose.y + 4)) == nil)
         #expect(wrap.isDrawn(hovered: true) && !wrap.isDrawn(hovered: false))
     }

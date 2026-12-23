@@ -100,7 +100,7 @@ struct PageReplyTests {
         }
         #expect(outer.count == 3 && inner.count == 1 && inner[0].minX == 51)
         #expect(zip(outer, outer.dropFirst()).allSatisfy { abs($0.maxY - $1.minY) < 0.001 }, "\(outer)")
-        let whole: CGFloat = 4 * 22.75 + 21.5, run = outer.reduce(0) { $0 + $1.height }
+        let whole: CGFloat = 3 * 22.75 + 21.5, run = outer.reduce(0) { $0 + $1.height }
         #expect(run == whole && inner[0].height == 22.75, "\(run)")
     }
 

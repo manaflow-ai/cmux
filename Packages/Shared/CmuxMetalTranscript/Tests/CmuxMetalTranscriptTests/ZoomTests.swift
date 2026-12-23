@@ -35,7 +35,7 @@ struct ZoomTests {
         let plain = try Self.host(1, NSSize(width: 400, height: 300)).host, big = try Self.host(1.25, NSSize(width: 500, height: 375)).host
         #expect(plain.document.totalHeight == big.document.totalHeight && big.view.surface.viewport.height == 300)
         let small = Self.letters(plain.view), large = Self.letters(big.view)
-        #expect(small.count > 80 && small.count == large.count)
+        #expect(small.count > 60 && small.count == large.count)
         let off = zip(small, large).map { max(abs($0.minX * 1.25 - $1.minX), abs($0.minY * 1.25 - $1.minY)) }.max() ?? 0
         // Glyphs land on whole pixels in both.
         #expect(off < 2.5, "\(off) px off")

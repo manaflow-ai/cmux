@@ -96,11 +96,12 @@ struct AgentPaneMetalPageUnreadTests {
         let more: Json = ["op": "splice", "at": 80, "remove": 0, "rows": [Room.row("r81", "text", ["text": "The shed is dry.", "above": 24])]]
         try await post(2, [more], count: 81, ["row": "r70"])
         #expect(abs(top(69) - 32 - third) < 1)
-        let there = viewport.offset
+        // On screen: the rows over the view are laid out meanwhile, and the offset goes along with their heights.
+        let there = top(69)
         try await post(3, [], count: 81, ["row": "r71"])
-        #expect(viewport.offset == there)
+        #expect(abs(top(69) - there) < 0.5, "\(top(69)) from \(there)")
         try await post(4, [], count: 81, ["row": "gone"])
-        #expect(viewport.offset == there)
+        #expect(abs(top(69) - there) < 0.5, "\(top(69)) from \(there)")
     }
 }
 #endif
