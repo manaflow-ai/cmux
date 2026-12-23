@@ -680,6 +680,29 @@ test("a prompt the reader sends takes the app to the chat's end at once, and onl
   expect(pane.app.batches.slice(before + 1).some((batch) => batch.sent)).toBe(false);
 });
 
+test("the app knows whether its list ends where the chat does", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario) - 1);
+  expect(pane.app.goesOn).toBe(false);
+  await pane.endsEarly(true);
+  expect(pane.app.goesOn).toBe(true);
+  // Said once, and with every new list.
+  const before = pane.app.batches.length;
+  await pane.at(lastStep(scenario));
+  expect(pane.app.batches.slice(before).some((batch) => batch.goesOn !== undefined)).toBe(false);
+  let lost = false;
+  pane.app.reads = () => {
+    if (lost) return undefined;
+    lost = true;
+    return "lost";
+  };
+  await pane.press(pane.app.rows[1]!.id);
+  expect([lost, pane.app.goesOn]).toEqual([true, true]);
+  await pane.endsEarly(false);
+  expect(pane.app.goesOn).toBe(false);
+});
+
 test("Jump to latest shows by where the app's reader is while the app draws the transcript, and a press goes to it", async () => {
   const { AppJump } = await import("./AppJump");
   const { JumpToLatest } = await import("../transcript/JumpButtons");

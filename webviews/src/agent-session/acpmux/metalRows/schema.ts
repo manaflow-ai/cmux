@@ -303,6 +303,9 @@ export type MetalBatch = {
   ops: MetalOp[];
   /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
   sent?: true;
+  /** Whether the chat goes on after the list's last row (a page far up holds only the turns around its reader), when that
+      changed; a new list starts with false. The end of such a list is not the chat's: a reader who gets there stays there. */
+  goesOn?: boolean;
   /** Colours, pictures and equations the app asked for, or equations that are in `ops`; a batch may have nothing else. */
   ink?: MetalInk[];
   pics?: MetalPic[];

@@ -141,6 +141,9 @@ export class RowSource {
   private refused = 0;
   /** The reader sent a prompt the app was not told of. */
   private sent = false;
+  /** The chat goes on after `rows`, and what the app was told of that. */
+  private goesOn = false;
+  private toldGoesOn = false;
   /** Colours and pictures the app asked for and was not sent yet. */
   private readonly ink: MetalInk[] = [];
   private readonly pics: MetalPic[] = [];
@@ -201,6 +204,12 @@ export class RowSource {
       `sendMoves`), so the app is told at once. */
   promptSent(): void {
     this.sent = true;
+    this.flushSoon();
+  }
+
+  /** Whether the chat goes on after the rows of the next `update`. */
+  endsEarly(goesOn: boolean): void {
+    this.goesOn = goesOn;
     this.flushSoon();
   }
 
@@ -755,14 +764,21 @@ export class RowSource {
     // A list's first batch carries them; they alone send a batch only once the app has a list.
     const colors = this.colors.next(this.batch === 0);
     const look = this.looks.next(this.batch === 0);
-    const more = extra.ink ?? extra.pics ?? extra.find ?? extra.math ?? (this.started ? (colors ?? look) : undefined);
+    const goesOn = this.goesOn !== (this.batch > 0 && this.toldGoesOn) || undefined;
+    const news = extra.ink ?? extra.pics ?? extra.find ?? extra.math;
+    const more = news ?? (this.started ? (colors ?? look ?? goesOn) : undefined);
     if (!ops.length && !more && !(this.open && this.whole) && !(this.sent && this.started)) return;
     if (colors) this.colors.sent(colors);
     if (look) this.looks.sent(look);
+    this.toldGoesOn = this.goesOn;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, this.list.length, this.open, extra, { ...(colors && { colors }), ...(look && { look }) });
+    void this.deliver(ops, this.list.length, this.open, extra, {
+      ...(colors && { colors }),
+      ...(look && { look }),
+      ...(goesOn && { goesOn: this.goesOn }),
+    });
   }
 
   /** The list's rows of transcript row `id`, or of the edited-files card that has its id. */
@@ -838,7 +854,7 @@ export class RowSource {
 
 type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "math" | "fonts">;
 /** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
-type PageNews = Pick<MetalBatch, "colors" | "look">;
+type PageNews = Pick<MetalBatch, "colors" | "look" | "goesOn">;
 const CLOSED: MetalFind = { q: "" };
 const CLOSED_LOOK: Looking = CLOSED;
 

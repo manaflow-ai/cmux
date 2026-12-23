@@ -59,6 +59,8 @@ export type SourceProps = {
   githubRepository?: string;
   /// The prompts this pane sent to the chat (VirtualTranscript's `sends`).
   sends?: number;
+  /// The chat goes on after `rows` (VirtualTranscript's `canLoadNewer`).
+  goesOn?: boolean;
   /// What a bare `#N` is of in a chat whose folder has no GitHub remote, until it names one.
   fallbackRepository?: string;
   /// The chat's client, which knows the record each row was made by.
@@ -147,6 +149,9 @@ export default function Source(props: SourceProps) {
       toggleTurn: (id) => onToggleActivity(id),
     }),
   );
+  // Before the rows it is of: they go in one batch.
+  const { goesOn = false } = props;
+  useLayoutEffect(() => source.endsEarly(goesOn), [source, goesOn]);
   useLayoutEffect(() => update(), [source, rows, env, expanded, onToggleActivity]);
   useLayoutEffect(() => subscribeDrawnNow(() => update()), []);
   const pulse = useSyncExternalStore(subscribeDrawnNow, drawnPulse);

@@ -12135,6 +12135,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                               )}
                                                               <MetalRowSource
                                                                 rows={rowsWithQueue}
+                                                                goesOn={
+                                                                  !pulledTranscript?.rows &&
+                                                                  !childRows &&
+                                                                  snapshot.canLoadNewer === true
+                                                                }
                                                                 sends={childRows ? undefined : sends}
                                                                 expanded={folds}
                                                                 sessionId={

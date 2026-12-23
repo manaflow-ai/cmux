@@ -208,6 +208,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var ops: [Op]
     /// The reader sent a prompt from the page's composer: the view goes to the chat's end, even from far up.
     var sent: Bool?
+    /// Whether the chat goes on after the list's last row, when that changed; none before it was told: it does not.
+    var goesOn: Bool?
     var ink: [Ink]?
     var pics: [Picture]?
     /// Equations asked for, or beside the rows they are in, and the fonts they draw with (``AgentPaneMetalPageEquations``).

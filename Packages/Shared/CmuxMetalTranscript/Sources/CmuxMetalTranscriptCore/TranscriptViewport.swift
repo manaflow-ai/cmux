@@ -37,6 +37,13 @@ public final class TranscriptViewport {
 
     public var maxOffset: Double { max(0, document.totalHeight - height) }
     public var isAtBottom: Bool { offset >= maxOffset - bottomSlack }
+    /// The chat goes on under its last item here, which the host adds as the reader comes near: a reader who scrolls down to
+    /// that item is not at the chat's end, and stays on it when the rest comes. One who asked for the end goes on to it.
+    public var goesOn = false {
+        didSet { if oldValue, !goesOn, isAtBottom, jump == nil { followsBottom = true } }
+    }
+    /// Whether the reader who got here by scrolling is at the chat's end, to stay there.
+    public var isAtEnd: Bool { isAtBottom && !goesOn }
 
     public func setHeight(_ newHeight: Double) {
         height = newHeight
@@ -52,7 +59,7 @@ public final class TranscriptViewport {
         offset = min(max(0, newOffset), maxOffset)
         guard byReader else { return }
         jump = nil
-        followsBottom = isAtBottom
+        followsBottom = isAtEnd
         readerMoves &+= 1
     }
 
@@ -132,7 +139,7 @@ public final class TranscriptViewport {
         let next = ride.step(to: goal, now: now)
         offset = min(max(0, next.offset), maxOffset)
         jump = next.done ? nil : ride
-        if next.done { followsBottom = isAtBottom }
+        if next.done { followsBottom = ride.goal == .end ? isAtBottom : isAtEnd }
     }
 
     /// The control the reader pressed last, which ``keeping(itemID:inRowOf:_:)`` may hold in its place.

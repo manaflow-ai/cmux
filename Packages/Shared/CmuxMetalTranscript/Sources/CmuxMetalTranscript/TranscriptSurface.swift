@@ -377,7 +377,7 @@ public final class TranscriptSurface {
     public func endSelection() {
         guard drag != nil else { return }
         drag = nil
-        viewport.followsBottom = autoscrolledDuringDrag ? viewport.isAtBottom : followedBeforeDrag
+        viewport.followsBottom = autoscrolledDuringDrag ? viewport.isAtEnd : followedBeforeDrag
         if viewport.followsBottom { viewport.contentChanged() }
         needsDraw = true
     }

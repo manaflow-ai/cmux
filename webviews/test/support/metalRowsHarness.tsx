@@ -112,6 +112,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     reads: undefined as ((batch: MetalBatch) => "lost" | "unread" | undefined) | undefined,
     /** Times the page said it sends no more. */
     gaveUp: 0,
+    /** Whether the chat goes on after its list. */
+    goesOn: false,
     /** What the page last said it draws over the transcript. */
     over: undefined as OverlayRect[] | undefined,
     /** Presses of the page's Jump to latest. */
@@ -137,10 +139,11 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     const unread = app.reads?.(batch);
     if (unread) return Promise.resolve({ resync: unread === "lost" });
     if (batch.g !== app.generation)
-      Object.assign(app, { generation: batch.g, next: 0, rows: [], held: [], find: undefined });
+      Object.assign(app, { generation: batch.g, next: 0, rows: [], held: [], find: undefined, goesOn: false });
     if (batch.n !== app.next) return Promise.resolve({ resync: true });
     app.next += 1;
     app.find = batch.find ?? app.find;
+    app.goesOn = batch.goesOn ?? app.goesOn;
     app.held.push(...batch.ops);
     if (batch.part) return Promise.resolve({});
     app.rows = applyOps(app.rows, app.held);
@@ -155,6 +158,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const client = AcpmuxDirectClient.replay(scenario.sessionId, [...scenario.events], (next) => (snapshot = next));
   let folds = new Set<string>();
   let sends = 0;
+  let goesOn = false;
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
   let found: string[][] = [];
@@ -195,6 +199,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
           <MetalRowSource
             rows={rows}
             sends={sends}
+            goesOn={goesOn}
             expanded={folds}
             sessionId={scenario.sessionId}
             registry={defaultRegistry}
@@ -301,6 +306,12 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
           await new Promise<void>((heard) => overHeard.push(heard));
         });
       return app.over;
+    },
+    /** The page holds the chat's rows up to those it has, or all of them. */
+    async endsEarly(early: boolean) {
+      goesOn = early;
+      await act(async () => draw());
+      await settle();
     },
     /** The reader sends a prompt from the composer; its row is not in the chat yet. */
     async send() {

@@ -149,6 +149,40 @@ struct MetalTranscriptTests {
         #expect(viewport.followsBottom && viewport.offset == viewport.maxOffset)
     }
 
+    /// The host holds a long chat around its reader: they scroll down to the last item it has, the rest comes under it, and
+    /// they stay where they were. One who asks for the end goes on to it, and the chat's own end is followed.
+    @MainActor @Test func theLastItemOfAListTheChatGoesOnAfterIsNotItsEnd() {
+        let document = TranscriptDocument(metrics: .mac, width: 700)
+        let items = (0..<60).map { TranscriptItem(id: "item-\($0)", role: .assistant, kind: .text, string: "Paragraph \($0) of a long chat.") }
+        document.setItems(Array(items.prefix(20)))
+        let viewport = TranscriptViewport(document: document)
+        viewport.setHeight(200)
+        viewport.goesOn = true
+        func more(_ count: Int) {
+            let reading = viewport.readingAnchor
+            document.setItems(Array(items.prefix(count)))
+            viewport.restore(reading)
+            _ = viewport.frame()
+        }
+        viewport.setOffset(viewport.maxOffset, byReader: true)
+        _ = viewport.frame()
+        #expect(viewport.isAtBottom && !viewport.followsBottom)
+        let place = viewport.offset
+        more(40)
+        #expect(abs(viewport.offset - place) < 0.5 && !viewport.isAtBottom, "\(viewport.offset) was \(place)")
+
+        viewport.rideToEnd(still: true)
+        more(60)
+        #expect(viewport.followsBottom && viewport.isAtBottom)
+
+        // Nothing came after all: they are at the chat's end.
+        viewport.scroll(by: -50)
+        viewport.scroll(by: 50)
+        #expect(!viewport.followsBottom)
+        viewport.goesOn = false
+        #expect(viewport.followsBottom)
+    }
+
     /// Selection as a web page does it: a double-click drag extends by whole words, forward across messages and
     /// backward from the pressed word; a triple click on a code line takes that line; copy writes the rendered
     /// text (no markdown markers, a blank line between messages); an edit above keeps the selection on its text.

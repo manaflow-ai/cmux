@@ -200,6 +200,7 @@ final class AgentPaneMetalPageRows {
             made.merge(update.rows) { $1 }
             side.apply(.ops(ops, kept: kept ?? taken(by: ops) ?? editor.taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
+        side.view.surface.viewport.goesOn = update.goesOn
         unread.took(update.since)
         // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
         if update.sent { side.followEnd() }
@@ -282,7 +283,7 @@ final class AgentPaneMetalPageRows {
     private func tell(_ pane: AgentPaneView, _ viewport: TranscriptViewport) {
         guard let drawn, drawn != 0 else { return }
         let near = viewport.maxOffset - viewport.offset <= AgentPaneMetalSolo.jumpDistance
-        let now = viewport.isEndBound || viewport.isAtBottom || near && following != false
+        let now = viewport.isEndBound || viewport.isAtEnd || near && following != false && !viewport.goesOn
         if now != following {
             following = now
             pane.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', { detail: { following: \(now) } }));")

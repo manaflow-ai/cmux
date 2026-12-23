@@ -24,6 +24,8 @@ actor AgentPaneMetalPageFeed {
         var since: String?
         /// The reader sent a prompt (``AgentPaneMetalPageBatch/sent``).
         var sent = false
+        /// Whether the chat goes on after the list's last row (``AgentPaneMetalPageBatch/goesOn``).
+        var goesOn = false
         /// The page's Find, with a change of it and with every whole list.
         var find: AgentPaneMetalPageBatch.Find?
         /// The page's theme, when it told of another, and the one of the chat's last opening with its kept rows.
@@ -51,6 +53,8 @@ actor AgentPaneMetalPageFeed {
     private var wanted: AgentPaneScrollAnchor?
     /// The reader sent a prompt that the view was not told of yet.
     private var sent = false
+    /// Whether the chat goes on after ``list``, and what the view was told of it.
+    private var goesOn = false, toldGoesOn = false
     /// The page's Find in ``list``, and whether the view was not told of it yet.
     private var find = AgentPaneMetalPageBatch.Find.closed, finds = false
     /// The page's colours the view was not told of yet.
@@ -82,7 +86,8 @@ actor AgentPaneMetalPageFeed {
             return true
         }
         if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
-        if batch.g != list.number || batch.s != list.session { (given, find, notes, go) = (false, .closed, .none, nil) }
+        if batch.g != list.number || batch.s != list.session { (given, find, notes, go, goesOn) = (false, .closed, .none, nil, false) }
+        if let new = batch.goesOn { goesOn = new }
         if let new = batch.find { (find, finds) = (new, true) }
         if let new = batch.notes { (notes, comments) = (new, true) }
         if let new = batch.go { go = new }
@@ -96,7 +101,7 @@ actor AgentPaneMetalPageFeed {
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty || sent || finds || comments || go != nil || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
+                if !ops.isEmpty || sent || goesOn != toldGoesOn || finds || comments || go != nil || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
             } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
@@ -127,7 +132,7 @@ actor AgentPaneMetalPageFeed {
         let wrapped = list.wrapped
         list = AgentPaneMetalPageList(session: session, rows: rows, inks: snapshots.inks)
         list.wrapped = wrapped
-        (given, find, notes, go) = (true, .closed, .none, nil)
+        (given, find, notes, go, goesOn) = (true, .closed, .none, nil, false)
     }
 
     /// The view goes on drawing what it has: the page's list `number` starts under the row the reader is on, `place` (a page
@@ -161,9 +166,10 @@ actor AgentPaneMetalPageFeed {
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
         apply(Update(session: list.session, number: list.number, change: change,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), since: list.rows.last { $0.since != nil }?.id, sent: sent, find: finds ? find : nil, colors: colors, look: look,
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), since: list.rows.last { $0.since != nil }?.id, sent: sent, goesOn: goesOn, find: finds ? find : nil, colors: colors, look: look,
                      notes: comments ? notes : nil, go: go, equations: equations))
         (sent, finds, comments, go, colors, look, equations) = (false, false, false, nil, [], nil, [:])
+        toldGoesOn = goesOn
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {

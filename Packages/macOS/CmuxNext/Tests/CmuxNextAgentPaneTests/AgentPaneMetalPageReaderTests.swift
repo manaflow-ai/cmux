@@ -133,6 +133,33 @@ struct AgentPaneMetalPageReaderTests {
         #expect(try await chat.said("top") as? String == "activity-8")
     }
 
+    /// A page far up a long chat holds the turns around its reader. The last of them is not the chat's end: what comes next lands under
+    /// the line they are on, which stays where it is, and the page is told they are at the end only once they are at the chat's.
+    @Test(.timeLimit(.minutes(1))) func theFootOfAListThatEndsEarlyIsNotTheChatsEnd() async throws {
+        let chat = try Replay(nil)
+        let first = Self.turn(1, reply: Kept.guide) + Self.turn(6, reply: Kept.guide), last = Self.turn(11, reply: Kept.guide) + [Self.end]
+        var opened = try #require(try JSONSerialization.jsonObject(with: Data(Self.whole(first, session: chat.session, list: 1).utf8)) as? [String: Any])
+        opened["goesOn"] = true
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(opened))
+        chat.frame()
+        let surface = chat.side.view.surface
+        surface.setOffset(0, byReader: true)
+        chat.frame()
+        surface.setOffset(chat.document.totalHeight, byReader: true)
+        chat.frame()
+        #expect(surface.viewport.isAtBottom && !surface.viewport.followsBottom)
+        let before = try Kept.top(chat.side)
+        let splice: [String: Any] = ["op": "splice", "at": first.count, "remove": 0, "rows": last]
+        let rest: [String: Any] = ["s": chat.session, "g": 1, "n": 1, "count": first.count + last.count, "goesOn": false, "ops": [splice]]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(rest))
+        chat.frame()
+        let after = try Kept.top(chat.side)
+        #expect(after.text == before.text && abs(after.y - before.y) < 0.5, "\(after) was \(before)")
+        surface.setOffset(chat.document.totalHeight, byReader: true)
+        chat.frame()
+        #expect(surface.viewport.followsBottom)
+    }
+
     /// The page's posts after its first one in list 2: `rows` put over what it has, `sent` with a prompt the reader sent.
     private static func more(_ rows: [[String: Any]], count: Int, session: String, sent: Bool = false) throws -> String {
         let ops: [[String: Any]] = rows.isEmpty ? [] : [["op": "splice", "at": 0, "remove": 0, "rows": rows]]
