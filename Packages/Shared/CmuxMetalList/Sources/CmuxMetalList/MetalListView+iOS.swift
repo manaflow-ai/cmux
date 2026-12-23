@@ -55,6 +55,13 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public var dragEnabled = true
     /// What VoiceOver calls the list.
     public var accessibilityListLabel = "List"
+    /// Draws each scroll step's frame in the step's own turn, presented with its commit (`drawWithCommit`), rather
+    /// than at the display link's tick: the rows and the views the owner places over them from `onFrame` (the phone's
+    /// hosted spinners and live text) reach the screen in one update. The tick ran before or after UIKit's scroll step
+    /// in a refresh, so a fling showed those views a frame's scroll from their rows (the n5000 fling at 999fcb25: 27 of
+    /// 906 frames with a view beside no row, old 2 of 888). The owner also sets `surface.presentsWithTransaction` for
+    /// the frames its ticks draw.
+    public var drawsOnScroll = false
 
     private let metalView = ListMetalLayerView()
     private var link: CADisplayLink?
@@ -356,6 +363,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         guard !settingOffset else { return }
         engine.setOffset(Double(scrollView.contentOffset.y) + systemTop)
         startLink()
+        if drawsOnScroll { drawWithCommit() }
     }
 
     public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { true }
