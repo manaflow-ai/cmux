@@ -1,8 +1,8 @@
 # The helper SDK's three Swift test targets (CmuxRemoteLayerWireTests, CmuxRemoteLayerKitTests, RemoteLayerSampleTests).
 # On the Mac: the package imports Darwin, AppKit and QuartzCore, so none of it builds on Linux. The macOS package lane
 # (ci-macos.yml swift-package-tests) does not run for feat-cmux-next. This step runs after merge, in the post-merge
-# batch's Mac job (Mac test suites run there, not on pull requests: docs/ci/cmux-next-workflow-notes/
-# 2026-11-26-mac-jobs-after-merge.md), and at any head by name: cmux-ci run --step remote-layer-kit-swift --ref SHA.
+# batch's Mac job, and at any head by name: cmux-ci run --step remote-layer-kit-swift --ref SHA. A pull request that
+# changes the package runs the same suites: .github/workflows/cmux-next-remote-layer-kit.yml reads them from `run`.
 # Tests that need a display skip themselves on a Mac without one; the lane names each skip in the log.
 [step.remote-layer-kit-swift]
 job = "mac"
