@@ -22,7 +22,7 @@ import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
-import { onMetalPress, onMetalInk, onMetalPics } from "./asked";
+import { onMetalPress, onMetalInk, onMetalMath, onMetalPics } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import { Clips, type Playing } from "./clips";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
@@ -179,6 +179,7 @@ export default function Source(props: SourceProps) {
       pictures.stop();
     };
   }, [pictures]);
+  useEffect(() => onMetalMath((wanted) => source.equations.ask(wanted)), [source]);
   return (
     // A running line read here hears the chunks the transcript's own hears.
     <LiveLinePulseContext.Provider value={pulse}>

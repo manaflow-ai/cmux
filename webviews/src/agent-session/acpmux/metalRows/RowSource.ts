@@ -9,6 +9,7 @@ import type { AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
 import { sameRow } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
+import { Equations } from "./equations";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
@@ -118,6 +119,8 @@ export class RowSource {
   /** Colours and pictures the app asked for and was not sent yet. */
   private readonly ink: MetalInk[] = [];
   private readonly pics: MetalPic[] = [];
+  /** The equations its rows have. */
+  readonly equations: Equations;
 
   constructor(
     private readonly session: string,
@@ -125,10 +128,12 @@ export class RowSource {
     generation: number,
   ) {
     this.generation = generation;
+    this.equations = new Equations(ports, () => this.flushSoon());
   }
 
   stop(): void {
     this.stopped = true;
+    this.equations.stop();
   }
 
   /** Runs again after `stop` (an effect React ran twice): the app may have dropped the list. */
@@ -637,8 +642,10 @@ export class RowSource {
     const extra: Extra = {
       ink: firstOf(this.ink, ({ runs }) => runs.length, INK_AT_ONCE),
       pics: settled ? firstOf(this.pics, ({ data = "" }) => data.length, PICS_AT_ONCE) : undefined,
+      ...this.equations.take(ops, this.list.length, this.generation),
     };
-    if (!ops.length && !extra.ink && !extra.pics && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    const more = extra.ink ?? extra.pics ?? extra.math;
+    if (!ops.length && !more && !(this.open && this.whole) && !(this.sent && this.started)) return;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
@@ -695,7 +702,7 @@ export class RowSource {
   }
 }
 
-type Extra = Pick<MetalBatch, "ink" | "pics">;
+type Extra = Pick<MetalBatch, "ink" | "pics" | "math" | "fonts">;
 
 /** Takes the first of `waiting` to send, one at least, `most` of them in all by their `size`; undefined when none waits. */
 function firstOf<One>(waiting: One[], size: (one: One) => number, most: number): One[] | undefined {
