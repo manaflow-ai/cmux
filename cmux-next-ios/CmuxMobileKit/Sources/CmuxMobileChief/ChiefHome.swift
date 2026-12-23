@@ -31,8 +31,8 @@ public struct ChiefHome: View {
     let inviteToTeam: ((String) -> Void)?
     /// The focused Mac's link as the app's top toast says it (Workspaces' banner), nil when it is up.
     let linkNotice: @MainActor () -> PageNotice?
-    /// The leading circle: the team drawer.
-    let openTeams: () -> Void
+    /// The leading circle: the team drawer. Nil: Chief has no leading button.
+    let openTeams: (() -> Void)?
     /// No Mac yet: where the steps to connect one are (Workspaces' Connect your Mac).
     let openSetUp: (() -> Void)?
     /// Opens a conversation over Chief (another Chief, an agent chat) or comes back to it.
@@ -45,7 +45,7 @@ public struct ChiefHome: View {
     public init(store: AppStore, sources: ChiefSources = .shared, feed: MacHomeFeed = .shared, macFilter: MacFilter = MacFilter(),
                 reconnect: ((String) async -> Void)? = nil, selectMac: ((String) -> Void)? = nil,
                 inviteToTeam: ((String) -> Void)? = nil, linkNotice: @escaping @MainActor () -> PageNotice? = { nil },
-                openTeams: @escaping () -> Void, openSetUp: (() -> Void)? = nil,
+                openTeams: (() -> Void)?, openSetUp: (() -> Void)? = nil,
                 open: @escaping (HomeConversationRoute) -> Void) {
         self.store = store
         self.sources = sources

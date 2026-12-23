@@ -38,15 +38,6 @@ extension ShellModel {
         if mode != .drawer, sidebar.isOpen { sidebar.close() }
         if mode != .tab, tab == .teams { tab = .workspaces }
     }
-
-    /// What a root's Teams button does (Chief's header circle, the tabs' leading button).
-    func openTeams() {
-        switch wideTeams {
-        case .drawer: sidebar.open()
-        case .tab: tab = .teams
-        case .settings, .menu: navigate([.tab(.settings), .settings([.team])])
-        }
-    }
 }
 
 /// The tabs' leading button for each ``WideTeams`` mode: ≡ for the drawer, the team menu for
