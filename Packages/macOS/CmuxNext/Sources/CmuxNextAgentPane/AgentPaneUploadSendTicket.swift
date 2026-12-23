@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What `uploads.begin` carries so a file of any size, uploaded after the person's Send, still
 /// sends (Leo, 2026-10-26: "I ALREADY SAID WE NEED ARBITARRILY LARGE FILES OF ANY TYPE").

@@ -1,9 +1,9 @@
 //! `cmux helper …`: helper apps in panes (any-content panes,
-//! Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). Each verb is one method of the app's control
+//! Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). Each catalog-backed verb is one method of the app's control
 //! router (`remoteLayer.*`), with the params the catalog's `helper.*` row sends from the palette
-//! and MCP (`catalog_request_matches_cli` compares the two). `shot` has no row: it writes the
-//! pane's picture to a file. The app shows a pane's picture and its tree only to programs inside cmux. The app
-//! owns every decision: the approval card, the signature check, which caller may see a pane, and
+//! and MCP (`catalog_request_matches_cli` compares the two). `shot` writes a pane picture to a file, and `doctor`
+//! runs a headless helper probe, so neither has a catalog row. The app shows a pane's picture and its tree only to
+//! programs inside cmux. The app owns every decision: the approval card, the signature check, which caller may see a pane, and
 //! what a helper may do with cmux itself (`access`: lowering it asks nothing, raising it waits for
 //! the person's click on cmux's card, as `add` does).
 
@@ -16,8 +16,20 @@ use super::{AppCommand, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_ab
 
 /// The verbs this file parses; any other `helper` word takes the generic `<noun> <verb>` route.
 pub(super) const VERBS: &[&str] = &[
-    "open", "add", "list", "remove", "reload", "access", "check", "state", "tree", "shot",
-    "restart", "quit",
+    "open",
+    "open-named",
+    "add",
+    "list",
+    "remove",
+    "reload",
+    "access",
+    "check",
+    "doctor",
+    "state",
+    "tree",
+    "shot",
+    "restart",
+    "quit",
 ];
 
 /// What an added helper may do with cmux itself, lowest first.
@@ -26,12 +38,14 @@ const LEVELS: &[&str] = &["none", "see", "control"];
 pub(in crate::cli) const USAGE: &str = "\
 usage: cmux helper open <path> [--pane <pane>] [--focus | --no-focus] [--args <arg>]... [-- <arg>...]
        cmux helper open --socket <path> [--pane <pane>] [--focus | --no-focus]
+       cmux helper open-named <helper> [--pane <pane>] [--focus | --no-focus]
        cmux helper add <path>
        cmux helper list
        cmux helper remove <helper>
        cmux helper reload <helper>
        cmux helper access <helper> [none|see|control]
        cmux helper check <path> | --socket <path>
+       cmux helper doctor <path-or-name>
        cmux helper state [<tab>]
        cmux helper tree <tab>
        cmux helper shot <tab> [--out <file>]
@@ -41,8 +55,14 @@ Helper apps are executables and .app bundles built with the cmux pane SDK,
 shown in a tab of a pane. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
-helper tab's key, as `helper open` and `helper state` print it. `open` leaves
-your focus alone unless --focus. `remove` asks nothing; the helper's tabs stop
+helper tab's key, as `helper open` and `helper state` print it. `open-named`
+opens the sample helper cmux carries (`cmux.sample`), an added helper by its
+id, name or path, or one put in the helpers folder (Application Support's
+cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
+being in the folder grants nothing, it asks as a path does. `open` leaves
+your focus alone unless --focus; into a pane of a workspace no window shows it
+opens the tab unselected and says `parked` (--focus then moves nothing).
+`remove` asks nothing; the helper's tabs stop
 showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
 input reaches, until you choose Use This Build). `access` prints what an added
@@ -71,6 +91,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     let mut params = Map::new();
     let (method, timeout) = match verb {
         "open" => return open(tail),
+        "open-named" => return open_named(tail),
         "add" => {
             let (word, options) = split(tail, &["path"], &[])?;
             let path = value(word, &options, "path", verb)?.ok_or_else(|| usage(verb))?;
@@ -121,6 +142,18 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
             let (key, path) = path_or_socket(word, &options, verb, CHECK_ONE_OF)?;
             params.insert(key.into(), json!(path));
             ("remoteLayer.helpers.check", Some(WAITING_RUN_TIMEOUT))
+        }
+        "doctor" => {
+            let (word, options) = split(tail, &["helper"], &[])?;
+            let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
+            // A bare filename in the caller's directory can also be an added name.
+            let query = if std::path::Path::new(&helper).exists() {
+                absolute(helper)
+            } else {
+                named(helper)
+            };
+            params.insert("helper".into(), json!(query));
+            ("remoteLayer.helpers.doctor", Some(WAITING_RUN_TIMEOUT))
         }
         "state" => {
             let (word, options) = split(tail, &["tab"], &[])?;
@@ -183,6 +216,26 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     Ok(call("remoteLayer.open", params, None))
 }
 
+/// `helper open-named`: the sample helper (`cmux.sample`), an added one by its id, name or
+/// path, or one in the helpers folder by its name, the pane, and whether the new tab takes the focus. The app starts it through the same
+/// admission as its path, so it waits as `open` does.
+fn open_named(tail: &[String]) -> Result<AppCommand, UsageError> {
+    let verb = "open-named";
+    let (word, options) = split(tail, &["helper", "pane"], &["focus", "no-focus"])?;
+    let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
+    let mut params = Map::new();
+    params.insert("helper".into(), json!(named(helper)));
+    if let Some(pane) = options.value("pane").filter(|pane| !pane.is_empty()) {
+        params.insert("pane".into(), json!(pane));
+    }
+    let focus = match (options.flag("focus"), options.flag("no-focus")) {
+        (true, true) => return Err(UsageError::new(FOCUS_BOTH)),
+        (focus, _) => focus,
+    };
+    params.insert("focus".into(), json!(focus));
+    Ok(call("remoteLayer.open", params, None))
+}
+
 /// The human line of a reply whose plain print says too little or nothing: `list` with no helper
 /// added, and `access`, as one sentence. Every other reply prints as it is, each field of it:
 /// `list`, `state` and `check` show `access` and the fields beside it as the app sends them.
@@ -196,8 +249,35 @@ pub(super) fn human_line(method: &str, result: &Value) -> Option<String> {
             })
         }
         "remoteLayer.helpers.access" => access_line(result),
+        "remoteLayer.helpers.doctor" => {
+            doctor_line(result, &crate::localization::catalog().app_control)
+        }
         _ => None,
     }
+}
+
+fn doctor_line(
+    result: &Value,
+    messages: &crate::localization::AppControlMessages,
+) -> Option<String> {
+    let checks = result.get("checks")?.as_array()?;
+    let mut lines = Vec::with_capacity(checks.len() + 1);
+    for check in checks {
+        let name = check.get("name").and_then(Value::as_str).unwrap_or("check");
+        let passed = check.get("passed").and_then(Value::as_bool).unwrap_or(false);
+        let detail = check.get("detail").and_then(Value::as_str).unwrap_or("");
+        let mut line = format!("{} {}: {}", if passed { "PASS" } else { "FAIL" }, name, detail);
+        if !passed && let Some(hint) = check.get("hint").and_then(Value::as_str) {
+            line.push_str(&format!(". {}: {hint}", messages.helper_doctor_fix));
+        }
+        // The diagnostic can include a path or code identifier supplied by the helper.
+        lines.push(line.replace(char::is_control, " "));
+    }
+    let ok = result.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    lines.push(
+        if ok { messages.helper_doctor_passed } else { messages.helper_doctor_failed }.to_owned(),
+    );
+    Some(lines.join("\n") + "\n")
 }
 
 /// `access`'s reply as a sentence: the helper, what it may do with cmux, and whether that changed.
@@ -217,6 +297,26 @@ fn access_line(result: &Value) -> Option<String> {
     };
     let same = if changed == Some(false) { " (unchanged)" } else { "" };
     Some(format!("{may}{same}.\n"))
+}
+
+/// The note after `helper open`'s reply when the app parked the tab (`parked: true`): the pane is
+/// in a workspace no window shows, so the tab opened unselected and a `--focus` moved nothing.
+pub(super) fn parked_note(method: &str, result: &Value) -> Option<String> {
+    let parked = result.get("parked").and_then(Value::as_bool) == Some(true);
+    (method == "remoteLayer.open" && parked).then(|| {
+        "Parked: the pane's workspace is in no window, so the tab opened unselected and no focus \
+         moved. It shows when that workspace does."
+            .to_owned()
+    })
+}
+
+/// Keep the report on stdout even on failure, including in machine modes.
+pub(super) fn doctor_status(method: &str, result: &Value, printed: i32) -> i32 {
+    if printed == 0 && method == "remoteLayer.helpers.doctor" && result["ok"] != true {
+        1
+    } else {
+        printed
+    }
 }
 
 fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {

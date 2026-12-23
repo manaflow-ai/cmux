@@ -29,6 +29,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -158,7 +165,7 @@ class ChangedTestsSparseRoutingTests(unittest.TestCase):
 class CiWebSpeedGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.text = (WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")
-        self.doc = yaml.safe_load(self.text)
+        self.doc = _safe_load_yaml(self.text)
 
     def test_pr_scoped_rules_regex_skips_unrelated_unit_tests_but_keeps_all_real_inputs(self) -> None:
         shard_steps = self.doc["jobs"]["react-apps-check-shard"]["steps"]
@@ -219,7 +226,7 @@ class CiWebSpeedGuardTests(unittest.TestCase):
 
 class CompilePreflightAndCompileTsSparseTests(unittest.TestCase):
     def test_compile_preflight_sparse_covers_web_bundle_key_inputs(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-compile-preflight.yml").read_text(encoding="utf-8"))
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-compile-preflight.yml").read_text(encoding="utf-8"))
         steps = doc["jobs"]["web"]["steps"]
         checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
         self.assertEqual(len(checkouts), 2)
@@ -242,7 +249,7 @@ class CompilePreflightAndCompileTsSparseTests(unittest.TestCase):
             self.assertTrue(_sparse_matches(pats, sample), f"web-bundle-key input {entry!r} not in &web-bundle-sparse")
 
     def test_compile_ts_sparse_covers_all_ts_workspaces_and_extra_inputs(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-fast-gates.yml").read_text(encoding="utf-8"))
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-fast-gates.yml").read_text(encoding="utf-8"))
         steps = doc["jobs"]["compile-ts"]["steps"]
         co = next(s for s in steps if s.get("name") == "Checkout")
         pool = next(s for s in steps if s.get("name") == "Pool mirror: checkout")
@@ -264,6 +271,33 @@ class CompilePreflightAndCompileTsSparseTests(unittest.TestCase):
                     _sparse_matches(pats, ex_sample),
                     f"TS workspace {ws_name} extra input {extra!r} not in &compile-ts-sparse",
                 )
+
+
+    def test_compile_preflight_same_tree_receipt_dedupes_validation_runs(self) -> None:
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-compile-preflight.yml").read_text(encoding="utf-8"))
+        steps = doc["jobs"]["web"]["steps"]
+        by_id = {step.get("id"): step for step in steps if step.get("id")}
+        by_name = {step.get("name"): step for step in steps if step.get("name")}
+        consumer_receipt = by_id["web-bundle-receipt"]
+        live_receipt = by_id["live-web-receipt"]
+        write_receipt = by_id["web-bundle-receipt-write"]
+        save_receipt = by_name["Save the web bundle build receipt"]
+        build_step = by_name["Build the web bundles (the build NIGHTLY runs)"]
+        # Consumer receipt only applies when inputs.publish is false and strict strings are built.
+        self.assertIs(consumer_receipt["with"]["lookup-only"], True)
+        self.assertIn("!inputs.publish", consumer_receipt["if"])
+        self.assertIn("!inputs.strings_best_effort", consumer_receipt["if"])
+        self.assertEqual(consumer_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        # Live-base receipt lookup is lookup-only under the same path and key prefix.
+        self.assertIs(live_receipt["with"]["lookup-only"], True)
+        self.assertEqual(live_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        self.assertIn("steps.live-web-receipt.outputs.cache-hit == 'true'", by_id["live-web"]["env"]["HIT"])
+        # Receipt save never runs on strings_best_effort builds and uses the exact same .same-tree path.
+        self.assertIn("!inputs.strings_best_effort", write_receipt["if"])
+        self.assertEqual(save_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        self.assertIn("steps.web-bundle-receipt.outputs.cache-hit != 'true'", build_step["if"])
+        for setup_name in ("Setup Bun", "Setup Node", "Fast fail - no webviews module binds a name twice"):
+            self.assertIn("steps.web-bundle-receipt.outputs.cache-hit != 'true'", by_name[setup_name]["if"])
 
 
 class DuplicateImportFastPathTests(unittest.TestCase):

@@ -1,0 +1,153 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "settings-panel",
+  "title": "Settings Controls, Font Previews & Keybindings",
+  "why": "Verifies Settings controls, font previews, glass toggles, debug/site settings, and keybindings tables across dark and light modes without clipping, overlap, or contrast regressions.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/pages/settings/**",
+      "webviews/src/pages/debug-settings/**",
+      "webviews/src/pages/site-settings/**",
+      "webviews/src/pages/site-data/**",
+      "webviews/src/pages/keybindings/**",
+      "webviews/src/agent-session/acpmux/ChatDisplaySettings*",
+      "webviews/src/agent-session/acpmux/ChatDisplayMenu*",
+      "webviews/src/pages/shared/signIn/**",
+      "webviews/src/settings/**"
+    ],
+    "symbols": [
+      "SettingsPage",
+      "KeybindingsPage",
+      "DebugSettingsPage",
+      "ChatDisplaySettings",
+      "GlassControls",
+      "FontPreview",
+      "SettingsControls"
+    ],
+    "intent_keywords": [
+      "settings panel",
+      "keybindings",
+      "debug settings",
+      "site settings",
+      "font preview",
+      "chat display settings",
+      "settings controls"
+    ],
+    "routes": [
+      "settings",
+      "keybindings"
+    ]
+  },
+  "fixture": {
+    "id": "settings-panel-controls",
+    "description": "Deterministic Settings controls, font previews, glass toggles, and keybindings table across light and dark themes.",
+    "seed": 12013,
+    "gallery_entry": "pages.settings-controls",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 2,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "theme": "dark",
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "settings-controls-standard",
+      "label": "Settings controls and reset slot",
+      "gallery": "pages.settings-controls/standard",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "settings-font-preview",
+      "label": "Settings font preview cards",
+      "gallery": "pages.settings-font-preview/chat-default",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "settings-glass-controls",
+      "label": "Settings glass switches and sliders",
+      "gallery": "pages.settings.glass-controls/switches-on",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "keybindings-normal",
+      "label": "Keybindings table resting state",
+      "gallery": "pages.keybindings/normal",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open Settings panel",
+      "action": "ui.goto",
+      "args": {
+        "route": "settings"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture Settings controls",
+      "shot": "settings-controls-standard",
+      "keyframe": true
+    },
+    {
+      "name": "Capture Keybindings table",
+      "shot": "keybindings-normal",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "wcag_contrast_pass",
+    "zero_horizontal_overflow",
+    "zero_clipped_text",
+    "zero_element_overlap"
+  ],
+  "cleanup": []
+}

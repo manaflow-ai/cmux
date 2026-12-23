@@ -265,6 +265,18 @@ import Testing
         #expect(MacFolderRetry.delay(attempt: 1, jitter: 1) == .milliseconds(1200))
         #expect(MacFolderRetry.delay(attempt: 40, jitter: 1) == .seconds(36))
     }
+
+    /// Search in a folder (Aziz, 2026-12-21): names holding the query, case and accents ignored,
+    /// in listing order; a blank query keeps every item.
+    @Test func searchNarrowsTheOpenFolder() {
+        let names = ["cmux", "Café", "CMUX-next", "notes.md"]
+        let listing = MacFolderListing(path: "/Users/a", parent: "/Users", home: "/Users/a", fullDisk: true,
+                                       entries: names.map { MacFolderListing.Entry(name: $0, kind: .folder) })
+        #expect(listing.matching("cmux").map(\.name) == ["cmux", "CMUX-next"])
+        #expect(listing.matching(" cafe ").map(\.name) == ["Café"])
+        #expect(listing.matching("  ").count == 4)
+        #expect(listing.matching("zzz").isEmpty)
+    }
 }
 
 #endif

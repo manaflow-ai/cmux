@@ -1,5 +1,5 @@
 public import CmuxNextPages
-public import Foundation
+import Foundation
 
 /// The change a click on the Updated card's list asks the What's New page to show (Leo,
 /// 2026-11-08: "maybe just bring them to the section in what's new aka bringing that tab up").

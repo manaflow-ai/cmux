@@ -17,6 +17,8 @@ env:
 
 jobs:
   report:
+    # Native-timer cutover switch: set repo variable FEATURE_FLAG_REVIEW_DRIFT_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.FEATURE_FLAG_REVIEW_DRIFT_GHA_OFF != 'true') }}
     permissions:
       contents: read
       issues: write

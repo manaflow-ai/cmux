@@ -1355,7 +1355,7 @@ impl Hub {
         let m = session.meta();
         m.remote_origin
             && self.config.try_read().map_or(true, |cfg| {
-                super::resolve::session_profile(&cfg, &m.harness, &m.cwd, true)
+                super::resolve::session_profile_for_meta(&cfg, &m)
                     .map_or(true, |p| p.kind == crate::config::HarnessKind::ClaudeStdio)
             })
     }

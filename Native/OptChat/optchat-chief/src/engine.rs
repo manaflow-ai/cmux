@@ -212,7 +212,7 @@ pub fn apply_preset(mut choice: EngineChoice, preset: &str) -> Result<EngineChoi
     choice.harness = harness;
     choice.model = model;
     choice.effort = effort;
-    // The compactor runs at the turns' speed (fast only on codex).
+    // The compactor runs at the turns' speed.
     choice.compactor_speed = speed.clone();
     choice.speed = speed;
     choice.compactor_harness = compactor;
@@ -222,24 +222,15 @@ pub fn apply_preset(mut choice: EngineChoice, preset: &str) -> Result<EngineChoi
     Ok(choice)
 }
 
-/// The speeds a Chief engine takes: `default` (the harness's) and `fast`
-/// (codex's priority tier, "2x speed, increased usage").
+/// Built-in adapters support Fast. Other adapters declare it per model.
 pub const SPEEDS: &[&str] = &["default", "fast"];
 
-/// Whether `speed` can run on a `family` harness: Err with the reason when
-/// it cannot (Claude Code's adapter has no fast mode).
 pub fn check_speed(speed: &str, family: crate::acpmux::Family) -> Result<(), String> {
-    use crate::acpmux::Family;
-    match (speed.trim(), family) {
-        ("" | "default", _) | ("fast", Family::Codex) => Ok(()),
-        ("fast", Family::Claude) => Err(
-            "speed fast is not available on a Claude harness: Claude Code's acpmux adapter has no fast mode"
-                .to_owned(),
-        ),
-        ("fast", Family::Other) => {
-            Err("speed fast is available only on a codex harness".to_owned())
-        }
-        (other, _) => Err(format!("speed {other} is not one of {}", SPEEDS.join(", "))),
+    match speed.trim() {
+        "" | "default" => Ok(()),
+        "fast" if family != crate::acpmux::Family::Other => Ok(()),
+        "fast" => Err("this model does not advertise Fast mode".into()),
+        other => Err(format!("speed {other} is not one of {}", SPEEDS.join(", "))),
     }
 }
 
@@ -324,6 +315,10 @@ pub struct ResolvedHarness {
 /// so `engine show` names the CLI each one runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedEngine {
+    /// The configured turn route can resolve to another acpmux profile.
+    /// Older hosts recorded only the profile shown by engine show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<ResolvedHarness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,6 +416,23 @@ pub fn resolve(
     }
 }
 
+impl EngineChoice {
+    /// Model, effort and speed are scoped to the turn harness. Apply the
+    /// new harness first so explicit options in the same edit still win.
+    pub(crate) fn set_turn_harness(&mut self, value: &str, default: &str) {
+        let next = match value.trim() {
+            "" | "default" => None,
+            h => Some(h),
+        };
+        if next.unwrap_or(default) != self.harness.as_deref().unwrap_or(default) {
+            self.model = None;
+            self.effort = None;
+            self.speed = None;
+        }
+        self.harness = next.map(str::to_owned);
+    }
+}
+
 /// `engine set` flags over the current choice: `--harness`, `--model`,
 /// `--effort`, `--compactor-harness`, `--compactor-model`, `--speed`,
 /// `--compactor-speed`, and the reaction classifier's
@@ -437,8 +449,21 @@ pub fn apply_flags(
         changed = true;
         choice = apply_preset(choice, preset)?;
     }
+    if let Some(harness) = flags.value("harness") {
+        changed = true;
+        // A named Chief can start with a different default from this
+        // shell's. Prefer the turn harness recorded at host startup.
+        let default = load_resolved(&engine_home(flags))
+            .and_then(|r| r.turn_route.or_else(|| r.turn.map(|t| t.harness)))
+            .filter(|h| !h.is_empty())
+            .or_else(|| crate::cli::env("OPTCHAT_CHIEF_HARNESS"))
+            .or_else(|| crate::cli::env("MUX_HARNESS"));
+        choice.set_turn_harness(
+            harness,
+            default.as_deref().unwrap_or(crate::host::DEFAULT_HARNESS),
+        );
+    }
     for (key, field) in [
-        ("harness", &mut choice.harness),
         ("model", &mut choice.model),
         ("effort", &mut choice.effort),
         ("compactor-harness", &mut choice.compactor_harness),
@@ -616,12 +641,16 @@ pub fn permission_mode_line_for(choice: &EngineChoice, user: Option<&str>) -> St
     )
 }
 
-/// `engine show|set`; Ok carries what to print.
-pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
-    let home = flags
+fn engine_home(flags: &crate::cli::Flags) -> PathBuf {
+    flags
         .value("mux-home")
         .map(PathBuf::from)
-        .unwrap_or_else(crate::paths::mux_home);
+        .unwrap_or_else(crate::paths::mux_home)
+}
+
+/// `engine show|set`; Ok carries what to print.
+pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
+    let home = engine_home(flags);
     let file = path(&home);
     match flags.words.get(1).map(String::as_str) {
         Some("set") => {

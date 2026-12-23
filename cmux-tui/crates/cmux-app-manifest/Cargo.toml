@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "cmux app manifest v2 validator: the one validator for the CLI, the app supervisor and the registry"
+autotests = false
 
 [lints]
 workspace = true
@@ -15,7 +16,7 @@ workspace = true
 cmux-embed.workspace = true
 # contributes.keybindings (src/keybindings.rs): each entry is read by keybindings.json's own
 # parser, and a command is checked against the action catalog.
-cmux-config.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false, features = ["keybindings", "app-manifest-schema"] }
 cmux-action-catalog.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -41,3 +42,15 @@ wallpaper-programs = ["dep:cmux-wallpaper"]
 # A dev-dependency's features reach only test builds, never a shipped binary.
 cmux-app-manifest = { path = ".", features = ["wallpaper-programs"] }
 cmux-wallpaper = { path = "../cmux-wallpaper", features = ["compile"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "memory"
+path = "tests/memory.rs"
+
+[[test]]
+name = "wallpaper_memory"
+path = "tests/wallpaper_memory.rs"

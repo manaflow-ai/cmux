@@ -89,6 +89,13 @@ public final class StreamedBrowserDirectory {
         return nil
     }
 
+    /// The Mac's link for its files (a Mac file's page and everything it loads), now or once it
+    /// comes up within ``localhostLinkWait``: a tab restored at launch reads its page as soon as the
+    /// link is up instead of failing at once.
+    public func fileLink(macID: String?) async -> (any MacLink)? {
+        await linkWhenUp(macID: macID) as? any MacLink
+    }
+
     /// Returns at the next new link (``linkChanged(macID:)``, a new opener) or at `deadline`.
     private func nextLink(until deadline: ContinuousClock.Instant) async {
         linkWaiterCount += 1

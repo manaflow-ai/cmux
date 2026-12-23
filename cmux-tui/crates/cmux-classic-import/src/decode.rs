@@ -128,8 +128,10 @@ pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
 /// one names.
 pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Snapshot, Error> {
     limits::validate_encoded(data, limits::MAX_SNAPSHOT_BYTES)?;
-    let root: Value =
+    let mut root: Value =
         serde_json::from_slice(data).map_err(|error| Error::Json(error.to_string()))?;
+    let mut budget = Budget::default();
+    limits::trim_json(&mut root, &mut budget)?;
     let Some(object) = root.as_object() else { return Err(Error::NotASnapshot) };
     let windows = objects(object.get("windows")).unwrap_or_default();
     if windows.len() > limits::MAX_WINDOWS {
@@ -154,8 +156,6 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     }
     let docks: Vec<Option<&Map<String, Value>>> =
         windows.iter().map(|window| window.get("dock").and_then(Value::as_object)).collect();
-    let mut budget = Budget::default();
-    limits::validate_json(&root, &mut budget)?;
     for workspace in &all {
         limits::validate_workspace(workspace, &mut budget)?;
     }
@@ -502,15 +502,26 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
         .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+    let recorded = text(value, &["workingDirectory", "working_directory"]);
+    let launched = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| text(launch, &["workingDirectory"]));
+    // Claude files a conversation under the folder it started in, and
+    // `claude --resume <id>` finds it only from there. Classic's binding pins
+    // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
+    // follows Claude's later `cd`s. Other harnesses reopen where they worked.
+    let working_directory = if kind == "claude" {
+        binding.filter(|_| matching).and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+    } else {
+        recorded.or(launched)
+    };
     Some(Agent {
         auto_resume,
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
-            .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
 }
 

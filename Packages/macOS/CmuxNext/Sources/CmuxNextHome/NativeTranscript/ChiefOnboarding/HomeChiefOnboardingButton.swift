@@ -47,6 +47,7 @@ final class HomeChiefOnboardingButton: NSView {
     private var onText = NSColor.labelColor
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
+    private var tracking: NSTrackingArea?
 
     init(style: Style, title: String) {
         self.style = style
@@ -168,8 +169,7 @@ final class HomeChiefOnboardingButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

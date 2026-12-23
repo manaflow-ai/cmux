@@ -9,9 +9,19 @@ import { bareReferenceHref } from "../conversation/bareReferenceHref";
 import { GitHubMark } from "../conversation/icons";
 import { UrlChip } from "./LinkChips";
 
-/// `href`: outside a transcript (no chat to ask), the address the caller's own text named for it.
-export function BareReferenceChip({ number, href, text }: { number: number; href?: string; text: string }) {
-  const link = bareReferenceHref(useContext(ReferenceScopeContext), number, href);
+/// `repository` / `href`: outside a transcript (no chat to ask), what it links to (`bareReferenceHref`).
+export function BareReferenceChip({
+  number,
+  repository,
+  href,
+  text,
+}: {
+  number: number;
+  repository?: string;
+  href?: string;
+  text: string;
+}) {
+  const link = bareReferenceHref(useContext(ReferenceScopeContext), number, { repository, href });
   if (!link) return text;
   return (
     <UrlChip href={link} icon={<GitHubMark size={14} className="cv-link__icon cv-link__icon--gh" />}>

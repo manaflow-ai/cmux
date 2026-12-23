@@ -84,10 +84,7 @@ final class AppControl {
         await settings.waitForLoad(atLeast: 1)
         let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
-        let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
-                                          overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
-                                          logsRuns: ControlService.isDebugBuild)
-        actionBudget = budget
+        let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))), overBudget: watchdog.overBudget, sampling: recordsTaskBudgets, logsRuns: ControlService.isDebugBuild); actionBudget = budget
         services.restartControlListener = { [weak service] in try service?.restartListener() }
         registerSyncBarrier(service.router, daemon: services.daemon)
         service.router.register(HistoryControl.methods(services: services))
@@ -98,13 +95,10 @@ final class AppControl {
         service.router.register(ServerReachControl.methods(services: services))
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
-        service.router.register(VideoControl().methods() + FeedbackControl().methods())
+        let feedback = FeedbackControl()
+        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { return try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta) } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.data) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
         let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
-        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) {
-            let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-            return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
-                .map { ($0.socketPath, $0.home.path) }
-        }])
+        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) { AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true), environment: ProcessInfo.processInfo.environment).map { ($0.socketPath, $0.home.path) } }])
         service.router.register(SettingsControl.methods(services: services))
         service.router.register(services.cmuxRemoteActions.controlMethods())
         service.router.register(TerminalLinkOpenControl.methods(services: services, router: service.router))

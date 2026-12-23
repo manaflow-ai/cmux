@@ -179,6 +179,8 @@ impl Hub {
         self.inbox_closed(session);
         // A lane link either end of which closes is retired (`lane_reports.rs`).
         self.lane_retire(&session.id);
+        // Drop the in-memory bridged delivery id cache; if reopened, `delivered_before` rescans the log.
+        super::bridge::forget_delivered_ids(&session.id);
         #[cfg(unix)]
         if let Ok(_spawn) = session.spawn_lock.try_lock() {
             crate::agent::copilot_auth::remove_session(&session.id);
@@ -309,7 +311,7 @@ impl Hub {
             // Tell watchers after local resolution can no longer find it, while the sessions lock
             // still prevents a fixed-ID replacement from publishing first.
             let _ = self.events.send(HubEvent {
-                session_id: session.id.clone(),
+                session_id: session.id_shared.clone(),
                 record: Arc::new(EventRecord {
                     seq: session.read_meta(|m| m.last_seq) + 1,
                     at: now_ms(),

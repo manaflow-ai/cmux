@@ -56,7 +56,7 @@ import { showsChatSnapshot } from "../chatSnapshot/live";
 import { RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
-import { RAIL_SHOWS } from "./railShow";
+import { railShowMenuItems } from "./railShow";
 import { threadMinimapReplies } from "./replies.experiment";
 import { RailShowControl } from "./RailShowControl";
 import { RAIL_SHOW_LABEL } from "./railShowLabels";
@@ -623,6 +623,7 @@ function ThreadMinimapView({
   /// The offset read at a scroll event, placed by that frame's callback without reading layout again.
   /// A placement by the transcript in between (`placed` below) is newer and replaces it.
   const scrollSeenTop = useRef<number | undefined>(undefined);
+  const scrollFrame = useRef<number | undefined>(undefined);
   /// The band's first turn as of the last commit (kept by the older-turns effect below).
   const anchor = useRef<Anchor | undefined>(undefined);
   /// When a commit adds turns above the anchored one, offsets move by how far its prompt did, and
@@ -691,20 +692,25 @@ function ThreadMinimapView({
   // Right side (railSide.ts): the same rail mirrored, `placement.left` in from the right edge (past
   // the VS Code minimap's `reserve`), with strip and card on that side.
   const { side, menu: sideMenu } = useRailSide();
-  // Right-click: what it shows, then which edge. A choice keeping nothing in this chat is offered
-  // disabled (the rail would show every prompt).
+  // Right-click: what it shows (compact: only choices offered in this chat, plus the active one),
+  // then which edge.
   const offered = useMemo(() => railShowsOffered(read.turns, read.ticks), [read.turns, read.ticks]);
+  const showItems = railShowMenuItems(show, offered);
   const menu: ContextMenuItem[] = [
-    ...RAIL_SHOWS.map((each, at) => ({
-      id: `rail-show-${each}`,
-      label: t(RAIL_SHOW_LABEL[each]),
-      checked: show === each,
-      disabled: !offered.has(each),
-      separatorBefore: at === 3 || at === 5 ? true : undefined,
-      onSelect: () => setRailShow(each),
+    ...showItems.map((each) => ({
+      id: `rail-show-${each.show}`,
+      label: t(RAIL_SHOW_LABEL[each.show]),
+      checked: each.checked,
+      disabled: each.disabled,
+      separatorBefore: each.separatorBefore || undefined,
+      onSelect: () => setRailShow(each.show),
     })),
-    ...sideMenu.map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item)),
+    ...sideMenu.map((item, at) => (at === 0 && showItems.length > 0 ? { ...item, separatorBefore: true } : item)),
   ];
+  const closeCardForMenu = () => {
+    setHovered(undefined);
+    dismiss();
+  };
   const placement = useRailPlacement(scroller, width, columnWidth, side);
   const edge = placement.reserve + placement.left;
   const [cardFocus, setCardFocus] = useState(false);
@@ -808,7 +814,7 @@ function ThreadMinimapView({
     const node = scroller.current;
     if (!node) return;
     const place = () => {
-      frame = undefined;
+      scrollFrame.current = undefined;
       const { turns: all, tops, total, viewportHeight: height, onScreen: drawn, sessionId: session } = live.current;
       const top = scrollSeenTop.current ?? layoutScrollTop(node);
       scrollSeenTop.current = undefined;
@@ -832,15 +838,17 @@ function ThreadMinimapView({
     // Capture scrollTop once per frame on the capture-phase scroll event (before bubble-phase
     // virtualizer commits mount new rows and dirty layout), then update the band in rAF without
     // forcing a synchronous layout read inside the animation frame callback.
-    let frame: number | undefined;
     const scrolled = () => {
-      if (frame === undefined) {
+      if (scrollFrame.current === undefined) {
         scrollSeenTop.current = layoutScrollTop(node);
-        frame = requestAnimationFrame(place);
+        scrollFrame.current = requestAnimationFrame(place);
       }
     };
     const moved = () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (scrollFrame.current !== undefined) {
+        cancelAnimationFrame(scrollFrame.current);
+        scrollFrame.current = undefined;
+      }
       scrollSeenTop.current = undefined;
       place();
     };
@@ -850,7 +858,10 @@ function ThreadMinimapView({
     node.addEventListener("scroll", scrolled, { capture: true, passive: true });
     node.addEventListener(MOTION_SCROLL_EVENT, moved);
     return () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (scrollFrame.current !== undefined) {
+        cancelAnimationFrame(scrollFrame.current);
+        scrollFrame.current = undefined;
+      }
       node.removeEventListener("scroll", scrolled, { capture: true });
       node.removeEventListener(MOTION_SCROLL_EVENT, moved);
     };
@@ -902,9 +913,13 @@ function ThreadMinimapView({
       const node = scroller.current;
       if (!node) return;
       const top = settled ?? layoutScrollTop(node);
-      // This placement is newer than the offset a scroll event saved for the coming frame: that frame
-      // places from it, still with no layout read (the transcript calls this on each of its scroll events).
-      scrollSeenTop.current = top;
+      // This placement already updates `domTop` and the band from the transcript's scroll/layout
+      // pass, so cancel any redundant pending rAF `place()` queued by the capture-phase scroll event.
+      if (scrollFrame.current !== undefined) {
+        cancelAnimationFrame(scrollFrame.current);
+        scrollFrame.current = undefined;
+      }
+      scrollSeenTop.current = undefined;
       // The chat's height as this commit laid it out; a token the rail did not render for changed it.
       const layoutNow = sourceNow.current.current?.layout;
       if (layoutNow) live.current.total = layoutNow.totalHeight;
@@ -1558,7 +1573,11 @@ function ThreadMinimapView({
         setHovered(undefined);
         dismiss();
       },
-      (target) => target instanceof Node && strip.current?.contains(target) === true,
+      (target) =>
+        target instanceof Node &&
+        (strip.current?.contains(target) === true ||
+          (card.current?.contains(target) === true &&
+            (card.current.hasAttribute("data-open") || card.current.matches?.(":hover") === true))),
     );
   }, [scroller, readerQuiet, dismiss]);
   useLayoutEffect(() => {
@@ -1665,9 +1684,11 @@ function ThreadMinimapView({
   // The previewed prompt stays lit while the pointer is on its card, as ChatGPT's rail does.
   const active = hovered ?? focused ?? (showCard ? cardRow : undefined);
   /// The band glides only when scroll moves it (threadMinimap.css): a commit changing the active row, hover or scrub (pointer leaving, a key focusing a tick) marks the rail `data-snap` so those rows switch at once. The next render changing none of these (the scroll's next band move) drops the mark and rows glide.
-  const pose = `${active ?? ""}|${hovered !== undefined}|${scrubbing}`;
+  // Also snap across session switches and while hidden under a relaunch snapshot copy so initial
+  // lit-band placement never starts a 120 ms CSS transition that plays right after swap.
+  const pose = `${sessionId ?? ""}|${active ?? ""}|${hovered !== undefined}|${scrubbing}`;
   const committedPose = useRef(pose);
-  const snap = pose !== committedPose.current;
+  const snap = pose !== committedPose.current || showsChatSnapshot();
   useLayoutEffect(() => {
     committedPose.current = pose;
   });
@@ -1758,7 +1779,7 @@ function ThreadMinimapView({
   const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
     showsChatSnapshot() ? { sessionId } : undefined,
   );
-  const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+  const ticksDrawn = (ticksFor !== undefined && ticksFor.sessionId === sessionId) || showsChatSnapshot();
   useEffect(() => {
     if (ticksDrawn) return;
     if (showsChatSnapshot()) {
@@ -1793,7 +1814,11 @@ function ThreadMinimapView({
   const fadeIn = arrival.current?.fade === true;
   useLayoutEffect(() => {
     // Read from prompts and the arm, not view height: a restart's first frame can draw before the view is measured, and must not fade.
-    drawnWithout.current = !shown && (arm !== "compact" || known < MIN_PROMPTS) ? { sessionId } : undefined;
+    // Also require rows to have arrived (and no snapshot copy over the page): a chat still loading its initial rows was never drawn without the rail.
+    drawnWithout.current =
+      !shown && rows.length > 0 && !showsChatSnapshot() && (arm !== "compact" || known < MIN_PROMPTS)
+        ? { sessionId }
+        : undefined;
   });
   useLayoutEffect(() => {
     const went = wasShown.current && !shown;
@@ -1847,7 +1872,7 @@ function ThreadMinimapView({
       }
     >
       {/* Right-clicking the rail (or its narrow-pane strip) moves it to the other edge. */}
-      <ContextMenu items={menu}>
+      <ContextMenu items={menu} onOpen={closeCardForMenu}>
         <span
           ref={strip}
           className="acpmux-minimap__strip"
@@ -1946,15 +1971,7 @@ function ThreadMinimapView({
           }}
         >
           {controlOn && repliesLook !== "ruler" && (
-            <RailShowControl
-              show={show}
-              offered={offered}
-              labels={RAIL_SHOW_LABEL}
-              onOpen={() => {
-                setHovered(undefined);
-                dismiss();
-              }}
-            />
+            <RailShowControl show={show} offered={offered} labels={RAIL_SHOW_LABEL} onOpen={closeCardForMenu} />
           )}
           <ol
             ref={list}

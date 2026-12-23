@@ -44,13 +44,14 @@ export function readAloud(id: string, text: string, paneLanguage?: string): void
   const again = speaking === id;
   // The voice follows the message's script when it is not the pane's (a Japanese reply under an
   // English pane would go to an English voice).
-  const lang = again ? paneLanguage : spokenLanguage(spokenText(text), paneLanguage);
+  const spoken = again ? "" : spokenText(text);
+  const lang = again ? paneLanguage : spokenLanguage(spoken, paneLanguage);
   if (hosted) {
     // Drawn at once; the app's next `readAloud` event is the truth (a refusal clears it).
     set(again ? undefined : id);
     const request = again
       ? callApp("readAloud.stop", {})
-      : callApp("readAloud.speak", { id, text: spokenText(text), ...(lang && { lang }) });
+      : callApp("readAloud.speak", { id, text: spoken, ...(lang && { lang }) });
     void Promise.resolve(request).catch(() => {
       if (!again && speaking === id) set(undefined);
     });
@@ -62,7 +63,7 @@ export function readAloud(id: string, text: string, paneLanguage?: string): void
     set(undefined);
     return;
   }
-  const utterance = new SpeechSynthesisUtterance(spokenText(text));
+  const utterance = new SpeechSynthesisUtterance(spoken);
   if (lang) utterance.lang = lang;
   // A cancelled utterance ends after the next one started: only its own end clears the state.
   utterance.onend = utterance.onerror = () => {
@@ -142,43 +143,100 @@ const SCRIPTS = [
 /// The language to speak `text` in: the pane's `fallback` unless the text's letters are mostly another
 /// script (a Japanese reply read by an English voice is noise). Kana marks Japanese even among Han
 /// characters; a fallback in the same script's family (zh-Hant for Han text) is kept.
+const UNICODE_LETTER = /^\p{L}$/u;
+const FENCED_CODE_RE = /```[\s\S]*?```/g;
+const INLINE_CODE_RE = /`([^`]*)`/g;
+const LINK_OR_IMAGE_RE = /!?\[([^\]]*)\]\([^)]*\)/g;
+const BLOCK_PREFIX_RE = /^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm;
+const EMPHASIS_RE = /(\*{1,3}|_{1,3}|~~)(\S(?:.*?\S)?)\1/g;
+const COLLAPSE_WS_RE = /\s+/g;
+
 export function spokenLanguage(text: string, fallback?: string): string | undefined {
   let letters = 0;
-  const counts = new Map<string, number>();
-  for (const [letter] of text.matchAll(/\p{L}/gu)) {
-    letters++;
-    const script = SCRIPTS.find((candidate) => candidate.pattern.test(letter));
-    if (script) counts.set(script.id, (counts.get(script.id) ?? 0) + 1);
+  // Parallel to SCRIPTS: [kana, hangul, han, cyrillic, arabic, hebrew, thai, greek, devanagari]
+  const counts = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) letters += 1;
+      continue;
+    }
+    if (code >= 0x4e00 && code <= 0x9fff) {
+      letters += 1;
+      counts[2]! += 1;
+      continue;
+    }
+    if (code >= 0xac00 && code <= 0xd7a3) {
+      letters += 1;
+      counts[1]! += 1;
+      continue;
+    }
+    if ((code >= 0x3041 && code <= 0x3096) || (code >= 0x30a1 && code <= 0x30fa)) {
+      letters += 1;
+      counts[0]! += 1;
+      continue;
+    }
+    if (code >= 0x0410 && code <= 0x044f) {
+      letters += 1;
+      counts[3]! += 1;
+      continue;
+    }
+    let ch: string;
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        ch = text.slice(i, i + 2);
+        i += 1;
+      } else {
+        continue;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    } else {
+      ch = text[i]!;
+    }
+    if (!UNICODE_LETTER.test(ch)) continue;
+    letters += 1;
+    for (let s = 0; s < SCRIPTS.length; s += 1) {
+      if (SCRIPTS[s]!.pattern.test(ch)) {
+        counts[s]! += 1;
+        break;
+      }
+    }
   }
   if (!letters) return fallback;
   // Japanese mixes Han with kana, which Chinese has none of, so with enough kana among the CJK letters
   // the Han are Japanese too. A stray quoted kana word in a Chinese sentence is too few to turn it.
-  const kana = counts.get("kana") ?? 0;
-  const han = counts.get("han") ?? 0;
+  const kana = counts[0]!;
+  const han = counts[2]!;
   const japanese = kana > 0 && kana * 5 >= kana + han;
-  if (japanese) counts.set("kana", kana + han);
+  if (japanese) counts[0] = kana + han;
   let best: (typeof SCRIPTS)[number] | undefined;
   let bestCount = 0;
-  for (const script of SCRIPTS) {
-    if (script.id === "han" && japanese) continue;
-    const count = counts.get(script.id) ?? 0;
-    if (count > bestCount) [best, bestCount] = [script, count];
+  for (let s = 0; s < SCRIPTS.length; s += 1) {
+    if (s === 2 && japanese) continue;
+    const count = counts[s]!;
+    if (count > bestCount) {
+      best = SCRIPTS[s]!;
+      bestCount = count;
+    }
   }
   // Under a third of the letters is a quoted word or name, not the message's language.
   if (!best || bestCount * 3 < letters) return fallback;
-  const base = fallback?.split("-")[0]?.toLowerCase();
+  const dash = fallback ? fallback.indexOf("-") : -1;
+  const base = fallback ? (dash < 0 ? fallback : fallback.slice(0, dash)).toLowerCase() : undefined;
   return base && (best.family as readonly string[]).includes(base) ? fallback : best.language;
 }
 
 /// Markdown as it should be heard: link and image text without their addresses, no emphasis or
 /// heading marks, code blocks left out.
 export function spokenText(markdown: string): string {
-  return markdown
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-    .replace(/(\*{1,3}|_{1,3}|~~)(\S(?:.*?\S)?)\1/g, "$2")
-    .replace(/\s+/g, " ")
-    .trim();
+  let out = markdown;
+  if (out.includes("```")) out = out.replace(FENCED_CODE_RE, " ");
+  if (out.includes("`")) out = out.replace(INLINE_CODE_RE, "$1");
+  if (out.includes("](")) out = out.replace(LINK_OR_IMAGE_RE, "$1");
+  out = out.replace(BLOCK_PREFIX_RE, "");
+  if (out.includes("*") || out.includes("_") || out.includes("~~")) out = out.replace(EMPHASIS_RE, "$2");
+  return out.replace(COLLAPSE_WS_RE, " ").trim();
 }

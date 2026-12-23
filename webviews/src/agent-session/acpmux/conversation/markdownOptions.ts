@@ -9,6 +9,7 @@ export type MarkdownOptions = Pick<
   InlineOptions,
   | "linkIcon"
   | "githubRepository"
+  | "allowBareFallback"
   | "overBudget"
   | "commits"
   | "thumbnails"
@@ -28,6 +29,7 @@ export type MarkdownOptions = Pick<
 export function markdownOptions({
   linkIcon,
   githubRepository,
+  allowBareFallback,
   overBudget,
   commits,
   thumbnails,
@@ -45,6 +47,7 @@ export function markdownOptions({
   return {
     linkIcon,
     githubRepository,
+    ...(allowBareFallback === false ? { allowBareFallback } : {}),
     notes: { numbers, anchor: (id) => `${notePrefix}fn-${id}` },
     overBudget,
     ...(started ? { started } : {}),

@@ -55,6 +55,8 @@ env:
 jobs:
   scenes:
     name: ui shells scenes match the tables
+    # A pull request into feat-cmux-next runs ci/steps.d/ui-shells-scenes.toml in the step-table linux job instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read

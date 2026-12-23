@@ -6,6 +6,7 @@ import { noChat, session } from "../../../gallery/fixtures/acpmux";
 import { translateNewTab } from "./strings";
 import { ClosedList } from "./ClosedList";
 import { NewTabScreen } from "./NewTabScreen";
+import { useSteadyRows } from "./useSteadyRows";
 import { pickedFolderPath } from "./launchRows";
 import { newProjectPrompt, takeProjectPreview } from "./newProject";
 import { CloudStartView } from "../CloudStartView";
@@ -726,6 +727,84 @@ test("a page started on the last picked machine sends there, and a machine pick 
       kind: "machine",
       peer: "gpu-box",
     });
+  } finally {
+    if (had) scope.localStorage = before;
+    else delete scope.localStorage;
+  }
+});
+
+test("startMachine fallback updates and clears reactively before user interaction, then yields to an explicit pick", async () => {
+  const asks: unknown[][] = [];
+  const cloudPicks: Array<[unknown, string | null | undefined]> = [];
+  const page = (startMachine?: string) => (
+    <NewTabScreen
+      snapshot={noChat([], { peers: ["build-box", "gpu-box"], peerKinds: { "build-box": "ssh", "gpu-box": "ssh" } })}
+      cwd="/Users/you/src/cmux"
+      startCwd="/Users/you/src/cmux"
+      projects={[{ cwd: "/Users/you/src/cmux", label: "cmux" }]}
+      machineName="This Mac"
+      environments
+      {...(startMachine ? { startMachine } : {})}
+      onCloudMachinePicked={(machine, peer) => cloudPicks.push([machine, peer])}
+      onAsk={(...args) => void asks.push(args)}
+      onOpen={() => {}}
+      onSearch={() => {}}
+      onShell={() => {}}
+      onJump={() => {}}
+      onOpenSession={() => {}}
+      onShowAll={() => {}}
+    />
+  );
+  const had = "localStorage" in scope;
+  const before = scope.localStorage;
+  scope.localStorage = dom!.window.localStorage;
+  dom!.window.localStorage.removeItem("cmux.agentPane.lastNewChatPlace");
+  try {
+    // 1. Initial startMachine preselects build-box without polluting localStorage.
+    await act(async () => root!.render(page("build-box")));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("build-box");
+    expect(dom!.window.localStorage.getItem("cmux.agentPane.lastNewChatPlace")).toBeNull();
+    expect(cloudPicks).toEqual([[undefined, null]]);
+
+    // 2. Live _acpmux/peers changes startMachine to gpu-box before user interaction: page updates.
+    await act(async () => root!.render(page("gpu-box")));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+    expect(cloudPicks).toEqual([
+      [undefined, null],
+      [undefined, null],
+    ]);
+
+    // 3. Re-rendering with the same startMachine does not re-trigger onCloudMachinePicked.
+    await act(async () => root!.render(page("gpu-box")));
+    expect(cloudPicks).toHaveLength(2);
+
+    // 4. Clearing defaultMachine or default peer disconnecting clears back to This Mac.
+    await act(async () => root!.render(page(undefined)));
+    expect(container.querySelector(".nt-location")?.textContent).not.toContain("gpu-box");
+    expect(cloudPicks).toEqual([
+      [undefined, null],
+      [undefined, null],
+      [undefined, undefined],
+    ]);
+
+    // 5. Explicit user pick wins unconditionally over later startMachine changes.
+    await openMachines(container.querySelector<HTMLButtonElement>('[data-kind="computer"] button')!);
+    const gpu = [...document.querySelectorAll<HTMLElement>('.acpmux-env-row[data-kind="ssh"]')].find((row) =>
+      row.textContent?.includes("gpu-box"),
+    );
+    expect(gpu).toBeTruthy();
+    await act(async () => gpu!.click());
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+
+    await act(async () => root!.render(page("build-box")));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+    await act(async () => root!.render(page(undefined)));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+
+    await typePrompt("run tests");
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+    expect(asks).toHaveLength(1);
+    expect(asks[0]?.[6]).toEqual({ peer: "gpu-box" });
   } finally {
     if (had) scope.localStorage = before;
     else delete scope.localStorage;
@@ -3597,4 +3676,57 @@ test("the page reports the project it shows, and each project picked after", asy
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-location .acpmux-location-button")!.click());
   await clickProjectOption("web");
   expect(shown.at(-1)).toBe("/Users/you/src/web");
+});
+
+test("useSteadyRows commits query changes in a single render per keystroke without a synchronous second layout render", async () => {
+  type Row = { key: string };
+  let renders = 0;
+  let lastShown: readonly Row[] = [];
+  function Harness({ query, rows }: { query: string; rows: readonly Row[] }) {
+    renders += 1;
+    lastShown = useSteadyRows(rows, query, (row) => row.key, undefined);
+    return <div>{lastShown.map((row) => row.key).join(",")}</div>;
+  }
+
+  await act(async () => {
+    root!.render(<Harness query="a" rows={[{ key: "ask" }, { key: "search" }]} />);
+  });
+  const afterMount = renders;
+  expect(lastShown.map((row) => row.key)).toEqual(["ask", "search"]);
+
+  // Each keystroke (query change) must render exactly once, never twice via a layout-effect setState.
+  for (const query of ["ap", "app", "appl", "apple"]) {
+    const before = renders;
+    await act(async () => {
+      root!.render(<Harness query={query} rows={[{ key: "ask" }, { key: `row:${query}` }]} />);
+    });
+    expect(renders - before).toBe(1);
+    expect(lastShown.map((row) => row.key)).toEqual(["ask", `row:${query}`]);
+  }
+  expect(afterMount).toBe(1);
+
+  // When query stays the same and a source drops a row, it is still held steady.
+  await act(async () => {
+    root!.render(<Harness query="apple" rows={[{ key: "ask" }]} />);
+  });
+  expect(lastShown.map((row) => row.key)).toEqual(["ask", "row:apple"]);
+});
+
+test("rapid typing followed immediately by Enter submits the live text and opens top URL match accurately", async () => {
+  const opened: string[] = [];
+  const asks: unknown[][] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={noChat()}
+        onOpen={(url) => void opened.push(url)}
+        onAsk={(...args) => asks.push(args)}
+      />,
+    );
+  });
+  const field = await typePrompt("https://github.com/manaflow-ai/cmux");
+  await press(field, "Enter");
+  expect(opened).toEqual(["https://github.com/manaflow-ai/cmux"]);
+  expect(asks).toEqual([]);
 });

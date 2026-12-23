@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 public import Observation
 
 /// The state of one Memory Inspector tab: the Chief's view, the line a

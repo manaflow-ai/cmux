@@ -47,6 +47,8 @@ struct ClassicMigrationTests {
         var home: ClassicTestHome { ClassicTestHome(root: root) }
         var session: URL { home.session() }
         var settingsImportCalls = 0
+        /// The daemon's login shell.
+        var shell = "/bin/sh"
         /// The app's bundle id, which names the migration's folder (set at launch).
         var bundleID = "com.cmuxterm.app.next"
         var migration: URL { home.migration(bundleID) }
@@ -89,7 +91,7 @@ struct ClassicMigrationTests {
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: "cn-migrate-\(UUID().uuidString.prefix(8).lowercased())",
                                  stateDirectory: mac.root.appendingPathComponent(state), installKey: key),
-            environment: { [home = mac.home] in home.daemonEnvironment() })
+            environment: { [home = mac.home, shell = mac.shell] in home.daemonEnvironment(shell: shell) })
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -215,12 +217,18 @@ struct ClassicMigrationTests {
         _ = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
             await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
+            let interrupted = try mac.readLedger()
+            #expect(interrupted.state == "inProgress")
             let names = Self.read(services).names
             for name in Self.classicNames { #expect(names.filter { $0 == name }.count == 1) }
 
             services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
             let retried = try await Self.relaunch(services)
             #expect(mac.settingsImportCalls == 1 && retried.opened.isEmpty)
+            let completed = try mac.readLedger()
+            #expect(completed.state == "completed")
+            let next = try await Self.relaunch(services)
+            #expect(next.opened.isEmpty && mac.settingsImportCalls == 1)
             #expect(Self.read(services).names.sorted() == names.sorted())
         }
     }
@@ -289,10 +297,12 @@ struct ClassicMigrationTests {
             let again = try await Self.relaunch(services)
             #expect(again.opened.isEmpty, "\(again)")
             await services.placementsSettled()
-            shownAfter = services.windows.active?.state.workspaceID
+            // Their own window, by id: with no window ordered in, `active` is the one made last, classic's second.
+            let mine = window.flatMap { services.windows.states[$0] }
+            shownAfter = mine?.workspaceID
             ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
             // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
-            if let state = services.windows.active?.state, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
+            if let state = mine, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
                 let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
                 order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
                     .flatMap(\.nodes).flatMap { node -> [String] in
@@ -314,7 +324,7 @@ struct ClassicMigrationTests {
     }
 
     /// Relaunching makes nothing again, and Import Workspaces from Classic
-    /// cmux says every workspace is already here instead of duplicating them.
+    /// cmux says what stayed in classic instead of duplicating the rest.
     @Test func aRelaunchAndTheActionMakeNoDuplicates() async throws {
         let mac = try Mac()
         var first: [String] = []
@@ -330,8 +340,8 @@ struct ClassicMigrationTests {
         // Classic's workspaces, each once (the launch's empty New Tab page may close meanwhile).
         let classic = { (names: [String]) in names.filter(Self.classicNames.contains).sorted() }
         #expect(classic(tree.names) == classic(first) && classic(first) == Self.classicNames.sorted(), "\(first) then \(tree.names)")
-        // The Cloud VM workspace still stays in classic, and the toast still says so.
-        #expect(tree.notice?.hasPrefix(ClassicImportStrings.allHere) == true, "\(tree.notice ?? "no toast")")
+        // The Cloud VM workspace still stays in classic, so the toast says that, not that every workspace is here (#87544).
+        #expect(tree.notice == ClassicImportStrings.cloudVMsStay, "\(tree.notice ?? "no toast")")
     }
 
     /// What the cmux Classic card's runs reported.
@@ -381,8 +391,9 @@ struct ClassicMigrationTests {
     }
 
     /// Downgrade to classic, which makes a workspace in the Backend group and
-    /// renames one that already came over, then upgrade again: only the new
-    /// workspace comes over, into the same group; the rename is not merged.
+    /// renames one that already came over, then upgrade again: the launch imports
+    /// once per install (#86353), so it brings nothing, and Import Workspaces from Classic cmux
+    /// brings only the new workspace, into the same group; the rename is not merged.
     @Test func aReUpgradeMergesOnlyWhatClassicMadeMeanwhile() async throws {
         let mac = try Mac()
         let tree = try await launch(mac) { services in
@@ -405,8 +416,10 @@ struct ClassicMigrationTests {
                 windows[0]["tabManager"] = manager
                 root["windows"] = windows
             }
-            let merge = try await Self.relaunch(services)
-            #expect(merge.decision == .merge && merge.opened.count == 1, "\(merge)")
+            let launch = try await Self.relaunch(services)
+            #expect(launch.decision == .skip("already_migrated") && launch.opened.isEmpty, "\(launch)")
+            let merge = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.manual) { _ in .accepted }
+            #expect(merge.opened.count == 1, "\(merge)")
             // The new workspace's group lands with the daemon's next events, after the run returns.
             let deadline = ContinuousClock.now + .seconds(5)
             while Self.read(services).groups["made while downgraded"] == nil, ContinuousClock.now < deadline {
@@ -435,6 +448,26 @@ struct ClassicMigrationTests {
         #expect(tree.names.filter { $0 == "pinned one" }.count == 1, "\(tree.names)")
         let resumed = try mac.readLedger()
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
+    }
+
+    /// A terminal whose shell ends at once (a broken login file) costs its own tab, never the workspace: the import
+    /// used to fail on the changed layout and leave the workspace half made, and the next launch closed it, ending
+    /// whatever the person had started in it since.
+    @Test func aTerminalThatExitsWhileImportingLeavesNothingForTheNextLaunchToClose() async throws {
+        let mac = try Mac()
+        let shell = mac.root.appendingPathComponent("shell")
+        try Data("#!/bin/sh\ncase \"$PWD\" in */proj/api/logs) exit 0;; esac\nexec /bin/sh \"$@\"\n".utf8).write(to: shell)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        mac.shell = shell.path
+        let tree = try await launch(mac) { services in
+            let before = Set(services.daemon.store.workspaces.map(\.id))
+            let again = try await Self.relaunch(services)
+            #expect(again.opened.isEmpty && again.decision != .resume, "\(again)")
+            #expect(before.isSubset(of: Set(services.daemon.store.workspaces.map(\.id))))
+        }
+        #expect(tree.names.contains("split api"), "\(tree.names)")
+        let ledger = try mac.readLedger()
+        #expect(ledger.state == "completed" && !ledger.workspaces.values.contains { $0.stage == "created" }, "\(ledger)")
     }
 
     /// The launch's import failing (here the daemon refuses an app it cannot verify, as it refused an ad-hoc signed

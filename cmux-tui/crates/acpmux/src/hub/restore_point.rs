@@ -22,7 +22,9 @@
 use super::*;
 
 /// The point's format. Another one is not read: the load reads the whole log and saves this one.
-const VERSION: u32 = 1;
+// Older points could split a steer request from its late refusal.
+// Rebuild those once from the durable journal.
+const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

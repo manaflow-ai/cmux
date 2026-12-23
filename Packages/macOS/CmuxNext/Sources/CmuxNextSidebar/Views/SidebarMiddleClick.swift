@@ -5,6 +5,7 @@ import AppKit
 struct SidebarPress {
     var key: SidebarRowKey
     var point: NSPoint
+    var downTimestamp: TimeInterval = 0
     var deferredClick: WorkspaceID?
     /// A plain press on a workspace row with `sidebar.multiView` on: it navigates only if the button comes up on
     /// the same row without a drag.

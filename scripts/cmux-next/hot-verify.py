@@ -132,6 +132,7 @@ import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
+import hot_verify_baseline_cache as baseline_cache  # noqa: E402
 from bench_launch import control_socket_for_pid  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
@@ -173,14 +174,59 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
 RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
-# A head's webviews checkout for a dev server: everything but the large folders no bundle imports,
-# then the inputs web-bundle-key.py names outside them.
-# cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
-# cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
-# crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
-# protocol:codegen exited with code 1"). Cost: +236 MB on a 784 MB tree, 4.6 s build. That keeps the crate
-# bun install builds to wasm too (gen-github-refs-wasm.mjs; seed_github_refs_wasm, cmux#79858).
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"]
+# A head's webviews checkout for a dev server: an explicit allowlist of root files and the paths
+# webviews' install, generators, Vite dev server, gallery host, and seed_github_refs_wasm read,
+# plus any extra inputs web-bundle-key.py --inputs discovers at the head.
+# Previously ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"] checked out
+# ~81,873 blobs (Packages/, cmux-tui/, scripts/, tests/, docs/, backend/, ...), causing cold
+# cold blobless clones to spend 11+ minutes fetching 72,877 missing blobs on a web look.
+# gen-github-refs-wasm.mjs builds cmux-github-refs standalone (cmux#79487), and seed_github_refs_wasm
+# builds it standalone for pre-#79487 commits, so only cmux-tui's manifest/toolchain, cmux-github-refs,
+# and the protocol specs are needed (12 files instead of ~19,377).
+WEB_SPARSE = [
+    "/*",
+    "!/*/",
+    "/webviews/",
+    "!/webviews/test/",
+    "!/webviews/bench/",
+    "!/webviews/shots/",
+    "!/webviews/src/**/*.test.*",
+    "!/webviews/src/**/*.spec.*",
+    "!/webviews/src/**/*.bench.*",
+    "/schemas/",
+    "/config/",
+    "/clients/",
+    "/Resources/markdown-viewer/",
+    "/Resources/cmux-themes/",
+    "/Resources/ghostty/themes/",
+    "/Resources/theme-files/",
+    "/examples/",
+    "/release-notes/next/highlights/",
+    "/first-party-apps/*/preview/",
+    "/design/icons/",
+    "/scripts/lib/",
+    "/scripts/build-webviews-app.sh",
+    "/scripts/check-webviews-bun-version.sh",
+    "/scripts/webviews_bun_version.py",
+    "/scripts/cmux-next/build-agent-pane-web.sh",
+    "/scripts/cmux-next/build-agent-activity-web.sh",
+    "/scripts/cmux-next/build-pages-web.sh",
+    "/scripts/cmux-next/build-optchat-inspector-web.sh",
+    "/scripts/cmux-next/build-web-bundles.sh",
+    "/scripts/cmux-next/web-bundle-key.py",
+    "/cmux-tui/Cargo.toml",
+    "/cmux-tui/rust-toolchain.toml",
+    "/cmux-tui/crates/cmux-github-refs/",
+    "/cmux-tui/crates/acpmux/spec/",
+    "/cmux-tui/crates/cmux-pane-protocol/spec/",
+    "/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/",
+    "/Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+    "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+    "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/",
+    "/Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/",
+    "/web/data/model-catalog/",
+    "/web/services/upstreamError.ts",
+]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -2303,21 +2349,24 @@ def kit_launch_args(env: dict) -> list[str]:
     return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
-def host_world_launch_args(state_path: str | None) -> list[str]:
-    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON."""
-    if not state_path:
-        return []
-    try:
-        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    raw = data.get("host_world_env") if isinstance(data, dict) else None
-    if not isinstance(raw, dict):
-        return []
+def host_world_launch_args(state_path: str | None = None, host_world_env: dict | None = None) -> list[str]:
+    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON
+    or a compiled Host-World flow's `host_world_env` mapping."""
+    merged: dict[str, object] = {}
+    if state_path:
+        try:
+            data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        raw = data.get("host_world_env") if isinstance(data, dict) else None
+        if isinstance(raw, dict):
+            merged.update(raw)
+    if isinstance(host_world_env, dict):
+        merged.update(host_world_env)
     out: list[str] = []
-    for key in sorted(raw):
+    for key in sorted(merged):
         if isinstance(key, str) and key.startswith(("CMUX_HOST_WORLD_", "CMUX_UI_PROOF_")):
-            val = raw[key]
+            val = merged[key]
             if isinstance(val, (str, int, float, bool)):
                 out.extend(["--env", f"{key}={val}"])
     return out
@@ -2625,12 +2674,34 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
     if done.returncode != 0:
         raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
     named = done.stdout.split()
-    extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
+    extra = web_sparse_extra(named)
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
     missing_inputs(tree, named)
     seed_github_refs_wasm(tree)
     return tree
+
+
+def web_sparse_extra(named: list[str]) -> list[str]:
+    """Extra non-cone sparse patterns from web-bundle-key.py --inputs not already in WEB_SPARSE.
+    Skips bare `webviews` so appending it never undoes WEB_SPARSE's !/webviews/test/ exclusions,
+    and keeps `:(glob)...` patterns so globbed inputs outside WEB_SPARSE are checked out too."""
+    existing = set(WEB_SPARSE)
+    extra: list[str] = []
+    for raw in named:
+        if raw.startswith(":(glob)"):
+            path = raw.removeprefix(":(glob)").strip("/")
+        elif raw.startswith(":"):
+            continue
+        else:
+            path = raw.strip("/")
+        if not path or path == "webviews":
+            continue
+        pattern = f"/{path}"
+        if pattern in existing or f"{pattern}/" in existing or pattern in extra:
+            continue
+        extra.append(pattern)
+    return extra
 
 
 def missing_inputs(tree: Path, named: list[str]) -> None:
@@ -3297,17 +3368,29 @@ def provision_zig(src_tree: Path, run=None) -> float:
     return round(time.monotonic() - started, 3)
 
 
+def _cargo_build_env() -> dict[str, str]:
+    lib_dir = str(Path(__file__).resolve().parents[1] / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    try:
+        import rust_cache_env
+        return rust_cache_env.apply_rust_cache_env(os.environ)
+    except Exception:
+        return dict(os.environ)
+
+
 def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
     """cmux-tui built here with cargo. A build that stops for want of the pinned Zig installs it (provision_zig) and
     builds once more, so a person's first rust app try on a fresh Mac does not end at "install Zig". Returns the
     binary and the seconds the Zig install took (None when none was needed)."""
     run = run or subprocess.run
     argv = ["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"]
-    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    env = _cargo_build_env()
+    done = run(argv, cwd=src_tree / "cmux-tui", env=env, capture_output=True, text=True, timeout=3600)
     zig_s = None
     if done.returncode != 0 and zig_pin_unmet(done.stderr):
         zig_s = provision_zig(src_tree, run=run)
-        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+        done = run(argv, cwd=src_tree / "cmux-tui", env=env, capture_output=True, text=True, timeout=3600)
     if done.returncode != 0:
         raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
     return src_tree / "cmux-tui/target/release/cmux-tui", zig_s
@@ -3972,13 +4055,78 @@ def broken_flows(changed: list) -> list[str]:
     return out
 
 
+BUILTIN_RUN_STEP_KINDS = frozenset({"action", "rpc", "cmux", "wait", "shot", "waitFor"})
+HOST_WORLD_PATH_MIN_SCORE = 10
+
+
+def _load_ui_proof_suites():
+    """Import sibling ui_proof_suites.py on demand; returns None when absent in sparse/exported checkouts."""
+    mod = sys.modules.get("ui_proof_suites")
+    if mod is not None:
+        return mod
+    script = HERE / "ui_proof_suites.py"
+    if not script.is_file():
+        return None
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import ui_proof_suites as loaded  # noqa: E402
+        return loaded
+    except Exception:  # noqa: BLE001 - optional in sparse checkouts
+        return None
+
+
+def select_host_world_suite(changed, *, suite_name: str | None = None):
+    """Pick a Host-World scenario suite (via ui_proof_suites.plan_suites) by explicit --suite NAME or path triggers.
+
+    Returns (module, suite_dict, selected_entry) or (None, None, None). Explicit unknown --suite raises Usage."""
+    mod = _load_ui_proof_suites()
+    if suite_name:
+        if mod is None:
+            raise Usage(f"--suite {suite_name}: scripts/cmux-next/ui_proof_suites.py is not available")
+        try:
+            suites = mod.load_suites()
+        except Exception as error:  # noqa: BLE001
+            raise Usage(f"--suite {suite_name}: could not load Host-World suites: {error}") from None
+        plan = mod.plan_suites(suites, list(changed or []), cli_suites=[suite_name], max_suites=1)
+        if plan.get("unknown_suites"):
+            avail = ", ".join(s["name"] for s in suites)
+            raise Usage(f"--suite {suite_name}: unknown Host-World suite (available: {avail})")
+        selected = next((s for s in (plan.get("selected") or []) if s.get("name") == suite_name), None)
+        by_name = {s["name"]: s for s in suites}
+        if selected is None or suite_name not in by_name:
+            raise Usage(f"--suite {suite_name}: suite could not be selected")
+        return mod, by_name[suite_name], selected
+
+    changed_list = list(changed or [])
+    if mod is None or not changed_list:
+        return None, None, None
+    try:
+        suites = mod.load_suites()
+        plan = mod.plan_suites(suites, changed_list, max_suites=1)
+    except Exception:  # noqa: BLE001 - advisory selector must never crash planning
+        return None, None, None
+    selected_list = plan.get("selected") or []
+    if not selected_list:
+        return None, None, None
+    top = selected_list[0]
+    if int(top.get("score") or 0) < HOST_WORLD_PATH_MIN_SCORE or not top.get("matched_paths"):
+        return None, None, None
+    by_name = {s["name"]: s for s in suites}
+    suite = by_name.get(top.get("name"))
+    if suite is None:
+        return None, None, None
+    return mod, suite, top
+
+
 def planned_flow(changed) -> str | None:
-    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk. A broken flow file
-    the change touches (broken_flows) fails the plan with look_flow's own words (Usage): cmux#81349 (2026-12-13)
-    added look-flows/annotation-scroll.json with clicks no `look` step waited for or read back
-    (look_flow.click_problems); this returned None, the plan read flow:null with no reason, the client queued the
-    generic walk, and the PR merged at 05:40Z with its declared flow never run. A broken flow the change does not
-    touch stays the generic walk (choose_flow names it in the receipt), so one bad file does not stop every plan."""
+    """The name of the flow CHANGED's paths pick (look_flow.select, else a path-matched Host-World suite from
+    ui_proof_suites.plan_suites), None for the generic walk. A broken flow file the change touches (broken_flows)
+    fails the plan with look_flow's own words (Usage): cmux#81349 (2026-12-13) added look-flows/annotation-scroll.json
+    with clicks no `look` step waited for or read back (look_flow.click_problems); this returned None, the plan read
+    flow:null with no reason, the client queued the generic walk, and the PR merged at 05:40Z with its declared flow
+    never run. A broken flow the change does not touch stays the generic walk (choose_flow names it in the receipt),
+    so one bad file does not stop every plan."""
     changed = list(changed or [])
     try:
         flow, _ = look_flow.select(look_flow.load_flows(), changed)
@@ -3989,7 +4137,15 @@ def planned_flow(changed) -> str | None:
                         "(scripts/cmux-next/look_flow.py says what a flow needs); a broken flow is never dropped "
                         "for the generic walk") from None
         return None
-    return flow["name"] if flow else None
+    if flow:
+        return flow["name"]
+    mod, suite, hw_selected = select_host_world_suite(changed)
+    if suite is not None and hw_selected is not None:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        if not mod.unsupported_native_actions([*(compiled.get("steps") or []), *(compiled.get("cleanup") or [])]):
+            return hw_selected["name"]
+    return None
 
 
 def planned_flow_steps(name: str | None) -> list:
@@ -3999,8 +4155,26 @@ def planned_flow_steps(name: str | None) -> list:
     try:
         flows = look_flow.load_flows()
     except look_flow.FlowError:
+        flows = []
+    found = next((list(f.get("steps") or []) for f in flows if f.get("name") == name), None)
+    if found is not None:
+        return found
+    mod = _load_ui_proof_suites()
+    if mod is None:
         return []
-    return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
+    try:
+        suites = mod.load_suites()
+    except Exception:  # noqa: BLE001
+        return []
+    suite = next((s for s in suites if s.get("name") == name), None)
+    if suite is None:
+        return []
+    try:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        return list(compiled.get("steps") or [])
+    except Exception:  # noqa: BLE001
+        return list(suite.get("steps") or [])
 
 
 def planned_galleries(repo: Path, changed: list[str]) -> list[str]:
@@ -4056,11 +4230,120 @@ def state_flow(path: str, steps: list, kit) -> dict | None:
     return {"name": "state", "steps": kept, **({"cleanup": cleanup} if isinstance(cleanup, list) and cleanup else {})}
 
 
+def _compile_host_world_suite(mod, suite: dict, selected_entry: dict, kit, scratch: Path, info: dict, *,
+                              explicit: bool = False):
+    """Materialize a Host-World suite's deterministic fixture, compile its flow.json, and validate against kit."""
+    suite_name = suite["name"]
+    matched_paths = list(selected_entry.get("matched_paths") or [])
+    hw_dir = scratch / "host-world" / suite_name
+    try:
+        fixture_manifest = mod.materialize_fixture(suite, hw_dir)
+        compiled = mod.suite_to_flow(suite, fixture_manifest)
+        flow_path = hw_dir / "flow.json"
+        flow_path.write_text(json.dumps(compiled, indent=2) + "\n", encoding="utf-8")
+    except Exception as error:  # noqa: BLE001 - fall back cleanly instead of crashing look
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["errors"].append(f"host-world suite {suite_name}: {str(error)[:300]}")
+        return None, load_steps(None, kit), info
+
+    hw_meta = {
+        "suite": suite_name,
+        "title": suite.get("title", suite_name),
+        "fixture_id": fixture_manifest.get("fixture_id"),
+        "fixture_digest": fixture_manifest.get("digest_sha256"),
+        "backend": suite.get("backend", "host-world-native"),
+        "fps": int(compiled.get("fps") or 120),
+        "flow_path": str(flow_path),
+        "explicit": bool(explicit),
+    }
+    raw_steps = list(compiled.get("steps") or [])
+    cleanup = list(compiled.get("cleanup") or [])
+    unsupported = mod.unsupported_native_actions([*raw_steps, *cleanup]) if hasattr(mod, "unsupported_native_actions") else []
+    if unsupported:
+        reason = ", ".join(unsupported)
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["steps_source"] = (f"generic walk: host-world suite {suite_name} uses conceptual actions "
+                                f"not supported natively ({reason})")
+        info["host_world_skipped"] = f"conceptual actions not supported natively ({reason})"
+        return None, load_steps(None, kit), info
+    if kit is None:
+        kit_kinds = sorted({
+            *(compiled.get("kit_step_kinds") or []),
+            *{
+                next((k for k in step if k not in ("name", "record")), "?")
+                for step in raw_steps
+                if isinstance(step, dict)
+            } - BUILTIN_RUN_STEP_KINDS,
+        })
+        if kit_kinds or cleanup:
+            reason = ", ".join(kit_kinds) if kit_kinds else "cleanup"
+            info["name"], info["matched_paths"] = suite_name, matched_paths
+            info["steps_source"] = (f"generic walk: host-world suite {suite_name} needs the capture kit for its "
+                                    f"{reason} steps")
+            info["host_world_skipped"] = f"needs capture kit ({reason})"
+            return None, load_steps(None, kit), info
+        info.update(
+            name=suite_name,
+            matched_paths=matched_paths,
+            steps_source=f"--suite {suite_name}" if explicit else f"ui-proof-suites/{suite_name}.json",
+            host_world=hw_meta,
+        )
+        return None, raw_steps, info
+
+    try:
+        steps = kit.validate({"steps": raw_steps})
+    except (ValueError, KeyError, TypeError) as error:
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["errors"].append(f"host-world suite {suite_name}: the capture kit refused its steps: {str(error)[:300]}")
+        return None, load_steps(None, kit), info
+
+    flow = {
+        "name": suite_name,
+        "suite": suite_name,
+        "title": compiled.get("title", suite_name),
+        "why": compiled.get("why", ""),
+        "backend": compiled.get("backend", "host-world-native"),
+        "fps": int(compiled.get("fps") or 120),
+        "compare": bool(compiled.get("compare", True)),
+        "host_world_env": dict(compiled.get("host_world_env") or {}),
+        "steps": steps,
+        **({"cleanup": cleanup} if cleanup else {}),
+    }
+    info.update(
+        name=suite_name,
+        matched_paths=matched_paths,
+        steps_source=f"--suite {suite_name}" if explicit else f"ui-proof-suites/{suite_name}.json",
+        host_world=hw_meta,
+    )
+    return flow, steps, info
+
+
+def _state_host_world_meta(state_path: str) -> dict | None:
+    """Extract Host-World metadata when --state points directly at a compiled `cmux.host-world-flow.v1` JSON."""
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != "cmux.host-world-flow.v1" or not data.get("suite"):
+        return None
+    env = data.get("host_world_env") if isinstance(data.get("host_world_env"), dict) else {}
+    return {
+        "suite": str(data["suite"]),
+        "title": str(data.get("title") or data["suite"]),
+        "fixture_digest": env.get("CMUX_HOST_WORLD_DIGEST"),
+        "backend": str(data.get("backend") or "host-world-native"),
+        "fps": int(data.get("fps") or 120),
+        "flow_path": str(Path(state_path).resolve()),
+        "explicit": True,
+    }
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
-    {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
-    change touches (look_flow.select); else the generic walk. A broken flow file, or a flow the capture kit's
-    validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
+    {name, matched_paths, steps_source, gif, errors, host_world?}. --state's steps win; else explicit --suite NAME;
+    else the legacy look-flow whose paths match what the change touches (look_flow.select); else a path-matched
+    Host-World scenario suite (ui_proof_suites.plan_suites); else the generic walk. A broken flow file, or a flow the
+    capture kit's validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
     info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
     if args.state:
         info["steps_source"] = "--state"
@@ -4068,14 +4351,27 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
         flow = state_flow(args.state, steps, kit)
         if flow is not None:
             info.update(name=flow["name"], steps_source="--state, before and after")
+        hw_meta = _state_host_world_meta(args.state)
+        if hw_meta is not None:
+            info["host_world"] = hw_meta
         return flow, (flow["steps"] if flow else steps), info
+
+    explicit_suite = getattr(args, "suite", None)
+    if explicit_suite:
+        mod, suite, selected = select_host_world_suite(list(planned.get("changed") or []), suite_name=explicit_suite)
+        return _compile_host_world_suite(mod, suite, selected, kit, scratch, info, explicit=True)
+
     try:
         flows = look_flow.load_flows()
     except look_flow.FlowError as error:
         info["errors"].append(f"look-flows: {error}")
         return None, load_steps(None, kit), info
-    flow, paths = look_flow.select(flows, list(planned.get("changed") or []))
+    changed = list(planned.get("changed") or [])
+    flow, paths = look_flow.select(flows, changed)
     if flow is None:
+        mod, suite, selected = select_host_world_suite(changed)
+        if suite is not None and selected is not None:
+            return _compile_host_world_suite(mod, suite, selected, kit, scratch, info, explicit=False)
         return None, load_steps(None, kit), info
     steps = look_flow.materialize(flow["steps"], scratch / "look-fixture.png")
     if kit is None:
@@ -4453,6 +4749,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         shutil.rmtree(scratch, ignore_errors=True)
         raise Usage(refused)
     receipt["flow"] = flow_info
+    if isinstance(flow_info.get("host_world"), dict):
+        receipt["host_world"] = flow_info["host_world"]
     route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned),
                                                registry=head_registry(repo, planned))
     refused = unreached_refusal(receipt["route"])
@@ -4485,10 +4783,17 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     pending_gifs: list[tuple[str, Path, Path]] = []
     gif_pool: concurrent.futures.ThreadPoolExecutor | None = None
     gif_futures: list[tuple[str, concurrent.futures.Future]] = []
+    bc_cache: baseline_cache.BaselineCache | None = None
+    bc_key: baseline_cache.BaselineCacheKey | None = None
+    before_cache_stored = False
+    bc_telemetry: dict = {}
 
     def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
         """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
-        if not getattr(args, "reuse_side", False) or kit is not None or built_app is not None:
+        hw_flow_path = (flow_info.get("host_world") or {}).get("flow_path") if isinstance(flow_info, dict) else None
+        hw_env = (flow or {}).get("host_world_env") if isinstance(flow, dict) else None
+        if (not getattr(args, "reuse_side", False) or kit is not None or built_app is not None
+                or bool(host_world_launch_args(args.state or hw_flow_path, hw_env))):
             return None
         if planned.get("ffi_baseline") or "rust" in (planned.get("layers") or []):
             return None
@@ -4550,7 +4855,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
         launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
-        hw_args = host_world_launch_args(args.state)
+        hw_flow_path = (flow_info.get("host_world") or {}).get("flow_path") if isinstance(flow_info, dict) else None
+        hw_env = (flow or {}).get("host_world_env") if isinstance(flow, dict) else None
+        hw_args = host_world_launch_args(args.state or hw_flow_path, hw_env)
         if hw_args:
             cut = launch_args.index("--") if "--" in launch_args else len(launch_args)
             launch_args = [*launch_args[:cut], *hw_args, *launch_args[cut:]]
@@ -4590,36 +4897,210 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
             look_web_prefetch = LookWebPrefetch(planned)
-        with phases("side"):
-            pid, sock, repaint = copy_of(the_app)
-        before_ok = True
-        with phases("before"):
+
+        nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
+        app_version = str((receipt.get("app") or {}).get("version") or "")
+        paired_shot_names = [str(s["shot"]) for s in steps if isinstance(s, dict) and s.get("shot")] if paired else []
+        want_flow_video = bool(flow is not None and not args.no_video)
+        bc_bypass = baseline_cache.bypass_reason(
+            nightly_sha=nightly_sha_raw,
+            fresh_before=bool(getattr(args, "fresh_before", False)),
+            readback=bool(getattr(args, "readback", False)),
+            ffi_baseline=bool(planned.get("ffi_baseline")),
+            custom_base=bool(planned.get("custom_base")),
+        )
+        state_sha = ""
+        if bc_bypass is None and args.state:
             try:
-                if route_steps:
-                    arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
-                if paired:
-                    receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
-                theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
-            except LookError as error:
-                if built_app is None:
-                    raise
-                # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
-                # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
-                # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
-                before_ok = False
-                # A pair showing one theme twice is gone already (theme_pair): never posted as before.
-                receipt["before_skipped"] = str(error)[:600]
-                receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
-                log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
+                state_sha = baseline_cache.file_sha256(Path(args.state))
+            except OSError:
+                bc_bypass = "unreadable-state"
+        bc_cache: baseline_cache.BaselineCache | None = None
+        bc_key: baseline_cache.BaselineCacheKey | None = None
+        before_cached = False
+        before_cache_stored = False
+        bc_telemetry: dict = {
+            "enabled": baseline_cache.cache_enabled() and bc_bypass not in ("disabled", "fresh-before"),
+            "hit": False,
+            "stored": False,
+            "bypass_reason": bc_bypass,
+            "key": None,
+            "nightly_sha": nightly_sha_raw,
+            "saved_before_run": False,
+            "skipped_before_app_launch": False,
+        }
+        if bc_bypass is None:
+            hw_meta = flow_info.get("host_world") if isinstance(flow_info.get("host_world"), dict) else {}
+            geom = baseline_cache.detect_display_geometry(main_display_points_fn=main_display_points)
+            bc_key = baseline_cache.build_cache_key(
+                nightly_sha=nightly_sha_raw,
+                app_version=app_version,
+                flow_id=flow.get("name") if isinstance(flow, dict) else None,
+                suite_name=hw_meta.get("suite"),
+                fixture_digest=hw_meta.get("fixture_digest"),
+                route_id=receipt["route"].get("id"),
+                route_steps=route_steps,
+                paired=paired,
+                paired_steps=steps if paired else (),
+                flow_steps=steps if flow is not None else (),
+                flow_cleanup=(flow.get("cleanup") or ()) if isinstance(flow, dict) else (),
+                want_flow_video=want_flow_video,
+                kit_mode=kit is not None,
+                state_sha=state_sha,
+                engine=engine,
+                theme_mode="light+dark",
+                themes=THEMES,
+                display_scale=geom["display_scale"],
+                display_points=geom["display_points"],
+                window_size=geom["window_size"],
+            )
+            bc_cache = baseline_cache.BaselineCache()
+            with phases("baseline-cache"):
+                restored = bc_cache.restore(
+                    bc_key,
+                    out,
+                    expected_paired_shots=paired_shot_names,
+                    flow_active=flow is not None,
+                    want_flow_video=want_flow_video,
+                )
+            bc_telemetry["key"] = bc_key.key
+            bc_telemetry["nightly_sha"] = bc_key.nightly_sha
+            if restored.hit:
+                before_cached = True
+                meta = restored.metadata
+                if route_steps and isinstance(meta.get("route_before_pass"), dict):
+                    receipt["route"].setdefault("passes", []).append(dict(meta["route_before_pass"]))
+                    receipt["route"]["arrived"] = all(p.get("ok") for p in receipt["route"]["passes"])
+                if paired and isinstance(meta.get("before_steps"), list):
+                    receipt["before_steps"] = list(meta["before_steps"])
+                if isinstance(meta.get("theme_readback_skipped_before"), list) and meta["theme_readback_skipped_before"]:
+                    receipt.setdefault("theme_readback_skipped", []).extend(meta["theme_readback_skipped_before"])
+                if flow is not None:
+                    if isinstance(meta.get("flow_before_video"), dict):
+                        flow_info.setdefault("video", {})["before"] = dict(meta["flow_before_video"])
+                    if want_flow_video:
+                        gif_path = out / "flow" / "before.gif"
+                        mp4_path = out / "flow" / "before.mp4"
+                        if gif_path.is_file() and gif_path.stat().st_size > 0:
+                            flow_info["gif"] = True
+                        elif mp4_path.is_file():
+                            pending_gifs.append(("before", mp4_path, gif_path))
+                bc_telemetry.update(
+                    hit=True,
+                    saved_before_run=True,
+                    skipped_before_app_launch=built_app is not None,
+                    restored_files=list(restored.restored_files),
+                    restore_ms=restored.restore_ms,
+                    source=restored.source or "local",
+                )
+                log(
+                    f"baseline cache HIT ({bc_key.key}, nightly {bc_key.nightly_sha[:12]}): "
+                    f"restored {len(restored.restored_files)} files in {restored.restore_ms:.1f} ms, "
+                    f"skipping before run" + (" and NIGHTLY app launch" if built_app is not None else "")
+                )
+            elif restored.corrupt_reason:
+                bc_telemetry["corrupt_fallback"] = True
+                bc_telemetry["corrupt_reason"] = restored.corrupt_reason
+                log(f"baseline cache FALLBACK ({bc_key.key}): {restored.corrupt_reason}; running fresh before")
+        receipt["baseline_cache"] = bc_telemetry
+
+        pid, sock, repaint = None, None, None
+        if not (before_cached and built_app is not None):
+            with phases("side"):
+                pid, sock, repaint = copy_of(the_app)
+        before_ok = True
+        flow_before_results: list[dict] | None = None
+        if not before_cached:
+            readback_before_start = len(receipt.get("theme_readback_skipped") or [])
+            with phases("before"):
+                try:
+                    if route_steps:
+                        arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
+                    if paired:
+                        receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
+                    theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
+                except LookError as error:
+                    if built_app is None:
+                        raise
+                    # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
+                    # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
+                    # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
+                    before_ok = False
+                    # A pair showing one theme twice is gone already (theme_pair): never posted as before.
+                    receipt["before_skipped"] = str(error)[:600]
+                    receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
+                    log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
+
         def flow_ctx() -> dict:
             return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
                     "prepared": prepared, "scratch": scratch, "no_video": args.no_video,
                     "pending_gifs": pending_gifs}
 
-        if flow is not None and before_ok:
+        if not before_cached and flow is not None and before_ok:
             # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
             with phases("flow-before"):
-                flow_pass("before", flow, steps, flow_info, flow_ctx())
+                flow_before_results = flow_pass("before", flow, steps, flow_info, flow_ctx())
+
+        if not before_cached and bc_cache is not None and bc_key is not None:
+            store_skip = None
+            if not before_ok:
+                store_skip = "before-failed"
+            elif receipt.get("errors"):
+                store_skip = "receipt-errors"
+            elif flow is not None and flow_info.get("errors"):
+                store_skip = "flow-before-errors"
+            elif route_steps and not receipt["route"].get("arrived"):
+                store_skip = "route-not-arrived"
+            elif paired and not all(
+                isinstance(s, dict) and s.get("ok", not s.get("error"))
+                for s in (receipt.get("before_steps") or [])
+            ):
+                store_skip = "before-steps-failed"
+            elif flow is not None and (
+                flow_before_results is None
+                or len(flow_before_results) < len(steps)
+                or any(r.get("ok") is False for r in flow_before_results)
+            ):
+                store_skip = "flow-before-incomplete"
+            if store_skip is None:
+                route_before_pass = next(
+                    (p for p in (receipt["route"].get("passes") or []) if p.get("stage") == "before"),
+                    None,
+                )
+                readback_notes = list((receipt.get("theme_readback_skipped") or [])[readback_before_start:])
+                before_meta = {
+                    **({"route_before_pass": route_before_pass} if route_before_pass else {}),
+                    **({"before_steps": receipt["before_steps"]} if paired and "before_steps" in receipt else {}),
+                    **({"flow_before_video": (flow_info.get("video") or {}).get("before")}
+                       if flow is not None and (flow_info.get("video") or {}).get("before") else {}),
+                    **({"theme_readback_skipped_before": readback_notes} if readback_notes else {}),
+                }
+                flow_shot_rels = [
+                    str(r["shot"]) for r in (flow_before_results or [])
+                    if isinstance(r, dict) and r.get("shot")
+                ]
+                stored = bc_cache.store(
+                    bc_key,
+                    out,
+                    metadata=before_meta,
+                    paired_shots=paired_shot_names,
+                    flow_active=flow is not None,
+                    flow_shots=flow_shot_rels,
+                    want_flow_video=want_flow_video,
+                )
+                if stored.stored:
+                    before_cache_stored = True
+                    bc_telemetry["stored"] = True
+                    bc_telemetry["stored_files"] = list(stored.stored_files)
+                    log(
+                        f"baseline cache STORED ({bc_key.key}, nightly {bc_key.nightly_sha[:12]}): "
+                        f"{len(stored.stored_files)} files"
+                    )
+                else:
+                    bc_telemetry["store_skipped_reason"] = stored.skip_reason
+                    log(f"baseline cache store skipped ({bc_key.key}): {stored.skip_reason}")
+            else:
+                bc_telemetry["store_skipped_reason"] = store_skip
         def start_video():
             with phases("video"):
                 started = Video(out, kit, sock=sock)
@@ -4664,12 +5145,24 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # and settle. When a look flow is about to open its own fresh pane (no route_steps, sitting on Chief
                 # Home), polling Chief Home for 20s waiting for pixels to change wastes time; just wait for settle.
                 dev = applied["web"].get("how") == "dev server"
-                if flow is not None and not route_steps:
+                if (flow is not None and not route_steps) or (before_cached and built_app is None and route_steps):
                     repaint.wait("the web reload", REPAINT_FLOW_WEB, changed=False)
                 else:
                     repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
                 page = str(receipt["route"].get("id") or "").split("/")[0]
-                if (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
+                if before_cached and built_app is None and route_steps:
+                    # Before was restored from cache, so the route tab was never opened on NIGHTLY's bundle:
+                    # navigate directly on the newly installed overlay before taking after shots.
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
+                    repaint.wait("the reopened page", REPAINT_WEB)
+                    if page in web_pages(planned.get("changed") or []) and page_log is not None and applied["web"].get("key"):
+                        proof = swap_proof(page_log.asked_since(installed), page,
+                                           cache_dir() / "web-bundles" / applied["web"]["key"], side.app())
+                        applied["web"]["proof"] = proof
+                        if not proof["ok"]:
+                            receipt["applied"] = applied
+                            raise LookError(proof["why"])
+                elif (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
                         and applied["web"].get("key")):
                     # The route's page opened before the swap, on NIGHTLY's bundle: open it again, then prove the
                     # copy drew it from the head's bundles before any after shot.
@@ -4681,6 +5174,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     if not proof["ok"]:
                         receipt["applied"] = applied
                         raise LookError(proof["why"])
+            elif before_cached and built_app is None and route_steps:
+                # Non-web hot-swap (e.g. rust-only) with cached before: open the route on the after copy.
+                arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
+                repaint.wait("the route", REPAINT_THEME)
         receipt["applied"] = applied
         with phases("after"):
             def first_shot() -> None:
@@ -4693,7 +5190,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
-                       first_changed=built_app is None, tolerate=True, on_first=first_shot)
+                       first_changed=(built_app is None and not before_cached), tolerate=True, on_first=first_shot)
         if video is not None and video.recorder is not None and not video.self_recording and (
                 flow is not None or any("recording" in s for s in steps)):
             # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
@@ -4757,6 +5254,12 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 finish_flow_gifs(gif_futures, flow_info)
         if gif_pool is not None:
             gif_pool.shutdown(wait=True)
+        if (before_cache_stored and bc_cache is not None and bc_key is not None
+                and flow is not None and (out / "flow" / "before.gif").is_file()
+                and not any(str(e).startswith("flow before gif:") for e in (flow_info.get("errors") or []))):
+            if bc_cache.attach_file(bc_key, out, "flow/before.gif", metadata_updates={"flow_gif": True}):
+                if "flow/before.gif" not in (bc_telemetry.get("stored_files") or []):
+                    bc_telemetry.setdefault("stored_files", []).append("flow/before.gif")
     if flow is not None and "steps" not in receipt:
         flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
     receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
@@ -5615,6 +6118,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--side", default=DEFAULT_SIDE)
     p.add_argument("--kit")
     p.add_argument("--state")
+    p.add_argument("--suite", help="run a named Host-World UI proof suite (scripts/cmux-next/ui-proof-suites/*.json) directly")
     p.add_argument("--no-video", action="store_true")
     p.add_argument("--no-page-log", action="store_true",
                    help="no page/ (the agent pane's console and a DOM snapshot with each shot) for published web")
@@ -5627,6 +6131,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="reuse an already-running warm copy of --app when eligible, skipping clone/seal/cold launch")
     p.add_argument("--keep-side", action="store_true",
                    help="keep the clean base side copy running after the look so later --reuse-side looks start warm")
+    p.add_argument("--fresh-before", action="store_true",
+                   help="bypass the persistent NIGHTLY baseline cache and capture fresh before shots")
     p.add_argument("--pr", type=int, help="the pull request a sha: source is the head of: its published web layer")
     p.add_argument("--record", action="store_true",
                    help="after a look at pull request --pr, post its proof record (cmux/ui-proof reads it: "

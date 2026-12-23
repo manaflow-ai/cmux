@@ -843,10 +843,7 @@ impl Hub {
         // running turn and is reported separately as `loopEpisode`.
         let stuck =
             (m.status != SessionStatus::Closed).then(|| m.harness_failures.stuck()).flatten();
-        let stopping = turn.as_ref().is_some_and(|t| {
-            session.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
-                == Some(t.turn_id.as_str())
-        });
+        let stopping = turn.as_ref().is_some_and(|t| session.marked_stopping(&t.turn_id));
         let summary = SessionSummary {
             session_id: m.id.clone(),
             name: m.name.clone(),
@@ -1474,11 +1471,11 @@ impl Hub {
             "agentLaunch": crate::launch_policy::status_word(),
             // Hidden pre-created sessions; never counted above.
             "pool": self.pool_view_json(),
-            // New agents outlive this daemon (agent hosts): a restart for an
-            // update keeps them running.
+            // New agents outlive this daemon (agent hosts): updates keep them running.
             "agentHosts": self.agent_hosts_enabled(),
             "harnesses": cfg.harnesses.keys().collect::<Vec<_>>(),
             "defaultHarness": cfg.default_harness,
+            "defaultMachine": cfg.default_machine,
             "permissionPolicy": cfg.permission_policy.to_string(),
             "peers": self.peers(),
             // This daemon's scale-up: idle, adding or cooling, and the last run's outcome

@@ -88,6 +88,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
     let mut no_plugin = tools();
     no_plugin.plugin_dir = None;
     assert!(!no_plugin.context_parts(true).iter().any(|p| p.source == "cmux-skill-listing"));
+    assert!(no_plugin.context_parts(true).iter().any(|p| p.source == "cmux-hook"));
     assert!(AgentTools::default().context_parts(true).is_empty());
     let mut meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
         "schema":"acpmux.session.v1", "id":"s", "name":"s", "harness":"claude",

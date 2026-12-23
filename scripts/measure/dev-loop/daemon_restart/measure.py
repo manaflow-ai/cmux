@@ -222,8 +222,8 @@ def main() -> int:
         return 1
 
     # The build environment: rust-live's own, with rustc_wrap.py in front of rustc (chaining the
-    # sccache rust-live would have added itself).
-    inner = os.environ.get("RUSTC_WRAPPER") or (shutil.which("sccache") or "")
+    # kache or sccache wrapper rust-live would have added itself).
+    inner = os.environ.get("RUSTC_WRAPPER") or (rl.KACHE_BIN if rl.host_kache() else "") or (shutil.which("sccache") or "")
     os.environ["DLC_INNER_WRAPPER"] = inner
     os.environ["RUSTC_WRAPPER"] = str(HERE / "rustc_wrap.py")
     os.environ["DLC_LOG_DIR"] = str(rustc_log)

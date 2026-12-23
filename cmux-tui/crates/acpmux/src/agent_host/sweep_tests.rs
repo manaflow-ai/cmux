@@ -132,3 +132,72 @@ async fn a_pid_without_its_held_lock_is_never_signalled() {
     other.kill().unwrap();
     other.wait().unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_recycled_harness_group_is_never_signalled_on_escalation() {
+    use std::os::unix::process::CommandExt;
+    let dir = temp_dir("reused-pgid");
+    let lock = live_path(&dir, "s1", "00ff");
+    let mut host = fake_host(&lock, true);
+    let mut sibling = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    // The old leader was reaped. Its pid now belongs to a sibling.
+    std::fs::write(&lock, [host.id().to_le_bytes(), sibling.id().to_le_bytes()].concat()).unwrap();
+    let owned = owned(&dir, "s1", &host);
+    let clock = ManualClock::new();
+    let mut ending = std::pin::pin!(end_hosts(&*clock, vec![owned], GRACE));
+    assert!(futures::poll!(&mut ending).is_pending());
+    clock.advance(GRACE);
+    let left = tokio::time::timeout(Duration::from_secs(10), ending).await.unwrap();
+    let alive = sibling.try_wait().unwrap().is_none();
+    let _ = sibling.kill();
+    sibling.wait().unwrap();
+    host.wait().unwrap();
+    assert!(left.is_empty());
+    assert!(alive, "sent SIGKILL to a recycled harness group");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn escalation_still_ends_the_direct_group_when_ps_is_unavailable() {
+    let dir = temp_dir("missing-ps");
+    let path = live_path(&dir, "s1", "00ff");
+    let script = r#"
+import fcntl, os, subprocess, sys, time
+with open(sys.argv[1], "a+b") as live:
+    fcntl.flock(live, fcntl.LOCK_EX)
+    child=subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],start_new_session=True)
+    live.write(os.getpid().to_bytes(4, "little") + child.pid.to_bytes(4, "little"))
+    live.flush()
+    print(child.pid, flush=True)
+    time.sleep(30)
+"#;
+    let mut fake = Command::new("python3")
+        .args(["-c", script])
+        .arg(&path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut pipe = BufReader::new(fake.stdout.take().unwrap());
+    pipe.read_line(&mut line).unwrap();
+    let pid = line.trim().parse::<u32>().unwrap();
+    let mut record = owned(&dir, "s1", &fake);
+    record.harness_pid = Some(pid);
+    // No rows from ps. Escalation can still query the original leader.
+    signal_if_live(&record, libc::SIGKILL);
+    fake.wait().unwrap();
+    let exited =
+        || crate::cpu_class::stat_fields(pid).is_none_or(|f| f.first().is_some_and(|v| v == "Z"));
+    for _ in 0..100 {
+        if exited() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // SAFETY: only the child of the fake host owns the pipe after host exit.
+    if !exited() {
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+    panic!("sweep left the sleeping harness behind");
+}

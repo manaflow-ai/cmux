@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A device hub failure. Server errors carry the protocol's code
 /// (`{error:{code, message}}`) and the HTTP status.

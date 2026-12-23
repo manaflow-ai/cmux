@@ -1,6 +1,6 @@
 import CmuxNextCompat
 import Darwin
-public import Foundation
+import Foundation
 import os
 
 /// Limits every path a page frame names (`params.cwd`, `params.path`) to the pane's workspace

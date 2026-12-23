@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   carryAllowances,
+  changedFilesFromEnv,
+  filterBaselineForFiles,
+  findDesignTokenViolationsAsync,
   findTokenOnlyViolations,
   fixStylesheet,
   isFixableMotionStep,
@@ -8,7 +11,9 @@ import {
   hasRawColor,
   inlineStyleFindings,
   isOutsideScale,
+  parseScopedFiles,
   ratchetErrors,
+  resolveScopedFilesForCli,
   tokenLiteralKind,
   tokenOnlyFindings,
   tokenOnlyKind,
@@ -17,7 +22,7 @@ import {
   motionLiteralsInText,
   motionScaleMatchers,
 } from "../scripts/check-design-tokens";
-import { designTokenValue, designTokens, tokenFor } from "../scripts/design-token-values";
+import { designTokenValue, designTokens, GLOBAL_TOKEN_SHEETS, tokenFor } from "../scripts/design-token-values";
 
 describe("design token ratchet", () => {
   test.each([
@@ -360,5 +365,109 @@ describe("design token --fix", () => {
     const hexDuration = `const FOLD_MS = 0x${standardMs.toString(16)};`;
     expect(scriptMotionFindings("a.ts", hexDuration)).toHaveLength(1);
     expect(scriptMotionFindings("a.ts", `export interface Config { duration: number; }`)).toHaveLength(0);
+  });
+
+  test("--files scopes checks and baseline rows to the requested files only", async () => {
+    expect(parseScopedFiles(["--update-baseline"])).toBeUndefined();
+    expect(parseScopedFiles(["--files", "does-not-exist.ts"])).toEqual([]);
+
+    const scoped = parseScopedFiles(["--files", "src/agent-session/acpmux/streamReveal.ts"]);
+    expect(scoped).toHaveLength(1);
+    expect(scoped![0]).toEndWith("src/agent-session/acpmux/streamReveal.ts");
+
+    const commaScoped = parseScopedFiles([
+      "--files=src/agent-session/acpmux/streamReveal.ts,test/design-tokens.test.ts",
+    ]);
+    expect(commaScoped).toHaveLength(2);
+
+    const fullBaseline = new Map([
+      ["agent-session/acpmux/addAccount.css\tspacing\tgap\t5px", 2],
+      ["agent-session/acpmux/streamReveal.ts\tmotion-literal\tnumber\t120", 1],
+    ]);
+    const filtered = filterBaselineForFiles(fullBaseline, new Set(["agent-session/acpmux/streamReveal.ts"]));
+    expect([...filtered.keys()]).toEqual(["agent-session/acpmux/streamReveal.ts\tmotion-literal\tnumber\t120"]);
+
+    // Scoped scan of a clean TS file returns zero findings without touching base-red CSS sheets.
+    const violations = await findDesignTokenViolationsAsync(scoped);
+    expect(violations).toEqual([]);
+  });
+
+  test("CMUX_WEB_LINT_CHANGED_FILES scopes PR runs and falls back on global, CSS, deleted, or unreadable inputs", async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const webviewsRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const dir = mkdtempSync(join(tmpdir(), "design-tokens-changed-"));
+    try {
+      // Normalized leading ./ and Windows backslashes resolve cleanly regardless of cwd.
+      const listTs = join(dir, "ts.txt");
+      writeFileSync(
+        listTs,
+        "./webviews/src/agent-session/acpmux/streamReveal.ts\nwebviews\\test\\design-tokens.test.ts\nREADME.md\n",
+      );
+      const scoped = changedFilesFromEnv(listTs);
+      expect(scoped).toHaveLength(2);
+      expect(scoped![0]).toEndWith("src/agent-session/acpmux/streamReveal.ts");
+      expect(scoped![1]).toEndWith("test/design-tokens.test.ts");
+
+      // Empty list returns [] (no files to scan).
+      const listEmpty = join(dir, "empty.txt");
+      writeFileSync(listEmpty, "\n");
+      expect(changedFilesFromEnv(listEmpty)).toEqual([]);
+
+      // Unreadable / directory / missing path fails open to full scan (undefined).
+      expect(changedFilesFromEnv(dir)).toBeUndefined();
+      expect(changedFilesFromEnv(join(dir, "does-not-exist.txt"))).toBeUndefined();
+
+      // Baseline, schema, package/lockfile, and every GLOBAL_TOKEN_SHEETS entry trigger full scan.
+      for (const globalFile of [
+        "webviews/scripts/design-tokens-baseline.jsonl",
+        "webviews/scripts/check-design-tokens.ts",
+        "schemas/motion-scale/motion-scale.json",
+        "webviews/package.json",
+        "webviews/bun.lock",
+        ...GLOBAL_TOKEN_SHEETS.map((sheet) => `webviews/src/${sheet}`),
+      ]) {
+        const p = join(dir, "global.txt");
+        writeFileSync(p, `${globalFile}\n`);
+        expect(changedFilesFromEnv(p)).toBeUndefined();
+      }
+
+      // Any edited .css sheet under webviews/ (even without --* custom property definitions) falls back to full scan.
+      const listCss = join(dir, "css.txt");
+      writeFileSync(listCss, "webviews/src/agent-session/acpmux/addAccount.css\n");
+      expect(changedFilesFromEnv(listCss)).toBeUndefined();
+
+      // Deleted/renamed-away files under webviews/src/ or webviews/test/ (baselined or token-only) fall back to full scan.
+      const listDeletedSrc = join(dir, "deleted-src.txt");
+      writeFileSync(listDeletedSrc, "webviews/src/agent-session/deleted-baselined-file.tsx\n");
+      expect(changedFilesFromEnv(listDeletedSrc)).toBeUndefined();
+
+      const listDeletedTest = join(dir, "deleted-test.txt");
+      writeFileSync(listDeletedTest, "webviews/test/deleted-token-only.test.ts\n");
+      expect(changedFilesFromEnv(listDeletedTest)).toBeUndefined();
+
+      // --update-baseline and --fix ignore CMUX_WEB_LINT_CHANGED_FILES.
+      expect(resolveScopedFilesForCli(["--update-baseline"], listTs).scopedFiles).toBeUndefined();
+      expect(resolveScopedFilesForCli(["--fix"], listTs).scopedFiles).toBeUndefined();
+      expect(resolveScopedFilesForCli([], listTs).scopedFiles).toHaveLength(2);
+
+      // Combining --files with --update-baseline exits non-zero.
+      const badCombo = Bun.spawnSync(
+        [
+          "bun",
+          "scripts/check-design-tokens.ts",
+          "--files",
+          "src/agent-session/acpmux/streamReveal.ts",
+          "--update-baseline",
+        ],
+        { cwd: webviewsRoot, stdout: "pipe", stderr: "pipe" },
+      );
+      expect(badCombo.exitCode).toBe(1);
+      expect(badCombo.stderr.toString()).toContain("Cannot combine --files with --update-baseline");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

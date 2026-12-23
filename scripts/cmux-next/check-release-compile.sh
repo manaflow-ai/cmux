@@ -85,13 +85,17 @@ elif [[ "${1:-}" == --nightly ]]; then
   # shellcheck source=lib/nightly-swift-defines.sh
   source "$(dirname "${BASH_SOURCE[0]}")/lib/nightly-swift-defines.sh"
   swift_other_flags+=" $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
-  # And the Nightly's optimization: -Osize, hot targets at -O (lib/swift-size-opt.sh, the settings
-  # scripts/ci/nightly-steps/app-build-release.sh passes for track nightly-next).
+  bench_label=", nightly ($CMUX_NIGHTLY_NEXT_SWIFT_DEFINES, -Osize with hot targets at -O)"
+  shift
+fi
+if [[ "$configuration" == Release && -f "$(dirname "${BASH_SOURCE[0]}")/lib/swift-size-opt.sh" ]]; then
+  # Align every Release build (PR release-compile, --bench-hooks, and --nightly) with
+  # app-build-release.sh, nightly-golden-compile.sh, release.yml, ci-macos.yml, reload.sh --release,
+  # and check-cmux-scheme-compile.sh (-Osize with hot targets at -O) so Release compiles share
+  # Xcode CAS keys across channels (--debug stays unoptimized).
   # shellcheck source=lib/swift-size-opt.sh
   source "$(dirname "${BASH_SOURCE[0]}")/lib/swift-size-opt.sh"
   while IFS= read -r setting; do size_opt_settings+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
-  bench_label=", nightly ($CMUX_NIGHTLY_NEXT_SWIFT_DEFINES, -Osize with hot targets at -O)"
-  shift
 fi
 if [[ "${1:-}" == --function-timings ]]; then
   # Disposable explorer instrumentation: opt in after --nightly/--bench-hooks.
@@ -150,6 +154,9 @@ else
   fi
 fi
 compile_command=("$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" --)
+if [[ -f "$repo_root/scripts/lib/xcodebuild_env.py" ]]; then
+  compile_command=(python3 -I "$repo_root/scripts/lib/xcodebuild_env.py" -- "${compile_command[@]}")
+fi
 compile_cache_adapter="$repo_root/scripts/ci/lib/compile-output-cache.sh"
 if [[ -f "$compile_cache_adapter" ]]; then
   # shellcheck source=scripts/ci/lib/compile-output-cache.sh
@@ -160,7 +167,9 @@ build_attempt=0
 extra_settings=()
 while IFS= read -r setting; do
   [[ -n "$setting" ]] || continue
-  if [[ ! "$setting" =~ ^[A-Z][A-Z0-9_]*=[^[:space:]]*$ ]]; then
+  if [[ "$setting" =~ ^(SWIFT|CLANG)_OTHER_PREFIX_MAPPINGS=(/[^[:space:]=]+=/\^[A-Za-z0-9_.-]+)( /[^[:space:]=]+=/\^[A-Za-z0-9_.-]+)*$ ]]; then
+    :
+  elif [[ ! "$setting" =~ ^[A-Z][A-Z0-9_]*=[^[:space:]]*$ ]]; then
     echo "check-release-compile: CMUX_NEXT_RELEASE_XCODE_SETTINGS line is not KEY=VALUE: '$setting'" >&2
     exit 2
   fi
@@ -211,6 +220,16 @@ package_update_args=()
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
 github_git_auth_env
+# Seed this build's isolated -packageCachePath from the host's checksum-keyed
+# SwiftPM binary-artifact store (matching app-build-release.sh, nightly-golden-compile.sh,
+# and compile-app-host-test-product.sh) so Release/bench/nightly compile checks reuse
+# cached binary xcframeworks without re-downloading them from GitHub.
+if [[ "${CMUX_SWIFTPM_SKIP_SEED:-0}" != 1 && ( "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" || -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ) ]] \
+    && [[ -f "$repo_root/scripts/ci/lib/swiftpm-seed.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source "$repo_root/scripts/ci/lib/swiftpm-seed.sh"
+  swiftpm_seed_package_cache "$repo_root" "$derived_data/SourcePackages/.package-cache"
+fi
 if (( kept_path )); then
   # A binary target's headers changed since the last build there: build cold
   # (scripts/ci/swiftpm-binary-module-guard.sh, xcode_binary_module_guard).

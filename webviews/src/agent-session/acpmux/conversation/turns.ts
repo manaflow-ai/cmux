@@ -820,12 +820,12 @@ export function turnViewFrom(
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
     const end = out.findIndex((row) => row.kind === "turnSummary");
     const turnId = out[end]?.turnId;
-    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.foldId !== undefined)) {
+    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.inBackground === undefined)) {
       const anchor: AcpmuxRow = {
         id: `row-${turnId}`,
         turnId,
         version: 1,
-        at: out[0]!.at,
+        at: out[end]?.turnStartedAtMs ?? out[0]!.at,
         kind: "user",
       };
       const body = shapeTurn(
@@ -1055,9 +1055,11 @@ export function turnViewFrom(
     }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
-    // Only the last turn can still be running.
+    // Only the last turn can still be running. When an optimistic follow-up prompt sits at the tail
+    // (pending, not a steer into a running turn) after a turn that already ended, `working` and
+    // `turnStartedAtMs` belong to that follow-up prompt rather than the completed turn before it.
     const last = at === starts.length - 1;
-    const live = working && last;
+    const live = working && last && !hasEndedBeforePendingFollowUp(rows, start, end);
     // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
     if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
@@ -1463,7 +1465,12 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     for (let later = 0; later < out.length; later += 1) {
       const said = personPrompt(out[later]!);
       if (said === undefined) continue;
-      for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
+      for (const id of decisionIds(said)) {
+        if (!ids.has(id)) continue;
+        const list = named.get(id);
+        if (list) list.push(later);
+        else named.set(id, [later]);
+      }
     }
   // The answer a prompt before card `index` gave its decision: the newest that picks one of its
   // answers. Leo, 2026-11-29 02:03Z, clicked "Approve ... · d-7ba2b722d3"; the turn that click
@@ -2161,18 +2168,25 @@ function answerAt(rows: readonly AcpmuxRow[]): number {
 /// "the final ultra fold simply... takes it all away"); steer and answer never fold. A steer the agent kept
 /// working after keeps its place (RFD 0085). While running, rows draw as they came. Only the turn's own rows
 /// up to its summary move; `rows` itself when none do.
-export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
-  let end = rows.findIndex((row) => row.kind === "turnSummary" && row.inBackground === undefined);
-  if (end < 0 && live) return rows;
-  if (end < 0) end = rows.length;
-  // The earliest late steer: from the end back, while no call below a steer started after it.
+export function lateSteersLast(rows: AcpmuxRow[], _live = false): AcpmuxRow[] {
+  const end = rows.findIndex((row) => row.kind === "turnSummary" && row.inBackground === undefined);
+  // Only an ended turn (with its own turnSummary) reorders a late steer above the closing answer;
+  // a running turn or an unended retained-tail snapshot keeps rows in chronological order.
+  if (end < 0) return rows;
+  // The earliest late steer: from the end back, while neither a call nor an assistant reply
+  // occurred between an earlier steer and a later one. Stopping at a reply above an already-found
+  // late steer prevents multi-steer text exchanges from jamming every user bubble together above
+  // all replies.
   let late = -1;
   let lastCall = -Infinity;
+  let replyBeforeLate = false;
   for (let at = end - 1; at >= 0; at -= 1) {
     const row = rows[at]!;
     if (isLateSteer(row)) {
-      if (lastCall >= row.at) break;
+      if (lastCall >= row.at || replyBeforeLate) break;
       late = at;
+    } else if (late >= 0 && isReply(row) && row.inBackground === undefined) {
+      replyBeforeLate = true;
     } else if (row.kind === "activity" && row.inBackground === undefined) {
       for (const item of row.items ?? []) if (item.tool) lastCall = Math.max(lastCall, item.tool.startedAt ?? row.at);
     }
@@ -2378,6 +2392,60 @@ const subagentsOnly = (work: readonly AcpmuxRow[], shown: ReadonlySet<string>) =
 };
 
 const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
+
+/// Whether the last turn `[start, end)` already ended and only carries an optimistic follow-up
+/// prompt at its tail (`pending: true`, not a steer into a running turn). While `working` flips
+/// `true` before acpmux echoes `user_message` and clears `pending`, the completed turn before that
+/// follow-up must stay settled (`!live`) so its folded tool groups, duration, and footer do not
+/// unfold or pick up the new turn's `turnStartedAtMs`.
+function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  let pendingAt = -1;
+  for (let at = end - 1; at > start; at -= 1) {
+    const row = rows[at]!;
+    if (row.kind === DATE || row.kind === SINCE_DIVIDER) continue;
+    if (row.kind === "user") {
+      if (
+        row.pending === true &&
+        !row.failed &&
+        !row.incoming &&
+        !row.received &&
+        !continuesTurn(row) &&
+        !sentSteer(row)
+      ) {
+        pendingAt = at;
+        break;
+      }
+      if (row.failed) continue;
+      return false;
+    }
+    // Work rows after a pending prompt mean the earlier turn is still actively running
+    // (a queued prompt sitting behind in-flight work), not an ended turn followed by a new send.
+    return false;
+  }
+  if (pendingAt < 0) return false;
+  for (let at = pendingAt - 1; at > start; at -= 1) {
+    const row = rows[at]!;
+    if (row.kind === "compaction" && row.compaction?.state === "running") return false;
+    if (row.kind === BACKGROUND_TURN && row.background?.running === true) return false;
+    if (row.kind === "assistant" && row.streaming === true) return false;
+    if (row.kind === "activity") {
+      if (
+        (row.items ?? []).some(
+          (item) =>
+            item.tool &&
+            (item.tool.status === "in_progress" || item.tool.status === "running" || item.tool.status === "pending"),
+        )
+      ) {
+        return false;
+      }
+    }
+    if (row.kind === "turnSummary") {
+      if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) return false;
+      return true;
+    }
+  }
+  return false;
+}
 
 /// The tagged ask (nextStepAsk.ts) of the reply just before a non-person message (another agent's, a
 /// notice) steered into the turn, with that reply: the newest such, if the person said nothing after it.

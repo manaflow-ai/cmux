@@ -20,6 +20,9 @@ public nonisolated enum RemoteLayerApprovalAnswer: String, Sendable {
     /// Declined less than ``RemoteLayerApprovalPrompt/declineMemory`` ago: refused without asking again.
     case declinedRecently = "declined_recently"
     case timedOut = "timed_out"
+    /// The asker went away before the person answered (its tab closed, its request ended): the card goes, nothing is
+    /// shown or added, and nothing is remembered as a decline.
+    case withdrawn
 
     /// The refusal's code for a caller: a repeat of a decline is a decline.
     public var code: String { self == .declinedRecently ? Self.declined.rawValue : rawValue }

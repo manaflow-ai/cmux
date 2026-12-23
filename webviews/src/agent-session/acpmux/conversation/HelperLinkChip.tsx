@@ -1,6 +1,7 @@
 // Inline chip for a child helper/subagent id or `conversation://<id>` link in chat Markdown:
-// draws with the helper/agent mark (never a GitHub commit mark), names the helper role/title in
-// its tooltip, and opens that helper right inside cmux on click.
+// draws with the helper/agent mark (never a GitHub commit mark), displays the helper's real title
+// when the source text is just a raw helper id (while preserving custom link labels and raw-id
+// fallbacks for untitled helpers), and opens that helper right inside cmux on click.
 import type { ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -8,17 +9,30 @@ import { AgentMark } from "../../shared/AgentMark";
 import { Icon } from "../icons/Icon";
 import { SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
 import { openSessionAttributes } from "./menuParts";
-import type { HelperLinkTarget } from "./helperLinks";
+import { helperChipWords, type HelperLinkTarget } from "./helperLinks";
 import "../started/startedSessions.css";
 import "../chips/cmuxLinkChip.css";
 
-export function HelperLinkChip({ helper, children }: { helper: HelperLinkTarget; children: ReactNode }) {
+export function HelperLinkChip({
+  helper,
+  written,
+  children,
+}: {
+  helper: HelperLinkTarget;
+  /** Original Markdown label text when `children` is pre-rendered JSX (e.g. a `conversation://` link). */
+  written?: string;
+  children: ReactNode;
+}) {
   const fallbackIcon = helper.kind === "subagent" ? SUBAGENT_FALLBACK : "agent.chat";
   const detail = helper.detail && helper.detail !== helper.label ? helper.detail : undefined;
   const accessibleName = detail ? `${helper.label} — ${detail}` : helper.label;
+
+  // The tooltip shows only when it adds what the chip does not already show (role/title or task detail).
+  const { title, tip, under } = helperChipWords(helper, written ?? (typeof children === "string" ? children : undefined));
+
   return (
-    // tooltip-allow: the chip shows a short helper id or link text; the tooltip names the helper role and title
-    <Tooltip label={helper.label} detail={detail}>
+    // tooltip-allow: disabled when the chip already displays the helper's title with no extra detail; otherwise names the helper role/title or task detail
+    <Tooltip label={tip ?? helper.label} detail={under} disabled={!tip}>
       <Button
         bare
         className="acpmux-started-chip cv-helper-link"
@@ -36,7 +50,7 @@ export function HelperLinkChip({ helper, children }: { helper: HelperLinkTarget;
             <Icon name={fallbackIcon} size={14} />
           )}
         </span>
-        <span className="cv-helper-link__label">{children}</span>
+        <span className="cv-helper-link__label">{title ?? children}</span>
       </Button>
     </Tooltip>
   );

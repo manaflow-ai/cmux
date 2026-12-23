@@ -21,7 +21,7 @@ const RAIL = "acpmux-minimap__rail";
 
 /// The prompt rail and the strip beside it, as far as the text: what is over the transcript's words is the app's there, but for
 /// the ticks that reach into them under the pointer.
-function railRects(elements: Iterable<Element>): { rects: OverlayRect[]; moving: boolean } {
+function railRects(elements: Iterable<Element>, zoom: number): { rects: OverlayRect[]; moving: boolean } {
   const rects: OverlayRect[] = [];
   let moving = false;
   const all = [...elements] as HTMLElement[];
@@ -38,12 +38,12 @@ function railRects(elements: Iterable<Element>): { rects: OverlayRect[]; moving:
     if (box.right > box.left) rects.push(box);
   };
   for (const element of all) {
-    const box = overlayRect(element);
+    const box = overlayRect(element, zoom);
     if (box) add(beside(box));
     if (element !== rail || !box || !over(box) || rail.dataset.hovering === undefined) continue;
     moving = true;
     for (const tick of rail.querySelectorAll(".acpmux-minimap__bar, .acpmux-minimap__dot")) {
-      const drawn = overlayRect(tick);
+      const drawn = overlayRect(tick, zoom);
       if (drawn && over(drawn)) add(right ? { ...drawn, right: text } : { ...drawn, left: Math.max(drawn.left, text) });
     }
   }

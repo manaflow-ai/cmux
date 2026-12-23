@@ -21,14 +21,14 @@ serde_json.workspace = true
 cmux-json.workspace = true
 sha2.workspace = true
 tempfile = "3"
-tokio = { workspace = true, features = ["time", "rt"] }
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
 unicode-segmentation.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 # Paused time: the preview deadline tests run in no wall time.
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "test-util", "time"] }
 # Seeded-secret tests: gated clients send to a local capture server.
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 # tests/account_build_space.rs: a dev build's process and a server that records its headers.

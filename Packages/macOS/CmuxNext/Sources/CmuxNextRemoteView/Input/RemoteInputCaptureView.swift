@@ -26,6 +26,7 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
     private var markedText = NSAttributedString()
     /// The key event being interpreted by the input method.
     private var interpretingEvent: NSEvent?
+    private var tracking: NSTrackingArea?
 
     nonisolated override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -34,9 +35,7 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .cursorUpdate])
     }
 
     override func becomeFirstResponder() -> Bool {

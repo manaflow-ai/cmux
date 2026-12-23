@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// Fixed chrome constants (the 2 pt spacing grid and insets)

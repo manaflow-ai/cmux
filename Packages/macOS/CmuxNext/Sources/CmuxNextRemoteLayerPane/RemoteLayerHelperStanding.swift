@@ -19,6 +19,8 @@ public nonisolated struct RemoteLayerHelperStanding: Sendable, Equatable {
     /// The helper's id in the person's list, when it is in it (also with no level): the daemon is told its level.
     public var id: String?
     public var name: String = ""
+    /// Only an added, sealed helper may run unattended.
+    var openAtLaunch: Bool?
 
     public init(helper: ControlHelperPeer? = nil, stated: ControlHelperAccess? = nil, blocked: String? = nil, id: String? = nil,
                 name: String = "") {
@@ -41,6 +43,14 @@ public nonisolated struct RemoteLayerHelperStanding: Sendable, Equatable {
 
     /// The standing of `code` under the person's list.
     static func of(_ code: RemoteLayerCode, verdict: RemoteLayerHelperVerdict) -> Self {
+        var result = access(of: code, verdict: verdict)
+        if case .added(let entry) = verdict, code.sealed {
+            result.openAtLaunch = entry.openAtLaunch ?? code.background
+        }
+        return result
+    }
+
+    private static func access(of code: RemoteLayerCode, verdict: RemoteLayerHelperVerdict) -> Self {
         switch verdict {
         case .notAdded: return Self(stated: code.statedAccess)
         case .changed(let entry):

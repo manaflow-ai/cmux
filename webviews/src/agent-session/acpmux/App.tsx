@@ -10,6 +10,7 @@ import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
+import { nextOpenedState, type OpenedState } from "./transcript/openFade";
 import { transcriptLoading } from "./transcript/transcriptLoading";
 import React, {
   useCallback,
@@ -732,7 +733,7 @@ import {
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
-import { type PaneFolds } from "./conversation/wakeFolds";
+import { FOLD_AWAY_RESET_MS, foldsAfterTimeAway, type PaneFolds } from "./conversation/wakeFolds";
 import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
@@ -845,7 +846,7 @@ import {
   type HelperLinkIndex,
 } from "./conversation/helperLinks";
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
-import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
+import { SessionHoverStore, startedMentionsKey, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
 import { SubsessionStore, type Subsessions, subsessionRows } from "./subagents/subsessions";
 import {
@@ -2397,7 +2398,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
-    await client.setChatRoute(sessionId, routeId);
+    try {
+      await client.setChatRoute(sessionId, routeId);
+    } catch (error) {
+      const candidate =
+        error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
+      const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
+      if (reason !== "route.account_home_mismatch") throw error;
+      await client.forkToAccount(sessionId, routeId);
+    }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
     setChatRoute,
@@ -3268,12 +3277,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => (startedOn ? withSessionIds([], snapshot.sessions, snapshot.sessionId) : []),
     [startedOn, snapshot.sessions, snapshot.sessionId],
   );
-  const mentionsKey = JSON.stringify([
-    startedOn,
-    started.map((child) => [child.sessionId, child.title, child.named, child.state]),
-    // Ids only: other sessions' state reaches their card via the hover store, never a redraw.
-    otherIds.map((mention) => mention.sessionId),
-  ]);
+  const mentionsKey = useMemo(() => startedMentionsKey(startedOn, started, otherIds), [startedOn, started, otherIds]);
   const startedMentions = useMemo<StartedMentions>(
     () => {
       const mentions = startedOn ? withSessionIds(sessionMentions(started), snapshot.sessions, snapshot.sessionId) : [];
@@ -3595,34 +3599,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // (chat.select) to a cold-read chat fades its transcript in; one drawn from a kept tail
   // (direct.ts drawKeptTail) shows on the landing frame. The page's first chat is revealed by the
   // host (pane.painted).
-  const [opened, setOpened] = useState<{
-    shown?: string;
-    open: number;
-    cold: boolean;
-  }>({
+  const forkSwitching = snapshot.forkPending?.switching === true;
+  const [opened, setOpened] = useState<OpenedState>({
     shown: shownSessionId,
     open: 0,
     cold: false,
+    forkSwitching,
   });
-  if (opened.shown !== shownSessionId)
-    setOpened({
-      shown: shownSessionId,
-      open: opened.open + 1,
-      cold: opened.shown !== undefined && shownSessionId !== undefined && snapshot.drewKeptTail !== true,
-    });
   // A chat read with nothing in it (a new chat: its first prompt enters as a live row) has nothing
-  // to fade in, and a chat whose kept tail drew after the switch's hold gave up (a slow host read
-  // under load, a reconnect) is cached all the same: it shows at once. Rows that show before the
-  // chat is read (a live event, or a prompt sent, while a slow attach is out) are on screen
-  // already: the fade never takes them back to nothing, and what the read adds under them shows
-  // as it lands.
-  else if (
-    opened.cold &&
-    ((snapshot.chatRead === true && (freshView || transcriptRows.every((row) => row.pending === true))) ||
-      snapshot.drewKeptTail === true ||
-      (snapshot.chatRead !== true && transcriptRows.length > 0))
-  )
-    setOpened({ ...opened, cold: false });
+  // to fade in, an in-place account/model-switch fork already renders the chat in place, and a chat
+  // whose kept tail drew after the switch's hold gave up (a slow host read under load, a reconnect)
+  // is cached all the same: it shows at once. Rows that show before the chat is read (a live event,
+  // or a prompt sent, while a slow attach is out) are on screen already: the fade never takes them
+  // back to nothing, and what the read adds under them shows as it lands.
+  const nextOpened = nextOpenedState(opened, {
+    shownSessionId,
+    drewKeptTail: snapshot.drewKeptTail === true,
+    chatRead: snapshot.chatRead === true,
+    freshView,
+    rows: transcriptRows,
+    forkSwitching,
+  });
+  if (nextOpened !== opened) setOpened(nextOpened);
   const coldOpenShown = useCallback(
     (open: number) => setOpened((current) => (current.open === open ? { ...current, cold: false } : current)),
     [],
@@ -3775,6 +3773,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         expanded: Set<string>;
         opened: ReadonlySet<string>;
         viewToggles: ReadonlyMap<TranscriptView, ReadonlySet<string>>;
+        leftAt?: number;
       }
     >
   >(() => new Map());
@@ -3793,23 +3792,44 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
-    const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
+    const nowMs = Date.now();
+    const keptRaw = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
+    const kept = keptRaw ? foldsAfterTimeAway(keptRaw, keptRaw.leftAt, nowMs) : undefined;
     if (subagentChat !== undefined)
       setChatFolds(
         new Map(chatFolds).set(subagentChat, {
           expanded,
           opened: openedGroups,
           viewToggles,
+          leftAt: nowMs,
         }),
       );
     // A never-shown chat opens with the folds its turns were shaped with (`shapeAhead`), since
     // turnViewFrom reuses turns only under the same folds object.
     const ahead = shownSessionId === undefined ? undefined : aheadFolds.current.get(shownSessionId);
     if (shownSessionId !== undefined) aheadFolds.current.delete(shownSessionId);
-    setExpanded(kept?.expanded ?? ahead ?? new Set());
+    setExpanded(kept ? new Set(kept.expanded) : (ahead ?? new Set()));
     setViewToggles(kept?.viewToggles ?? new Map());
     setOpenedGroups(kept?.opened ?? new Set());
   }
+  // Returning to a hidden tab/pane after time away closes stale manually-opened tool/turn folds
+  // while leaving auto-opened subagent history and Thinking/Verbose view toggles intact.
+  const foldsHiddenAtRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        foldsHiddenAtRef.current = Date.now();
+        return;
+      }
+      const leftAt = foldsHiddenAtRef.current;
+      foldsHiddenAtRef.current = undefined;
+      if (leftAt !== undefined && Date.now() - leftAt >= FOLD_AWAY_RESET_MS) {
+        setExpanded((current) => (current.size ? new Set() : current));
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   // A page rebuilt after a hidden release restores its chat's folds (wake `folds`).
   const [wokenFolds, setWokenFolds] = useState<{ session: string; folds: PaneFolds } | undefined>(undefined);
   if (wokenFolds && shownSessionId !== undefined && subagentChat === shownSessionId) {
@@ -7774,6 +7794,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       canResume: Boolean(
         state.canSend &&
         current &&
+        current.summary?.status !== "closed" &&
         !current.isWorking &&
         !current.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner) &&
         goal?.status !== "active" &&
@@ -7787,6 +7808,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     drawnSessionId: shownSessionId,
     canResume: Boolean(
       restartChat &&
+      snapshot.summary?.status !== "closed" &&
       !snapshot.isWorking &&
       !queueRunsNext &&
       snapshot.summary?.goal?.status !== "active" &&
@@ -9402,6 +9424,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         newChatsIn === "cloud" ? "cloud" : folderRunDefault,
         snapshot.peers,
         snapshot.peerConnected,
+        snapshot.defaultMachine,
       );
   /// The chat the folder default last saw (its session, or the New Tab adoption).
   const defaultedChat = useRef<string | undefined>(undefined);

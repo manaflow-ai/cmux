@@ -6,6 +6,7 @@ import type { EditorProps } from "./types";
 // Its own .ts file, not Editor.tsx's export: a component file that also exports a helper loses Fast
 // Refresh (scripts/check-refresh-exports.mjs). Editor draws these keys with their own editors.
 export const ACCENT_KEY = "appearance.accent";
+export const APP_ICON_KEY = "app.appIcon";
 export const MODE_KEY = "appearance.mode";
 export const LIQUID_GLASS_KEY = "appearance.liquidGlass";
 
@@ -20,6 +21,7 @@ export function editorFace(row: EditorProps["row"]): "switch" | "menu" | null {
   if (row.kind === "choice")
     return row.key === ACCENT_KEY ||
       row.key === WORK_STYLE_KEY ||
+      row.key === APP_ICON_KEY ||
       row.key === MODE_KEY ||
       row.key === DEFAULT_MACHINE_SIZE_KEY ||
       row.key === CLOUD_GITHUB_AUTH_MODE_KEY

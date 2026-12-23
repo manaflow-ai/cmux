@@ -2,86 +2,128 @@
 //! checks and removes cmux-tui's journal hook entries and plugins in each
 //! provider's native config.
 
+mod codex_session_flag;
+
+use codex_session_flag::codex_identity_trust_hash;
+#[cfg(all(feature = "full", test))]
+use codex_session_flag::codex_normalized_timeout;
+pub use codex_session_flag::{
+    CodexSessionFlagHook, codex_hook_state_label, codex_session_flag_hook,
+    codex_session_flag_hook_settings, codex_session_flag_hooks_settings,
+};
+#[cfg(feature = "full")]
+use codex_session_flag::{codex_event_state_label, codex_trust_hash};
+
+#[cfg(feature = "full")]
 use cmux_json::JsonSet as _;
 
+#[cfg(feature = "full")]
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
+#[cfg(feature = "full")]
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "full")]
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs;
+#[cfg(feature = "full")]
+use std::fs::OpenOptions;
+#[cfg(feature = "full")]
 use std::io::{self, Read, Write};
+#[cfg(feature = "full")]
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(feature = "full")]
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(feature = "full")]
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "full")]
 #[cfg(not(unix))]
 use std::process::Command;
+#[cfg(feature = "full")]
 use std::process::{Child, Output, Stdio};
+#[cfg(feature = "full")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "full")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "full")]
 use anyhow::Context as _;
+#[cfg(feature = "full")]
 #[cfg(unix)]
 use cmux_tui_platform::unix_process_scope::{UnixChildExitSignal, UnixProcessScope};
+#[cfg(feature = "full")]
 use serde_json::{Map, Value, json};
+#[cfg(feature = "full")]
 #[cfg(not(unix))]
 use wait_timeout::ChildExt;
+#[cfg(feature = "full")]
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+#[cfg(feature = "full")]
 #[cfg(windows)]
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
+#[cfg(feature = "full")]
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
+#[cfg(feature = "full")]
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
     THREAD_SUSPEND_RESUME,
 };
 
+#[cfg(feature = "full")]
 #[cfg(test)]
 mod claude_worktree_tests;
+#[cfg(feature = "full")]
 mod codex_trust;
+#[cfg(feature = "full")]
 #[cfg(test)]
 mod installed_commands_tests;
+#[cfg(feature = "full")]
 mod kiro_global;
+#[cfg(feature = "full")]
 mod legacy_hooks;
+#[cfg(feature = "full")]
 mod message_hooks;
+#[cfg(feature = "full")]
 mod resume_offer;
+#[cfg(feature = "full")]
 mod status_conflict;
+
+#[cfg(feature = "full")]
 #[cfg(unix)]
 use codex_trust::{
     CODEX_CONFIG_FILE, codex_owned_entry_keys, codex_present_expected_trust_entries,
     read_codex_config_text,
 };
-use codex_trust::{codex_event_state_label, codex_state_key_hooks_path, codex_trust_hash};
+#[cfg(feature = "full")]
 use codex_trust::{
     codex_trust_state_verified, commit_codex_trust_state_or_rollback, prepare_codex_trust_state,
     snapshot_file,
 };
+#[cfg(feature = "full")]
 pub use legacy_hooks::{refresh_all_legacy_hooks, refresh_legacy_hooks};
+#[cfg(feature = "full")]
 #[cfg(unix)]
 use message_hooks::hook_command_with;
+#[cfg(feature = "full")]
 use message_hooks::{
     delivers_messages, hook_command, journal_hook_command, tmux_only_hook_command,
 };
+#[cfg(feature = "full")]
 pub use resume_offer::{ResumeOfferAgent, resume_offer_agent, resume_offer_needed};
+#[cfg(feature = "full")]
 use status_conflict::{conflict_row, ensure_replaceable_target};
-
-/// Codex's `hooks.state` event label for `event` (`PreToolUse` ->
-/// `pre_tool_use`), for tools that list and edit Codex hooks
-/// (cmux-agent-customize).
-pub fn codex_hook_state_label(event: &str) -> anyhow::Result<&'static str> {
-    codex_event_state_label(event)
-}
 
 /// Codex's trust hash for one command handler as written in hooks.json:
 /// Codex runs the handler only while its `trusted_hash` equals this.
@@ -94,7 +136,7 @@ pub fn codex_hook_trust_hash(
     status_message: Option<&str>,
     additional_context_limit: Option<u64>,
 ) -> String {
-    codex_trust::codex_identity_trust_hash(
+    codex_identity_trust_hash(
         state_label,
         matcher,
         command,
@@ -108,7 +150,16 @@ pub fn codex_hook_trust_hash(
 /// `hooks_path` as Codex writes it into `hooks.state` keys (canonicalized
 /// when `CODEX_HOME` came from the environment).
 pub fn codex_hook_state_key_path(hooks_path: &Path, from_env_override: bool) -> PathBuf {
-    codex_state_key_hooks_path(hooks_path, from_env_override)
+    if !from_env_override {
+        return hooks_path.to_path_buf();
+    }
+    let (Some(parent), Some(name)) = (hooks_path.parent(), hooks_path.file_name()) else {
+        return hooks_path.to_path_buf();
+    };
+    match fs::canonicalize(parent) {
+        Ok(parent) => parent.join(name),
+        Err(_) => hooks_path.to_path_buf(),
+    }
 }
 
 /// Whether a hook command is one this installer wrote (a journal hook).
@@ -121,27 +172,39 @@ const COMMAND_MARKER: &str = "cmux-tui-journal-hook";
 // entries as ours so upgrading to the environment-independent helper removes
 // stale hooks that still point at a retired Classic socket.
 const LEGACY_CLASSIC_MUSE_MARKER: &str = "cmux-muse-hook-v1";
+#[cfg(feature = "full")]
 const PLUGIN_MARKER: &str = "cmux-tui-journal-plugin";
+#[cfg(feature = "full")]
 const ACTIVATION_NOTE: &str = "Providers load hooks at process start; launch or restart agents inside a cmux-tui terminal so CMUX_TUI_SOCKET and CMUX_TUI_HOOK are inherited.";
+#[cfg(feature = "full")]
 const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(feature = "full")]
 const MAX_HELPER_BYTES: u64 = 128 * 1024 * 1024;
+#[cfg(feature = "full")]
 const COMMAND_HOOK_TIMEOUT_SECONDS: u64 = 5;
+#[cfg(feature = "full")]
 /// codex caps SessionEnd hook timeouts at 3s and warns on every session exit
 /// when hooks.json asks for more (`clamping SessionEnd hook timeout to 3s`),
 /// so the installer writes the cap instead of the generic 5s.
 const CODEX_SESSION_END_TIMEOUT_SECONDS: u64 = 3;
+#[cfg(feature = "full")]
 const GEMINI_HOOK_TIMEOUT_MILLISECONDS: u64 = 5_000;
+#[cfg(feature = "full")]
 /// Muse Code hook timeouts are seconds. The helper's own handoff bound is 5s,
 /// so 10s keeps Muse from killing a hook that is still handing off.
 const MUSE_HOOK_TIMEOUT_SECONDS: u64 = 10;
+#[cfg(feature = "full")]
 const HERMES_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(feature = "full")]
 const HERMES_COMMAND_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 
+#[cfg(feature = "full")]
 /// Hidden cmux-tui argument that runs the embedded hook helper. A host that
 /// received only the cmux-tui binary (SSH bootstrap, `install-self`) gets a
 /// launcher script at the helper path that re-enters cmux-tui with it.
 pub const HOOK_MODE_ARG: &str = "__agent-hook";
 
+#[cfg(feature = "full")]
 /// Builds the helper command embedded in a provider's native hook config.
 /// The command an older installer wrote for the Antigravity, Rovo Dev and Kimi
 /// configs: the helper by bare name. No cmux puts a `cmux-tui-hook` on a
@@ -153,6 +216,7 @@ fn legacy_bare_helper_prefix(provider: &str) -> String {
     format!("\"cmux-tui-hook {provider} ")
 }
 
+#[cfg(feature = "full")]
 #[cfg(test)]
 std::thread_local! {
     static FORCE_HERMES_REAPER_SPAWN_FAILURE: Cell<bool> = const { Cell::new(false) };
@@ -160,11 +224,13 @@ std::thread_local! {
         const { RefCell::new(None) };
 }
 
+#[cfg(feature = "full")]
 #[cfg(test)]
 fn hermes_reaper_spawn_should_fail() -> bool {
     FORCE_HERMES_REAPER_SPAWN_FAILURE.with(Cell::get)
 }
 
+#[cfg(feature = "full")]
 #[cfg(test)]
 fn publish_hermes_test_child(child_id: u32) {
     HERMES_TEST_CHILD_SENDER.with(|sender| {
@@ -174,11 +240,13 @@ fn publish_hermes_test_child(child_id: u32) {
     });
 }
 
+#[cfg(feature = "full")]
 #[cfg(not(test))]
 fn hermes_reaper_spawn_should_fail() -> bool {
     false
 }
 
+#[cfg(feature = "full")]
 const CODEX_EVENTS: &[&str] = &[
     "SessionStart",
     "UserPromptSubmit",
@@ -193,6 +261,7 @@ const CODEX_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
+#[cfg(feature = "full")]
 /// Only the events cmux-tui-core reads: a lifecycle kind
 /// (`agent_hooks::semantic_kind`), presence (`mux::agent_presence`, the
 /// pre- and post-tool events) or a question (`agent_hook_question`). Every
@@ -222,6 +291,7 @@ const CLAUDE_EVENTS: &[&str] = &[
     "SubagentStop",
 ];
 
+#[cfg(feature = "full")]
 /// PreCompress is left out: nothing reads it (see [`CLAUDE_EVENTS`]).
 const GEMINI_EVENTS: &[&str] = &[
     "SessionStart",
@@ -233,6 +303,7 @@ const GEMINI_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
+#[cfg(feature = "full")]
 /// Muse Code uses Claude Code's hook schema. Left out: PreLLMCall and
 /// PostLLMCall (they carry the whole conversation and fire per model call),
 /// PostToolBatch, and SubagentStart/SubagentStop (Muse's background observer
@@ -252,6 +323,7 @@ const MUSE_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
+#[cfg(feature = "full")]
 const CURSOR_EVENTS: &[&str] = &[
     "sessionStart",
     "beforeSubmitPrompt",
@@ -273,6 +345,7 @@ const CURSOR_EVENTS: &[&str] = &[
     "sessionEnd",
 ];
 
+#[cfg(feature = "full")]
 const GROK_EVENTS: &[&str] = &[
     "SessionStart",
     "UserPromptSubmit",
@@ -290,15 +363,23 @@ const GROK_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
+#[cfg(feature = "full")]
 const KIRO_EVENTS: &[&str] = &["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"];
+#[cfg(feature = "full")]
 const ANTIGRAVITY_EVENTS: &[&str] =
     &["SessionStart", "PreInvocation", "Stop", "turn-completion", "Notification", "SessionEnd"];
+#[cfg(feature = "full")]
 const ROVODEV_EVENTS: &[&str] = &["on_complete", "on_error", "on_tool_permission"];
+#[cfg(feature = "full")]
 const COPILOT_EVENTS: &[&str] =
     &["SessionStart", "Stop", "Notification", "SessionEnd", "PreToolUse"];
+#[cfg(feature = "full")]
 const CODEBUDDY_EVENTS: &[&str] = COPILOT_EVENTS;
+#[cfg(feature = "full")]
 const FACTORY_EVENTS: &[&str] = COPILOT_EVENTS;
+#[cfg(feature = "full")]
 const QODER_EVENTS: &[&str] = &["SessionStart", "Stop", "SessionEnd", "PreToolUse"];
+#[cfg(feature = "full")]
 const KIMI_EVENTS: &[&str] = &[
     "SessionStart",
     "UserPromptSubmit",
@@ -310,6 +391,7 @@ const KIMI_EVENTS: &[&str] = &[
     "PostToolUse",
 ];
 
+#[cfg(feature = "full")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Install,
@@ -317,18 +399,21 @@ pub enum Action {
     Status,
 }
 
+#[cfg(feature = "full")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub action: Action,
     pub providers: Vec<String>,
 }
 
+#[cfg(feature = "full")]
 #[derive(Debug)]
 pub struct RunResult {
     pub value: Value,
     pub failed: bool,
 }
 
+#[cfg(feature = "full")]
 #[derive(Clone, Copy)]
 enum Format {
     Nested { timeout: u64, asynchronous: bool },
@@ -341,6 +426,7 @@ enum Format {
     KiroGlobalJson { timeout: u64 },
 }
 
+#[cfg(feature = "full")]
 #[derive(Clone, Copy)]
 struct Provider {
     id: &'static str,
@@ -352,6 +438,7 @@ struct Provider {
     events: &'static [&'static str],
 }
 
+#[cfg(feature = "full")]
 macro_rules! journal_plugin {
     ($file:literal) => {
         Format::Plugin {
@@ -364,6 +451,7 @@ macro_rules! journal_plugin {
     };
 }
 
+#[cfg(feature = "full")]
 const PROVIDERS: &[Provider] = &[
     Provider {
         id: "codex",
@@ -554,6 +642,7 @@ const PROVIDERS: &[Provider] = &[
     },
 ];
 
+#[cfg(feature = "full")]
 struct Context {
     home: PathBuf,
     data_home: PathBuf,
@@ -565,6 +654,7 @@ struct Context {
     environment: BTreeMap<String, OsString>,
 }
 
+#[cfg(feature = "full")]
 impl Context {
     fn runtime() -> anyhow::Result<Self> {
         let home = std::env::var_os("HOME")
@@ -631,6 +721,7 @@ impl Context {
     }
 }
 
+#[cfg(feature = "full")]
 /// The XDG data home. A relative value (a quoted `"~/.local/share"`) is
 /// ignored as the XDG spec says; it would resolve against the agent's project.
 fn runtime_data_home(home: &Path) -> PathBuf {
@@ -640,11 +731,13 @@ fn runtime_data_home(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join(".local/share"))
 }
 
+#[cfg(feature = "full")]
 /// The native events `agent hook install` wires for provider `id`, if it knows it.
 pub fn provider_events(id: &str) -> Option<&'static [&'static str]> {
     PROVIDERS.iter().find(|provider| provider.id == id).map(|provider| provider.events)
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 /// cmux-tui's own directory under the XDG data home (`~/.local/share/cmux-tui`).
 pub fn runtime_cmux_tui_data_home() -> Option<PathBuf> {
@@ -652,18 +745,21 @@ pub fn runtime_cmux_tui_data_home() -> Option<PathBuf> {
     Some(runtime_data_home(&home).join("cmux-tui"))
 }
 
+#[cfg(feature = "full")]
 /// Where `agent hook install` places the detached `cmux-tui-hook` helper.
 #[cfg(unix)]
 pub fn runtime_helper_path() -> Option<PathBuf> {
     Some(runtime_cmux_tui_data_home()?.join("bin/cmux-tui-hook"))
 }
 
+#[cfg(feature = "full")]
 /// Where `agent hook install` places the detached `cmux-tui-hook` helper.
 #[cfg(not(unix))]
 pub fn runtime_helper_path() -> Option<PathBuf> {
     None
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 pub fn run(plan: &Plan) -> RunResult {
     match Context::runtime() {
@@ -675,6 +771,7 @@ pub fn run(plan: &Plan) -> RunResult {
     }
 }
 
+#[cfg(feature = "full")]
 #[cfg(not(unix))]
 pub fn run(plan: &Plan) -> RunResult {
     RunResult {
@@ -689,6 +786,7 @@ pub fn run(plan: &Plan) -> RunResult {
     }
 }
 
+#[cfg(feature = "full")]
 fn run_with_context(plan: &Plan, context: &Context) -> RunResult {
     let selected = match select_providers(plan, context) {
         Ok(selected) => selected,
@@ -789,6 +887,7 @@ fn run_with_context(plan: &Plan, context: &Context) -> RunResult {
     RunResult { failed: !errors.is_empty(), value }
 }
 
+#[cfg(feature = "full")]
 fn action_name(action: Action) -> &'static str {
     match action {
         Action::Install => "install",
@@ -797,6 +896,7 @@ fn action_name(action: Action) -> &'static str {
     }
 }
 
+#[cfg(feature = "full")]
 fn select_providers(plan: &Plan, context: &Context) -> anyhow::Result<Vec<Provider>> {
     if plan.providers.is_empty() {
         return Ok(match plan.action {
@@ -830,6 +930,7 @@ fn select_providers(plan: &Plan, context: &Context) -> anyhow::Result<Vec<Provid
     Ok(selected)
 }
 
+#[cfg(feature = "full")]
 fn run_hermes_provider(
     action: Action,
     provider: Provider,
@@ -865,6 +966,7 @@ fn run_hermes_provider(
     }
 }
 
+#[cfg(feature = "full")]
 fn migrate_hermes_cmux_irc_tee(journal_path: &Path) -> anyhow::Result<bool> {
     let plugins = journal_path.parent().context("Hermes journal plugin has no plugin root")?;
     let path = plugins.join("cmux-irc/__init__.py");
@@ -886,11 +988,13 @@ fn migrate_hermes_cmux_irc_tee(journal_path: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+#[cfg(feature = "full")]
 #[cfg(windows)]
 struct HermesWindowsJob {
     handle: HANDLE,
 }
 
+#[cfg(feature = "full")]
 #[cfg(windows)]
 impl HermesWindowsJob {
     fn assign_and_resume(child: &std::process::Child) -> io::Result<Self> {
@@ -938,6 +1042,7 @@ impl HermesWindowsJob {
     }
 }
 
+#[cfg(feature = "full")]
 #[cfg(windows)]
 impl Drop for HermesWindowsJob {
     fn drop(&mut self) {
@@ -947,6 +1052,7 @@ impl Drop for HermesWindowsJob {
     }
 }
 
+#[cfg(feature = "full")]
 #[cfg(windows)]
 fn resume_hermes_child(child: &std::process::Child) -> io::Result<()> {
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
@@ -991,6 +1097,7 @@ fn resume_hermes_child(child: &std::process::Child) -> io::Result<()> {
     result
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 fn read_hermes_output(mut pipe: impl Read + AsRawFd, deadline: Instant) -> io::Result<Vec<u8>> {
     let fd = pipe.as_raw_fd();
@@ -1043,6 +1150,7 @@ fn read_hermes_output(mut pipe: impl Read + AsRawFd, deadline: Instant) -> io::R
     }
 }
 
+#[cfg(feature = "full")]
 #[cfg(not(unix))]
 fn read_hermes_output(mut pipe: impl Read, _deadline: Instant) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -1053,18 +1161,22 @@ fn read_hermes_output(mut pipe: impl Read, _deadline: Instant) -> io::Result<Vec
     Ok(bytes)
 }
 
+#[cfg(feature = "full")]
 fn run_hermes_command(binary: &Path, args: &[&str]) -> anyhow::Result<Output> {
     run_hermes_command_with_timeout(binary, args, HERMES_COMMAND_TIMEOUT)
 }
 
+#[cfg(feature = "full")]
 type HermesOutputReader = std::thread::JoinHandle<io::Result<Vec<u8>>>;
 
+#[cfg(feature = "full")]
 struct HermesReapState {
     child: Mutex<Option<Child>>,
     #[cfg(unix)]
     child_exit: Mutex<Option<UnixChildExitSignal>>,
 }
 
+#[cfg(feature = "full")]
 impl HermesReapState {
     fn new(child: Child, #[cfg(unix)] child_exit: Option<UnixChildExitSignal>) -> Self {
         Self {
@@ -1112,6 +1224,7 @@ impl HermesReapState {
     }
 }
 
+#[cfg(feature = "full")]
 fn spawn_hermes_reaper(state: Arc<HermesReapState>) -> io::Result<()> {
     let reaper_state = Arc::clone(&state);
     if hermes_reaper_spawn_should_fail() {
@@ -1124,6 +1237,7 @@ fn spawn_hermes_reaper(state: Arc<HermesReapState>) -> io::Result<()> {
         .map(|_| ())
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 fn cleanup_hermes_start_failure(
     child: &mut Child,
@@ -1142,6 +1256,7 @@ fn cleanup_hermes_start_failure(
     }
 }
 
+#[cfg(feature = "full")]
 #[cfg(windows)]
 fn cleanup_hermes_start_failure(
     child: &mut Child,
@@ -1156,6 +1271,7 @@ fn cleanup_hermes_start_failure(
     }
 }
 
+#[cfg(feature = "full")]
 fn run_hermes_command_with_timeout(
     binary: &Path,
     args: &[&str],
@@ -1306,6 +1422,7 @@ fn run_hermes_command_with_timeout(
     Ok(Output { status, stdout, stderr })
 }
 
+#[cfg(feature = "full")]
 fn hermes_plugin_enabled(context: &Context) -> anyhow::Result<bool> {
     let binary = find_executable("hermes", context.path.as_deref())
         .context("Hermes Agent executable is unavailable")?;
@@ -1326,6 +1443,7 @@ fn hermes_plugin_enabled(context: &Context) -> anyhow::Result<bool> {
     }))
 }
 
+#[cfg(feature = "full")]
 fn set_hermes_plugin_enabled(context: &Context, enabled: bool) -> anyhow::Result<()> {
     let binary = find_executable("hermes", context.path.as_deref())
         .context("Hermes Agent executable is unavailable")?;
@@ -1340,6 +1458,7 @@ fn set_hermes_plugin_enabled(context: &Context, enabled: bool) -> anyhow::Result
     Ok(())
 }
 
+#[cfg(feature = "full")]
 /// A `cmux-tui-hook` beside `current_exe`, else the first one on `PATH`.
 pub fn locate_helper_source(current_exe: Option<&Path>) -> Option<PathBuf> {
     current_exe
@@ -1349,16 +1468,19 @@ pub fn locate_helper_source(current_exe: Option<&Path>) -> Option<PathBuf> {
         .or_else(|| find_executable("cmux-tui-hook", std::env::var_os("PATH").as_deref()))
 }
 
+#[cfg(feature = "full")]
 fn binary_on_path(binary: &str, path: Option<&std::ffi::OsStr>) -> bool {
     find_executable(binary, path).is_some()
 }
 
+#[cfg(feature = "full")]
 fn find_executable(binary: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path?)
         .map(|directory| directory.join(binary))
         .find(|candidate| is_executable_file(candidate))
 }
 
+#[cfg(feature = "full")]
 /// Whether `path` is a regular file with an execute bit (any regular file off Unix).
 pub fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = fs::metadata(path) else {
@@ -1378,6 +1500,7 @@ pub fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+#[cfg(feature = "full")]
 fn install_helper(source: &Path, destination: &Path) -> anyhow::Result<()> {
     let metadata = fs::metadata(source)
         .with_context(|| format!("inspect helper source {}", source.display()))?;
@@ -1390,6 +1513,7 @@ fn install_helper(source: &Path, destination: &Path) -> anyhow::Result<()> {
     install_helper_bytes(&bytes, destination)
 }
 
+#[cfg(feature = "full")]
 /// Writes the helper unless an executable copy with these bytes is in place.
 fn install_helper_bytes(bytes: &[u8], destination: &Path) -> anyhow::Result<()> {
     ensure_replaceable_target(destination)?;
@@ -1407,16 +1531,19 @@ fn install_helper_bytes(bytes: &[u8], destination: &Path) -> anyhow::Result<()> 
     atomic_write(destination, bytes, Some(0o755))
 }
 
+#[cfg(feature = "full")]
 /// The helper script for a host without a standalone `cmux-tui-hook`.
 fn helper_launcher_script(executable: &Path) -> anyhow::Result<String> {
     let executable = executable.to_str().context("cmux-tui path is not valid UTF-8")?;
     Ok(format!("#!/bin/sh\nexec {} {HOOK_MODE_ARG} \"$@\"\n", shell_quote(executable)))
 }
 
+#[cfg(feature = "full")]
 fn install_helper_launcher(executable: &Path, destination: &Path) -> anyhow::Result<()> {
     install_helper_bytes(helper_launcher_script(executable)?.as_bytes(), destination)
 }
 
+#[cfg(feature = "full")]
 /// `helper` is the installed `cmux-tui-hook` path, which Muse Code's hook
 /// commands name directly.
 fn install_provider(
@@ -1617,6 +1744,7 @@ fn install_provider(
     }
 }
 
+#[cfg(feature = "full")]
 fn uninstall_provider(
     provider: Provider,
     path: &Path,
@@ -1738,6 +1866,7 @@ fn uninstall_provider(
     }
 }
 
+#[cfg(feature = "full")]
 fn provider_status(
     provider: Provider,
     path: &Path,
@@ -1823,6 +1952,7 @@ fn provider_status(
     Ok((state, false))
 }
 
+#[cfg(feature = "full")]
 fn read_json_object(path: &Path) -> anyhow::Result<Map<String, Value>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -1838,6 +1968,7 @@ fn read_json_object(path: &Path) -> anyhow::Result<Map<String, Value>> {
         .with_context(|| format!("{} must contain a JSON object", path.display()))
 }
 
+#[cfg(feature = "full")]
 fn rewrite_json_hooks(
     root: &mut Map<String, Value>,
     provider: Provider,
@@ -1848,6 +1979,7 @@ fn rewrite_json_hooks(
     rewrite_json_hooks_with_helper(root, provider, nested, timeout, install, None)
 }
 
+#[cfg(feature = "full")]
 fn rewrite_json_hooks_with_helper(
     root: &mut Map<String, Value>,
     provider: Provider,
@@ -1910,6 +2042,7 @@ fn rewrite_json_hooks_with_helper(
     Ok(())
 }
 
+#[cfg(feature = "full")]
 /// Removes the owned commands from every group, dropping groups left empty.
 /// Returns the position, among the kept groups, of the first group that held
 /// only owned commands.
@@ -1940,6 +2073,7 @@ fn rewrite_nested_entries(value: &mut Value) -> anyhow::Result<Option<usize>> {
     Ok(owned_slot)
 }
 
+#[cfg(feature = "full")]
 fn rewrite_flat_entries(value: &mut Value) -> anyhow::Result<()> {
     if let Some(entries) = value.as_array_mut() {
         rewrite_command_entries(entries);
@@ -1947,6 +2081,7 @@ fn rewrite_flat_entries(value: &mut Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "full")]
 fn rewrite_command_entries(entries: &mut Vec<Value>) {
     let mut rewritten = Vec::with_capacity(entries.len());
     for mut entry in std::mem::take(entries) {
@@ -1975,12 +2110,14 @@ fn is_owned_command(command: &str) -> bool {
         || (command.contains("cmux-tui-hook") && command.contains("--source"))
 }
 
+#[cfg(feature = "full")]
 fn is_owned_plugin(content: &[u8]) -> bool {
     [PLUGIN_MARKER.as_bytes(), b"cmux-tui-agent-hook".as_slice(), b"cmux-tui-cmux-irc".as_slice()]
         .into_iter()
         .any(|needle| content.windows(needle.len()).any(|window| window == needle))
 }
 
+#[cfg(feature = "full")]
 fn ensure_owned_plugin_directory(path: &Path) -> anyhow::Result<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -2004,6 +2141,7 @@ fn ensure_owned_plugin_directory(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "full")]
 fn remove_owned_plugin_directory(path: &Path) -> anyhow::Result<()> {
     ensure_owned_plugin_directory(path)?;
     for file in [path.join("__init__.py"), path.join("plugin.yaml")] {
@@ -2046,6 +2184,7 @@ fn remove_owned_plugin_directory(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "full")]
 fn json_hook_state(root: &Map<String, Value>, provider: Provider) -> &'static str {
     let Some(hooks) = root.get("hooks").and_then(Value::as_object) else {
         return "absent";
@@ -2069,6 +2208,7 @@ fn json_hook_state(root: &Map<String, Value>, provider: Provider) -> &'static st
     }
 }
 
+#[cfg(feature = "full")]
 fn visit_strings(value: &Value, predicate: &mut impl FnMut(&str) -> bool) -> bool {
     match value {
         Value::String(value) => predicate(value),
@@ -2078,6 +2218,7 @@ fn visit_strings(value: &Value, predicate: &mut impl FnMut(&str) -> bool) -> boo
     }
 }
 
+#[cfg(feature = "full")]
 /// Muse Code's hook command: the installed helper by absolute path, because
 /// Muse clears the hook environment (no `CMUX_TUI_HOOK`), and plain enough
 /// for any login shell Muse runs it with (`$SHELL -c`: sh, bash, zsh, fish,
@@ -2096,6 +2237,7 @@ fn muse_hook_command(helper: &Path, event: &str) -> anyhow::Result<String> {
     Ok(format!("{program} muse {event} #{COMMAND_MARKER}"))
 }
 
+#[cfg(feature = "full")]
 /// How long `provider` waits for the hook command this installer writes for
 /// `event` before it gives up on it (and Claude Code shows "A hook didn't
 /// answer in time"): the `timeout` written, in the provider's own unit, as a
@@ -2118,6 +2260,7 @@ pub fn installed_hook_wait(provider: &str, event: &str) -> Duration {
     }
 }
 
+#[cfg(feature = "full")]
 /// Pre-tool gates allow time for repo sync. Codex SessionEnd stays below its 3s cap.
 fn installed_hook_timeout(provider: Provider, event: &str, timeout: u64) -> u64 {
     if provider.id == "codex" {
@@ -2129,6 +2272,7 @@ fn installed_hook_timeout(provider: Provider, event: &str, timeout: u64) -> u64 
     }
 }
 
+#[cfg(feature = "full")]
 fn codex_hook_timeout(event: &str) -> u64 {
     if sync_barrier_event(event) {
         90
@@ -2139,6 +2283,7 @@ fn codex_hook_timeout(event: &str) -> u64 {
     }
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 /// Claude's hook groups in exactly the shape `agent hook install claude`
 /// writes, for a launcher that passes them through `--settings`. With the
@@ -2180,13 +2325,16 @@ pub fn claude_session_hook_settings(
     Ok(root)
 }
 
+#[cfg(feature = "full")]
 /// Set to [`CLAUDE_PLUGIN_ORIGIN`] by the hook commands of the Claude Code
 /// plugin a cmux-tui pane names in `CLAUDE_CODE_PLUGIN_DIRS`, so the helper
 /// can tell that copy from the installed one and run only one of them.
 pub const CLAUDE_PLUGIN_ORIGIN_ENV: &str = "CMUX_TUI_HOOK_ORIGIN";
+#[cfg(feature = "full")]
 /// The value of [`CLAUDE_PLUGIN_ORIGIN_ENV`] in the plugin's hook commands.
 pub const CLAUDE_PLUGIN_ORIGIN: &str = "claude-plugin";
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 /// Claude's hook groups for the cmux-tui Claude Code plugin
 /// (`hooks/hooks.json`): the events, timeouts and command shapes of
@@ -2215,6 +2363,7 @@ pub fn claude_plugin_hook_settings(helper: &Path) -> anyhow::Result<Map<String, 
     Ok(root)
 }
 
+#[cfg(feature = "full")]
 /// `value` as one double-quoted shell word.
 #[cfg(unix)]
 fn double_quote(value: &str) -> String {
@@ -2230,10 +2379,12 @@ fn double_quote(value: &str) -> String {
     quoted
 }
 
+#[cfg(feature = "full")]
 fn sync_barrier_event(event: &str) -> bool {
     event == "PreToolUse"
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 /// The fallback for `claude_session_hook_settings`. Pre-tool decisions are
 /// preserved; journal receipts from other events are discarded. The emit
@@ -2253,6 +2404,7 @@ fn emit_hook_command(quoted_binary: &str, provider: &str, event: &str, timeout: 
     )
 }
 
+#[cfg(feature = "full")]
 /// When a hook installed with `timeout_seconds` answers: the timeout minus a
 /// tenth, the margin held between 1.5 s and 5 s (5 s gives 3.5 s, 3 s gives
 /// 1.5 s, 90 s gives 85 s), the rule the hook helper and leo-workspace#10655 use.
@@ -2262,6 +2414,7 @@ pub fn emit_deadline_ms(timeout_seconds: u64) -> u64 {
     timeout.saturating_sub(margin).max(500)
 }
 
+#[cfg(feature = "full")]
 /// Codex's shared app-server may run hooks without the launching terminal's
 /// environment. Carry that route in the command (`CMUX_TUI_HOOK_ROUTE=launch`
 /// marks it as this launch's own, which the helper still trusts below the
@@ -2296,6 +2449,7 @@ fn codex_contextual_hook_command(
     )
 }
 
+#[cfg(feature = "full")]
 /// Session flags have their own config layer in Codex 0.162. Trust only the
 /// commands generated here, leaving all other hooks' trust decisions intact.
 /// Codex appends hooks from lower layers, so disable the installed cmux copies
@@ -2316,6 +2470,7 @@ pub fn codex_session_hook_settings(
     codex_session_hook_settings_with_context(socket, terminal, launcher, &context)
 }
 
+#[cfg(feature = "full")]
 #[cfg(unix)]
 fn codex_session_hook_settings_with_context(
     socket: &Path,
@@ -2332,7 +2487,7 @@ fn codex_session_hook_settings_with_context(
     let path = context.provider_path(provider);
     let root = read_json_object(&path)?;
     let key_path =
-        codex_state_key_hooks_path(&path, context.provider_path_from_env_override(provider));
+        codex_hook_state_key_path(&path, context.provider_path_from_env_override(provider));
     // Codex 0.162 treats each `hooks.state` override as the complete state
     // entry.  The disabled entries below therefore replace (rather than
     // merge with) the persisted table, and would otherwise discard the
@@ -2365,86 +2520,7 @@ fn codex_session_hook_settings_with_context(
     Ok(settings)
 }
 
-/// One command hook in a Codex launch's session-flag layer (`-c` values): the hook itself, and
-/// the trust-state key and hash Codex runs it under without a review prompt.
-pub struct CodexSessionFlagHook {
-    /// `hooks.<Event>=[{hooks=[{type="command",command=...,timeout=N}]}]`.
-    pub setting: String,
-    /// `/<session-flags>/config.toml:<event label>:0:0`.
-    pub state_key: String,
-    /// Codex's hash of the hook's normalized identity (`codex_trust.rs`).
-    pub trusted_hash: String,
-}
-
-/// [`CodexSessionFlagHook`] for `command` on `event`, the only hook of that event in the
-/// session-flag layer (group 0, handler 0).
-pub fn codex_session_flag_hook(
-    event: &str,
-    command: &str,
-    timeout: u64,
-) -> anyhow::Result<CodexSessionFlagHook> {
-    let label = codex_event_state_label(event)?;
-    Ok(CodexSessionFlagHook {
-        setting: format!(
-            "hooks.{event}=[{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}]",
-            toml_edit::Value::from(command),
-        ),
-        state_key: format!("/<session-flags>/config.toml:{label}:0:0"),
-        trusted_hash: codex_trust_hash(label, command, timeout),
-    })
-}
-
-/// The `-c` values that run `command` as Codex's only session-flag hook for `event`, trusted:
-/// the hook and a `hooks.state` holding its trust entry alone, which Codex merges with the
-/// persisted state key by key (the user's own hooks keep their trust).
-pub fn codex_session_flag_hook_settings(
-    event: &str,
-    command: &str,
-    timeout: u64,
-) -> anyhow::Result<[String; 2]> {
-    let flag = codex_session_flag_hook(event, command, timeout)?;
-    let mut entry = toml_edit::InlineTable::new();
-    entry.insert("trusted_hash", flag.trusted_hash.into());
-    let mut state = toml_edit::InlineTable::new();
-    state.insert(&flag.state_key, entry.into());
-    Ok([flag.setting, format!("hooks.state={state}")])
-}
-
-/// The `-c` values that run several commands as Codex session-flag hooks, trusted: one
-/// `hooks.<Event>=[...]` per event, each command its own group in the order given (group `i`,
-/// handler 0), and one `hooks.state` holding every trust entry. Two hooks on one event (the
-/// repository gate and the dedupe, both PreToolUse) need this: a second `hooks.PreToolUse=`
-/// would replace the first.
-pub fn codex_session_flag_hooks_settings(
-    hooks: &[(&str, &str, u64)],
-) -> anyhow::Result<Vec<String>> {
-    let mut events: Vec<(&str, Vec<String>)> = Vec::new();
-    let mut state = toml_edit::InlineTable::new();
-    for &(event, command, timeout) in hooks {
-        let label = codex_event_state_label(event)?;
-        if !events.iter().any(|(e, _)| *e == event) {
-            events.push((event, Vec::new()));
-        }
-        let Some((_, group)) = events.iter_mut().find(|(e, _)| *e == event) else {
-            anyhow::bail!("Codex hook event {event} was not recorded");
-        };
-        let mut entry = toml_edit::InlineTable::new();
-        entry.insert("trusted_hash", codex_trust_hash(label, command, timeout).into());
-        let key = format!("/<session-flags>/config.toml:{label}:{}:0", group.len());
-        state.insert(&key, entry.into());
-        group.push(format!(
-            "{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}",
-            toml_edit::Value::from(command),
-        ));
-    }
-    let mut out: Vec<String> = events
-        .into_iter()
-        .map(|(event, groups)| format!("hooks.{event}=[{}]", groups.join(",")))
-        .collect();
-    out.push(format!("hooks.state={state}"));
-    Ok(out)
-}
-
+#[cfg(feature = "full")]
 /// Returns persisted trust hashes for the current cmux-owned hook identities.
 /// Invalid or inaccessible config is ignored: the wrapper can still launch,
 /// and Codex will show its normal review prompt for entries it cannot prove.
@@ -2481,6 +2557,7 @@ fn codex_persisted_trust_hashes(
         .collect()
 }
 
+#[cfg(feature = "full")]
 /// The command shape before the tmux fallback. Its codex trust hashes stay
 /// cmux-owned so an upgrade replaces them instead of leaving them behind.
 fn legacy_hook_command(provider: &str, event: &str) -> String {
@@ -2491,11 +2568,13 @@ fn legacy_hook_command(provider: &str, event: &str) -> String {
     )
 }
 
+#[cfg(feature = "full")]
 /// Single-quotes a value for a POSIX shell command line.
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+#[cfg(feature = "full")]
 /// The durable syncs [`atomic_write`] makes, counted per thread for tests.
 mod durable_syncs {
     use std::cell::Cell;
@@ -2517,6 +2596,7 @@ mod durable_syncs {
     }
 }
 
+#[cfg(feature = "full")]
 /// The durable syncs [`atomic_write`] made on this thread so far: a test reads it around a
 /// write path to tell a durable write from a replaceable one.
 #[doc(hidden)]
@@ -2524,11 +2604,13 @@ pub fn durable_syncs_on_this_thread() -> u64 {
     durable_syncs::on_this_thread()
 }
 
+#[cfg(feature = "full")]
 /// Replaces `path` through a synced temporary file and rename, with an optional Unix mode.
 pub fn atomic_write(path: &Path, bytes: &[u8], mode: Option<u32>) -> anyhow::Result<()> {
     replace_file(path, bytes, mode, true)
 }
 
+#[cfg(feature = "full")]
 /// [`atomic_write`] for a file its writer checks and rewrites when it differs (a build's
 /// launchers, shims and plugin, written at every start): replaced through a rename, so a
 /// reader sees the old or the new file, but not synced. A crash can leave it empty or old,
@@ -2539,6 +2621,7 @@ pub fn replace_rewritable_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> 
     replace_file(path, bytes, mode, false)
 }
 
+#[cfg(feature = "full")]
 fn replace_file(path: &Path, bytes: &[u8], mode: Option<u32>, durable: bool) -> anyhow::Result<()> {
     ensure_replaceable_target(path)?;
     let parent = path.parent().context("installation path has no parent")?;
@@ -2582,5 +2665,22 @@ fn replace_file(path: &Path, bytes: &[u8], mode: Option<u32>, durable: bool) -> 
     result
 }
 
+#[cfg(test)]
+mod lean_codex_helpers_tests {
+    use std::path::Path;
+
+    #[test]
+    fn codex_markers_and_trust_hash_work_without_full_feature() {
+        assert!(crate::is_owned_hook_command("cmux-tui-journal-hook --event stop"));
+        assert!(!crate::is_owned_hook_command("echo hello"));
+        let hash =
+            crate::codex_hook_trust_hash("Stop", None, "echo hi", Some(5), false, None, None);
+        assert!(hash.starts_with("sha256:") && hash.len() == 71, "unexpected hash: {hash}");
+        let path = Path::new("/tmp/codex-hooks.json");
+        assert_eq!(crate::codex_hook_state_key_path(path, false), path);
+    }
+}
+
+#[cfg(feature = "full")]
 #[cfg(test)]
 mod tests;

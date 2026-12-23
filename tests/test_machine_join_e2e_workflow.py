@@ -42,7 +42,7 @@ RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'ub
 
 def load() -> dict:
     # BaseLoader keeps `on` a string key and every scalar a string, as GitHub reads them.
-    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
 
 
 def steps() -> list[dict]:

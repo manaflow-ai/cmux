@@ -192,6 +192,8 @@ cmux-tui/crates/cmux-git-cache/src/**
 cmux-tui/crates/cmux-git/Cargo.toml
 cmux-tui/crates/cmux-git/fuzz/**
 cmux-tui/crates/cmux-git/src/**
+cmux-tui/crates/cmux-home-rules/Cargo.toml
+cmux-tui/crates/cmux-home-rules/src/**
 cmux-tui/crates/cmux-host-budget/Cargo.toml
 cmux-tui/crates/cmux-host-budget/include/**
 cmux-tui/crates/cmux-host-budget/src/**
@@ -249,6 +251,8 @@ cmux-tui/crates/cmux-pty/src/**
 cmux-tui/crates/cmux-rd-host/systemd/cmux-screen-host.service
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay/src/relay.rs
 cmux-tui/crates/cmux-relay/src/relay_inline.rs
 cmux-tui/crates/cmux-remote-protocol/Cargo.toml
@@ -447,9 +451,7 @@ skills/cmux-customization/SKILL.md
 skills/cmux-customization/references/examples.md
 skills/cmux-customization/references/local-app-views.md
 skills/cmux-customization/references/viewer-types.md
-skills/cmux-live/SKILL.md
 skills/cmux-native-pane/SKILL.md
-skills/cmux-ui-preview/SKILL.md
 skills/cmux/SKILL.md
 webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl
 webviews/src/agent-session/acpmux/rows/parity/r1-reply-1.changes.jsonl

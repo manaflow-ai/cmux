@@ -118,7 +118,11 @@ import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
 import { setReadAloudState } from "../conversation/readAloud";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
-import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
+import {
+  interruptedResumeRunner,
+  shouldNoticeResumeFailure,
+  type InterruptedResumeState,
+} from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
 import type { ChatFind } from "../conversation/chatFind";
@@ -445,7 +449,7 @@ export type PaneSnapshotArgs = {
   pendingWake: React.RefObject<ComposerWake | undefined>;
   transcriptAnchor: React.RefObject<(() => ScrollAnchor | null | undefined) | undefined>;
   /// The transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
-  placeTranscript: React.RefObject<((rowId: string | null, within?: number) => boolean) | null>;
+  placeTranscript: React.RefObject<((rowId: string | null) => boolean) | null>;
   setSends: React.Dispatch<React.SetStateAction<number>>;
   followingTranscript: React.RefObject<boolean>;
   setHostError: React.Dispatch<React.SetStateAction<string | undefined>>;
@@ -2175,7 +2179,11 @@ export function paneSnapshotEffect({
             return await runInterruptedResume({ sessionId, rowId });
           } catch (error) {
             if ((error as { taken?: unknown } | null)?.taken === true) return true;
-            if (directClient.current === client && client.selectedSession === sessionId)
+            if (
+              directClient.current === client &&
+              client.selectedSession === sessionId &&
+              shouldNoticeResumeFailure(error)
+            )
               client.notice(failedSendText(error, false));
             return false;
           }

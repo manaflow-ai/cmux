@@ -52,7 +52,10 @@ on:
     # through the FFI closure); ios_verify.py's own selection decides, and a head it does not reach stops at the plan.
     paths:
       - "cmux-next-ios/**"
-      - "Packages/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/**"
       - "cmux-tui/**"
       - "Cargo.toml"
       - "Cargo.lock"

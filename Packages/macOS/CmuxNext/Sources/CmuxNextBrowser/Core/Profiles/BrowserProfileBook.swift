@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextDesign
 
 /// Every browser profile of this app install plus the per-workspace defaults

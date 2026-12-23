@@ -48,10 +48,11 @@ struct AgentTabContent {
             return pane.services.registry.openAgentFile(path: url.path, target: target, pane: pane.paneKey, machineID: machine, line: line)
         }
         view.model.onEditorsList = { [weak pane] in pane?.services.editorCatalog.pageList() ?? ["default": NSNull(), "others": [Any]()] }; view.onDropFocus = { [weak pane] in pane?.focusContent(source: .mouse) } // a drop on the chat focuses its pane (AgentPaneView+DropFocus.swift)
-        view.model.onOpenMachineFile = { [weak pane] path in guard let pane, case let tabs = pane.services.agentTabs, tabs.remoteMachineID(of: chat, machine: machine) != nil, let daemon = tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))), !daemon.isLocal, case let link = pane.services.agentGit.link(for: daemon), await !link.reachesThroughLink(path) else { return false }
+        if let peer = services.agentTabs.peerName(of: chat, machine: machine) { (view.model.remotePeer, view.model.remoteChat) = (peer, true) }
+        view.model.onOpenMachineFile = { [weak pane] path, line in guard let pane, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs), case let link = pane.services.agentGit.link(for: daemon), await !link.reachesThroughLink(path) else { return false }
             if (try? await link.stat(path))?.isFolder == true { pane.services.viewers.fileTrees.openBeside(folder: URL(fileURLWithPath: path, isDirectory: true), chat: chat, target: nil, link: link, machine: daemon); return true }
-            return pane.services.linkOpener.openFile(URL(fileURLWithPath: path, isDirectory: false), on: daemon, from: pane, noFollow: true) }
-        view.model.shell.machine = { [weak pane] in guard let pane, case let tabs = pane.services.agentTabs, tabs.remoteMachineID(of: chat, machine: machine) != nil, let daemon = tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))), !daemon.isLocal else { return nil }; return pane.services.agentGit.link(for: daemon) } // a Cloud or SSH chat's `!` commands run on its machine
+            return pane.services.linkOpener.openFile(URL(fileURLWithPath: path, isDirectory: false), on: daemon, from: pane, at: line.map { FilePosition(line: $0) }, noFollow: true) }
+        view.model.shell.machine = { [weak pane] in guard let pane, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs) else { return nil }; return pane.services.agentGit.link(for: daemon) } // a Cloud, SSH, or peer chat's `!` commands run on its machine
         view.model.onOpenPreview = { [weak pane] url in
             guard let pane else { return false }
             // A clicked link's tab, the hover card's Open: as a link clicked in the chat (LinkOpener.openWeb).
@@ -59,6 +60,7 @@ struct AgentTabContent {
             if url.scheme == "http" || url.scheme == "https" { return pane.services.linkOpener.openWeb(url, from: pane, background: false, reusesTab: true) }
             return pane.services.registry.openAgentPreview(url, pane: pane.paneKey, machineID: machine)
         }
+        view.model.onOpenMachinePreview = { [weak pane] url in guard let pane, url.isAgentPanePreview, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs) else { return false }; return await pane.services.chatSignIn.openPreview(url, daemon: daemon, agentTab: chat, chatMachine: machine, from: pane) }
         // A chat's Claude sign-in page, in a tab whose localhost is the chat's machine.
         view.model.onOpenSignInOnMachine = { [weak pane] url in pane.flatMap { $0.services.chatSignIn.opener(for: url, callbackPort: AgentPaneSignInPage.callbackPort(url), agentTab: chat, from: $0) } }
         if !view.model.hasPainted { drawLastPage(key, until: view) }

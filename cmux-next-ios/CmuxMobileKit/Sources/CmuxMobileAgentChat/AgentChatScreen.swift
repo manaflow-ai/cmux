@@ -6,6 +6,7 @@ import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -587,56 +588,117 @@ public struct AgentChatScreen: View {
             // tab's chat shows them in the workspace's toast, `WorkspaceScreen`).
             .overlay(alignment: .top) { AgentChatPageNotice(store: store) }
             .navigationBarTitleDisplayMode(.inline)
+            // The bar's title menu and More, from a snapshot of what they show (`MenuSnapshot`):
+            // read here, the turns (every streamed token), the title and the status re-ran this
+            // view, and SwiftUI re-hosts a bar's items on each run of the view that declares them,
+            // so both menus were rebuilt, and re-laid out under the finger while open (Aziz,
+            // 2026-12-18: menus make him "chase" their options).
+            .background {
+                let store = store
+                let surface = surface
+                MenuSnapshotHost(read: { AgentChatBarModel(store) }) { model, _ in
+                    AgentChatBar(store: store, surface: surface, model: model)
+                }
+            }
+    }
+}
+
+/// What the chat's bar shows (`AgentChatBar`): plain values the store keeps without a change per
+/// streamed token.
+struct AgentChatBarModel: Equatable {
+    /// The status dot's color: running and waiting share one.
+    enum Tone: Equatable { case busy, gone, idle }
+
+    var title: String
+    var agentName: String
+    var workspaceTitle: String
+    var tone: Tone
+    var hasTurns: Bool
+    var hasAgentEdits: Bool
+    /// Stop Agent's: ``AgentChatStore/isRunningSteady``, so turns run back to back do not flip it.
+    var isRunning: Bool
+    var modes: [ACPMode]
+    var currentModeID: String?
+
+    @MainActor init(_ store: AgentChatStore) {
+        title = store.displayTitle
+        agentName = store.summary.agentName
+        workspaceTitle = store.summary.workspaceTitle
+        tone = switch store.summary.status {
+        case .running, .waiting: .busy
+        case .disconnected, .closed: .gone
+        default: .idle
+        }
+        hasTurns = store.hasTurns
+        hasAgentEdits = AgentChatSurface.hasAgentEdits(store)
+        isRunning = store.isRunningSteady
+        modes = store.modes
+        currentModeID = store.currentModeID
+    }
+}
+
+/// The pushed chat's bar: the title menu and More, drawn from `model` (`AgentChatScreen`).
+struct AgentChatBar: View {
+    let store: AgentChatStore
+    let surface: AgentChatSurface
+    let model: AgentChatBarModel
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
             .toolbar { toolbar }
     }
-
-    // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Menu {
-
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.title")
+                #endif
                 Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
                 Button("Agent Edits", systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
-                    .disabled(!AgentChatSurface.hasAgentEdits(store))
+                    .disabled(!model.hasAgentEdits)
                 AgentParityMenuItems(store: store, surface: surface)
                 Button("Session Info", systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
                 Button("Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true }
                 Button("Find in Chat…", systemImage: "magnifyingglass") { surface.openFind() }
-                    .disabled(store.turns.isEmpty)
+                    .disabled(!model.hasTurns)
                 Button("Jump to Turn…", systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
-                    .disabled(store.turns.isEmpty)
+                    .disabled(!model.hasTurns)
                 Button("Text and Width…", systemImage: "textformat.size") { surface.showDisplaySettings = true }
-                if !store.modes.isEmpty {
+                if !model.modes.isEmpty {
                     Section("Mode") {
-                        Picker("Mode", selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
-                            ForEach(store.modes) { Text($0.name).tag($0.id) }
+                        Picker("Mode", selection: Binding(get: { model.currentModeID ?? "" }, set: { store.setMode($0) })) {
+                            ForEach(model.modes) { Text($0.name).tag($0.id) }
                         }
                     }
                 }
             } label: {
                 VStack(spacing: 1) {
-                    Text(store.displayTitle).font(.headline).lineLimit(1).truncationMode(.tail)
+                    Text(model.title).font(.headline).lineLimit(1).truncationMode(.tail)
                         .contentTransition(.opacity)
                     HStack(spacing: 5) {
                         Circle().fill(statusColor).frame(width: 6, height: 6)
-                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
+                        Text("\(model.agentName) · \(model.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .foregroundStyle(.primary)
                 .frame(maxWidth: 240)
             }
             .menuOrder(.fixed)
-            .accessibilityLabel(Text("\(store.displayTitle), \(store.summary.agentName) in \(store.summary.workspaceTitle)"))
+            .accessibilityLabel(Text("\(model.title), \(model.agentName) in \(model.workspaceTitle)"))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.more")
+                #endif
                 Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
                 // Built when chosen: a ShareLink took the whole transcript on every streamed token.
                 Button("Share Transcript", systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }
                 Button("Stop Agent", systemImage: "stop.circle", role: .destructive) { store.cancel() }
-                    .disabled(!store.isRunning)
+                    .disabled(!model.isRunning)
             } label: {
                 // A Label, not a sized Image: the bar hosts a native button whose touch area
                 // covers the whole 44 pt glass circle (a custom label view was cut to 36 pt).
@@ -647,11 +709,10 @@ public struct AgentChatScreen: View {
     }
 
     private var statusColor: Color {
-        switch store.summary.status {
-        case .running: .cmuxMobileWarning
-        case .waiting: .cmuxMobileWarning
-        case .disconnected, .closed: Color(uiColor: .tertiaryLabel)
-        default: .cmuxMobileSuccess
+        switch model.tone {
+        case .busy: .cmuxMobileWarning
+        case .gone: Color(uiColor: .tertiaryLabel)
+        case .idle: .cmuxMobileSuccess
         }
     }
 }
@@ -1314,9 +1375,13 @@ private struct UserBubbleHold: ViewModifier {
 
     func body(content: Content) -> some View {
         if let menu {
-            content
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu { UserBubbleMenuItems(menu: menu) }
+            // The menu's rows from a snapshot (`UserBubbleMenu.reading()`): what they are worked
+            // out from, the chat's turns, changes with every token another turn streams.
+            MenuSnapshotHost(read: { menu.reading() }) { facts, _ in
+                content
+                    .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
+                    .contextMenu { UserBubbleMenuItems(menu: menu, facts: facts) }
+            }
         } else {
             content.textSelection(.enabled)
         }
@@ -1334,12 +1399,30 @@ struct UserBubbleMenu {
     var turnID: String?
     var isLast = false
     let context: ChatRowContext
+
+    /// What the menu shows beyond its text: an earlier prompt's Edit and Resend, Bookmark and
+    /// Read Aloud.
+    struct Facts: Equatable {
+        var editsEarlier = false
+        var polish: ChatPolishMenuButtons.Facts?
+    }
+
+    /// The facts as the store has them now (in the menu's snapshot reader).
+    @MainActor func reading() -> Facts {
+        guard let turnID else { return Facts() }
+        return Facts(editsEarlier: !isLast && context.canEditEarlier(turnID: turnID),
+                     polish: ChatPolishMenuButtons(store: context.store, turnID: turnID, prompt: text).reading())
+    }
 }
 
 private struct UserBubbleMenuItems: View {
     let menu: UserBubbleMenu
+    let facts: UserBubbleMenu.Facts
 
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("chat.bubble.menu")
+        #endif
         Section(AgentTurn.menuTimestamp(menu.at)) {
             Button(PromptMenuText.copy, systemImage: "doc.on.doc") { UIPasteboard.general.string = menu.text }
             Button(PromptMenuText.selectText, systemImage: "selection.pin.in.out") {
@@ -1350,14 +1433,14 @@ private struct UserBubbleMenuItems: View {
             if let turnID = menu.turnID {
                 if menu.isLast {
                     Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editAndResend(turnID: turnID) }
-                } else if menu.context.canEditEarlier(turnID: turnID) {
+                } else if facts.editsEarlier {
                     Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editEarlier(turnID: turnID) }
                 }
             }
             Button(PromptMenuText.share, systemImage: "square.and.arrow.up") { ChatShare.present(menu.text) }
         }
         if let turnID = menu.turnID {
-            Section { ChatPolishMenuButtons(store: menu.context.store, turnID: turnID, prompt: menu.text) }
+            Section { ChatPolishMenuButtons(store: menu.context.store, turnID: turnID, prompt: menu.text, facts: facts.polish) }
         }
     }
 }
@@ -1423,7 +1506,8 @@ struct SentAttachments: View {
                 }
             }
             ForEach(files) { file in
-                AttachmentThumb(attachment: file, open: { open(file) }).padding(.top, -6).padding(.trailing, -6)
+                // The composer's file chip (kind tile, name over kind and size), without its remove button.
+                AttachmentThumb(attachment: file, open: { open(file) })
             }
         }
         .filePreview($preview)
@@ -1618,6 +1702,12 @@ struct RetryModelChoice {
     }
 }
 
+/// What an answer's More shows beyond its turn (`AnswerActionRow`).
+struct AnswerMenuFacts: Equatable {
+    var polish: ChatPolishMenuButtons.Facts?
+    var prompt: PromptMenuButtons.Facts?
+}
+
 /// SPEC 4.4 action row: copy, share, retry, more; trailing duration.
 struct AnswerActionRow: View {
     let turn: AgentTurn
@@ -1654,21 +1744,30 @@ struct AnswerActionRow: View {
             if isLast {
                 IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
-            // A card's picture draws its label (`StillMenu`).
-            StillMenu {
-                Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
-                    Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
-                    Button("Retry", systemImage: "arrow.clockwise", action: retry)
-                    retryWith?.menu
-                    polish
+            // A card's picture draws its label (`StillMenu`). Its Pin, Bookmark, Read Aloud and
+            // Edit and Resend rows from a snapshot (`AnswerMenuFacts`): the chat's turns they are
+            // worked out from change with every token another turn streams.
+            let polish = polish
+            let prompt = prompt
+            MenuSnapshotHost(read: { AnswerMenuFacts(polish: polish?.reading(), prompt: prompt?.reading()) }) { facts, _ in
+                StillMenu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("chat.answer.more")
+                    #endif
+                    Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
+                        Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
+                        Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                        retryWith?.menu
+                        polish?.with(facts.polish)
+                    }
+                    if let prompt, prompt.hasRows {
+                        Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt.with(facts.prompt ?? .init()) }
+                    }
+                } label: {
+                    IconActionLabel("ellipsis")
                 }
-                if let prompt, prompt.hasRows {
-                    Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt }
-                }
-            } label: {
-                IconActionLabel("ellipsis")
+                .accessibilityLabel("More")
             }
-            .accessibilityLabel("More")
             Spacer()
             if let duration = ToolWording().shown(turn.duration) {
                 Text(ToolWording().duration(duration)).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)

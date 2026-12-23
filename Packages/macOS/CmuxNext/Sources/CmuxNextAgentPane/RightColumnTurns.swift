@@ -1,4 +1,4 @@
-public import CmuxNextWakeups
+import CmuxNextWakeups
 
 /// Opens on the right of a source pane, one at a time per source (``RightColumnPlacement``): each open
 /// decides its place from the column as it is when its turn comes, after the open before it has landed.

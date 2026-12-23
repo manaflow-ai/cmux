@@ -116,6 +116,29 @@ fn a_held_folder_makes_its_worktree_from_itself_wherever_its_path_leads() {
     assert!(!branch_in(&moved, "task"), "its branch removed from the folder held");
 }
 
+/// Automatic cleanup may take a worktree in a shared folder only by the record in its own git
+/// folder: each one made here has it, and one made again by hand on its branch does not.
+#[test]
+fn a_made_worktree_is_recorded_as_cmuxs_until_it_is_removed() {
+    let (_scratch, repo, home) = repo();
+    let recorded = |root: &Path| {
+        let git_dir = sh(root, &["rev-parse", "--absolute-git-dir"]);
+        cmux_git::worktree_made::recorded(Path::new(&git_dir))
+    };
+    let made = make_worktree_under(repo.as_path().into(), "Task", &home).unwrap();
+    let lane = ensure_worktree_under(&repo, "Lane", None, &home, None).unwrap().worktree;
+    assert!(recorded(&made.root) && recorded(&lane.root));
+    assert!(!recorded(&repo), "never the main checkout");
+
+    let root = lane.root.to_string_lossy().into_owned();
+    sh(&repo, &["worktree", "remove", "--force", &root]);
+    sh(&repo, &["worktree", "add", "-q", &root, &lane.branch]);
+    assert!(!recorded(&lane.root), "made by hand");
+    // Found there and used by name, it is still the person's.
+    ensure_worktree_under(&repo, "Lane", None, &home, None).unwrap();
+    assert!(!recorded(&lane.root), "reused, not made");
+}
+
 /// The worktree made is proven to be the one at its path; a folder renamed into its place
 /// (here with a copy of its `.git` file, so git takes it for the same worktree) is not.
 #[cfg(unix)]

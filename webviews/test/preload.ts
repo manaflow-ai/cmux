@@ -281,12 +281,12 @@ if (!("__cmuxPaneStrings" in scope)) {
     const chromium = pw.chromium as Parameters<typeof useSystemChrome>[0] &
       Parameters<typeof installSharedBrowserLaunches>[0];
     const firefox = pw.firefox as object;
-    const webkit = pw.webkit as object;
+    const webkit = pw.webkit as Parameters<typeof installSharedBrowserLaunches>[0];
     useSystemChrome(chromium);
     refusePlaywrightOnMacs([chromium, webkit, firefox]);
     if (underBunTest) {
       attachPerfBudgetGate([chromium, webkit, firefox]);
-      installSharedBrowserLaunches(chromium);
+      installSharedBrowserLaunches(chromium, process.env, webkit);
     }
   }
 

@@ -1,7 +1,7 @@
 public import CmuxNextPages
 public import CmuxNextResources
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 public extension PageDescriptor {
     /// The Task Manager page (webviews/src/pages/task-manager): cmux's processes with CPU and memory,

@@ -9,6 +9,8 @@ import SwiftUI
 struct PermissionCard: View {
     let record: PermissionRecord
     let agentName: String
+    /// The Mac the agent runs on, for a blocked read's "Allow cmux to access … on <Mac>".
+    var macName = ""
     /// Set while the choices are out of the composer's place (the person is
     /// typing): brings them back.
     var showChoices: (() -> Void)?
@@ -33,10 +35,21 @@ struct PermissionCard: View {
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text(record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
+                    Image(systemName: record.request.externalAccess == nil ? "hand.raised.fill" : "lock.fill")
+                        .foregroundStyle(Color.cmuxMobileWarning)
+                    Text(record.request.externalAccess?.title ?? record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
                 }
-                if record.request.heading != nil {
+                if let external = record.request.externalAccess {
+                    // A read macOS blocked on the Mac (the Mac pane's access card): which setting
+                    // on which Mac opens it, and where; the answers below still work from here.
+                    let lines = external.explanation(macName: macName)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(lines[0]).font(.subheadline)
+                        ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if record.request.heading != nil {
                     Text(record.request.toolCall.title).font(.subheadline)
                 } else if let plan = record.request.plan {
                     // The plan as the transcript renders a reply (the Mac pane's plan card).

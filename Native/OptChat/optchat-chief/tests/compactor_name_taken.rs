@@ -4,7 +4,7 @@
 //! node stayed stuck for days (default Chief 2e448bc2, Nov 9-11 2026: 67 merges stuck, every
 //! later message "(not summarized yet)").
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 
@@ -306,4 +306,39 @@ fn an_image_description_after_a_restart_does_not_reuse_the_last_runs_name() {
         .map(|s| s.name.clone())
         .collect();
     assert!(!names.contains(&left), "{names:?}");
+}
+
+#[test]
+fn an_unselected_pi_review_model_does_not_inherit_the_summary_model() {
+    use optchat_chief::dream::{DreamModel, JudgeDream};
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("mux");
+    let paths = optchat_chief::paths::Paths::new(&home);
+    let agents = FakeAgents::new(answers());
+    agents.inner.lock().unwrap().catalog = Some(json!({"harnesses":{
+        "pi":{"family":"pi","argv":["/bin/custom-pi-acp"]}
+    }}));
+    let spec = CompactorSpec {
+        work: dir.path().join("work"),
+        effort: Some("high".into()),
+        ..compactor_spec(
+            &paths,
+            &home,
+            "pi",
+            Family::Other,
+            Some("direct:morph-ultra/morph-kimik31"),
+        )
+    };
+    let review = JudgeDream {
+        judge: Arc::new(AcpmuxCompactor::new(agents.clone(), spec, slots())),
+        pick_route: Arc::new(|| (Some("pi".into()), None)),
+    };
+    review.ask("instructions", "memory").unwrap();
+    let inner = agents.inner.lock().unwrap();
+    assert_eq!(inner.specs.len(), 1);
+    assert_eq!(inner.specs[0].harness, "pi");
+    assert_eq!(inner.specs[0].policy, "deny-all");
+    assert_eq!(inner.specs[0].model, None);
+    assert_eq!(inner.specs[0].effort, None);
 }

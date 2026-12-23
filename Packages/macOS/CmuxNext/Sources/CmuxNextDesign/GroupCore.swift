@@ -1,5 +1,5 @@
-public import CmuxNextDesignTokens
-public import CmuxTheme
+import CmuxNextDesignTokens
+import CmuxTheme
 
 /// The group colour rules live in cmux-design-core (`tokens.group_*`, cmux-tui/crates/cmux-design-core/src/tokens/group);
 /// the Swift group types are a thin view that asks them through ``DesignCore``. An op over a small closed set of
