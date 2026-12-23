@@ -155,7 +155,7 @@ each time; `instance` is the tab's own and stays the same.
 
 `link` is the tab's durable link (`cmux://tab/<instance>`, in the scheme of the running build). Opening it shows the
 tab, or reopens it when it was closed. After a relaunch the tab waits for the person's click on Start, as before: a link
-never starts a program by itself.
+never starts a program by itself. A [full window](#a-full-window) is the exception.
 
 A helper that takes storage says `storage: true` in `ready`. cmux then sends `storage` with the **shared** values, which
 all tabs of the helper have in common, before the first `surface.open`; and each `surface.open` carries the tab's
@@ -457,6 +457,7 @@ opens. Parameters, checked in this order:
 | `empty: true` | An empty pane with a "Choose Helper..." button. |
 | `pane` | The pane to open in (optional; default the focused pane of the active window). |
 | `focus` | Whether to focus the new tab (optional; default false: a program never moves the person's focus unasked). |
+| `fullWindow: true` | Open the helper as a [full window](#a-full-window) instead of a tab. Takes no `pane`, and needs a helper (`invalid_params` otherwise). |
 
 ```sh
 cmux app call remoteLayer.open '{"path": "~/bin/my-helper", "args": ["--theme", "auto"]}'
@@ -469,6 +470,24 @@ cmux app call remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 shows (text input, cursor, accessibility node count, focus, size, scale, dark). `store_tab` is the id `cmux tab`
 commands know the tab by (null for a tab only this app holds): `cmux tab STORE_TAB close` closes it, and they do not
 take the key. Every `tab` parameter below takes either. `link` is the tab's durable link (null without a lasting id).
+
+### A full window
+
+`remoteLayer.open` with `fullWindow: true` (`cmux helper open PATH --full-window`) gives the helper a row of its own in
+the sidebar. Its view fills the window's content with no tab strip, as Chief does, and what the person opens there (a
+split, a new tab, a link) opens in a pane beside it. The reply is `{"tab": KEY, "workspace": ID}`. It is a workspace
+whose one tab is the helper's, in the same pinned column as Chief's page: a click on the row's close button, Cmd-W while
+nothing is beside it, or `cmux workspace close ID` closes it, and Reopen Closed brings it back with what it saved.
+
+- The row has the app's name and icon, from its bundle, before the helper runs and after it ends. A bare executable has
+  cmux's plain app icon.
+- Every open makes a row of its own, an [instance](#instances-and-storage) with its own storage, in the active window.
+  All rows and tabs of a helper share its one process.
+- The row stays in its place when cmux restarts, and its helper starts by itself, shown or not, when its code is still
+  exactly what the person chose: cmux's own, or an added, `sealed` helper whose build has not changed. Any other waits
+  for the person as a restored tab does: a changed build for Start and then Use This Build, one that is not sealed for
+  Show Once.
+- A helper that crashes or is quit keeps its row, which offers Reopen as a tab does.
 
 The helpers the person added, and reading and driving panes:
 
@@ -539,7 +558,7 @@ can move without telling the pane), so anything the helper opens on input lands 
 | State | When | What the pane offers |
 | --- | --- | --- |
 | Empty | No helper was chosen. | "Choose Helper...", an open panel for an app or executable. |
-| Paused | The pane came back after cmux restarted. A stored route never starts a program by itself. | "Start NAME". |
+| Paused | The pane came back after cmux restarted. A stored route never starts a program by itself, except for a [full window](#a-full-window) whose helper is unchanged. | "Start NAME". |
 | Starting | The helper was started or reached and hasn't sent `context` yet, or not yet a `resized` of the pane's size. Until it sends `ready`, it is starting, never not responding. | A spinner. |
 | Running | The first `context` arrived, and a `resized` of the pane's size (or 0.5 seconds passed without one). | The helper's picture. A non-fatal `error` shows as a banner over it. |
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |

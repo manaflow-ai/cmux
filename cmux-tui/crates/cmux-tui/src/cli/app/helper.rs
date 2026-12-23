@@ -36,9 +36,9 @@ pub(super) const VERBS: &[&str] = &[
 const LEVELS: &[&str] = &["none", "see", "control"];
 
 pub(in crate::cli) const USAGE: &str = "\
-usage: cmux helper open <path> [--pane <pane>] [--focus | --no-focus] [--args <arg>]... [-- <arg>...]
-       cmux helper open --socket <path> [--pane <pane>] [--focus | --no-focus]
-       cmux helper open-named <helper> [--pane <pane>] [--focus | --no-focus]
+usage: cmux helper open <path> [--pane <pane> | --full-window] [--focus | --no-focus] [--args <arg>]... [-- <arg>...]
+       cmux helper open --socket <path> [--pane <pane> | --full-window] [--focus | --no-focus]
+       cmux helper open-named <helper> [--pane <pane> | --full-window] [--focus | --no-focus]
        cmux helper add <path>
        cmux helper list
        cmux helper remove <helper>
@@ -62,6 +62,10 @@ cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
 being in the folder grants nothing, it asks as a path does. `open` leaves
 your focus alone unless --focus; into a pane of a workspace no window shows it
 opens the tab unselected and says `parked` (--focus then moves nothing).
+With --full-window the helper gets a row of its own in the sidebar and fills
+the window, with no tabs, as Chief does; what you open there opens beside it.
+The row and its helper come back when cmux starts again; close it as any
+workspace (`cmux workspace close <workspace>`, the id `open` prints).
 Opening a helper again adds a tab with a state of its own; `state` prints each
 tab's `link`, which shows that tab again and reopens it once closed, with what
 the helper saved for it. `remove` asks nothing; the helper's tabs stop showing
@@ -85,6 +89,7 @@ terminal: both show what is in the pane, typed text included.";
 
 const OPEN_ONE_OF: &str = "cmux helper open: give one of <path> and --socket <path>";
 const CHECK_ONE_OF: &str = "cmux helper check: give one of <path> and --socket <path>";
+const PANE_AND_WINDOW: &str = "cmux helper open: --pane and --full-window do not go together";
 const FOCUS_BOTH: &str = "cmux helper open: --focus and --no-focus do not go together";
 
 /// The command for `rest`, the words after `helper` (its first word is one of [`VERBS`]).
@@ -191,13 +196,29 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     Ok(call(method, params, timeout))
 }
 
+/// The flags `open` and `open-named` take.
+const OPEN_FLAGS: &[&str] = &["focus", "no-focus", "full-window"];
+
+/// Where the helper opens: a tab of the named pane, a row of its own that it fills, or neither
+/// said (the focused pane).
+fn place(options: &Options, params: &mut Map<String, Value>) -> Result<(), UsageError> {
+    let pane = options.value("pane").filter(|pane| !pane.is_empty());
+    match (pane, options.flag("full-window")) {
+        (Some(_), true) => return Err(UsageError::new(PANE_AND_WINDOW)),
+        (Some(pane), false) => params.insert("pane".into(), json!(pane)),
+        (None, true) => params.insert("fullWindow".into(), json!(true)),
+        (None, false) => None,
+    };
+    Ok(())
+}
+
 /// `helper open`: a path (its arguments in `--args` and after `--`) or a socket, the pane, and
 /// whether the new tab takes the focus. It waits with no deadline of its own: the app answers
 /// when the person has (the approval card ends itself after 3 minutes).
 fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     let mut parts = tail.splitn(2, |word| word == "--");
     let (tail, after) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
-    let (word, options) = split(tail, &["path", "socket", "pane", "args"], &["focus", "no-focus"])?;
+    let (word, options) = split(tail, &["path", "socket", "pane", "args"], OPEN_FLAGS)?;
     let mut params = Map::new();
     let (key, path) = path_or_socket(word, &options, "open", OPEN_ONE_OF)?;
     params.insert(key.into(), json!(path));
@@ -206,9 +227,7 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     if !args.is_empty() {
         params.insert("args".into(), json!(args));
     }
-    if let Some(pane) = options.value("pane").filter(|pane| !pane.is_empty()) {
-        params.insert("pane".into(), json!(pane));
-    }
+    place(&options, &mut params)?;
     // Only a caller that asks moves the person's focus (the catalog's focus rule: opening a
     // helper is not a focus action); the app's own default is to focus the new tab.
     let focus = match (options.flag("focus"), options.flag("no-focus")) {
@@ -224,13 +243,11 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
 /// admission as its path, so it waits as `open` does.
 fn open_named(tail: &[String]) -> Result<AppCommand, UsageError> {
     let verb = "open-named";
-    let (word, options) = split(tail, &["helper", "pane"], &["focus", "no-focus"])?;
+    let (word, options) = split(tail, &["helper", "pane"], OPEN_FLAGS)?;
     let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
     let mut params = Map::new();
     params.insert("helper".into(), json!(named(helper)));
-    if let Some(pane) = options.value("pane").filter(|pane| !pane.is_empty()) {
-        params.insert("pane".into(), json!(pane));
-    }
+    place(&options, &mut params)?;
     let focus = match (options.flag("focus"), options.flag("no-focus")) {
         (true, true) => return Err(UsageError::new(FOCUS_BOTH)),
         (focus, _) => focus,

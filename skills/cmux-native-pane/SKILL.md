@@ -483,7 +483,7 @@ helper.run()
 | `crashed: ...` | It crashed or exited non-zero; the reason follows. | See its output below. `the helper speaks protocol N, cmux M`: cmux was updated since the build; run `build.sh` again (it fetches the new SDK). |
 | `not_responding` | It took over 3 seconds to handle input. | Never block the main thread: do slow work in a `Task` or on a background queue, and update the view on the main actor. |
 | `ended: ...` | It exited with status 0, or its tab closed. | `helper restart TAB`. |
-| `paused` | cmux restarted, or the closed tab was reopened; a pane never starts a program on its own. | The person clicks Start on the pane, or `helper restart TAB`. |
+| `paused` | cmux restarted, or the closed tab was reopened; a pane never starts a program on its own (a full window does, while its build is unchanged). | The person clicks Start on the pane, or `helper restart TAB`. |
 
 `running` with content cut off, off center or missing at the edges in the shot:
 the view asks for more room than the pane has (a `minWidth`, a fixed `frame`,
@@ -535,6 +535,12 @@ Views:
   and `helper.cmux.run` starts a process each time: never in a draw, a timer
   or a per-item loop; use one `cmux.events` stream and notify once per real
   change. Details: the SDK's `PROTOCOL.md`, "Performance".
+- **A window of its own.** `helper open "$APP" --full-window` gives the app a row
+  in the sidebar, with its icon, and fills the window with it, no tabs, as
+  Chief does. Use it when the person asks for an app, a dashboard or a sidebar
+  entry rather than a pane. The row and the app come back when cmux restarts
+  (a rebuilt app waits for the person first). The reply's `workspace` closes
+  it: `cmux workspace close ID`.
 - **One process, many tabs.** Each `helper open` adds a tab to the running
   process; the closure makes its view. A crash takes all its tabs, and each
   comes back with its own state. (`RemoteLayerHelper(name:view:)`, with one
