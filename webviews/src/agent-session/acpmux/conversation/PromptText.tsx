@@ -15,7 +15,6 @@ import {
   HUGE_PROMPT_HEAD_CHARS,
   type PasteRange,
   hasHugeTypedPart,
-  isHugePrompt,
   looksLongPrompt,
   headParts,
   promptHead,
@@ -24,28 +23,15 @@ import {
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { type BlockHold, holdBlock } from "./useAnchoredCollapse";
 import { Markdown } from "./Markdown";
-import { SoftBroken } from "./softBreaks";
-import { softBreaks } from "./softBreaksModel";
 import { ExpandRow } from "./ExpandRow";
-import { isPromptMarkdown } from "./promptMarkdown";
-import { UrlChip } from "../chips/LinkChips";
-import { githubRefLabel } from "../chips/linkChipsModel";
-import { withForeignFiles } from "../chips/linkedText";
-import { foreignFileIds, textLinks } from "../chips/paths";
-import { deeplinks } from "../composer/deeplinks";
-import { CmuxLinkChip } from "../chips/CmuxLinkChip";
-import { ToolBadge } from "../chips/ToolBadge";
-import { toolOfHref, toolWords } from "../toolMentions";
-import { cmuxLinkTarget } from "./cmuxLinks";
-import { markdownSkillWords, SkillWordsContext } from "./skillWords";
-import { withSkillWords } from "./withSkillWords";
+import { SkillWordsContext } from "./skillWords";
+import { typedLook, typedWords } from "./typedText";
 import { Bot } from "./icons";
 import { agentText } from "../agentText";
 import { experimentArm } from "../../../experiments/experiment";
 import { sentPasteJoin } from "./sentPasteJoin.experiment";
 import { SentUIPicks } from "./SentUIPick";
 import { SentPromptFoldContext } from "./sentPromptFoldContext";
-import { sentUIPickSegments } from "./sentUIPickModel";
 
 /// Whether a prompt's text is long, by its row and the bubble's width, for the text it was measured
 /// with: a remount (a row scrolled out and back) reads it instead of laying the text out again.
@@ -305,137 +291,37 @@ export function PromptTyped({
   /// Draw it as one literal text node (a huge prompt's part; promptCollapse.ts HUGE_PROMPT_CHARS).
   plain?: boolean;
 }) {
-  const shown = show(text);
-  // A skill's `/name` draws as the composer's command words do, its description on hover.
-  // The prompt's first word lights for any command, as in the composer (a sent `/compact`).
   const words = useContext(SkillWordsContext);
-  const { words: skills, leading: allCommands } = words;
-  const leading = lead ? allCommands : undefined;
-  // The Markdown renderer reads skills by name in its own text runs.
-  const markdownSkills = useMemo(
-    () => (lead && !plain && !isHugePrompt(text) && isPromptMarkdown(text) ? markdownSkillWords(shown, words) : skills),
-    [lead, plain, text, shown, words, skills],
-  );
+  const look = useMemo(() => typedLook(text, show, { plain, lead, words }), [text, show, plain, lead, words]);
   // An inspector pick the composer sent draws as its chip, opening its report in place (SentUIPick.tsx),
   // in a huge prompt too: the chip draws a line, never the report, and the text around it stays
   // literal (`plain` passed on, and a huge part is still huge).
-  const picks = sentUIPickSegments(text);
-  if (picks)
+  if (look.as === "picks")
     return (
       <SentUIPicks
-        segments={picks}
+        segments={look.segments}
         slot={slot}
-        // The prompt's first words are in its first text segment with any: a pick before it is an
-        // attachment placed in the text, which the composer's first word skips too.
         typed={(part, index) => (
-          <PromptTyped
-            text={part}
-            messageAt={messageAt}
-            show={show}
-            plain={plain}
-            lead={lead && index === picks.findIndex((segment) => segment.kind === "text" && segment.text.trim())}
-          />
+          <PromptTyped text={part} messageAt={messageAt} show={show} plain={plain} lead={index === look.first} />
         )}
       />
     );
-  if (plain || isHugePrompt(text)) return <span className="cv-user__typed">{plainWithForeignFiles(shown)}</span>;
   // Drawn as Markdown, the renderer reads its code as send does (`commonmark`) and lights skills
   // only in its own plain text.
-  return isPromptMarkdown(text) ? (
+  return look.as === "markdown" ? (
     <Markdown
       className="cv-user__markdown"
       thumbnails={false}
-      skills={markdownSkills}
+      skills={look.skills}
       tools
       commonmark
       messageAt={messageAt}
     >
-      {shown}
+      {look.text}
     </Markdown>
   ) : (
-    <span className="cv-user__typed">
-      {(skills.size || leading?.size) && shown.includes("/") ? (
-        withSkillWords(shown, skills, (piece, key) => <LiteralText key={key} text={piece} />, leading)
-      ) : (
-        <LiteralText text={shown} />
-      )}
-    </span>
+    <span className="cv-user__typed">{typedWords(look)}</span>
   );
-}
-
-/// A huge prompt's drawn text (#29840): one literal text node but for provider file ids, each its
-/// `ForeignFileRef`. One scan over the drawn text; past `MAX_PLAIN_FOREIGN_IDS` ids it stays one
-/// text node, so a prompt of ids alone never draws a node per id.
-const MAX_PLAIN_FOREIGN_IDS = 64;
-
-function plainWithForeignFiles(text: string): ReactNode {
-  const ids = foreignFileIds(text, MAX_PLAIN_FOREIGN_IDS);
-  if (!ids.length || ids.length > MAX_PLAIN_FOREIGN_IDS) return text;
-  return withForeignFiles(text, "f", (piece) => [piece], ids);
-}
-
-/// Literal prompt text with each bare web address a link (UrlChip, as in a reply) and each cmux app
-/// link (`cmux://workspace/…`, `cmux-nightly://agent/…`) a link the host opens in the app, as a
-/// reply's app link draws (Markdown.tsx); the rest keeps its break points (softBreaks.tsx).
-function LiteralText({ text }: { text: string }) {
-  // `@computer-use` and `@browser-use` draw as their badges, as the composer drew them (chips/ToolBadge.tsx).
-  const tools = toolWords(text);
-  if (tools.length) {
-    const out: ReactNode[] = [];
-    let at = 0;
-    tools.forEach((word, index) => {
-      if (word.start > at) out.push(<LiteralText key={`w${index}`} text={text.slice(at, word.start)} />);
-      out.push(<ToolBadge key={`b${index}`} tool={toolOfHref(word.href)!.id} />);
-      at = word.end;
-    });
-    if (at < text.length) out.push(<LiteralText key="wt" text={text.slice(at)} />);
-    return <>{out}</>;
-  }
-  const links = text.includes("://") ? promptLinks(text) : [];
-  if (!links.length) return <>{withForeignFiles(text, "f", softBreaks)}</>;
-  const out: ReactNode[] = [];
-  let at = 0;
-  links.forEach((link, index) => {
-    if (link.start > at) out.push(...withForeignFiles(text.slice(at, link.start), `t${index}`, softBreaks));
-    const plain = link.app ? (
-      // A plain anchor, so the click takes the host's link path (opened in the app).
-      <a key={`a${index}`} className="cv-link is-app" href={link.value}>
-        <SoftBroken text={link.value} />
-      </a>
-    ) : (
-      <UrlChip key={`u${index}`} href={link.value}>
-        {githubRefLabel(link.value) ?? link.value}
-      </UrlChip>
-    );
-    // A cmux link (a workspace, a tab, a chat; cmux.com's agent link too) draws as what it names
-    // once the page knows it, else as the link (chips/CmuxLinkChip.tsx).
-    out.push(
-      link.app || isCmuxLink(link.value) ? (
-        <CmuxLinkChip key={`c${index}`} href={link.value} fallback={plain} />
-      ) : (
-        plain
-      ),
-    );
-    at = link.end;
-  });
-  if (at < text.length) out.push(...withForeignFiles(text.slice(at), "tail", softBreaks));
-  return <>{out}</>;
-}
-
-/// Whether a web link is one of cmux's (`https://cmux.com/deeplink/agent?…`), which names a chat.
-const isCmuxLink = (href: string) => href.includes("/deeplink/") && cmuxLinkTarget(href) !== undefined;
-
-/// The links of a literal prompt, in order: its web addresses and its cmux app links.
-function promptLinks(text: string): { start: number; end: number; value: string; app: boolean }[] {
-  const web = textLinks(text)
-    .filter((link) => link.kind === "url")
-    .map((link) => ({ start: link.start, end: link.end, value: link.value, app: false }));
-  const app = deeplinks(text)
-    .filter((link) => !link.href.startsWith("https:"))
-    .map((link) => ({ start: link.start, end: link.end, value: link.href, app: true }));
-  if (!app.length) return web;
-  const free = web.filter((link) => !app.some((other) => link.start < other.end && other.start < link.end));
-  return [...free, ...app].sort((a, b) => a.start - b.start);
 }
 
 /// A paste another agent wrote, apart from the message's body (promptCollapse.ts `agentPaste`): its characters on
