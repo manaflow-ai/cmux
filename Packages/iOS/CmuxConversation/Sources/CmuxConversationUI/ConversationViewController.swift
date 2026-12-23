@@ -19,6 +19,8 @@ public struct ConversationPresentationOptions {
     /// Messages. False for one that is a tab's root (Chief's): the app opens on it, and a keyboard
     /// nobody asked for would cover the tab bar.
     public var focusesComposerWhenEmpty: Bool
+    /// Offers the photo or screenshot just taken over the composer ("Send photo?").
+    public var suggestsRecentPhoto: Bool
 
     public init(
         placeholder: String? = nil,
@@ -27,7 +29,8 @@ public struct ConversationPresentationOptions {
         unreadCount: Int = 0,
         trailingSymbol: String = "video",
         header: ConversationHeaderPresentation = .init(),
-        focusesComposerWhenEmpty: Bool = true
+        focusesComposerWhenEmpty: Bool = true,
+        suggestsRecentPhoto: Bool = false
     ) {
         self.placeholder = placeholder
         self.serviceTitle = serviceTitle
@@ -36,6 +39,7 @@ public struct ConversationPresentationOptions {
         self.trailingSymbol = trailingSymbol
         self.header = header
         self.focusesComposerWhenEmpty = focusesComposerWhenEmpty
+        self.suggestsRecentPhoto = suggestsRecentPhoto
     }
 }
 
@@ -300,6 +304,8 @@ public final class ConversationViewController: UIViewController {
     /// Photos picked in the drawer that were still loading when it closed: they join the composer
     /// when they arrive (a pick confirmed at once, before its photo had loaded, is still attached).
     var assetsLoadingAfterClose: Set<String> = []
+    /// "Send photo?" over the composer (``ConversationPresentationOptions/suggestsRecentPhoto``).
+    var recentPhotoOffer: ConversationRecentPhotoOffer?
     /// A received video being read from the owner to play (one at a time).
     var loadingVideoID: String?
     /// The open Quick Look preview's data source (photos and documents).
@@ -484,6 +490,7 @@ public final class ConversationViewController: UIViewController {
         installCatchUp()
         observeKeyboardFrames()
         installTranslation()
+        installRecentPhotoOffer()
         // A conversation opens on its newest message. The store can outlive its screen (a
         // Chief's session keeps it), and a reader who left from far up in history left the
         // window there: the next screen would open on that window's last message as if it were
@@ -576,6 +583,7 @@ public final class ConversationViewController: UIViewController {
         isOnScreen = true
         ReplySwipeIndicator.prewarm(traits: traitCollection)
         updateViewing()
+        recentPhotoOffer?.begin()
         focusComposerIfEmpty()
         #if DEBUG
         if scrollProbe == nil, let probe = ConversationScrollProbe.fromEnvironment(controller: self) {
@@ -618,6 +626,7 @@ public final class ConversationViewController: UIViewController {
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         ConversationThemeOwners.disappeared(self)
+        recentPhotoOffer?.end()
         // A send still in the air when the conversation goes lands now:
         // other people's changes wait for it (`ConversationLiveChangeGate`).
         landAllFlights()
@@ -724,7 +733,7 @@ public final class ConversationViewController: UIViewController {
         // The last body rests 16.71 pt above the field (ChatKit's send
         // lands it there on iOS 26 and 27): the field sits 4 pt into the
         // container and the content ends 6 pt below the last row.
-        let bottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve
+        let bottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve + recentPhotoReserve
         // The scroll indicator runs from the header's bottom edge to the field's top edge
         // (`ScrollIndicatorEdges`, T28): the spacing under the header and the 16.71 pt the last
         // body rests above the field are the content's own. Every pass, before the content's

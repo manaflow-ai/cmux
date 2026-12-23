@@ -509,7 +509,11 @@ targets:
           - CFBundleURLName: dev.cmux.mobile.share
             CFBundleURLSchemes: [$(CMUX_MOBILE_APP_BUNDLE_ID)]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
-        NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
+        NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents, and suggest a photo you just took.
+        # With access to selected photos only, the first read after each launch would raise the system's
+        # "Select More Photos" alert. "Send photo?" (RecentPhotoMonitor) reads as a composer opens, and
+        # must never ask. The Photos drawer's full picker still reaches every photo.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes
         # audio here: Release builds link no recording or speech API (I56). DEV builds get them
         # from the "Voice purpose strings" phase below.
