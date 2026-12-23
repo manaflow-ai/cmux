@@ -456,6 +456,13 @@ class RawClient:
 
 class CuaClient(Listing):
     name = "cua-driver"
+    looks: list[dict] = []  # every look since the last row, whichever client object made it: the driver gives up after about a second
+
+    @classmethod
+    def drain(cls) -> dict:
+        """The looks a row is about to be written for, as the row's own field; none for a row the driver took no part in."""
+        looks, cls.looks[:] = list(cls.looks), []
+        return {"driver_looks": looks} if looks else {}
 
     def __init__(self, app: App, stderr: str):
         self.app = app
@@ -472,7 +479,10 @@ class CuaClient(Listing):
             data, error, text = (r.data if isinstance(r.data, dict) else {}), r.is_error, r.text()
         except Exception as e:  # a protocol error is the client's answer too
             data, error, text = {}, True, f"{type(e).__name__}: {e}"
-        return data, error, text, (time.monotonic() - t) * 1000
+        ms = (time.monotonic() - t) * 1000
+        if tool == "get_window_state":
+            self.looks.append({"pid": args.get("pid"), "ms": round(ms), "error": error, **{k: data.get(k) for k in ("truncated", "walk_elapsed_ms", "nodes_visited", "element_count")}})
+        return data, error, text, ms
 
     def window(self) -> int:
         data, _, text, _ = self.call("list_windows", pid=self.app.pid)
@@ -920,7 +930,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, rounds
                         if client.name in task.not_for:
                             continue
                         row = trial(task, client, app, r, session)
-                        f.write(json.dumps(row) + "\n")
+                        f.write(json.dumps({**row, **CuaClient.drain()}) + "\n")
                         f.flush()
                         mark = "INVALID" if row.get("invalid") else "ok  " if row["ok"] else "FAIL"
                         extra = {k: row[k] for k in ("invalid", "error", "wrong", "double", "leaked", "false_error", "false_success") if row.get(k)}

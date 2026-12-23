@@ -306,7 +306,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, spec: 
                                 continue
                             row = trial(action, state, c, app, moves, i)
                             row["build"] = os.path.basename(app_path)
-                            f.write(json.dumps(row) + "\n")
+                            f.write(json.dumps({**row, **CuaClient.drain()}) + "\n")
                             f.flush()
                             mark = "INVALID" if row.get("invalid") else "ok  " if row["ok"] else "----"
                             print(mark, row["build"], state, c.name, action[0], row.get("total_ms"), {k: row[k] for k in ("invalid", "error", "told", "err", "counts", "leaked", "wrong", "double", "late", "shows_wrong", "menu_open_after", "cleanup") if row.get(k) not in (None, {}, "", 0)}, flush=True)
