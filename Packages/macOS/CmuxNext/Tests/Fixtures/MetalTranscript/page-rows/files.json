@@ -324,6 +324,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Move the beds.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -331,14 +344,16 @@
          "v": 0,
          "k": "head",
          "label": "Worked for 4s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-10",
          "v": 0,
          "k": "text",
          "text": "The beds are moved.",
-         "seq": 10
+         "seq": 10,
+         "above": 0
         },
         {
          "k": "edit",
@@ -357,12 +372,14 @@
          ],
          "id": "activity-4",
          "v": 0,
-         "seq": 4
+         "seq": 4,
+         "above": 16
         },
         {
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237205760,
          "buttons": [
           {
            "id": "copy",
@@ -376,12 +393,14 @@
           }
          ],
          "seq": 14,
+         "above": 8,
          "shown": true
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -427,7 +446,8 @@
          ],
          "id": "activity-4",
          "v": 1,
-         "seq": 4
+         "seq": 4,
+         "above": 16
         },
         {
          "id": "activity-4:file:/garden/beds.ts",

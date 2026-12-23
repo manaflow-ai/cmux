@@ -6,6 +6,7 @@ import { menuPartAt } from "../conversation/menuParts";
 import { turnFiles } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { agentTone } from "../subagents/agentTones";
+import { commandWords } from "./cmdInk";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
@@ -26,6 +27,13 @@ const NOTES = {
   raw: ".cv-cmux-exec__raw .cv-subsession__toggle",
 } as const;
 
+/** From what is over a status line under a bubble to its words (conversation.css `.cv-user__status`). */
+const STATUS_GAP = 4;
+
+/** The nth such line that says how the prompt came. */
+export const noteUnder = (row: string, at: number) =>
+  ({ id: `${row}:note:${at}`, above: STATUS_GAP, trailing: true }) as const;
+
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 
 export const pressables = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(PRESSABLE)];
@@ -39,7 +47,7 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
     if (!(at instanceof Element) || at.matches(without)) return;
     // A live line's time and counts stand off its words by a gap, not by a character.
     if (at.matches(".cv-worked__count")) out += " · ";
-    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed")) out += " ";
+    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed, .acpmux-sender__host")) out += " ";
     at.childNodes.forEach(visit);
   };
   node.childNodes.forEach(visit);
@@ -164,13 +172,19 @@ class Reader {
   private buttons(within: Element, without?: string): MetalButton[] {
     return pressables(within).flatMap((node) => {
       if (without && node.closest(without)) return [];
-      const label = words(node) || node.getAttribute("aria-label") || node.title;
+      const named = words(node) || node.getAttribute("aria-label") || node.title;
       const glyph = icon(node);
-      if (!label) return [];
+      if (!named) return [];
+      const tip = node.title === named ? "" : node.title;
+      // One that cannot be pressed has why in its name too.
+      const label = tip && named.endsWith(`: ${tip}`) ? named.slice(0, -tip.length - 2) : named;
       const button: MetalButton = { id: this.action(node)!, label };
       if (glyph) button.icon = glyph;
       if (node.matches(".cv-turn-error__primary")) button.primary = true;
-      if (node.matches(":disabled")) button.disabled = true;
+      if (node.matches(":disabled, [aria-disabled='true']")) button.disabled = true;
+      if (tip) button.tip = tip;
+      if (node.matches("[aria-pressed='true']")) button.on = true;
+      if (node.matches("[aria-haspopup]")) button.menu = true;
       return [button];
     });
   }
@@ -221,7 +235,7 @@ class Reader {
     const said = (part: string) => words(node.querySelector(`.cv-shell__${part}`));
     const [folder, took, exit] = [said("folder"), said("time"), said("exit")];
     Object.assign(line, {
-      cmd: commandFolder(command).rest,
+      ...commandWords(commandFolder(command).rest),
       ...(output && { text: output, fold: outputFold(this.from.t) }),
       ...(folder && { folder }),
       ...(took && { took }),
@@ -421,26 +435,56 @@ class Reader {
   }
 
   private footer(node: Element): void {
-    // One with nothing to show at rest takes no line: its buttons come over the gap under the pointer (conversation.css).
-    if (node.matches(".cv-turn-actions--empty")) return this.add({ k: "footer" });
+    const buttons = this.buttons(node);
     this.add({
       k: "footer",
-      buttons: this.buttons(node),
+      // One with nothing to show at rest takes no line: its buttons come over the gap under the pointer (conversation.css).
+      ...(node.matches(".cv-turn-actions--empty") && { quiet: true as const }),
+      ...(buttons.length > 0 && { buttons }),
+      ...(node.querySelector(".cv-turn-time") && { at: this.from.row.at }),
       ...(node.matches(".cv-turn-actions--failed") && { alone: true as const }),
       ...(node.querySelector(".cv-turn-stopped") && { word: words(node.querySelector(".cv-turn-stopped")) }),
     });
   }
 
-  /** What stands under a prompt's bubble: waiting to be read, or not sent and why. */
+  /** What stands under a prompt's bubble: why it was not sent, where it is from, and that it waits to be read. Its own row
+   * comes too, with what that changes of it. */
   private status(node: Element): void {
-    for (const failure of node.querySelectorAll(".cv-user__status--failed"))
-      this.add({
-        k: "error",
-        label: words(failure.querySelector(".cv-user__failure-text")) || words(failure, `${SKIPPED}, button`),
-        buttons: this.buttons(failure),
-      });
-    const waiting = node.querySelector(".cv-user__send-now, .cv-user__pending-words");
-    if (waiting) this.add({ k: "note", label: words(waiting), toggle: this.action(waiting), trailing: true });
+    let notes = 0;
+    for (const line of node.querySelectorAll(".cv-user__status"))
+      if (line.matches(".cv-user__status--failed"))
+        this.add({
+          id: `${this.from.row.id}:error`,
+          k: "error",
+          above: STATUS_GAP,
+          trailing: true,
+          label: words(line.querySelector(".cv-user__failure-text")) || words(line, `${SKIPPED}, button`),
+          buttons: this.buttons(line),
+        });
+      else {
+        const press = this.action(line.querySelector("button"));
+        const parts = [...line.children].filter((part) => !part.matches("[hidden]"));
+        const label = parts.map((part) => words(part)).join(" ") || words(line);
+        this.add({ k: "note", ...noteUnder(this.from.row.id, notes++), label, ...(press && { toggle: press }) });
+      }
+    const now = node.querySelector(".cv-user__send-now");
+    const waiting = now ?? node.querySelector(".cv-user__pending-words");
+    const row = node.querySelector(".cv-user__queued-hover");
+    // They stand where its time does; one that is queued has other buttons.
+    if (waiting || row) this.add({ k: "prompt", id: this.from.row.id, ...(row && { buttons: this.buttons(row) }) });
+    if (!waiting) return;
+    // Its row of buttons is 28 tall, 2 into the gap under the message; the one under pictures alone has room of its own.
+    const quiet = !node.matches("[data-steer-pending]") || node.querySelector(".cv-user__bubble") !== null;
+    const press = waiting.matches(":disabled") ? undefined : this.action(waiting);
+    this.add({
+      id: `${this.from.row.id}:waits`,
+      k: "note",
+      label: words(waiting),
+      ...(now && { look: "send" as const }),
+      ...(press && { toggle: press }),
+      trailing: true,
+      ...(quiet ? { quiet, above: 8 } : { above: 6 }),
+    });
   }
 }
 

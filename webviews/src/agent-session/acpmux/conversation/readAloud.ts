@@ -89,6 +89,14 @@ export function useReadingAloud(id: string): boolean {
   );
 }
 
+/// The message being read now.
+export const useReadAloud = (): string | undefined =>
+  useSyncExternalStore(
+    subscribe,
+    () => speaking,
+    () => undefined,
+  );
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => void listeners.delete(listener);

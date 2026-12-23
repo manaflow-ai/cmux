@@ -1,16 +1,28 @@
 // Whether the app asks for this transcript's drawn rows (its Metal transcript is on, in a DEBUG or
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
-// (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
-// where its reader is, `{following}`, `{reader}` and `{top}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants,
-// `{pics}`, or the equations, `{math}`.
+// (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action, from?}`,
+// where its reader is, `{following}`, `{reader}` and `{top}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants, `{pics}`,
+// the equations, `{math}`, a right-click, `{menu}`, the box it left for the editor of a prompt, `{editing}`, or where the unread line is, `{unread}`.
+import { appRect, type AppRect } from "./appRect";
+
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
-export type MetalPress = { id: string; action: string };
+export type MetalPress = {
+  id: string;
+  action: string;
+  /** Where the app has the button: of one that opens a menu, and of Fork with Option down. */
+  from?: AppRect;
+};
 /** A block of code: row `id`'s at place `at` of its Markdown, "" for the whole of a `diff`. */
 export type InkAsk = { id: string; at: string };
 /** An equation as a row has it; `block`: on a line of its own. */
 export type MathAsk = { tex: string; block?: true };
+
+/** A right-click on row `id`: on the block at `at` of it, on what `press` presses, inside the text `selected`. */
+export type MenuAsk = { id: string; at?: string; press?: string; selected?: string };
+/** The box the app left in the place of prompt `id`'s bubble: its left, top and width, in page px. */
+export type EditingAt = { id: string; x: number; y: number; w: number };
 
 const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
 
@@ -53,8 +65,9 @@ const onAsk = (hear: (detail: Record<string, unknown>) => void) => {
 };
 
 export const onMetalPress = (run: (press: MetalPress) => void): (() => void) =>
-  onAsk(({ id, action }) => {
-    if (typeof id === "string" && typeof action === "string") run({ id, action });
+  onAsk(({ id, action, from }) => {
+    const at = appRect(from);
+    if (typeof id === "string" && typeof action === "string") run({ id, action, ...(at && { from: at }) });
   });
 
 /// Where the app's view is as its reader moves it: the transcript's row at its top, `null` once it is at the chat's end.
@@ -76,6 +89,31 @@ export const onMetalInk = (run: (wanted: InkAsk[]) => void): (() => void) =>
 export const onMetalPics = (run: (wanted: string[]) => void): (() => void) =>
   onAsk(({ pics }) => {
     if (Array.isArray(pics)) run(pics.filter((id): id is string => typeof id === "string"));
+  });
+
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+export const onMetalMenu = (run: (asked: MenuAsk) => void): (() => void) =>
+  onAsk(({ menu }) => {
+    if (typeof menu !== "object" || menu === null) return;
+    const { id, at, press, selected } = menu as Record<string, unknown>;
+    if (typeof id === "string") run({ id, at: text(at), press: text(press), selected: text(selected) });
+  });
+
+/// The place of the box the app left for the editor of a prompt, after each frame that moved it; undefined while the app has
+/// not its row.
+export const onMetalEditing = (run: (at: EditingAt | undefined) => void): (() => void) =>
+  onAsk(({ editing }) => {
+    if (editing === null) return run(undefined);
+    if (typeof editing !== "object") return;
+    const { id, x, y, w } = editing as Partial<EditingAt>;
+    if (typeof id === "string" && [x, y, w].every(Number.isFinite)) run({ id, x: x!, y: y!, w: w! });
+  });
+
+/// Where the unread line is, each time that changed: on the app's screen, over it or under it.
+export const onMetalUnread = (run: (side: "in" | "above" | "below") => void): (() => void) =>
+  onAsk(({ unread }) => {
+    if (unread === "in" || unread === "above" || unread === "below") run(unread);
   });
 
 /// The equations the app wants laid out now, the nearest first.

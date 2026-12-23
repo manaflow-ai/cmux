@@ -2,15 +2,19 @@
 // Each transcript row is a piece: its own drawn rows, projected again only when the row or its open
 // state changed. Between two passes only the rows that are other objects are looked at, and the list
 // (rowList.ts) changes only where they stand, so a streamed chunk costs one piece.
+import { transcriptGapScale } from "../chatDisplay";
 import { OPEN, type ReferenceScope } from "../conversation/bareReferences";
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
 import { DATE, WORKED, WORKING } from "../conversation/turns";
-import type { AcpmuxRow } from "../model";
+import { isLastFooter, isOverlayFooter, nextDrawnRow, prevDrawnRow, type AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
+import { sameActions, type MetalActions } from "./actions";
+import type { AppRect } from "./appRect";
 import { sameRow } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
 import type { Looking } from "./find";
 import { Equations } from "./equations";
+import { spaced, under, type Older, type Spaced } from "./gaps";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
@@ -19,6 +23,7 @@ import type {
   MetalBatch,
   MetalFind,
   MetalInk,
+  MetalNews,
   MetalOp,
   MetalPic,
   MetalReply,
@@ -28,6 +33,7 @@ import type {
 } from "./schema";
 import { split } from "./split";
 import { Told } from "./told";
+import { newsAt } from "./unread";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
 /** Work done in one go before the page gets its turn back: a slice also sends, and may be the one a collection falls in. */
@@ -49,17 +55,20 @@ const REFUSALS = 2;
 /** The action that says a row with `asks` is near the reader. */
 export const NEAR = "near";
 
-type Piece = {
-  row: AcpmuxRow;
+/** One transcript row. `rows`: `drawn` with its captures' rows in place. */
+type Piece = Spaced & {
   /** A bubble's date line; a date's own row once the bubble under it draws it. */
   date: AcpmuxRow | undefined;
   /** A header's fold and what a header or footer read (`MetalTurnEnv`); undefined for any other row. */
   open: boolean | undefined;
   turn: MetalTurnEnv | undefined;
+  /** What its buttons were drawn from. */
+  actions: MetalActions;
+  /** A footer with no line of its own under which the chat ends: it has no buttons, for there is no gap to draw them in. */
+  last: boolean;
+  /** What came since the reader looked begins at it. */
+  news: MetalNews | undefined;
   drawn: Drawn;
-  /** `drawn` with its captures' rows in place; undefined while one was never read. */
-  rows: MetalRow[];
-  waits: boolean;
   /** The choices its open cards wrap by; undefined when it has none. */
   wraps: Wraps | undefined;
   /** The Markdown its own rows show, and with its captures'; undefined when they show none. */
@@ -138,6 +147,7 @@ export class RowSource {
   /** What Find looks for, and what the app was told of it. */
   private looking: Looking | undefined;
   private finds: MetalFind = CLOSED;
+  private room = transcriptGapScale();
   /** The equations its rows have. */
   readonly equations: Equations;
   /** The theme's colours (colors.ts). */
@@ -171,7 +181,13 @@ export class RowSource {
   /** The transcript's rows as they are drawn now. */
   update(rows: readonly AcpmuxRow[], env: MetalEnv): void {
     if (!sameBase(this.env, env)) this.forget();
-    else if (this.env?.turn !== env.turn || this.env.folds !== env.folds) this.calm = false;
+    else if (
+      this.env?.turn !== env.turn ||
+      this.env.folds !== env.folds ||
+      this.env.actions !== env.actions ||
+      this.env.unread !== env.unread
+    )
+      this.calm = false;
     if (this.env?.wraps !== env.wraps) this.rewrap();
     if (!this.env?.markdown !== !env.markdown) this.forget();
     else if (this.env?.markdown !== env.markdown) this.reword();
@@ -240,16 +256,23 @@ export class RowSource {
     if (!piece) return;
     // One that reads as it did changes nothing (a mounted card drawn again): no pass over the chat.
     const moved = !same || piece.waits;
-    const { laid } = piece;
     if (moved) this.place(piece, { ...piece });
-    if (laid && laid !== piece.rows) {
-      const at = this.offset(this.pieces.lastIndexOf(piece));
-      piece.laid = piece.rows;
-      this.list.change([{ at, count: laid.length, rows: piece.rows }]);
+    if (piece.laid && piece.laid !== piece.rows) {
+      const from = this.pieces.lastIndexOf(piece);
+      this.lay([{ from, to: from + 1, pieces: [piece] }]);
     }
     this.late ||= moved;
     if (this.backlog().length && !(moved && this.live.has(key))) this.soon();
     else if (this.late) this.flushSoon();
+  }
+
+  /** The transcript's look has another room between its rows. */
+  spread(): void {
+    const room = transcriptGapScale();
+    if (room === this.room) return;
+    this.room = room;
+    this.lay([{ from: 0, to: this.pieces.length, pieces: [...this.pieces] }]);
+    this.flushSoon();
   }
 
   lastOf(key: string): readonly MetalRow[] {
@@ -266,6 +289,11 @@ export class RowSource {
     return this.list.find(id);
   }
 
+  /** The transcript's row that `drawn` is a line of. */
+  rowOf({ id, row = id }: MetalRow): AcpmuxRow | undefined {
+    return this.byId.get(row)?.row;
+  }
+
   /** The colours of a block of a row go with the next call. */
   coloured(ink: MetalInk): void {
     this.ink.push(ink);
@@ -278,8 +306,9 @@ export class RowSource {
     this.flushSoon();
   }
 
-  /** Runs a press on a drawn row's button. A captured row's button is in its component: that row comes back. */
-  press(id: string, action: string): Capture | undefined {
+  /** Runs a press on a drawn row's button, which the app has at `from`. A captured row's button is in its component: that row
+   * comes back. */
+  press(id: string, action: string, from?: AppRect): Capture | undefined {
     if (action === NEAR) {
       this.replies.near(id);
       return undefined;
@@ -293,12 +322,14 @@ export class RowSource {
     for (let at = this.pieces.length - 1; at >= 0; at -= 1) {
       const { drawn } = this.pieces[at]!;
       const press = drawn.press.get(plain);
+      // One of a waiting message's buttons is in its component, the message's chips are not.
+      const has = (row: MetalRow) =>
+        row.id === plain && (!press || row.buttons?.some((button) => button.id === action));
+      for (const part of drawn.parts) if (isCapture(part) && this.lastOf(part.capture).some(has)) return part;
       if (press) {
-        press(action);
+        press(action, from);
         return undefined;
       }
-      for (const part of drawn.parts)
-        if (isCapture(part) && this.lastOf(part.capture).some((row) => row.id === plain)) return part;
     }
     return undefined;
   }
@@ -374,6 +405,9 @@ export class RowSource {
     const found = this.held(at);
     if (!found || found.epoch !== this.epoch || found.date !== this.dateAt(at)) return undefined;
     if (found.wraps && found.wraps !== this.env!.wraps) return undefined;
+    if (found.news !== newsAt(this.rows, at, this.env!.unread)) return undefined;
+    if (found.last !== this.endsChat(at) || !sameActions(row, found.actions, this.env!.actions)) return undefined;
+    found.actions = this.env!.actions;
     if (!TURN_KINDS.has(row.kind)) return found;
     return found.turn === this.env!.turn && found.open === this.env!.turnOpen(row.id) ? found : undefined;
   }
@@ -383,6 +417,11 @@ export class RowSource {
     if (row.kind === DATE) return isBubble(this.rows[at + 1]) ? row : undefined;
     const before = row.kind === "user" ? this.rows[at - 1] : undefined;
     return before?.kind === DATE && isBubble(row) ? before : undefined;
+  }
+
+  private endsChat(at: number): boolean {
+    const { rows } = this;
+    return isOverlayFooter(rows[at]!) && isLastFooter(rows[at]!, nextDrawnRow(rows, at));
   }
 
   private scopeAt(at: number): ReferenceScope | null {
@@ -395,10 +434,14 @@ export class RowSource {
     const row = this.rows[at]!;
     const env = this.env!;
     const date = this.dateAt(at);
+    const news = newsAt(this.rows, at, env.unread);
     const drawn: Drawn =
       date === row
         ? nothing()
-        : (projectRow(row, env, date) ?? { parts: [{ capture: row.id, row, whole: true }], press: new Map() });
+        : (projectRow(row, env, date, news && { ...news, own: isBubble(prevDrawnRow(this.rows, at)) }) ?? {
+            parts: [{ capture: row.id, row, whole: true }],
+            press: new Map(),
+          });
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
     const scope = this.scopeAt(at);
@@ -408,11 +451,17 @@ export class RowSource {
       return { ...one, options, place: { scope } };
     });
     for (const words of own) if (!this.replies.read(words, row.id, env.markdown!.env, over)) return undefined;
+    const before = this.byId.get(row.id);
     const piece: Piece = {
       row,
+      mark: undefined,
+      above: before?.above,
       date,
       open,
       turn: turn ? env.turn : undefined,
+      actions: env.actions,
+      last: this.endsChat(at),
+      news,
       drawn,
       rows: [],
       waits: false,
@@ -428,7 +477,7 @@ export class RowSource {
         part.scope = scope;
         this.byCapture.set(part.capture, piece);
       }
-    this.place(piece, this.byId.get(row.id));
+    this.place(piece, before);
     this.byRow.set(row, piece);
     return piece;
   }
@@ -454,27 +503,35 @@ export class RowSource {
     const seq = this.env?.recordOf(from) ?? piece.row.seq;
     piece.waits = piece.drawn.parts.some((part) => isCapture(part) && !this.read.has(part.capture));
     const replies = this.shown(piece);
-    piece.rows = piece.drawn.parts
-      .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part]))
-      .map((drawn) => {
-        const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
-        const reply = replies?.get(drawn.id);
-        // One read from its component does not say it while its Markdown shows.
-        if (row.raw !== undefined) row.wrap ??= this.env?.wraps.output(row.text);
-        if (reply) {
-          // An output's text is what its Raw shows.
-          if (row.raw === undefined) delete row.text;
-          const { md = [], over } = reply;
-          const [only] = md;
-          // A prompt's plain words are its `text`; one with no words has no bubble.
-          if (md.length === 1 && only?.b === "w" && typeof only.i === "string") row.text = only.i;
-          else if (md.length || row.k !== "prompt") row.md = md;
-          if (over.length) row.over = over;
-          if (reply.asks) row.asks = true;
-        }
-        const old = kept.get(row.id);
-        return old && sameRow(old, row) ? old : row;
-      });
+    piece.rows = joined(
+      piece.drawn.parts.flatMap((part) =>
+        isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part],
+      ),
+    ).map((drawn, at) => {
+      const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
+      if (at === 0 && piece.above !== undefined) row.above = piece.above;
+      if (at === 0 && row.k === "head" && piece.news) row.news = piece.news;
+      const reply = replies?.get(drawn.id);
+      if (row.k === "footer" || row.k === "prompt") {
+        if (piece.last && row.quiet) delete row.buttons;
+        if (!this.env?.actions.times || !row.buttons) delete row.at;
+      }
+      // One read from its component does not say it while its Markdown shows.
+      if (row.raw !== undefined) row.wrap ??= this.env?.wraps.output(row.text);
+      if (reply) {
+        // An output's text is what its Raw shows.
+        if (row.raw === undefined) delete row.text;
+        const { md = [], over } = reply;
+        const [only] = md;
+        // A prompt's plain words are its `text`; one with no words has no bubble.
+        if (md.length === 1 && only?.b === "w" && typeof only.i === "string") row.text = only.i;
+        else if (md.length || row.k !== "prompt") row.md = md;
+        if (over.length) row.over = over;
+        if (reply.asks) row.asks = true;
+      }
+      const old = kept.get(row.id);
+      return old && sameRow(old, row) ? old : row;
+    });
     piece.wraps = piece.rows.some((row) => row.wrap !== undefined) ? this.env?.wraps : undefined;
   }
 
@@ -553,7 +610,8 @@ export class RowSource {
     }
     while (stale.length && (cut || stale.at(-1)! >= from)) stale.pop();
     const before = alone(0, 0);
-    this.lay([...before, ...changed(pieces, cut ? 0 : from, had - kept, next.reverse()), ...after]);
+    const parts = [...before, ...changed(pieces, cut ? 0 : from, had - kept, next.reverse()), ...after];
+    this.lay(parts, { rows, end: cut ? at + 1 : 0 });
     const first = rows.length - pieces.length;
     for (const row of left) stale.push(row - first);
     for (const piece of late) stale.push(piece + pieces.length - had);
@@ -571,6 +629,8 @@ export class RowSource {
     const shorter = Math.min(rows.length, pieces.length);
     let from = 0;
     if (pieces.length === known.length) while (from < shorter && rows[from] === known[from]) from += 1;
+    // What a footer is follows from the next row that draws something.
+    while (from > 0 && nextDrawnRow(rows, from - 1) !== rows[from]) from -= 1;
     let kept = 0;
     const most = shorter - from;
     while (kept < most && rows[rows.length - 1 - kept] === known[known.length - 1 - kept]) kept += 1;
@@ -599,10 +659,11 @@ export class RowSource {
     if (this.pics.length) this.flushSoon();
   }
 
-  /** Puts each of `parts`, in order, in place of the pieces it names. */
-  private lay(parts: Part[]): void {
+  /** Puts each of `now`, in order, in place of the pieces it names, under the rows `older` that have no piece yet. */
+  private lay(now: readonly Part[], older: Older = this.older()): void {
     const { pieces } = this;
-    if (!parts.length) return;
+    if (!now.length) return;
+    const parts = spaced(pieces, now, older);
     let walked = parts[0]!.from;
     let at = this.offset(walked);
     const changes: Change[] = [];
@@ -631,6 +692,11 @@ export class RowSource {
       if (words && !this.byId.has(row.id)) for (const { id } of words) this.replies.forget(id);
     for (const { from: start, to, pieces: placed } of parts.reverse()) replace(pieces, start, to - start, placed);
     this.list.change(changes);
+    this.list.end(under(pieces, older));
+  }
+
+  private older(): Older {
+    return { rows: this.known, end: this.known.length - this.pieces.length };
   }
 
   /** The list's rows of the pieces from `start` to `end`. */
@@ -810,6 +876,15 @@ function changed(old: readonly Piece[], from: number, end: number, next: readonl
     }
   }
   return parts;
+}
+
+/** A message that waits: what its component says of its own row (readRow.ts `status`) is put on it, and no time. */
+function joined(rows: MetalRow[]): MetalRow[] {
+  const said = rows.find(({ k }, at) => at > 0 && k === "prompt");
+  if (!said) return rows;
+  const { at: _, buttons: usual, ...prompt } = rows[0]!;
+  const buttons = said.buttons ?? usual;
+  return [{ ...prompt, ...(buttons?.length && { buttons }) }, ...rows.slice(1).filter((row) => row !== said)];
 }
 
 const inBox = (row: MetalRow, run: string[] | undefined): MetalRow =>

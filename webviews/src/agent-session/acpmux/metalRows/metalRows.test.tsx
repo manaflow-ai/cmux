@@ -222,15 +222,19 @@ test("a failed turn's card comes with its words, and its Details opens from the 
   expect(opened.find((row) => row.id === card.id)!.open).toBe(true);
 });
 
-test("a failed turn that gave no answer has no buttons under it once a later turn went well", async () => {
+test("a failed turn that gave no answer has no line of buttons under it once a later turn went well", async () => {
   const b = new SimBuilder("past", "a turn that failed, then one that did not").prompt("Water the ferns.");
   b.tool("fill can").fail("The tap answered 503: dry well").prompt("Try the pond instead.").say("The ferns are wet.");
   const scenario = b.turnEnd().build();
   const pane = await chat(scenario);
   const rows = await pane.at(lastStep(scenario));
   expect(rows.some((row) => row.k === "error")).toBe(false);
+  // Its own come under the pointer only.
   const feet = rows.filter((row) => row.k === "footer");
-  expect(feet.map((row) => row.buttons?.length ?? 0)).toEqual([0, expect.any(Number)]);
+  expect(feet.map(({ quiet, above }) => ({ quiet, above }))).toEqual([
+    { quiet: true, above: undefined },
+    { quiet: undefined, above: expect.any(Number) },
+  ]);
   expect(feet[1]!.buttons!.length).toBeGreaterThan(0);
 });
 

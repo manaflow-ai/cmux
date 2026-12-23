@@ -38,8 +38,8 @@ export function useWordPress(pictures: Pictures, clips: Clips): (action: string,
   const t = useT();
   const openChat = subsessions?.openSender ?? subsessions?.open;
   return (action, reply) => {
-    // A card's corner Copy: its message as it was written.
-    if (action === "copy" && reply?.words) {
+    // A card's corner Copy: its message as it was written. A prompt's own is in its row of buttons (actions.ts).
+    if (action === "copy" && reply?.words && !reply.words.content) {
       void copyTextResult(reply.words.text);
       return true;
     }

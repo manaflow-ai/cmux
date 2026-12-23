@@ -877,6 +877,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Put up the bird boxes.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -884,14 +897,16 @@
          "v": 0,
          "k": "head",
          "label": "Worked for 13s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-32",
          "v": 0,
          "k": "text",
          "text": "The boxes are up: two in the oak, two by the pond.",
-         "seq": 32
+         "seq": 32,
+         "above": 0
         },
         {
          "k": "edit",
@@ -910,12 +925,14 @@
          ],
          "id": "activity-24",
          "v": 0,
-         "seq": 24
+         "seq": 24,
+         "above": 16
         },
         {
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237214200,
          "buttons": [
           {
            "id": "copy",
@@ -929,12 +946,14 @@
           }
          ],
          "seq": 36,
+         "above": 8,
          "shown": true
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -959,7 +978,7 @@
       {
        "op": "splice",
        "at": 1,
-       "remove": 1,
+       "remove": 2,
        "rows": [
         {
          "id": "worked-user-1",
@@ -967,14 +986,16 @@
          "k": "head",
          "label": "Worked for 13s",
          "toggle": "toggle",
-         "open": true
+         "open": true,
+         "above": 32
         },
         {
          "id": "assistant-4",
          "v": 0,
          "k": "text",
          "text": "Reading the plans first.",
-         "seq": 4
+         "seq": 4,
+         "above": 0
         },
         {
          "id": "run:read-1",
@@ -985,14 +1006,16 @@
          "word": "(1 failed)",
          "toggle": "toggle",
          "row": "activity-8",
-         "seq": 8
+         "seq": 8,
+         "above": 16
         },
         {
          "id": "assistant-21",
          "v": 0,
          "k": "text",
          "text": "One nail short. Changing the list.",
-         "seq": 21
+         "seq": 21,
+         "above": 16
         },
         {
          "id": "run:edit-1",
@@ -1005,7 +1028,16 @@
           "-1"
          ],
          "toggle": "toggle",
-         "row": "activity-24:fold"
+         "row": "activity-24:fold",
+         "above": 16
+        },
+        {
+         "id": "assistant-32",
+         "v": 1,
+         "k": "text",
+         "text": "The boxes are up: two in the oak, two by the pond.",
+         "seq": 32,
+         "above": 16
         }
        ]
       }
@@ -1042,7 +1074,8 @@
          "toggle": "toggle",
          "open": true,
          "row": "activity-8",
-         "seq": 8
+         "seq": 8,
+         "above": 16
         },
         {
          "id": "row:read-1",
@@ -1217,6 +1250,14 @@
          "toggle": "toggle",
          "open": true,
          "cmd": "ls -la boxes",
+         "cmdInk": [
+          2,
+          5,
+          1,
+          0,
+          3,
+          4
+         ],
          "text": "box-1\nbox-2",
          "fold": {
           "more": "Show all output",
@@ -1313,6 +1354,18 @@
          "toggle": "toggle",
          "open": true,
          "cmd": "measure oak | tail -3",
+         "cmdInk": [
+          7,
+          5,
+          5,
+          0,
+          1,
+          6,
+          1,
+          0,
+          4,
+          5
+         ],
          "text": "4.2 m",
          "fold": {
           "more": "Show all output",
@@ -1366,6 +1419,14 @@
          "toggle": "toggle",
          "open": true,
          "cmd": "nail box-1 --to oak",
+         "cmdInk": [
+          4,
+          5,
+          7,
+          0,
+          4,
+          4
+         ],
          "text": "nail: box-1: no such nail",
          "fold": {
           "more": "Show all output",
@@ -1421,7 +1482,8 @@
          ],
          "toggle": "toggle",
          "open": true,
-         "row": "activity-24:fold"
+         "row": "activity-24:fold",
+         "above": 16
         },
         {
          "id": "group:edits:edit-1",

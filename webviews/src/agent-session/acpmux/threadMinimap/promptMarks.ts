@@ -17,7 +17,7 @@ export const PromptMarksSession = createContext<string | undefined>(undefined);
 
 /// The session acpmux keeps marks for: none for a subagent's view (`<session>:subagent:<id>`), whose
 /// prompts are not the chat's.
-const markedSession = (sessionId: string | undefined) =>
+export const markedSession = (sessionId: string | undefined) =>
   sessionId && !sessionId.includes(":subagent:") ? sessionId : undefined;
 
 export function usePromptMarks(sessionId: string | undefined): {

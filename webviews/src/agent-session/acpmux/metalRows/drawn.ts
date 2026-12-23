@@ -6,9 +6,12 @@ import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conve
 import type { ReferenceScope } from "../conversation/bareReferences";
 import type { WordOptions } from "../conversation/markdownReads";
 import type { PromptContent } from "./md/prompt";
+import type { MetalActions } from "./actions";
+import type { AppRect } from "./appRect";
 import type { MarkdownEnv } from "./md/reading";
 import type { Words } from "./md/replies";
 import type { MetalRow } from "./schema";
+import type { Unread } from "./unread";
 import type { Wraps } from "./wraps";
 
 export type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -61,6 +64,10 @@ export type MetalEnv = {
   readOnly: boolean;
   countsWork: boolean;
   turn: MetalTurnEnv;
+  /** What the buttons under prompts and in footers are drawn from, apart from `turn`. */
+  actions: MetalActions;
+  /** The unread line that shows. */
+  unread: Unread | undefined;
   /** Whether each kind of card wraps: only the open cards are redrawn as it changes. */
   wraps: Wraps;
   /** What `turnOpen` reads: another object when a turn's fold may have changed. */
@@ -68,6 +75,8 @@ export type MetalEnv = {
   turnOpen: (rowId: string) => boolean;
   toggleTurn: (rowId: string) => void;
   fork: ((throughSeq: number) => void) | undefined;
+  /** Opens a prompt for typing, in its place. */
+  edit: ((row: AcpmuxRow) => void) | undefined;
   /** The record transcript row `id` was made by (direct.ts `rowSeq`). */
   recordOf: (id: string) => number | undefined;
   /** Undefined while the app asks for a reply's source, not its Markdown as drawn. */
@@ -96,8 +105,8 @@ const BASE = [
 export const sameBase = (a: MetalEnv | undefined, b: MetalEnv): boolean =>
   a !== undefined && BASE.every((key) => a[key] === b[key]);
 
-/** Runs what pressing button `action` of row `id` runs in the page. */
-export type Press = (action: string) => void;
+/** Runs what pressing button `action` of row `id` runs in the page; `from`: where the app has it, for what opens under it. */
+export type Press = (action: string, from?: AppRect) => void;
 
 /** Presses the button named `label` in the row React has on screen. */
 export function pressShown(rowId: string, label: string): void {

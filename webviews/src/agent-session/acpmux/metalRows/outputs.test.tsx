@@ -80,3 +80,30 @@ test("a long output that is Markdown starts at the first whole block of its end 
   expect(drawn()).toEqual(ends);
   expect(outputs(pane).map((row) => row.fold!.open)).toEqual([undefined, undefined, undefined]);
 });
+
+test("an opened command has the colours its card has on the page", async () => {
+  const command =
+    'cd /garden && for bed in north south; do\n  dig "$bed at $(date +%H)" --deep 3 >> beds.log\ndone; rake all';
+  const pane = await chat("dug", { dig: { title: command, kind: "execute", rawInput: { command } } });
+  const row = pane.app.rows.find(({ cmd }) => cmd)!;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { ShellCommand } = await import("../conversation/ShellBlock");
+  const card = document.createElement("div");
+  card.innerHTML = renderToStaticMarkup(<ShellCommand command={row.cmd!} />);
+  card.querySelector(".cv-shell__prompt")!.remove();
+  const spans = [...card.querySelectorAll(".cv-line")].flatMap((line) => [...line.childNodes]);
+  const page = spans.flatMap((span) => {
+    const color = span instanceof HTMLElement ? /--agent-ansi-(\d+)/.exec(span.style.color)![1] : undefined;
+    return Array.from(span.textContent!, (char) => `${char} ${color === undefined ? 0 : Number(color) + 1}`);
+  });
+  const styles = Array.from({ length: row.cmdInk!.length / 2 }, (_, at) =>
+    Array.from({ length: row.cmdInk![at * 2]! }, () => row.cmdInk![at * 2 + 1]),
+  ).flat();
+  expect(Array.from(row.cmd!, (char, at) => `${char} ${styles[at] ?? 0}`)).toEqual(page);
+  // Plain, a flag's or a number's, a string's, a command's, a keyword's and a variable's; `all`, at its end, is left out.
+  expect([...new Set(styles)].sort((a, b) => a - b)).toEqual([0, 3, 4, 5, 6, 7]);
+  expect(styles).toHaveLength(row.cmd!.length - " all".length);
+
+  await pane.press(row.id);
+  expect(pane.app.rows.find(({ id }) => id === row.id)).not.toHaveProperty("cmdInk");
+});

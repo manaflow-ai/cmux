@@ -16,6 +16,7 @@ const scope = globalThis as Record<string, unknown>;
 const DOM_GLOBALS = [
   "Node",
   "HTMLElement",
+  "HTMLAnchorElement",
   "Element",
   "SVGElement",
   "Event",
@@ -36,6 +37,8 @@ export type HarnessOptions = {
   busy?: boolean;
   /** The app draws a reply's parsed Markdown. */
   markdown?: boolean;
+  /** The transcript's rows, in place of the chat's. */
+  rows?: () => readonly AcpmuxRow[];
   /** What the pane provides around its transcript. */
   around?: (transcript: ReactNode) => ReactNode;
   /** The host's answer to any other call. */
@@ -89,6 +92,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { TranscriptDisclosureProvider } =
     await import("../../src/agent-session/acpmux/conversation/transcriptDisclosure");
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
+  const { PromptMarksSession } = await import("../../src/agent-session/acpmux/threadMinimap/promptMarks");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
   await import("../../src/agent-session/acpmux/metalRows/Source");
   const { translate } = await import("../../src/agent-session/acpmux/i18n");
@@ -162,6 +166,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const container = dom.window.document.querySelector("main")!;
 
   const viewed = (): readonly AcpmuxRow[] => {
+    if (options.rows) return options.rows();
     if (!snapshot) return [];
     last = turnViewFrom(
       snapshot.rows,
@@ -250,12 +255,20 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     },
     /** The chat's rows as the transcript has them now. */
     rows: () => last?.rows ?? [],
-    async press(id: string, action = "toggle"): Promise<MetalRow[]> {
+    /** `from`: where the app has the button. */
+    async press(id: string, action = "toggle", from?: readonly number[]): Promise<MetalRow[]> {
       await act(async () => {
-        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { id, action } }));
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { id, action, from } }));
       });
       await settle();
       return app.rows;
+    },
+    /** The app says anything else, as `detail`. */
+    async say(detail: Record<string, unknown>) {
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail }));
+      });
+      await settle();
     },
     /** The app says whether its transcript is at the chat's end, and which row its reader is on. */
     async following(following: boolean, reader?: string) {
@@ -309,23 +322,25 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await act(async () =>
         shown.render(
           <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
-            <TranscriptDisclosureProvider sessionId={scenario.sessionId}>
-              {rows.map((row) => {
-                const Row = defaultRegistry[rowKind(row)];
-                return (
-                  <article key={row.id} data-id={row.id}>
-                    {Row && (
-                      <Row
-                        row={row}
-                        sessionId={scenario.sessionId}
-                        expanded={row.foldOpen ?? folds.has(row.id)}
-                        onToggleActivity={toggle}
-                      />
-                    )}
-                  </article>
-                );
-              })}
-            </TranscriptDisclosureProvider>
+            <PromptMarksSession.Provider value={scenario.sessionId}>
+              <TranscriptDisclosureProvider sessionId={scenario.sessionId}>
+                {rows.map((row) => {
+                  const Row = defaultRegistry[rowKind(row)];
+                  return (
+                    <article key={row.id} data-id={row.id}>
+                      {Row && (
+                        <Row
+                          row={row}
+                          sessionId={scenario.sessionId}
+                          expanded={row.foldOpen ?? folds.has(row.id)}
+                          onToggleActivity={toggle}
+                        />
+                      )}
+                    </article>
+                  );
+                })}
+              </TranscriptDisclosureProvider>
+            </PromptMarksSession.Provider>
           </SubagentClockContext.Provider>,
         ),
       );
@@ -338,7 +353,10 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         const text = shownWords(node.querySelector(".cv-reply, .cv-user__text"));
         const open = node.querySelector(".cv-user__more")?.getAttribute("aria-expanded") === "true";
         if (isBubble(row))
-          return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) }, ...read];
+          return [
+            { id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) },
+            ...read.filter(({ k }) => k !== "prompt"),
+          ];
         if (row.kind === "assistant") return text ? [{ id: "", v: 0, k: "text", text }] : [];
         return read;
       });
@@ -459,7 +477,9 @@ export const drawnWords = (rows: readonly MetalRow[]): string[] =>
       const under = row.k === "line" && row.text ? `\n${row.text}` : "";
       const text = under ? undefined : row.text;
       const words = [row.date, row.label ?? clock, row.word, ...(row.counts ?? []), text].filter(Boolean).join(" ");
-      const buttons = row.buttons?.map((button) => button.label).join(", ");
+      // A prompt's, its note's and a quiet footer's show under the pointer.
+      const rests = row.k !== "prompt" && row.k !== "note" && !row.quiet;
+      const buttons = rests ? row.buttons?.map((button) => button.label).join(", ") : undefined;
       const shell =
         row.cmd !== undefined && `\n${[row.folder, row.took, `$ ${row.cmd}`, row.exit].filter(Boolean).join(" | ")}`;
       const said = [words, buttons && `[${buttons}]`].filter(Boolean).join(" ") + under + (shell || "");
