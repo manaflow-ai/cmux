@@ -48,8 +48,9 @@ const PAGE_ANCHOR_CATEGORY: &str = "devices";
 
 /// The source of the page layout; `section_actions` is the action buttons at the end of each
 /// section (the Swift `SettingsSchema.actions(in:)` is generated from the same file).
-static PAGE_LAYOUT: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/page-layout.json"));
+static PAGE_LAYOUT: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
+    "../../../../../schemas/settings/source/page-layout.json"
+));
 
 /// Runs a `settings_window.*` op; `None` when `op` is not one.
 pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {

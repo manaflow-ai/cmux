@@ -49,7 +49,8 @@ struct NamespaceEntry {
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        serde_json::from_str(&PAGE_ROUTER_JSON.inflate()).expect("spec/page-router.json is a valid table")
+        serde_json::from_str(&PAGE_ROUTER_JSON.inflate())
+            .expect("spec/page-router.json is a valid table")
     })
 }
 

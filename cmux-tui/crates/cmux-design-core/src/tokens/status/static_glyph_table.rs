@@ -12,8 +12,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// schemas/status-glyphs/static-status.json.
-pub static SOURCE: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../../../schemas/status-glyphs/static-status.json"));
+pub static SOURCE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
+    "../../../../../../schemas/status-glyphs/static-status.json"
+));
 
 /// The static status glyphs (Leo 2026-10-14, the Static status mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

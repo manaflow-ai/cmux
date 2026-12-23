@@ -15,7 +15,9 @@ use serde::Deserialize;
 /// The section sources with a row that has `aliases`.
 pub(crate) static SOURCES: [cmux_embed::PackedStr; 2] = [
     cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/updates.json")),
-    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/agent-pane-display.json")),
+    cmux_embed::packed_str!(include_str!(
+        "../../../../../schemas/settings/source/agent-pane-display.json"
+    )),
 ];
 
 #[derive(Deserialize)]

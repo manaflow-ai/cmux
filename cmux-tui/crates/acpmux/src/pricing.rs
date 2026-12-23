@@ -26,7 +26,8 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
-static BUNDLED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("pricing/prices.json"));
+static BUNDLED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("pricing/prices.json"));
 
 /// USD per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

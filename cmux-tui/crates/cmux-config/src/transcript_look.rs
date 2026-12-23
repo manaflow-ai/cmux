@@ -16,8 +16,9 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde_json::Value;
 
-static SOURCE: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../schemas/transcript-look/transcript-look.json"));
+static SOURCE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
+    "../../../../schemas/transcript-look/transcript-look.json"
+));
 
 /// The look that sets no token: the chat as it draws today.
 pub const DEFAULT_LOOK: &str = "cmux";

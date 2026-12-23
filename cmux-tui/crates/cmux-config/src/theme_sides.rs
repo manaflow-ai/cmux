@@ -61,7 +61,8 @@ pub fn side_of_theme_file(text: &str) -> Option<Appearance> {
 fn table() -> &'static HashMap<String, Appearance> {
     static TABLE: OnceLock<HashMap<String, Appearance>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let parsed: serde_json::Value = serde_json::from_str(&THEME_SIDES_JSON.inflate()).unwrap_or_default();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&THEME_SIDES_JSON.inflate()).unwrap_or_default();
         let mut table = HashMap::new();
         for (side, appearance) in [("light", Appearance::Light), ("dark", Appearance::Dark)] {
             for name in parsed.get(side).and_then(|names| names.as_array()).into_iter().flatten() {

@@ -67,6 +67,7 @@
 //!   only the named MCP servers; the Chief's turns keep `cmux` (cx-4a5w2).
 
 pub mod prompt_sources;
+mod skill_files;
 pub mod skill_index;
 
 use std::collections::BTreeMap;
@@ -357,81 +358,9 @@ pub fn cmux_server(cmux: &Path, all_tools: bool, settings_file: &Path) -> McpSer
 /// The plugin name Claude Code shows before each skill (`cmux:cmux-browser`).
 pub const PLUGIN_NAME: &str = "cmux";
 
-/// The skill files, as `(path inside the plugin's skills/, text)`.
-/// The rich-output deck template, shared with `cmux md deck` (`cmux-tui` `md_deck.rs`) so the
-/// binary carries one copy. `static`, not `const`: each `const` use can emit its own copy.
-pub static RICH_OUTPUT_DECK_HTML: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../skills/cmux-rich-output/templates/deck.html"));
-
-pub(crate) static AGENTS_SKILL_MD: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../skills/agents/SKILL.md"));
-
-static SKILL_FILES: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-browser/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/SKILL.md")); &PACKED }),
-    ("cmux-browser/references/repl-guide.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../cmux-browser-host/js/guide.md")); &PACKED }),
-    (
-        "cmux-browser/references/authentication.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/authentication.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/references/commands.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/commands.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/references/proxy-support.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/proxy-support.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/references/session-management.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/session-management.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/references/snapshot-refs.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/snapshot-refs.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/references/surface-discovery.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/surface-discovery.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/references/video-recording.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/video-recording.md")); &PACKED },
-    ),
-    (
-        "cmux-browser/templates/authenticated-session.sh",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/templates/authenticated-session.sh")); &PACKED },
-    ),
-    (
-        "cmux-browser/templates/capture-workflow.sh",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/templates/capture-workflow.sh")); &PACKED },
-    ),
-    (
-        "cmux-browser/templates/form-automation.sh",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/templates/form-automation.sh")); &PACKED },
-    ),
-    ("cmux-computer-use/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-computer-use/SKILL.md")); &PACKED }),
-    ("cmux-customization/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/SKILL.md")); &PACKED }),
-    (
-        "cmux-customization/references/examples.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/references/examples.md")); &PACKED },
-    ),
-    (
-        "cmux-customization/references/local-app-views.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/references/local-app-views.md")); &PACKED },
-    ),
-    (
-        "cmux-customization/references/viewer-types.md",
-        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/references/viewer-types.md")); &PACKED },
-    ),
-    ("cmux-native-pane/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-native-pane/SKILL.md")); &PACKED }),
-    // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
-    // docs/design/next-rich-output.md). The deck template is a file the agent copies.
-    ("cmux-rich-output/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../skills/cmux-rich-output/SKILL.md")); &PACKED }),
-    ("cmux-rich-output/templates/deck.html", &RICH_OUTPUT_DECK_HTML),
-    ("agents/SKILL.md", &AGENTS_SKILL_MD),
-    // When and how to ask for one root command (`request_elevation`, `hub/elevation.rs`).
-    ("cmux-sudo/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../skills/cmux-sudo/SKILL.md")); &PACKED }),
-];
+pub(crate) use skill_files::AGENTS_SKILL_MD;
+pub use skill_files::RICH_OUTPUT_DECK_HTML;
+use skill_files::SKILL_FILES;
 
 /// The skills that are only about one MCP server's tools, and that server. A session without
 /// the server gets no listing for the skill: each listing is in every turn's prompt, and a
