@@ -75,20 +75,24 @@ final class TabGridCardShapeUITests: XCTestCase {
         let left = cards(app).element(boundBy: 0), right = cards(app).element(boundBy: 1)
         XCTAssertTrue(left.waitForExistence(timeout: 5) && right.exists, "\(name): \(app.debugDescription)")
         capture(app, "\(name)-grid")
-        var last = right.frame
-        for card in cards(app).allElementsBoundByIndex where abs(card.frame.minY - left.frame.minY) < 1 && card.frame.maxX > last.maxX {
-            last = card.frame
+        // One snapshot of the tree: a query read element by element can lose one on the way.
+        let buttons = gridButtons(app)
+        let elements = buttons.filter { $0.label.hasSuffix(", tab") }.map(\.frame)
+        guard let first = elements.min(by: { ($0.minY, $0.minX) < ($1.minY, $1.minX) }),
+              let last = elements.filter({ abs($0.minY - first.minY) < 1 }).max(by: { $0.maxX < $1.maxX }) else {
+            return XCTFail("\(name): no cards\n\(app.debugDescription)")
         }
-        let card = drawnCard(app, left.frame)
+        let closes = buttons.filter { $0.identifier == "xmark" }.map(\.frame)
+        let card = drawnCard(first, closes)
         // The band the grid lays out in: its outside margins are 16 pt. A row short of cards ends
         // early, and its band at the window's edge; a full one may end at a side strip (Duo, 84 pt).
-        let filled = drawnCard(app, last).maxX + 16, edge = app.frame.maxX
+        let filled = drawnCard(last, closes).maxX + 16, edge = app.frame.maxX
         let width = (edge - filled < 100 ? filled : edge) - (card.minX - 16)
         let ratio = card.height / card.width
         // The page's content ends above the key row, which rests on the composer (at most 80 pt
         // with its margins); the top bar's own margin is at most 16.
         let tallest = (composer - top) / width, shortest = (composer - top - 96) / width
-        let numbers = "\(name): window \(app.frame.size), page \(top) to \(composer) and \(width) wide, card \(card) (its element \(left.frame)), ratio \(ratio) for \(shortest) to \(tallest)"
+        let numbers = "\(name): window \(app.frame.size), page \(top) to \(composer) and \(width) wide, card \(card) (its element \(first)), ratio \(ratio) for \(shortest) to \(tallest)"
         let note = XCTAttachment(string: numbers)
         note.name = "tab-card-shape-\(name)-numbers"
         note.lifetime = .keepAlways
@@ -102,12 +106,22 @@ final class TabGridCardShapeUITests: XCTestCase {
         XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 10), name)
     }
 
+    @MainActor private func gridButtons(_ app: XCUIApplication) -> [(label: String, identifier: String, frame: CGRect)] {
+        guard let root = try? app.snapshot() else { return [] }
+        var out: [(label: String, identifier: String, frame: CGRect)] = []
+        var stack: [any XCUIElementSnapshot] = [root]
+        while let node = stack.popLast() {
+            if node.elementType == .button { out.append((node.label, node.identifier, node.frame)) }
+            stack.append(contentsOf: node.children)
+        }
+        return out
+    }
+
     /// The card as drawn. On iPad its element is the card and its title row (23 pt). On iPhone the
     /// element is framed loosely (as in `TabGridEdgesUITests`): the card is centred on it, its Close
     /// button sits in its top trailing corner, and its height is the rows' pitch less the title row
     /// and the gap under it (23 + 16).
-    @MainActor private func drawnCard(_ app: XCUIApplication, _ element: CGRect) -> CGRect {
-        let closes = app.buttons.matching(identifier: "xmark").allElementsBoundByIndex.map(\.frame)
+    @MainActor private func drawnCard(_ element: CGRect, _ closes: [CGRect]) -> CGRect {
         guard UIDevice.current.userInterfaceIdiom == .phone,
               let close = closes.first(where: { element.contains(CGPoint(x: $0.midX, y: $0.midY)) }),
               let next = closes.map(\.minY).filter({ $0 > close.minY + 60 }).min() else {

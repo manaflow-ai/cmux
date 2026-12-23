@@ -8,7 +8,8 @@ import UIKit
 /// The tab grid drawn at the window sizes no fleet simulator has (iPhone Duo's displays, with the
 /// Workspaces list shown and hidden, both ways up) beside an iPhone's and an iPad's: a card is the
 /// area its tab shows in, scaled to the card's width (Aziz, 2026-12-22, on his iPhone Duo beside the
-/// list: the cards were far too tall). Each grid is kept as a picture in the test's attachments.
+/// list: the cards were far too tall). Each grid is kept as a picture in the test's attachments,
+/// its glass left out.
 /// The numbers for every layout: CmuxTabsKit's `OverviewLayoutTests`.
 @MainActor @Suite(.serialized) struct TabGridCardShapeTests {
     struct Layout: CustomTestStringConvertible, Sendable {
@@ -107,8 +108,15 @@ import UIKit
             host.view.layoutIfNeeded()
             try? await Task.sleep(for: .milliseconds(16))
         }
-        let shot = UIGraphicsImageRenderer(size: l.size).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-        if let png = shot.pngData() { Attachment.record(png, named: "tab-card-shape-\(l.name).png") }
+        // `drawHierarchy` draws nothing in the package's test host; the layers do draw, without glass.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let shot = UIGraphicsImageRenderer(size: l.size, format: format).pngData { context in
+            UIColor.black.setFill()
+            context.fill(window.bounds)
+            window.traitCollection.performAsCurrent { window.layer.render(in: context.cgContext) }
+        }
+        Attachment.record(shot, named: "tab-card-shape-\(l.name).png")
         let aspect = try #require(source.aspect)
         try #require(source.page == l.size, "the page is \(source.page)")
         // The card ends where the page's rows do, above the dock.
