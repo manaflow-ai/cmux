@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51372133798",
+  "recorded_at": "2026-12-23T15:50:49Z",
+  "reason": "cmux-tui 56813d262dee changes the image's cmux-tui (pinned 6665c5a92c84)",
+  "dry_run": false,
+  "cmux_tui": "56813d262deed9b673b62645bd054439e18d35e3",
+  "fixes": [
+    {
+      "sha": "47d7125bd8914f162d371915e10039e80bb55609",
+      "mergedAt": "2026-12-23T15:25:36Z",
+      "subject": "perf(acpmux,cmux-relay): park idle auto_evacuate, mcp_swap, and relay cleanup timers (#88052)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T15:50:49Z",
+    "snapshot_id": "sh-d4100937e32c4b7db6bf6a99699a5fd0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51372133798): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ae9f13183010b0c6100370b5af9c4ae2b6bb76b7",
+    "image": "cloud-native-auto-56813d26-51372133798-1",
+    "revision": "ci-51372133798-1",
+    "at": "2026-12-23T15:50:49Z"
+  },
+  "rolled_back": false
+}
