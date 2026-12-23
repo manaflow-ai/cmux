@@ -348,7 +348,10 @@ impl Backend for MacCapture {
             return Some(Camera::Unavailable);
         };
         let (answered, answer) = sync_channel::<bool>(1);
+        // macOS shows the dialog only for a regular app in front; back to accessory once answered.
+        super::overlay::dialog_presence(true);
         let handler = RcBlock::new(move |granted: Bool| {
+            super::overlay::dialog_presence(false);
             let _ = answered.try_send(granted.as_bool());
         });
         // SAFETY: +requestAccessForMediaType:completionHandler: copies the block and calls it once,

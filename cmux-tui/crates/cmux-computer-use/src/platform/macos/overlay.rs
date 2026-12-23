@@ -91,6 +91,11 @@ unsafe extern "C" {
         context: *mut c_void,
         work: extern "C" fn(*mut c_void),
     );
+    fn dispatch_sync_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -255,8 +260,48 @@ extern "C" fn stop_app(_: *mut c_void) {
     });
 }
 
+/// Puts the helper in front as a regular app while macOS's Camera dialog is up (`on`), and back to
+/// the accessory policy once it is answered. tccd delays the dialog of an accessory process even
+/// while it is the front process ("Delaying prompt"; 2026-12-22, the helper's ask was never seen),
+/// so for the dialog the helper is a regular app: its Dock icon shows until the answer.
+pub(super) fn dialog_presence(on: bool) {
+    extern "C" fn run(context: *mut c_void) {
+        let on = !context.is_null();
+        let Some(cls) = AnyClass::get(c"NSApplication") else { return };
+        autoreleasepool(|_| {
+            // SAFETY: AppKit on the main queue: +sharedApplication, -setActivationPolicy: (0
+            // regular, 1 accessory) and -activateIgnoringOtherApps:.
+            unsafe {
+                let app: Option<Retained<AnyObject>> = msg_send![cls, sharedApplication];
+                let Some(app) = app else { return };
+                let _: Bool =
+                    msg_send![&*app, setActivationPolicy: if on { 0isize } else { 1isize }];
+                if on {
+                    let _: () = msg_send![&*app, activateIgnoringOtherApps: Bool::YES];
+                }
+            }
+        });
+    }
+    if !APP_RUNNING.load(Ordering::SeqCst) {
+        return;
+    }
+    let context =
+        if on { std::ptr::NonNull::<c_void>::dangling().as_ptr() } else { std::ptr::null_mut() };
+    // SAFETY: the main queue lives for the process; `run` reads only whether `context` is null.
+    // Putting the helper in front waits for it (the ask follows at once), unless this is the main
+    // thread; going back never waits.
+    unsafe {
+        let main = (&raw const _dispatch_main_q).cast();
+        if on && !is_main_thread() {
+            dispatch_sync_f(main, context, run);
+        } else {
+            dispatch_async_f(main, context, run);
+        }
+    }
+}
+
 /// `NSApplication.shared` with the accessory policy: no Dock icon, no menu
-/// bar, never activated by us.
+/// bar, activated only for macOS's Camera dialog ([`dialog_presence`]).
 fn shared_application() -> Option<Retained<AnyObject>> {
     let cls = AnyClass::get(c"NSApplication")?;
     // SAFETY: +[NSApplication sharedApplication] and -setActivationPolicy: on the main thread.
