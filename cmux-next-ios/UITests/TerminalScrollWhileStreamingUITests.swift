@@ -223,6 +223,8 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         // The scrollback checks ran on real rows.
         if rowsStay {
             XCTAssertGreaterThan(phases["reading+flood"]?["rowsCompared"] as? Int ?? 0, 200, "scrollback rows checked under the flood")
+            // By the order Ghostty drew them in, whatever their rows look like (rows not seen before cannot be told from others).
+            XCTAssertEqual(scroll["olderFramesShown"] as? Int, 0, "frames drawn before the rows they were placed at were asked for: \(scroll["olderFrames"] ?? "-")")
         }
         // The long session was one: Ghostty pruned its scrollback while the gestures ran.
         if pruned {

@@ -17,15 +17,19 @@ public struct TerminalPresentMatch: Equatable, Sendable {
     /// The last request was sent after the last report (`TerminalViewportTop`):
     /// Ghostty's viewport is the request, and the report is older.
     public var requestIsNewer: Bool
+    /// The viewport the frame was drawn for, by the order of Ghostty's draws (`TerminalFrameOrder`);
+    /// nil: not known.
+    public var drawnTop: Int?
 
     public init(presentedTop: Int, reportedTop: Int, requestedTop: Int, recentRequests: [Int], activeTop: Int,
-                requestIsNewer: Bool = false) {
+                requestIsNewer: Bool = false, drawnTop: Int? = nil) {
         self.presentedTop = presentedTop
         self.reportedTop = reportedTop
         self.requestedTop = requestedTop
         self.recentRequests = recentRequests
         self.activeTop = activeTop
         self.requestIsNewer = requestIsNewer
+        self.drawnTop = drawnTop
     }
 
     /// Shifts from `presentedTop` to every viewport a frame in flight may
@@ -63,6 +67,10 @@ public struct TerminalPresentMatch: Equatable, Sendable {
             if score > (best?.score ?? -1) + 0.02 { best = (shift, score) }
         }
         if let best, best.score >= 0.9 { return (presentedTop + best.shift, true) }
+        // The order of the draws says which one it was drawn for. (A page that followed a burst of
+        // output is dragged up: the frame of the newest rows still in the GPU then was placed at
+        // the rows asked for since, 49 rows off for a frame.)
+        if let drawnTop { return (min(drawnTop, max(0, activeTop)), false) }
         // No candidate matched (a jump: the frame shares no rows with the
         // one on screen). Ghostty's viewport is the request when it is newer
         // than the report (termqa N1: a restore's first frame came before

@@ -2571,6 +2571,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         viewportTracker.shiftRows(by: -rows)
         endHold.pruned(rows)
         recentTops = recentTops.map { max(0, $0 - rows) }
+        newestTop = newestTop.map { max(0, $0 - rows) }
         pruneWitnesses = pruneWitnesses.filter { $0.row >= rows }.map { (row: $0.row - rows, pair: $0.pair) }
         totalsLately = totalsLately.map { (time: $0.time, total: $0.total - rows) }
         steadyViewport = nil
@@ -3500,6 +3501,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 probeNote("the mirror is not full: \(total) rows (full at \(full.rows), a fetch asked for \(full.asked ?? -1))")
             }
         }
+        if offset == total - max(1, surfaceRows) { newestTop = offset }
         // (Fewer rows than the last count has, with no prune read: a clear, a renumbering. From anew.)
         let now = CACurrentMediaTime()
         if let last = totalsLately.last, total < last.total { totalsLately = [] }
@@ -4172,6 +4174,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if !wantsEnd, top < maxTop, !model.isTUI { keepPruneWitnesses(top: top) }
     }
 
+    /// The viewport at the newest rows, as in the last report that had it there.
+    private var newestTop: Int?
+    /// The viewport the frame on screen was drawn for, by the order of the draws: the last one asked
+    /// for before it, or the newest rows. Nil: not known. (Under a still: `placeUnderStill`.)
+    private var drawnTop: Int? {
+        guard freezeView == nil, !replayGate.isReplaying, let drawn = surface.frameOrder.viewports, drawn.possible.isEmpty else { return nil }
+        if let row = drawn.known, row != TerminalFrameOrder.newestRows, !(row == viewportTop && requestFollows) { return row }
+        return newestTop
+    }
+    /// The last request was for a row among the newest ones (a page dragged down to its end), which
+    /// Ghostty follows from then on: its frames are at the newest rows, not at that one.
+    private var requestFollows: Bool {
+        !surface.newestRowsRequested && viewportTracker.reportedSinceRequest && scrollbar.offset == scrollbar.total - max(1, surfaceRows)
+    }
+
     /// A frame was presented: put the surface where its rows belong, in the
     /// same transaction. Ghostty renders on its own thread and its viewport
     /// reports (scrollbar) and frames reach the main thread in either order,
@@ -4216,7 +4233,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         let match = TerminalPresentMatch(presentedTop: presentedTop, reportedTop: scrollbar.offset, requestedTop: viewportTop,
                                          recentRequests: recentTops, activeTop: max(0, scrollbar.total - surfaceRows),
-                                         requestIsNewer: viewportTop >= 0 && !viewportTracker.reportedSinceRequest)
+                                         requestIsNewer: viewportTop >= 0 && !viewportTracker.reportedSinceRequest,
+                                         drawnTop: drawnTop)
         let epoch = surface.viewportEpoch
         if !placesFromReport, let known = match.knownTop(steady: steadyViewport, epoch: epoch) {
             // Reading scrollback while output streams: the viewport has not
@@ -4357,7 +4375,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         // At the newest rows the viewport moves on by itself, and the report has its row, unless the
         // report is of a request made since.
-        if let row = own, row >= scrollbar.total - surfaceRows { own = row != top && surface.frameOrder.wasAsked(for: top) ? nil : top }
+        if let row = own, row >= scrollbar.total - surfaceRows || (row == viewportTop && requestFollows) { own = row != top && surface.frameOrder.wasAsked(for: top) ? nil : top }
         if let own {
             olderFrames = .none
             return own
