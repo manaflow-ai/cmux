@@ -22,44 +22,22 @@ export const diffAnnotations = createViewerAnnotationStore<DiffAnnotation, strin
   return raw as DiffAnnotation;
 });
 
-/** Most repository roots whose pending diff annotations are retained simultaneously (LRU). */
-export const MAX_DIFF_ANNOTATION_ROOTS = 64;
-
-// Each repository's pending annotations in LRU order (oldest first), and the one shown now.
+// Each repository's unsent annotations (empty roots are deleted immediately so completed reviews
+// never retain map entries), and the repository shown now.
 const kept = new Map<string, DiffAnnotation[]>();
 let shown: string | undefined;
 const publish = () => diffAnnotations.receive({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
-const touchRoot = (root: string) => {
-  const existing = kept.get(root);
-  if (existing === undefined) return;
-  kept.delete(root);
-  kept.set(root, existing);
-};
-const pruneRoots = () => {
-  if (kept.size <= MAX_DIFF_ANNOTATION_ROOTS) return;
-  for (const candidate of kept.keys()) {
-    if (kept.size <= MAX_DIFF_ANNOTATION_ROOTS) break;
-    if (candidate === shown) continue;
-    kept.delete(candidate);
-  }
-};
 const edit = (next: (list: DiffAnnotation[]) => DiffAnnotation[], root = shown) => {
   if (!root) return;
   const updated = next(kept.get(root) ?? []);
-  if (updated.length === 0) {
-    kept.delete(root);
-  } else {
-    kept.delete(root);
-    kept.set(root, updated);
-    pruneRoots();
-  }
+  if (updated.length === 0) kept.delete(root);
+  else kept.set(root, updated);
   queueMicrotask(publish);
 };
 
 /** Shows repository `root`'s annotations (null: none). */
 export function showDiffAnnotations(root: string | null) {
   shown = root ?? undefined;
-  if (shown) touchRoot(shown);
   publish();
 }
 

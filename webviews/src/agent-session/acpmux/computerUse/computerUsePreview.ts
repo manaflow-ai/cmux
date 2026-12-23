@@ -174,6 +174,13 @@ function dropViewState(view: string): void {
   shownBy.drop(view);
 }
 
+function hasLivePreviewCard(view: string): boolean {
+  const card = cards.get(view);
+  if (card === null) return false;
+  // Completed previews that already lingered out or were closed are hidden and safe to evict.
+  return !card.done || !goneHere(view, card.session);
+}
+
 function touchPreviewView(view: string | null): void {
   viewOrder.delete(view);
   viewOrder.add(view);
@@ -181,7 +188,7 @@ function touchPreviewView(view: string | null): void {
   for (const candidate of viewOrder) {
     if (viewOrder.size <= MAX_PREVIEW_VIEWS) break;
     if (candidate === null || candidate === view) continue;
-    if (cards.get(candidate) !== null || lingers.has(candidate)) continue;
+    if (hasLivePreviewCard(candidate) || lingers.has(candidate)) continue;
     dropViewState(candidate);
   }
 }

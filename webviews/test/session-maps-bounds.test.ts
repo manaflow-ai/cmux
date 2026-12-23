@@ -6,7 +6,7 @@ import {
   MAX_INLINED_FACE_CHARS,
   MAX_INLINED_FACES,
   resetInlinedFacesForTest,
-} from "../src/agent-session/acpmux/multiplayer/Faces";
+} from "../src/agent-session/acpmux/multiplayer/facesModel";
 import {
   closeComputerUsePreview,
   computerUsePreviewViewStats,
@@ -15,11 +15,15 @@ import {
   MAX_PREVIEW_VIEWS,
   moveComputerUsePreview,
   setComputerUsePreview,
+  setComputerUsePreviewLingerTimer,
 } from "../src/agent-session/acpmux/computerUse/computerUsePreview";
 import {
   composerDraftStats,
   draftHistory,
+  cachePersistedDraft,
+  hydratedDraft,
   markDraftRead,
+  readPersistedDraft,
   MAX_CHAT_DRAFTS,
   forgetQueuedDraft,
   noteDraftEdited,
@@ -36,7 +40,6 @@ import {
 import {
   diffAnnotate,
   diffAnnotationStoreStats,
-  MAX_DIFF_ANNOTATION_ROOTS,
   resetDiffAnnotationsForTest,
   showDiffAnnotations,
   type DiffAnnotation,
@@ -47,6 +50,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgo=";
 afterEach(() => {
   setChipHost(undefined);
   resetInlinedFacesForTest();
+  setComputerUsePreviewLingerTimer(undefined);
   forgetQueuedDraft("held-session");
   resetUndoStoreForTest();
   resetDiffAnnotationsForTest();
@@ -107,6 +111,18 @@ test("computerUsePreview evicts inactive closed views past MAX_PREVIEW_VIEWS wit
     setComputerUsePreview(null, view);
   }
 
+  // Completed previews whose linger expires (without host ever sending null) are also evicted.
+  const pendingLingers: Array<() => void> = [];
+  setComputerUsePreviewLingerTimer((fire) => {
+    pendingLingers.push(fire);
+    return () => {};
+  });
+  for (let i = 0; i < MAX_PREVIEW_VIEWS + 12; i += 1) {
+    const view = `view-done-${i}`;
+    setComputerUsePreview({ session: `sd-${i}`, frame: PNG, done: true }, view);
+    while (pendingLingers.length > 0) pendingLingers.shift()!();
+  }
+
   const stats = computerUsePreviewViewStats();
   expect(stats.views).toBeLessThanOrEqual(MAX_PREVIEW_VIEWS);
   expect(stats.closedViews).toBeLessThanOrEqual(MAX_PREVIEW_VIEWS);
@@ -124,6 +140,10 @@ test("composerDraft bounds settled chat metadata via LRU while protecting sessio
   noteDraftEdited("held-session");
   noteDraftHeld("held-session", "unsaved text");
 
+  // Simulate a settled chat with a remount copy in localStorage.
+  cachePersistedDraft("evicted-settled", "old draft");
+  markDraftRead("evicted-settled");
+
   for (let i = 0; i < MAX_CHAT_DRAFTS + 80; i += 1) {
     markDraftRead(`settled-${i}`);
   }
@@ -131,6 +151,16 @@ test("composerDraft bounds settled chat metadata via LRU while protecting sessio
   const stats = composerDraftStats();
   expect(stats.chatDrafts).toBeLessThanOrEqual(MAX_CHAT_DRAFTS);
   expect(stats.draftSettles).toBeLessThanOrEqual(MAX_CHAT_DRAFTS);
+
+  // Evicting the settled chat discarded its stale localStorage remount copy so returning after
+  // another pane updated acpmux's draft adopts the newer draft without resurrecting "old draft".
+  expect(readPersistedDraft("evicted-settled")).toBeUndefined();
+  const rehydrated = hydratedDraft({
+    current: readPersistedDraft("evicted-settled") ?? "",
+    restored: "newer draft from another pane",
+    ...draftHistory("evicted-settled"),
+  });
+  expect(rehydrated).toEqual({ text: "newer draft from another pane", shown: true, write: false });
 
   // Session with an active held draft was never evicted.
   const held = draftHistory("held-session");
@@ -154,27 +184,26 @@ test("undoStore deletes cancelled entries and bounds settled states without evic
   expect(undoStoreStats().entries).toBe(beforeCancel - 1);
 });
 
-test("diffAnnotationStore deletes empty roots and bounds retained repositories without evicting the shown root", () => {
-  const makeAnn = (root: string, id: string): DiffAnnotation => ({
+function makeAnnotation(root: string, id: string): DiffAnnotation {
+  return {
     id,
-    text: "note",
-    source: { messageId: "m1", startOffset: 0, endOffset: 4 },
+    text: `note ${id}`,
     where: { kind: "diff", root, path: "a.ts", side: "additions", startLine: 1, endLine: 1 },
-  });
+    source: { messageId: "m1", startOffset: 0, endOffset: 4 },
+  };
+}
 
-  showDiffAnnotations("/repo/active");
-  diffAnnotate({ op: "put", annotation: makeAnn("/repo/active", "a1") });
+test("diffAnnotationStore deletes empty roots immediately and preserves unsent user notes", () => {
+  showDiffAnnotations("/repo/cleared");
+  diffAnnotate({ op: "put", annotation: makeAnnotation("/repo/cleared", "a1") });
+  expect(diffAnnotationStoreStats()).toEqual({ roots: 1, annotations: 1 });
+  diffAnnotate({ op: "remove", id: "a1" });
+  expect(diffAnnotationStoreStats()).toEqual({ roots: 0, annotations: 0 });
 
-  for (let i = 0; i < MAX_DIFF_ANNOTATION_ROOTS + 30; i += 1) {
-    const root = `/repo/r${i}`;
+  for (let i = 0; i < 80; i += 1) {
+    const root = `/repo/unsent-${i}`;
     showDiffAnnotations(root);
-    diffAnnotate({ op: "put", annotation: makeAnn(root, `id-${i}`) });
+    diffAnnotate({ op: "put", annotation: makeAnnotation(root, `n-${i}`) });
   }
-  // Keep /repo/active shown and ensure removal frees empty root entry.
-  expect(diffAnnotationStoreStats().roots).toBe(MAX_DIFF_ANNOTATION_ROOTS);
-
-  const lastRoot = `/repo/r${MAX_DIFF_ANNOTATION_ROOTS + 29}`;
-  showDiffAnnotations(lastRoot);
-  diffAnnotate({ op: "remove", id: `id-${MAX_DIFF_ANNOTATION_ROOTS + 29}` });
-  expect(diffAnnotationStoreStats().roots).toBe(MAX_DIFF_ANNOTATION_ROOTS - 1);
+  expect(diffAnnotationStoreStats()).toEqual({ roots: 80, annotations: 80 });
 });

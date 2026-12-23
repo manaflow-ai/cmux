@@ -395,11 +395,21 @@ function hasLiveDraftState(sessionId: string): boolean {
   return hasPendingDraftWrite(sessionId) || lastQueuedDraft.has(sessionId) || sentDraftWrites.has(sessionId);
 }
 
+function canEvictChatDraft(sessionId: string, entry: { read: boolean; edited: boolean; sent: boolean }): boolean {
+  if (hasLiveDraftState(sessionId) || entry.edited || entry.sent) return false;
+  // An unread chat with a localStorage remount copy may hold unsaved text typed before the first read.
+  if (!entry.read && readPersistedDraft(sessionId)) return false;
+  return true;
+}
+
 function pruneChatDrafts(keepSessionId?: string): void {
   if (chatDrafts.size > MAX_CHAT_DRAFTS) {
-    for (const candidate of chatDrafts.keys()) {
+    for (const [candidate, entry] of chatDrafts) {
       if (chatDrafts.size <= MAX_CHAT_DRAFTS) break;
-      if (candidate === keepSessionId || hasLiveDraftState(candidate)) continue;
+      if (candidate === keepSessionId || !canEvictChatDraft(candidate, entry)) continue;
+      // Discard the stale remount copy when evicting a settled read history so returning after
+      // another pane edited the draft cannot treat that old copy as first-read typed text.
+      if (entry.read) cachePersistedDraft(candidate, "");
       chatDrafts.delete(candidate);
       draftSettles.delete(candidate);
     }
