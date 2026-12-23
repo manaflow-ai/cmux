@@ -6,20 +6,26 @@ import { BlockTail, InlineTail } from "./InlineTail";
 // code blocks rendered by @pierre/diffs (see CodeBlock.tsx), vega-lite charts (DiagramBlock.tsx), live
 // ```cmux-render pages (RenderCard.tsx), and `$…$`, `$$…$$`, `\(…\)`
 // and `\[…\]` math typeset by KaTeX (see Math.tsx).
-import { Fragment, memo, useId, useMemo, useRef, type CSSProperties, type ReactNode, useLayoutEffect } from "react";
+import {
+  Fragment,
+  memo,
+  useContext,
+  useId,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  useLayoutEffect,
+} from "react";
 
 import { CodeBlock } from "./CodeBlock";
 import { InlinePreview } from "./InlinePreview";
-import { inlinePreviewKind } from "./previewDocument";
+import { fenceLook, itemMedia, paragraphLook, quoted, type FenceStage } from "./blockLook";
 import { TableBlock } from "./TableBlock";
 import { DiagramBlock } from "./DiagramBlock";
 import { RenderCard } from "./RenderCard";
-import { isChart } from "./diagramBlockModel";
-import { renderFence } from "./renderCall";
 import { TourBlock } from "../repoTour/TourBlock";
-import { isTourFence } from "../repoTour/tourBlockModel";
 import { CompareButton, RemoteMedia } from "../chips/ReplyMedia";
-import { isRemoteMedia } from "../chips/replyMediaModel";
 import { CodeHandoff, PlainCode } from "./StreamingCode";
 import { MathDisplay } from "./Math";
 import type { Reveal } from "./revealedMarkdownModel";
@@ -30,7 +36,7 @@ import { ReplyFoldersContext, replyFolders } from "../chips/replyFolders";
 
 import "../../../markdown-task-checkbox.css";
 import { TaskCheckbox } from "../../../ui/TaskCheckbox";
-import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inlineMedia";
+import { videoPair, type ThumbItem } from "./inlineMedia";
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { useHelperLinks } from "./helperLinks";
@@ -40,6 +46,9 @@ import { watchStalledEntrances } from "./entranceClock";
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
 import { type InlineOptions, renderInline } from "./inlineMarkdown";
+import { markdownOptions, noteRank } from "./markdownOptions";
+import { MarkdownRead } from "./MarkdownRead";
+import { MarkdownReads } from "./markdownReads";
 import { InlineImage } from "./InlineImage";
 
 /// A long list number (`1000.`) widens its items' indent so it never draws over their text; a
@@ -94,7 +103,7 @@ function Block({
   enter?: boolean;
   /** A code block's stage: still open (plain lines), closed while streaming (highlighted once,
    * faded in), or drawn finished (highlighted). */
-  code?: "open" | "handoff" | "final" | "plain";
+  code?: FenceStage;
   /** The reply's newest characters, which fade in at the end of this, its last block. */
   tail?: FreshTail;
   trailing?: ReactNode;
@@ -112,36 +121,30 @@ function Block({
       return <H className={`cv-h cv-h${Math.min(block.level, 4)}${motion}`}>{inline(block.text)}</H>;
     }
     case "paragraph": {
-      // A web video link alone on its line plays in place (ReplyMedia); in a sentence it stays a link.
-      const link = block.text.trim();
-      if (!tail && !/\s/.test(link) && isRemoteMedia(link))
+      // A paragraph still arriving is its words; whole, its media plays or shows (blockLook.ts).
+      const look = paragraphLook(block.text, opts, tail !== undefined);
+      if ("video" in look)
         return (
           <p className={`cv-p${motion}`}>
             <InlineTail trailing={trailing}>
-              <RemoteMedia url={link} alt="" fallback={renderInline(block.text, opts)} />
+              <RemoteMedia url={look.video} alt="" fallback={renderInline(block.text, opts)} />
             </InlineTail>
           </p>
         );
-      // Only images (a before/after pair, a screenshot alone on its line): a row of thumbnails, once
-      // the paragraph has finished arriving (a half-written line may still turn into prose).
-      const images = tail ? undefined : shownMedia(imageOnlyItems(block.text), opts, true);
-      if (images)
+      if ("images" in look)
         return (
           <p className={`cv-p cv-p--images${motion}`}>
             <InlineTail trailing={trailing}>
-              <Thumbs items={images} opts={opts} compare />
+              <Thumbs items={look.images} opts={opts} compare />
             </InlineTail>
           </p>
         );
-      // An image path in a sentence stays its chip there; its thumbnail draws under the paragraph,
-      // once the paragraph has finished arriving.
-      const named = tail ? [] : (shownMedia(proseImages(block.text), opts) ?? []);
       return (
         <>
           <p className={`cv-p${motion}`}>{inline(block.text)}</p>
-          {named.length > 0 && (
+          {look.named.length > 0 && (
             <p className={`cv-p cv-p--images${motion}`}>
-              <Thumbs items={named} opts={opts} />
+              <Thumbs items={look.named} opts={opts} />
             </p>
           )}
         </>
@@ -211,15 +214,15 @@ function Block({
         </BlockTail>
       );
     case "code": {
-      // A repo tour (repoTour/): a ```cmux-tour fence is its card, a pending line while it streams,
-      // never the streaming code it would otherwise draw as.
-      if (code !== "plain" && isTourFence(block.lang, block.code, block.open === true))
+      // Which card it draws as (blockLook.ts).
+      const look = fenceLook(block, code);
+      if (look.as === "tour")
         return (
           <BlockTail trailing={trailing}>
             <TourBlock lang={block.lang} code={block.code} open={block.open === true} />
           </BlockTail>
         );
-      if (code === "open")
+      if (look.as === "open")
         return (
           <PlainCode
             code={block.code}
@@ -230,7 +233,7 @@ function Block({
             open
           />
         );
-      if (code === "plain")
+      if (look.as === "plain")
         return (
           <PlainCode
             code={block.code}
@@ -240,20 +243,13 @@ function Block({
             artifactRevision={artifactRevision}
           />
         );
-      // A diagram draws once its fence closes; a Mermaid source still streaming stays code.
-      if (isChart(block.lang, block.code) && !(block.open && block.lang.toLowerCase() === "mermaid"))
-        return <DiagramBlock lang={block.lang} code={block.code} actions={trailing} />;
-      // A closed ```cmux-render fence gets the same card and execution policy as a render call.
-      const render = !block.open ? renderFence(block.lang, block.code) : undefined;
-      if (render) return <RenderCard call={render} actions={trailing} />;
-      // A closed ```html or ```svg fence draws as its document in a sandboxed frame (InlinePreview.tsx);
-      // an open one stayed plain code above, so nothing renders mid-stream.
-      const preview = block.open ? undefined : inlinePreviewKind(block.lang, block.code);
-      if (preview)
+      if (look.as === "chart") return <DiagramBlock lang={block.lang} code={block.code} actions={trailing} />;
+      if (look.as === "render") return <RenderCard call={look.call} actions={trailing} />;
+      if (look.as === "preview")
         return (
           <InlinePreview
             key={block.code}
-            kind={preview}
+            kind={look.kind}
             code={block.code}
             lang={block.lang}
             actions={trailing}
@@ -299,20 +295,9 @@ function Block({
   }
 }
 
-/// The images and videos a block draws. A sent prompt (`thumbnails: false`) draws no image thumbnails, as
-/// the images it sent show above its bubble (UserBubble.tsx), but a web video it links has no other place
-/// to play, so it plays as a reply's does (Lawrence, 2026-12-04: every place a chat names a video). `whole`
-/// (a paragraph of only media) keeps the row only when every item is such a video, else it reads as prose.
-function shownMedia(items: ThumbItem[] | undefined, opts: InlineOptions, whole = false): ThumbItem[] | undefined {
-  if (!items || opts.thumbnails !== false) return items;
-  const videos = items.filter((item) => isRemoteMedia(item.src));
-  if (whole) return videos.length && videos.length === items.length ? videos : undefined;
-  return videos;
-}
-
 /// A list item's image paths, as thumbnails under its text (a last item still arriving has none yet).
 function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptions; streaming: boolean }) {
-  const named = streaming ? [] : (shownMedia(proseImages(text), opts) ?? []);
+  const named = itemMedia(text, opts, streaming);
   return named.length ? (
     <span className="cv-li__images">
       <Thumbs items={named} opts={opts} />
@@ -322,15 +307,6 @@ function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptio
 
 /// Nested blocks (a quote's, a list item's). `plain` keeps the outer Markdown's plain fences
 /// (`plainCode`) inside them too: no diagram or render card at any depth.
-/// A quote's options: the same object for the same `opts`, so its memoized blocks stay drawn.
-const quotedOptions = new WeakMap<InlineOptions, InlineOptions>();
-function quoted(opts: InlineOptions): InlineOptions {
-  if (opts.linkBareReferences === false) return opts;
-  let kept = quotedOptions.get(opts);
-  if (!kept) quotedOptions.set(opts, (kept = { ...opts, linkBareReferences: false }));
-  return kept;
-}
-
 const tableCellRenderers = new WeakMap<InlineOptions, (text: string) => ReactNode>();
 function tableCellRenderer(opts: InlineOptions): (text: string) => ReactNode {
   let fn = tableCellRenderers.get(opts);
@@ -535,10 +511,6 @@ const EMPTY_KEYED_BLOCKS: readonly KeyedBlock[] = [];
 const EMPTY_NOTES: readonly { entry: KeyedBlock; index: number }[] = [];
 const EMPTY_NODES: ReactNode[] = [];
 
-function noteRank(block: MdBlock, opts: InlineOptions): number {
-  return block.type === "footnote" ? (opts.notes?.numbers.get(block.id) ?? Number.MAX_SAFE_INTEGER) : 0;
-}
-
 /** Assistant-message Markdown. A growing source (a streaming reply) is parsed incrementally. */
 export function Markdown({
   children,
@@ -562,6 +534,7 @@ export function Markdown({
 }: MarkdownProps) {
   // A selection copied out of a message keeps its formatting (selectionCopy.ts); once per page.
   installSelectionCopy();
+  const take = useContext(MarkdownReads);
   const parser = useRef<IncrementalMarkdown | null>(null);
   parser.current ??= new IncrementalMarkdown();
   // A sent prompt (`commonmark`) is whole, never streamed: it parses at once, its code read as send
@@ -622,38 +595,39 @@ export function Markdown({
   const started = startedContext.mentions.length ? startedContext : undefined;
   const helpersContext = useHelperLinks();
   const helpers = helpersContext.targets.length || helpersContext.resolveConversation ? helpersContext : undefined;
-  const opts = useMemo<InlineOptions>(() => {
-    const ids = noteIds ? noteIds.split(" ") : [];
-    const numbers = new Map(ids.map((id, index) => [id, index + 1]));
-    return {
-      linkIcon,
+  const opts = useMemo<InlineOptions>(
+    () =>
+      markdownOptions({
+        linkIcon,
+        githubRepository,
+        noteIds,
+        notePrefix,
+        overBudget,
+        started,
+        helpers,
+        commits,
+        thumbnails,
+        skills,
+        tools,
+        commonmark,
+        claims,
+      }),
+    [
+      commits,
       githubRepository,
-      notes: { numbers, anchor: (id) => `${notePrefix}fn-${id}` },
+      helpers,
+      linkIcon,
+      noteIds,
+      notePrefix,
       overBudget,
-      ...(started ? { started } : {}),
-      ...(helpers ? { helpers } : {}),
-      ...(commits ? { commits } : {}),
-      ...(thumbnails === false ? { thumbnails } : {}),
-      ...(skills?.size ? { skills } : {}),
-      ...(tools ? { tools } : {}),
-      ...(commonmark ? { commonmark } : {}),
-      ...(claims?.length ? { claims } : {}),
-    };
-  }, [
-    commits,
-    githubRepository,
-    helpers,
-    linkIcon,
-    noteIds,
-    notePrefix,
-    overBudget,
-    started,
-    thumbnails,
-    skills,
-    tools,
-    commonmark,
-    claims,
-  ]);
+      started,
+      thumbnails,
+      skills,
+      tools,
+      commonmark,
+      claims,
+    ],
+  );
   // Fences this reply drew open: they hand over to the highlighted card once, when they close.
   const streamedFences = useRef(new Set<string>());
   // A later token must not invalidate every completed code block's memoized props.
@@ -796,6 +770,29 @@ export function Markdown({
               {notes.map(({ entry, index }) => draw(entry, index, index === trailingIndex ? trailing : undefined))}
             </ol>
           </section>
+        )}
+        {take && (
+          <MarkdownRead
+            take={take}
+            drawn={{
+              text: children,
+              streaming,
+              messageAt,
+              plain: plainCode,
+              options: {
+                linkIcon,
+                githubRepository,
+                commits,
+                thumbnails,
+                skills,
+                tools,
+                commonmark,
+                claims,
+                started,
+                helpers,
+              },
+            }}
+          />
         )}
       </div>
     </ReplyFoldersContext.Provider>

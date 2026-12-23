@@ -6,7 +6,7 @@ import { useExperimentArm } from "../../../experiments/useExperimentArm";
 import { CodeBrackets, FileDoc, TerminalSquare } from "../conversation/icons";
 import { FileLangGlyph } from "./FileLangGlyph";
 import { fileKindIcon } from "./fileKindIcon.experiment";
-import { FileKindIconArmContext, fileKind, fileLang, isLanguageIconArm } from "./fileKindIconModel";
+import { FileKindIconArmContext, fileKind, fileLang, isLanguageIconArm, shownFileKind } from "./fileKindIconModel";
 
 export function FileKindIcon({ path, size = 16, className }: { path: string; size?: number; className?: string }) {
   const override = useContext(FileKindIconArmContext);
@@ -20,7 +20,7 @@ export function FileKindIcon({ path, size = 16, className }: { path: string; siz
       `${className ?? ""} cv-file-kind--${kind} cv-file-lang cv-file-lang--${lang} cv-file-lang--${arm}`.trim();
     return <FileLangGlyph lang={lang} size={iconSize} className={classes} />;
   }
-  const kind = arm === "page" ? "doc" : arm === "code-only" && fileKind(path) === "log" ? "code" : fileKind(path);
+  const kind = shownFileKind(path, arm);
   const props = { size, strokeWidth: 1.1, className: `${className ?? ""} cv-file-kind--${kind}`.trim() };
   if (kind === "code") return <CodeBrackets {...props} />;
   if (kind === "log") return <TerminalSquare {...props} />;

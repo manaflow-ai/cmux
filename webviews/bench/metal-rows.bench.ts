@@ -7,10 +7,10 @@ import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { Capture, MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
 import { RowSource } from "../src/agent-session/acpmux/metalRows/RowSource";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { longRun } from "../src/agent-session/acpmux/sim/scenarios";
+import { gardenChunk, gardenRun } from "../test/support/metalBenchChat";
 
 const CHUNKS = 300;
-const env: MetalEnv = {
+const base: MetalEnv = {
   t: translatorFor("en"),
   language: "en",
   sessionId: "bench",
@@ -35,10 +35,28 @@ const env: MetalEnv = {
   fork: undefined,
   recordOf: () => undefined,
   now: Date.now,
+  markdown: undefined,
+  references: () => undefined,
+  scopeAt: () => null,
+  repositoryAt: () => "example-org/garden",
+};
+/** What a reply's Markdown is drawn with: a chat with no helpers and nothing named. */
+const markdown: MetalEnv["markdown"] = {
+  env: {
+    t: base.t,
+    readOnly: false,
+    subsessions: null,
+    sessions: undefined,
+    opensPanel: true,
+    fileIcon: "typed",
+  },
+  reply: {},
+  prompt: () => undefined,
 };
 
-async function run(turns: number, open: boolean) {
-  const scenario = longRun(turns);
+async function run(turns: number, open: boolean, blocks: boolean) {
+  const env = blocks ? { ...base, markdown } : base;
+  const scenario = gardenRun(turns);
   let seq = scenario.events.at(-1)!.seq;
   let at = scenario.events.at(-1)!.at + 1_000;
   const steps: number[] = [];
@@ -60,7 +78,7 @@ async function run(turns: number, open: boolean) {
           update: {
             sessionUpdate: "agent_message_chunk",
             messageId: "m-last",
-            content: { type: "text", text: `word ${chunk}, and ` },
+            content: { type: "text", text: gardenChunk(chunk) },
           },
         },
       }),
@@ -101,7 +119,7 @@ async function run(turns: number, open: boolean) {
         mounted = wanted;
         if (fresh.length)
           waiting.push(() =>
-            fresh.forEach((one) => source.captured(one, [{ id: one.row.id, v: 0, k: "note", label: "card" }])),
+            fresh.forEach((one) => source.captured(one, [{ id: one.row.id, v: 0, k: "note", label: "card" }], [])),
           );
       },
     },
@@ -154,9 +172,10 @@ async function run(turns: number, open: boolean) {
   perChunk.sort((a, b) => a - b);
   const at2 = (q: number) => perChunk[Math.min(perChunk.length - 1, Math.floor(perChunk.length * q))]!.toFixed(3);
   console.log(
-    `${rows.length} transcript rows (${open ? "every turn open" : "turns folded"}): first list ${first.total.toFixed(1)} ms in ${first.slices} slices, longest ${first.longest.toFixed(2)} ms (over 3.2: ${first.worst || "none"}), ${first.posts} posts, ${(first.bytes / 1024).toFixed(0)} KB; ` +
+    `${rows.length} transcript rows (${open ? "every turn open" : "turns folded"}, ${blocks ? "blocks" : "source"}): first list ${first.total.toFixed(1)} ms in ${first.slices} slices, longest ${first.longest.toFixed(2)} ms (over 3.2: ${first.worst || "none"}), ${first.posts} posts, ${(first.bytes / 1024).toFixed(0)} KB; ` +
       `chunk p50 ${at2(0.5)} ms, p95 ${at2(0.95)} ms, max ${at2(1)} ms (${slowest.join(", ")}); ${(bytes / steps.length).toFixed(0)} bytes a chunk`,
   );
 }
 
-for (const turns of [160, 1600]) for (const open of [false, true]) await run(turns, open);
+for (const turns of [160, 1600])
+  for (const open of [false, true]) for (const blocks of [false, true]) await run(turns, open, blocks);

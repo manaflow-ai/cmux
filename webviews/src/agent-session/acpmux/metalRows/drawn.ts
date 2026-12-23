@@ -3,6 +3,10 @@ import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import type { Translate } from "../i18n";
 import type { TranscriptView } from "../conversation/transcriptView";
 import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
+import type { ReferenceScope } from "../conversation/bareReferences";
+import type { DrawnMarkdown, WordOptions } from "../conversation/markdownReads";
+import type { MarkdownEnv } from "./md/reading";
+import type { Words } from "./md/replies";
 import type { MetalRow } from "./schema";
 import type { Wraps } from "./wraps";
 
@@ -21,6 +25,14 @@ export type MetalTurnEnv = {
   capacityTurn: ((turnId: string | undefined) => boolean) | undefined;
   /** What follows a running line's time (workingForModel.ts `workingParts`). */
   workingLabels: string;
+};
+
+/** What the words of replies and prompts are drawn from; another object when any of it changed. */
+export type MetalMarkdown = {
+  env: MarkdownEnv;
+  reply: WordOptions;
+  /** A prompt's Markdown; undefined for one that is drawn as it was typed. */
+  prompt: (row: AcpmuxRow) => Omit<DrawnMarkdown, "place"> | undefined;
 };
 
 /** The page state every row's words and open lines are read from, the same the components read. */
@@ -44,6 +56,13 @@ export type MetalEnv = {
   fork: ((throughSeq: number) => void) | undefined;
   /** The record transcript row `id` was made by (direct.ts `rowSeq`). */
   recordOf: (id: string) => number | undefined;
+  /** Undefined while the app asks for a reply's source, not its Markdown as drawn. */
+  markdown: MetalMarkdown | undefined;
+  /** The turn a bare `#N` in row `at` of `rows` is read in, and the repository it is of without a scope. */
+  scopeAt: (rows: readonly AcpmuxRow[], at: number) => ReferenceScope | null;
+  /** What `scopeAt` reads: another object once a scope is another. */
+  references: () => unknown;
+  repositoryAt: (at: number) => string | undefined;
   now: () => number;
 };
 
@@ -79,10 +98,20 @@ export function pressShown(rowId: string, label: string): void {
  * A place for rows read from the row's own component (CapturedRow.tsx): `row` is what it draws.
  * `whole`: it is the transcript's row itself, so a press can go to the one React has on screen.
  */
-export type Capture = { capture: string; row: AcpmuxRow; whole: boolean; run?: string[] };
+export type Capture = {
+  capture: string;
+  row: AcpmuxRow;
+  whole: boolean;
+  run?: string[];
+  scope?: ReferenceScope | null;
+};
 
-/** The rows in order, and each one's presses by row id. */
-export type Drawn = { parts: (MetalRow | Capture)[]; press: Map<string, Press> };
+/** The rows in order, each one's presses by row id, and the Markdown one of them shows. */
+export type Drawn = {
+  parts: (MetalRow | Capture)[];
+  press: Map<string, Press>;
+  words?: Omit<Words, "place">;
+};
 
 export const nothing = (): Drawn => ({ parts: [], press: new Map() });
 

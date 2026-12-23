@@ -1,7 +1,8 @@
 // l10n-allow-file: bench output.
 // What the app's Metal rows cost the page's main thread in a real browser (src/agent-session/acpmux/metalRows,
 // test/browser/metal-rows.harness.tsx): a chat of about 1,000 and 10,000 transcript rows, folded and with every turn
-// open, then a reply streamed into it, once with the app asking for the rows and once without.
+// open, then a reply streamed into it, without the app asking for the rows, asking for them with a reply's source, and
+// asking for them with its Markdown as drawn (`page md`).
 //   open     the tasks from the ask until the app has the whole list;
 //   stream   the tasks while the reply streams (its commits and layout are the page's in both arms).
 // `task` is every task of the page's main thread (Chromium trace); `own` the source's own code in the tasks it ran in.
@@ -99,7 +100,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   for (const turns of TURNS)
     for (const everyTurn of [false, true])
-      for (const asks of [false, true]) {
+      for (const asks of ["", "page", "page md"]) {
         const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
         await gotoBenchPage(page, served);
         await requireProductionReact(page, { dev: served.dev });
@@ -113,7 +114,7 @@ try {
         // fixed-wait: the page's own first work ends before the ask is measured.
         await page.waitForTimeout(3_000);
         const cdp = await page.context().newCDPSession(page);
-        const name = `${rows} rows, ${everyTurn ? "every turn open" : "turns folded"}, rows ${asks ? "asked" : "not asked"}`;
+        const name = `${rows} rows, ${everyTurn ? "every turn open" : "turns folded"}, ${asks || "rows not asked"}`;
         const take = () => page.evaluate(() => (window as unknown as Page).__metalRows.take());
         if (asks) {
           if (profiles) {
@@ -121,7 +122,9 @@ try {
             await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
             await cdp.send("Profiler.start");
           }
-          const open = await tasks(cdp, () => page.evaluate(() => (window as unknown as Page).__metalRows.ask()));
+          const open = await tasks(cdp, () =>
+            page.evaluate((asks) => (window as unknown as Page).__metalRows.ask(asks), asks),
+          );
           if (profiles) {
             const { profile } = (await cdp.send("Profiler.stop")) as unknown as { profile: Profile };
             for (const one of stretches(profile)) console.log(`${name}: open profile: ${one}`);

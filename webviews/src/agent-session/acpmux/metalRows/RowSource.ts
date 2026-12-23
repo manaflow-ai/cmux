@@ -2,26 +2,32 @@
 // Each transcript row is a piece: its own drawn rows, projected again only when the row or its open
 // state changed. Between two passes only the rows that are other objects are looked at, and the list
 // (rowList.ts) changes only where they stand, so a streamed chunk costs one piece.
+import { OPEN, type ReferenceScope } from "../conversation/bareReferences";
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
 import { DATE, WORKED, WORKING } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
+import { sameRow } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
+import { Replies, type Words } from "./md/replies";
+import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
 import type { MetalBatch, MetalOp, MetalReply, MetalRow } from "./schema";
+import { split } from "./split";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
 /** Work done in one go before the page gets its turn back: a slice also sends, and may be the one a collection falls in. */
 const SLICE_MS = 1;
-/** Rows sent in one call while a list is sent for the first time. */
-const PART_BYTES = 64 * 1024;
 /** Older cards read in one go, once the page is idle. */
 const BACKLOG = 2;
 /** Captured rows kept mounted, newest first: their clocks, buttons and local state stay live. */
 export const MOUNTED_CAPTURES = 12;
 /** Transcript rows from the end they are looked for in. */
 const MOUNTED_WITHIN = 200;
+
+/** The action that says a row with `asks` is near the reader. */
+export const NEAR = "near";
 
 type Piece = {
   row: AcpmuxRow;
@@ -36,6 +42,10 @@ type Piece = {
   waits: boolean;
   /** The choices its open cards wrap by; undefined when it has none. */
   wraps: Wraps | undefined;
+  /** The Markdown its rows show; undefined when they show none. */
+  words: Words[] | undefined;
+  /** Where its Markdown is drawn: what its bare `#N` are read by. */
+  scope: ReferenceScope | null;
   /** The list state it was projected in (`epoch`); any other is projected again. */
   epoch: number;
   /** Its rows as they are in the list; undefined while it is not in it. */
@@ -57,7 +67,12 @@ export class RowSource {
   private epoch = 0;
   private byId = new Map<string, Piece>();
   /** What each captured row drew, and from which row. */
-  private readonly read = new Map<string, { row: AcpmuxRow | undefined; rows: MetalRow[] }>();
+  private readonly read = new Map<string, { row: AcpmuxRow | undefined; rows: MetalRow[]; words: Words[] }>();
+  private readonly replies = new Replies();
+  /** The scopes the pieces' Markdown was read in. */
+  private references: unknown;
+  /** The Markdown still to be looked at for an answer that came. */
+  private unsure: Reply[] = [];
   private readonly byCapture = new Map<string, Piece>();
   /** Captured rows never read, or changed since. */
   private readonly unread = new Map<string, Capture>();
@@ -66,9 +81,9 @@ export class RowSource {
   private rows: readonly AcpmuxRow[] = [];
   /** The rows the pieces were made of, the last pieces the last rows (older ones may not have theirs yet). */
   private known: readonly AcpmuxRow[] = [];
-  /** Nothing but the rows themselves changed what the pieces draw, but for those from `stale[0]` to `stale[1]`. */
+  /** Nothing but the rows themselves changed what the pieces draw, but for the `stale` ones, by place. */
   private calm = false;
-  private stale: [number, number] | undefined;
+  private readonly stale: number[] = [];
   private env: MetalEnv | undefined;
   private revision = disclosureRevision();
   private readonly list = new RowList();
@@ -114,7 +129,10 @@ export class RowSource {
     if (!sameBase(this.env, env)) this.forget();
     else if (this.env?.turn !== env.turn || this.env.folds !== env.folds) this.calm = false;
     if (this.env?.wraps !== env.wraps) this.rewrap();
+    if (!this.env?.markdown !== !env.markdown) this.forget();
+    else if (this.env?.markdown !== env.markdown) this.reword();
     this.env = env;
+    if (env.markdown) this.rescope();
     this.rows = rows;
     this.work();
   }
@@ -124,6 +142,12 @@ export class RowSource {
   promptSent(): void {
     this.sent = true;
     this.flushSoon();
+  }
+
+  /** The host or acpmux answered: the Markdown read without that answer is read again, a slice at a time. */
+  answered(): void {
+    this.unsure = this.replies.waiting();
+    if (this.unsure.length) this.soon();
   }
 
   /** An open state changed: only the rows it names are projected again. */
@@ -144,11 +168,11 @@ export class RowSource {
   }
 
   /** What a captured row drew. An older card's rows go in with the next change, or once all are read. */
-  captured(capture: Capture, rows: MetalRow[]): void {
+  captured(capture: Capture, rows: MetalRow[], words: Words[]): void {
     const { capture: key, row } = capture;
     const before = this.read.get(key);
-    const same = before && sameJson(before.rows, rows);
-    this.read.set(key, { row, rows: same ? before.rows : rows });
+    const same = before && sameJson(before.rows, rows) && sameJson(before.words, words);
+    this.read.set(key, { row, rows: same ? before.rows : rows, words });
     if (this.unread.get(key)?.row === row) this.unread.delete(key);
     const piece = this.byCapture.get(key);
     if (!piece) return;
@@ -170,8 +194,17 @@ export class RowSource {
     return this.read.get(key)?.rows ?? [];
   }
 
+  /** The Markdown row `id` shows. */
+  words(id: string): Reply | undefined {
+    return this.replies.of(id);
+  }
+
   /** Runs a press on a drawn row's button. A captured row's button is in its component: that row comes back. */
   press(id: string, action: string): Capture | undefined {
+    if (action === NEAR) {
+      this.replies.near(id);
+      return undefined;
+    }
     const card = action === WRAP && this.list.find(id);
     if (card) {
       flipWrap(card);
@@ -193,9 +226,7 @@ export class RowSource {
 
   /** The piece at `at` is not what the list has of it. */
   private touch(at: number): void {
-    if (at < 0) return;
-    const { stale } = this;
-    this.stale = stale ? [Math.min(stale[0], at), Math.max(stale[1], at)] : [at, at];
+    if (at >= 0) this.stale.push(at);
   }
 
   private forget(): void {
@@ -211,6 +242,45 @@ export class RowSource {
     this.pieces.forEach((piece, at) => {
       if (piece.wraps) this.touch(at);
     });
+  }
+
+  /** The page's names, helpers or language changed: every Markdown is read again. */
+  private reword(): void {
+    this.pieces.forEach((piece, at) => {
+      if (!piece.words) return;
+      piece.epoch = -1;
+      this.touch(at);
+    });
+  }
+
+  /** What a bare `#N` is read by changed: the last turn's, as the chat names something new, or every turn's. */
+  private rescope(): void {
+    const { pieces, known } = this;
+    const references = this.env!.references();
+    if (references === this.references) return;
+    this.references = references;
+    const over = known.length - pieces.length;
+    for (let at = pieces.length - 1; at >= 0; at -= 1) {
+      const { words, scope } = pieces[at]!;
+      if (!words) continue;
+      const now = this.env!.scopeAt(known, at + over);
+      if (now === scope && now?.end !== OPEN) return;
+      if (now === scope) continue;
+      pieces[at]!.epoch = -1;
+      this.touch(at);
+    }
+  }
+
+  /** Looks at the Markdown an answer may have changed, for a slice, the last read first. */
+  private recheck(until: number): void {
+    while (this.unsure.length && this.ports.clock() <= until) {
+      const reply = this.unsure.pop()!;
+      const piece = reply.stands ? undefined : this.byId.get(reply.row);
+      if (!piece) continue;
+      piece.epoch = -1;
+      this.touch(this.pieces.lastIndexOf(piece));
+    }
+    if (this.unsure.length) this.soon();
   }
 
   /** The row's piece as it was last projected, whatever changed since. */
@@ -236,16 +306,26 @@ export class RowSource {
     return before?.kind === DATE && isBubble(row) ? before : undefined;
   }
 
-  private project(at: number): Piece {
+  private scopeAt(at: number): ReferenceScope | null {
+    const { env, rows } = this;
+    return env?.markdown ? env.scopeAt(rows, at) : null;
+  }
+
+  /** Row `at` as it is drawn now; undefined when its Markdown is not all read by `over`: the next call goes on. */
+  private project(at: number, over: () => boolean): Piece | undefined {
     const row = this.rows[at]!;
     const env = this.env!;
     const date = this.dateAt(at);
-    const drawn =
+    const drawn: Drawn =
       date === row
         ? nothing()
         : (projectRow(row, env, date) ?? { parts: [{ capture: row.id, row, whole: true }], press: new Map() });
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
+    const scope = this.scopeAt(at);
+    const options = drawn.words && { ...drawn.words.options, githubRepository: env.repositoryAt(at) };
+    const words = options && { ...drawn.words!, options, place: { scope } };
+    if (words && !this.replies.read(words, row.id, env.markdown!.env, over)) return undefined;
     const piece: Piece = {
       row,
       date,
@@ -255,13 +335,33 @@ export class RowSource {
       rows: [],
       waits: false,
       wraps: undefined,
+      words: words && [words],
+      scope,
       epoch: this.epoch,
       laid: undefined,
     };
-    for (const part of drawn.parts) if (isCapture(part)) this.byCapture.set(part.capture, piece);
+    for (const part of drawn.parts)
+      if (isCapture(part)) {
+        part.scope = scope;
+        this.byCapture.set(part.capture, piece);
+      }
     this.place(piece, this.byId.get(row.id));
     this.byRow.set(row, piece);
     return piece;
+  }
+
+  /** What `piece`'s rows show as Markdown, by row, all of it read. */
+  private shown(piece: Piece): Map<string, Reply | undefined> | undefined {
+    const env = this.env?.markdown?.env;
+    if (!env) return undefined;
+    if (!piece.drawn.words) {
+      const read = piece.drawn.parts.flatMap((part) =>
+        isCapture(part) ? (this.read.get(part.capture)?.words ?? []) : [],
+      );
+      piece.words = read.length ? read : undefined;
+    }
+    if (!piece.words) return undefined;
+    return new Map(piece.words.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]));
   }
 
   /** Fills `piece.rows`, a row that reads the same as `before`'s keeping its object. */
@@ -270,18 +370,25 @@ export class RowSource {
     const { id: from } = piece.row;
     const seq = this.env?.recordOf(from) ?? piece.row.seq;
     piece.waits = piece.drawn.parts.some((part) => isCapture(part) && !this.read.has(part.capture));
+    const replies = this.shown(piece);
     piece.rows = piece.drawn.parts
       .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part]))
       .map((drawn) => {
         const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
+        const reply = replies?.get(drawn.id);
+        if (reply) {
+          delete row.text;
+          row.md = reply.md;
+          if (reply.asks) row.asks = true;
+        }
         const old = kept.get(row.id);
         return old && sameRow(old, row) ? old : row;
       });
     piece.wraps = piece.rows.some((row) => row.wrap !== undefined) ? this.env?.wraps : undefined;
   }
 
-  private work(): void {
-    this.pass();
+  private work(until?: number): void {
+    this.pass(until);
     this.flushSoon();
   }
 
@@ -301,53 +408,81 @@ export class RowSource {
   }
 
   /** Projects the rows that changed, for a slice at most, and puts them in the list. */
-  private pass(): void {
+  private pass(end?: number): void {
     if (this.stopped || !this.env) return;
+    const { rows, pieces, stale } = this;
+    const had = pieces.length;
     // The first slice pays for its code being compiled: one row.
-    const until = this.ports.clock() + (this.pieces.length ? SLICE_MS : 0);
-    const { rows } = this;
-    const [from, kept] = this.settled();
-    // Newest first: they are on screen. One row at least is done, whatever it costs.
-    const next: Piece[] = [];
+    const until = end ?? this.ports.clock() + (had ? SLICE_MS : 0);
+    let spent = false;
+    const over = () => (spent ||= this.ports.clock() > until);
+    // One row at least is done, whatever it costs.
     let projected = 0;
-    let held = false;
-    this.whole = true;
+    const look = (at: number): Piece | undefined => {
+      const piece = this.piece(at);
+      if (piece || (projected > 0 && over())) return piece;
+      projected += 1;
+      return this.project(at, over);
+    };
+    // The stale pieces from `first` on, each looked at alone, the last one first; those left for later stay.
+    if (stale.length > 1) stale.sort((a, b) => a - b);
+    const alone = (first: number, moved: number): Part[] => {
+      const parts: Part[] = [];
+      for (let at = stale.at(-1); at !== undefined && at >= first; at = stale.at(-1)) {
+        const piece = look(at + moved);
+        if (!piece) break;
+        while (stale.at(-1) === at) stale.pop();
+        if (piece !== pieces[at] || piece.laid !== piece.rows) parts.push({ from: at, to: at + 1, pieces: [piece] });
+      }
+      return parts.reverse();
+    };
+    const [from, kept] = this.settled();
+    // Newest first: they are on screen.
+    const after = alone(had - kept, rows.length - had);
+    const late = stale.filter((at) => at >= had - kept);
+    const next: Piece[] = [];
+    const left: number[] = [];
     let at = rows.length - kept - 1;
     for (; at >= from; at -= 1) {
-      let piece = this.piece(at);
-      if (!piece && (projected === 0 || this.ports.clock() <= until)) {
-        piece = this.project(at);
-        projected += 1;
-      } else if (!piece) {
-        this.whole = false;
+      let piece = look(at);
+      if (!piece) {
         // The rest as it last was, or not yet: the app shows nothing of it before it is whole.
         piece = this.held(at);
         if (!piece) break;
-        held = true;
+        left.push(at);
       }
       next.push(piece);
     }
-    if (!this.whole) this.soon();
     const cut = at >= from;
-    if (cut && next.length + kept < Math.min(this.pieces.length, rows.length)) return;
-    this.lay(cut ? 0 : from, kept, next.reverse());
+    // New rows under some the list has go in together.
+    if (cut && next.length + kept < Math.min(had, rows.length)) {
+      this.lay(after);
+      this.whole = false;
+      return this.soon();
+    }
+    while (stale.length && (cut || stale.at(-1)! >= from)) stale.pop();
+    const before = alone(0, 0);
+    this.lay([...before, ...changed(pieces, cut ? 0 : from, had - kept, next.reverse()), ...after]);
+    const first = rows.length - pieces.length;
+    for (const row of left) stale.push(row - first);
+    for (const piece of late) stale.push(piece + pieces.length - had);
     this.known = rows;
-    this.calm = !held;
+    this.calm = true;
+    this.whole = !cut && !stale.length;
+    if (!this.whole) this.soon();
     this.want();
   }
 
-  /** How many pieces at each end are what the list has of them. */
+  /** How many pieces at each end were made of the rows that are there now. */
   private settled(): [number, number] {
     if (!this.calm) return [0, 0];
-    const { rows, known, pieces, stale } = this;
+    const { rows, known, pieces } = this;
     const shorter = Math.min(rows.length, pieces.length);
     let from = 0;
     if (pieces.length === known.length) while (from < shorter && rows[from] === known[from]) from += 1;
-    if (stale) from = Math.min(from, stale[0]);
     let kept = 0;
     const most = shorter - from;
     while (kept < most && rows[rows.length - 1 - kept] === known[known.length - 1 - kept]) kept += 1;
-    if (stale) kept = Math.min(kept, pieces.length - 1 - stale[1]);
     // A bubble draws the date over it, so the row beside one that changed is looked at too.
     return [Math.max(0, from - 1), Math.max(0, kept - 1)];
   }
@@ -357,17 +492,23 @@ export class RowSource {
     this.scheduled = true;
     this.ports.later(() => {
       this.scheduled = false;
-      const older = this.whole ? this.backlog() : [];
-      if (older.length) this.mount([...this.wanted.filter((one) => this.live.has(one.capture)), ...older]);
-      else this.work();
+      this.step();
     });
   }
 
-  /** Puts `next` in place of the pieces between the first `from` and the last `kept`: each part that changed, alone. */
-  private lay(from: number, kept: number, next: readonly Piece[]): void {
-    this.stale = undefined;
+  /** One slice of what was left. */
+  private step(): void {
+    const until = this.ports.clock() + SLICE_MS;
+    if (this.unsure.length) this.recheck(until);
+    const older = this.whole ? this.backlog() : [];
+    if (older.length && !this.stale.length)
+      this.mount([...this.wanted.filter((one) => this.live.has(one.capture)), ...older]);
+    else this.work(until);
+  }
+
+  /** Puts each of `parts`, in order, in place of the pieces it names. */
+  private lay(parts: Part[]): void {
     const { pieces } = this;
-    const parts = changed(pieces, from, pieces.length - kept, next);
     if (!parts.length) return;
     let walked = parts[0]!.from;
     let at = this.offset(walked);
@@ -379,10 +520,12 @@ export class RowSource {
       at += count;
       walked = to;
     }
+    const gone: Piece[] = [];
     for (const { from: start, to } of parts)
       for (const piece of pieces.slice(start, to)) {
         piece.laid = undefined;
         if (this.byId.get(piece.row.id) === piece) this.byId.delete(piece.row.id);
+        gone.push(piece);
       }
     for (const { pieces: placed } of parts)
       for (const piece of placed) {
@@ -391,6 +534,8 @@ export class RowSource {
         for (const part of piece.drawn.parts)
           if (isCapture(part) && this.read.get(part.capture)?.row !== part.row) this.unread.set(part.capture, part);
       }
+    for (const { row, words } of gone)
+      if (words && !this.byId.has(row.id)) for (const { id } of words) this.replies.forget(id);
     for (const { from: start, to, pieces: placed } of parts.reverse()) replace(pieces, start, to - start, placed);
     this.list.change(changes);
   }
@@ -515,52 +660,5 @@ function changed(old: readonly Piece[], from: number, end: number, next: readonl
   return parts;
 }
 
-const inBox = (row: MetalRow, run: string[] | undefined): MetalRow => (run === undefined ? row : { ...row, run });
-
-const sameRow = (a: MetalRow, b: MetalRow): boolean => {
-  if (a.k !== b.k || a.text !== b.text || a.label !== b.label) return false;
-  return sameJson({ ...a, v: 0 }, { ...b, v: 0 });
-};
-
-const size = (row: MetalRow) => 80 + (row.text?.length ?? 0) + (row.label?.length ?? 0) + (row.image?.length ?? 0);
-
-/** `ops` in calls of about PART_BYTES each, a long splice cut into ones that follow each other. */
-function split(ops: readonly MetalOp[]): MetalOp[][] {
-  const parts: MetalOp[][] = [[]];
-  let bytes = 0;
-  const room = (more: number) => {
-    if (bytes > 0 && bytes + more > PART_BYTES) {
-      parts.push([]);
-      bytes = 0;
-    }
-    bytes += more;
-  };
-  for (const op of ops) {
-    if (op.op === "text") {
-      room(op.add.length + 80);
-      parts.at(-1)!.push(op);
-      continue;
-    }
-    let rows: MetalRow[] = [];
-    let { at, remove } = op;
-    let run = 0;
-    for (const row of op.rows) {
-      const more = size(row);
-      if (rows.length && bytes + run + more > PART_BYTES) {
-        room(run);
-        parts.at(-1)!.push({ op: "splice", at, remove, rows });
-        at += rows.length;
-        remove = 0;
-        rows = [];
-        run = 0;
-        room(PART_BYTES);
-        bytes = 0;
-      }
-      rows.push(row);
-      run += more;
-    }
-    room(run + 80);
-    parts.at(-1)!.push({ op: "splice", at, remove, rows });
-  }
-  return parts;
-}
+const inBox = (row: MetalRow, run: string[] | undefined): MetalRow =>
+  run === undefined ? row : { ...row, run: [...run, ...(row.run ?? [])] };

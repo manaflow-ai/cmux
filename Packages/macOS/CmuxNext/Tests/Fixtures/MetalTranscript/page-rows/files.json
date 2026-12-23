@@ -1,0 +1,510 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "ended",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Move the beds.",
+      "promptId": "prompt-1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201500,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-1",
+        "status": "in_progress",
+        "title": "Edit beds.ts",
+        "kind": "edit"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237202400,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "diff",
+          "path": "/garden/beds.ts",
+          "oldText": "north: 2\nsouth: 1\n",
+          "newText": "north: 3\nsouth: 1\n"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237202600,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-2",
+        "status": "in_progress",
+        "title": "Edit paths.ts",
+        "kind": "edit"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237203500,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-2",
+        "status": "completed",
+        "content": [
+         {
+          "type": "diff",
+          "path": "/garden/paths.ts",
+          "oldText": "gravel\n",
+          "newText": "bark\ngravel\n"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237203700,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-3",
+        "status": "in_progress",
+        "title": "Edit map.ts",
+        "kind": "edit"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237204600,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-3",
+        "status": "completed",
+        "content": [
+         {
+          "type": "diff",
+          "path": "/garden/map.ts",
+          "oldText": null,
+          "newText": "north, south, pond\n"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 10,
+     "at": 1795237205000,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "The "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 11,
+     "at": 1795237205080,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "beds "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 12,
+     "at": 1795237205160,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "are "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 13,
+     "at": 1795237205240,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "moved."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 14,
+     "at": 1795237205740,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-1",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 15,
+     "at": 1795237205760,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-1",
+      "promptId": "prompt-1",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 16,
+     "at": 1795237205770,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 6,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "text": "Move the beds.",
+         "seq": 1
+        },
+        {
+         "id": "worked-user-1",
+         "v": 0,
+         "k": "head",
+         "label": "Worked for 4s",
+         "toggle": "toggle"
+        },
+        {
+         "id": "assistant-10",
+         "v": 0,
+         "k": "text",
+         "text": "The beds are moved.",
+         "seq": 10
+        },
+        {
+         "k": "edit",
+         "label": "Edited 3 files",
+         "counts": [
+          "+3",
+          "-1"
+         ],
+         "toggle": "b1",
+         "buttons": [
+          {
+           "id": "b0",
+           "label": "Undo",
+           "icon": "action.undo"
+          }
+         ],
+         "id": "activity-4",
+         "v": 0,
+         "seq": 4
+        },
+        {
+         "id": "summary-turn-1",
+         "v": 0,
+         "k": "footer",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "timeline",
+           "icon": "time.waiting",
+           "label": "Show timeline"
+          }
+         ],
+         "seq": 14,
+         "shown": true
+        },
+        {
+         "id": "end",
+         "v": 0,
+         "k": "end"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened",
+   "press": {
+    "id": "activity-4",
+    "action": "b1"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 9,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "edit",
+         "label": "Edited 3 files",
+         "counts": [
+          "+3",
+          "-1"
+         ],
+         "toggle": "b1",
+         "open": true,
+         "more": true,
+         "buttons": [
+          {
+           "id": "b0",
+           "label": "Undo",
+           "icon": "action.undo"
+          }
+         ],
+         "id": "activity-4",
+         "v": 1,
+         "seq": 4
+        },
+        {
+         "id": "activity-4:file:/garden/beds.ts",
+         "k": "diff",
+         "icon": "diff.file",
+         "label": "/garden/beds.ts",
+         "counts": [
+          "+1",
+          "-1"
+         ],
+         "toggle": "b2",
+         "open": true,
+         "text": "diff --git a/beds.ts b/beds.ts\n--- a/beds.ts\n+++ b/beds.ts\n@@ -1,2 +1,2 @@\n-north: 2\n+north: 3\n south: 1\n",
+         "bare": [
+          0
+         ],
+         "wrap": false,
+         "joins": true,
+         "run": [
+          "activity-4"
+         ],
+         "more": true,
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4:file:/garden/paths.ts",
+         "k": "diff",
+         "icon": "diff.file",
+         "label": "/garden/paths.ts",
+         "counts": [
+          "+1",
+          "-0"
+         ],
+         "toggle": "b5",
+         "open": true,
+         "text": "diff --git a/paths.ts b/paths.ts\n--- a/paths.ts\n+++ b/paths.ts\n@@ -1,1 +1,2 @@\n+bark\n gravel\n",
+         "bare": [
+          0
+         ],
+         "wrap": false,
+         "joins": true,
+         "run": [
+          "activity-4"
+         ],
+         "more": true,
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4:file:/garden/map.ts",
+         "k": "diff",
+         "icon": "diff.file",
+         "label": "/garden/map.ts",
+         "counts": [
+          "+1",
+          "-0"
+         ],
+         "toggle": "b8",
+         "open": true,
+         "text": "diff --git a/map.ts b/map.ts\n--- /dev/null\n+++ b/map.ts\n@@ -0,0 +1,1 @@\n+north, south, pond\n",
+         "wrap": false,
+         "joins": true,
+         "run": [
+          "activity-4"
+         ],
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

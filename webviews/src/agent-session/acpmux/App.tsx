@@ -12143,6 +12143,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   readOnlySubagent ? noDismissRegistry : chatRegistry
                                                                 }
                                                                 githubRepository={githubRepository}
+                                                                fallbackRepository={
+                                                                  pullRequestRef(headerPullRequest?.url ?? "")?.repo
+                                                                }
                                                                 onOpenDiff={quick ? undefined : openDiff}
                                                                 onToggleActivity={toggleActivity}
                                                                 client={directClient}

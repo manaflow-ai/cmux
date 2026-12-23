@@ -47,7 +47,7 @@ export function projectRow(row: AcpmuxRow, env: MetalEnv, date?: AcpmuxRow): Dra
     case "user":
       return prompt(row, env, date);
     case "assistant":
-      return isVisiblyEmptyMessage(row) ? nothing() : rows({ id: row.id, v: 0, k: "text", text: replyText(row) });
+      return isVisiblyEmptyMessage(row) ? nothing() : reply(row, env);
     case "activity":
       return onlyQuietThoughts(row) ? nothing() : projectTools(row, env);
     case DATE:
@@ -61,6 +61,13 @@ export function projectRow(row: AcpmuxRow, env: MetalEnv, date?: AcpmuxRow): Dra
     default:
       return undefined;
   }
+}
+
+function reply(row: AcpmuxRow, { markdown }: MetalEnv): Drawn {
+  const { id, text = "", at: messageAt } = row;
+  if (!markdown) return rows({ id, v: 0, k: "text", text: replyText(row) });
+  const words = { id, text, streaming: row.streaming === true, messageAt, options: markdown.reply };
+  return { ...rows({ id, v: 0, k: "text" }), words };
 }
 
 /** A Markdown reply draws no blank line or indent before its first word (MarkdownView's first block). */
@@ -91,7 +98,9 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
   const under = notes.flatMap((label, at) =>
     label ? [{ id: `${row.id}:note:${at}`, v: 0, k: "note", label, trailing: true } as MetalRow] : [],
   );
-  return { parts: [bubble, ...status, ...under], press: new Map() };
+  const words = env.markdown?.prompt(row);
+  if (words) delete bubble.text;
+  return { parts: [bubble, ...status, ...under], press: new Map(), ...(words && { words: { ...words, id: row.id } }) };
 }
 
 /** "Working for 32s" over a running turn's work, its time ticked by the app (WorkingFor.tsx). */

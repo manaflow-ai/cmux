@@ -3842,26 +3842,6 @@
           "label": "Copy"
          }
         ],
-        "seq": 11
-       }
-      ]
-     },
-     {
-      "op": "splice",
-      "at": 3,
-      "remove": 1,
-      "rows": [
-       {
-        "id": "summary-turn-1",
-        "v": 1,
-        "k": "footer",
-        "buttons": [
-         {
-          "id": "copy",
-          "icon": "action.copy",
-          "label": "Copy"
-         }
-        ],
         "seq": 11,
         "shown": true
        }
@@ -3985,7 +3965,7 @@
    },
    {
     "id": "summary-turn-1",
-    "v": 1,
+    "v": 0,
     "k": "footer",
     "buttons": [
      {

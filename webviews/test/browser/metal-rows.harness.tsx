@@ -15,7 +15,7 @@ import type { MetalBatch } from "../../src/agent-session/acpmux/metalRows/schema
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import { setNativeHost } from "../../src/agent-session/acpmux/native";
 import { defaultRegistry } from "../../src/agent-session/acpmux/rows/registry";
-import { longRun } from "../../src/agent-session/acpmux/sim/scenarios";
+import { gardenChunk, gardenRun } from "../support/metalBenchChat";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
@@ -48,7 +48,7 @@ taskEnd.port1.onmessage = () => {
   running = false;
 };
 const source = RowSource.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
-for (const name of ["update", "disclosed", "captured", "work", "flush"]) {
+for (const name of ["update", "disclosed", "captured", "answered", "step", "work", "flush"]) {
   const run = source[name]!;
   // The name is what the bench's profile knows the source's own time by.
   source[name] = function metalRowsOwn(this: RowSource, ...args: unknown[]) {
@@ -116,7 +116,7 @@ let draw = () => {};
 
 /// A chat of `turns` turns, every turn open or folded, and a prompt a reply of `chunks` chunks answers.
 function open(turns: number, everyTurn: boolean, chunks: number): number {
-  const scenario = longRun(turns);
+  const scenario = gardenRun(turns);
   let { seq, at } = scenario.events.at(-1)!;
   const record = (dir: string, kind: string, msg: Record<string, unknown>) => {
     seq += 1;
@@ -130,7 +130,7 @@ function open(turns: number, everyTurn: boolean, chunks: number): number {
     const update = {
       sessionUpdate: "agent_message_chunk",
       messageId: "m-last",
-      content: { type: "text", text: chunk % 40 === 39 ? `word ${chunk}.\n\n` : `word ${chunk}, and ` },
+      content: { type: "text", text: gardenChunk(chunk) },
     };
     const params = { sessionId: "agent-1", update };
     steps.push(record("in", "agent_message_chunk", { jsonrpc: "2.0", method: "session/update", params }));
@@ -151,9 +151,10 @@ function open(turns: number, everyTurn: boolean, chunks: number): number {
 /// fixed-wait: a bench's pace, which its numbers are measured at.
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/// Has the app ask for the rows, and waits until it has them all and no more come.
-async function ask(): Promise<void> {
-  document.documentElement.dataset.metalRows = "page";
+/// Has the app ask for the rows (`page`, or `page md` for a reply's blocks), and waits until it has them all and no
+/// more come.
+async function ask(rows: string): Promise<void> {
+  document.documentElement.dataset.metalRows = rows;
   window.dispatchEvent(new Event(METAL_ROWS_EVENT));
   // fixed-wait: a list has no last post; it is whole once none has come for half a second.
   while (app.open || performance.now() - app.changed < 500) await pause(50);

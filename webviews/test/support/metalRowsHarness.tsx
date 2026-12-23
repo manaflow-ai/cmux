@@ -33,13 +33,19 @@ const DOM_GLOBALS = [
 export type HarnessOptions = {
   /** The page has time for one row at a time, and does the next in its next turn. */
   busy?: boolean;
+  /** The app draws a reply's parsed Markdown. */
+  markdown?: boolean;
   /** What the pane provides around its transcript. */
   around?: (transcript: ReactNode) => ReactNode;
+  /** The host's answer to any other call. */
+  host?: (method: string, params: Record<string, unknown>) => unknown;
+  githubRepository?: string;
 };
 
 export async function metalRowsHarness(scenario: SimScenario, options: HarnessOptions = {}) {
-  const { around = (transcript) => transcript } = options;
-  const dom = new JSDOM('<!doctype html><html data-metal-rows="page md"><body><main></main></body></html>', {
+  const { around = (transcript) => transcript, host, githubRepository } = options;
+  const asks = options.markdown ? "page md" : "page";
+  const dom = new JSDOM(`<!doctype html><html data-metal-rows="${asks}"><body><main></main></body></html>`, {
     url: "http://localhost/",
     pretendToBeVisual: true,
   });
@@ -98,7 +104,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       app.over = params.rects as OverlayRect[];
       for (const heard of overHeard.splice(0)) heard();
     }
-    if (method !== "pane.metalRows") return Promise.resolve(undefined);
+    if (method !== "pane.metalRows") return Promise.resolve(host?.(method, params));
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
     if (batch.g !== app.generation) {
@@ -161,6 +167,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
             registry={defaultRegistry}
             onToggleActivity={toggle}
             client={{ current: client }}
+            githubRepository={githubRepository}
           />,
         )}
       </SubagentClockContext.Provider>,
@@ -260,7 +267,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         const node = page.children[at]!;
         if (row.kind === "date")
           return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
-        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() });
+        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() }).rows;
         const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
         const text = node.querySelector(".cv-reply, .cv-user__text")?.textContent ?? "";
         if (isBubble(row)) return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text }, ...read];
@@ -287,7 +294,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     },
     /** Turns the ask on or off, as the app does. */
     async ask(on: boolean) {
-      if (on) dom.window.document.documentElement.dataset.metalRows = "page";
+      if (on) dom.window.document.documentElement.dataset.metalRows = asks;
       else delete dom.window.document.documentElement.dataset.metalRows;
       await act(async () => {
         dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows"));

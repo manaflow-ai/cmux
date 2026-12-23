@@ -37,7 +37,7 @@ import { CmuxLinkChip } from "../chips/CmuxLinkChip";
 import { ToolBadge } from "../chips/ToolBadge";
 import { toolOfHref, toolWords } from "../toolMentions";
 import { cmuxLinkTarget } from "./cmuxLinks";
-import { leadCommand, SkillWordsContext } from "./skillWords";
+import { markdownSkillWords, SkillWordsContext } from "./skillWords";
 import { withSkillWords } from "./withSkillWords";
 import { Bot } from "./icons";
 import { agentText } from "../agentText";
@@ -308,19 +308,13 @@ export function PromptTyped({
   const shown = show(text);
   // A skill's `/name` draws as the composer's command words do, its description on hover.
   // The prompt's first word lights for any command, as in the composer (a sent `/compact`).
-  const { words: skills, leading: allCommands } = useContext(SkillWordsContext);
+  const words = useContext(SkillWordsContext);
+  const { words: skills, leading: allCommands } = words;
   const leading = lead ? allCommands : undefined;
-  // The Markdown renderer reads skills by name in its own text runs: the command the prompt starts
-  // with joins them for this prompt (a later mid-prompt `/name` of it lights too, the cost of a
-  // renderer that does not know where the prompt starts).
-  const first = useMemo(
-    () =>
-      lead && !plain && !isHugePrompt(text) && isPromptMarkdown(text) ? leadCommand(shown, allCommands) : undefined,
-    [lead, plain, text, shown, allCommands],
-  );
+  // The Markdown renderer reads skills by name in its own text runs.
   const markdownSkills = useMemo(
-    () => (first && !skills.has(first.word) ? new Map(skills).set(first.word, first.description) : skills),
-    [first, skills],
+    () => (lead && !plain && !isHugePrompt(text) && isPromptMarkdown(text) ? markdownSkillWords(shown, words) : skills),
+    [lead, plain, text, shown, words, skills],
   );
   // An inspector pick the composer sent draws as its chip, opening its report in place (SentUIPick.tsx),
   // in a huge prompt too: the chip draws a line, never the report, and the text around it stays

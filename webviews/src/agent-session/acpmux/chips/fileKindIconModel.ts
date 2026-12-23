@@ -28,6 +28,19 @@ export type FileKindIconArm = "typed" | "code-only" | "page" | LanguageIconArm;
 /** Optional gallery override so one sheet can render all file-icon arms side by side. */
 export const FileKindIconArmContext = createContext<FileKindIconArm | undefined>(undefined);
 
+/** The page, the braces or the terminal a file's chip shows; a language's own glyph is `lang:` and its name. */
+export function fileKindGlyph(path: string, arm: FileKindIconArm): string {
+  if (isLanguageIconArm(arm)) return `lang:${fileLang(path)}`;
+  return { doc: "file", code: "code", log: "tool.shell" }[shownFileKind(path, arm)];
+}
+
+/** What kind of file `arm` tells apart. */
+export function shownFileKind(path: string, arm: FileKindIconArm): FileKind {
+  if (arm === "page") return "doc";
+  const kind = fileKind(path);
+  return arm === "code-only" && kind === "log" ? "code" : kind;
+}
+
 export function isLanguageIconArm(arm: FileKindIconArm): arm is LanguageIconArm {
   return arm === "lang-brand" || arm === "lang-muted" || arm === "lang-mono";
 }

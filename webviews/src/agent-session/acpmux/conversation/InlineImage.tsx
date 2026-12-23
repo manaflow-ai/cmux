@@ -1,34 +1,19 @@
 import { useT } from "../i18n";
-import { safeHref } from "../model";
 import { ForeignFileRef } from "../chips/LinkChips";
-import { foreignFileId } from "../chips/paths";
 import { OpenableImage, ReplyImage } from "../chips/ReplyImage";
 import { ImageIcon } from "./icons";
-import { DATA_REF, INLINE_IMAGE, MAX_DATA_URL_LENGTH, OVERSIZED_DATA_URL } from "./markdownModel";
-import { linkLabel, renderInline, restoreCodes, type InlineOptions } from "./inlineMarkdown";
+import { linkLabel, renderInline, type InlineOptions } from "./inlineMarkdown";
+import { imageLabelOptions, inlineImageLook } from "./inlineImageLook";
 
 /// `![alt](src)`: a data URL image draws inline, and a click opens it in the image viewer; a web
 /// image the pane cannot load draws as a link to it, named by its alt text or file name.
 export function InlineImage({ source, opts }: { source: string; opts: InlineOptions }) {
-  const [, alt = "", written = ""] = source.match(/^!\[([^\]]*)\]\((.+)\)$/) ?? [];
-  const altText = restoreCodes(alt, opts);
-  const src = written.startsWith(DATA_REF) ? (opts.dataRefs?.[Number(written.slice(DATA_REF.length))] ?? "") : written;
-  if (opts.overBudget?.has(src)) return <OversizedImage alt={alt} opts={opts} />;
-  if (src === OVERSIZED_DATA_URL || (INLINE_IMAGE.test(src) && src.length > MAX_DATA_URL_LENGTH))
-    return <OversizedImage alt={alt} opts={opts} />;
-  if (INLINE_IMAGE.test(src)) return <OpenableImage src={src} alt={altText} thumb />;
-  // An image only its provider opens (`sediment://…`) is named as that, never a broken image.
-  const foreign = foreignFileId(src);
-  if (foreign) return <ForeignFileRef id={foreign} />;
-  const name = alt || src.split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) || src;
-  const labelOpts = {
-    ...opts,
-    githubRepository: undefined,
-    linkGithubReferences: false,
-    started: undefined,
-    claims: undefined,
-  };
-  const href = safeHref(src);
+  const look = inlineImageLook(source, opts);
+  if (look.is === "oversized") return <OversizedImage alt={look.alt} opts={opts} />;
+  if (look.is === "data") return <OpenableImage src={look.src} alt={look.alt} thumb />;
+  if (look.is === "foreign") return <ForeignFileRef id={look.id} />;
+  const { src, alt: altText, name, href } = look;
+  const labelOpts = imageLabelOptions(opts);
   const fallback = !href ? (
     <span className="cv-link is-image">
       <ImageIcon size={16} className="cv-link__icon" />
