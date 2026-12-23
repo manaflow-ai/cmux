@@ -12,11 +12,11 @@ import Testing
     let push = NSButton(checkboxWithTitle: "Push", target: nil, action: nil), first = NSTextField(string: ""), second = NSTextField(string: "")
     let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200)), menu = NSMenu()
     var hosted: NSView!, helper: RemoteLayerHelper!, host: RemoteLayerMainChannel?, saves = 0
-    var answers = false, seq: UInt64 = 0, pressed = 0, open = false, log: [String] = [], start = ContinuousClock.now, last: Bool?, samples = 0, wrong = 0, offered = false, asked = 0
+    var own: NSWindow?, returned: [Bool] = [], answers = false, seq: UInt64 = 0, pressed = 0, open = false, log: [String] = [], start = ContinuousClock.now, last: Bool?, samples = 0, wrong = 0, offered = false, asked = 0
     func note(_ text: String) { log.append("\(Int(start.duration(to: .now) / .milliseconds(1))) ms \(text)") }
     func menuWillOpen(_ menu: NSMenu) { open = true; note("menu opens") }
     func menuDidClose(_ menu: NSMenu) { open = false; note("menu closes") }
-    var surface: RemoteLayerSurface? { helper.surfaces["a"] }
+    var surface: RemoteLayerSurface? { helper?.surfaces["a"] }
 
     func hear(_ message: RemoteLayerMessage) {
         guard case .surface(_, let inner) = message else { return }
@@ -37,6 +37,10 @@ import Testing
     func key(_ text: String, _ code: UInt16) {
         for kind in [RemoteLayerMessage.KeyKind.down, .up] {
             seq += 1
+            if let own {  // the person's key, as the window server would queue it
+                if let event = NSEvent.keyEvent(with: kind == .down ? .keyDown : .keyUp, location: .zero, modifierFlags: code == 125 ? [.function, .numericPad] : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: own.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { NSApp.postEvent(event, atStart: false) }
+                continue
+            }
             host?.send(.surface(id: "a", message: .key(.init(seq: seq, kind: kind, keyCode: code, characters: text, charactersIgnoringModifiers: text))))
         }
     }
@@ -50,8 +54,10 @@ import Testing
         }
     }
 
+    var shown: NSWindow? { own ?? surface?.window }
+
     func connect() {
-        RemoteLayerApplication.adopt(.shared)
+        if own == nil { RemoteLayerApplication.adopt(.shared) }
         hosted = NSHostingView(rootView: Save { [weak self] in self?.saves += 1 })
         push.frame = NSRect(x: 0, y: 0, width: 80, height: 30)
         hosted.frame = NSRect(x: 0, y: 40, width: 80, height: 40)
@@ -60,6 +66,7 @@ import Testing
         for view in [push, hosted!, first, second] { content.addSubview(view) }
         for title in ["One", "Two", "Three"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         menu.delegate = self
+        if let own { own.contentView?.addSubview(content); return }
         let content = content
         helper = RemoteLayerHelper(name: "probe") { _, _ in RemoteLayerSurface(view: content) }
         var pair: [Int32] = [-1, -1]
@@ -78,13 +85,17 @@ import Testing
         case .nothing: break
         case .appKitPress: _ = push.cell?.perform(press)
         case .swiftUIPress:
-for button in pressable(hosted) { pressed += 1; _ = button.perform(press) }
+for button in pressable(hosted) {
+                pressed += 1
+                returned.append(unsafeBitCast(button.method(for: press)!, to: (@convention(c) (NSObject, Selector) -> Bool).self)(button, press))
+            }
         case .focusField, .focusFieldAnswered:
             guard let kind = NSClassFromString("NSAccessibilityAttributeAccessorInfo") as? NSObject.Type else { return }
             let accessor = kind.init(), name = NSSelectorFromString("setSetter:")
             accessor.perform(NSSelectorFromString("setAttribute:"), with: "AXFocused")
             unsafeBitCast(accessor.method(for: name)!, to: (@convention(c) (NSObject, Selector, Selector) -> Void).self)(accessor, name, #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)))
             accessor.perform(#selector(RemoteLayerAttributeAccessorMethods.setAttributeValue(for:withValue:)), with: second.cell, with: true)
+            if own != nil, act == .focusFieldAnswered { key("x", 7); key("\u{F701}", 125) }
         }
     }
 
@@ -97,11 +108,12 @@ for button in pressable(hosted) { pressed += 1; _ = button.perform(press) }
         host?.send(.surface(id: "a", message: .focus(.init(focused: keyboard))))
         host?.send(.surface(id: "a", message: .activation(.init(active: keyboard))))
         later(0.4) { [self] in
-            surface?.window.makeFirstResponder(first)
+            shown?.makeFirstResponder(first)
             later(0.4) { [self] in
                 (log, samples, wrong, last, start, asked) = ([], 0, 0, nil, .now, 0)
                 let before = (push.state, saves)
                 (first.stringValue, second.stringValue, pressed, answers) = ("", "", 0, act == .focusFieldAnswered)
+                returned = []
                 sampler = Timer(timeInterval: 0.002, repeats: true) { [weak self] _ in MainActor.assumeIsolated {
                     guard let self, let surface = self.surface else { return }
                     if self.open { self.samples += 1; if !surface.input.tracking { self.wrong += 1 } }
@@ -114,15 +126,15 @@ for button in pressable(hosted) { pressed += 1; _ = button.perform(press) }
                     note("act done, menu open \(open), items \(menu.accessibilityChildren()?.count ?? -1), checkbox changed \(push.state != before.0), saved \(saves - before.1)")
                 }
                 later(1.6) { [self] in
-                    let editor = surface?.window.firstResponder as? NSTextView
-                    note("LATER menu open \(open), items \(menu.accessibilityChildren()?.count ?? -1), highlighted \(menu.highlightedItem?.title ?? "none"), checkbox changed \(push.state != before.0), SwiftUI buttons pressed \(pressed) saved \(saves - before.1), second field has the focus \(editor != nil && editor === second.currentEditor()), its text '\(second.currentEditor()?.string ?? second.stringValue)'")
+                    let editor = shown?.firstResponder as? NSTextView
+                    note("LATER menu open \(open), items \(menu.accessibilityChildren()?.count ?? -1), highlighted \(menu.highlightedItem?.title ?? "none"), checkbox changed \(push.state != before.0), SwiftUI buttons pressed \(pressed) said \(returned) saved \(saves - before.1), second field has the focus \(editor != nil && editor === second.currentEditor()), its text '\(second.currentEditor()?.string ?? second.stringValue)'")
                 }
                 later(2.0) { [self] in note("asked to close"); menu.cancelTracking() }
                 RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { [self] in
                     if withMenu { _ = menu.popUp(positioning: nil, at: NSPoint(x: 10, y: 10), in: content); note("popUp returned") }
                     later(withMenu ? 0.5 : 2.3) { [self] in
                         sampler?.invalidate()
-                        print("PROBE \(act.rawValue) keyboard \(keyboard) menu \(withMenu) round \(round): wrong in \(wrong) of \(samples) samples while open; at the end \(surface?.input.tracking ?? false)\n   " + log.joined(separator: "\n   "))
+                        print("PROBE \(own == nil ? "pane" : "own window") \(act.rawValue) keyboard \(keyboard) menu \(withMenu) round \(round): wrong in \(wrong) of \(samples) samples while open; at the end \(surface?.input.tracking ?? false)\n   " + log.joined(separator: "\n   "))
                         run(Array(rest.dropFirst()))
                     }
                 } }
@@ -133,6 +145,10 @@ for button in pressable(hosted) { pressed += 1; _ = button.perform(press) }
     func begin() {
         connect()
         later(0.5) { [self] in
+            if own != nil {
+                run((0..<3).flatMap { round in [true, false].flatMap { menu in Act.allCases.map { ($0, true, menu, round) } } })
+                return
+            }
             guard surface != nil else { print("PROBE no surface"); exit(4) }
             surface?.window.orderBack(nil)
             let pane = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
@@ -161,6 +177,25 @@ for button in pressable(hosted) { pressed += 1; _ = button.perform(press) }
             probe.begin()
             app.run()
             print("PROBE run() returned")
+        } }
+        try await Task.sleep(for: .seconds(400))
+        withExtendedLifetime(probe) {}
+    }
+}
+
+@MainActor @Suite("Scratch own window probe") struct OwnWindowProbeScratchTests {
+    /// The same views, menu and requests in an app of its own: a plain application and window, none of the SDK.
+    @Test func theProbe() async throws {
+        let app = NSApplication.shared, probe = MenuProbe()
+        app.setActivationPolicy(.accessory)
+        RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated {
+            let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.orderFrontRegardless()
+            probe.own = window
+            print("PROBE own window, application \(NSStringFromClass(object_getClass(NSApp)!))")
+            probe.begin()
+            app.run()
         } }
         try await Task.sleep(for: .seconds(400))
         withExtendedLifetime(probe) {}
