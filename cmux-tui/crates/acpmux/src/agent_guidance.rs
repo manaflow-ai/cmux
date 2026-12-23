@@ -17,8 +17,12 @@
 //!   skills whose tools the chat has (`agent_tools::skill_index`) and of the person's skills
 //!   (name, description, path) so the agent reads one when it applies.
 //!
+//! cmux's own skills reach every chat that has cmux's tools, whatever the switches say: the
+//! switches turn off cmux's chat guidance only.
+//!
 //! The text is captured when the session is created (`context_inventory::snapshot_session`),
-//! so the Context viewer shows exactly what the chat got. Switches, all on by default, are
+//! so the Context viewer shows exactly what the chat got. Switches (guidance off and the person's
+//! skills on by default) are
 //! settings keys (schemas/settings/source/agent-guidance.json):
 //! `agents.guidance.claude`, `agents.guidance.codex`, `agents.guidance.otherAgents` and
 //! `agents.guidance.userSkills`.
@@ -254,16 +258,29 @@ pub fn for_session(
     } else {
         Vec::new()
     };
-    // Claude Code lists cmux's skills from the session plugin; the built-in switch for the
-    // family turns this index off with the rest of cmux's guidance.
-    let cmux_skills = if family != Family::Claude && switches.builtin_for(family) {
+    // Claude Code lists cmux's skills from the session plugin. Every other harness gets their
+    // index whatever the guidance switches say: they turn off cmux's chat guidance, not the
+    // skills for the tools the chat has (Aziz, 2026-12-22: telling the agent to use the phone
+    // should have been enough, without naming iPhone Use).
+    let cmux_skills = if family == Family::Claude {
+        Vec::new()
+    } else {
         let env = cfg.harnesses.get(harness).map(|p| p.env.clone()).unwrap_or_default();
         crate::agent_tools::skill_index::for_new_session(remote_origin, &env)
-    } else {
-        Vec::new()
     };
-    let text = first_turn_text(family, &switches, &skills);
-    match cmux_skills_text(&cmux_skills) {
+    session_text(family, &switches, &skills, &cmux_skills)
+}
+
+/// The first-turn text from the guidance, the person's skills and cmux's skill index. cmux's
+/// index never depends on [`Switches`].
+pub fn session_text(
+    family: Family,
+    switches: &Switches,
+    skills: &[UserSkill],
+    cmux_skills: &[UserSkill],
+) -> Option<String> {
+    let text = first_turn_text(family, switches, skills);
+    match cmux_skills_text(cmux_skills) {
         Some(index) => Some(match text {
             Some(text) => format!("{text}\n\n{index}"),
             None => index,
