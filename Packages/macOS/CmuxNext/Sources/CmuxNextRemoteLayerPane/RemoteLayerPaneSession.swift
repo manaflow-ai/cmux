@@ -64,6 +64,9 @@ public final class RemoteLayerPaneSession {
     /// The helper posted a notification (`title`, `body`): the app posts it as `cmux notify` does, on the tab. Never
     /// called for a build in Preview (``preview``).
     public var onNotify: ((_ title: String, _ body: String) -> Void)?
+    /// The helper asked to open a web link (`link.open`): the link, whether its tab opens in the background, and the
+    /// pane's view, the place it was clicked.
+    var onOpenLink: ((URL, Bool, NSView) -> Void)?
     /// A helper started or was reached, and its code is an app (``RemoteLayerHelperHandle/app``): its icon is the tab's.
     public var onApp: ((String) -> Void)?
     /// The person pressed Add or Show Once on the pane of a refused start (``Phase/blocked``): the app asks them on the
@@ -307,6 +310,11 @@ public final class RemoteLayerPaneSession {
         case .accessRequest(let request): access.onRequest?(request)
         case .badge(let badge): setBadge(badge.count)
         case .notify(let note): notified(note)
+        case .openLink(let link):
+            // Only a web link, opened as a link clicked in this pane opens; any other scheme is skipped.
+            // SECURITY: a build in Preview opens none. The person's clicks never reach it, so any link it sends is its
+            // own doing (as with `notify`, RemoteLayerPaneSession+Badge.swift).
+            if preview == nil, let url = link.webURL { onOpenLink?(url, link.background ?? false, view) }
         case .error(let report):
             lastError = report.message
             view.showError(report.message)

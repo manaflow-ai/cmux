@@ -42,9 +42,10 @@ Must work with multi-select."
   A device build gets the group only when its profile grants it (`scripts/sign_device_app.py`
   `with_share_group`); without it the sheet says "Sharing isn't available in this build".
 - Distribution (TestFlight, TestFlightStaging, AppStore, Beta): `CMUX_MOBILE_SHARE_EXTENSION = NO`,
-  so the extension is built unsigned and removed from the app (`project.yml`, the app's "Share
-  extension" post-build script). `testflight-build.sh` checks exactly the two notification
-  extensions, so these builds are unchanged.
+  so the extension is built unsigned and never embedded (`project.yml`, the app target's
+  `EXCLUDED_SOURCE_FILE_NAMES`). `testflight-build.sh` checks exactly the two notification
+  extensions, so these builds are unchanged. Deleting the embedded appex in a build script instead
+  breaks `xcodebuild archive`; `tests/test_ios_embedded_extensions.py` refuses it.
 
 ### To ship it in cmux (com.cmux.app) and cmux INTERNAL
 
