@@ -49,8 +49,8 @@ struct ToolDetailTests {
         #expect(cards.map { [$0.minX, $0.maxX, $0.minY, $0.maxY] } == [[30, 784, 98, 202], [30, 784, 238, 272]])
         #expect(slices.contains(CGRect(x: 30, y: 149, width: 754, height: 1)))
         // Copy is at the heading's end, and always there.
-        let copy = try #require(blocks.compactMap { block in block.laid.controls.first { $0.action == "copy" }?.rect.offsetBy(dx: 0, dy: block.top) }.first)
-        #expect(copy == CGRect(x: 760, y: 210, width: 24, height: 24))
+        let copies = blocks.flatMap { block in block.laid.controls.filter { $0.action == "copy" }.map { $0.rect.offsetBy(dx: 0, dy: block.top) } }
+        #expect(copies == [CGRect(x: 760, y: 210, width: 24, height: 24)])
         #expect(blocks.flatMap(\.laid.icons).contains { $0.name == MacAgentPaneMarks.icon("action.copy") && $0.isDrawn(hovered: false) })
     }
 

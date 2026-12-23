@@ -101,6 +101,15 @@ struct RichCopy {
                 guard !words.isEmpty else { continue }
                 lines.append(words)
                 node = .words(Self.nest([Piece(text: words, style: [], link: nil)][...], []), own: leaf.own)
+            case .hit:
+                let words = String(String.UnicodeScalarView(String(decoding: item.text[leaf.start..<leaf.end], as: UTF8.self).unicodeScalars.prefix(end ?? .max).dropFirst(start)))
+                lines.append(words)
+                if range.count == 1, alone { inline = [.literal(words)]; return }
+                if let last = drawn.last, case .words(let before, let own) = last.node {
+                    drawn[drawn.count - 1].node = .words(before + [.literal("\n" + words)], own: own)
+                    continue
+                }
+                node = .words([.literal(words)], own: leaf.own)
             case .paragraph, .heading, .note:
                 var pieces = self.pieces(leaf.runs, at: leaf.start, start, end)
                 lines.append(pieces.map(\.text).joined())

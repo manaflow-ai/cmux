@@ -168,7 +168,11 @@ final class AgentPaneMetalPageInkAsk {
     }
 
     private static func uncoloured(_ line: Block, in item: TranscriptItem) -> Place? {
-        if line.kind == .diffLine { return item.ink == nil && !item.text.isEmpty ? Place(id: item.id, at: "", length: item.text.count) : nil }
+        if line.kind == .diffLine {
+            // A read's lines are the page's `peek`, no patch it could find by this: they keep the app's own colours.
+            guard item.ink == nil, !item.text.isEmpty, !MacAgentPanePresenter.editFlags(item).contains("r") else { return nil }
+            return Place(id: item.id, at: "", length: item.text.count)
+        }
         guard let leaf = item.leaf(of: line), let card = leaf.code, !card.plain, card.ink == nil else { return nil }
         return Place(id: item.id, at: card.place, length: leaf.end - leaf.start)
     }

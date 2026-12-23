@@ -24,6 +24,27 @@ public indirect enum PageBlock: Equatable, Sendable {
     case paste(String, from: String?)
     /// What a prompt was sent with that has no place among its words.
     case strip(PageBand)
+    /// One file of what a search found, and its lines.
+    case hits(PageHits)
+    /// The lines a read found.
+    case peek(PagePeek)
+}
+
+/// A file of what a search found (`hits`): `t` is its name with the folders the files do not share. `opens`: a click opens it.
+public struct PageHits: Codable, Equatable, Sendable {
+    public struct Line: Codable, Equatable, Sendable { public var n: Int?, t: String }
+    public var icon: String, t: String, path: String
+    public var opens: Bool?
+    /// How many matches it has, when the search only counted.
+    public var count: Int?
+    public var lines: [Line]
+}
+
+/// The lines a read found (`peek`): `code`, whose first line is the file's `from`; `range` says which they are.
+public struct PagePeek: Codable, Equatable, Sendable {
+    public var icon: String, t: String, path: String
+    public var opens: Bool?
+    public var range: String, from: Int, code: String
 }
 
 /// A wrapping row of what a prompt was sent with (`MetalBand`). `look`: which of the page's rows it is (``RichStrip/Look``).
@@ -214,6 +235,8 @@ extension PageBlock: Codable {
         case "f": self = .notes(try from.decode([PageNote].self, forKey: .items))
         case "w": self = .typed(try from.decode(PageWords.self, forKey: .i))
         case "strip": self = .strip(try PageBand(from: decoder))
+        case "hits": self = .hits(try PageHits(from: decoder))
+        case "peek": self = .peek(try PagePeek(from: decoder))
         case "paste": self = .paste(try from.decode(String.self, forKey: .t), from: try from.decodeIfPresent(String.self, forKey: .label))
         default: throw DecodingError.dataCorruptedError(forKey: .b, in: from, debugDescription: "no block is \(kind)")
         }
@@ -240,6 +263,8 @@ extension PageBlock: Codable {
         case .notes(let items): try to.encode("f", forKey: .b); try to.encode(items, forKey: .items)
         case .typed(let words): try to.encode("w", forKey: .b); try to.encode(words, forKey: .i)
         case .strip(let band): try to.encode("strip", forKey: .b); try band.encode(to: encoder)
+        case .hits(let hits): try to.encode("hits", forKey: .b); try hits.encode(to: encoder)
+        case .peek(let peek): try to.encode("peek", forKey: .b); try peek.encode(to: encoder)
         case .paste(let text, let from):
             try to.encode("paste", forKey: .b)
             try to.encodeIfPresent(from, forKey: .label)

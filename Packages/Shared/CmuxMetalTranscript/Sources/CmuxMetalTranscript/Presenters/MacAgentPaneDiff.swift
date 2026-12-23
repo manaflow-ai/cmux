@@ -13,7 +13,7 @@ import Foundation
 /// The card's title carries what its blocks cannot see (a block is laid out with only its own line), unit-separated:
 /// the words of its row, `+N`, `-M`, the flags (`f`: the reader folded the file to its row; `w`: its lines wrap; `c`: it
 /// goes on in the card of the row above it; `j`: another file follows it there; `l`: another is over it there, and a line between them; `s`: it never folds; `i`: it is one of a
-/// group's; `n`: it has no Wrap lines), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
+/// group's; `n`: it has no Wrap lines; `r`: it is no edit but the lines a read found, its `+N` which they are; `o`: its name opens it), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
 /// no line.
 extension MacAgentPanePresenter {
     private static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
@@ -28,6 +28,10 @@ extension MacAgentPanePresenter {
 
     /// The card's file: its title's path, else (a whole item) its patch's `---` line.
     static func editPath(_ item: TranscriptItem) -> String { editField(item, 5) ?? diffPath(item.text) }
+
+    /// What a read found is in the edit's card with room of its own (FileResultCard.css `.cv-filepeek`): lines 20 tall, 8 over the
+    /// first, their numbers 12 in and 8 before the code.
+    enum Peek { static let line: CGFloat = 20, over: CGFloat = 8, numbers: CGFloat = 12, after: CGFloat = 8, icon: CGFloat = 20 }
 
     /// The file row and its rules under an opened card's `head` px head at `top`; `height` is where the lines start.
     func editFileRow(_ item: TranscriptItem, top: CGFloat, head: CGFloat, col: Column, context: BlockLayoutContext)
@@ -51,12 +55,12 @@ extension MacAgentPanePresenter {
                                            lineHeight: .page(20), wrap: false)
         }
         // A file under its own line (`s`) never folds and opens nowhere: no chevron, no Open in Changes.
-        let plain = flags.contains("s"), wraps = !flags.contains("n")
-        var added = laid(parts.count > 1 ? String(parts[1]) : "", .diffAddCount)
+        let plain = flags.contains("s"), wraps = !flags.contains("n"), read = flags.contains("r"), icon = read ? Peek.icon : 0
+        var added = laid(parts.count > 1 ? String(parts[1]) : "", read ? .muted : .diffAddCount)
         var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
         let fit = Self.fileRowFit(name: laid(name, .codeText).maxLineWidth,
-                                  counts: added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain, wraps: wraps)
-        let nameLeft = frame.left + (plain ? 12 : 28)
+                                  counts: icon + added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain, wraps: wraps)
+        let nameLeft = frame.left + (plain ? 12 : 28) + icon
         let text = ellipsized(name, font: row, color: MacColor.codeText.index, left: nameLeft, top: top + head + 6,
                               width: fit.name, context: context)
         added.offset(dx: nameLeft + fit.name + 8, dy: 0)
@@ -76,9 +80,16 @@ extension MacAgentPanePresenter {
         let last = frame.right - (plain ? 6 : 32)
         let buttons: [(x: CGFloat, size: CGFloat, icon: String, action: String, label: String, color: MacColor)] = [
             (last - fit.button * 1.5, 16, "text.wrap", "wrap-diff", "Wrap lines", flags.contains("w") ? .text : .codeActions),
-            (last - fit.button / 2, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
+            (last - fit.button / 2, 16, "action.copy", read ? "block:0:copy" : "copy-diff", read ? "Copy" : "Copy diff", .codeActions),
             (frame.right - 19, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
         ]
+        if read {
+            icons.append(PlacedIcon(rect: CGRect(x: frame.left + 12, y: mid - 8, width: 16, height: 16), name: MacAgentPaneMarks.icon(Self.editField(item, 7) ?? "file"),
+                                    color: MacColor.muted.index))
+            if flags.contains("o") {
+                controls.append(PlacedControl(rect: CGRect(x: frame.left + 12, y: mid - 10, width: icon + fit.name, height: 20), action: "block:0:open", label: path))
+            }
+        }
         for button in buttons.prefix(plain ? 2 : 3).dropFirst(wraps ? 0 : 1) {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
             icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
@@ -147,6 +158,7 @@ extension MacAgentPanePresenter {
     private func diffGutter(_ item: TranscriptItem, edit: Int) -> (width: CGFloat, numbered: Bool) {
         let numbers = (Self.editField(item, 4) ?? "").split(separator: " ").compactMap { Int($0) }
         guard let digits = numbers.first, !numbers.dropFirst().contains(edit) else { return (6, false) }
+        if Self.editFlags(item).contains("r") { return (Peek.numbers + CGFloat(digits) * codeAdvance + Peek.after, true) }
         return (CGFloat(3 + max(4, digits)) * codeAdvance + 2, true)
     }
 
@@ -164,8 +176,8 @@ extension MacAgentPanePresenter {
         case .code:
             let columns = Int((column(context.width).proseWidth - 24) / 7.23)
             let rows = flags.contains("w") ? TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0, columns: max(20, columns)) : 1
-            return Double(rows) * 18 + foot
-        case .hunk: return (line.number > 0 ? 24 : 0) + foot
+            return Double(rows) * (flags.contains("r") ? Double(Peek.line) : 18) + foot
+        case .hunk: return (flags.contains("r") ? Double(Peek.over) : line.number > 0 ? 24 : 0) + foot
         case .file: return line.number > 0 && card || last ? max(foot, card ? lane : 0) : 0
         case .empty: return card ? 30 + (last ? foot - lane : 0) : foot
         }
@@ -188,8 +200,9 @@ extension MacAgentPanePresenter {
             text.glyphs += glyphs
             return finish(text, height: whole, rects: rects, sideways: sideways)
         }
-        let lane = Self.diffLane(flags)
+        let lane = Self.diffLane(flags), read = flags.contains("r")
         switch line.kind {
+        case .hunk where read: return laid(nil, height: Peek.over + (last ? lane : 0))
         case .file: return laid(nil, height: line.number > 0 || last ? lane : 0)
         case .hunk:
             guard line.number > 0 else { return laid(nil, height: last ? lane : 0) }
@@ -224,9 +237,9 @@ extension MacAgentPanePresenter {
         }
         builder.setTabs(every: Self.hanging(code))
         // `[data-line]`: a character of padding on each side; a line that wraps starts one further in and hangs two under itself.
-        let inset = wraps ? 2 * codeAdvance : codeAdvance
+        let inset = wraps ? 2 * codeAdvance : read ? 0 : codeAdvance, high = read ? Peek.line : 18
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + inset, top: 0,
-                                           width: frame.right - left - inset - codeAdvance, lineHeight: .page(18), wrap: wraps,
+                                           width: frame.right - left - inset - codeAdvance, lineHeight: .page(high), wrap: wraps,
                                            hanging: wraps ? Self.hanging(code) : 0)
         let box = wraps ? nil : diffBox(text, left: left, right: frame.right, gutter: gutter.width, last: last, scrolls: true)
         var rects = diffTint(mark, frame: frame, gutter: gutter.width, height: text.bottom)
@@ -236,8 +249,9 @@ extension MacAgentPanePresenter {
             let string = String(line.number)
             var builder = DisplayBuilder()
             builder.append(string, font: code, color: (mark == UInt8(ascii: "+") ? MacColor.diffAddText : mark == UInt8(ascii: "-") ? .diffDeleteText : .muted).index)
-            number = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left - 2 - codeAdvance * CGFloat(1 + string.utf8.count), top: 0,
-                                             width: 1000, lineHeight: .page(18), wrap: false).glyphs
+            let end = read ? left - Peek.after : left - 2 - codeAdvance
+            number = TextLayoutEngine.layout(builder, fonts: context.fonts, left: end - codeAdvance * CGFloat(string.utf8.count), top: 0,
+                                             width: 1000, lineHeight: .page(high), wrap: false).glyphs
         }
         return laid(text, height: text.bottom + (last ? lane : 0), rects: rects, glyphs: number, sideways: box)
     }

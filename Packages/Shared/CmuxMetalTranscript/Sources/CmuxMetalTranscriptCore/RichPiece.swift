@@ -59,12 +59,17 @@ public struct RichStrip: Sendable, Equatable {
     public init(_ look: Look, _ pieces: [RichPiece], over: Bool) { self.look = look; self.pieces = pieces; self.over = over }
 }
 
-/// A long prompt shows its first lines until it is opened. Whether it is long is the presenter's to measure.
+/// A long prompt, or a long list of what a search found, shows its first lines until it is opened. Whether a prompt is long is the
+/// presenter's to measure.
 public struct RichFold: Sendable, Equatable {
     /// The words of the line under it, closed and open.
     public var more: String, less: String
     public var open: Bool
-    /// Its text is only the start of its words: it is folded however little room it takes.
+    /// It is folded however little room it takes: its text is only the start of its words, or its host says so.
     public var cut: Bool
-    public init(more: String, less: String, open: Bool, cut: Bool = false) { self.more = more; self.less = less; self.open = open; self.cut = cut }
+    /// How many of its leaves show; nil: as much as its presenter has room for.
+    public var rows: Int?
+    public init(more: String, less: String, open: Bool, cut: Bool = false, rows: Int? = nil) {
+        self.more = more; self.less = less; self.open = open; self.cut = cut; self.rows = rows
+    }
 }

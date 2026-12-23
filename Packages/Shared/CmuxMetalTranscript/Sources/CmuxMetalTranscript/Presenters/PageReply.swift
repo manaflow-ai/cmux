@@ -111,8 +111,8 @@ private extension PageBlock {
     var isCard: Bool { if case .code = self { true } else { false } }
     var isList: Bool { if case .list = self { true } else { false } }
     var isMath: Bool { if case .math = self { true } else { false } }
-    /// Words of a prompt as typed or pasted, in no Markdown, or what stands under them.
-    var isLiteral: Bool { switch self { case .typed, .paste, .strip: true; default: false } }
+    /// Words of a prompt as typed or pasted, in no Markdown, or what stands under them; and what a search or a read found.
+    var isLiteral: Bool { switch self { case .typed, .paste, .strip, .hits, .peek: true; default: false } }
     /// A `<p>`: words, or a row of pictures.
     var isParagraph: Bool { switch self { case .paragraph, .pictures: true; default: false } }
     /// Its own margins in an argument, whatever it is in; none where it keeps a message's.
@@ -120,7 +120,7 @@ private extension PageBlock {
         switch self {
         case .paragraph, .pictures, .list, .quote: (0, 4)
         case .heading: (8, 4)
-        case .rule, .table, .code, .math, .notes, .typed, .paste, .strip: (0, 0)
+        case .rule, .table, .code, .math, .notes, .typed, .paste, .strip, .hits, .peek: (0, 0)
         }
     }
 }
@@ -204,7 +204,7 @@ private struct PageLeaves {
         case .table: (over, under) = (6.5, 14)
         case .code: (over, under) = (0, 19)
         case .math: (over, under) = (last?.isParagraph == true ? 12 : last?.isMath == true ? -1 : 0, 13.5)
-        case .notes, .typed, .paste, .strip: (over, under) = (0, 0)
+        case .notes, .typed, .paste, .strip, .hits, .peek: (over, under) = (0, 0)
         }
         return (over, parent == .quote && next == nil ? 0 : under)
     }
@@ -257,8 +257,27 @@ private struct PageLeaves {
             room(picks ? 4 : 6)
             emit(.strip(strip), left: left)
             if picks { text.leaves[text.leaves.count - 1].tail += 4 }
+        case .hits(let hits): self.hits(hits, at: place)
+        // A read's card is a patch's (its host makes it one); its code as a message has it.
+        case .peek(let peek): emit(.code(RichCode(tag: "", label: nil, plain: true, place: place)), left: left) { $1 += Array(peek.code.utf8) }
         }
         margin(margins.under)
+    }
+
+    /// A file of a search, 2 under what is over it, and its lines, each a leaf.
+    private mutating func hits(_ hits: PageHits, at place: String) {
+        let press = hits.opens == true ? "block:\(place):open" : nil
+        room(2)
+        emit(.hit(RichHit(icon: MacAgentPaneMarks.icon(hits.icon), count: hits.count.map(String.init), press: press, title: hits.path)), left: 0) { $1 += Self.oneLine(hits.t) }
+        for (index, line) in hits.lines.enumerated() {
+            let number = line.n.map(String.init), title = number.map { "\(hits.path):\($0)" } ?? hits.path
+            emit(.hit(RichHit(number: number, press: press.map { "\($0):\(index)" }, title: title)), left: 0) { $1 += Self.oneLine(line.t) }
+        }
+    }
+
+    /// Words on a line that does not wrap (`white-space: nowrap`): any room between two is one space, and there is none at the ends.
+    private static func oneLine(_ words: String) -> [UInt8] {
+        Array(words.utf8.split { $0 == 0x20 || (0x09 ... 0x0D).contains($0) }.joined(separator: [0x20]))
     }
 
     /// Words as typed (pre-wrap): a leaf for every two thousand bytes or so, each to the end of a line.

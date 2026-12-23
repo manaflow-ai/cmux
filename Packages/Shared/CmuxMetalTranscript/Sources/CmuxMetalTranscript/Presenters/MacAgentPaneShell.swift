@@ -201,6 +201,7 @@ extension MacAgentPanePresenter {
             let file = MacAgentPaneMarks.isFile(item), frame = Self.diffFrame(item, col: col)
             if file ? frame.shared || Self.editFlags(item).contains("f") : detail == .normal && MacAgentPaneMarks.isEdit(item) { return nil }
             guard Self.isLongDiff(item.text) else { return nil }
+            if Self.editFlags(item).contains("r") { rule.height = Double(8 * Peek.line + Peek.over) }
             rule.left = Double(file ? frame.left : col.left)
             rule.under = Double(file ? Self.diffLane(Self.editFlags(item)) : SidewaysBox.Thumb.code.lane)
             rule.foot = file ? rule.under + Double(frame.below) : 16
@@ -208,6 +209,7 @@ extension MacAgentPanePresenter {
         }
         let page = MacAgentPanePageRow(item)
         guard page?.thought != true else { return nil }
+        if let page, page.kind == .found { return foundBox(item, page, context: context) }
         if let page, page.kind == .field { return fieldRule(page, col: col) }
         let (shell, button) = MacAgentPaneMarks.output(item), frame = Self.outputFrame(shell: shell, wraps: button, boxed: false, col: col)
         // Its thumb: 4 px with 2 clear on each side, at the right of the box.

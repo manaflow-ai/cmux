@@ -50,7 +50,9 @@ extension MacAgentPanePresenter {
             guard last || leaf.endsWords && (block.kind != .codeLine || block.flags.contains(.lastInGroup)) else {
                 return laid.with(height: laid.height, under: [bubble(to: laid.height)], glyphs: date)
             }
-            let row = foldRow(fold, top: laid.height, foot: under, left: words, bubble: left..<(left + textWidth + 2 * Bubble.pad.width), context: context)
+            // All of the bubble's foot is the row's target.
+            let row = moreRow(fold, action: "toggle", in: CGRect(x: left, y: laid.height, width: textWidth + 2 * Bubble.pad.width, height: Bubble.more + under),
+                              left: words, line: 20, context: context)
             let bottom = laid.height + Bubble.more + under
             return laid.with(height: bottom, under: [bubble(to: bottom)], glyphs: date + row.glyphs, controls: row.controls)
         }
@@ -76,20 +78,6 @@ extension MacAgentPanePresenter {
     private static func mostWords(_ col: Column) -> CGFloat { (col.right - col.left) * Bubble.share - 2 * Bubble.pad.width }
 
     // MARK: Fold
-
-    /// Show more, or Show less (ExpandRow.tsx, `.cv-user__more`): 12 px and muted on a 20 px line. All of the bubble's foot is its
-    /// target (`foot`: its padding, when nothing stands under the row); under the pointer the words alone go to full ink on a tint.
-    private func foldRow(_ fold: RichFold, top: CGFloat, foot: CGFloat, left: CGFloat, bubble: Range<CGFloat>, context: BlockLayoutContext) -> DrawnPieces {
-        let font = faces.captions.regular, label = fold.open ? fold.less : fold.more, width = ceil(Self.lineWidth(label, font))
-        var drawn = DrawnPieces()
-        drawn.glyphs = ellipsized(label, font: font, color: MacColor.muted.index, left: left, top: top + 6, width: width + 1, line: 20, context: context).glyphs
-        var control = PlacedControl(rect: CGRect(x: bubble.lowerBound, y: top, width: bubble.upperBound - bubble.lowerBound, height: Bubble.more + foot),
-                                    action: "toggle", label: label, radius: 4, hover: MacColor.controlHover.index, pressed: MacColor.controlHover.index,
-                                    hoverInk: MacColor.text.index)
-        control.plate = CGRect(x: left - 8, y: top + 4, width: width + 16, height: 24)
-        drawn.controls = [control]
-        return drawn
-    }
 
     /// Whether a prompt's words are taller than a folded one shows.
     func promptOverflows(_ item: TranscriptItem, context: BlockLayoutContext) -> Bool {

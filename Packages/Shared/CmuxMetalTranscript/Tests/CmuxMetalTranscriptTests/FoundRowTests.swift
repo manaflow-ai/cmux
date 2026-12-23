@@ -1,0 +1,101 @@
+#if os(macOS)
+import AppKit
+@testable import CmuxMetalTranscript
+@testable import CmuxMetalTranscriptCore
+import Testing
+
+/// What a file search found is listed as React's card lists it (FileResultCard.css `.cv-filematches`): the counts, then each file
+/// and its lines. Before, the app drew the search's raw output.
+@MainActor @Suite("What a search found")
+struct FoundRowTests {
+    /// A search's row under its call's line, 2 under it.
+    static func item(_ md: String, label: String = "4 matches · 2 files", fold: RichFold? = nil) throws -> TranscriptItem {
+        var page = MacAgentPanePageRow(kind: .found)
+        page.label = label
+        let reply = try JSONDecoder().decode(PageReply.self, from: Data(md.utf8))
+        var item = TranscriptItem(id: "found", role: .assistant, kind: .tool, title: MacAgentPaneMarks.roomed(page.title, 2) + MacAgentPaneMarks.open, rich: reply.rich)
+        item.fold = fold
+        return item
+    }
+
+    static func view(_ item: TranscriptItem) throws -> MetalTranscriptNSView {
+        try PageLineTests.view([PageLineTests.line("line", "Searched for oak", open: true), item, PageLineTests.line("next", "Read")])
+    }
+
+    /// Its rows, by their tops from the row's own.
+    static func rows(_ view: MetalTranscriptNSView) -> [(top: CGFloat, block: LaidBlock)] {
+        let rows = ToolDetailTests.blocks(view, item: 1), top = rows.first?.top ?? 0
+        return rows.map { (top: $0.top - top, block: $0.laid) }
+    }
+
+    /// The room it takes, to the next row.
+    static func height(_ view: MetalTranscriptNSView) throws -> CGFloat {
+        try #require(ToolDetailTests.blocks(view, item: 2).first).top - #require(ToolDetailTests.blocks(view, item: 1).first).top
+    }
+
+    static let two = #"[{"b":"hits","icon":"file","t":"beds/north.md","path":"/garden/beds/north.md","opens":true,"lines":[{"n":3,"t":"\toak,  by the gate"},{"n":1204,"t":"oak"}]},{"b":"hits","icon":"file","t":"gone.txt","path":"/garden/gone.txt","count":7,"lines":[]}]"#
+
+    @Test func aFileStandsOverItsLines() throws {
+        let view = try Self.view(try Self.item(Self.two)), rows = Self.rows(view)
+        #expect(rows.map(\.block.text) == ["4 matches · 2 files", "beds/north.md", "oak, by the gate", "oak", "gone.txt"])
+        // 2 under the line, the counts 14 tall; 2 over each file, 24 tall; a line 20; 8 under the last.
+        #expect(rows.map(\.top) == [0, 16, 42, 62, 82])
+        #expect(try Self.height(view) == 116)
+        let first = rows[1].block, icon = try #require(first.icons.first)
+        #expect(icon.name == MacAgentPaneMarks.icon("file") && icon.rect == CGRect(x: 30, y: 6, width: 16, height: 16) && first.lines.first?.origin.x == 54)
+        // A number ends where the icon does, and moves its line on when it is wider.
+        #expect(rows[2].block.lines.first?.origin.x == 54 && (rows[3].block.lines.first?.origin.x ?? 0) > 54)
+        #expect(rows[4].block.glyphs.contains { $0.color == MacColor.muted.index })
+    }
+
+    /// Only a file the host has opens, at the line pressed.
+    @Test func aFileThatOpensIsAButton() throws {
+        let rows = Self.rows(try Self.view(try Self.item(Self.two)))
+        #expect(rows.map { $0.block.controls.map(\.action) } == [[], ["block:0:open"], ["block:0:open:0"], ["block:0:open:1"], []])
+        #expect(rows[1].block.controls.first?.rect == CGRect(x: 30, y: 2, width: 754, height: 24) && rows[2].block.controls.first?.label == "/garden/beds/north.md:3")
+    }
+
+    /// A line longer than the column is cut to it, however long it is.
+    @Test func aLongLineIsCut() throws {
+        let line = String(repeating: "oak and elm ", count: 20_000)
+        let rows = Self.rows(try Self.view(try Self.item(#"[{"b":"hits","icon":"file","t":"min.js","path":"/min.js","count":12,"lines":[{"n":1,"t":"\#(line)"}]}]"#)))
+        let cut = try #require(rows.last).block
+        let end = try #require(cut.lines.first.map { $0.origin.x + CTLineGetTypographicBounds($0.line, nil, nil, nil) })
+        #expect(cut.text.hasSuffix("\u{2026}") && cut.lines.count == 1 && end > 700 && end <= 784.5 && cut.height == 28)
+    }
+
+    /// Of a long one the first rows show, the last going clear, over Show all; opened, all of it over Show less.
+    @Test func aLongSearchShowsItsFirstRows() throws {
+        let files = (1...5).map { file in
+            #"{"b":"hits","icon":"file","t":"bed-\#(file).md","path":"/bed-\#(file).md","lines":[\#((1...4).map { #"{"n":\#($0),"t":"oak \#($0)"}"# }.joined(separator: ","))]}"#
+        }
+        let md = "[" + files.joined(separator: ",") + "]"
+        func fold(_ open: Bool) -> RichFold { RichFold(more: "Show all 5 files", less: "Show less", open: open, cut: true, rows: 16) }
+        let view = try Self.view(try Self.item(md, fold: fold(false)))
+        // Sixteen rows are three files with their lines, and the fourth's name.
+        let shown = CGFloat(14 + 3 * (2 + 24 + 80) + 26)
+        let box = try #require(view.surface.viewport.frame().blocks.flatMap(\.bands).first)
+        #expect(box.bottom - box.top == Double(shown) && box.fadeBottom == 32 && box.fadesAll)
+        #expect(try Self.height(view) == 2 + shown + 2 + 24 + 8)
+        let last = try #require(Self.rows(view).last).block
+        #expect(last.controls.map(\.action) == ["unfold"] && last.controls.first?.label == "Show all 5 files")
+        let opened = try Self.view(try Self.item(md, fold: fold(true)))
+        #expect(opened.surface.viewport.frame().blocks.allSatisfy(\.bands.isEmpty))
+        #expect(try Self.height(opened) == CGFloat(2 + 14 + 5 * 106 + 2 + 24 + 8))
+        #expect(Self.rows(opened).last?.block.controls.map(\.label) == ["Show less"])
+    }
+
+    /// A copy has the names and the lines as they read, one under the other.
+    @Test func aCopyListsWhatWasFound() throws {
+        let view = try Self.view(try Self.item(Self.two))
+        #expect(try RichCopyTests.copy(of: view, from: "beds/north.md", to: "gone.txt").plain == "beds/north.md\noak, by the gate\noak\ngone.txt")
+    }
+
+    /// The page's kept rows read back as they were sent.
+    @Test func whatWasFoundIsKept() throws {
+        let read = #"{"b":"peek","icon":"file.code","t":"beds.ts","path":"/garden/beds.ts","opens":true,"range":"Lines 11–13","from":11,"code":"const beds = 4;"}"#
+        let blocks = try JSONDecoder().decode([PageBlock].self, from: Data((Self.two.dropLast() + "," + read + "]").utf8))
+        #expect(try JSONDecoder().decode([PageBlock].self, from: JSONEncoder().encode(blocks)) == blocks && blocks.count == 3)
+    }
+}
+#endif

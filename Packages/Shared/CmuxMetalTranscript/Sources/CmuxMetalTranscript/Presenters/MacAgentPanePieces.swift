@@ -192,8 +192,16 @@ extension MacAgentPanePresenter {
         var placed = PlacedPicture(src: picture.src, frame: rect, radius: Piece.radius, outline: MacColor.pieceOutline.index, sized: true)
         placed.fills = true
         let play = min(32, max(20, rect.height * 0.4)), mark = CGRect(x: rect.midX - play / 2, y: rect.midY - play / 2, width: play, height: play)
-        placed.over = [.rect(PlacedRect(rect: mark, color: MacColor.bubble.index, radius: Float(play / 2))),
+        if let word = picture.word {
+            // Nothing here plays it: it says so over the whole tile (`.cv-user__video-unplayable`).
+            let width = min(rect.width - 16, Self.lineWidth(word, pieceFaces.row))
+            placed.over = [.rect(PlacedRect(rect: rect, color: MacColor.scrim.index, radius: Float(Piece.radius))),
+                           .glyphs(ellipsized(word, font: pieceFaces.row, color: MacColor.scrimInk.index, left: rect.midX - width / 2, top: rect.midY - 7.5, width: width + 0.5,
+                                              line: 15, context: context).glyphs)]
+        } else {
+            placed.over = [.rect(PlacedRect(rect: mark, color: MacColor.bubble.index, radius: Float(play / 2))),
                        .icon(PlacedIcon(rect: CGRect(x: rect.midX - 7, y: rect.midY - 8, width: 16, height: 16), name: MacAgentPaneMarks.icon("media.play"), color: MacColor.text.index))]
+        }
         if let time, !time.isEmpty {
             let width = Self.lineWidth(time, pieceFaces.time) + 8, label = CGRect(x: rect.maxX - 6 - width, y: rect.maxY - 6 - 16.8, width: width, height: 16.8)
             if !label.intersects(mark), label.minX >= rect.minX {
@@ -205,8 +213,7 @@ extension MacAgentPanePresenter {
         drawn.pictures.append(placed)
         badge(picture.badge, in: CGRect(x: rect.maxX - 22, y: rect.minY + 6, width: 16, height: 16), into: &drawn)
         guard let press = picture.press else { return }
-        let name = [picture.alt, time ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
-        drawn.controls.append(PlacedControl(rect: rect, action: press, label: name.isEmpty ? "Video" : name, radius: Float(Piece.radius)))
+        drawn.controls.append(PlacedControl(rect: rect, action: press, label: picture.alt.isEmpty ? "Video" : picture.alt, radius: Float(Piece.radius)))
     }
 
     /// The plate of a file or a pick.

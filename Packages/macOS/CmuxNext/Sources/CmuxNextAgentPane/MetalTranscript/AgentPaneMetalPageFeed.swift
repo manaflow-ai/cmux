@@ -145,6 +145,7 @@ actor AgentPaneMetalPageFeed {
             if let icon = row.icon { icons.insert(icon) }
             for button in row.buttons ?? [] { if let icon = button.icon { icons.insert(icon) } }
             if let rich = row.rich { icons.formUnion(MacAgentPaneMarks.packIcons(in: rich)) }
+            if case .peek(let peek)? = row.md?.blocks.first { icons.insert(peek.icon) }
         }
     }
 
@@ -157,6 +158,12 @@ actor AgentPaneMetalPageFeed {
     /// not follow.
     func wrap(_ id: String, card: Int) {
         let ops = list.wrap(id, card: card)
+        if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
+    }
+
+    /// Show all, or Show less, on search `id`: the app's own too.
+    func unfold(_ id: String) {
+        let ops = list.unfold(id)
         if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
     }
 }

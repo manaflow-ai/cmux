@@ -18,6 +18,8 @@ public struct RichLeaf: Sendable, Equatable {
         case pictures([RichPicture])
         /// What a prompt was sent with, apart from its words. It has no text.
         case strip(RichStrip)
+        /// One row of what a search found.
+        case hit(RichHit)
         /// One of the notes at a reply's end. `first`: with the section's line over it.
         case note(first: Bool)
     }
@@ -282,7 +284,7 @@ extension BlockScanner {
             case .note: add(.listItem, flags: .ordered)
             case .heading(let level): add(.heading, meta: level)
             case .rule: add(.rule)
-            case .pictures, .strip: add(.paragraph)
+            case .pictures, .strip, .hit: add(.paragraph)
             case .table: add(.table)
             case .code(let code):
                 let language = CodeLanguage(tag: ArraySlice(Array(code.tag.utf8))).rawValue

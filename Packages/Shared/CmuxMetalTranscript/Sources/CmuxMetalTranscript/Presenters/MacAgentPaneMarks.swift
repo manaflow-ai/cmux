@@ -74,6 +74,7 @@ public enum MacAgentPaneMarks {
             read(leaf.runs)
             for case .paste in leaf.marks.map(\.kind) { icons.insert("agent.bot") }
             if case .strip(let strip) = leaf.kind { strip.pieces.forEach { see($0) } }
+            if case .hit(let hit) = leaf.kind { add(hit.icon) }
             if case .table(let table) = leaf.kind { for row in table.rows { row.forEach(read) } }
         }
         return icons

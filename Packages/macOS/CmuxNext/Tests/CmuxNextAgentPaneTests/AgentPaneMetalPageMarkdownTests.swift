@@ -34,7 +34,7 @@ struct AgentPaneMetalPageMarkdownTests {
         if let words = value as? String { return [words] }
         if let list = value as? [Any] { return list.flatMap(words) }
         guard let object = value as? [String: Any] else { return [] }
-        if let words = object["t"] as? String { return [words, object["after"] as? String ?? ""] }
+        if let words = object["t"] as? String { return [words, object["after"] as? String ?? "", object["range"] as? String ?? ""] + ["code", "lines"].flatMap { object[$0].map(Self.words) ?? [] } }
         return ["i", "c", "items", "head", "rows", "code"].flatMap { object[$0].map(words) ?? [] }
     }
 
@@ -52,7 +52,7 @@ struct AgentPaneMetalPageMarkdownTests {
     // MARK: What it draws
 
     /// Every row the page can send draws all its words, its chips' actions and its links' addresses.
-    @Test(.timeLimit(.minutes(1)), arguments: ["blocks", "spans", "nested", "others", "prompts"])
+    @Test(.timeLimit(.minutes(1)), arguments: ["blocks", "spans", "nested", "others", "prompts", "found"])
     func everyReadingDrawsItsWordsAndItsActions(_ part: String) async throws {
         let cases = try #require(try Self.fixture()[part] as? [[String: Any]])
         try #require(!cases.isEmpty)

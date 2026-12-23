@@ -12,6 +12,7 @@ import Foundation
 /// | `prompt`, `text`, `body` | `.text`: the bubble (its `date` over it), a reply's Markdown, an opened message's words |
 /// | `line`, `head`, `live`, `note` | `.tool` titled ``MacAgentPanePageRow``; an opened line's text is its output |
 /// | `field`, `result` | `.tool` titled ``MacAgentPanePageRow``: one argument of an opened call, what it returned |
+/// | `found` | `.tool` titled ``MacAgentPanePageRow``, a leaf for each file and line; a read's lines a `.diff` that changes none |
 /// | `diff`, `edit` | `.diff`: one file's patch in a card, an edited-files card's head |
 /// | `error`, `received`, `footer`, `end` | `.tool` titled as a card |
 nonisolated struct AgentPaneMetalPageItem {
@@ -35,7 +36,7 @@ nonisolated struct AgentPaneMetalPageItem {
             case .line, .live, .received, .body, .note: self = .line
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
-            case .field, .result: self = .detail
+            case .field, .result, .found: self = .detail
             case .footer: self = .footer
             case .error: self = .error
             case .end: self = .none
@@ -48,6 +49,8 @@ nonisolated struct AgentPaneMetalPageItem {
     /// Its code cards the reader wraps, by where their fences open, or by their leaves (``PageReply``). Kept on this side: the
     /// page's own row is not drawn.
     let wrapped: Set<Int>
+    /// The reader pressed its Show all: a `found`'s, which is the app's own too.
+    var unfolded = false
 
     var item: TranscriptItem {
         switch row.k {
@@ -57,6 +60,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case .body: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.message, cards: Array(wrapped)))
         case .line, .head, .live, .note: return words
         case .field, .result: return detail
+        case .found: return found
         case .diff: return file
         case .edit: return edits
         case .error: return tool(card(["error", sentence, actions, row.text ?? "", Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : ""]))
@@ -129,6 +133,28 @@ nonisolated struct AgentPaneMetalPageItem {
         let title = MacAgentPaneMarks.roomed(page.title, room, runs: (row.run ?? []).map(Self.plain)) + MacAgentPaneMarks.open
         if let md = row.md { return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, rich: PageReply(md.blocks, field: true).rich) }
         return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, text: Array((row.text ?? "").utf8))
+    }
+
+    // MARK: What was found
+
+    /// What a search found: its counts, then each file with its lines. What a read found is a file's card.
+    private var found: TranscriptItem {
+        if case .peek(let peek)? = row.md?.blocks.first { return self.peek(peek) }
+        var page = MacAgentPanePageRow(kind: .found)
+        page.label = row.label ?? ""
+        let title = MacAgentPaneMarks.roomed(page.title, room, runs: (row.run ?? []).map(Self.plain)) + MacAgentPaneMarks.open
+        var item = TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, rich: row.md?.rich ?? RichText())
+        item.fold = row.fold.map { RichFold(more: $0.more, less: $0.less, open: unfolded, cut: true, rows: $0.rows) }
+        return item
+    }
+
+    /// A read's lines as a patch that changes none of them, numbered from where the read began.
+    private func peek(_ peek: PagePeek) -> TranscriptItem {
+        let lines = peek.code.split(separator: "\n", omittingEmptySubsequences: false), last = peek.from + lines.count - 1
+        let patch = "@@ -\(peek.from),\(lines.count) +\(peek.from),\(lines.count) @@\n" + lines.map { " " + $0 }.joined(separator: "\n")
+        let fields = [peek.t, peek.range, "", peek.opens == true ? "snro" : "snr", MacAgentPanePresenter.numbers(digits: String(last).count, bare: []), peek.path, "-", peek.icon]
+        let title = MacAgentPaneMarks.roomed(MacAgentPaneMarks.file + fields.map(Self.plain).joined(separator: MacAgentPaneMarks.field), room, runs: (row.run ?? []).map(Self.plain))
+        return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title + MacAgentPaneMarks.open, string: patch)
     }
 
     // MARK: Edits
@@ -229,7 +255,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case (.live, .text), (.live, .prompt): -8
         case (.live, .line), (.live, .file), (.live, .detail), (.live, .card): 8
         // An opened call's cards stand 2 under its line, and 8 apart, which the one over keeps.
-        case (.field, .line), (.result, .line): 2
+        case (.field, .line), (.result, .line), (.found, .line): 2
         default: 0
         }
     }

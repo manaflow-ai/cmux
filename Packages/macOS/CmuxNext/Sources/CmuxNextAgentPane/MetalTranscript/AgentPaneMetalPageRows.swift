@@ -300,6 +300,10 @@ final class AgentPaneMetalPageRows {
             Task { await feed?.wrap(item, card: card) } // task-owner: one press; its change is an update
             return
         }
+        if verb == "unfold" {
+            Task { await feed?.unfold(item) } // task-owner: one press; its change is an update
+            return
+        }
         let own = { [weak side] in if let side { AgentPaneMetalControls(pane: pane, view: side.view, feed: nil).run(action, item: item) } }
         switch verb {
         case "copy-code", "copy-shell", "copy-diff": own()

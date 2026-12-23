@@ -8,7 +8,7 @@ import Foundation
 /// shortened, its folds are applied, and the order is the transcript's.
 nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case prompt, text, line, diff, field, result, head, live, edit, error, received, body, footer, note, end
+        case prompt, text, line, diff, field, result, found, head, live, edit, error, received, body, footer, note, end
     }
 
     struct Clock: Codable, Equatable, Sendable {
@@ -27,11 +27,13 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     }
 
     /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
-    /// `text` is only the start of its words until it is open.
+    /// `text` is only the start of its words until it is open. Of a `found`: `rows` of it show until the reader opens it, which
+    /// the page is not told.
     struct Fold: Codable, Equatable, Sendable {
         var more: String
         var less: String
         var head: Bool?
+        var rows: Int?
     }
 
     var id: String

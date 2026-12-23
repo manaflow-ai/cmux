@@ -16,6 +16,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         case note, date
         /// One argument of an opened call, and what the call returned (MacAgentPaneToolDetail).
         case field, result
+        /// What a file search found (MacAgentPaneFound).
+        case found
     }
 
     /// Words around a time counted from `base` (ms since 1970), not drawn before it counts `from` ms.

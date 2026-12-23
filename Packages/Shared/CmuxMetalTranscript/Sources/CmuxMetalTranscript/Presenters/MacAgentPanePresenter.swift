@@ -188,7 +188,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case .toolLine where MacAgentPaneMarks.isCard(item), .toolMore where MacAgentPaneMarks.isCard(item):
             return opened(item) ? detailsLine(block, item: item, col: col, context: context) : Self.empty
         case _ where item.kind == .tool:
-            if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldLine(block, item: item, page: page, col: col, context: context) }
+            let page = MacAgentPanePageRow(item)
+            if page?.kind == .found { return foundLine(block, item: item, col: col, context: context) }
+            if let page, page.kind == .field { return fieldLine(block, item: item, page: page, col: col, context: context) }
             return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine where MacAgentPaneMarks.isFile(item) || detail == .normal && MacAgentPaneMarks.isEdit(item):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty
@@ -208,7 +210,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
-        if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result {
+        if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result || page.kind == .found {
+            if page.kind == .found { return estimateFound(block, item: item, page: page, context: context) }
             return estimateDetail(block, item: item, page: page, context: context)
         }
         if let leaf = item.leaf(of: block) {

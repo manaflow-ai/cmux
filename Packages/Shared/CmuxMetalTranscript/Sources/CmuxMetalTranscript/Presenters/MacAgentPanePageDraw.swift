@@ -15,6 +15,7 @@ extension MacAgentPanePresenter {
         case .date: dateRow(page.label, top: top, col: col, context: context)
         case .field: fieldTop(item, page, top: top, col: col, context: context)
         case .result: resultTop(item, page, top: top, col: col, context: context)
+        case .found: foundTop(page, top: top, col: col, context: context)
         }
     }
 

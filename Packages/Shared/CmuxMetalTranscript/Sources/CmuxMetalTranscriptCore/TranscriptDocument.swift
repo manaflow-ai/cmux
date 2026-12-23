@@ -317,7 +317,7 @@ public final class TranscriptDocument {
         guard let first = range.first(where: isWords), let last = range.last(where: isWords) else { return nil }
         var context = context(for: blocks[first])
         var known = folds[item.id].flatMap { $0.length == item.text.count ? $0 : nil } ?? (length: item.text.count, long: 0, short: .infinity)
-        if context.width > known.long, context.width < known.short {
+        if !fold.cut, context.width > known.long, context.width < known.short {
             if presenter.overflowsBox(item, lines: range.count, context: context) { known.long = context.width } else { known.short = context.width }
             folds[item.id] = known
         }
