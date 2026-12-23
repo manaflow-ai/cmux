@@ -20,8 +20,9 @@ public struct TerminalOutputQueue: Sendable {
         case hostGridOwner(String?)
     }
 
-    /// The rows a piece can add to a terminal of `columns`: its line feeds, and the rows its long lines
-    /// wrap to. (Moves of the cursor are not followed: a redraw of a live area counts its rows, and adds none.)
+    /// The rows a piece can add to a terminal of `columns`: its line feeds, the rows its long lines wrap to,
+    /// and the scrolls it asks for (`ESC D`, `ESC E`, `CSI n S`). (Moves of the cursor are not followed: a
+    /// redraw of a live area counts its rows, and adds none.)
     public struct RowLimit: Equatable, Sendable {
         public var columns: Int
         /// The piece ends after this many.
@@ -40,19 +41,32 @@ public struct TerminalOutputQueue: Sendable {
         func bytes(in chunks: [Data], from offset: Int, limit: Int) -> Int {
             enum Escape { case none, began, sequence, string, stringEnd }
             var taken = 0, rows = 0, cells = 0, escape = Escape.none, end: Int?
-            for (number, chunk) in chunks.enumerated() {
-                for index in (chunk.startIndex + (number == 0 ? offset : 0))..<chunk.endIndex {
+            // The number in a sequence of digits alone (nil: it has other parameters).
+            var number: Int? = 0
+            for (position, chunk) in chunks.enumerated() {
+                for index in (chunk.startIndex + (position == 0 ? offset : 0))..<chunk.endIndex {
                     let byte = chunk[index]
                     taken += 1
                     switch escape {
-                    case .began: escape = byte == 0x5B ? .sequence : [0x5D, 0x50, 0x58, 0x5E, 0x5F].contains(byte) ? .string : .none
-                    case .sequence: if (0x40...0x7E).contains(byte) { escape = .none }
+                    case .began:
+                        escape = byte == 0x5B ? .sequence : [0x5D, 0x50, 0x58, 0x5E, 0x5F].contains(byte) ? .string : .none
+                        number = 0
+                        if byte == 0x44 { rows += 1 } else if byte == 0x45 { (rows, cells) = (rows + 1, 0) }
+                    case .sequence:
+                        if (0x30...0x39).contains(byte) {
+                            number = number.map { min(9999, $0 * 10 + Int(byte - 0x30)) }
+                        } else if (0x40...0x7E).contains(byte) {
+                            if byte == 0x53, let number { rows += max(1, number) }
+                            escape = .none
+                        } else {
+                            number = nil
+                        }
                     case .string: if byte == 0x07 { escape = .none } else if byte == 0x1B { escape = .stringEnd }
                     case .stringEnd: escape = .none
                     case .none:
                         switch byte {
                         case 0x1B: escape = .began
-                        case 0x0A: (rows, cells) = (rows + 1, 0)
+                        case 0x0A...0x0C: (rows, cells) = (rows + 1, 0)
                         case 0x0D: cells = 0
                         case 0x20..<0x7F, 0xC0...:
                             // (Two cells from U+3000 on: near enough for text and emoji.)
@@ -63,7 +77,7 @@ public struct TerminalOutputQueue: Sendable {
                         }
                     }
                     if rows >= most, end == nil { end = taken }
-                    if let end, number > 0 || rows > mostInOneChunk { return end }
+                    if let end, position > 0 || rows > mostInOneChunk { return end }
                     if taken >= limit { return end ?? limit }
                 }
                 // (The first chunk went whole, and has as many rows as a piece may.)

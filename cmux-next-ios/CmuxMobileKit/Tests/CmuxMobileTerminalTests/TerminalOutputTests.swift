@@ -37,6 +37,15 @@ import Testing
         #expect(out == expected)
         #expect(frames == 25)
         #expect(queue.pendingBytes == 0)
+        // Near the end of the page a frame's piece is bounded by the rows it adds as well, whichever way it adds them.
+        for (scroll, rows) in [("row\r\n", 1), ("\u{1B}D", 1), ("\u{1B}E", 1), ("\u{1B}[4S", 4)] {
+            let limit = TerminalOutputQueue.RowLimit(columns: 80, most: 16, mostInOneChunk: 48)
+            queue.append(Data(String(repeating: scroll, count: 200).utf8))
+            while case .bytes(let batch)? = queue.next(budget: 4096, rows: limit) {
+                #expect(batch.count / scroll.utf8.count * rows <= 48, "one piece of \(scroll.debugDescription)")
+            }
+            #expect(queue.isEmpty)
+        }
     }
 
     @Test func alternateScreenSwitchWaitsForTheBytesBeforeIt() {
