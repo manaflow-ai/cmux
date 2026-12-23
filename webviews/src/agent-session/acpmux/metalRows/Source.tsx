@@ -25,7 +25,7 @@ import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow"
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
 import { AppCharts } from "./AppCharts";
-import { AppEdit } from "./AppEdit";
+import { AppEdit, AppTimeline } from "./AppEdit";
 import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
@@ -155,8 +155,8 @@ export default function Source(props: SourceProps) {
   );
   const { promptImage } = useContext(TurnActionsContext);
   useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
-  const { edit, box, editing } = useEditing(rows);
-  const env = useMetalEnv(props, pictures, clips, charts, edit, box);
+  const { lay, box, editing } = useEditing(rows);
+  const env = useMetalEnv(props, pictures, clips, charts, lay, box);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -225,9 +225,9 @@ export default function Source(props: SourceProps) {
         const copied = () => void postNative(METAL_ROWS_OP, { copied: { id, action, word: t("code.copied") } });
         const did = (words && pressWords(action, source.words(id))) || source.press(id, action, from);
         if (did instanceof Promise) void did.then((took) => took && copied());
-        else if (did && did !== true) pressCaptured(did, action, hosts.get(did.capture), copied, from);
+        else if (did && did !== true) pressCaptured(did, action, hosts.get(did.capture), copied, lay, from);
       }),
-    [source, hosts, words, pressWords, t],
+    [source, hosts, words, pressWords, lay, t],
   );
   const rightClick = useRightClick(source, pictures);
   useEffect(() => onMetalMenu(rightClick), [rightClick]);
@@ -277,7 +277,8 @@ export default function Source(props: SourceProps) {
           />
         ))}
       </PromptMarksSession.Provider>
-      {editing && <AppEdit key={editing.row.id} {...editing} />}
+      {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}
+      {editing?.kind === "timeline" && <AppTimeline key={editing.id} {...editing} />}
       <AppNotes source={source} sessionId={sessionId} />
       <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />
       {playing && (
@@ -306,7 +307,7 @@ function useMetalEnv(
   pictures: Pictures,
   clips: Clips,
   charts: Charts,
-  edit: MetalEnv["edit"],
+  lay: MetalEnv["lay"],
   box: EditBox | undefined,
 ): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
@@ -364,7 +365,7 @@ function useMetalEnv(
       unread,
       wraps,
       fork,
-      edit,
+      lay,
       recordOf: recordsOf(client),
       now: Date.now,
     }),
@@ -384,7 +385,7 @@ function useMetalEnv(
       unread,
       wraps,
       fork,
-      edit,
+      lay,
       client,
     ],
   );

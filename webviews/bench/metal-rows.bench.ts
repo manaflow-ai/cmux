@@ -38,7 +38,7 @@ const base: MetalEnv = {
   turnOpen: () => false,
   toggleTurn: () => {},
   fork: undefined,
-  edit: undefined,
+  lay: () => {},
   unread: undefined,
   actions: {
     turns: { edits: undefined, turns: new Map(), forks: "any" },

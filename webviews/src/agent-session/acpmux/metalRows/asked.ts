@@ -41,7 +41,7 @@ export type NoteAt = {
 /** A press on the transcript beside the open comment's editor: on the mark of comment `id`, on a reply, or elsewhere. */
 export type NoteAside = { on: "reply" | "mark" | "other"; id?: string };
 
-/** The box the app left in the place of prompt `id`'s bubble: its left, top and width, in page px. */
+/** The box the app left in row `id` (`editing`): its left, top and width, in page px. */
 export type EditingAt = { id: string; x: number; y: number; w: number };
 
 const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
@@ -122,7 +122,7 @@ export const onMetalMenu = (run: (asked: MenuAsk) => void): (() => void) =>
     if (typeof id === "string") run({ id, at: text(at), press: text(press), selected: text(selected) });
   });
 
-/// The place of the box the app left for the editor of a prompt, after each frame that moved it; undefined while the app has
+/// The place of the box the app left, after each frame that moved it; undefined while the app has
 /// not its row.
 export const onMetalEditing = (run: (at: EditingAt | undefined) => void): (() => void) =>
   onAsk(({ editing }) => {

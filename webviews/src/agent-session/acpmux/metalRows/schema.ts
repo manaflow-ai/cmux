@@ -191,7 +191,8 @@ export type MetalRow = {
   date?: string;
   /** Of a `head`: what came since the reader looked begins with it. Its rule is in the accent, and this is at its end. */
   news?: MetalNews;
-  /** A `prompt` is open for typing: in its bubble's place is an empty box `h` tall, which the page's own editor stands over. */
+  /** An empty box `h` tall, which the page lays something of its own over: of a `prompt`, in its bubble's place, the editor of its
+   * words; of a `note` under a footer, the turn's Timeline. There is one at a time. */
   editing?: { h: number };
   /** A `note` or an `error` under a prompt's bubble, at its right edge: how it was sent, its Send now, or why it was not. */
   trailing?: true;

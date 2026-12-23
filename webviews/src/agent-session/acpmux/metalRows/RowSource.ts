@@ -499,6 +499,9 @@ export class RowSource {
             parts: [{ capture: row.id, row, whole: true }],
             press: new Map(),
           });
+    const { editing } = env.actions;
+    if (editing?.kind === "timeline" && editing.of === row.id)
+      drawn.parts.push({ id: editing.id, v: 0, k: "note", above: 0, editing: { h: editing.h } });
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
     const scope = this.scopeAt(at);
