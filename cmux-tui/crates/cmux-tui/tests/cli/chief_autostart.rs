@@ -398,6 +398,20 @@ fn chief_shutdown_stops_a_restarted_brain_and_the_session_daemon() {
 }
 
 #[test]
+fn cmux_next_login_chief_shutdown_fails_when_the_app_cannot_be_inhibited() {
+    let sandbox = Sandbox::new("chief-shutdown-unwritable-marker");
+    let home = sandbox.isolated();
+    // A directory in place of the file fails even under a privileged CI user.
+    // The previous CLI printed the error but returned success on an idle home.
+    fs::create_dir_all(home.join("state/shutdown")).unwrap();
+    let result = sandbox.chief(&["shutdown", "--chief-home", home.to_str().unwrap()]);
+    assert_eq!(result.status.code(), Some(1), "{}", stderr_of(&result));
+    assert!(stderr_of(&result).contains("state/shutdown"));
+    assert_eq!(brain_starts(&home), 0);
+    assert!(sockets(&sandbox.dir).is_empty());
+}
+
+#[test]
 fn chief_shutdown_tells_the_app_until_the_next_chief_starts_it() {
     // The app (ChiefBrainWatch) does not start a brain again while
     // `state/shutdown` is there; the next `cmux chief` starts it and

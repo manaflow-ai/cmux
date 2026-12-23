@@ -119,6 +119,26 @@ fn c_abi_cloud_launch_local_preserves_selection_and_fetch_boundary() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+// The app uses the C entry point. A stale or missing op must never be
+// mistaken for a successful login comparison by the caller.
+#[test]
+fn cmux_next_login_handoff_through_the_app_abi() {
+    use serde_json::json;
+
+    let op = "outlived_login";
+    let cases = golden::cases("handoff.json");
+    let mut checked = 0;
+    for case in cases.iter().filter(|case| case["op"] == op) {
+        assert_eq!(call(op, &case["request"]), Ok(case["expect"].clone()), "{}", case["name"]);
+        checked += 1;
+    }
+    assert!(checked >= 7);
+    for bad in [json!(-1), json!(4294967296_u64), json!("100023"), json!(true)] {
+        let request = json!({"app": 100838, "owner": bad});
+        assert_eq!(call(op, &request), Err(CMUX_DAEMON_LAUNCH_ERR_INVALID));
+    }
+}
+
 #[test]
 fn c_abi_every_vector_through_the_call() {
     for file in golden::OP_FILES {
