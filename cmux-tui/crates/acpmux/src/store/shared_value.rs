@@ -84,6 +84,11 @@ impl SharedValue {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    #[cfg(test)]
+    pub(crate) fn downgrade(&self) -> Weak<Value> {
+        Arc::downgrade(&self.0)
+    }
+
     /// Detach an array only when an element actually needs an edit.
     pub(crate) fn update_matching(
         &mut self,
@@ -118,6 +123,11 @@ impl SharedRows {
     /// Whether both are the one copy.
     pub(crate) fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn downgrade(&self) -> Weak<Vec<ToolRow>> {
+        Arc::downgrade(&self.0)
     }
 }
 

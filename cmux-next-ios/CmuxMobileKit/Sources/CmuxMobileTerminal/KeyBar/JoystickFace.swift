@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import SwiftUI
+import UIKit
 
 extension JoystickDirection {
     var heading: JoystickHeading {
@@ -22,9 +23,24 @@ struct JoystickPose: Equatable {
     var thumbFloats = false
 }
 
+/// The joystick's fills that are not `.primary`, as light-or-dark colors (`JoystickInk`). The dark
+/// values are the ones the knob always drew on the dark row; the light ones are for a light terminal
+/// theme, where the row's glass is light (`TerminalViewController.applyDockInterfaceStyle`) and a
+/// white thumb was white on white (Aziz, 2026-12-22).
+enum JoystickInk {
+    /// The dot or cap under the finger: the key labels' ink, white on dark glass, near black on light.
+    static let thumb = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.9) : UIColor(white: 0, alpha: 0.78) }
+    /// A mark drawn on the thumb (the dragged thumb's arrow, the dial's notch): the thumb's opposite.
+    static let onThumb = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.6) : UIColor(white: 1, alpha: 0.9) }
+    /// The thumb's hairline edge.
+    static let thumbEdge = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.16) : UIColor(white: 1, alpha: 0.3) }
+    /// The wash over the circle while it drives the cursor.
+    static let driveWash = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.15) : UIColor(white: 0, alpha: 0.08) }
+}
+
 /// The marks inside the joystick's 28 pt glass circle, one look per `JoystickLook`. Ink is
 /// `.primary` like the key caps' labels, so the marks follow the row's light or dark glass; thumbs
-/// and caps are white with a hairline edge so they read on both.
+/// are `JoystickInk.thumb`, the same ink as a filled dot.
 struct JoystickFace: View {
     let look: JoystickLook
     let pose: JoystickPose
@@ -88,7 +104,7 @@ struct JoystickFace: View {
             ZStack {
                 JoystickThumb(diameter: 17)
                 Capsule()
-                    .fill(Color.black.opacity(0.55))
+                    .fill(Color(uiColor: JoystickInk.onThumb))
                     .frame(width: 1.6, height: 5)
                     .offset(y: -4.6)
             }
@@ -178,16 +194,16 @@ struct JoystickFace: View {
     }
 }
 
-/// The white dot or cap that rides under the finger.
+/// The dot or cap that rides under the finger: white on the dark row, dark on the light one.
 struct JoystickThumb: View {
     let diameter: CGFloat
-    /// A hairline edge so a white thumb reads on light glass.
+    /// A hairline edge around the thumb.
     var edge = true
 
     var body: some View {
         Circle()
-            .fill(Color.white.opacity(0.9))
-            .overlay(Circle().strokeBorder(Color.black.opacity(edge ? 0.16 : 0), lineWidth: 0.5))
+            .fill(Color(uiColor: JoystickInk.thumb))
+            .overlay(Circle().strokeBorder(Color(uiColor: JoystickInk.thumbEdge).opacity(edge ? 1 : 0), lineWidth: 0.5))
             .frame(width: diameter, height: diameter)
     }
 }

@@ -7,12 +7,7 @@ import Foundation
 /// ErrorNormalizer().template("took 512 ms for /Users/a/x.json") // "took <n> ms for <path>"
 /// ```
 public struct ErrorNormalizer {
-    private let rules: [(NSRegularExpression, String)]
-    private let maxBytes: Int
-
-    /// Makes a normalizer.
-    /// - Parameter maxBytes: Most UTF-8 bytes of a template.
-    public init(maxBytes: Int = 1024) {
+    private static let rules: [(NSRegularExpression, String)] = {
         let patterns: [(String, String)] = [
             (#"\x1b\[[0-9;]*[A-Za-z]"#, ""),
             (#"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"#, "<time>"),
@@ -28,16 +23,23 @@ public struct ErrorNormalizer {
             (#"\s+"#, " "),
         ]
         // Constant patterns (ErrorJournalTests); one that failed to compile is skipped, not a crash.
-        rules = patterns.compactMap { pattern, replacement in
+        return patterns.compactMap { pattern, replacement in
             (try? NSRegularExpression(pattern: pattern)).map { ($0, replacement) }
         }
+    }()
+
+    private let maxBytes: Int
+
+    /// Makes a normalizer.
+    /// - Parameter maxBytes: Most UTF-8 bytes of a template.
+    public init(maxBytes: Int = 1024) {
         self.maxBytes = maxBytes
     }
 
     /// Returns the template of `message`.
     public func template(_ message: String) -> String {
         var text = message
-        for (rule, replacement) in rules {
+        for (rule, replacement) in Self.rules {
             text = rule.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
                                                  withTemplate: replacement)
         }
