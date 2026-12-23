@@ -1,4 +1,4 @@
-public import CmuxNextBridge
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextLayout
 
@@ -13,12 +13,12 @@ extension LayoutHandleMap {
     /// (``PaneNotReady``), and a size that goes back with no word looks like a lost press. A value with no handle at
     /// all (its pane or split went away) says nothing: no pane is opening.
     public func gestureSizeValues(_ values: [LayoutIntent.SizeValue],
-                                  noticeOn daemon: DaemonService) -> [SetLayoutSizesRequest.Value]? {
+                                  noticeOn daemon: any PaneNotReadyNoticeSink) -> [SetLayoutSizesRequest.Value]? {
         if let wire = sizeValues(values) { return wire }
         for case let .width(_, anyPane, _) in values {
             guard let handle = panes[anyPane], ProvisionalPane.isStandIn(handle) else { continue }
             let command = values.count == 1 ? SetColumnWidthRequest.command : SetLayoutSizesRequest.command
-            daemon.showPaneNotReady(PaneNotReady(command: command, reference: "pane=\(handle.rawValue)"))
+            daemon.showPaneNotReady(command: command, reference: "pane=\(handle.rawValue)")
             break
         }
         return nil

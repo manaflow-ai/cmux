@@ -13,6 +13,7 @@
 // another, and the page around the grid is never blanked: a render error in one tile draws only that
 // tile's "unavailable" card, and one in the grid itself draws no grid, so the composer, the other
 // tiles and an extension's room over the composer (`tabs.newTabApp`) stay (error boundaries below).
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SceneRenderer } from "../../../apps/scene/SceneRenderer";
 import { observeTileVisibility } from "../../../apps/scene/widgetVisibility";
@@ -284,11 +285,10 @@ function useMeters(
       void owner.meters().then((rows) => {
         if (live) setMeters(new Map(rows.map((row) => [row.instance, row])));
       });
-    read();
-    const timer = setInterval(read, METER_MS);
+    const stop = startVisibleInterval(read, METER_MS, { immediate: true });
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
   }, [owner, editing, shape]);
   return meters;

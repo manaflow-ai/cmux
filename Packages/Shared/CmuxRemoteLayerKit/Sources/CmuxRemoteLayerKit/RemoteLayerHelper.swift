@@ -38,6 +38,8 @@ public final class RemoteLayerHelper {
     /// called once per surface, never for a process-only hello.
     public typealias Factory = @MainActor (RemoteLayerMessage.SurfaceOpen, RemoteLayerCmux) -> RemoteLayerSurface
     private let makeSurface: Factory?
+    /// The run loop passes and timer all its panes share.
+    let frameClock = RemoteLayerFrameClock()
     private lazy var legacy = RemoteLayerSurface(view: view)
     private(set) var surfaces: [String: RemoteLayerSurface] = [:]
     private var channel: RemoteLayerMainChannel?
@@ -66,10 +68,15 @@ public final class RemoteLayerHelper {
     public var onPicture: (() -> CGImage?)? { didSet { legacy.onPicture = onPicture } }
     public var backgroundColor: NSColor? { didSet { legacy.backgroundColor = backgroundColor } }
     public private(set) var title: String?
+    /// Whether the connected cmux opens this app's web links (`hello.links`): false with an older cmux and while
+    /// disconnected, when ``open(_:background:)`` opens them itself (RemoteLayerHelper+Links.swift).
+    var cmuxOpensLinks = false
+    /// Opens a link outside cmux: the default browser, or the app for the URL's scheme. Tests replace it.
+    var openOutside: @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
 
     public convenience init(name: String, view: NSView) {
         self.init(name: name, view: view, makeSurface: nil)
-        _ = legacy
+        legacy.linkHelper = self
     }
 
     public convenience init(name: String, makeSurface: @escaping Factory) {
@@ -215,6 +222,7 @@ public final class RemoteLayerHelper {
 
     private func disconnected() {
         channel = nil
+        cmuxOpensLinks = false
         isActive = false
         isIdle = false
         cmux.disconnected()
@@ -263,6 +271,7 @@ public final class RemoteLayerHelper {
         switch message {
         case .hello(let hello):
             cmux.apply(hello.cmux)
+            cmuxOpensLinks = hello.links == true
             isActive = hello.active
             if makeSurface == nil { NSApp.appearance = NSAppearance(named: hello.appearance.dark ? .darkAqua : .aqua) }
             if makeSurface == nil { legacy.handle(message); theme = legacy.theme }
@@ -275,6 +284,7 @@ public final class RemoteLayerHelper {
             guard let makeSurface, surfaces[open.id] == nil else { return }
             let surface = makeSurface(open, cmux)
             surfaces[open.id] = surface
+            surface.linkHelper = self
             if let title, surface.title == nil { surface.setTitle(title) }
             if badge > 0, surface.badge == 0 { surface.setBadge(badge) }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
@@ -314,6 +324,12 @@ public final class RemoteLayerHelper {
                 theme = legacy.theme
             }
         }
+    }
+
+    /// The pane a link the app opens belongs to: a one-view helper's pane, else the focused surface, else any open one.
+    var linkSurface: RemoteLayerSurface? {
+        if makeSurface == nil { return legacy }
+        return surfaces.values.first { $0.window.hostFocused } ?? surfaces.values.first
     }
 
     private func close(_ request: RemoteLayerMessage.SurfaceClose) {

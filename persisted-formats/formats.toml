@@ -130,7 +130,7 @@ policy = "rebuild"
 why = "a cache of what the chat tabs read as at the last quit (titles, names, icons), drawn only until acpmux's first watch page and harness reply; another schema is not read and those answers rebuild it, losing one first frame's titles, no work"
 
 [[format]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextHibernation/DormantRecord.swift"
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/DormantRecord.swift"
 const = "recordVersion"
 name = "DormantRecord#recordVersion"
 policy = "rebuild"
@@ -528,3 +528,10 @@ const = "formatVersion"
 name = "NativeBrowserTabsDisk#formatVersion"
 policy = "rebuild"
 why = "the iPhone's memory of the Macs' browser tabs (tabs.sqlite: pages shown, tabs already placed, Macs listed): a database of another version or one that is not a database is deleted and made again, and every Mac is then listed as if for the first time, so its open tabs stay where they are; no work lost"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxListDisk.swift"
+const = "formatVersion"
+name = "AcpmuxListDisk#formatVersion"
+policy = "rebuild"
+why = "a cache of each Mac's chat list as the phone last saw it, drawn until that Mac's acpmux answers; a file of another version is not read (AcpmuxListDisk.load) and the Mac's next list rebuilds it, losing one launch's first frame, no work"

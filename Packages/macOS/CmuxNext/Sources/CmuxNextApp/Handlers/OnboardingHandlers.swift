@@ -123,10 +123,10 @@ enum OnboardingHandlers {
             openSettings: { route in try? services.settingsWindow.show(section: nil, route: route) },
             importClassic: { progress in try await importClassic(services, in: nil, progress: progress)?.opened },
             classicAvailability: {
-                guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual),
-                      reply.available else { return .unavailable }
+                guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual), reply.available else { return .unavailable }
                 return reply.alreadyImported ? .alreadyImported : .available
-            }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() })
+            }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() },
+            prepareBrowserSource: { browser in let access = BrowserFolderAccess(); if await access.awaiting().contains(browser), !(await access.request(browser)) { return .failed(.declined) }; return await access.detect().first(where: { $0.browser == browser }).map(ImportCardsHost.BrowserSourcePreparation.ready) ?? .failed(.sourceGone) })
     }
 
     /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux

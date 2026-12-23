@@ -120,7 +120,7 @@ public final class RemoteLayerSurface {
     func pause(_ paused: Bool) {
         guard paused != drawingPaused else { return }
         drawingPaused = paused
-        stage.isHidden = paused
+        if paused { window.hideKeepingFocus(stage) } else { stage.isHidden = false }
         if paused {
             // The loop's end callback dies with its observer: a menu still open when the pane hides would otherwise
             // leave hover frozen and keys raw after the pane shows again.
@@ -141,7 +141,7 @@ public final class RemoteLayerSurface {
         // After each pass's commit, at most once a refresh of the pane's screen: cmux commits its window then, or the
         // window server would not show this one. The send is a write on this thread; it never wakes the run loop, so it
         // cannot keep it from sleeping.
-        frameSignal = RemoteLayerFrameSignal(interval: { [weak self] in
+        frameSignal = RemoteLayerFrameSignal(clock: linkHelper?.frameClock ?? RemoteLayerFrameClock(), interval: { [weak self] in
             self?.window.screen?.minimumRefreshInterval ?? 1.0 / 120
         }, trace: { [weak self] in RemoteLayerLatencyTrace(pane: self?.sentContext ?? 0) }) { [weak self] in
             guard let self, !self.drawingPaused else { return }
@@ -151,6 +151,12 @@ public final class RemoteLayerSurface {
     }
 
     func send(_ message: RemoteLayerMessage) { emit?(message) }
+
+    /// The helper serving this surface, which sends its links to cmux (``open(_:background:)``); set when it opens.
+    weak var linkHelper: RemoteLayerHelper?
+
+    /// Whether this surface reaches cmux now (a pane is connected and showing it).
+    var isConnected: Bool { emit != nil }
 
     /// The tab's title the helper set last (nil: none, the tab shows ``name``): each pane that connects gets it, so a
     /// title set before ``run()`` or between panes is not lost.

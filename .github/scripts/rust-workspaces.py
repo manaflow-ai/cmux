@@ -333,7 +333,9 @@ class Tree:
             return ["."]
         if listed == ["none"]:
             return []
-        return sorted(set(listed)) if all((self.repo / p).exists() for p in listed) else ["."]
+        return sorted(set(listed)) if all(
+            (p.rstrip("/") in self.tracked or (self.repo / p).exists()) for p in listed
+        ) else ["."]
 
     def owns(self, directory: str, path: str) -> bool:
         """`path` is in `directory`'s tree with no other workspace root in between: a Cargo.toml below it with a

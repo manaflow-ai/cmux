@@ -733,6 +733,84 @@ test("a page started on the last picked machine sends there, and a machine pick 
   }
 });
 
+test("startMachine fallback updates and clears reactively before user interaction, then yields to an explicit pick", async () => {
+  const asks: unknown[][] = [];
+  const cloudPicks: Array<[unknown, string | null | undefined]> = [];
+  const page = (startMachine?: string) => (
+    <NewTabScreen
+      snapshot={noChat([], { peers: ["build-box", "gpu-box"], peerKinds: { "build-box": "ssh", "gpu-box": "ssh" } })}
+      cwd="/Users/you/src/cmux"
+      startCwd="/Users/you/src/cmux"
+      projects={[{ cwd: "/Users/you/src/cmux", label: "cmux" }]}
+      machineName="This Mac"
+      environments
+      {...(startMachine ? { startMachine } : {})}
+      onCloudMachinePicked={(machine, peer) => cloudPicks.push([machine, peer])}
+      onAsk={(...args) => void asks.push(args)}
+      onOpen={() => {}}
+      onSearch={() => {}}
+      onShell={() => {}}
+      onJump={() => {}}
+      onOpenSession={() => {}}
+      onShowAll={() => {}}
+    />
+  );
+  const had = "localStorage" in scope;
+  const before = scope.localStorage;
+  scope.localStorage = dom!.window.localStorage;
+  dom!.window.localStorage.removeItem("cmux.agentPane.lastNewChatPlace");
+  try {
+    // 1. Initial startMachine preselects build-box without polluting localStorage.
+    await act(async () => root!.render(page("build-box")));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("build-box");
+    expect(dom!.window.localStorage.getItem("cmux.agentPane.lastNewChatPlace")).toBeNull();
+    expect(cloudPicks).toEqual([[undefined, null]]);
+
+    // 2. Live _acpmux/peers changes startMachine to gpu-box before user interaction: page updates.
+    await act(async () => root!.render(page("gpu-box")));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+    expect(cloudPicks).toEqual([
+      [undefined, null],
+      [undefined, null],
+    ]);
+
+    // 3. Re-rendering with the same startMachine does not re-trigger onCloudMachinePicked.
+    await act(async () => root!.render(page("gpu-box")));
+    expect(cloudPicks).toHaveLength(2);
+
+    // 4. Clearing defaultMachine or default peer disconnecting clears back to This Mac.
+    await act(async () => root!.render(page(undefined)));
+    expect(container.querySelector(".nt-location")?.textContent).not.toContain("gpu-box");
+    expect(cloudPicks).toEqual([
+      [undefined, null],
+      [undefined, null],
+      [undefined, undefined],
+    ]);
+
+    // 5. Explicit user pick wins unconditionally over later startMachine changes.
+    await openMachines(container.querySelector<HTMLButtonElement>('[data-kind="computer"] button')!);
+    const gpu = [...document.querySelectorAll<HTMLElement>('.acpmux-env-row[data-kind="ssh"]')].find((row) =>
+      row.textContent?.includes("gpu-box"),
+    );
+    expect(gpu).toBeTruthy();
+    await act(async () => gpu!.click());
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+
+    await act(async () => root!.render(page("build-box")));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+    await act(async () => root!.render(page(undefined)));
+    expect(container.querySelector(".nt-location")?.textContent).toContain("gpu-box");
+
+    await typePrompt("run tests");
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+    expect(asks).toHaveLength(1);
+    expect(asks[0]?.[6]).toEqual({ peer: "gpu-box" });
+  } finally {
+    if (had) scope.localStorage = before;
+    else delete scope.localStorage;
+  }
+});
+
 test.each(["", "Implement a todo list"])("Return without a harness opens setup for typed draft %j", async (draft) => {
   let opened = 0;
   const searches: string[] = [];

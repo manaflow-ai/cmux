@@ -12,6 +12,19 @@
 // Reduce Motion setting change. `warmMotionTokens` reads a node's tokens at a quiet moment (an idle
 // callback, after a frame), so the first send after a load or a theme change reads none either.
 
+const MOTION_ROOT_ATTRIBUTES = [
+  "style",
+  "class",
+  "data-agent-motion",
+  "data-cmux-motion",
+  "data-chat-motion",
+  "data-reduced-motion",
+  "data-send-pop",
+  "data-send-rise",
+  "data-send-entrance",
+  "data-theme",
+];
+
 type Kept = { epoch: number; key: string; value: string };
 
 const epochs = new WeakMap<Document, { epoch: number }>();
@@ -34,7 +47,7 @@ function epochOf(doc: Document): { epoch: number } | undefined {
     scheduleRewarm(view);
   };
   const observer = new Observer(bump);
-  observer.observe(doc.documentElement, { attributes: true });
+  observer.observe(doc.documentElement, { attributes: true, attributeFilter: MOTION_ROOT_ATTRIBUTES });
   if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true });
   view.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", bump);
   epochs.set(doc, state);

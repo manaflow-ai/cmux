@@ -322,6 +322,7 @@ Several comparisons still need more than the linked tests cover.
 | `list-refresh-wheel-only` | GE-08 | `WorkspacePullRefreshDeviceTest#heldPullShowsOneBareWheelThenRestoresTheFirstRow WorkspacePullRefreshDeviceTest#shortCancelledPullRestoresListWithoutArming` |
 | `mac-folder-access` | SE-08 | `WorkspaceFoldersDeviceTest#firstUseShowsProtectedAndHiddenItems SettingsAccountTest#folderExceptionsAlwaysOverrideGlobalPermission WorkspaceFoldersDeviceTest#deniedAccessKeepsTypedPathWithoutBrowsing` |
 | `mac-offline-reasons` | WS-01 | `WorkspaceMacStartTest#reasonFromPresenceSelectsSpecificOfflineCopyWithoutGuessingSleep IdentityPresenceWireTest#asleepOverridesAnOpenSocketAndLastSeenTakesPriority IdentityPresenceWireTest#standbyOnlyKeepsAnOfflineReasonWhenRelevant` |
+| `mac-file-page-localhost` | BR-01 | `BrowserDeviceTest#localhostAccessRequiresConsentForTheShownPort BrowserFileTest#rejectsOtherHostsAndAmbiguousPaths` |
 | `mac-file-page-whole` | BR-01 | `BrowserFileTest#handlesOldAndNewHeadersAndSplitUnicode BrowserFileTest#rejectsOtherHostsAndAmbiguousPaths BrowserFileTest#requiresExactlyThePromisedUtf8Bytes` |
 | `mac-start-from-phone` | WS-04 | `WorkspaceMacStartTest#wakeOnlyForStandbyAndOnlyPresenceConfirmsSuccess WorkspaceMacStartWireTest#wakeMatchesThePairedIdentityProofAndIosVector` |
 | `new-message-bar-on-keyboard` | CH-03 | `ChiefHomeDeviceTest#newMessageBarStaysAboveKeyboard` |
@@ -378,6 +379,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-keybar-customize` | TE-05 | `TerminalKeysDeviceTest#customKeysCanBeAddedAndRemoved SettingsCatalogTest#keyBarRecoversFromMissingOrStalePreferencesAndPreservesOrder` |
 | `terminal-keyboard-fullscreen-app` | TE-07 | `TerminalSizeDeviceTest#keyboardFitsTheFullscreenAppAndPreservesTheShellGrid` |
 | `terminal-keyboard-toggle-composer` | TE-04 | `TerminalKeysDeviceTest#keyboardTogglePreservesField` |
+| `terminal-knob-light-theme` | TE-06 | Missing |
 | `terminal-loading-cover-above-composer` | TE-01 | `TerminalDeviceTest#loadingCoverEndsAboveComposer` |
 | `terminal-new-tab-attaches` | TE-01 | `TerminalProtocolTest#newTabBecomesAttachableOnlyWhenListed` |
 | `terminal-open-no-false-shell-ended` | TE-01 | `TerminalProtocolTest#aParkedShellCanStartWhenShown` |

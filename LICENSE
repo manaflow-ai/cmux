@@ -20,6 +20,10 @@ production use, including self-hosting:
   cmux-tui/relays/cloudflare-do/
   backend/
 
+The SDK for helper apps, Packages/Shared/CmuxRemoteLayerKit/, is licensed under
+the MIT License (SPDX: MIT), not the GPL. It is also published, with the full
+MIT text, at https://github.com/manaflow-ai/cmux-customization-sdk.
+
 The macOS app, iOS app, CLI, cmux-tui, and all other directories remain under
 the license that this file or their own notices state.
 

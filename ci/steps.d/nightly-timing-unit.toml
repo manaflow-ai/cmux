@@ -1,0 +1,27 @@
+# nightly-sim.yml recorded-duration nightly timing model unit suite:
+# runs tests/test_nightly_timing.py directly in the step-table linux job.
+[step.nightly-timing-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite over scripts/ci/nightly_timing.py with synthetic graphs/histories; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Nightly timing model unit tests"
+about = "run tests/test_nightly_timing.py from nightly-sim.yml"
+needs = []
+inputs = [
+  "ci/steps.d/nightly-timing-unit.toml",
+  "scripts/ci/_vendor/**",
+  "scripts/ci/nightly_timing.py",
+  "tests/test_nightly_timing.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_nightly_timing.py
+"""

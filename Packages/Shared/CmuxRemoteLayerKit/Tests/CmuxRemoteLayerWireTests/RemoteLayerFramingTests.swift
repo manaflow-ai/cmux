@@ -54,6 +54,7 @@ let everyCase: [RemoteLayerMessage] = {
         .accessRequest(M.AccessRequest(id: 3, access: .control)),
         .badge(M.Badge(count: 7)),
         .notify(M.Notify(title: "Build finished", body: "3 warnings")),
+        .openLink(M.OpenLink(url: "https://cmux.com/docs", background: true)),
     ]
 }()
 
@@ -80,7 +81,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 33)
+        #expect(types.count == 34)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -95,7 +96,7 @@ struct RemoteLayerFramingTests {
     @Test("t discriminators are pinned", arguments: [
         ("hello", 0), ("geometry", 1), ("mouse", 5), ("text", 9), ("axAction", 12), ("quit", 14),
         ("ready", 15), ("textState", 19), ("dragReply", 20), ("axTree", 21), ("error", 23), ("snapshot", 24), ("picture", 25),
-        ("frame", 28), ("access", 29), ("accessRequest", 30), ("badge", 31), ("notify", 32),
+        ("frame", 28), ("access", 29), ("accessRequest", 30), ("badge", 31), ("notify", 32), ("link.open", 33),
     ])
     func discriminators(expected: String, index: Int) throws {
         let message = everyCase[index]
@@ -109,7 +110,7 @@ struct RemoteLayerFramingTests {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
                         "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "access", "accessRequest",
-                        "badge", "notify"]
+                        "badge", "notify", "link.open"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)
