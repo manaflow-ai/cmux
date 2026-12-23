@@ -1,5 +1,127 @@
 import { SubsessionStore } from "../subagents/subsessions";
+import { useSyncExternalStore } from "react";
 import { senderLabel } from "./incomingMessageCardModel";
+import { subscribeDisclosure, notifyDisclosure } from "./disclosureStore";
+import type { SentEntry } from "./toolGroups";
+import { sentPageMatches } from "./sentPageMatches";
+
+/// Rendering page size for an opened sent-message group.
+export const SEND_PAGE_SIZE = 32;
+
+export function sentPageBounds(total: number, page: number) {
+  const lastPage = Math.max(0, Math.ceil(total / SEND_PAGE_SIZE) - 1);
+  const current = Math.min(Math.max(0, page), lastPage);
+  const start = current * SEND_PAGE_SIZE;
+  return { current, lastPage, start, end: Math.min(start + SEND_PAGE_SIZE, total) };
+}
+
+export type SentPageFind = { needle: string; toolId?: string };
+
+type SentPageState = {
+  page: number;
+  find?: SentPageFind;
+};
+
+const sentPages = new Map<string, SentPageState>();
+const EMPTY_SENT_PAGE_STATE: SentPageState = { page: 0 };
+
+const sentPageKey = (sessionId: string | undefined, disclosureKey: string): string =>
+  `${sessionId ?? ""}\u0000${disclosureKey}`;
+
+function sameFind(left: SentPageFind | undefined, right: SentPageFind | undefined): boolean {
+  return left?.needle === right?.needle && left?.toolId === right?.toolId;
+}
+
+export function sentPageState(sessionId: string | undefined, disclosureKey: string): SentPageState {
+  return sentPages.get(sentPageKey(sessionId, disclosureKey)) ?? EMPTY_SENT_PAGE_STATE;
+}
+
+export function sentPageStateSignature(sessionId: string | undefined, disclosureKey: string): string {
+  const state = sentPageState(sessionId, disclosureKey);
+  return `${state.page}|${state.find?.needle ?? ""}|${state.find?.toolId ?? ""}`;
+}
+
+function updateSentPage(
+  sessionId: string | undefined,
+  disclosureKey: string,
+  rowId: string | undefined,
+  next: SentPageState,
+): void {
+  const key = sentPageKey(sessionId, disclosureKey);
+  const current = sentPages.get(key) ?? EMPTY_SENT_PAGE_STATE;
+  if (current.page === next.page && sameFind(current.find, next.find)) return;
+  if (next.page === 0 && next.find === undefined) sentPages.delete(key);
+  else sentPages.set(key, { page: next.page, find: next.find });
+  notifyDisclosure(sessionId, rowId === undefined ? undefined : [rowId]);
+}
+
+export function setSentPage(
+  sessionId: string | undefined,
+  disclosureKey: string,
+  rowId: string | undefined,
+  page: number,
+): void {
+  updateSentPage(sessionId, disclosureKey, rowId, { ...sentPageState(sessionId, disclosureKey), page });
+}
+
+export function setSentPageFind(
+  sessionId: string | undefined,
+  disclosureKey: string,
+  rowId: string | undefined,
+  find: SentPageFind | undefined,
+): void {
+  updateSentPage(sessionId, disclosureKey, rowId, { ...sentPageState(sessionId, disclosureKey), find });
+}
+
+export type SentPageView = {
+  current: number;
+  lastPage: number;
+  start: number;
+  end: number;
+  mounted: readonly number[];
+  matches: readonly number[];
+  pager: boolean;
+};
+
+export function sentPageView(
+  sessionId: string | undefined,
+  disclosureKey: string,
+  entries: readonly SentEntry[],
+): SentPageView {
+  const state = sentPageState(sessionId, disclosureKey);
+  const matches = state.find ? sentPageMatches(entries, state.find) : [];
+  if (matches.length > 0)
+    return {
+      current: 0,
+      lastPage: 0,
+      start: matches[0] ?? 0,
+      end: (matches.at(-1) ?? 0) + 1,
+      mounted: matches,
+      matches,
+      pager: false,
+    };
+  const bounds = sentPageBounds(entries.length, state.page);
+  return {
+    ...bounds,
+    mounted: Array.from({ length: bounds.end - bounds.start }, (_, at) => bounds.start + at),
+    matches,
+    pager: entries.length > SEND_PAGE_SIZE,
+  };
+}
+
+export function useSentPageSnapshot(sessionId: string | undefined, disclosureKey: string): string {
+  return useSyncExternalStore(
+    subscribeDisclosure,
+    () => sentPageStateSignature(sessionId, disclosureKey),
+    () => sentPageStateSignature(sessionId, disclosureKey),
+  );
+}
+
+export function resetSentPageState(): void {
+  if (sentPages.size === 0) return;
+  sentPages.clear();
+  notifyDisclosure();
+}
 
 /// How the line reads. `sentence`, the default: "Sent to tests", then the first line muted
 /// (Leo 2026-10-24: "sending message or sent message to X or Y"). The others are gallery versions

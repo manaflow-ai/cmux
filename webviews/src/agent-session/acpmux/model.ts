@@ -124,6 +124,7 @@ import { mcpCall } from "./conversation/mcpCalls";
 import { hidesEveryCall, visibleToolItems } from "./conversation/mcpPresentation";
 import { subsessionCall } from "./conversation/subsessionCalls";
 import { agentMessage } from "./conversation/agentMessages";
+import { sentPageView } from "./conversation/sentMessageLineModel";
 import type { ChatTool } from "./summary/chatTools";
 import type { TaskGoal } from "./goal";
 import { MessagePlacement } from "./conversation/messagePlacement";
@@ -2252,8 +2253,12 @@ function activityStepHeight(item: AcpmuxActivity, width: number, state: StepStat
     if (subsession.tool === "start" && subsession.prompt)
       return cardHeight("working") + replyHeight(subsession.prompt) + toolRowHeight();
     // A message to a sub-session is the sent-message row a shell `acpmux send` draws (SubsessionCallCard.tsx SentLine,
-    // SentMessageLine.tsx): one tool row.
-    if (subsession.tool === "send") return messageRowHeight(Boolean(subsession.text.trim()));
+    // SentMessageLine.tsx): one tool row and, when opened, the same message body and Raw line.
+    if (subsession.tool === "send")
+      return (
+        messageRowHeight(Boolean(subsession.text.trim())) +
+        openMessageBody(subsession.text, width, lineOpen(state.sessionId, sendDisclosureKey(tool.id), false, false))
+      );
     return 40;
   }
   switch (tool.kind) {
@@ -2363,6 +2368,12 @@ function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number,
 /// An opened `acpmux send` (SentMessageLine.tsx, its `send:` disclosure): the whole message in a card under its line
 /// (`.cv-agentmsg__open`, 12px above and below, 12px padding, text on reply lines 62px narrower than the row), plus
 /// a 24px Raw line. A message with no words (a file's) opens to Raw alone, left out here. Closed: nothing.
+function openMessageBody(text: string, width: number, open: boolean): number {
+  if (!text.trim() || !open) return 0;
+  if (openedPrepared.size > 256) openedPrepared.clear();
+  return 12 + 24 + textHeight(text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
+}
+
 function openSendBody(
   tool: NonNullable<AcpmuxActivity["tool"]>,
   width: number,
@@ -2372,9 +2383,11 @@ function openSendBody(
   if (!sends) return 0;
   let height = 0;
   for (const send of sends) {
-    if (!send.text?.trim() || !lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false)) continue;
-    if (openedPrepared.size > 256) openedPrepared.clear();
-    height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
+    height += openMessageBody(
+      send.text ?? "",
+      width,
+      lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false),
+    );
   }
   return height;
 }
@@ -2423,23 +2436,30 @@ function foldedRunSteps(
     return (
       height +
       stretch.groups.reduce((sum, group, offset) => {
-        const key = group.type === "group" ? groupDisclosureKey(group, stretch.from + offset, row.id) : undefined;
+        const key =
+          group.type === "group" || group.type === "sendGroup"
+            ? group.type === "sendGroup"
+              ? sendGroupDisclosureKey(group)
+              : groupDisclosureKey(group, stretch.from + offset, row.id)
+            : undefined;
         // ToolGroupRow.tsx: open unless the run keeps it closed; an edits group keeps its own state.
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          lineOpen(
-            sessionId,
-            key,
-            (!edits && !start.groupsClosed) ||
-              (chatView === "thinking" && "items" in group && group.items.some(isThought)),
-            true,
-            {
-              inherits: edits ? undefined : [runKey],
-              closedBy: edits ? undefined : [runKey],
-              members: callDisclosureKeys("items" in group ? group.items : [group.item]),
-            },
-          );
+          (group.type === "sendGroup"
+            ? lineOpen(sessionId, key, false, false)
+            : lineOpen(
+                sessionId,
+                key,
+                (!edits && !start.groupsClosed) ||
+                  (chatView === "thinking" && "items" in group && group.items.some(isThought)),
+                true,
+                {
+                  inherits: edits ? undefined : [runKey],
+                  closedBy: edits ? undefined : [runKey],
+                  members: callDisclosureKeys("items" in group ? group.items : [group.item]),
+                },
+              ));
         const before = thoughts[stretch.from + offset];
         const last = live && index === stretches.length - 1 && offset === stretch.groups.length - 1;
         return sum + foldedGroupHeight(group, width, !open, sessionId, row.id, before, last);
@@ -2615,9 +2635,23 @@ function foldedGroupHeight(
       messageRowHeight(group.send.state !== "failed" && Boolean(group.send.text?.trim() || group.send.file)) +
       openSendBody(group.item.tool!, width, sessionId, [group.send])
     );
-  // A group of sends starts closed: a message row naming the recipients
-  // (SentMessageLine.tsx `SentMessageGroup`, MessageGroupHead.tsx).
-  if (group.type === "sendGroup") return messageRowHeight(true);
+  // A group of sends starts with its summary row (SentMessageLine.tsx `SentMessageGroup`) and
+  // opens to the same individual message rows that its children render.
+  if (group.type === "sendGroup") {
+    let height = messageRowHeight(true);
+    if (closed) return height;
+    const view = sentPageView(sessionId, sendGroupDisclosureKey(group), group.entries);
+    for (const at of view.mounted) {
+      const entry = group.entries[at]!;
+      height +=
+        entry.type === "send"
+          ? messageRowHeight(entry.send.state !== "failed" && Boolean(entry.send.text?.trim() || entry.send.file)) +
+            openSendBody(entry.item.tool!, width, sessionId, [entry.send])
+          : activityStepHeight(entry.item, width, { sessionId });
+    }
+    if (view.pager) height += toolRowHeight();
+    return height;
+  }
   if (group.type === "group") return toolRowHeight();
   // `.cv-tool-group` lists its calls flush too.
   const items = "items" in group ? group.items : [group.item];
@@ -5265,7 +5299,13 @@ import {
   viewChat,
 } from "./conversation/transcriptDisclosureModel";
 import { transcriptViewOf, type TranscriptView } from "./conversation/transcriptView";
-import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
+import {
+  groupDisclosureKey,
+  runDisclosureKey,
+  runLinks,
+  sendGroupDisclosureKey,
+  thoughtIds,
+} from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
 import { PREVIEW_LINES } from "./conversation/blockPartsModel";
 import { blockWrapOf, fileBlockKind } from "./conversation/blockWrap";

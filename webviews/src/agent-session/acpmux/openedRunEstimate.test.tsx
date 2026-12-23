@@ -17,10 +17,21 @@ import { TRANSCRIPT_LINE_ROW as LINE } from "./transcriptGrid";
 import { TranscriptDisclosureProvider } from "./conversation/transcriptDisclosure";
 import {
   resetTranscriptDisclosure,
+  sendDisclosureKey,
   useTranscriptDisclosure,
   type DisclosureSetter,
 } from "./conversation/transcriptDisclosureModel";
-import { groupDisclosureKey, runDisclosureKey } from "./conversation/turnRowsModel";
+import { groupDisclosureKey, runDisclosureKey, sendGroupDisclosureKey } from "./conversation/turnRowsModel";
+import {
+  resetSentPageState,
+  SEND_PAGE_SIZE,
+  sentPageBounds,
+  sentPageStateSignature,
+  sentPageView,
+  sendKey,
+  setSentPage,
+  setSentPageFind,
+} from "./conversation/sentMessageLineModel";
 import { runStretches, toolGroups } from "./conversation/toolGroups";
 import { settleReact } from "../../../test/support/domTeardown";
 import { setExperimentSwitches } from "../../experiments/switches";
@@ -36,6 +47,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   resetChatDetails();
   resetTranscriptDisclosure();
+  resetSentPageState();
   root = undefined;
   await settleReact();
   dom?.window.close();
@@ -79,6 +91,31 @@ const command = (id: string, line: string): AcpmuxActivity => ({
   text: line,
   tool: { id, title: line, kind: "execute", status: "completed", command: line, output: "ok\n", exitCode: 0 },
 });
+const send = (id: string, target: string, text: string): AcpmuxActivity => ({
+  kind: "tool",
+  text: `acpmux send --no-wait ${target} '${text}'`,
+  tool: {
+    id,
+    title: "Bash",
+    kind: "execute",
+    status: "completed",
+    command: `acpmux send --no-wait ${target} '${text}'`,
+    output: "queued\n",
+    exitCode: 0,
+  },
+});
+const subsessionSend = (id: string, text: string): AcpmuxActivity => ({
+  kind: "tool",
+  text: "mcp__cmux-subsessions__send_message",
+  tool: {
+    id,
+    title: "mcp__cmux-subsessions__send_message",
+    kind: "other",
+    status: "completed",
+    inputSummary: JSON.stringify({ sessionId: "child-1", text }),
+    output: JSON.stringify({ delivery: "queued" }),
+  },
+});
 const read = (id: string, path: string): AcpmuxActivity => ({
   kind: "tool",
   text: `Read ${path}`,
@@ -94,8 +131,150 @@ const setLevel = async (sessionId: string, level: "normal" | "thinking" | "verbo
   act(async () => setChatDetail(sessionId, level));
 const keyOf = (row: AcpmuxRow) => {
   const stretch = runStretches(row, toolGroups(row.items!))[0]!;
-  return stretch.fold ? runDisclosureKey(stretch, row.id) : groupDisclosureKey(stretch.groups[0]!, 0, row.id)!;
+  if (stretch.fold) return runDisclosureKey(stretch, row.id);
+  const group = stretch.groups[0]!;
+  return group.type === "sendGroup" ? sendGroupDisclosureKey(group) : groupDisclosureKey(group, 0, row.id)!;
 };
+
+test("an opened send group is estimated at its header plus its child message rows", async () => {
+  const row = run("sends", [send("send-1", "lane-a", "First message"), send("send-2", "lane-b", "Second message")]);
+  const sessionId = "opened-sends";
+  const key = keyOf(row);
+  expect(estimate(row, sessionId)).toBe(LINE);
+  await setLine(sessionId, key, true);
+  expect(estimate(row, sessionId)).toBe(3 * LINE);
+});
+
+test("an opened paged send group estimates the mounted first page and pager", async () => {
+  const row = run(
+    "paged-sends",
+    Array.from({ length: SEND_PAGE_SIZE + 1 }, (_, at) => send(`send-${at}`, `lane-${at}`, `Message ${at}`)),
+  );
+  const sessionId = "paged-sends-chat";
+  await setLine(sessionId, keyOf(row), true);
+  expect(estimate(row, sessionId)).toBe((SEND_PAGE_SIZE + 2) * LINE);
+  expect(sentPageBounds(SEND_PAGE_SIZE + 1, 0)).toEqual({ current: 0, lastPage: 1, start: 0, end: SEND_PAGE_SIZE });
+});
+
+test("send-page bounds cover empty, full, first-overflow, and two-full-page groups", () => {
+  expect(sentPageBounds(0, 0)).toEqual({ current: 0, lastPage: 0, start: 0, end: 0 });
+  expect(sentPageBounds(SEND_PAGE_SIZE, 0)).toEqual({ current: 0, lastPage: 0, start: 0, end: SEND_PAGE_SIZE });
+  expect(sentPageBounds(SEND_PAGE_SIZE + 1, 0)).toEqual({ current: 0, lastPage: 1, start: 0, end: SEND_PAGE_SIZE });
+  expect(sentPageBounds(SEND_PAGE_SIZE * 2, 1)).toEqual({
+    current: 1,
+    lastPage: 1,
+    start: SEND_PAGE_SIZE,
+    end: SEND_PAGE_SIZE * 2,
+  });
+});
+
+test("an opened send group estimates the selected next page, including a taller opened message", async () => {
+  const row = run(
+    "selected-page",
+    Array.from({ length: SEND_PAGE_SIZE + 1 }, (_, at) =>
+      send(`send-${at}`, `lane-${at}`, at === SEND_PAGE_SIZE ? "A long message. ".repeat(80) : `Message ${at}`),
+    ),
+  );
+  const sessionId = "selected-page-chat";
+  const key = keyOf(row);
+  await setLine(sessionId, key, true);
+  const firstPage = estimate(row, sessionId);
+  setSentPage(sessionId, key, row.id, 1);
+  const nextPage = estimate(row, sessionId);
+  await setLine(sessionId, sendDisclosureKey(sendKey(`send-${SEND_PAGE_SIZE}`)), true);
+  const nextPageWithOpenMessage = estimate(row, sessionId);
+  expect(nextPage).not.toBe(firstPage);
+  expect(nextPageWithOpenMessage).toBeGreaterThan(nextPage);
+});
+
+test("Find mounts a sparse match on a later send row instead of the current page", () => {
+  const row = run(
+    "sparse-find",
+    Array.from({ length: SEND_PAGE_SIZE * 2 }, (_, at) =>
+      send(`send-${at}`, at === 47 ? "needle-lane" : `lane-${at}`, `Message ${at}`),
+    ),
+  );
+  const group = toolGroups(row.items!)[0]!;
+  expect(group.type).toBe("sendGroup");
+  if (group.type !== "sendGroup") return;
+  const key = sendGroupDisclosureKey(group);
+  setSentPageFind("sparse-find-chat", key, row.id, { needle: "needle" });
+  const view = sentPageView("sparse-find-chat", key, group.entries);
+  expect(view.matches).toEqual([47]);
+  expect(view.mounted).toEqual([47]);
+  expect(view.pager).toBe(false);
+});
+
+test("changing the Find target changes the remembered send-page state", () => {
+  const row = run(
+    "find-target-change",
+    Array.from({ length: SEND_PAGE_SIZE * 2 }, (_, at) =>
+      send(`send-${at}`, at === 40 ? "needle-a" : at === 50 ? "needle-b" : `lane-${at}`, `Message ${at}`),
+    ),
+  );
+  const group = toolGroups(row.items!)[0]!;
+  expect(group.type).toBe("sendGroup");
+  if (group.type !== "sendGroup") return;
+  const key = sendGroupDisclosureKey(group);
+  const sessionId = "find-target-chat";
+  setSentPage(sessionId, key, row.id, 1);
+  setSentPageFind(sessionId, key, row.id, { needle: "needle-a" });
+  const firstSignature = sentPageStateSignature(sessionId, key);
+  expect(sentPageView(sessionId, key, group.entries).mounted).toEqual([40]);
+  setSentPageFind(sessionId, key, row.id, { needle: "needle-b" });
+  expect(sentPageStateSignature(sessionId, key)).not.toBe(firstSignature);
+  expect(sentPageView(sessionId, key, group.entries).mounted).toEqual([50]);
+});
+
+test("opening the parent run leaves its send group closed", async () => {
+  const row = run("run-with-sends", [send("send-1", "lane-a", "Message")]);
+  const stretch = runStretches(row, toolGroups(row.items!))[0]!;
+  await setLine("run-with-sends-chat", runDisclosureKey(stretch, row.id), true);
+  expect(estimate(row, "run-with-sends-chat")).toBe(LINE);
+});
+
+test("an opened sub-session send estimates its message body", async () => {
+  const row = run("mixed-subsession-send", [read("read-1", "a.ts"), subsessionSend("subsend-1", "A message body")]);
+  const sessionId = "mixed-subsession-send-chat";
+  const runKey = keyOf(row);
+  await setLine(sessionId, runKey, true);
+  const closedSend = estimate(row, sessionId);
+  await setLine(sessionId, "send:subsend-1", true);
+  expect(estimate(row, sessionId)).toBeGreaterThan(closedSend);
+});
+
+test("a mixed send group keeps message-card and sub-session entries in its page view", () => {
+  const card: AcpmuxActivity = {
+    kind: "tool",
+    text: "SendMessage",
+    tool: {
+      id: "card",
+      title: "SendMessage",
+      kind: "other",
+      status: "completed",
+      inputSummary: JSON.stringify({ to: "lane-x", message: "Card message" }),
+    },
+  };
+  const subsession: AcpmuxActivity = {
+    kind: "tool",
+    text: "mcp__cmux-subsessions__send_message",
+    tool: {
+      id: "sub",
+      title: "mcp__cmux-subsessions__send_message",
+      kind: "other",
+      status: "completed",
+      inputSummary: JSON.stringify({ sessionId: "child-1", text: "Sub-session message" }),
+      output: JSON.stringify({ delivery: "queued" }),
+    },
+  };
+  const row = run("mixed-pages", [card, send("shell", "lane-y", "Shell message"), subsession]);
+  const group = toolGroups(row.items!)[0]!;
+  expect(group.type).toBe("sendGroup");
+  if (group.type !== "sendGroup") return;
+  const view = sentPageView("mixed-pages-chat", sendGroupDisclosureKey(group), group.entries);
+  expect(view.mounted).toEqual([0, 1, 2]);
+  expect(group.entries.map((entry) => entry.type)).toEqual(["message", "send", "subsession"]);
+});
 
 test("a folded run line the reader opened is estimated at its open height, and closed again at its line", async () => {
   const row = run("mixed", [read("r1", "a.ts"), read("r2", "b.ts"), command("c1", "bun test")]);

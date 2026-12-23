@@ -144,7 +144,10 @@ test("a height drawn open places the row only while it is open; closed, the row 
 
 test("a disclosure choice on a row's call changes its signature", async () => {
   const session = "drawn-open-choice";
-  const run = { ...row("run1", "activity"), items: [{ tool: { id: "call-7" } }] } as unknown as AcpmuxRow;
+  const run = {
+    ...row("run1", "activity"),
+    items: [{ tool: { id: "call-7", title: "execute" } }],
+  } as unknown as AcpmuxRow;
   let setOpen: ((open: boolean) => void) | undefined;
   function Call() {
     const [, set] = useTranscriptDisclosure(callDisclosureKey("call-7"));

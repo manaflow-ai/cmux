@@ -20,7 +20,17 @@
 // session list knows it (by id, or by `name`, `host/name` or `host:name`); otherwise it is the
 // neutral chip. A shell call that also ran other commands says so ("· and 2 more commands"), its
 // whole command behind Raw: no work is hidden.
-import { Children, type ReactNode, useContext, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  Children,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
@@ -49,8 +59,17 @@ import { sentMessageLook } from "./sentMessageLook.experiment";
 import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
 import "./AgentMessageRow.css";
 import "./SubsessionCallCard.css";
-import { look, listeners, recipientPlace, targetChat } from "./sentMessageLineModel";
-import { sentPageMatches } from "./sentPageMatches";
+import {
+  look,
+  listeners,
+  recipientPlace,
+  SEND_PAGE_SIZE,
+  sentPageView,
+  setSentPage,
+  setSentPageFind,
+  targetChat,
+  useSentPageSnapshot,
+} from "./sentMessageLineModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -475,10 +494,14 @@ function SendRaw({ tool, reveal }: { tool: Tool; reveal: number }) {
 /// opens on its own, cmux#29800). The open state lasts across the virtualized transcript.
 export function SentMessageGroup({
   entries,
+  rowId,
+  sessionId,
   disclosureKey,
   children,
 }: {
   entries: readonly SentEntry[];
+  rowId: string;
+  sessionId?: string;
   disclosureKey: string;
   /// Each message's row, drawn while the group is open.
   children: ReactNode;
@@ -535,72 +558,91 @@ export function SentMessageGroup({
       />
       {open && (
         <div className="cv-sent-group__body" id={bodyId}>
-          {entries.length > SEND_PAGE_SIZE ? <SentPages entries={entries}>{children}</SentPages> : children}
+          {entries.length > SEND_PAGE_SIZE ? (
+            <SentPages entries={entries} rowId={rowId} sessionId={sessionId} disclosureKey={disclosureKey}>
+              {children}
+            </SentPages>
+          ) : (
+            children
+          )}
         </div>
       )}
     </div>
   );
 }
 
-/// Rendering page size only: a large group keeps every message (an MCP send's receipt is complete,
-/// acpmuxMcpSends.ts) and mounts one page of their rows at a time.
-export const SEND_PAGE_SIZE = 32;
-
 /// An open group of more than SEND_PAGE_SIZE messages: one page of their rows and a pager on the
 /// rows' grid. While Find has matches here, the group mounts exactly the rows that hold them, each
 /// given the match, so Find's Next walks every one as it does in an unpaged group; a match only in a
 /// call's receipt goes to that call's first message alone, so one Raw opens, not one per message.
-function SentPages({ entries, children }: { entries: readonly SentEntry[]; children: ReactNode }) {
+function SentPages({
+  entries,
+  rowId,
+  sessionId,
+  disclosureKey,
+  children,
+}: {
+  entries: readonly SentEntry[];
+  rowId: string;
+  sessionId?: string;
+  disclosureKey: string;
+  children: ReactNode;
+}) {
   const t = useT();
   const rows = Children.toArray(children);
-  const [page, setPage] = useState(0);
   const reveal = useContext(FindReveal);
-  const matches = useMemo((): number[] => (reveal ? sentPageMatches(entries, reveal) : []), [reveal, entries]);
-  if (matches.length)
+  const find = useMemo(() => (reveal ? { needle: reveal.needle, toolId: reveal.toolId } : undefined), [reveal]);
+  useLayoutEffect(() => {
+    setSentPageFind(sessionId, disclosureKey, rowId, find);
+  }, [sessionId, disclosureKey, rowId, find]);
+  const snapshot = useSentPageSnapshot(sessionId, disclosureKey);
+  const view = useMemo(
+    () => sentPageView(sessionId, disclosureKey, entries),
+    [sessionId, disclosureKey, entries, snapshot],
+  );
+  if (view.matches.length)
     return (
       <>
-        {matches.map((at) => (
+        {view.mounted.map((at) => (
           <FindReveal.Provider key={at} value={reveal}>
             {rows[at]}
           </FindReveal.Provider>
         ))}
       </>
     );
-  const lastPage = Math.max(0, Math.ceil(rows.length / SEND_PAGE_SIZE) - 1);
-  const current = Math.min(page, lastPage);
-  const start = current * SEND_PAGE_SIZE;
-  const end = Math.min(start + SEND_PAGE_SIZE, rows.length);
   return (
     <>
-      {rows.slice(start, end).map((row, at) => (
-        <FindReveal.Provider key={start + at} value={undefined}>
-          {row}
+      {view.mounted.map((at) => (
+        <FindReveal.Provider key={at} value={undefined}>
+          {rows[at]}
         </FindReveal.Provider>
       ))}
-      <div className="cv-send-batch__pages" data-find-skip="">
-        <button
-          type="button"
-          className="cv-subsession__toggle"
-          data-send-page="previous"
-          disabled={current === 0}
-          onClick={() => setPage(current - 1)}
-        >
-          {t("find.previous")}
-        </button>
-        <span aria-live="polite">
-          {/* l10n-allow: the range's punctuation; its surrounding sentence is localized. */}
-          {t("find.count", { current: `${start + 1}–${end}`, total: rows.length })}
-        </span>
-        <button
-          type="button"
-          className="cv-subsession__toggle"
-          data-send-page="next"
-          disabled={current === lastPage}
-          onClick={() => setPage(current + 1)}
-        >
-          {t("find.next")}
-        </button>
-      </div>
+      {view.pager && (
+        <div className="cv-send-batch__pages" data-find-skip="">
+          <button
+            type="button"
+            className="cv-subsession__toggle"
+            data-send-page="previous"
+            disabled={view.current === 0}
+            onClick={() => setSentPage(sessionId, disclosureKey, rowId, view.current - 1)}
+          >
+            {t("find.previous")}
+          </button>
+          <span aria-live="polite">
+            {/* l10n-allow: the range's punctuation; its surrounding sentence is localized. */}
+            {t("find.count", { current: `${view.start + 1}–${view.end}`, total: rows.length })}
+          </span>
+          <button
+            type="button"
+            className="cv-subsession__toggle"
+            data-send-page="next"
+            disabled={view.current === view.lastPage}
+            onClick={() => setSentPage(sessionId, disclosureKey, rowId, view.current + 1)}
+          >
+            {t("find.next")}
+          </button>
+        </div>
+      )}
     </>
   );
 }
