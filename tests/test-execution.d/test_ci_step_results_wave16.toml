@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave16.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 16 false-hit closures, runner-state isolation, and daemon member routes; run via cmux-ci test and local validation."
