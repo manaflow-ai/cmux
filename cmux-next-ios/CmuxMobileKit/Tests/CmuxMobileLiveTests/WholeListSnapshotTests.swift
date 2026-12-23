@@ -27,6 +27,11 @@ import Testing
         var makesSnapshots = true
         /// A request without `limit` answers `too_large` (a whole tree past the frame cap).
         var wholeTooLarge = false
+        /// The rows of each snapshot answered so far: a snapshot is dropped once all of its rows were
+        /// read, whatever order its pages were answered in (`window` > 1 sends them at once).
+        var served: [String: Set<Int>] = [:]
+        /// Pages sent at once (`window` > 1) are answered one at a time, as the Mac's daemon does.
+        private let lock = NSLock()
 
         init(count: Int, perPage: Int) {
             order = Array(0..<count)
@@ -38,6 +43,8 @@ import Testing
         }
 
         func answer(_ json: Data) -> Data {
+            lock.lock()
+            defer { lock.unlock() }
             let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             requests.append(params)
             var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": revision,
@@ -86,7 +93,14 @@ import Testing
             if let id {
                 data["snapshot"] = id
                 data["page_tree_revision"] = "rev\(revision)"
-                if end >= rows.count { snapshots = [:] }
+                // Dropped after its last row is read, not after the page at the end: with a window,
+                // the last page can be answered before the pages ahead of it, which then found the
+                // snapshot gone ("list-workspaces snapshot expired", job 154709881484, 2026-12-17).
+                served[id, default: []].formUnion(min(after, end)..<end)
+                if served[id]?.count ?? 0 >= rows.count {
+                    snapshots = [:]
+                    served = [:]
+                }
             }
             return FakeDaemonLine.line(data)
         }
@@ -232,6 +246,20 @@ import Testing
             let tree = try DaemonTree(reply: reply, macID: "mac")
             #expect(tree.workspaces.count == 30)
         }
+    }
+
+    /// The fake holds a snapshot until all of its rows were read, in whatever order a window's pages
+    /// are answered: the last page answered first left the page ahead of it `snapshot_expired`.
+    @Test func theFakeHoldsASnapshotUntilEveryRowIsRead() throws {
+        let daemon = SnapshotDaemon(count: 30, perPage: 10)
+        let first = daemon.answer(Self.json(["limit": 10, "snapshot": true]))
+        let id = try #require(Self.data(first)["snapshot"] as? String)
+        let last = daemon.answer(Self.json(["limit": 10, "after": 20, "snapshot": id]))
+        #expect(Self.ids(last) == Array(20..<30))
+        let middle = daemon.answer(Self.json(["limit": 10, "after": 10, "snapshot": id]))
+        #expect(Self.data(middle)["snapshot_expired"] == nil)
+        #expect(Self.ids(middle) == Array(10..<20))
+        #expect(daemon.snapshots.isEmpty)
     }
 
     /// A read that is not a bind's (nothing asks the changes after it) still ends with its catch-up.
