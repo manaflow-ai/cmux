@@ -57,13 +57,14 @@ extension SidebarMetalList {
                 drawnInputs[row.key] = inputs(of: row.key, in: list)
                 return
             }
-            var live = false
+            var drawn = RowDraw.still
             let recording = b.record { b in
                 for slice in metal.lines where !slice.line.drawsOverRows { drawLine(slice, into: &b) }
-                live = drawRow(row, in: list, into: &b)
+                drawn = drawRow(row, in: list, into: &b)
                 for slice in metal.lines where slice.line.drawsOverRows { drawLine(slice, into: &b) }
             }
-            if let look, !live {
+            // Only a still row's drawing is its look: a live one drawn here stands in for its view for a turn or two.
+            if let look, drawn == .still {
                 looks.keep(recording, for: look)
                 counters.looksRecorded += 1
             }
@@ -109,16 +110,28 @@ extension SidebarMetalList {
         if view.engine.overscan != fraction { view.engine.overscan = fraction }
     }
 
-    /// Draws `row` from its template; true when the row is live (`liveUntil`): the row's own view draws it instead.
-    private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) -> Bool {
-        // A row its own view draws (lit controls, the hover): no template is laid out for it.
-        if isLit(row.key, in: list) {
+    /// How a row drew: still (its drawing is its look), live and left to its own view, or live and drawn here because
+    /// its view is not shown whole at its slot (`viewOwns`).
+    enum RowDraw { case still, leftToView, liveDrawnHere }
+
+    /// Draws `row` from its template, unless it is live (`liveUntil`, `isLit`) and its own view shows it now.
+    ///
+    /// One owner per slot, checked in the turn: a live row's slot is left to its view only when that view is in the
+    /// list, shown, opaque and at the slot (`viewOwns`); otherwise the row draws here, its spinner on the GPU, and its
+    /// view stays hidden (`hideRowViews`) until a flush finds it ready (`handBackToViews`). Regression: a spinning row
+    /// whose group folded and opened came back with no view that showed, and the Metal list, taking the row as its
+    /// view's, left an empty slot that stayed (r20, n50 collapse on cmux23).
+    private func drawRow(_ row: SidebarRow, in list: SidebarListView, into b: inout ListDisplayBuilder) -> RowDraw {
+        // A row its own view draws (lit controls, the hover): no template is laid out for it while that view shows it.
+        let lit = isLit(row.key, in: list)
+        if lit {
             noteLive(row.key, until: .infinity)
             litRows.insert(row.key)
             counters.spinnerRows += 1
-            return true
+            if leaveToView(row, in: list) { return .leftToView }
+        } else {
+            litRows.remove(row.key)
         }
-        litRows.remove(row.key)
         let view = template(for: row.key, in: list)
         let frame = list.frame(for: row)
         if view.frame.size != frame.size { view.frame = CGRect(origin: .zero, size: frame.size) }
@@ -143,17 +156,33 @@ extension SidebarMetalList {
         rowStages.configure += stage()
         Self.settle(view)
         rowStages.settle += stage()
-        let until = liveUntil(row.key, template: view, in: list, now: CACurrentMediaTime())
-        noteLive(row.key, until: until)
-        if until != nil {
-            counters.spinnerRows += 1
-            return true
+        var live = lit
+        if !lit {
+            let until = liveUntil(row.key, template: view, in: list, now: CACurrentMediaTime())
+            noteLive(row.key, until: until)
+            if until != nil {
+                live = true
+                counters.spinnerRows += 1
+                if leaveToView(row, in: list) { return .leftToView }
+            }
         }
+        if !live, drawnByMetal.remove(row.key) != nil { ownersChanged() }
         var compiler = SidebarMetalLayerCompiler(origin: CGPoint(x: frame.minX, y: frame.minY - row.y),
                                                  scale: b.context.scale, images: images)
         compiler.compile(view, into: &b)
         rowStages.compile += stage()
         tally(compiler)
+        return live ? .liveDrawnHere : .still
+    }
+
+    /// Whether live `row` is left to its own view (`viewOwns`); if not, it is marked drawn here, so its view hides.
+    private func leaveToView(_ row: SidebarRow, in list: SidebarListView) -> Bool {
+        if viewOwns(row, in: list) {
+            if drawnByMetal.remove(row.key) != nil { ownersChanged() }
+            return true
+        }
+        if drawnByMetal.insert(row.key).inserted { ownersChanged() }
+        counters.liveFallbacks += 1
         return false
     }
 

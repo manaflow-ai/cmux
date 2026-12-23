@@ -253,6 +253,68 @@ struct SidebarMetalLiveRowsTests {
         #expect(metal.view.engine.lastFrame.blankRows == 0, "a visible row drew nothing")
     }
 
+    /// One owner per slot, checked: a live row whose own view is not shown at its slot draws in Metal, its view hidden,
+    /// until its view is back at its slot; then the row is its view's again. Never an empty slot, never two drawings.
+    /// Regression: a spinning row whose group folded and opened had a view that never showed, and the Metal list, taking
+    /// the row as its view's, left an empty slot that stayed (r20, n50 collapse on cmux23).
+    @Test func aLiveRowWhoseViewIsOutOfPlaceDrawsInMetalUntilItsViewIsBack() async throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        await settle(metal, subject)
+
+        let list = subject.list
+        let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
+        let key = SidebarRowKey.workspace(WorkspaceID(id))
+        subject.apply([.status(id: id, .idle)])
+        list.hoveredKey = key
+        await settle(metal, subject)
+        await settle(metal, subject)
+        let row = try #require(list.rowViews[key], "the hovered row has no view of its own")
+        let slot = try #require(list.displayed.row(for: key).map { list.frame(for: $0) }, "the hovered row is not listed")
+        let engine = metal.view.engine
+        func items() -> Int { engine.lastFrame.rows.first { $0.id == "w:" + id }?.display.items.count ?? -1 }
+        func shows() -> Bool { row.layer?.isHidden == false && !row.isHidden }
+        let leftToView = items()
+        try #require(metal.liveRows.contains(key) && shows() && row.frame == slot, "the hovered row is not drawn by its own view")
+        let fallbacks = metal.counters.liveFallbacks
+
+        // The view is left 160 pt off its slot; the row draws again.
+        row.frame = slot.offsetBy(dx: 0, dy: 160)
+        metal.rowsChanged([key])
+        metal.flush()
+        engine.advance(to: CACurrentMediaTime())
+        _ = metal.view.surface.renderImage()
+        let drawnHere = items()
+        print("METALOWNER leftToView=\(leftToView) drawnHere=\(drawnHere) fallbacks=\(metal.counters.liveFallbacks - fallbacks) "
+              + "inMetal=\(metal.drawnByMetal.contains(key))")
+        #expect(drawnHere > leftToView, "the Metal list left the slot of a row whose view is off its slot")
+        #expect(metal.drawnByMetal.contains(key), "the row drawn in Metal is not marked so")
+        #expect(engine.lastFrame.blankRows == 0, "a visible row drew nothing")
+        metal.flush()
+        #expect(row.layer?.isHidden == true, "the row's view shows while the Metal list draws the row")
+        #expect(row.frame == slot, "the row's view was not put back at its slot")
+
+        // Back at its slot, the view draws the row again, and the Metal list leaves the slot to it.
+        await settle(metal, subject)
+        await settle(metal, subject)
+        print("METALOWNER back items=\(items()) shows=\(shows()) inMetal=\(metal.drawnByMetal.contains(key))")
+        #expect(shows(), "the row's view did not show again once back at its slot")
+        #expect(!metal.drawnByMetal.contains(key), "the Metal list still draws a row its view shows")
+        #expect(items() == leftToView, "the Metal list still draws the row under its view")
+        list.setHovered(nil)
+    }
+
     /// Settles until `key`'s row is no longer live (its animations ended and the list's timer drew it again), at most 2 s.
     private func settleUntilStill(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject, _ key: SidebarRowKey) async {
         var turns = 0

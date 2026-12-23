@@ -18,6 +18,8 @@ extension SidebarMetalList {
         var framesWithCommit = 0
         /// Live rows drawn by their own views, and times a row turned live or stopped (`liveRows`).
         var spinnerRows = 0, spinnerChanges = 0
+        /// Live rows the Metal list drew because their own view was not shown at their slot (`viewOwns`).
+        var liveFallbacks = 0
         /// The slowest row drawn (`drawMsMax`): its configure, settle and compile, milliseconds.
         var drawMaxConfigureMs = 0.0, drawMaxSettleMs = 0.0, drawMaxCompileMs = 0.0
         /// The looks drawn once after the list mounted (`prewarmLooks`): rows, milliseconds.

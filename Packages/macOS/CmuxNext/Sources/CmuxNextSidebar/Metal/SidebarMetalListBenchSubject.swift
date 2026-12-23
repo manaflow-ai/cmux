@@ -83,6 +83,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.framesWithCommit"] = Double(own.framesWithCommit)
         counters["metal.spinnerRows"] = Double(own.spinnerRows)
         counters["metal.spinnerChanges"] = Double(own.spinnerChanges)
+        counters["metal.liveFallbacks"] = Double(own.liveFallbacks)
         counters["metal.drawMaxConfigureMs"] = own.drawMaxConfigureMs
         counters["metal.drawMaxSettleMs"] = own.drawMaxSettleMs
         counters["metal.drawMaxCompileMs"] = own.drawMaxCompileMs

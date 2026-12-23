@@ -42,6 +42,7 @@ extension SidebarMetalList {
         for key in liveRows.subtracting(kept) { liveEnds[key] = nil }
         liveRows = kept
         litRows.formIntersection(kept)
+        drawnByMetal.formIntersection(kept)
     }
 
     /// Until when `key`'s row is live: its controls lit (`isLit`), or an animation on its template (`template`, laid out
@@ -109,6 +110,7 @@ extension SidebarMetalList {
         } else {
             liveRows.remove(key)
             litRows.remove(key)
+            drawnByMetal.remove(key)
             if let list, let view = list.rowViews[key], !keeps(key), !leavesSlot(key, in: list) {
                 view.layer?.isHidden = true
             }
@@ -183,5 +185,44 @@ extension SidebarMetalList {
             self.redrawsFresh.formUnion(moving)
             self.rowsChanged(moving)
         }
+    }
+
+    /// Which rows draw where changed in a draw (`drawRow`): the next flush shows and hides the views to match, in this
+    /// turn when the rows drew ahead of its commit (`drawAhead`).
+    func ownersChanged() {
+        liveChanged = true
+        schedule()
+    }
+
+    /// Whether live `row`'s own view shows it whole now: in the list, not hidden, opaque and at the row's slot. The
+    /// view's layer may be hidden: the list shows it for a row its view draws (`hideRowViews`). A view mid-move has its
+    /// end frame already (the move runs in the render server). Asked of the view each time.
+    func viewOwns(_ row: SidebarRow, in list: SidebarListView) -> Bool {
+        guard let view = list.rowViews[row.key], view.superview === list, !view.isHidden, view.layer != nil,
+              view.alphaValue > 0.99 else { return false }
+        let target = list.frame(for: row), frame = view.frame
+        return abs(frame.minX - target.minX) < 0.5 && abs(frame.minY - target.minY) < 0.5
+            && abs(frame.width - target.width) < 0.5 && abs(frame.height - target.height) < 0.5
+    }
+
+    /// The live rows drawn here (`drawnByMetal`) whose views are ready now: they draw again, left to their views. A view
+    /// that stands for its row but was left out of place (not in the list, hidden, faded, at another frame) is put back
+    /// at its slot first, as a realized row is (`realizeKept`).
+    func handBackToViews(_ list: SidebarListView) {
+        guard !drawnByMetal.isEmpty else { return }
+        var ready: [SidebarRowKey] = []
+        list.withRowGeometry {
+            for key in drawnByMetal {
+                guard let row = list.displayed.row(for: key) else { continue }
+                if !viewOwns(row, in: list), let view = list.rowViews[key] {
+                    if view.superview !== list { list.addSubview(view, positioned: .above, relativeTo: list.decorations) }
+                    view.isHidden = false
+                    RowMotion.place(view, at: list.frame(for: row), opening: nil, hidden: list.suppressed.contains(key), in: list)
+                }
+                if viewOwns(row, in: list) { ready.append(key) }
+            }
+        }
+        guard !ready.isEmpty else { return }
+        view.engine.invalidateRows(ready.map(SidebarMetalRow.id))
     }
 }

@@ -43,6 +43,9 @@ final class SidebarMetalList {
     /// Live rows live only because their own view draws them (`isLit`: the hover, a lit control), with no template laid
     /// out: once that ends and their view is still, they replay their kept look (`drawSlot`).
     var litRows: Set<SidebarRowKey> = []
+    /// Live rows the Metal list drew itself because their own view was not shown whole at their slot (`viewOwns`):
+    /// their views stay hidden until a flush finds them ready, and the row draws again, left to its view.
+    var drawnByMetal: Set<SidebarRowKey> = []
     let liveTimer = DemandTimer(owner: "SidebarMetalList.liveEnds")
     /// The row being drawn's configure, settle and compile, milliseconds (`Counters.drawMaxConfigureMs`).
     var rowStages: (configure: Double, settle: Double, compile: Double) = (0, 0, 0)
@@ -340,6 +343,7 @@ final class SidebarMetalList {
         } else {
             hideRowViews(list)
         }
+        handBackToViews(list)
         if recheck { recheckKeptViews(list) }
     }
 
@@ -397,7 +401,8 @@ final class SidebarMetalList {
         for sub in list.subviews {
             let hide: Bool
             if let row = sub as? SidebarRowView {
-                hide = row.key != stuck && !Self.drawsItself(row.key) && !liveRows.contains(row.key)
+                hide = row.key != stuck && !Self.drawsItself(row.key)
+                    && (!liveRows.contains(row.key) || drawnByMetal.contains(row.key))
             } else if sub is GroupLineView {
                 hide = true
             } else {
