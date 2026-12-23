@@ -520,9 +520,14 @@ test("the lines at an opened server call's cards say which they are, and Raw ope
     expect(raw).toMatchObject({ look: "raw", icon: "code", label: translate("subsession.raw") });
     expect(raw!.open).toBeUndefined();
     await pane.press(raw!.id, raw!.toggle);
-    expect(kinds()).toEqual(["note", "field", "result", "note", "text"]);
+    expect(kinds()).toEqual(["note", "field", "result", "note", "note", "result", "result"]);
     expect(cards()[3]).toMatchObject({ id: raw!.id, look: "raw", open: true });
-    expect(cards()[4]!.text).toStartWith(`\`${tool}\`\n\n**${translate("tools.mcp.request")}**\n\n\`\`\`\n`);
+    const request = { head: translate("tools.mcp.request"), look: "json", text: '{\n  "bed": "north"\n}' };
+    expect(cards().slice(4)).toMatchObject([
+      { look: "name", label: tool },
+      request,
+      { head: translate("tools.mcp.response"), text: "Dry until Friday.", fold: { more: translate("shell.showAll") } },
+    ]);
     await pane.press(raw!.id, raw!.toggle);
     expect(kinds()).toEqual(["note", "field", "result", "note"]);
     expect(cards()[3]!.open).toBeUndefined();

@@ -60,6 +60,48 @@ test("an output that is Markdown has the blocks the page draws, and its source f
   }
 });
 
+test("a server's call with no arguments has its name and its answer, and a script each of its parts", async () => {
+  const served = (tool: string, rawInput?: object) => ({
+    title: tool,
+    kind: "other",
+    rawInput,
+    _meta: { claude: { tool } },
+  });
+  const text = "# Beds\n\n- north\n- south";
+  const none = await chat(text, { none: served("mcp__garden__list_beds") });
+  const under = (pane: MetalRowsHarness) => pane.app.rows.filter(({ look }) => look !== undefined);
+  expect(under(none)).toMatchObject([
+    { k: "note", look: "name", label: "mcp__garden__list_beds" },
+    { k: "result", look: "markdown", head: translate("tools.mcp.response"), text, raw: translate("subsession.raw") },
+  ]);
+  expect(under(none)[1]!.md).toHaveLength(2);
+  await none.close();
+
+  const script = "const beds = await garden.list();\nreturn { beds: beds.length };";
+  const answer = { calls: 1, call_log: [{ name: "garden_list", ok: true }], logs: ["counting"], result: { beds: 2 } };
+  const ran = await chat(JSON.stringify(answer), { ran: served("mcp__cmux__cmux_exec", { script }) });
+  const raw = under(ran).at(-1)!;
+  expect(under(ran)).toMatchObject([
+    { head: translate("tools.cmux.head.script"), look: "code", text: script },
+    { head: translate("tools.cmux.head.calls"), look: "lines", text: expect.stringContaining("garden") },
+    { head: translate("tools.cmux.head.result"), look: "code", text: expect.stringContaining("beds") },
+    { head: translate("tools.cmux.head.logs"), look: "json", text: "counting" },
+    { k: "note", look: "raw" },
+  ]);
+  const before = under(ran).map(({ id }) => id);
+  await ran.press(raw.id, raw.toggle);
+  // Its own parts keep their names as the call it came as opens under them.
+  expect(
+    under(ran)
+      .map(({ id }) => id)
+      .slice(0, 5),
+  ).toEqual(before);
+  expect(under(ran).slice(5)).toMatchObject([
+    { look: "name", label: "mcp__cmux__cmux_exec" },
+    { head: translate("tools.mcp.request"), look: "json", text: expect.stringContaining("garden.list") },
+  ]);
+});
+
 test("a long output that is Markdown starts at the first whole block of its end until its Show all is pressed", async () => {
   const text = Array.from({ length: 250 }, (_, bed) => `Bed ${bed + 1} is **dry**.`).join("\n\n");
   const pane = await chat(text, CALLS);

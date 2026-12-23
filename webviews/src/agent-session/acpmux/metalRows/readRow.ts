@@ -12,7 +12,7 @@ import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
 import type { Translate } from "../i18n";
-import { detailRows, type CallDetail, outputFold, renderedOutput, resultId } from "./callDetail";
+import { detailRows, type CallDetail, outputFold, type OutputText, renderedOutput, resultId } from "./callDetail";
 import type { InputField } from "../conversation/toolInputFields";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
@@ -24,7 +24,7 @@ const LOOKS = ["value", "tree", "markdown"] as const;
 
 /** The lines of an opened server call (McpCallRows.tsx) that are drawn as no other `note` is. */
 const NOTES = {
-  name: ".cv-tool-detail .cv-mcp-call__name",
+  name: ".cv-mcp-call__name",
   raw: ".cv-cmux-exec__raw .cv-subsession__toggle",
 } as const;
 
@@ -270,7 +270,7 @@ class Reader {
     const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
     const parts = [...node.children].filter((child) => child.matches(".cv-tool-detail__part"));
     const head = (part: Element) => words(part.querySelector(".cv-tool-detail__head"), `${SKIPPED}, button`);
-    const { t, markdown } = this.from;
+    const { markdown } = this.from;
     const values = new Map<string, Element>();
     const detail: CallDetail = {};
     for (const part of parts) {
@@ -284,24 +284,8 @@ class Reader {
       });
       if (fields.length) detail.input = { head: head(part), fields };
       else {
-        const card = part.querySelector(".cv-tool-output-card");
-        const text = card ? menuPartAt(card)?.output : undefined;
         const [copy] = this.buttons(part.querySelector(".cv-tool-detail__head")!);
-        const rendered = card?.querySelector(".cv-tool-output__markdown .cv-md");
-        const all = rendered && card!.querySelector(".cv-output-more");
-        if (rendered) values.set(resultId(line), rendered);
-        detail.output = {
-          head: head(part),
-          ...(text && {
-            text,
-            fold: {
-              ...outputFold(t),
-              ...(all && { press: this.action(all), ...(isOpen(all) && { open: true as const }) }),
-            },
-          }),
-          ...(rendered ? renderedOutput(t) : wrapped(part)),
-          copy,
-        };
+        detail.output = { head: head(part), ...this.output(part, resultId(line)), copy };
       }
     }
     let placed = false;
@@ -318,14 +302,53 @@ class Reader {
     }
   }
 
-  /** An opened MCP call as it came: its name, then each part under its heading. */
+  /** What came back in the output card of `part`, for row `id`. */
+  private output(part: Element, id: string): OutputText {
+    const { t, markdown } = this.from;
+    const card = part.querySelector(".cv-tool-output-card");
+    const text = card ? menuPartAt(card)?.output : undefined;
+    const rendered = card?.querySelector(".cv-tool-output__markdown .cv-md");
+    const all = rendered && card!.querySelector(".cv-output-more");
+    const drawn = rendered && markdown?.get(rendered);
+    if (drawn) this.words.push({ ...drawn, id });
+    return {
+      ...(text && {
+        text,
+        fold: {
+          ...outputFold(t),
+          ...(all && { press: this.action(all), ...(isOpen(all) && { open: true as const }) }),
+        },
+      }),
+      ...(rendered ? renderedOutput(t) : wrapped(part)),
+    };
+  }
+
+  /** An opened server call as it came, or a script with what it did (McpCallRows.tsx): each part under its heading. */
   private call(node: Element): void {
-    const parts = [...node.querySelectorAll(".cv-mcp-call__part")].map((part) => {
-      const body = part.querySelector(".cv-mcp-call__body, .cv-cmux-exec__calls");
-      return `**${words(part.querySelector(".cv-mcp-call__head"))}**\n\n\`\`\`\n${body?.textContent ?? ""}\n\`\`\``;
-    });
-    const name = words(node.querySelector(".cv-mcp-call__name"));
-    this.add({ k: "text", text: [name && `\`${name}\``, ...parts].filter(Boolean).join("\n\n") });
+    const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
+    const parts = `${line}:${node.closest(".cv-cmux-exec__raw") ? "raw" : "call"}:`;
+    for (const child of node.children) {
+      if (!child.matches(".cv-mcp-call__part")) {
+        this.visit(child);
+        continue;
+      }
+      const id = parts + this.rows.filter((row) => row.id.startsWith(parts)).length;
+      const head = words(child.querySelector(".cv-mcp-call__head"));
+      const calls = child.querySelector(".cv-cmux-exec__calls");
+      const body = child.querySelector(".cv-mcp-call__body");
+      if (calls)
+        this.add({
+          id,
+          k: "result",
+          head,
+          look: "lines",
+          text: [...calls.children].map((one) => words(one)).join("\n"),
+        });
+      else if (body) {
+        const look = body.matches(".cv-cmux-exec__code") ? "code" : "json";
+        this.add({ id, k: "result", head, look, text: body.textContent ?? "" });
+      } else this.add({ id, k: "result", head, ...this.output(child, id) });
+    }
   }
 
   private worked(node: Element): void {

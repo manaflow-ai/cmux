@@ -159,12 +159,14 @@ export type MetalRow = {
   /**
    * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
    * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
+   * Of a `result` of an opened server call that is no output card: `json` is what was asked as it came, in the quiet ink, and
+   * `code` a script or its value in the text's, each in a box of its own that wraps; `lines` the calls a script made, with none.
    * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
-   * the call as it came, a `text`. Of one under a prompt: `send` is its Send now, whatever it says, at the bubble's edge.
+   * the call as it came, a `result` for each of its parts. Of one under a prompt: `send` is its Send now, whatever it says, at the bubble's edge.
    * `new` is the line over what came since the reader looked, a rule in the accent with `label` at its end, or `word` where that
    * has no room.
    */
-  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw" | "send" | "new";
+  look?: "prose" | "value" | "tree" | "markdown" | "json" | "code" | "lines" | "name" | "raw" | "send" | "new";
   /** Of an output with `markdown`: the words of the line under its card that shows its `text` in place of its `md`, `wrap` then
    * being its Wrap lines. Which of the two shows is the app's to keep. */
   raw?: string;
