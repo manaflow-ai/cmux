@@ -101,4 +101,12 @@ struct StudioChatReactTests {
         #expect(throws: PageError.self) { try intent("submit") }
         #expect(throws: PageError.self) { try intent("unknown") }
     }
+
+    /// The transcript compiles a WebAssembly module: under the strict policy the first message emptied the page.
+    @Test func thePagePolicyLetsTheTranscriptDraw() {
+        #expect(PageDescriptor.cloudStudio.csp.header.contains("'wasm-unsafe-eval'"))
+        #expect(!PageDescriptor.cloudStudio.csp.header.contains("connect-src"))
+        // Agent Chat Zoom sizes this chat as it does a local one.
+        #expect(PageDescriptor.cloudStudio.followsChatZoom)
+    }
 }
