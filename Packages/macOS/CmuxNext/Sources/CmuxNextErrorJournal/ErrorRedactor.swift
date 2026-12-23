@@ -7,15 +7,54 @@ import Foundation
 /// ErrorRedactor().redact("Authorization: Bearer abc.def") // "Authorization=<redacted>"
 /// ```
 public struct ErrorRedactor {
-    private let rules: [(NSRegularExpression, String)]
-    private let assignmentAnchors: NSRegularExpression?
-    private let queryAssignments: NSRegularExpression?
-    /// False when a built-in pattern failed to compile: ``redact(_:)`` then keeps no text at all.
-    private let complete: Bool
+    private struct CompiledRules: Sendable {
+        let rules: [(NSRegularExpression, String)]
+        let assignmentAnchors: NSRegularExpression?
+        let queryAssignments: NSRegularExpression?
+        /// False when a built-in pattern failed to compile: ``redact(_:)`` then keeps no text at all.
+        let complete: Bool
+        let rulesDigest: String
+
+        init() {
+            let patterns: [(String, String)] = [
+                // URL credentials: scheme://user:password@host
+                (#"([A-Za-z][A-Za-z0-9+.\-]*://)[^/?#\s]+@"#, "$1<redacted>@"),
+                // Cookie and authorization headers contain structured lists whose
+                // later fields are just as sensitive as the first one.
+                (#"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n]+"#, "$1$2<redacted>"),
+                (#"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"#, "Bearer <redacted>"),
+                (#"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"#, "<jwt>"),
+                (#"\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|xox[abprs]|AKIA|ASIA)[-_]?[A-Za-z0-9_-]{12,}"#, "<redacted>"),
+                // Long opaque runs (keys, hashes, base64 payloads).
+                (#"[A-Za-z0-9+/_=-]{48,}"#, "<blob>"),
+            ]
+            // Constant patterns (ErrorJournalTests). Were one ever to fail to compile, redaction fails
+            // closed: the whole text is replaced rather than journaled half-scrubbed, and nothing crashes.
+            let compiled = patterns.compactMap { pattern, replacement in
+                (try? NSRegularExpression(pattern: pattern)).map { ($0, replacement) }
+            }
+            let anchorPattern = #"\b([A-Za-z_][A-Za-z0-9_-]*)((?:(?:\\+)?["'])?\s*[:=]\s*)"#
+            let queryPattern = #"(?=(^|[?#&;\s="'=(:,])([^=?&#;\s"']+)=)"#
+            let anchors = try? NSRegularExpression(pattern: anchorPattern)
+            let query = try? NSRegularExpression(pattern: queryPattern)
+            let keyLists = [ErrorRedactor.sensitiveAssignmentComponents, ErrorRedactor.keyShapeComponents,
+                            ErrorRedactor.exactQueryKeys, ErrorRedactor.sensitiveQueryComponents]
+                .map { $0.sorted().joined(separator: ",") }
+            let parts = patterns.flatMap { [$0.0, $0.1] } + [anchorPattern, queryPattern] + keyLists + ["\(ErrorRedactor.logicRevision)"]
+            rulesDigest = ErrorFingerprint(source: "redaction", template: parts.joined(separator: "\u{1e}"), topFrame: nil).hex
+            rules = compiled
+            assignmentAnchors = anchors
+            queryAssignments = query
+            complete = compiled.count == patterns.count && anchors != nil && query != nil
+        }
+    }
+
+    private static let compiled = CompiledRules()
+
     /// Names these rules: 16 hex digits over every pattern, replacement and key list, and
     /// ``logicRevision``. A journal line stamped with it was redacted by these rules, so opening the
     /// journal redacts it again only when the rules changed.
-    let rulesDigest: String
+    var rulesDigest: String { Self.compiled.rulesDigest }
     /// Bump when the matching code changes what ``redact(_:)`` returns without a pattern or key list
     /// changing (the patterns and lists are in ``rulesDigest`` by themselves).
     private static let logicRevision = 1
@@ -34,43 +73,15 @@ public struct ErrorRedactor {
     ]
 
     /// Makes a redactor with the built-in rules.
-    public init() {
-        let patterns: [(String, String)] = [
-            // URL credentials: scheme://user:password@host
-            (#"([A-Za-z][A-Za-z0-9+.\-]*://)[^/?#\s]+@"#, "$1<redacted>@"),
-            // Cookie and authorization headers contain structured lists whose
-            // later fields are just as sensitive as the first one.
-            (#"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n]+"#, "$1$2<redacted>"),
-            (#"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"#, "Bearer <redacted>"),
-            (#"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"#, "<jwt>"),
-            (#"\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|xox[abprs]|AKIA|ASIA)[-_]?[A-Za-z0-9_-]{12,}"#, "<redacted>"),
-            // Long opaque runs (keys, hashes, base64 payloads).
-            (#"[A-Za-z0-9+/_=-]{48,}"#, "<blob>"),
-        ]
-        // Constant patterns (ErrorJournalTests). Were one ever to fail to compile, redaction fails
-        // closed: the whole text is replaced rather than journaled half-scrubbed, and nothing crashes.
-        let compiled = patterns.compactMap { pattern, replacement in
-            (try? NSRegularExpression(pattern: pattern)).map { ($0, replacement) }
-        }
-        let anchorPattern = #"\b([A-Za-z_][A-Za-z0-9_-]*)((?:(?:\\+)?["'])?\s*[:=]\s*)"#
-        let queryPattern = #"(?=(^|[?#&;\s="'=(:,])([^=?&#;\s"']+)=)"#
-        let anchors = try? NSRegularExpression(pattern: anchorPattern)
-        let query = try? NSRegularExpression(pattern: queryPattern)
-        let keyLists = [Self.sensitiveAssignmentComponents, Self.keyShapeComponents, Self.exactQueryKeys,
-                        Self.sensitiveQueryComponents].map { $0.sorted().joined(separator: ",") }
-        let parts = patterns.flatMap { [$0.0, $0.1] } + [anchorPattern, queryPattern] + keyLists + ["\(Self.logicRevision)"]
-        rulesDigest = ErrorFingerprint(source: "redaction", template: parts.joined(separator: "\u{1e}"), topFrame: nil).hex
-        rules = compiled
-        assignmentAnchors = anchors
-        queryAssignments = query
-        complete = compiled.count == patterns.count && anchors != nil && query != nil
-    }
+    public init() {}
 
     /// Returns `text` with every secret replaced by a placeholder.
     public func redact(_ text: String) -> String {
-        guard complete, let assignmentAnchors, let queryAssignments else { return "<redacted>" }
+        let compiled = Self.compiled
+        guard compiled.complete, let assignmentAnchors = compiled.assignmentAnchors,
+              let queryAssignments = compiled.queryAssignments else { return "<redacted>" }
         var text = text
-        for (rule, replacement) in rules {
+        for (rule, replacement) in compiled.rules {
             text = rule.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
                                                  withTemplate: replacement)
         }

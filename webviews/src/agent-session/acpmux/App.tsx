@@ -10,6 +10,7 @@ import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
+import { nextOpenedState, type OpenedState } from "./transcript/openFade";
 import { transcriptLoading } from "./transcript/transcriptLoading";
 import React, {
   useCallback,
@@ -3599,34 +3600,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // (chat.select) to a cold-read chat fades its transcript in; one drawn from a kept tail
   // (direct.ts drawKeptTail) shows on the landing frame. The page's first chat is revealed by the
   // host (pane.painted).
-  const [opened, setOpened] = useState<{
-    shown?: string;
-    open: number;
-    cold: boolean;
-  }>({
+  const forkSwitching = snapshot.forkPending?.switching === true;
+  const [opened, setOpened] = useState<OpenedState>({
     shown: shownSessionId,
     open: 0,
     cold: false,
+    forkSwitching,
   });
-  if (opened.shown !== shownSessionId)
-    setOpened({
-      shown: shownSessionId,
-      open: opened.open + 1,
-      cold: opened.shown !== undefined && shownSessionId !== undefined && snapshot.drewKeptTail !== true,
-    });
   // A chat read with nothing in it (a new chat: its first prompt enters as a live row) has nothing
-  // to fade in, and a chat whose kept tail drew after the switch's hold gave up (a slow host read
-  // under load, a reconnect) is cached all the same: it shows at once. Rows that show before the
-  // chat is read (a live event, or a prompt sent, while a slow attach is out) are on screen
-  // already: the fade never takes them back to nothing, and what the read adds under them shows
-  // as it lands.
-  else if (
-    opened.cold &&
-    ((snapshot.chatRead === true && (freshView || transcriptRows.every((row) => row.pending === true))) ||
-      snapshot.drewKeptTail === true ||
-      (snapshot.chatRead !== true && transcriptRows.length > 0))
-  )
-    setOpened({ ...opened, cold: false });
+  // to fade in, an in-place account/model-switch fork already renders the chat in place, and a chat
+  // whose kept tail drew after the switch's hold gave up (a slow host read under load, a reconnect)
+  // is cached all the same: it shows at once. Rows that show before the chat is read (a live event,
+  // or a prompt sent, while a slow attach is out) are on screen already: the fade never takes them
+  // back to nothing, and what the read adds under them shows as it lands.
+  const nextOpened = nextOpenedState(opened, {
+    shownSessionId,
+    drewKeptTail: snapshot.drewKeptTail === true,
+    chatRead: snapshot.chatRead === true,
+    freshView,
+    rows: transcriptRows,
+    forkSwitching,
+  });
+  if (nextOpened !== opened) setOpened(nextOpened);
   const coldOpenShown = useCallback(
     (open: number) => setOpened((current) => (current.open === open ? { ...current, cold: false } : current)),
     [],

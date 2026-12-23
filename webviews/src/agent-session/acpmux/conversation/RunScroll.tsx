@@ -1,6 +1,7 @@
 // An opened run of calls (ToolRun.tsx, ToolGroupRow.tsx) as Codex draws it: a 224px
 // scroll box, faded at the top and bottom where more is hidden
 // (runScroll.experiment.ts; Lucas, 2026-11-11). A short run draws as before: no fade, nothing to scroll.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { FindReveal } from "./chatFind";
@@ -30,13 +31,11 @@ function useScrollFades(follow: boolean) {
   useLayoutEffect(() => {
     const node = box.current;
     const inner = content.current;
-    if (!node || !inner || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    if (!node || !inner) return;
+    return observeElementResize(inner, () => {
       if (following.current && atEnd.current) node.scrollTop = node.scrollHeight;
       mark();
     });
-    observer.observe(inner);
-    return () => observer.disconnect();
   }, [mark]);
   // A click inside (a call or its output opened) is the reader at work there: the box stops following
   // the end, so the line they opened stays in sight, until they scroll back to the end (`mark`).

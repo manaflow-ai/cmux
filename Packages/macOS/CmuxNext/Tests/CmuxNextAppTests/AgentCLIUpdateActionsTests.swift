@@ -107,8 +107,8 @@ import Testing
         return (owner, updates, registry)
     }
 
-    private func page(_ key: String = "original-operation", user: Bool = true) -> PageCallContext {
-        .init(page: "cmux.settings", opid: key, userGesture: user, gestureEvent: user ? 1 : nil)
+    private func page(_ key: String = "original-operation", user: Bool = true) -> AgentCLIUpdatePageContext {
+        .init(authorized: user, opid: key)
     }
 
     @Test func settingsUsesTheOwnersFamilyAndOriginalKeyInsteadOfTheProfileName() async throws {
@@ -154,7 +154,7 @@ import Testing
         do {
             _ = try await updates.runSettings(id: nil, context: page(user: false), registry: registry)
             Issue.record("page without a gesture updated")
-        } catch let error as PageError { #expect(error.code == PageNativeOp.userOnlyCode) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.code == PageNativeOp.userOnlyCode) }
         for origin in [ActionOrigin.script, .cli, .user] {
             var invocation = ActionInvocation(origin: origin)
             if origin == .user { invocation.callerApp = "example.app" }
@@ -225,7 +225,7 @@ import Testing
         do {
             _ = try await updates.runSettings(id: nil, context: page("refused-batch"), registry: registry)
             Issue.record("a refused family reported success")
-        } catch let error as PageError { #expect(error.message.contains("claude")) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.message.contains("claude")) }
         #expect(owner.starts.map { $0.0.rawValue } == ["claude", "codex"])
         let jobs = try #require(updates.state.arrayValue)
         #expect(jobs.map { $0["cli"] } == ["codex"] && jobs.first?["state"] == "created")
@@ -396,7 +396,7 @@ import Testing
         do {
             _ = try await updates.runSettings(id: "work-profile", context: page("failed-start"), registry: registry)
             Issue.record("a failed start reported success")
-        } catch let error as PageError { #expect(error.message.contains("codex")) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.message.contains("codex")) }
         #expect(updates.state.arrayValue?.first?["state"] == "unknown")
         await updates.refresh()
         #expect(updates.state.arrayValue?.isEmpty == true)

@@ -44,6 +44,22 @@ pass "$VIEW" "a read on each push" $'useEffect(() => subscribeDeviceChats(() => 
 pass "$VIEW" "a state flag dependency" $'useEffect(() => {\n  if (!isLoading) void callNative("x");\n}, [isLoading]);'
 pass "webviews/src/pages/Fixture.tsx" "a page outside the agent page" 'window.addEventListener("focus", reread);'
 
+# Parallel fork-pool (>=128 files) + symlink-to-directory named *.tsx must not fail with IsADirectoryError.
+rm -rf "$tmp/repo"
+mkdir -p "$tmp/repo/$ACPMUX/par" "$tmp/ext_dir"
+ln -s "$tmp/ext_dir" "$tmp/repo/$ACPMUX/par/DirLink.tsx"
+for i in $(seq 1 135); do
+  printf 'export const clean%d = %d;\n' "$i" "$i" > "$tmp/repo/$ACPMUX/par/clean${i}.ts"
+done
+printf 'window.addEventListener("focus", reread);\n' > "$tmp/repo/$ACPMUX/par/Bad.tsx"
+rc=0
+python3 -I "$CHECK" --root "$tmp/repo" >"$tmp/out" 2>&1 || rc=$?
+if [[ "$rc" -ne 1 ]] || ! grep -q "par/Bad.tsx:1:" "$tmp/out"; then
+  echo "FAIL: parallel fork-pool + symlink-dir check failed (rc=$rc)" >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+
 python3 -I "$CHECK" --self-test >/dev/null
 # The real tree is clean; a hit prints its file and line (a CI log that says only "1 hit(s)"
 # names nothing to fix).
