@@ -216,6 +216,10 @@ final class WorkspacesMetalController: NSObject {
         // The UIKit list's drag: rows hold still, a line shows the place (`WorkspacesMetalController+DropLine.swift`).
         list.engine.dragKeepsSlots = true
         list.engine.overscan = 1
+        // The hosted spinners and live text move with their rows: each scroll step draws in its own turn and every
+        // frame goes with the commit that places those views, as a UICollectionView's cells and their subviews do.
+        list.drawsOnScroll = true
+        list.surface.presentsWithTransaction = true
         // The top inset is UIKit's, as the UICollectionView list's: the navigation bar's scroll-edge look and its
         // search drawer (the pull that reveals it, the field over an empty list) follow the list.
         list.usesSystemInsets = true

@@ -67,6 +67,26 @@ import UIKit
         #expect(abs(list.engine.lastFrame.offset - (Double(list.scrollView.contentOffset.y) + top)) < 0.5)
     }
 
+    /// A scroll step draws its frame in its own turn, with its commit, where the hosted views are placed: a fling's
+    /// spinners and live text never show a frame's scroll from their rows (the n5000 fling at 999fcb25: 27 frames).
+    @Test func aScrollStepDrawsItsFrameInItsOwnTurn() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        controller.update(model: WorkspacesApplyPerFrameTests.model(200, version: 1), actions: actions,
+                          animated: false, membershipKey: 0)
+        let list = try #require(controller.list)
+        #expect(list.drawsOnScroll)
+        #expect(list.surface.presentsWithTransaction)
+        for step in 1...5 {
+            let before = list.surface.frameSerial
+            list.scrollView.contentOffset.y += 97
+            // No tick and no turn of the run loop: the step's frame is made, at the scroll view's offset.
+            #expect(list.surface.frameSerial == before + 1, "step \(step)")
+            let top = Double(list.scrollView.adjustedContentInset.top)
+            #expect(abs(list.engine.lastFrame.offset - (Double(list.scrollView.contentOffset.y) + top)) < 0.5)
+        }
+    }
+
     @Test func presentCountersSayWhatReachedTheScreen() {
         // Five frames made, four shown; the last shown 50 ms after the one before.
         let taken = ListPresentLog.Taken(
