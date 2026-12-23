@@ -40,12 +40,12 @@ struct PageLineTests {
         #expect(apart(short) - whole > 1, "the font no longer kerns the pair")
     }
 
-    /// A table's figures stay of one width in a word shaped so.
+    /// A table's figures stay of one width in a word shaped so, in its first column's heavier font too.
     @Test func aLongWordInATableKeepsItsFigures() throws {
         let pieces = ["abcdefghi_", "111111111_", "222222222_", "123456789"], word = pieces.joined()
         let block = try PaneTableTests.table("| Bed |\n|---|\n| \(word) |\n", width: 800).block
         let line = try #require(block.lines.first { (block.text as NSString).substring(with: $0.range).contains(word) })
-        let font = MacAgentPanePresenter.tabular(12.25, bold: false)
+        let font = MacAgentPanePresenter.tabular(12.25, bold: true)
         let wide = pieces.reduce(0) { $0 + MacAgentPanePresenter.lineWidth($1, font) }
         #expect(abs(PaneTableTests.right(line) - line.origin.x - wide) < 0.02, "\(PaneTableTests.right(line) - line.origin.x) of \(wide)")
     }
@@ -78,6 +78,7 @@ struct PageLineTests {
     static func view(_ items: [TranscriptItem]) throws -> MetalTranscriptNSView {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 400))
+        view.surface.renderer.drawsIcons()
         view.setItems(items)
         for block in 0..<view.surface.document.blockCount { _ = view.surface.document.laidBlock(block) }
         return view

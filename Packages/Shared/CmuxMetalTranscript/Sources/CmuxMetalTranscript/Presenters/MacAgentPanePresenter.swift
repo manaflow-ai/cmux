@@ -25,6 +25,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public var toolFoldLines: Int { Int.max }
     public var trimsFences: Bool { true }
     public var snapsEdges: Bool { true }
+    public var stopsEndWords: Bool { true }
 
     // Fonts (cc:55-86, desktop.css:835): the system UI font, and code in the page's family (``MacCodeFaces``).
     let body = MacAgentPanePresenter.system(14, bold: false)

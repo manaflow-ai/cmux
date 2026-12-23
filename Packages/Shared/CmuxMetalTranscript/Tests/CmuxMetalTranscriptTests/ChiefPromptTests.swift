@@ -52,10 +52,11 @@ struct ChiefPromptTests {
             let words = (1...12).map { "Bed \($0)" }.joined(separator: "\n"), fold = RichFold(more: "Show more", less: "Show less", open: open, cut: !open, lines: 6)
             return try Pieces.view(Self.prompt(words, from: PageSender(label: "Sent from Scout"), fold: fold))
         }
-        let folded = try view(open: false), band = try #require(folded.surface.viewport.frame().blocks.flatMap(\.bands).first)
+        let folded = try view(open: false), band = try #require(Boxes.box(folded.surface.viewport.frame().blocks))
         #expect(band.bottom - band.top == 136.5 && band.fadeBottom == 22.75 && band.top == 32 + 20 + 10)
         // Its words, the bubble's padding and the row at its foot.
-        #expect(Pieces.Drawn(folded).bubble?.height == 136.5 + 20 + 28 && Pieces.Drawn(try view(open: true)).bubble?.height == 12 * 22.75 + 20 + 28)
+        let whole = Pieces.Drawn(try view(open: true))
+        #expect(Pieces.Drawn(folded).bubble?.height == 136.5 + 20 + 28 && whole.bubble?.height == 12 * 22.75 + 20 + 28)
     }
 
     // MARK: What it came with
@@ -72,7 +73,7 @@ struct ChiefPromptTests {
             let dx = -CGFloat(784), dy = -line.minY
             for (laid, top) in blocks {
                 icons += laid.icons.map { var icon = $0; icon.rect = icon.rect.offsetBy(dx: dx, dy: top + dy); return icon }
-                words += laid.glyphs.map { CGPoint(x: CGFloat($0.x) + dx, y: CGFloat($0.y) + top + dy) }
+                words += document.inked(laid.glyphs).map { CGPoint(x: CGFloat($0.x) + dx, y: CGFloat($0.y) + top + dy) }
                 controls += laid.controls.map { var control = $0; control.rect = control.rect.offsetBy(dx: dx, dy: top + dy); return control }
                 for rect in laid.rects where rect.color == MacColor.contextFill.index {
                     let part = rect.rect.offsetBy(dx: dx, dy: top + dy)

@@ -74,9 +74,10 @@ extension MacAgentPanePresenter {
     }
 
     /// A selection running into a code card from above copies its header line too ("TypeScript", as React's page
-    /// copy does); a fence with no tag draws no header.
+    /// copy does); a fence with no tag draws no header, and a card of the page's has the page's words in its own.
     public func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? {
         guard block.kind == .codeLine, block.flags.contains(.firstInGroup) else { return nil }
+        if case .code(let card)? = item.leaf(of: block)?.kind { return card.label }
         guard CodeLanguage(rawValue: block.meta) != .plain else { return nil }
         return Self.languageLabel(item.fenceTag(at: Int(block.extra)))
     }

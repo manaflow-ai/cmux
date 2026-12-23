@@ -34,7 +34,8 @@ struct RowJumpTests {
         let landed = try under(id, host), most = id == "p40" ? 600.0 : 35.5
         #expect(landed > 34.5 && landed < most && !viewport.followsBottom)
         _ = viewport.frame()
-        for block in 0..<viewport.document.firstBlock(ofItem: try item(id, host)) { _ = host.document.laidBlock(block) }
+        _ = viewport.depth(below: 0)
+        #expect((0..<viewport.anchorBlock).allSatisfy(host.document.isLaidOut))
         _ = viewport.frame()
         let after = try under(id, host)
         #expect(abs(after - landed) < 0.5 && !viewport.followsBottom)

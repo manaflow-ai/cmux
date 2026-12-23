@@ -46,6 +46,15 @@ struct PaneSelectionInputTests {
         #expect(host.view.surface.selectedText == "4512")
     }
 
+    /// A word ends at a full stop, as it does on the page, but for one between two figures. A step by words stops there too.
+    @Test(arguments: [("example.com", 2, "example"), ("example.com", 9, "com"), ("example.com", 7, "."), ("3.14", 0, "3.14"), ("v1.2", 3, "v1.2"), ("oak.", 1, "oak")])
+    func aWordEndsAtAFullStop(word: String, offset: Int, selected: String) throws {
+        let host = try PaneHost(items: [TranscriptItem(id: "a", role: .assistant, kind: .text, rich: PageReply([.paragraph(PageWords([PageSpan("See \(word) first")]))]).rich)])
+        let at = try host.find(word, offset: offset), unit = host.document.unit(at: at, .word)
+        let text = host.document.displayText(at.block) as NSString
+        #expect(text.substring(with: NSRange(location: unit.lower.index, length: unit.upper.index - unit.lower.index)) == selected)
+    }
+
     /// A double click on a list item's word copies the word alone, as a range inside one `<li>` does on the page: no
     /// list marker in the plain text and no list in the HTML (Metal copied "- Transcript" and `<ul><li>`).
     @Test func aDoubleClickOnAListWordCopiesTheWordAlone() throws {
@@ -139,6 +148,30 @@ struct PaneSelectionInputTests {
     }
 }
 
+extension TranscriptDocument {
+    /// Those of `glyphs` that draw something: a space, a line's end and the room for an icon are placed as glyphs too.
+    func inked(_ glyphs: [PlacedGlyph]) -> [PlacedGlyph] {
+        glyphs.filter { placed in
+            var glyph = CGGlyph(placed.glyph)
+            return !CTFontGetBoundingRectsForGlyphs(context.fonts.font(placed.font), .horizontal, &glyph, nil, 1).isEmpty
+        }
+    }
+}
+
+extension TranscriptRenderer {
+    /// Draws a pixel a point, and each of the pack's icons, which the app gives it, as a white square.
+    func drawsIcons() {
+        atlas.reset(scale: 1)
+        atlas.iconSource = { _, size, scale in
+            let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context?.fill(CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale))
+            return context?.makeImage()
+        }
+    }
+}
+
 /// A Mac pane view in a window that is never shown (no focus taken), with real mouse events for its presses.
 @MainActor
 struct PaneHost {
@@ -157,6 +190,7 @@ struct PaneHost {
         window.isReleasedWhenClosed = false
         window.contentView = view
         view.setFrameSize(NSSize(width: 800, height: 600))
+        view.surface.renderer.drawsIcons()
         view.setItems(items)
     }
 

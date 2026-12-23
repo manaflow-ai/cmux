@@ -107,15 +107,16 @@ extension TranscriptDocument {
             if paragraph.length > 0, text.character(at: NSMaxRange(paragraph) - 1) == 0x0A { paragraph.length -= 1 }
             range = paragraph
         case .word:
-            range = cachedBlock(position.block)?.equations.ranges.first { NSLocationInRange(index, $0) } ?? Self.wordRange(in: text, at: index)
+            range = cachedBlock(position.block)?.equations.ranges.first { NSLocationInRange(index, $0) } ?? Self.wordRange(in: text, at: index, stops: presenter.stopsEndWords)
         }
         return (TranscriptPosition(block: position.block, index: range.location),
                 TranscriptPosition(block: position.block, index: NSMaxRange(range)))
     }
 
     /// The word (or run of spaces, or single punctuation mark) at `index`, the way a double click picks it. Looks
-    /// only at the paragraph around `index`, so a press inside a 200k-line code block stays cheap.
-    static func wordRange(in text: NSString, at index: Int) -> NSRange {
+    /// only at the paragraph around `index`, so a press inside a 200k-line code block stays cheap. `stops`: a full stop ends it
+    /// (``TranscriptPresenter/stopsEndWords``).
+    static func wordRange(in text: NSString, at index: Int, stops: Bool) -> NSRange {
         let paragraph = text.paragraphRange(for: NSRange(location: index, length: 0))
         let window = NSIntersectionRange(paragraph, NSRange(location: max(0, index - 512), length: 1024))
         let tokenizer = CFStringTokenizerCreate(nil, text as CFString, CFRange(location: window.location, length: window.length),
@@ -125,7 +126,21 @@ extension TranscriptDocument {
         }
         let token = CFStringTokenizerGetCurrentTokenRange(tokenizer)
         guard token.location != kCFNotFound, token.length > 0 else { return NSRange(location: index, length: 1) }
-        return NSRange(location: token.location, length: token.length)
+        let word = NSRange(location: token.location, length: token.length)
+        return stops && NSLocationInRange(index, word) ? parted(word, in: text, at: index) : word
+    }
+
+    /// The part of `word` between two full stops that `index` is in. One between two figures joins them.
+    private static func parted(_ word: NSRange, in text: NSString, at index: Int) -> NSRange {
+        func isFigure(_ at: Int) -> Bool {
+            NSLocationInRange(at, word) && Unicode.Scalar(text.character(at: at)).map(CharacterSet.decimalDigits.contains) == true
+        }
+        func isStop(_ at: Int) -> Bool { [0x2E, 0xFF0E].contains(text.character(at: at)) && !(isFigure(at - 1) && isFigure(at + 1)) }
+        guard !isStop(index) else { return NSRange(location: index, length: 1) }
+        var low = index, high = index + 1
+        while low > word.location, !isStop(low - 1) { low -= 1 }
+        while high < NSMaxRange(word), !isStop(high) { high += 1 }
+        return NSRange(location: low, length: high - low)
     }
 }
 

@@ -84,9 +84,7 @@ struct ReplyPictureTests {
         viewport.setOffset(500, byReader: true)
         let before = try #require(viewport.frame().blocks.first { $0.y >= 0 })
         view.surface.setPicture(try Self.picture(10, 10), size: CGSize(width: 100, height: 100), for: "bed.png")
-        viewport.setOffset(viewport.offset - 480, byReader: true)
-        _ = viewport.frame()
-        viewport.setOffset(viewport.offset + 480, byReader: true)
+        _ = viewport.depth(below: 0)
         let after = try #require(viewport.frame().blocks.first { $0.index == before.index })
         #expect(abs(after.y - before.y) < 1)
     }

@@ -62,7 +62,7 @@ struct UnreadLineTests {
         let rule = try #require(block.rects.last)
         #expect(rule.color == MacColor.unread.index && rule.rect.minX == 30 && rule.rect.maxX == 784)
         let start = Self.start("3 new messages", right: 784), line = try #require(block.lines.first)
-        let words = block.glyphs.filter { CGFloat($0.x) > start - 1 }
+        let words = view.surface.document.inked(block.glyphs).filter { CGFloat($0.x) > start - 1 }
         #expect(words.count == 12 && words.allSatisfy { CGFloat($0.y) == line.origin.y }, "\(words.count)")
         #expect(Self.spoken(view) == "Agent: 3 new messages. Worked for 14m 32s")
 

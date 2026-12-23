@@ -62,7 +62,7 @@ extension TranscriptDocument {
     private func word(from at: TranscriptPosition, in text: NSString, forward: Bool) -> TranscriptPosition {
         var index = at.index
         while forward ? index < text.length : index > 0 {
-            let token = Self.wordRange(in: text, at: forward ? index : index - 1)
+            let token = Self.wordRange(in: text, at: forward ? index : index - 1, stops: presenter.stopsEndWords)
             let isWord = text.substring(with: token).unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
             index = forward ? max(index + 1, NSMaxRange(token)) : min(index - 1, token.location)
             if isWord { return TranscriptPosition(block: at.block, index: index) }

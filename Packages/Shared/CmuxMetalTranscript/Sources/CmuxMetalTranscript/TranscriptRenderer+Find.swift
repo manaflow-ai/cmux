@@ -50,10 +50,11 @@ extension TranscriptRenderer {
                 }
                 for rect in rects {
                     fill(rect, paint.fill)
-                    // A link's underline is over the fill, in its letters' own colour.
+                    // A link's underline is over the fill, in its letters' own colour; it is the row right under it.
                     let ink = isCurrent ? SIMD4(paint.ink.x, paint.ink.y, paint.ink.z, 1) : palette[MacColor.link.index].vector
-                    for line in underlines where line.rect.intersects(rect) && line.isDrawn(pointing: overlay.pointing(at: block.index)) {
-                        fill(line.rect.intersection(rect), ink)
+                    for line in underlines where line.rect.minY <= rect.maxY && line.rect.maxY > rect.minY && line.isDrawn(pointing: overlay.pointing(at: block.index)) {
+                        let left = max(line.rect.minX, rect.minX), right = min(line.rect.maxX, rect.maxX)
+                        if right > left { fill(CGRect(x: left, y: line.rect.minY, width: right - left, height: line.rect.height), ink) }
                     }
                 }
             }

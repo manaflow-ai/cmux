@@ -91,9 +91,11 @@ struct CallPartTests {
         func foot() throws -> (fades: Set<Float>, rings: [Float]) {
             let blocks = long.surface.viewport.frame().blocks, renderer = long.surface.renderer
             renderer.build(blocks, document: long.surface.document, overlay: .init(), scale: 1, width: 800)
-            let held = renderer.instances.filter { $0.kind >> 8 != 0 }
+            func height(_ quad: QuadInstance) -> Float { renderer.bands[Int(quad.kind >> 8)].inner.y - renderer.bands[Int(quad.kind >> 8)].inner.x }
+            let held = renderer.instances.filter { $0.kind >> 8 != 0 }, tall = held.map { height($0) }.max() ?? 0
             #expect(!held.isEmpty)
-            return (Set(held.map { renderer.bands[Int($0.kind >> 8)].inner.w }), held.filter { $0.stroke > 0 && $0.corners == 12 }.map { renderer.bands[Int($0.kind >> 8)].inner.w })
+            // The card's lines are in the box; its head and its foot are beside it.
+            return (Set(held.filter { height($0) == tall }.map { renderer.bands[Int($0.kind >> 8)].inner.w }), held.filter { $0.stroke > 0 && $0.corners == 12 }.map { renderer.bands[Int($0.kind >> 8)].inner.w })
         }
         let cut = try foot()
         #expect(cut.fades == [28] && cut.rings == [28])

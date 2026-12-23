@@ -481,8 +481,11 @@ public struct PageHeights: Sendable {
     public func boxes(at y: Double, x: Double) -> [Hit] {
         guard !levels.isEmpty, y >= 0, y < total else { return [] }
         let block = block(at: y).index
-        return levels.indices.compactMap { hit(block, $0) }
-            .filter { !$0.rule.still && y >= $0.top && y < $0.bottom && x >= $0.rule.left && x < $0.rule.right }
+        // A box's first padding is in it, and is drawn by the block over its first line.
+        return levels.indices.compactMap { level in
+            [block, block + 1].lazy.compactMap { hit($0, level) }
+                .first { !$0.rule.still && y >= $0.top - $0.rule.over && y < $0.bottom && x >= $0.rule.left && x < $0.rule.right }
+        }
     }
 
     /// The innermost box block `block` scrolls in.

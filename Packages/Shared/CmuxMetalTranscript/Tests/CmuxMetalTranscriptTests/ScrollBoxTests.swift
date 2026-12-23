@@ -61,7 +61,12 @@ struct ScrollBoxTests {
                   rect.height > 1, !lines.contains(block.block.text) else { continue }
             lines.append(block.block.text)
         }
-        return (lines, blocks.first?.bands.first)
+        return (lines, box(blocks))
+    }
+
+    /// The box around `blocks`' lines: what stands over and under them in their first and last block has a band of its own.
+    static func box(_ blocks: [TranscriptViewport.VisibleBlock]) -> PageHeights.Band? {
+        blocks.compactMap(\.bands.first).max { $0.bottom - $0.top < $1.bottom - $1.top }
     }
 
     /// The middle of the box on screen.

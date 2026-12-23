@@ -33,6 +33,7 @@ struct FindTests {
     static func draw(_ view: MetalTranscriptNSView, at now: Double = 100) -> (marks: [Quad], letters: [Quad]) {
         let surface = view.surface, renderer = surface.renderer
         surface.showMatch(now: now)
+        renderer.atlas.reset(scale: 1)
         var overlay = TranscriptRenderer.Overlay()
         overlay.finder = surface.finder
         renderer.build(surface.viewport.frame().blocks, document: surface.document, overlay: overlay, scale: 1, width: 800)
@@ -119,8 +120,8 @@ struct FindTests {
         }
     }
 
-    /// A link's words on the page are marked as the words beside them, whose colour theirs is not; what of its underline is under a
-    /// match is over the fill, in the letters' own colour. Against what React's page drew.
+    /// A link's words on the page are marked as the words beside them, whose colour theirs is not; its underline, the row right under the
+    /// fill, is in the letters' own colour as far as the match goes. Against what React's page drew.
     @Test(arguments: [(false, 0x9CC3EA, 0x0869CB), (true, 0x153C63, 0x0869CB)] as [(Bool, UInt32, UInt32)])
     func aLinksMatchKeepsItsUnderline(dark: Bool, other: UInt32, current: UInt32) throws {
         let blue = RGBA(hex: 0x0869CB), colors = TranscriptFind.Colors(match: RGBA(blue.r, blue.g, blue.b, 0.4), current: blue, ink: RGBA(hex: 0xFFFFFF))
@@ -128,14 +129,14 @@ struct FindTests {
         func lines(_ mark: Quad) -> [Quad] {
             view.surface.renderer.instances.filter { $0.kind & 0xFF == 2 && $0.color.w == 1 && $0.size.y == 1 }
                 .map { (rect: CGRect(x: CGFloat($0.origin.x), y: CGFloat($0.origin.y), width: CGFloat($0.size.x), height: CGFloat($0.size.y)), color: $0.color) }
-                .filter { mark.rect.contains($0.rect) }
+                .filter { $0.rect.minX >= mark.rect.minX && $0.rect.maxX <= mark.rect.maxX && $0.rect.minY >= mark.rect.minY && $0.rect.minY <= mark.rect.maxY }
         }
         view.setFind(Self.find("maple", in: "a", colors: colors))
         var marks = Self.draw(view).marks
         #expect(marks.count == 2 && Self.near(marks[0].color, current) && Self.near(marks[1].color, other), "\(marks)")
         #expect(marks[0].rect.height == marks[1].rect.height && lines(marks[0]).isEmpty)
         let link = palette[MacColor.link.index], line = try #require(lines(marks[1]).first)
-        #expect(line.rect.width == marks[1].rect.width && line.rect.maxY < marks[1].rect.maxY, "\(line) in \(marks[1])")
+        #expect(line.rect.width == marks[1].rect.width && line.rect.minY == marks[1].rect.maxY, "\(line) in \(marks[1])")
         #expect(line.color == SIMD4(link.r, link.g, link.b, 1))
         view.setFind(Self.find("maple", in: "a", nth: 1, step: "2", colors: colors))
         marks = Self.draw(view, at: 101).marks
