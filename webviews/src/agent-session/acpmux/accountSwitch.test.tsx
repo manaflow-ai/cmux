@@ -59,7 +59,10 @@ const chat = (over: Partial<Chat> & { turns?: number } = {}): Chat => {
   } as Chat;
 };
 
-async function openPicker(first: Chat, options: { fails?: boolean; tasks?: number } = {}): Promise<Calls> {
+async function openPicker(
+  first: Chat,
+  options: { fails?: boolean; tasks?: number; workSignedIn?: boolean } = {},
+): Promise<Calls> {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { pretendToBeVisual: true });
   saved = KEYS.map((key) => [key, key in scope, scope[key]]);
   for (const key of KEYS) scope[key] = (dom.window as unknown as Record<string, unknown>)[key];
@@ -87,7 +90,13 @@ async function openPicker(first: Chat, options: { fails?: boolean; tasks?: numbe
         list: async () => ({
           accounts: [
             { id: "me", name: "Personal", email: "me@example.com", kind: "direct-subscription", signedIn: true },
-            { id: "work", name: "Work", email: "work@example.com", kind: "direct-subscription", signedIn: true },
+            {
+              id: "work",
+              name: "Work",
+              email: "work@example.com",
+              kind: "direct-subscription",
+              ...(options.workSignedIn === undefined ? {} : { signedIn: options.workSignedIn }),
+            },
           ],
           active,
           scope: "chat",
@@ -149,12 +158,11 @@ async function openAccounts() {
   await click(document.querySelector<HTMLElement>("button[data-menu='model']")!);
   await click(document.querySelector<HTMLElement>(".acpmux-cols-profile-bar")!);
 }
-const pickWork = () =>
-  click(
-    [...document.querySelectorAll<HTMLElement>(".acpmux-cols-accounts [role=button]")].find((node) =>
-      node.textContent?.includes("work@example.com"),
-    )!,
-  );
+const workRow = () =>
+  [...document.querySelectorAll<HTMLElement>(".acpmux-cols-accounts [role=button]")].find((node) =>
+    node.textContent?.includes("work@example.com"),
+  )!;
+const pickWork = () => click(workRow());
 const alertBox = () => document.querySelector<HTMLElement>("[role=alertdialog]");
 const points = () => [...alertBox()!.querySelectorAll<HTMLElement>("[data-point]")].map((node) => node.dataset.point);
 const press = (id: string) => click(document.querySelector<HTMLElement>(`[data-testid=account-switch-${id}]`)!);
@@ -217,3 +225,12 @@ test("a confirmed switch acpmux refuses opens the picker again with the failure"
   expect(calls.open).toBe(true);
   expect(document.querySelector(".acpmux-cols-accounts")!.textContent).toContain("Couldn’t switch account");
 });
+
+for (const [signedIn, says] of [
+  [false, true],
+  [undefined, false],
+] as const)
+  test(`an account whose sign-in reads ${String(signedIn)} ${says ? "says" : "does not say"} it is signed out`, async () => {
+    await openPicker(chat(), { ...(signedIn === undefined ? {} : { workSignedIn: signedIn }) });
+    expect(workRow().textContent!.includes("Signed out")).toBe(says);
+  });

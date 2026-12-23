@@ -125,6 +125,10 @@ final class ProviderAccountUITests: XCTestCase {
                     capture(running ? "alert-running" : "alert-idle")
                     alert.buttons["Cancel"].tap()
                     XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+                    // At rest the composer is collapsed, its model pill inside.
+                    let collapsed = app.buttons["agentChat.composer.collapsed"]
+                    if collapsed.waitForExistence(timeout: 2) { collapsed.tap() }
+                    XCTAssertTrue(model.waitForExistence(timeout: 5), app.debugDescription)
                     XCTAssertTrue((model.value as? String)?.contains("me@example.test") == true, app.debugDescription)
                     capture(running ? "cancelled-running" : "cancelled-idle")
                 }
@@ -152,7 +156,8 @@ final class ProviderAccountUITests: XCTestCase {
                 XCTAssertTrue(all["chatGallery.ready.\(scenario)"].waitForExistence(timeout: 20))
                 if scenario == "provider-routing-refused" { capture("refused") }
                 all["agentChat.composer.model"].tap()
-                let account = all["agentChat.composer.account"]
+                // By its words: iOS gives a submenu's row no identifier.
+                let account = all.matching(NSPredicate(format: "label BEGINSWITH 'Account'")).firstMatch
                 if scenario == "composer-draft" {
                     // The menu is open: the model in force is its first row.
                     XCTAssertTrue(app.buttons["Opus 5.5"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)

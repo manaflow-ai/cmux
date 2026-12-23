@@ -1962,11 +1962,15 @@ function Columns({
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
             const key = groupKey(group);
+            // Said only where acpmux read that login (`signedIn` false, not absent): the row still
+            // picks it, and the chat's sign-in card takes it from there.
+            const loggedOut = pickMember.kind === "route" && pickMember.account.signedIn === false;
+            const detail = loggedOut ? t("harnesses.signedOut") : info.detail;
             return {
               key,
               face: info.face,
               name: info.name,
-              ...(info.detail ? { detail: info.detail } : {}),
+              ...(detail ? { detail } : {}),
               ...(info.apiKey ? { apiKey: true } : {}),
               ...(disabled ? { disabled: true } : {}),
               pick: () => void pickAccount(pickMember.routeId, info.name),
