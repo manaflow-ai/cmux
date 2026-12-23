@@ -67,7 +67,7 @@ index c8a0e47b20af..dbe084f45be6 100644
          ), let image = NSImage(contentsOf: url) else {
 diff --git a/Packages/macOS/CmuxFoundation/Sources/CmuxFoundation/Embedding/ClassicHost.swift b/Packages/macOS/CmuxFoundation/Sources/CmuxFoundation/Embedding/ClassicHost.swift
 new file mode 100644
-index 000000000000..5fe41c3d30a5
+index 000000000000..fe4da16dbead
 --- /dev/null
 +++ b/Packages/macOS/CmuxFoundation/Sources/CmuxFoundation/Embedding/ClassicHost.swift
 @@ -0,0 +1,78 @@
@@ -132,8 +132,8 @@ index 000000000000..5fe41c3d30a5
 +}
 +
 +extension NSApplication {
-+    /// The windows Classic owns, in `windows` order.
-+    @MainActor public var classicWindows: [NSWindow] { windows.filter { ClassicHost.owns($0) } }
++    /// The windows Classic owns, in `windows` order. Like `windows`, callable from code not yet marked main-actor.
++    @preconcurrency @MainActor public var classicWindows: [NSWindow] { windows.filter { ClassicHost.owns($0) } }
 +}
 +
 +extension NSEvent {
@@ -447,7 +447,7 @@ index 1b3283487d61..ef4d880fb0bb 100644
      ) {
  #if DEBUG
 diff --git a/Sources/App/CmuxHelpCommands.swift b/Sources/App/CmuxHelpCommands.swift
-index c15392b4d43b..bd474ec86015 100644
+index c15392b4d43b..2b14a5a64fa7 100644
 --- a/Sources/App/CmuxHelpCommands.swift
 +++ b/Sources/App/CmuxHelpCommands.swift
 @@ -3,64 +3,61 @@ import CmuxFeedback
@@ -477,7 +477,7 @@ index c15392b4d43b..bd474ec86015 100644
 -                presentFeedbackFromHelpMenu()
 -            }
 +        splitCommandButton(title: String(localized: "sidebar.help.sendFeedback", defaultValue: "Send Feedback"), shortcut: menuShortcut(for: .sendFeedback)) {
-+            presentFeedbackFromHelpMenu()
++            self.presentFeedbackFromHelpMenu()
 +        }
  
 -            Button(String(localized: "command.checkForUpdates.title", defaultValue: "Check for Updates")) {
@@ -557,7 +557,7 @@ index c15392b4d43b..bd474ec86015 100644
 -                openKeyboardShortcutsFromHelpMenu()
 -            }
 +        Button(String(localized: "menu.help.keyboardShortcutsSettings", defaultValue: "Keyboard Shortcuts Settings…")) {
-+            openKeyboardShortcutsFromHelpMenu()
++            self.openKeyboardShortcutsFromHelpMenu()
          }
      }
  
@@ -1311,16 +1311,17 @@ index a71fcac0125f..847152a5f1a2 100644
          }
      }
 diff --git a/Sources/AppearanceSettings.swift b/Sources/AppearanceSettings.swift
-index 99ce0fad84e8..c84442ad4e3e 100644
+index 99ce0fad84e8..04e321863d82 100644
 --- a/Sources/AppearanceSettings.swift
 +++ b/Sources/AppearanceSettings.swift
-@@ -64,7 +64,8 @@ enum AppearanceSettings {
+@@ -64,7 +64,9 @@ enum AppearanceSettings {
      private static func defaultLiveEnvironment() -> LiveApplyEnvironment {
          LiveApplyEnvironment(
              setApplicationAppearance: { appearance in
 -                NSApplication.shared.appearance = appearance
 +                // The rest of the app follows the host's own appearance setting.
-+                ClassicEntry.shared?.apply(appearance)
++                nonisolated(unsafe) let appearance = appearance
++                MainActor.assumeIsolated { ClassicEntry.shared?.apply(appearance) }
              },
              synchronizeTerminalThemeWithAppearance: { appearance, source in
                  GhosttyApp.shared.synchronizeThemeWithAppearance(appearance, source: source)
@@ -2571,10 +2572,15 @@ index 86d1407cab4b..3ca2df9859fd 100644
          return notification.title.isEmpty ? appName : notification.title
      }
 diff --git a/Sources/TerminalPastePreparationWorkerClient.swift b/Sources/TerminalPastePreparationWorkerClient.swift
-index f4a720bf8514..ccd1f95bb2cd 100644
+index f4a720bf8514..56ab1db41c9a 100644
 --- a/Sources/TerminalPastePreparationWorkerClient.swift
 +++ b/Sources/TerminalPastePreparationWorkerClient.swift
-@@ -19,7 +19,7 @@ struct TerminalPastePreparationWorkerClient: Sendable {
+@@ -1,3 +1,4 @@
++import CmuxFoundation
+ import CmuxTerminal
+ import Foundation
+ 
+@@ -19,7 +20,7 @@ struct TerminalPastePreparationWorkerClient: Sendable {
      init(
          executableURL: URL,
          pasteboardService: TerminalPasteboardService,
@@ -2583,7 +2589,7 @@ index f4a720bf8514..ccd1f95bb2cd 100644
              forResource: "cmux-paste-text-worker",
              withExtension: nil,
              subdirectory: "bin"
-@@ -44,12 +44,12 @@ struct TerminalPastePreparationWorkerClient: Sendable {
+@@ -44,12 +45,12 @@ struct TerminalPastePreparationWorkerClient: Sendable {
      static func reexecingCurrentBinary(
          pasteboardService: TerminalPasteboardService
      ) -> TerminalPastePreparationWorkerClient {
@@ -2598,7 +2604,7 @@ index f4a720bf8514..ccd1f95bb2cd 100644
                  forResource: "cmux-paste-text-worker",
                  withExtension: nil,
                  subdirectory: "bin"
-@@ -61,7 +61,7 @@ struct TerminalPastePreparationWorkerClient: Sendable {
+@@ -61,7 +62,7 @@ struct TerminalPastePreparationWorkerClient: Sendable {
      static func snapshottingWithCurrentBinary()
          -> TerminalPastePreparationWorkerClient
      {
@@ -2947,10 +2953,16 @@ index 5f020f393b1a..80c6baf18c51 100644
              processRunner: processRunner,
              reachabilityProbe: RemoteHostReachabilityProbe(),
 diff --git a/Sources/WorkspaceRemoteSessionBuildInfo.swift b/Sources/WorkspaceRemoteSessionBuildInfo.swift
-index 9bcbbd3106b6..b531397bfdd8 100644
+index 9bcbbd3106b6..fb1873326473 100644
 --- a/Sources/WorkspaceRemoteSessionBuildInfo.swift
 +++ b/Sources/WorkspaceRemoteSessionBuildInfo.swift
-@@ -8,14 +8,14 @@ import Foundation
+@@ -1,4 +1,5 @@
+ import CmuxCore
++import CmuxFoundation
+ import CmuxRemoteSession
+ import Foundation
+ 
+@@ -8,14 +9,14 @@ import Foundation
  // legacy controller's direct `Bundle.main` accesses.
  struct WorkspaceRemoteSessionBuildInfo: RemoteSessionBuildInfoProviding {
      func appVersion() -> String? {
@@ -2993,8 +3005,21 @@ index cbeff4dd33ed..35497f1dd0cf 100644
          }
      }
  }
+diff --git a/Sources/cmuxApp+EqualizeSplitsMenu.swift b/Sources/cmuxApp+EqualizeSplitsMenu.swift
+index 0c23e99c095a..0c7190b9f0ff 100644
+--- a/Sources/cmuxApp+EqualizeSplitsMenu.swift
++++ b/Sources/cmuxApp+EqualizeSplitsMenu.swift
+@@ -10,7 +10,7 @@ extension cmuxApp {
+                 _ = dock.performShortcutCommand(.equalizeSplits)
+                 return
+             }
+-            let manager = activeTabManager
++            let manager = self.activeTabManager
+             if let workspace = manager.selectedWorkspace {
+                 let didEqualize = manager.equalizeSplits(tabId: workspace.id)
+ #if DEBUG
 diff --git a/Sources/cmuxApp+HistoryMenu.swift b/Sources/cmuxApp+HistoryMenu.swift
-index ab9228501a0f..2cc6b6c391b4 100644
+index ab9228501a0f..86f8761d25fb 100644
 --- a/Sources/cmuxApp+HistoryMenu.swift
 +++ b/Sources/cmuxApp+HistoryMenu.swift
 @@ -3,57 +3,54 @@ import CmuxWorkspaces
@@ -3013,7 +3038,7 @@ index ab9228501a0f..2cc6b6c391b4 100644
 -            }
 -            .disabled(!historyState.canNavigateBack)
 +        splitCommandButton(title: String(localized: "menu.history.focusBack", defaultValue: "Focus Back"), shortcut: menuShortcut(for: .focusHistoryBack)) {
-+            historyMenuCoordinator.navigateBack()
++            self.historyMenuCoordinator.navigateBack()
 +        }
 +        .disabled(!historyState.canNavigateBack)
  
@@ -3022,7 +3047,7 @@ index ab9228501a0f..2cc6b6c391b4 100644
 -            }
 -            .disabled(!historyState.canNavigateForward)
 +        splitCommandButton(title: String(localized: "menu.history.focusForward", defaultValue: "Focus Forward"), shortcut: menuShortcut(for: .focusHistoryForward)) {
-+            historyMenuCoordinator.navigateForward()
++            self.historyMenuCoordinator.navigateForward()
 +        }
 +        .disabled(!historyState.canNavigateForward)
  
@@ -3031,7 +3056,7 @@ index ab9228501a0f..2cc6b6c391b4 100644
 -                    NSSound.beep()
 -                }
 +        splitCommandButton(title: String(localized: "menu.history.focusLast", defaultValue: "Focus Last"), shortcut: menuShortcut(for: .focusHistoryLast)) {
-+            if !historyMenuCoordinator.navigateToLastFocused() {
++            if !self.historyMenuCoordinator.navigateToLastFocused() {
 +                NSSound.beep()
              }
 +        }
@@ -3054,7 +3079,7 @@ index ab9228501a0f..2cc6b6c391b4 100644
 -                    NSSound.beep()
 -                }
 +        splitCommandButton(title: String(localized: "menu.history.reopenClosedWorkspace", defaultValue: "Reopen Closed Workspace"), shortcut: menuShortcut(for: .reopenClosedWorkspace)) {
-+            if !historyMenuCoordinator.reopenMostRecentlyClosedWorkspace() {
++            if !self.historyMenuCoordinator.reopenMostRecentlyClosedWorkspace() {
 +                NSSound.beep()
              }
 +        }
@@ -3064,7 +3089,7 @@ index ab9228501a0f..2cc6b6c391b4 100644
 -                    NSSound.beep()
 -                }
 +        splitCommandButton(title: String(localized: "menu.history.reopenLastClosed", defaultValue: "Reopen Last Closed"), shortcut: menuShortcut(for: .reopenClosedBrowserPanel)) {
-+            if !historyMenuCoordinator.reopenMostRecentlyClosedItem() {
++            if !self.historyMenuCoordinator.reopenMostRecentlyClosedItem() {
 +                NSSound.beep()
              }
 +        }
@@ -3084,13 +3109,81 @@ index ab9228501a0f..2cc6b6c391b4 100644
 -                    NSSound.beep()
 -                }
 +        splitCommandButton(title: String(localized: "menu.file.restorePreviousAppLaunch", defaultValue: "Restore Previous Launch"), shortcut: menuShortcut(for: .reopenPreviousSession)) {
-+            if !historyMenuCoordinator.reopenPreviousSession() {
++            if !self.historyMenuCoordinator.reopenPreviousSession() {
 +                NSSound.beep()
              }
          }
      }
+@@ -74,7 +71,7 @@ extension cmuxApp {
+         } else {
+             ForEach(items, id: \.historyIndex) { item in
+                 Button(FocusHistoryMenuFormatter.menuTitle(for: item)) {
+-                    if !historyMenuCoordinator.navigate(to: item) {
++                    if !self.historyMenuCoordinator.navigate(to: item) {
+                         NSSound.beep()
+                     }
+                 }
+@@ -99,7 +96,7 @@ extension cmuxApp {
+         } else {
+             ForEach(snapshot.items) { item in
+                 Button(item.menuTitle) {
+-                    if !historyMenuCoordinator.reopenClosedHistoryItem(id: item.id) {
++                    if !self.historyMenuCoordinator.reopenClosedHistoryItem(id: item.id) {
+                         NSSound.beep()
+                     }
+                 }
+diff --git a/Sources/cmuxApp+SurfaceNavigationMenu.swift b/Sources/cmuxApp+SurfaceNavigationMenu.swift
+index 9abb3c2e9e41..4e941622a61f 100644
+--- a/Sources/cmuxApp+SurfaceNavigationMenu.swift
++++ b/Sources/cmuxApp+SurfaceNavigationMenu.swift
+@@ -17,7 +17,7 @@ extension cmuxApp {
+                 _ = dock.performShortcutCommand(.selectNextSurface)
+                 return
+             }
+-            activeTabManager.selectNextSurface()
++            self.activeTabManager.selectNextSurface()
+         }
+         splitCommandButton(
+             title: String(
+@@ -32,7 +32,7 @@ extension cmuxApp {
+                 _ = dock.performShortcutCommand(.selectPreviousSurface)
+                 return
+             }
+-            activeTabManager.selectPreviousSurface()
++            self.activeTabManager.selectPreviousSurface()
+         }
+         splitCommandButton(
+             title: String(
+@@ -47,7 +47,7 @@ extension cmuxApp {
+                 _ = dock.performShortcutCommand(.moveSurface(offset: -1))
+                 return
+             }
+-            activeTabManager.selectedWorkspace?.moveSelectedSurface(by: -1)
++            self.activeTabManager.selectedWorkspace?.moveSelectedSurface(by: -1)
+         }
+         splitCommandButton(
+             title: String(
+@@ -62,14 +62,14 @@ extension cmuxApp {
+                 _ = dock.performShortcutCommand(.moveSurface(offset: 1))
+                 return
+             }
+-            activeTabManager.selectedWorkspace?.moveSelectedSurface(by: 1)
++            self.activeTabManager.selectedWorkspace?.moveSelectedSurface(by: 1)
+         }
+         ForEach(SurfacePaneMovement.allCases, id: \.self) { movement in
+-            splitCommandButton(
++            self.splitCommandButton(
+                 title: movement.title,
+-                shortcut: menuShortcut(for: movement.shortcutAction)
++                shortcut: self.menuShortcut(for: movement.shortcutAction)
+             ) {
+-                let manager = activeTabManager
++                let manager = self.activeTabManager
+                 if AppDelegate.shared?.performSurfacePaneMovement(
+                     movement,
+                     tabManager: manager,
 diff --git a/Sources/cmuxApp.swift b/Sources/cmuxApp.swift
-index 6becaeafaafa..4a90ba9f5962 100644
+index 6becaeafaafa..585f74ba668e 100644
 --- a/Sources/cmuxApp.swift
 +++ b/Sources/cmuxApp.swift
 @@ -16,7 +16,10 @@ import Darwin
@@ -3298,7 +3391,11 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    )
 -                )
 -            }
--
++    // MARK: Menus
++    //
++    // Classic has no SwiftUI scene here: the host app owns the menu bar and swaps in these items while a
++    // Classic window is key (ClassicMenuBar).
+ 
 -            CommandGroup(replacing: .appInfo) {
 -                Button(String(localized: "menu.app.about", defaultValue: "About cmux")) {
 -                    showAboutPanel()
@@ -3344,35 +3441,12 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -
 -            CommandMenu(String(localized: "menu.notifications.title", defaultValue: "Notifications")) {
 -                let snapshot = notificationMenuSnapshot
--
--                Button(snapshot.stateHintTitle) {}
--                    .disabled(true)
--
--                if !snapshot.recentNotifications.isEmpty {
--                    Divider()
--
--                    ForEach(snapshot.recentNotifications) { notification in
--                        Button(notificationMenuItemTitle(for: notification)) {
--                            openNotificationFromMainMenu(notification)
--                        }
--                    }
--
--                    Divider()
--                }
-+    // MARK: Menus
-+    //
-+    // Classic has no SwiftUI scene here: the host app owns the menu bar and swaps in these items while a
-+    // Classic window is key (ClassicMenuBar).
- 
--                splitCommandButton(title: String(localized: "menu.notifications.show", defaultValue: "Show Notifications"), shortcut: menuShortcut(for: .showNotifications)) {
--                    showNotificationsPopover()
--                }
 +    @ViewBuilder var classicSettingsItems: some View {
 +        splitCommandButton(title: String(localized: "menu.app.settings", defaultValue: "Settings…"), shortcut: menuShortcut(for: .openSettings)) {
-+            appDelegate.openPreferencesWindow(debugSource: "menu.cmdComma")
++            self.appDelegate.openPreferencesWindow(debugSource: "menu.cmdComma")
 +        }
 +        Button(AppDelegate.actionsAndLaunchersMenuTitle) {
-+            appDelegate.presentActionsAndLaunchersCustomization(
++            self.appDelegate.presentActionsAndLaunchersCustomization(
 +                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
 +            )
 +        }
@@ -3383,7 +3457,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +            GhosttyApp.shared.openConfigurationInTextEdit()
 +        }
 +        splitCommandButton(title: String(localized: "menu.app.reloadConfiguration", defaultValue: "Reload Configuration"), shortcut: menuShortcut(for: .reloadConfiguration)) {
-+            dispatchReloadConfigurationMenuCommand()
++            self.dispatchReloadConfigurationMenuCommand()
 +        }
 +        Button(String(localized: "menu.app.makeDefaultTerminal", defaultValue: "Make cmux the Default Terminal")) {
 +            DefaultTerminalUserAction.setAsDefault(debugSource: "menu.makeDefaultTerminal")
@@ -3392,25 +3466,59 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +        Toggle(
 +            String(localized: "menu.app.keepMacAwake", defaultValue: "Keep Mac Awake"),
 +            isOn: Binding(
-+                get: { appDelegate.caffeineController.isEnabled },
-+                set: { appDelegate.caffeineController.setEnabled($0) }
++                get: { self.appDelegate.caffeineController.isEnabled },
++                set: { self.appDelegate.caffeineController.setEnabled($0) }
 +            )
 +        )
 +    }
+ 
+-                Button(snapshot.stateHintTitle) {}
+-                    .disabled(true)
++    @ViewBuilder var classicNotificationItems: some View {
++        let snapshot = notificationMenuSnapshot
+ 
+-                if !snapshot.recentNotifications.isEmpty {
+-                    Divider()
++        Button(snapshot.stateHintTitle) {}
++            .disabled(true)
+ 
+-                    ForEach(snapshot.recentNotifications) { notification in
+-                        Button(notificationMenuItemTitle(for: notification)) {
+-                            openNotificationFromMainMenu(notification)
+-                        }
+-                    }
++        if !snapshot.recentNotifications.isEmpty {
++            Divider()
+ 
+-                    Divider()
++            ForEach(snapshot.recentNotifications) { notification in
++                Button(self.notificationMenuItemTitle(for: notification)) {
++                    self.openNotificationFromMainMenu(notification)
+                 }
++            }
+ 
+-                splitCommandButton(title: String(localized: "menu.notifications.show", defaultValue: "Show Notifications"), shortcut: menuShortcut(for: .showNotifications)) {
+-                    showNotificationsPopover()
+-                }
++            Divider()
++        }
  
 -                splitCommandButton(title: String(localized: "menu.notifications.jumpToUnread", defaultValue: "Jump to Latest Unread"), shortcut: menuShortcut(for: .jumpToUnread)) {
 -                    appDelegate.jumpToLatestUnread()
 -                }
 -                .disabled(!snapshot.hasUnreadNotifications)
-+    @ViewBuilder var classicNotificationItems: some View {
-+        let snapshot = notificationMenuSnapshot
++        splitCommandButton(title: String(localized: "menu.notifications.show", defaultValue: "Show Notifications"), shortcut: menuShortcut(for: .showNotifications)) {
++            self.showNotificationsPopover()
++        }
  
 -                splitCommandButton(title: String(localized: "menu.notifications.toggleUnread", defaultValue: "Toggle Unread"), shortcut: menuShortcut(for: .toggleUnread)) {
 -                    appDelegate.toggleFocusedNotificationUnread()
 -                }
 -                .disabled(activeTabManager.selectedWorkspace == nil)
-+        Button(snapshot.stateHintTitle) {}
-+            .disabled(true)
++        splitCommandButton(title: String(localized: "menu.notifications.jumpToUnread", defaultValue: "Jump to Latest Unread"), shortcut: menuShortcut(for: .jumpToUnread)) {
++            self.appDelegate.jumpToLatestUnread()
++        }
++        .disabled(!snapshot.hasUnreadNotifications)
  
 -                splitCommandButton(
 -                    title: String(localized: "menu.notifications.markAllRead", defaultValue: "Mark All Read"),
@@ -3419,66 +3527,85 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    notificationStore.markAllRead()
 -                }
 -                .disabled(!snapshot.hasUnreadNotifications)
-+        if !snapshot.recentNotifications.isEmpty {
-+            Divider()
++        splitCommandButton(title: String(localized: "menu.notifications.toggleUnread", defaultValue: "Toggle Unread"), shortcut: menuShortcut(for: .toggleUnread)) {
++            self.appDelegate.toggleFocusedNotificationUnread()
++        }
++        .disabled(activeTabManager.selectedWorkspace == nil)
  
 -                splitCommandButton(
 -                    title: String(localized: "menu.notifications.clearAll", defaultValue: "Clear All"),
 -                    shortcut: menuShortcut(for: .clearAllNotifications)
 -                ) {
 -                    notificationStore.clearAll()
-+            ForEach(snapshot.recentNotifications) { notification in
-+                Button(notificationMenuItemTitle(for: notification)) {
-+                    openNotificationFromMainMenu(notification)
-                 }
+-                }
 -                .disabled(!snapshot.hasNotifications)
-             }
+-            }
++        splitCommandButton(
++            title: String(localized: "menu.notifications.markAllRead", defaultValue: "Mark All Read"),
++            shortcut: menuShortcut(for: .markAllNotificationsRead)
++        ) {
++            self.notificationStore.markAllRead()
++        }
++        .disabled(!snapshot.hasUnreadNotifications)
  
 -#if DEBUG
 -            CommandMenu("Debug") {
 -                Button("New Tab With Lorem Search Text") {
 -                    appDelegate.openDebugLoremTab(nil)
 -                }
-+            Divider()
++        splitCommandButton(
++            title: String(localized: "menu.notifications.clearAll", defaultValue: "Clear All"),
++            shortcut: menuShortcut(for: .clearAllNotifications)
++        ) {
++            self.notificationStore.clearAll()
 +        }
++        .disabled(!snapshot.hasNotifications)
++    }
  
 -                Button("New Tab With Large Scrollback") {
 -                    appDelegate.openDebugScrollbackTab(nil)
 -                }
-+        splitCommandButton(title: String(localized: "menu.notifications.show", defaultValue: "Show Notifications"), shortcut: menuShortcut(for: .showNotifications)) {
-+            showNotificationsPopover()
++    @ViewBuilder var classicNewItems: some View {
++        splitCommandButton(title: String(localized: "menu.file.newWindow", defaultValue: "New Window"), shortcut: menuShortcut(for: .newWindow)) {
++            self.appDelegate.openNewMainWindow(nil)
 +        }
  
 -                IrohAndAgentSessionDebugMenuButtons(
 -                    openReact: { appDelegate.openDebugAgentSessionReact(nil) },
 -                    openSolid: { appDelegate.openDebugAgentSessionSolid(nil) }
--                )
-+        splitCommandButton(title: String(localized: "menu.notifications.jumpToUnread", defaultValue: "Jump to Latest Unread"), shortcut: menuShortcut(for: .jumpToUnread)) {
-+            appDelegate.jumpToLatestUnread()
++        splitCommandButton(title: String(localized: "menu.file.newWorkspace", defaultValue: "New Workspace"), shortcut: menuShortcut(for: .newTab)) {
++            if let appDelegate = AppDelegate.shared {
++                appDelegate.performNewWorkspaceAction(
++                    tabManager: self.activeTabManager,
++                    debugSource: "menu.newWorkspace",
++                    localOnly: true
+                 )
++            } else {
++                self.activeTabManager.addWorkspaceIfActive()
++            }
 +        }
-+        .disabled(!snapshot.hasUnreadNotifications)
  
 -                Button("Open Workspaces for All Workspace Colors") {
 -                    appDelegate.openDebugColorComparisonWorkspaces(nil)
 -                }
-+        splitCommandButton(title: String(localized: "menu.notifications.toggleUnread", defaultValue: "Toggle Unread"), shortcut: menuShortcut(for: .toggleUnread)) {
-+            appDelegate.toggleFocusedNotificationUnread()
-+        }
-+        .disabled(activeTabManager.selectedWorkspace == nil)
- 
+-
 -                CanvasDebugMenuButtons(
 -                    workspace: activeTabManager.selectedWorkspace,
 -                    openStressWorkspacesWithLoadedSurfaces: {
 -                        appDelegate.openDebugStressWorkspacesWithLoadedSurfaces(nil)
 -                    }
--                )
-+        splitCommandButton(
-+            title: String(localized: "menu.notifications.markAllRead", defaultValue: "Mark All Read"),
-+            shortcut: menuShortcut(for: .markAllNotificationsRead)
-+        ) {
-+            notificationStore.markAllRead()
++        // In a remote-tmux mirror window, plain New Workspace (above) spawns a
++        // tmux session on the window's host, leaving no way to open LOCAL work
++        // there. Offer an explicit escape hatch, shown only when New Workspace
++        // would go remote so it never clutters ordinary windows.
++        if newLocalWorkspaceMenuItemVisible {
++            splitCommandButton(title: String(localized: "menu.file.newLocalWorkspace", defaultValue: "New Local Workspace"), shortcut: menuShortcut(for: .newLocalWorkspace)) {
++                AppDelegate.shared?.performNewLocalWorkspaceAction(
++                    tabManager: self.activeTabManager,
++                    debugSource: "menu.newLocalWorkspace"
+                 )
++            }
 +        }
-+        .disabled(!snapshot.hasUnreadNotifications)
  
 -                Divider()
 -                Menu("Debug Windows") {
@@ -3633,20 +3760,18 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                        openAllDebugWindows()
 -                    }
 -                }
-+        splitCommandButton(
-+            title: String(localized: "menu.notifications.clearAll", defaultValue: "Clear All"),
-+            shortcut: menuShortcut(for: .clearAllNotifications)
-+        ) {
-+            notificationStore.clearAll()
-+        }
-+        .disabled(!snapshot.hasNotifications)
-+    }
- 
+-
 -                Menu(
 -                    String(
 -                        localized: "debug.menu.browserToolbarButtonSpacing",
 -                        defaultValue: "Browser Toolbar Button Spacing"
--                    )
++        if offersBrowserMenuItems {
++            splitCommandButton(title: String(localized: "menu.file.newBrowserWorkspace", defaultValue: "New Browser Workspace"), shortcut: menuShortcut(for: .newBrowserWorkspace)) {
++                if let appDelegate = AppDelegate.shared {
++                    appDelegate.performNewBrowserWorkspaceAction(
++                        tabManager: self.activeTabManager,
++                        debugSource: "menu.newBrowserWorkspace"
+                     )
 -                ) {
 -                    ForEach(BrowserToolbarAccessorySpacingDebugSettings.supportedValues, id: \.self) { spacing in
 -                        Button {
@@ -3664,21 +3789,11 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                        }
 -                    }
 -                }
-+    @ViewBuilder var classicNewItems: some View {
-+        splitCommandButton(title: String(localized: "menu.file.newWindow", defaultValue: "New Window"), shortcut: menuShortcut(for: .newWindow)) {
-+            appDelegate.openNewMainWindow(nil)
-+        }
- 
+-
 -                Toggle(
 -                    String(localized: "debug.devBuildBanner.show", defaultValue: "Show Dev Build Banner"),
 -                    isOn: $showSidebarDevBuildBanner
-+        splitCommandButton(title: String(localized: "menu.file.newWorkspace", defaultValue: "New Workspace"), shortcut: menuShortcut(for: .newTab)) {
-+            if let appDelegate = AppDelegate.shared {
-+                appDelegate.performNewWorkspaceAction(
-+                    tabManager: activeTabManager,
-+                    debugSource: "menu.newWorkspace",
-+                    localOnly: true
-                 )
+-                )
 -
 -                Divider()
 -
@@ -3701,9 +3816,12 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -
 -                Button("Trigger Sentry Test Crash") {
 -                    appDelegate.triggerSentryTestCrash(nil)
--                }
-+            } else {
-+                activeTabManager.addWorkspaceIfActive()
++                } else if BrowserAvailabilitySettings.isEnabled() {
++                    // Last-resort fallback for a missing AppDelegate; keep
++                    // the browser-availability gate identical to the
++                    // shared action path.
++                    self.activeTabManager.addWorkspaceIfActive(initialSurface: .browser)
+                 }
              }
 -#endif
 -
@@ -3769,48 +3887,35 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                        performNewSimulatorPaneFromMenu()
 -                    }
 -                }
-+        // In a remote-tmux mirror window, plain New Workspace (above) spawns a
-+        // tmux session on the window's host, leaving no way to open LOCAL work
-+        // there. Offer an explicit escape hatch, shown only when New Workspace
-+        // would go remote so it never clutters ordinary windows.
-+        if newLocalWorkspaceMenuItemVisible {
-+            splitCommandButton(title: String(localized: "menu.file.newLocalWorkspace", defaultValue: "New Local Workspace"), shortcut: menuShortcut(for: .newLocalWorkspace)) {
-+                AppDelegate.shared?.performNewLocalWorkspaceAction(
-+                    tabManager: activeTabManager,
-+                    debugSource: "menu.newLocalWorkspace"
-+                )
++        if CloudMachinesFeature.isEnabled && AppDelegate.shared?.auth?.accountFlow.isAuthenticated == true {
++            splitCommandButton(title: String(localized: "menu.file.newCloudWorkspace", defaultValue: "New Cloud Workspace"), shortcut: menuShortcut(for: .newCloudWorkspace)) {
++                _ = AppDelegate.shared?.performNewCloudWorkspaceOnResolvedMachineAction(tabManager: self.activeTabManager, debugSource: "menu.newCloudWorkspace")
++            }
++            splitCommandButton(title: String(localized: "menu.file.newCloudMachine", defaultValue: "New Cloud Machine"), shortcut: menuShortcut(for: .newCloudMachine)) {
++                _ = AppDelegate.shared?.performNewCloudMachineAction(tabManager: self.activeTabManager, debugSource: "menu.newCloudMachine")
 +            }
 +        }
  
 -                splitCommandButton(title: String(localized: "menu.file.newWorkspaceGroup", defaultValue: "New Workspace Group"), shortcut: menuShortcut(for: .newWorkspaceGroup)) {
 -                    _ = AppDelegate.shared?.createEmptyWorkspaceGroup(
-+        if offersBrowserMenuItems {
-+            splitCommandButton(title: String(localized: "menu.file.newBrowserWorkspace", defaultValue: "New Browser Workspace"), shortcut: menuShortcut(for: .newBrowserWorkspace)) {
-+                if let appDelegate = AppDelegate.shared {
-+                    appDelegate.performNewBrowserWorkspaceAction(
-                         tabManager: activeTabManager,
+-                        tabManager: activeTabManager,
 -                        preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
-+                        debugSource: "menu.newBrowserWorkspace"
-                     )
-+                } else if BrowserAvailabilitySettings.isEnabled() {
-+                    // Last-resort fallback for a missing AppDelegate; keep
-+                    // the browser-availability gate identical to the
-+                    // shared action path.
-+                    activeTabManager.addWorkspaceIfActive(initialSurface: .browser)
-                 }
+-                    )
+-                }
++        if CmuxFeatureFlags.shared.isSimulatorEnabled {
++            Button(String(localized: "menu.file.newSimulatorPane", defaultValue: "New Simulator Pane")) {
++                self.performNewSimulatorPaneFromMenu()
 +            }
 +        }
  
 -                splitCommandButton(title: String(localized: "menu.file.openFolder", defaultValue: "Open Folder…"), shortcut: menuShortcut(for: .openFolder)) {
 -                    AppDelegate.shared?.showOpenFolderPanel()
 -                }
-+        if CloudMachinesFeature.isEnabled && AppDelegate.shared?.auth?.accountFlow.isAuthenticated == true {
-+            splitCommandButton(title: String(localized: "menu.file.newCloudWorkspace", defaultValue: "New Cloud Workspace"), shortcut: menuShortcut(for: .newCloudWorkspace)) {
-+                _ = AppDelegate.shared?.performNewCloudWorkspaceOnResolvedMachineAction(tabManager: activeTabManager, debugSource: "menu.newCloudWorkspace")
-+            }
-+            splitCommandButton(title: String(localized: "menu.file.newCloudMachine", defaultValue: "New Cloud Machine"), shortcut: menuShortcut(for: .newCloudMachine)) {
-+                _ = AppDelegate.shared?.performNewCloudMachineAction(tabManager: activeTabManager, debugSource: "menu.newCloudMachine")
-+            }
++        splitCommandButton(title: String(localized: "menu.file.newWorkspaceGroup", defaultValue: "New Workspace Group"), shortcut: menuShortcut(for: .newWorkspaceGroup)) {
++            _ = AppDelegate.shared?.createEmptyWorkspaceGroup(
++                tabManager: self.activeTabManager,
++                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
++            )
 +        }
  
 -                Button(
@@ -3822,10 +3927,9 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    AppDelegate.shared?.showOpenFolderInInlineVSCodePanel()
 -                }
 -                .disabled(!TerminalDirectoryOpenTarget.vscodeInline.isAvailable())
-+        if CmuxFeatureFlags.shared.isSimulatorEnabled {
-+            Button(String(localized: "menu.file.newSimulatorPane", defaultValue: "New Simulator Pane")) {
-+                performNewSimulatorPaneFromMenu()
-             }
+-            }
++        splitCommandButton(title: String(localized: "menu.file.openFolder", defaultValue: "Open Folder…"), shortcut: menuShortcut(for: .openFolder)) {
++            AppDelegate.shared?.showOpenFolderPanel()
 +        }
  
 -            // Close tab/workspace
@@ -3834,22 +3938,6 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
 -                    NotificationCenter.default.post(name: .commandPaletteSwitcherRequested, object: targetWindow)
 -                }
-+        splitCommandButton(title: String(localized: "menu.file.newWorkspaceGroup", defaultValue: "New Workspace Group"), shortcut: menuShortcut(for: .newWorkspaceGroup)) {
-+            _ = AppDelegate.shared?.createEmptyWorkspaceGroup(
-+                tabManager: activeTabManager,
-+                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
-+            )
-+        }
- 
--                splitCommandButton(title: String(localized: "menu.file.commandPalette", defaultValue: "Command Palette…"), shortcut: menuShortcut(for: .commandPalette)) {
--                    let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
--                    NotificationCenter.default.post(name: .commandPaletteRequested, object: targetWindow)
--                }
-+        splitCommandButton(title: String(localized: "menu.file.openFolder", defaultValue: "Open Folder…"), shortcut: menuShortcut(for: .openFolder)) {
-+            AppDelegate.shared?.showOpenFolderPanel()
-+        }
- 
--                Divider()
 +        Button(
 +            String(
 +                localized: "menu.file.openFolderInVSCodeInline",
@@ -3861,6 +3949,22 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +        .disabled(!TerminalDirectoryOpenTarget.vscodeInline.isAvailable())
 +    }
  
+-                splitCommandButton(title: String(localized: "menu.file.commandPalette", defaultValue: "Command Palette…"), shortcut: menuShortcut(for: .commandPalette)) {
+-                    let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
+-                    NotificationCenter.default.post(name: .commandPaletteRequested, object: targetWindow)
+-                }
++    @ViewBuilder var classicCloseItems: some View {
++        splitCommandButton(title: String(localized: "menu.file.goToWorkspace", defaultValue: "Go to Workspace…"), shortcut: menuShortcut(for: .goToWorkspace)) {
++            let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
++            NotificationCenter.default.post(name: .commandPaletteSwitcherRequested, object: targetWindow)
++        }
+ 
+-                Divider()
++        splitCommandButton(title: String(localized: "menu.file.commandPalette", defaultValue: "Command Palette…"), shortcut: menuShortcut(for: .commandPalette)) {
++            let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
++            NotificationCenter.default.post(name: .commandPaletteRequested, object: targetWindow)
++        }
+ 
 -                // Terminal semantics:
 -                // The Close Tab shortcut closes the focused tab/surface with confirmation
 -                // when needed. By default, closing the last surface also closes the
@@ -3869,19 +3973,19 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                splitCommandButton(title: String(localized: "menu.file.closeTab", defaultValue: "Close Tab"), shortcut: menuShortcut(for: .closeTab)) {
 -                    closePanelOrWindow()
 -                }
-+    @ViewBuilder var classicCloseItems: some View {
-+        splitCommandButton(title: String(localized: "menu.file.goToWorkspace", defaultValue: "Go to Workspace…"), shortcut: menuShortcut(for: .goToWorkspace)) {
-+            let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
-+            NotificationCenter.default.post(name: .commandPaletteSwitcherRequested, object: targetWindow)
-+        }
++        Divider()
  
 -                splitCommandButton(title: String(localized: "menu.file.closeOtherTabs", defaultValue: "Close Other Tabs in Pane"), shortcut: menuShortcut(for: .closeOtherTabsInPane)) {
 -                    closeOtherTabsInFocusedPane()
 -                }
 -                .disabled(!activeTabManager.canCloseOtherTabsInFocusedPane())
-+        splitCommandButton(title: String(localized: "menu.file.commandPalette", defaultValue: "Command Palette…"), shortcut: menuShortcut(for: .commandPalette)) {
-+            let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow
-+            NotificationCenter.default.post(name: .commandPaletteRequested, object: targetWindow)
++        // Terminal semantics:
++        // The Close Tab shortcut closes the focused tab/surface with confirmation
++        // when needed. By default, closing the last surface also closes the
++        // workspace and the window if it was also the last workspace.
++        // Users can opt into keeping the workspace open instead.
++        splitCommandButton(title: String(localized: "menu.file.closeTab", defaultValue: "Close Tab"), shortcut: menuShortcut(for: .closeTab)) {
++            self.closePanelOrWindow()
 +        }
  
 -                // The Close Workspace shortcut closes the current workspace with confirmation
@@ -3889,25 +3993,25 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                splitCommandButton(title: String(localized: "menu.file.closeWorkspace", defaultValue: "Close Workspace"), shortcut: menuShortcut(for: .closeWorkspace)) {
 -                    closeTabOrWindow()
 -                }
-+        Divider()
++        splitCommandButton(title: String(localized: "menu.file.closeOtherTabs", defaultValue: "Close Other Tabs in Pane"), shortcut: menuShortcut(for: .closeOtherTabsInPane)) {
++            self.closeOtherTabsInFocusedPane()
++        }
++        .disabled(!activeTabManager.canCloseOtherTabsInFocusedPane())
  
 -                Menu(String(localized: "commandPalette.switcher.workspaceLabel", defaultValue: "Workspace")) {
 -                    workspaceCommandMenuContent(manager: activeTabManager)
 -                }
-+        // Terminal semantics:
-+        // The Close Tab shortcut closes the focused tab/surface with confirmation
-+        // when needed. By default, closing the last surface also closes the
-+        // workspace and the window if it was also the last workspace.
-+        // Users can opt into keeping the workspace open instead.
-+        splitCommandButton(title: String(localized: "menu.file.closeTab", defaultValue: "Close Tab"), shortcut: menuShortcut(for: .closeTab)) {
-+            closePanelOrWindow()
++        // The Close Workspace shortcut closes the current workspace with confirmation
++        // when needed. If this is the last workspace, it closes the window.
++        splitCommandButton(title: String(localized: "menu.file.closeWorkspace", defaultValue: "Close Workspace"), shortcut: menuShortcut(for: .closeWorkspace)) {
++            self.closeTabOrWindow()
 +        }
  
 -            }
-+        splitCommandButton(title: String(localized: "menu.file.closeOtherTabs", defaultValue: "Close Other Tabs in Pane"), shortcut: menuShortcut(for: .closeOtherTabsInPane)) {
-+            closeOtherTabsInFocusedPane()
++        Menu(String(localized: "commandPalette.switcher.workspaceLabel", defaultValue: "Workspace")) {
++            workspaceCommandMenuContent(manager: activeTabManager)
 +        }
-+        .disabled(!activeTabManager.canCloseOtherTabsInFocusedPane())
++    }
  
 -            // Find
 -            CommandGroup(after: .textEditing) {
@@ -3917,25 +4021,14 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                            preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
 -                        )
 -                    }
-+        // The Close Workspace shortcut closes the current workspace with confirmation
-+        // when needed. If this is the last workspace, it closes the window.
-+        splitCommandButton(title: String(localized: "menu.file.closeWorkspace", defaultValue: "Close Workspace"), shortcut: menuShortcut(for: .closeWorkspace)) {
-+            closeTabOrWindow()
-+        }
-+
-+        Menu(String(localized: "commandPalette.switcher.workspaceLabel", defaultValue: "Workspace")) {
-+            workspaceCommandMenuContent(manager: activeTabManager)
-+        }
-+    }
- 
--                    splitCommandButton(title: String(localized: "menu.find.find", defaultValue: "Find…"), shortcut: menuShortcut(for: .find)) {
 +    @ViewBuilder var classicFindItems: some View {
 +        let restoreFindTargetFocus = {
 +            _ = AppDelegate.shared?.restoreFocusedMainPanelFocusFromRightSidebar(
 +                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
 +            )
 +        }
-+
+ 
+-                    splitCommandButton(title: String(localized: "menu.find.find", defaultValue: "Find…"), shortcut: menuShortcut(for: .find)) {
 +        splitCommandButton(title: String(localized: "menu.find.find", defaultValue: "Find…"), shortcut: menuShortcut(for: .find)) {
  #if DEBUG
 -                        cmuxDebugLog("find.menu Cmd+F fired")
@@ -3947,7 +4040,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                            )
 -                        }
 -                    }
-+            if !performFocusedBrowserAction(.startFind) {
++            if !self.performFocusedBrowserAction(.startFind) {
 +                _ = AppDelegate.shared?.performFindShortcutInActiveMainWindow(
 +                    preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
 +                )
@@ -3972,9 +4065,9 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                        }
 -                    }
 +        splitCommandButton(title: String(localized: "menu.find.findNext", defaultValue: "Find Next"), shortcut: menuShortcut(for: .findNext)) {
-+            if !performFocusedBrowserAction(.findNext) {
++            if !self.performFocusedBrowserAction(.findNext) {
 +                restoreFindTargetFocus()
-+                activeTabManager.findNext()
++                self.activeTabManager.findNext()
 +            }
 +        }
  
@@ -3985,9 +4078,9 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                        }
 -                    }
 +        splitCommandButton(title: String(localized: "menu.find.findPrevious", defaultValue: "Find Previous"), shortcut: menuShortcut(for: .findPrevious)) {
-+            if !performFocusedBrowserAction(.findPrevious) {
++            if !self.performFocusedBrowserAction(.findPrevious) {
 +                restoreFindTargetFocus()
-+                activeTabManager.findPrevious()
++                self.activeTabManager.findPrevious()
 +            }
 +        }
  
@@ -4002,9 +4095,9 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    }
 -                    .disabled(!activeFindIsVisible)
 +        splitCommandButton(title: String(localized: "menu.find.hideFindBar", defaultValue: "Hide Find Bar"), shortcut: menuShortcut(for: .hideFind)) {
-+            if !performFocusedBrowserAction(.hideFind) {
++            if !self.performFocusedBrowserAction(.hideFind) {
 +                restoreFindTargetFocus()
-+                activeTabManager.hideFind()
++                self.activeTabManager.hideFind()
 +            }
 +        }
 +        .disabled(!activeFindIsVisible)
@@ -4019,7 +4112,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    .disabled(!(activeTabManager.canUseSelectionForFind))
 +        splitCommandButton(title: String(localized: "menu.find.useSelectionForFind", defaultValue: "Use Selection for Find"), shortcut: menuShortcut(for: .useSelectionForFind)) {
 +            restoreFindTargetFocus()
-+            activeTabManager.searchSelection()
++            self.activeTabManager.searchSelection()
 +        }
 +        .disabled(!(activeTabManager.canUseSelectionForFind))
  
@@ -4040,7 +4133,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +            // Restore focus to the terminal if the right sidebar grabbed it, then
 +            // forward a faithfully-encoded Ctrl-F (e.g. Claude Code force-stop).
 +            restoreFindTargetFocus()
-+            if !activeTabManager.sendCtrlFToFocusedTerminal() {
++            if !self.activeTabManager.sendCtrlFToFocusedTerminal() {
 +                NSSound.beep()
              }
 -
@@ -4078,7 +4171,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +            // whenever it is key.
 +            if SettingsWindowPresenter.handleSidebarToggleIfSettingsWindowIsKey(keyWindow: NSApp.keyWindow) { return }
 +            if AppDelegate.shared?.toggleSidebarInActiveMainWindow() != true {
-+                sidebarState.toggle()
++                self.sidebarState.toggle()
              }
          }
 -        helpCommands
@@ -4133,7 +4226,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +        Divider()
 +        surfaceNavigationCommandButtons()
 +        splitCommandButton(title: String(localized: "menu.view.back", defaultValue: "Back"), shortcut: menuShortcut(for: .browserBack)) {
-+            _ = performFocusedBrowserAction(.back)
++            _ = self.performFocusedBrowserAction(.back)
 +        }
  
 -            splitCommandButton(title: String(localized: "menu.view.focusRightSidebar", defaultValue: "Toggle Right Sidebar Focus"), shortcut: menuShortcut(for: .focusRightSidebar)) {
@@ -4155,14 +4248,14 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                _ = performFocusedBrowserAction(.forward)
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.forward", defaultValue: "Forward"), shortcut: menuShortcut(for: .browserForward)) {
-+            _ = performFocusedBrowserAction(.forward)
++            _ = self.performFocusedBrowserAction(.forward)
 +        }
  
 -            splitCommandButton(title: String(localized: "menu.view.reloadPage", defaultValue: "Reload Page"), shortcut: menuShortcut(for: .browserReload)) {
 -                _ = performFocusedBrowserAction(.reload)
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.reloadPage", defaultValue: "Reload Page"), shortcut: menuShortcut(for: .browserReload)) {
-+            _ = performFocusedBrowserAction(.reload)
++            _ = self.performFocusedBrowserAction(.reload)
 +        }
  
 -            splitCommandButton(title: String(localized: "menu.view.toggleDevTools", defaultValue: "Toggle Developer Tools"), shortcut: menuShortcut(for: .toggleBrowserDeveloperTools)) {
@@ -4170,7 +4263,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    NSSound.beep()
 -                }
 +        splitCommandButton(title: String(localized: "menu.view.toggleDevTools", defaultValue: "Toggle Developer Tools"), shortcut: menuShortcut(for: .toggleBrowserDeveloperTools)) {
-+            if !performFocusedBrowserAction(.toggleDeveloperTools) {
++            if !self.performFocusedBrowserAction(.toggleDeveloperTools) {
 +                NSSound.beep()
              }
 -            splitCommandButton(title: String(localized: "menu.view.showJSConsole", defaultValue: "Show JavaScript Console"), shortcut: menuShortcut(for: .showBrowserJavaScriptConsole)) {
@@ -4179,7 +4272,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                }
 +        }
 +        splitCommandButton(title: String(localized: "menu.view.showJSConsole", defaultValue: "Show JavaScript Console"), shortcut: menuShortcut(for: .showBrowserJavaScriptConsole)) {
-+            if !performFocusedBrowserAction(.showJavaScriptConsole) {
++            if !self.performFocusedBrowserAction(.showJavaScriptConsole) {
 +                NSSound.beep()
              }
 -            splitCommandButton(title: String(localized: "menu.view.toggleReactGrab", defaultValue: "Toggle React Grab"), shortcut: menuShortcut(for: .toggleReactGrab)) {
@@ -4188,7 +4281,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                }
 +        }
 +        splitCommandButton(title: String(localized: "menu.view.toggleReactGrab", defaultValue: "Toggle React Grab"), shortcut: menuShortcut(for: .toggleReactGrab)) {
-+            if !performFocusedBrowserAction(.toggleReactGrab) {
++            if !self.performFocusedBrowserAction(.toggleReactGrab) {
 +                NSSound.beep()
              }
 -            splitCommandButton(title: String(localized: "menu.view.toggleDesignMode", defaultValue: "Toggle Design Mode"), shortcut: menuShortcut(for: .toggleBrowserDesignMode)) {
@@ -4199,7 +4292,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                }
 +        }
 +        splitCommandButton(title: String(localized: "menu.view.toggleDesignMode", defaultValue: "Toggle Design Mode"), shortcut: menuShortcut(for: .toggleBrowserDesignMode)) {
-+            if !performFocusedBrowserAction(
++            if !self.performFocusedBrowserAction(
 +                .toggleDesignMode(reason: "viewMenu")
 +            ) {
 +                NSSound.beep()
@@ -4214,7 +4307,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +        }
 +        let browserFocusModeMenu = browserFocusModeMenuSnapshot
 +        Button(browserFocusModeMenu.title) {
-+            if !performFocusedBrowserAction(
++            if !self.performFocusedBrowserAction(
 +                .toggleFocusMode(reason: "viewMenu")
 +            ) {
 +                NSSound.beep()
@@ -4229,10 +4322,10 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +        }
 +        .disabled(!browserFocusModeMenu.canToggle)
 +        splitCommandButton(title: String(localized: "menu.view.zoomIn", defaultValue: "Zoom In"), shortcut: menuShortcut(for: .browserZoomIn)) {
-+            if activeBrowserActionTarget != nil {
-+                _ = performFocusedBrowserAction(.zoomIn)
++            if self.activeBrowserActionTarget != nil {
++                _ = self.performFocusedBrowserAction(.zoomIn)
 +            } else {
-+                _ = activeTabManager.zoomInFocusedBrowserOrTextFilePreview()
++                _ = self.activeTabManager.zoomInFocusedBrowserOrTextFilePreview()
              }
 +        }
  
@@ -4243,10 +4336,10 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                    _ = activeTabManager.zoomOutFocusedBrowserOrTextFilePreview()
 -                }
 +        splitCommandButton(title: String(localized: "menu.view.zoomOut", defaultValue: "Zoom Out"), shortcut: menuShortcut(for: .browserZoomOut)) {
-+            if activeBrowserActionTarget != nil {
-+                _ = performFocusedBrowserAction(.zoomOut)
++            if self.activeBrowserActionTarget != nil {
++                _ = self.performFocusedBrowserAction(.zoomOut)
 +            } else {
-+                _ = activeTabManager.zoomOutFocusedBrowserOrTextFilePreview()
++                _ = self.activeTabManager.zoomOutFocusedBrowserOrTextFilePreview()
              }
 +        }
  
@@ -4261,13 +4354,13 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -            Button(String(localized: "menu.view.clearBrowserHistory", defaultValue: "Clear Browser History")) {
 -                BrowserHistoryStore.shared.clearHistory()
 +        splitCommandButton(title: String(localized: "menu.view.actualSize", defaultValue: "Actual Size"), shortcut: menuShortcut(for: .browserZoomReset)) {
-+            if activeBrowserActionTarget != nil {
-+                _ = performFocusedBrowserAction(.resetZoom)
++            if self.activeBrowserActionTarget != nil {
++                _ = self.performFocusedBrowserAction(.resetZoom)
 +            } else {
-+                _ = activeTabManager.resetZoomFocusedBrowserOrTextFilePreview()
++                _ = self.activeTabManager.resetZoomFocusedBrowserOrTextFilePreview()
              }
 +        }
-+        FilePreviewWordWrapMenu(shortcut: menuShortcut(for: .toggleFileEditorWordWrap), target: { appDelegate.shortcutFocusedSavingTextView(in: NSApp.keyWindow ?? NSApp.mainWindow) })
++        FilePreviewWordWrapMenu(shortcut: menuShortcut(for: .toggleFileEditorWordWrap), target: { self.appDelegate.shortcutFocusedSavingTextView(in: NSApp.keyWindow ?? NSApp.mainWindow) })
 +        Button(String(localized: "menu.view.clearBrowserHistory", defaultValue: "Clear Browser History")) {
 +            BrowserHistoryStore.shared.clearHistory()
 +        }
@@ -4280,7 +4373,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +        Button(String(localized: "menu.view.importFromBrowser", defaultValue: "Import Browser Data…")) {
 +            // Defer modal presentation until after AppKit finishes menu tracking.
 +            DispatchQueue.main.async {
-+                browserDataImportCoordinator.presentImportDialog()
++                self.browserDataImportCoordinator.presentImportDialog()
              }
 +        }
  
@@ -4288,7 +4381,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                activeTabManager.selectNextTab()
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.nextWorkspace", defaultValue: "Next Workspace"), shortcut: menuShortcut(for: .nextSidebarTab)) {
-+            activeTabManager.selectNextTab()
++            self.activeTabManager.selectNextTab()
 +        }
  
 -            splitCommandButton(title: String(localized: "menu.view.previousWorkspace", defaultValue: "Previous Workspace"), shortcut: menuShortcut(for: .prevSidebarTab)) {
@@ -4304,13 +4397,13 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                _ = AppDelegate.shared?.requestRenameWorkspaceViaCommandPalette()
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.previousWorkspace", defaultValue: "Previous Workspace"), shortcut: menuShortcut(for: .prevSidebarTab)) {
-+            activeTabManager.selectPreviousTab()
++            self.activeTabManager.selectPreviousTab()
 +        }
 +        splitCommandButton(title: String(localized: "shortcut.moveWorkspaceUp.label", defaultValue: "Move Workspace Up"), shortcut: menuShortcut(for: .moveWorkspaceUp)) {
-+            activeTabManager.moveSelectedWorkspace(by: -1)
++            self.activeTabManager.moveSelectedWorkspace(by: -1)
 +        }
 +        splitCommandButton(title: String(localized: "shortcut.moveWorkspaceDown.label", defaultValue: "Move Workspace Down"), shortcut: menuShortcut(for: .moveWorkspaceDown)) {
-+            activeTabManager.moveSelectedWorkspace(by: 1)
++            self.activeTabManager.moveSelectedWorkspace(by: 1)
 +        }
 +        splitCommandButton(title: String(localized: "menu.view.renameWorkspace", defaultValue: "Rename Workspace…"), shortcut: menuShortcut(for: .renameWorkspace)) {
 +            _ = AppDelegate.shared?.requestRenameWorkspaceViaCommandPalette()
@@ -4339,14 +4432,14 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                performSplitFromMenu(direction: .right)
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.splitRight", defaultValue: "Split Right"), shortcut: menuShortcut(for: .splitRight)) {
-+            performSplitFromMenu(direction: .right)
++            self.performSplitFromMenu(direction: .right)
 +        }
  
 -            splitCommandButton(title: String(localized: "menu.view.splitDown", defaultValue: "Split Down"), shortcut: menuShortcut(for: .splitDown)) {
 -                performSplitFromMenu(direction: .down)
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.splitDown", defaultValue: "Split Down"), shortcut: menuShortcut(for: .splitDown)) {
-+            performSplitFromMenu(direction: .down)
++            self.performSplitFromMenu(direction: .down)
 +        }
  
 -            if offersBrowserMenuItems {
@@ -4355,14 +4448,14 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                }
 +        if offersBrowserMenuItems {
 +            splitCommandButton(title: String(localized: "menu.view.splitBrowserRight", defaultValue: "Split Browser Right"), shortcut: menuShortcut(for: .splitBrowserRight)) {
-+                performBrowserSplitFromMenu(direction: .right)
++                self.performBrowserSplitFromMenu(direction: .right)
 +            }
  
 -                splitCommandButton(title: String(localized: "menu.view.splitBrowserDown", defaultValue: "Split Browser Down"), shortcut: menuShortcut(for: .splitBrowserDown)) {
 -                    performBrowserSplitFromMenu(direction: .down)
 -                }
 +            splitCommandButton(title: String(localized: "menu.view.splitBrowserDown", defaultValue: "Split Browser Down"), shortcut: menuShortcut(for: .splitBrowserDown)) {
-+                performBrowserSplitFromMenu(direction: .down)
++                self.performBrowserSplitFromMenu(direction: .down)
              }
 +        }
  
@@ -4376,7 +4469,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                CanvasActionExecutor(workspace: workspace).perform(.toggleLayout)
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.toggleCanvasLayout", defaultValue: "Toggle Canvas Layout"), shortcut: menuShortcut(for: .toggleCanvasLayout)) {
-+            guard let workspace = activeTabManager.selectedWorkspace else { return }
++            guard let workspace = self.activeTabManager.selectedWorkspace else { return }
 +            CanvasActionExecutor(workspace: workspace).perform(.toggleLayout)
 +        }
  
@@ -4385,7 +4478,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                CanvasActionExecutor(workspace: workspace).perform(.toggleOverview)
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.canvasOverview", defaultValue: "Canvas Overview"), shortcut: menuShortcut(for: .canvasOverview)) {
-+            guard let workspace = activeTabManager.selectedWorkspace else { return }
++            guard let workspace = self.activeTabManager.selectedWorkspace else { return }
 +            CanvasActionExecutor(workspace: workspace).perform(.toggleOverview)
 +        }
  
@@ -4394,7 +4487,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                CanvasActionExecutor(workspace: workspace).perform(.alignment(.tidy))
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.canvasTidy", defaultValue: "Tidy Canvas"), shortcut: menuShortcut(for: .canvasTidy)) {
-+            guard let workspace = activeTabManager.selectedWorkspace else { return }
++            guard let workspace = self.activeTabManager.selectedWorkspace else { return }
 +            CanvasActionExecutor(workspace: workspace).perform(.alignment(.tidy))
 +        }
  
@@ -4426,14 +4519,14 @@ index 6becaeafaafa..4a90ba9f5962 100644
 +            // carries a configured `shortcuts.when` clause, so a context-gated
 +            // workspace shortcut takes the no-key-equivalent branch and the
 +            // gated keyDown handler owns dispatch (issue #5189).
-+            let selectWorkspaceByNumberShortcut = menuShortcut(for: .selectWorkspaceByNumber)
++            let selectWorkspaceByNumberShortcut = self.menuShortcut(for: .selectWorkspaceByNumber)
 +            if selectWorkspaceByNumberShortcut.isUnbound || selectWorkspaceByNumberShortcut.hasChord {
 +                Button(String(localized: "menu.view.workspace", defaultValue: "Workspace \(number)")) {
-+                    activeTabManager.selectWorkspaceByNumber(number)
++                    self.activeTabManager.selectWorkspaceByNumber(number)
 +                }
 +            } else {
 +                Button(String(localized: "menu.view.workspace", defaultValue: "Workspace \(number)")) {
-+                    activeTabManager.selectWorkspaceByNumber(number)
++                    self.activeTabManager.selectWorkspaceByNumber(number)
                  }
 +                .keyboardShortcut(
 +                    KeyEquivalent(Character("\(number)")),
@@ -4463,7 +4556,7 @@ index 6becaeafaafa..4a90ba9f5962 100644
 -                showNotificationsPopover()
 -            }
 +        splitCommandButton(title: String(localized: "menu.view.showNotifications", defaultValue: "Show Notifications"), shortcut: menuShortcut(for: .showNotifications)) {
-+            showNotificationsPopover()
++            self.showNotificationsPopover()
          }
      }
  
@@ -4495,6 +4588,84 @@ index 6becaeafaafa..4a90ba9f5962 100644
          let panel = activeBrowserPanel
          return (
              title: panel?.isBrowserFocusModeActive == true
+@@ -1571,7 +1221,7 @@ struct cmuxApp: App {
+         let pinState = WorkspacePinCommands.selectedWorkspacePinState(in: manager)
+ 
+         Button(WorkspacePinCommands.selectedWorkspaceMenuLabel(in: manager, pinState: pinState)) {
+-            toggleSelectedWorkspacePinned(in: manager)
++            self.toggleSelectedWorkspacePinned(in: manager)
+         }
+         .disabled(pinState == nil)
+ 
+@@ -1587,7 +1237,7 @@ struct cmuxApp: App {
+ 
+         if workspace?.hasCustomTitle == true {
+             Button(String(localized: "contextMenu.removeCustomWorkspaceName", defaultValue: "Remove Custom Workspace Name")) {
+-                clearSelectedWorkspaceCustomName(in: manager)
++                self.clearSelectedWorkspaceCustomName(in: manager)
+             }
+         }
+ 
+@@ -1604,13 +1254,13 @@ struct cmuxApp: App {
+         .disabled(workspaceIndex == nil || workspaceIndex == manager.tabs.count - 1)
+ 
+         Button(String(localized: "contextMenu.moveToTop", defaultValue: "Move to Top")) {
+-            moveSelectedWorkspaceToTop(in: manager)
++            self.moveSelectedWorkspaceToTop(in: manager)
+         }
+         .disabled(workspace == nil || workspaceIndex == 0)
+ 
+         Menu(String(localized: "contextMenu.moveWorkspaceToWindow", defaultValue: "Move Workspace to Window")) {
+             Button(String(localized: "contextMenu.newWindow", defaultValue: "New Window")) {
+-                moveSelectedWorkspaceToNewWindow(in: manager)
++                self.moveSelectedWorkspaceToNewWindow(in: manager)
+             }
+             .disabled(workspace == nil)
+ 
+@@ -1620,7 +1270,7 @@ struct cmuxApp: App {
+ 
+             ForEach(windowMoveTargets) { target in
+                 Button(target.label) {
+-                    moveSelectedWorkspace(in: manager, toWindow: target.windowId)
++                    self.moveSelectedWorkspace(in: manager, toWindow: target.windowId)
+                 }
+                 .disabled(target.isCurrentWindow || workspace == nil)
+             }
+@@ -1635,29 +1285,29 @@ struct cmuxApp: App {
+         .disabled(workspace == nil)
+ 
+         Button(String(localized: "contextMenu.closeOtherWorkspaces", defaultValue: "Close Other Workspaces")) {
+-            closeOtherSelectedWorkspacePeers(in: manager)
++            self.closeOtherSelectedWorkspacePeers(in: manager)
+         }
+         .disabled(workspace == nil || manager.tabs.count <= 1)
+ 
+         Button(String(localized: "contextMenu.closeWorkspacesBelow", defaultValue: "Close Workspaces Below")) {
+-            closeSelectedWorkspacesBelow(in: manager)
++            self.closeSelectedWorkspacesBelow(in: manager)
+         }
+         .disabled(workspaceIndex == nil || workspaceIndex == manager.tabs.count - 1)
+ 
+         Button(String(localized: "contextMenu.closeWorkspacesAbove", defaultValue: "Close Workspaces Above")) {
+-            closeSelectedWorkspacesAbove(in: manager)
++            self.closeSelectedWorkspacesAbove(in: manager)
+         }
+         .disabled(workspaceIndex == nil || workspaceIndex == 0)
+ 
+         Divider()
+ 
+         Button(String(localized: "contextMenu.markWorkspaceRead", defaultValue: "Mark Workspace as Read")) {
+-            markSelectedWorkspaceRead(in: manager)
++            self.markSelectedWorkspaceRead(in: manager)
+         }
+         .disabled(!selectedWorkspaceCanMarkRead(in: manager))
+ 
+         Button(String(localized: "contextMenu.markWorkspaceUnread", defaultValue: "Mark Workspace as Unread")) {
+-            markSelectedWorkspaceUnread(in: manager)
++            self.markSelectedWorkspaceUnread(in: manager)
+         }
+         .disabled(!selectedWorkspaceCanMarkUnread(in: manager))
+     }
 @@ -1727,25 +1377,6 @@ struct cmuxApp: App {
  #endif
  }
