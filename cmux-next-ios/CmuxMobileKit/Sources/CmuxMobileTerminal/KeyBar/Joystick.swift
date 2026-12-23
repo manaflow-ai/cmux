@@ -140,6 +140,16 @@ final class JoystickEngine {
     }
 }
 
+/// The joystick's fills, as light-or-dark colors. The dark values are the ones the knob always drew
+/// on the dark row; the light ones are for a light terminal theme, where the row's glass is light
+/// (`TerminalViewController.applyDockInterfaceStyle`) and a white dot was white on white (Aziz, 2026-12-22).
+enum JoystickInk {
+    /// The dot under the finger: the key labels' ink, white on dark glass, near black on light.
+    static let thumb = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.9) : UIColor(white: 0, alpha: 0.78) }
+    /// The wash over the circle while it drives the cursor.
+    static let driveWash = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.15) : UIColor(white: 0, alpha: 0.08) }
+}
+
 /// The joystick's thumb while dragged, drawn over the whole terminal page so
 /// the key bar's clip does not cut it: its center moves with the finger up
 /// to the circle's edge (`JoystickGeometry`), half the dot past it, and
@@ -152,7 +162,7 @@ struct JoystickThumbOverlay: View {
             let origin = proxy.frame(in: .global).origin
             if engine.showsFloatingThumb {
                 Circle()
-                    .fill(Color.white.opacity(0.9))
+                    .fill(Color(uiColor: JoystickInk.thumb))
                     .frame(width: 12, height: 12)
                     .scaleEffect(engine.touching ? 1.2 : 1)
                     .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
@@ -173,7 +183,7 @@ struct Joystick: View {
         // Classic cmux iOS's arrow nub: a 28 pt circle with a 12 pt dot.
         let size = JoystickGeometry.circle
         Circle()
-            .fill(Color.white.opacity(0.9))
+            .fill(Color(uiColor: JoystickInk.thumb))
             .frame(width: 12, height: 12)
             // While dragged the dot is drawn above the key row
             // (`JoystickThumbOverlay`), at most on the circle's edge.
@@ -185,7 +195,7 @@ struct Joystick: View {
             // over its glass: a tint on the glass itself showed on the keyboard
             // key's rim beside it (the row's glass is drawn together, see
             // `KeyCapStyle`).
-            .background(Circle().fill(Color.white.opacity(0.15)).opacity(engine.gear > 0 ? 1 : 0))
+            .background(Circle().fill(Color(uiColor: JoystickInk.driveWash)).opacity(engine.gear > 0 ? 1 : 0))
             .glassEffect(.regular, in: .circle)
         .onGeometryChange(for: CGPoint.self) { proxy in
             let frame = proxy.frame(in: .global)

@@ -1,0 +1,19 @@
+{
+  "id": "terminal-knob-light-theme",
+  "title": "On a light terminal theme the terminal's dock (key row, composer) is light glass with dark labels and the cursor knob's thumb is dark, standing out from its glass; on a dark theme, in either system appearance, the dock and the knob are as they always were",
+  "source": [
+    "regression:terminal-knob-light-theme",
+    "aziz:2026-12-22"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/JoystickInkTests"
+  ],
+  "ui": [
+    "TerminalKnobContrastUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/Joystick.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/UITests/TerminalKnobContrastUITests.swift"
+  ]
+}
