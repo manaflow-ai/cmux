@@ -179,6 +179,8 @@ def runs_whole_package_on_pr(root: Path, workflow: str, package: str, target: st
             return f"{workflow} is not a step file (one [step.NAME])"
         if step.get("blocks") is False:
             return f"{workflow} is advisory (blocks = false)"
+        if step.get("tier") == "manual" or step.get("class") == "named":
+            return f"{workflow} runs only by name"
         if f"{package}/**" not in step.get("inputs", ()):
             return f"{workflow} does not run when the package changes (no `{package}/**` in its inputs)"
         text = step.get("run", "")

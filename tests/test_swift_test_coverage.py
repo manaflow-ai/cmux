@@ -216,6 +216,8 @@ bash scripts/ci/package-test-lane.sh suite Packages/Shared/Owned OtherTests,Owne
                               ("bash scripts", "# bash scripts", "with --filter OwnedTests"),
                               (', "Packages/Shared/Owned/**"', "", "does not run when the package changes"),
                               ('job = "mac"', 'job = "mac"\nblocks = false', "is advisory"),
+                              ('job = "mac"', 'job = "mac"\ntier = "manual"', "runs only by name"),
+                              ('job = "mac"', 'job = "mac"\nclass = "named"', "runs only by name"),
                               ("[step.owned-swift]", "[other]", "is not a step file"),
                               ("[step.owned-swift]", "[step.owned-swift", "is not a step file")):
             with self.subTest(new=new):
