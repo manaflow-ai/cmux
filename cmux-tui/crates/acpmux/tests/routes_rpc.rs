@@ -380,23 +380,6 @@ notes = "The work account"
     let info = local.ok("_acpmux/info", json!({"sessionId": id})).await;
     assert_eq!(info["agentSessionId"], agent_session, "still the same agent session: {info}");
 
-    // A confirmed switch (the pane's alert) stops the turn and what runs below the chat. Only
-    // with "now": a switch that waits for the turn has nothing to stop.
-    local.start_prompt(&id, "slow").await;
-    let set =
-        json!({"sessionId": id, "routeId": "proxy-a", "when": "after-turn", "stopWork": true});
-    assert_eq!(reason(&local.err("_acpmux/chat/route.set", set).await), "route.invalid");
-    let set = json!({"sessionId": id, "routeId": "proxy-a", "when": "now", "stopWork": true});
-    let confirmed = local.ok("_acpmux/chat/route.set", set).await;
-    assert_eq!(confirmed["applied"], "after-cancel", "{confirmed}");
-    assert_eq!(
-        local.env_of(&id, "ANTHROPIC_BASE_URL").await,
-        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"
-    );
-    let info = local.ok("_acpmux/info", json!({"sessionId": id})).await;
-    assert_eq!(info["agentSessionId"], agent_session, "the confirmed switch resumed it: {info}");
-    local.ok("_acpmux/chat/route.set", json!({"sessionId": id, "routeId": "proxy-b"})).await;
-
     // A failed turn names its route and the fallback to offer; with
     // autoFallback the chat moves onto it by itself.
     local.ok("_acpmux/route/edit", json!({"id": "proxy-b", "fallback": ["proxy-a"]})).await;
@@ -477,6 +460,50 @@ notes = "The work account"
     assert!(bindings["families"].get("claude").is_none(), "{bindings}");
     let restored = local.ok("_acpmux/route/restore", json!({"backup": removed["backup"]})).await;
     assert_eq!(restored["name"], "Proxy A", "{restored}");
+}
+
+/// A confirmed switch (the pane's alert): it stops the running turn, the next turn runs on the new
+/// account, and the conversation is the same agent session. Only with "now": a switch that waits
+/// for the turn has nothing to stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_confirmed_switch_stops_the_turn_and_keeps_the_session() {
+    let _lock = ROUTES_TEST_LOCK.lock().await;
+    let scratch = scratch();
+    let root = scratch.path();
+    // SAFETY: ROUTES_TEST_LOCK serializes the process-wide environment used by these tests.
+    unsafe {
+        std::env::set_var("ACPMUX_HOME", root.join("home"));
+    }
+    let hub = hub(root);
+    let mut local = client(&hub, Origin::Local);
+    for (id, url) in [("proxy-a", "http://127.0.0.1:9/a"), ("proxy-b", "http://127.0.0.1:9/b")] {
+        let route = json!({"id": id, "kind": "subrouter", "anthropicBaseUrl": url});
+        local.ok("_acpmux/route/add", route).await;
+    }
+    local.ok("_acpmux/route/default.set", json!({"scope": "global", "routeId": "proxy-a"})).await;
+    let new = local.ok("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []})).await;
+    let id = new["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        local.env_of(&id, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"
+    );
+    let agent_session =
+        local.ok("_acpmux/info", json!({"sessionId": id})).await["agentSessionId"].clone();
+    assert!(agent_session.is_string(), "{agent_session}");
+
+    local.start_prompt(&id, "slow").await;
+    let set =
+        json!({"sessionId": id, "routeId": "proxy-b", "when": "after-turn", "stopWork": true});
+    assert_eq!(reason(&local.err("_acpmux/chat/route.set", set).await), "route.invalid");
+    let set = json!({"sessionId": id, "routeId": "proxy-b", "when": "now", "stopWork": true});
+    let confirmed = local.ok("_acpmux/chat/route.set", set).await;
+    assert_eq!(confirmed["applied"], "after-cancel", "{confirmed}");
+    assert_eq!(
+        local.env_of(&id, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"
+    );
+    let info = local.ok("_acpmux/info", json!({"sessionId": id})).await;
+    assert_eq!(info["agentSessionId"], agent_session, "the same agent session resumed: {info}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
