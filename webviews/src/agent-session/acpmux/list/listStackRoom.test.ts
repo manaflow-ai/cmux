@@ -305,13 +305,16 @@ describe("the room kept for a send's cleared composer card", () => {
     expect(stackRoomFor(held, cleared, idle({ now: 60_000 })).cleared).toBe(113);
   });
 
-  test("rows that grow fill it, and a prompt's row that comes at the end gives all of it back", () => {
+  test("rows that grow fill it smoothly even when the landed prompt bubble is shorter than the collapsed composer", () => {
     const held = stackRoomFor(sent(), cleared, idle());
     const some = stackRoomFor(held, cleared, idle({ rowsGrew: 20 }));
     expect([some.cleared, some.over]).toEqual([93, -93]);
-    // A one-line prompt's row: shorter than the room, which goes with its rise all the same.
+    // A one-line prompt's row shorter than the collapsed composer absorbs only its own growth so
+    // the transcript never drops down after send; subsequent reply/row growth absorbs the rest.
     const came = stackRoomFor(held, cleared, idle({ rowsGrew: 60, promptCame: true }));
-    expect([came.cleared, came.over]).toEqual([0, 0]);
+    expect([came.cleared, came.over]).toEqual([53, -53]);
+    const settled = stackRoomFor(came, cleared, idle({ rowsGrew: 53 }));
+    expect([settled.cleared, settled.over]).toEqual([0, 0]);
   });
 
   test("the card cleared in the pass that brings the prompt's row: the row comes into the room", () => {

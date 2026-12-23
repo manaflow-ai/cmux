@@ -1,6 +1,8 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { entranceAllowed } from "../../shared/pageReveal";
+import { DATE, LIVE_THINKING, THINKING, WORKED, WORKING } from "../conversation/turns";
+import type { AcpmuxRow } from "../model";
 
 /// Longest a cold-opened chat takes to fade in (Leo 2026-10-21: "a fast fade in").
 const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in token (micro, 120 ms)
@@ -21,4 +23,73 @@ export function fadeInOpenedChat(node: HTMLElement | null): Animation | undefine
     duration,
     easing: style.getPropertyValue("--agent-ease-out").trim() || "ease-out",
   });
+}
+
+export type OpenedState = {
+  shown?: string;
+  open: number;
+  cold: boolean;
+  forkSwitching: boolean;
+};
+
+/// Whether `rows` only contains pending prompt(s) and their live/date/header lines (a brand-new
+/// chat whose first prompt is already on screen and must not fade out and back in).
+export function isPendingOnlyTranscript(rows: readonly AcpmuxRow[]): boolean {
+  if (rows.length === 0) return false;
+  let hasPendingPrompt = false;
+  for (const row of rows) {
+    if (row.pending === true) {
+      if (row.kind === "user") hasPendingPrompt = true;
+      continue;
+    }
+    if (
+      row.id === LIVE_THINKING ||
+      row.kind === DATE ||
+      row.kind === THINKING ||
+      row.kind === WORKING ||
+      (row.kind === WORKED && row.turnPhase === "running")
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return hasPendingPrompt;
+}
+
+/// Computes the next cold-open fade state for `App.tsx`. Suppresses cold fade-in when:
+/// - adopting a session from an empty/sessionless new chat (`""` or `undefined`),
+/// - completing an in-place account/model-switch fork (`forkSwitching` was true on the prior chat),
+/// - rows were drawn from a kept tail (`drewKeptTail`),
+/// - rows are already on screen before `chatRead`, or the chat is fresh / pending-prompt-only.
+export function nextOpenedState(
+  current: OpenedState,
+  input: {
+    shownSessionId: string | undefined;
+    drewKeptTail: boolean;
+    chatRead: boolean;
+    freshView: boolean;
+    rows: readonly AcpmuxRow[];
+    forkSwitching: boolean;
+  },
+): OpenedState {
+  const { shownSessionId, drewKeptTail, chatRead, freshView, rows, forkSwitching } = input;
+  const emptyOrPending = freshView || isPendingOnlyTranscript(rows);
+  if (current.shown !== shownSessionId) {
+    const hadSession = Boolean(current.shown);
+    const hasSession = Boolean(shownSessionId);
+    const alreadyShown = drewKeptTail || (chatRead && emptyOrPending) || (!chatRead && rows.length > 0);
+    return {
+      shown: shownSessionId,
+      open: current.open + 1,
+      cold: hadSession && hasSession && !current.forkSwitching && !alreadyShown,
+      forkSwitching,
+    };
+  }
+  if (current.cold && (drewKeptTail || (chatRead && emptyOrPending) || (!chatRead && rows.length > 0))) {
+    return { ...current, cold: false, forkSwitching };
+  }
+  if (current.forkSwitching !== forkSwitching) {
+    return { ...current, forkSwitching };
+  }
+  return current;
 }

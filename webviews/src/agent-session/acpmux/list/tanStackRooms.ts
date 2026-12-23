@@ -6,7 +6,7 @@
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { type LayoutGeometry } from "../conversationGeometry";
 import { type AcpmuxRow, isLineRow } from "../model";
-import { LIVE_THINKING, THINKING, WORKING } from "../conversation/turns";
+import { DATE, LIVE_THINKING, THINKING, WORKED, WORKING } from "../conversation/turns";
 import { newestPromptIndex } from "../transcript/arrivals";
 import { indexOfId } from "./listPlacement";
 import {
@@ -449,4 +449,236 @@ export class TailRoomTracker {
     this.tail = undefined;
     this.prev = undefined;
   }
+}
+
+/// Target px of the previous turn kept peeking above a sent prompt when `sendScrollsToTop` is on.
+export const SCROLL_PREVIOUS_ITEM_PEEK = 56;
+
+/// Queued steers / follow-up prompts sit below the running turn until that turn finishes, so they
+/// must not steal the active turn's `sendTopRoom` anchor from the running prompt above them.
+export function isQueuedSteerRow(row: AcpmuxRow): boolean {
+  return row.steer === "waiting" || row.delivery?.queued === true;
+}
+
+/// Finds the active turn's prompt row (preferring the latest non-queued user bubble over a waiting
+/// steer below running work, falling back to a waiting steer only if no earlier user bubble exists).
+export function findActiveTurnPromptIndex(rows: readonly AcpmuxRow[]): number {
+  let fallback = -1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row.kind === "user" && !isLineRow(row)) {
+      if (!isQueuedSteerRow(row)) return i;
+      if (fallback === -1) fallback = i;
+    }
+  }
+  return fallback;
+}
+
+export type SendTopState = {
+  session: string | undefined;
+  promptId: string | undefined;
+  room: number;
+  released?: boolean;
+};
+
+export type SendTopPlan = {
+  session: string | undefined;
+  promptId: string | undefined;
+  room: number;
+  anchored: boolean;
+  anchorToRemember?: string;
+};
+
+/// Pure synchronous last-turn viewport floor computed directly from `measurementsCache` during render
+/// so collapsing or expanding a tool call inside an anchored turn adjusts `paddingEnd` in the exact
+/// same DOM commit (zero intermediate spacer shrink, zero browser scrollTop clamp, zero 1-frame jump).
+/// Only with Settings `agentPane.display.sendScrollsToTop` on (`sendTop`, off by default): off, a send
+/// keeps earlier chat in view (issue 51841) and no blank room is held under the newest prompt, so it never
+/// sits at the top of the pane while the agent works.
+export function computeSendTopPlan(input: {
+  sendTop: boolean;
+  sessionId: string | undefined;
+  rows: readonly AcpmuxRow[];
+  sentPromptIds: ReadonlySet<string>;
+  rememberedAnchor?: string;
+  measurements: readonly Pick<VirtualItem, "start" | "end">[];
+  canLoadNewer: boolean;
+  boxHeight: number;
+  topInset: number;
+  contentStart: number;
+  origin: number;
+  baseBottomPadding: number;
+  prevState: SendTopState;
+}): SendTopPlan {
+  const {
+    sendTop,
+    sessionId,
+    rows,
+    sentPromptIds,
+    rememberedAnchor,
+    measurements,
+    canLoadNewer,
+    boxHeight,
+    topInset,
+    contentStart,
+    origin,
+    baseBottomPadding,
+    prevState,
+  } = input;
+  if (!sendTop || canLoadNewer || boxHeight <= 0 || rows.length === 0) {
+    return { session: sessionId, promptId: undefined, room: 0, anchored: false };
+  }
+  const promptIdx = findActiveTurnPromptIndex(rows);
+  const promptId = promptIdx > 0 ? rows[promptIdx]!.id : undefined;
+  if (!promptId) {
+    return { session: sessionId, promptId: undefined, room: 0, anchored: false };
+  }
+  const sentHere = sentPromptIds.has(promptId);
+  const anchored = sentHere || (rememberedAnchor !== undefined && rememberedAnchor === promptId);
+  if (!anchored) {
+    return { session: sessionId, promptId: undefined, room: 0, anchored: false };
+  }
+  // Once the reader scrolls up out of an anchored send (`released`), freeze `sendTopRoom` for this
+  // prompt so streaming growth or tool-call expansion does not shrink `paddingEnd` and clamp `scrollTop`.
+  const prevSession = prevState.session ?? "";
+  const curSession = sessionId ?? "";
+  if (prevState.released && prevSession === curSession && prevState.promptId === promptId) {
+    return {
+      session: sessionId,
+      promptId,
+      room: prevState.room,
+      anchored: true,
+      anchorToRemember: sentHere ? promptId : undefined,
+    };
+  }
+  const promptItem = measurements[promptIdx];
+  const lastItem = measurements[rows.length - 1];
+  if (!promptItem || !lastItem) {
+    return {
+      session: sessionId,
+      promptId: prevSession === curSession ? prevState.promptId : undefined,
+      room: prevSession === curSession ? prevState.room : 0,
+      anchored: true,
+      anchorToRemember: sentHere ? promptId : undefined,
+    };
+  }
+  // Subtract `origin = Math.max(olderRoomPx, footRoom)` so short foot-seated chats or chats with an
+  // older-history reserve spacer do not mistake `origin` padding for preceding content above the prompt.
+  if (promptItem.start - origin <= contentStart + SCROLL_PREVIOUS_ITEM_PEEK * 2) {
+    return {
+      session: sessionId,
+      promptId: undefined,
+      room: 0,
+      anchored: true,
+      anchorToRemember: sentHere ? promptId : undefined,
+    };
+  }
+  const visibleHeight = Math.max(0, boxHeight - topInset - baseBottomPadding);
+  const targetEnd = Math.ceil(promptItem.start + visibleHeight - SCROLL_PREVIOUS_ITEM_PEEK);
+  const rawTail = Math.max(0, targetEnd - lastItem.end);
+  const needed = rawTail <= 2 ? 0 : rawTail;
+  return {
+    session: sessionId,
+    promptId,
+    room: needed,
+    anchored: true,
+    anchorToRemember: sentHere ? promptId : undefined,
+  };
+}
+
+/// Computes `footRoom` with strict mutual exclusion against `sendTopRoom` so short foot-seated chats
+/// never double-count top `footRoom` and bottom `sendTopRoom` simultaneously.
+export function computeFootRoom(input: {
+  shouldSeatAtFoot: boolean;
+  sendTopRoom: number;
+  boxHeight: number;
+  rowCount: number;
+  rawContentHeight: number;
+  footHoldRoom?: number;
+}): number {
+  const { shouldSeatAtFoot, sendTopRoom, boxHeight, rowCount, rawContentHeight, footHoldRoom } = input;
+  if (!shouldSeatAtFoot || sendTopRoom > 0 || boxHeight <= 0 || rowCount === 0) return 0;
+  if (footHoldRoom !== undefined) return footHoldRoom;
+  return Math.max(0, boxHeight - rawContentHeight);
+}
+
+/// Computes the compensating `liveTailRoom` from `liveTailFloor` (DOM scroll coordinates) against
+/// `lastItemEnd` (virtualizer coordinates, shifted visually by `-holdOffset`).
+export function computeLiveTailRoom(input: {
+  liveTailFloor: number;
+  lastItemEnd: number;
+  holdOffset: number;
+  baseBottomPadding: number;
+  sendTopRoom: number;
+}): number {
+  const { liveTailFloor, lastItemEnd, holdOffset, baseBottomPadding, sendTopRoom } = input;
+  if (liveTailFloor <= 0 || sendTopRoom !== 0) return 0;
+  const naturalEnd = lastItemEnd - holdOffset + baseBottomPadding;
+  return Math.max(0, Math.ceil(liveTailFloor - naturalEnd));
+}
+
+/// Clamps a tracked `scrollTop` to the current layout `maxTop` when `paddingEnd` shrinks while
+/// `!following`, returning the new clamped offset or `undefined` when already within bounds.
+export function clampScrollTopToMax(
+  lastScrollTop: number,
+  totalHeight: number,
+  viewHeight: number,
+): number | undefined {
+  if (viewHeight <= 0) return undefined;
+  const maxTop = Math.max(0, totalHeight - viewHeight);
+  return lastScrollTop > maxTop + 0.5 ? maxTop : undefined;
+}
+
+/// Whether `sessionKey` adoption from an empty/sessionless new chat (`shownSession.key === ""`)
+/// should preserve continuity (`tookSession = true`) without hiding the transcript behind
+/// `data-pending-scroll` or wiping `sentPromptIds`. Handles both the two-render path (`hadRows === true`)
+/// and the single-render path where the first prompt and `sessionId` land together (`hadRows === false`).
+export function didTakeSession(input: {
+  switched: boolean;
+  shownSessionKey: string;
+  shownHadRows: boolean;
+  shownSends: number;
+  sessionKey: string;
+  positionedIsSessionless: boolean;
+  openAt: boolean;
+  canLoadOlder: boolean;
+  canLoadNewer: boolean;
+  sends: number;
+  rows: readonly AcpmuxRow[];
+}): boolean {
+  const {
+    switched,
+    shownSessionKey,
+    shownHadRows,
+    shownSends,
+    sessionKey,
+    positionedIsSessionless,
+    openAt,
+    canLoadOlder,
+    canLoadNewer,
+    sends,
+    rows,
+  } = input;
+  if (!switched || shownSessionKey !== "" || sessionKey === "" || openAt) return false;
+  if (positionedIsSessionless || shownHadRows) return true;
+  if (canLoadOlder || canLoadNewer || rows.length === 0) return false;
+  if (sends > shownSends) return true;
+  let hasPendingPrompt = false;
+  for (const row of rows) {
+    if (row.pending === true) {
+      if (row.kind === "user" && !isLineRow(row)) hasPendingPrompt = true;
+      continue;
+    }
+    if (
+      row.id === LIVE_THINKING ||
+      row.kind === DATE ||
+      row.kind === THINKING ||
+      row.kind === WORKING ||
+      (row.kind === WORKED && row.turnPhase === "running")
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return hasPendingPrompt;
 }

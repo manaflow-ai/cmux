@@ -1055,9 +1055,11 @@ export function turnViewFrom(
     }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
-    // Only the last turn can still be running.
+    // Only the last turn can still be running. When an optimistic follow-up prompt sits at the tail
+    // (pending, not a steer into a running turn) after a turn that already ended, `working` and
+    // `turnStartedAtMs` belong to that follow-up prompt rather than the completed turn before it.
     const last = at === starts.length - 1;
-    const live = working && last;
+    const live = working && last && !hasEndedBeforePendingFollowUp(rows, start, end);
     // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
     if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
@@ -2390,6 +2392,53 @@ const subagentsOnly = (work: readonly AcpmuxRow[], shown: ReadonlySet<string>) =
 };
 
 const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
+
+/// Whether the last turn `[start, end)` already ended and only carries an optimistic follow-up
+/// prompt at its tail (`pending: true`, not a steer into a running turn). While `working` flips
+/// `true` before acpmux echoes `user_message` and clears `pending`, the completed turn before that
+/// follow-up must stay settled (`!live`) so its folded tool groups, duration, and footer do not
+/// unfold or pick up the new turn's `turnStartedAtMs`.
+function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  let pendingAt = -1;
+  for (let at = end - 1; at > start; at -= 1) {
+    const row = rows[at]!;
+    if (
+      row.kind === "user" &&
+      row.pending === true &&
+      !row.failed &&
+      !row.incoming &&
+      !row.received &&
+      !continuesTurn(row) &&
+      !sentSteer(row)
+    ) {
+      pendingAt = at;
+      break;
+    }
+  }
+  if (pendingAt < 0) return false;
+  let sawSettledReply = false;
+  for (let at = pendingAt - 1; at > start; at -= 1) {
+    const row = rows[at]!;
+    if (row.kind === "compaction" && row.compaction?.state === "running") return false;
+    if (row.kind === BACKGROUND_TURN && row.background?.running === true) return false;
+    if (row.kind === "assistant" && row.streaming === true) return false;
+    if (row.kind === "activity") {
+      if (
+        (row.items ?? []).some(
+          (item) => item.tool && (item.tool.status === "running" || item.tool.status === "pending"),
+        )
+      ) {
+        return false;
+      }
+    }
+    if (row.kind === "turnSummary") {
+      if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) continue;
+      return true;
+    }
+    if (row.kind === "assistant") sawSettledReply = true;
+  }
+  return sawSettledReply;
+}
 
 /// The tagged ask (nextStepAsk.ts) of the reply just before a non-person message (another agent's, a
 /// notice) steered into the turn, with that reply: the newest such, if the person said nothing after it.
