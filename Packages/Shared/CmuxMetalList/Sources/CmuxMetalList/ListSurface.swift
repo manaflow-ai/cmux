@@ -60,11 +60,24 @@ public final class ListSurface {
     /// The longest wait for a drawable and the waits over 50 ms since the last call (`ListDrawableGate.waited`).
     public func takeDrawableWaits() -> (longestMs: Double, over50: Int) { renderer.drawables.takeWaits() }
     public private(set) var scale: CGFloat
+    /// The renderer's own state changed (colour, glyphs, images, scale, layer) or the last frame was not presented:
+    /// the next frame draws even when it places what the screen shows.
+    private var mustDraw = true
+    /// Whether a frame that draws exactly what the screen shows (`drawsAlike`) is skipped. On for iOS, where it came
+    /// from (msb-ios-metal); off on the Mac, which draws every due frame as before the engines merged (its bench and
+    /// lost-frame handling count each one).
+    public var skipsAlikeFrames: Bool = ListSurface.skipsAlikeFramesByDefault
+    #if os(iOS)
+    public static let skipsAlikeFramesByDefault = true
+    #else
+    public static let skipsAlikeFramesByDefault = false
+    #endif
 
-    /// Nil when the device has no Metal.
+    /// Nil when the device has no Metal. `pipelines`: the host's shader cache, shared by its lists (one compile
+    /// per device); by default the list compiles its own.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default, scale: CGFloat,
-                 fonts: ListFontRegistry = ListFontRegistry()) {
-        guard let renderer = ListRenderer(fonts: fonts, scale: scale) else { return nil }
+                 fonts: ListFontRegistry = ListFontRegistry(), pipelines: ListPipelineCache = ListPipelineCache()) {
+        guard let renderer = ListRenderer(fonts: fonts, scale: scale, pipelines: pipelines) else { return nil }
         self.renderer = renderer
         self.scale = scale
         engine = ListLayoutEngine(presenter: presenter, motion: motion, fonts: fonts)
@@ -76,7 +89,7 @@ public final class ListSurface {
     /// The clear colour; nil (the default) is transparent, for a list over a material.
     public var backgroundColor: ListColor? {
         get { settings.background }
-        set { settings.background = newValue; engine.setNeedsDisplay() }
+        set { settings.background = newValue; mustDraw = true; engine.setNeedsDisplay() }
     }
 
     /// The Mac's font smoothing (AppKit's text weight); off on iOS. A change rasterizes glyphs again.
@@ -85,6 +98,7 @@ public final class ListSurface {
         set {
             guard newValue != settings.fontSmoothing else { return }
             settings.fontSmoothing = newValue
+            mustDraw = true
             engine.setNeedsDisplay()
         }
     }
@@ -92,7 +106,7 @@ public final class ListSurface {
     /// Row bounds and synchronous layouts drawn over the list (`CMUX_METAL_LIST_DEBUG=1`).
     public var debugOverlay: Bool {
         get { settings.debugOverlay }
-        set { settings.debugOverlay = newValue; engine.setNeedsDisplay() }
+        set { settings.debugOverlay = newValue; mustDraw = true; engine.setNeedsDisplay() }
     }
 
     /// SF Symbol rasterizer (the hosts set the platform's).
@@ -106,6 +120,7 @@ public final class ListSurface {
     /// `imageProvider` when a row draws it.
     public func setImage(_ image: CGImage?, forKey key: String) {
         renderer.atlas.setImage(image, forKey: key)
+        mustDraw = true
         engine.setNeedsDisplay()
     }
 
@@ -129,11 +144,15 @@ public final class ListSurface {
         return (cache.totalCost, cache.count, cache.evictions)
     }
 
-    func configure(_ layer: CAMetalLayer) { renderer.configure(layer, background: settings.background) }
+    func configure(_ layer: CAMetalLayer) {
+        renderer.configure(layer, background: settings.background)
+        mustDraw = true
+    }
 
     public func setScale(_ newScale: CGFloat) {
         guard newScale != scale else { return }
         scale = newScale
+        mustDraw = true
         engine.setViewport(width: engine.width, height: engine.viewportHeight, scale: newScale)
     }
 
@@ -153,22 +172,34 @@ public final class ListSurface {
             framesDeferred += 1
             return true
         }
+        let shown = engine.lastFrame
         let frame = engine.frame(at: now)
+        if skipsAlikeFrames, !mustDraw, Self.drawsAlike(shown, frame) {
+            // Only what nobody sees changed (the content's height below the screen, an inset): the screen keeps the
+            // frame it shows. The iPhone list's open drew such a frame (1.1 ms, its p95 frame, 2026-12-22).
+            renderer.stats.recordSkipped()
+            onFrame?(frame)
+            return true
+        }
+        let laidOut = CACurrentMediaTime()
         if let renderQueue {
             let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
-                                    started: started, active: inMotion, recordsFrame: false)
+                                    started: started, active: inMotion, recordsFrame: false, laidOut: laidOut)
             if layer.presentsWithTransaction { layer.presentsWithTransaction = false }
+            mustDraw = false
             renderQueue.submit(job, layer: layer)
             if synchronously { renderQueue.waitUntilIdle() }
+            // The main thread's part of the frame: making it (the render queue builds, waits and encodes).
             stats.recordFrame(started: started, cpuMs: (CACurrentMediaTime() - started) * 1000, frame: frame,
-                              quads: renderQueue.quadCount)
+                              quads: renderQueue.quadCount, steps: ListFrameSteps(layout: (laidOut - started) * 1000))
         } else {
             let inTransaction = presentsWithTransaction
             if layer.presentsWithTransaction != inTransaction { layer.presentsWithTransaction = inTransaction }
-            if !renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
-                                            active: inMotion, inTransaction: inTransaction), layer: layer) {
-                frameLost(frame)
-            }
+            let drew = renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
+                                                   active: inMotion, inTransaction: inTransaction, laidOut: laidOut),
+                                     layer: layer)
+            mustDraw = !drew
+            if !drew { frameLost(frame) }
         }
         onFrame?(frame)
         return true
@@ -180,9 +211,28 @@ public final class ListSurface {
     /// list with no size draws nothing, and is not asked again.
     func frameLost(_ frame: ListFrame) {
         framesLost += 1
+        mustDraw = true
         guard frame.viewportSize.width > 0, frame.viewportSize.height > 0 else { return }
         engine.setNeedsDisplay()
         onFrameDue?()
+    }
+
+    /// Whether `next` draws exactly what `shown` drew: the same rows with the same drawings at the same places and
+    /// clips, the same highlights, nothing in motion or timed (a spinner).
+    static func drawsAlike(_ shown: ListFrame, _ next: ListFrame) -> Bool {
+        guard !next.rows.isEmpty, shown.viewportSize == next.viewportSize, shown.offset == next.offset,
+              !shown.hasSpinner, !next.hasSpinner, shown.reducedMotion == next.reducedMotion,
+              shown.rows.count == next.rows.count, shown.highlights.count == next.highlights.count else { return false }
+        for (a, b) in zip(shown.highlights, next.highlights) {
+            guard a.kind == b.kind, a.rowID == b.rowID, a.highlight == b.highlight, a.opacity == b.opacity else { return false }
+        }
+        for (a, b) in zip(shown.rows, next.rows) {
+            guard a.id == b.id, a.index == b.index, a.display === b.display, a.origin == b.origin, a.opacity == b.opacity,
+                  a.scale == b.scale, a.isLifted == b.isLifted, a.hidden == b.hidden, a.clip == b.clip, a.overrides.isEmpty,
+                  b.overrides.isEmpty, a.fadingOut.isEmpty, b.fadingOut.isEmpty, a.under.isEmpty, b.under.isEmpty
+            else { return false }
+        }
+        return true
     }
 
     // MARK: Offscreen

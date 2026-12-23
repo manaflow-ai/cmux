@@ -5,21 +5,34 @@ import simd
 // Building a frame's quads: highlights, then each row's primitives placed for the row's motion and clipped to the
 // row's clip.
 extension ListRenderer {
-    func build(_ frame: ListFrame, scale: Float, pictures: ListPictures) {
+    func build(_ frame: ListFrame, scale: Float, pictures: ListPictures = .live) {
         self.pictures = pictures
         defer { self.pictures = .live }
         if case .live = pictures { atlas.beginFrame() }
         let generation = atlas.generation
-        buildOnce(frame, scale: scale)
+        var kept = buildOnce(frame, scale: scale)
         // The atlas filled mid-frame and started over: entries placed before that point are stale.
-        if atlas.generation != generation { buildOnce(frame, scale: scale) }
-        endGlyphRuns()
+        if atlas.generation != generation { kept = buildOnce(frame, scale: scale) }
+        // A still frame placed only its time-driven items: the glyph runs the rest placed stay for the next whole frame.
+        if !kept { endGlyphRuns() }
     }
 
-    private func buildOnce(_ frame: ListFrame, scale: Float) {
+    /// Builds the frame's quads; true when it kept the last still frame's and made only its time-driven items again.
+    private func buildOnce(_ frame: ListFrame, scale: Float) -> Bool {
+        let key = keepsStillQuads ? stillKey(frame, scale: scale) : nil
+        reducedMotion = frame.reducedMotion
+        if let key, key == still {
+            framesKeptStill += 1
+            quads.removeAll(keepingCapacity: true)
+            quads.append(contentsOf: stillQuads)
+            drawsContinuousCorners = stillDrawsContinuousCorners
+            emitTimed(time: frame.time)
+            return true
+        }
+        still = nil
+        timed.removeAll(keepingCapacity: true)
         quads.removeAll(keepingCapacity: true)
         drawsContinuousCorners = false
-        reducedMotion = frame.reducedMotion
         beginGlyphRuns()
         var rowClips: [String: SIMD4<Float>] = [:]
         for row in frame.rows { if let clip = row.clip { rowClips[row.id] = Self.pixels(clip, scale: scale) } }
@@ -49,6 +62,11 @@ extension ListRenderer {
             for (index, item) in row.display.items.enumerated() {
                 if item.tag != .none, row.hidden.contains(item.tag) { continue }
                 let override = item.tag == .none ? nil : row.overrides[item.tag]
+                // A still frame keeps its time-driven items apart, drawn last: nothing overlaps in a still frame.
+                if key != nil, Self.isTimed(item) {
+                    timed.append(Timed(item: item, index: index, display: row.display, place: place, override: override))
+                    continue
+                }
                 emit(item, index: index, display: row.display, place: &place, override: override, opacity: 1,
                      time: frame.time)
             }
@@ -62,6 +80,76 @@ extension ListRenderer {
                 quad.clip = place.clip
                 quads.append(quad)
             }
+        }
+        if let key, !timed.isEmpty {
+            still = key
+            stillQuads = quads
+            stillDrawsContinuousCorners = drawsContinuousCorners
+            emitTimed(time: frame.time)
+        }
+        return false
+    }
+
+    // MARK: Still frames (iOS: `keepsStillQuads`)
+
+    /// A frame where nothing but time moved (rows, clips, highlights and the atlas as the last one's; no motion) differs
+    /// from the last only in its time-driven items, a working row's dots and its shimmer: their quads are made again
+    /// and the rest kept. A visible working row redraws the list every frame, and making every glyph's quad again
+    /// cost the iPhone list about 1 ms of main thread a frame (2026-12-22, msb-ios-metal).
+    struct Still: Equatable {
+        struct Row: Equatable {
+            var id: String
+            var display: ObjectIdentifier
+            var origin: CGPoint
+            var opacity: CGFloat
+            var scale: CGFloat
+            var clip: CGRect?
+        }
+        struct Highlight: Equatable {
+            var rowID: String
+            var kind: ListHighlightKind
+            var highlight: ListHighlight
+            var opacity: CGFloat
+        }
+        var rows: [Row]
+        var highlights: [Highlight]
+        var scale: Float
+        var reducedMotion: Bool
+        var generation: Int
+    }
+
+    struct Timed {
+        var item: ListDrawItem
+        var index: Int
+        var display: ListRowDisplay
+        var place: Placement
+        var override: ListPrimitiveOverride?
+    }
+
+    /// The frame's still key, or nil when something in it moves (a spring, a fade, a lifted row, a debug overlay).
+    private func stillKey(_ frame: ListFrame, scale: Float) -> Still? {
+        guard !debugOverlay else { return nil }
+        var rows: [Still.Row] = []
+        rows.reserveCapacity(frame.rows.count)
+        for row in frame.rows {
+            guard row.overrides.isEmpty, row.fadingOut.isEmpty, row.under.isEmpty, !row.isLifted else { return nil }
+            rows.append(Still.Row(id: row.id, display: ObjectIdentifier(row.display), origin: row.origin,
+                                  opacity: row.opacity, scale: row.scale, clip: row.clip))
+        }
+        let highlights = frame.highlights.map {
+            Still.Highlight(rowID: $0.rowID, kind: $0.kind, highlight: $0.highlight, opacity: $0.opacity)
+        }
+        return Still(rows: rows, highlights: highlights, scale: scale, reducedMotion: frame.reducedMotion,
+                     generation: atlas.generation)
+    }
+
+    private static func isTimed(_ item: ListDrawItem) -> Bool { item.kind == .dots || (item.kind == .glyphs && item.period > 0) }
+
+    private func emitTimed(time: Double) {
+        for index in timed.indices {
+            var place = timed[index].place
+            emit(timed[index].item, index: timed[index].index, display: timed[index].display, place: &place,
+                 override: timed[index].override, opacity: 1, time: time)
         }
     }
 
