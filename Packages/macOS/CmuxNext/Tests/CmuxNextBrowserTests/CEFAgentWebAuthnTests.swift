@@ -184,7 +184,7 @@ extension CEFSparePageSuites {
         @Test func aTabAnAgentsPageOpensIsRefusedInTheEngineToo() throws {
             let (runtime, root) = try Fixture.runtime()
             defer { Fixture.tearDown(runtime, root) }
-            let (_, tab, _) = try Fixture.liveHost(runtime)
+            let (_, tab, _) = try Fixture.liveHost(runtime, adopts: true)
             tab.markAgentDriven()
             var created = CEFCreatedBy(opener: 10, disposition: .newBackgroundTab, userGesture: true, features: nil)
             created.url = "https://github.com/sessions/sudo"
@@ -202,7 +202,7 @@ extension CEFSparePageSuites {
         @Test func aTabThatLearnsItsOpenerLateIsRefusedToo() async throws {
             let (runtime, root) = try Fixture.runtime()
             defer { Fixture.tearDown(runtime, root) }
-            let (_, tab, _) = try Fixture.liveHost(runtime)
+            let (_, tab, _) = try Fixture.liveHost(runtime, adopts: true)
             tab.markAgentDriven()
             runtime.handle(.afterCreated(browser: 11, request: 0, window: 0, created: .none))
             var created = CEFCreatedBy(opener: 10, disposition: .newBackgroundTab, userGesture: true, features: nil)
@@ -219,7 +219,7 @@ extension CEFSparePageSuites {
         @Test func aShiftClicksTabIsRefusedAndOpensAsItsRequestSaid() async throws {
             let (runtime, root) = try Fixture.runtime()
             defer { Fixture.tearDown(runtime, root) }
-            let (_, tab, _) = try Fixture.liveHost(runtime)
+            let (_, tab, _) = try Fixture.liveHost(runtime, adopts: true)
             tab.markAgentDriven()
             runtime.placements.record(window: 1, CEFPlacement(disposition: .backgroundTab))
             runtime.handle(.afterCreated(browser: 11, request: 0, window: 0, created: .none))
@@ -236,7 +236,7 @@ extension CEFSparePageSuites {
         @Test func aTabThePersonsPageOpensMakesNoCalls() throws {
             let (runtime, root) = try Fixture.runtime()
             defer { Fixture.tearDown(runtime, root) }
-            _ = try Fixture.liveHost(runtime)
+            _ = try Fixture.liveHost(runtime, adopts: true)
             var created = CEFCreatedBy(opener: 10, disposition: .newBackgroundTab, userGesture: true, features: nil)
             created.url = "https://github.com/login"
             SpareSpy.windows[11] = 1

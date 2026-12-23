@@ -57,9 +57,11 @@ extension CEFSparePageSuites.CEFSparePageTests {
         #expect(CEFSpareWindow.pageSetting.value == on ?? true)
     }
 
-    /// A pane showing a Chromium page in its live window (browser 10, window 1).
-    static func liveHost(_ runtime: CEFRuntime) throws -> (CEFPaneHost, CEFTab, NSView) {
-        let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: runtime)
+    /// A pane showing a Chromium page in its live window (browser 10, window 1). `adopts`: the runtime makes the host,
+    /// so it finds it for a tab Chromium opens in that window.
+    static func liveHost(_ runtime: CEFRuntime, adopts: Bool = false) throws -> (CEFPaneHost, CEFTab, NSView) {
+        let key = CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default)
+        let host = adopts ? runtime.host(for: key) : CEFPaneHost(key: key, runtime: runtime)
         host.endOfTurn = { $0() }
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let first = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
