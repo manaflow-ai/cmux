@@ -293,6 +293,17 @@ test("a message that waits has the buttons it can be taken back or sent now by, 
   expect(note).not.toHaveProperty("buttons");
   await open!.press(waits.id, waits.buttons![1]!.id);
   expect(back).toEqual(["and the ones by the pond"]);
+  await open!.close();
+
+  // An agent that cannot be made to read it sooner has it already: it is like any sent message.
+  const around = pane({ canStepNow: false });
+  await chat(scenario, { around });
+  const sent = await open!.at(lastStep(scenario));
+  const drawn = appButtons();
+  expect(drawn).toEqual(await pageButtons(scenario, around));
+  expect(drawn.at(-1)!.slice(1, 2)).toEqual(["Copy"]);
+  expect(drawn.at(-1)!.at(-1)).toEqual(expect.any(Number));
+  expect(sent.some(({ look }) => look === "send")).toBe(false);
 });
 
 test("a message on its way cannot be sent now, and a transcript that is only read says what it does", async () => {

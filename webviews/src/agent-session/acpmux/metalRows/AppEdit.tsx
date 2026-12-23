@@ -1,5 +1,5 @@
-// The page's editor of a prompt, and a turn's Timeline, over the app's transcript (useEditing.ts).
-import { useContext, useState } from "react";
+// The page's editor of a prompt, that of an answer, and a turn's Timeline, over the app's transcript (useEditing.ts).
+import { useContext, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useComposerSettings, type AttachmentView } from "../composerSettings";
 import { bubbleContent } from "../conversation/bubbleContent";
 import { SkillWordsContext } from "../conversation/skillWords";
@@ -35,6 +35,28 @@ export function AppTimeline({ row, id, h, tall }: Editing) {
   return (
     <AppBox id={id} h={h} tall={tall}>
       <TurnWaterfall row={row} work={row.turnWork ?? []} />
+    </AppBox>
+  );
+}
+
+/// The editor of an answer, which its message's component draws in `host` and takes away once it is sent or given up.
+export function AppReply({ id, h, host, tall, done }: Editing) {
+  const at = useRef<HTMLDivElement>(null);
+  const closed = useEffectEvent(done);
+  useLayoutEffect(() => {
+    if (!host) return;
+    at.current?.append(host);
+    let had = host.hasChildNodes();
+    const changes = new MutationObserver(() => {
+      if (had && !host.hasChildNodes()) closed();
+      had = host.hasChildNodes();
+    });
+    changes.observe(host, { childList: true });
+    return () => changes.disconnect();
+  }, [host]);
+  return (
+    <AppBox id={id} h={h} tall={tall}>
+      <div ref={at} />
     </AppBox>
   );
 }

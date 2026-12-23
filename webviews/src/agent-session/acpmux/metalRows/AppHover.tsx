@@ -18,7 +18,7 @@ import { useSessionHover } from "../started/useSessionHover";
 import { SubsessionContext } from "../subagents/subsessions";
 import { onMetalHover, type HoverAsk, type HoverPlace } from "./asked";
 import { useMetalOnly } from "./overTranscript";
-import { SENDER, senderOf } from "./rightClick";
+import { SENDER } from "./press";
 import type { RowSource } from "./RowSource";
 import { METAL_ROWS_OP } from "./schema";
 import "./AppHover.css";
@@ -191,10 +191,7 @@ function Named({ id, press, source }: { id: string; press: string; source: RowSo
   const subsessions = useContext(SubsessionContext);
   const { mentions } = useStartedMentions();
   const open = subsessions?.openSender ?? subsessions?.open;
-  if (press === SENDER) {
-    const drawn = source.drawn(id);
-    return <Chat session={senderOf(drawn && source.rowOf(drawn))} open={open} />;
-  }
+  if (press === SENDER) return <Chat session={source.drawn(id)?.session} open={open} />;
   const [, kind, rest = ""] = /^(\w+):([\s\S]*)$/.exec(press) ?? [];
   if (kind === "session") {
     // A chat this one started opens as its card does by itself (started/StartedSessionCard.tsx).

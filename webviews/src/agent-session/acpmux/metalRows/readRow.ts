@@ -12,6 +12,7 @@ import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
 import type { Translate } from "../i18n";
+import { REPLY, replyOf } from "./laid";
 import { detailRows, type CallDetail, outputFold, type OutputText, renderedOutput, resultId } from "./callDetail";
 import type { InputField } from "../conversation/toolInputFields";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
@@ -28,6 +29,11 @@ const NOTES = {
   raw: ".cv-cmux-exec__raw .cv-subsession__toggle",
 } as const;
 
+/** How far under an opened message's card what follows it stands (AgentMessageRow.css `.cv-agentmsg__open`), and in from the
+ * column's left, on the card's edge. */
+const UNDER_CARD = 12;
+const CARD_EDGE = 16;
+
 /** From what is over a status line under a bubble to its words (conversation.css `.cv-user__status`). */
 const STATUS_GAP = 4;
 
@@ -35,6 +41,8 @@ const STATUS_GAP = 4;
 export const noteUnder = (row: string, at: number) =>
   ({ id: `${row}:note:${at}`, above: STATUS_GAP, trailing: true }) as const;
 
+const APART =
+  ".cv-worked__own, .cv-worked__time, .cv-command__elapsed, .acpmux-sender__host, .cv-message-group__senders";
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 
 export const pressables = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(PRESSABLE)];
@@ -46,9 +54,9 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
   const visit = (at: Node) => {
     if (at.nodeType === 3) out += at.textContent ?? "";
     if (!(at instanceof Element) || at.matches(without)) return;
-    // A live line's time and counts stand off its words by a gap, not by a character.
+    // What stands off the words before it by a gap, not by a character.
     if (at.matches(".cv-worked__count")) out += " · ";
-    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed, .acpmux-sender__host")) out += " ";
+    else if (at.matches(APART)) out += " ";
     at.childNodes.forEach(visit);
   };
   node.childNodes.forEach(visit);
@@ -114,12 +122,16 @@ class Reader {
   /** The Markdown its rows show. */
   readonly words: Words[] = [];
   private inset = false;
+  private indent = 0;
+  /** What the next row is numbered after. */
+  private of: { id: string; rows: number };
   private readonly targets: Map<HTMLElement, number>;
   constructor(
     root: Element,
     private readonly from: Reading,
   ) {
     this.targets = new Map(pressables(root).map((node, at) => [node, at]));
+    this.of = { id: from.id, rows: 0 };
   }
 
   visit(node: Element): void {
@@ -144,8 +156,18 @@ class Reader {
   }
 
   private add(row: Omit<MetalRow, "id" | "v"> & { id?: string }): void {
-    const id = row.id ?? (this.rows.length ? `${this.from.id}:${this.rows.length}` : this.from.id);
-    this.rows.push({ ...row, id, v: 0, ...(this.inset && { inset: true as const }) });
+    const { indent, of } = this;
+    const id = row.id ?? (of.rows ? `${of.id}:${of.rows}` : of.id);
+    of.rows++;
+    this.rows.push({ ...row, id, v: 0, ...(indent && { indent }), ...(this.inset && { inset: true as const }) });
+  }
+
+  /** What `draw` adds for the opened row `id` is numbered by itself: the rows after it keep their ids. */
+  private inside(id: string, draw: () => void): void {
+    const { of } = this;
+    this.of = { id: `${id}:open`, rows: 0 };
+    draw();
+    this.of = of;
   }
 
   /** Each Markdown in `node` as a row of its own; false when it has none that is known. */
@@ -229,7 +251,8 @@ class Reader {
     const without = `${SKIPPED}, .cv-tool__failed, .cv-command__failed, .cv-tool__counts`;
     const label = words(text, without);
     if (!label) return;
-    const pressed = node.matches(".is-toggle") ? node : node.querySelector(".is-toggle, [aria-expanded]");
+    const opens = ".is-toggle, [aria-expanded]";
+    const pressed = node.matches(opens) ? node : node.querySelector(opens);
     const toggle = this.action(pressed);
     const changed = counts(node);
     const word = words(node.querySelector(".cv-tool__failed, .cv-command__failed"));
@@ -450,14 +473,70 @@ class Reader {
     this.add({
       k: "line",
       icon: icon(node.querySelector(".cv-agentmsg__icon")) ?? "message.send",
-      label: words(node.querySelector(".cv-agentmsg__sentence"), "svg, [inert]"),
+      label: words(node.querySelector(".cv-agentmsg__sentence"), "svg, [inert], [hidden]"),
       ...(word && node.matches(".is-failed") && { word }),
       ...(node.querySelector(".cv-agentmsg__line.is-live") && { state: "running" as const }),
       ...(pressed && { toggle: this.action(pressed) }),
       ...(open && { open }),
     });
-    const card = open ? node.querySelector(".cv-agentmsg__card") : null;
-    if (card && !this.markdown(card, "body")) this.add({ k: "body", text: words(card) });
+    if (!open) return;
+    const of = this.rows.at(-1)!.id;
+    this.inside(of, () => {
+      const card = node.querySelector(".cv-agentmsg__card");
+      if (card && !this.markdown(card, "body")) this.add({ k: "body", text: words(card) });
+      // One whose words are nowhere in the chat opens to its call.
+      const call = node.querySelector(".cv-sent__call");
+      if (call) this.under(call, UNDER_CARD);
+      this.details(node, of);
+    });
+  }
+
+  /** Rows on the card's edge, the first `above` under the box of what is over them. */
+  private under(node: Element, above: number): void {
+    const first = this.rows.length;
+    this.indent = CARD_EDGE;
+    for (const child of node.children) this.visit(child);
+    this.indent = 0;
+    const row = this.rows[first];
+    // An opened server call stands 2 lower (conversation.css `.cv-mcp-call`).
+    if (row) row.above = above + (node.querySelector(":scope > .cv-mcp-call") ? 2 : 0);
+  }
+
+  /** The link under message `of` to how it came, or to the call that sent it, and what that shows once it is open. */
+  private details(node: Element, of: string): void {
+    const details = node.querySelector(".cv-received__details");
+    const link = details?.querySelector(".cv-received__more");
+    if (!details || !link) return;
+    const open = isOpen(link);
+    const call = details.querySelector(".cv-sent__raw-body");
+    const text = open && !call ? details.querySelector("pre.cv-tool-output")?.textContent : undefined;
+    this.add({
+      id: `${of}:details`,
+      k: "note",
+      look: "details",
+      label: words(link) || (link.getAttribute("aria-label") ?? ""),
+      toggle: this.action(link),
+      ...(open && { open }),
+      ...(text && { text }),
+      above: UNDER_CARD + 4,
+    });
+    if (open && call) this.under(call, 0);
+  }
+
+  /** Words on the card's edge: where a message was sent from, what came of an answer. */
+  private aside(node: Element | null, id: string, above: number): void {
+    const label = words(node);
+    if (!label) return;
+    const failed = node!.matches(".is-failed");
+    this.add({
+      id,
+      k: "note",
+      look: "aside",
+      label,
+      indent: CARD_EDGE,
+      above,
+      ...(failed && { state: "failed" as const }),
+    });
   }
 
   private received(node: Element): void {
@@ -467,6 +546,10 @@ class Reader {
     const name = words(node.querySelector(".cv-received__from, .cv-agentmsg__name, .cv-received__sender"));
     const about = tipOf(node.querySelector(".cv-received__mark[title], .cv-received__from[title]"));
     const { message } = this.from.row.incoming?.kind === "message" ? this.from.row.incoming : { message: undefined };
+    const opens = node.querySelector<HTMLElement>("button.cv-agent-tag.is-open");
+    const sender = opens?.getAttribute("aria-label");
+    const session = opens?.dataset.openSession;
+    const answers = node.querySelector(".cv-received__reply, .cv-message__reply") !== null;
     this.add({
       k: "received",
       label: name,
@@ -475,12 +558,25 @@ class Reader {
       icon: icon(node.querySelector(".cv-received__mark, .cv-agentmsg__icon")),
       tone: agentTone(message?.sessionId ?? message?.name ?? name),
       at: this.from.row.at,
+      ...(sender && { sender }),
+      ...(session && { session }),
+      ...(answers && { buttons: [{ id: REPLY, label: this.from.t("message.reply") }] }),
       ...(toggle && { toggle }),
       ...(open && { open }),
     });
-    if (!open || this.markdown(node, "body")) return;
-    const text = message?.text ?? words(node.querySelector(".cv-agentmsg__card, .cv-received__text"));
-    if (text) this.add({ k: "body", text });
+    if (!open) return;
+    const of = this.rows.at(-1)!.id;
+    if (!this.markdown(node, "body")) {
+      const text = message?.text ?? words(node.querySelector(".cv-agentmsg__card, .cv-received__text"));
+      if (text) this.add({ k: "body", text });
+    }
+    this.aside(node.querySelector(".cv-user__sent-from"), `${of}:from`, UNDER_CARD);
+    this.details(node, of);
+    // Its box is as tall as the page says once the editor is laid over the app's rows (laid.ts).
+    const reply = node.querySelector(".cv-message__reply");
+    if (reply) this.add({ id: replyOf(of), k: "note", editing: { h: 0 }, indent: CARD_EDGE, above: UNDER_CARD + 6 });
+    const said = node.querySelector(".cv-message__note");
+    this.aside(said, reply ? `${replyOf(of)}:said` : `${of}:replied`, reply ? 4 : UNDER_CARD + 4);
   }
 
   private footer(node: Element): void {

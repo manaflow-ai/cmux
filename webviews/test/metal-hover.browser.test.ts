@@ -26,7 +26,7 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
     ["a pull request's", `a[href="${PULL}"]`, `link:${PULL}`, "#12"],
     ["a chat's name with more under it", "p .acpmux-started-chip", "session:chat-north-bed", "Water the north bed"],
     ["a chat's name on the last line", "li .acpmux-started-chip", "session:chat-north-bed", "Water the north bed"],
-    ["a sender's name", ".cv-received__from--open", "sender", "Tidy the shed"],
+    ["a sender's name", ".cv-received__from--open", "sender", "shed-lane"],
   ];
 
   const { createServer } = await import("vite");

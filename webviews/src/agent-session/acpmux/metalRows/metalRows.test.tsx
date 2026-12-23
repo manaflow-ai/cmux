@@ -326,6 +326,19 @@ test("a reply the agent sends on its own has a footer of its own", async () => {
   expect(spoken(drawnWords(rows))).toEqual(spoken(await pane.drawn()));
 });
 
+test("a streamed reply has no row while the page draws none of it, and one from its first words on", async () => {
+  const b = new SimBuilder("held", "a reply that starts with a heading's mark").prompt("Name the beds.");
+  const scenario = b.say("## North bed", { split: [2] }).build();
+  const pane = await chat(scenario, { markdown: true });
+  const texts = async (step: number) =>
+    (await pane.at(step)).filter(({ k }) => k === "text").map(({ id, md }) => [id, md]);
+  expect(await texts(lastStep(scenario) - 1)).toEqual([]);
+  // The page has its row all the same, with nothing in it.
+  const { id, text } = pane.rows().find(({ kind }) => kind === "assistant")!;
+  expect(text).toBe("##");
+  expect(await texts(lastStep(scenario))).toEqual([[id, [{ b: "h", n: 2, i: "North bed" }]]]);
+});
+
 test("a row names the transcript row and the record its place is kept by", async () => {
   const scenario = busyTurn().build();
   const pane = await chat(scenario);

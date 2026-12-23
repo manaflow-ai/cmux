@@ -27,6 +27,7 @@ import type { AppMove } from "./moveApp";
 import { Equations } from "./equations";
 import { Notes, type Noted, type ShownNote } from "./notes";
 import { spaced, under, type Older, type Spaced } from "./gaps";
+import { withBox } from "./laid";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
@@ -499,9 +500,6 @@ export class RowSource {
             parts: [{ capture: row.id, row, whole: true }],
             press: new Map(),
           });
-    const { editing } = env.actions;
-    if (editing?.kind === "timeline" && editing.of === row.id)
-      drawn.parts.push({ id: editing.id, v: 0, k: "note", above: 0, editing: { h: editing.h } });
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
     const scope = this.scopeAt(at);
@@ -563,11 +561,12 @@ export class RowSource {
     const seq = this.env?.recordOf(from) ?? piece.row.seq;
     piece.waits = piece.drawn.parts.some((part) => isCapture(part) && !this.read.has(part.capture));
     const replies = this.shown(piece);
-    piece.rows = joined(
-      piece.drawn.parts.flatMap((part) =>
-        isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part],
-      ),
-    ).map((drawn, at) => {
+    // The page draws none of a reply that streams until it knows what its first characters open (safeTail.ts).
+    const silent = ({ id, k }: MetalRow) => k === "text" && replies?.get(id)?.md?.length === 0;
+    const drawn = piece.drawn.parts
+      .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part]))
+      .filter((row) => !silent(row));
+    piece.rows = withBox(joined(drawn), from, this.env?.actions.editing).map((drawn, at) => {
       const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
       if (at === 0 && piece.above !== undefined) row.above = piece.above;
       if (at === 0 && row.k === "head" && piece.news) row.news = piece.news;
