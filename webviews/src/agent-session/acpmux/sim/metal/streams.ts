@@ -36,7 +36,16 @@ export type Step =
   /** Another agent's message into the running turn. */
   | { k: "message"; text: string; from: string }
   /** A picture the agent sent in its reply (an image content chunk). */
-  | { k: "picture"; w: number; h: number };
+  | { k: "picture"; w: number; h: number }
+  /** The host's display changes here (chatDisplay.ts keys; `{}` is the default): the page tells the app the chat's new
+   *  look mid-stream. It writes no record: the box check (boxes.ts) does it between records. */
+  | { k: "look"; display: Record<string, string | number | boolean> }
+  /** The app loses the page's list here, while what it asked the page for (code colours, equations, pictures) may still
+   *  be on its way: the page's next post is answered with a resync. No record, as `look`. */
+  | { k: "resync" };
+
+/** What the box check does between records: after record `after`, the look changes or the app loses the list. */
+export type PageAction = { after: number; look?: Record<string, string | number | boolean>; resync?: true };
 
 export type End =
   | { k: "completed" }
@@ -173,8 +182,10 @@ function tool(rng: Random): Step {
   return { k: "tool", tool: "execute", input, output: text, failed: rng.chance(0.25), deltas, parallel: rng.chance(0.15) };
 }
 
-/** Chat `seed`: 1 to 6 turns of the shapes Aziz's chat broke on, plus the rest of what the pane draws. */
+/** Chat `seed`: 1 to 6 turns of the shapes Aziz's chat broke on, plus the rest of what the pane draws. From seed
+ *  `STRETCH` on, the shapes the page's rows took on later (``stretched``). */
 export function generate(seed: number): Chat {
+  if (seed >= STRETCH) return stretched(seed);
   const rng = random(seed * 7919 + 17);
   const family: Family = rng.chance(0.5) ? "codex" : "claude";
   const turns: Turn[] = [];
@@ -226,6 +237,109 @@ export function generate(seed: number): Chat {
   return { name: `seed-${seed}`, family, turns };
 }
 
+/** The first seed of the stretched chats. */
+export const STRETCH = 1000;
+
+/** TeX that KaTeX typesets, inline or on a line of its own. */
+const TEX = [
+  "a^2 + b^2 = c^2",
+  "\\frac{1}{n}\\sum_{i=1}^{n} x_i",
+  "\\sqrt{2} \\approx 1.414",
+  "e^{i\\pi} + 1 = 0",
+  "\\int_0^1 x^2\\,dx = \\tfrac{1}{3}",
+  "\\binom{n}{k} = \\frac{n!}{k!(n-k)!}",
+  "\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}",
+];
+/** TeX it cannot: a command it has never heard of, a brace or an environment left open. The page answers the app's ask
+ *  for these with no layout, and both draw the source. */
+const BAD_TEX = ["\\gardenpath{x}", "\\frac{1}{", "x^{2", "\\begin{matrix} a & b"];
+
+/** The looks a person may pick while a reply streams: wider, narrower, full width, another code font, a larger size (the
+ *  page then draws the chat itself), and back to the default. */
+const LOOKS: Record<string, string | number | boolean>[] = [
+  { "agentPane.display.width": 960 },
+  { "agentPane.display.width": 640 },
+  { "agentPane.display.fullWidth": true },
+  { "agentPane.display.code.family": "Fern Code" },
+  { "agentPane.display.font.size": 16 },
+  {},
+];
+
+/** A paragraph whose equation comes last, in its last chunks: its dollar alone, then half its TeX, then the rest. One in
+ *  four cannot be typeset. */
+function lateEquation(rng: Random): { text: string; cuts: number[] } {
+  const tex = rng.chance(0.25) ? rng.pick(BAD_TEX) : rng.pick(TEX);
+  const block = rng.chance(0.4);
+  const lead = words(rng, rng.int(6, 40)).replace(/\.$/, "");
+  const math = block ? `:\n\n$$${tex}$$` : ` when $${tex}$ holds.`;
+  const text = lead + math;
+  const open = lead.length + math.indexOf("$");
+  const inner = open + (block ? 2 : 1);
+  const late = [open, open + 1, inner + Math.floor(tex.length / 2), inner + tex.length];
+  const all = new Set([...cuts(rng, lead), ...late]);
+  return { text, cuts: [...all].filter((at) => at > 0 && at < text.length).sort((a, b) => a - b) };
+}
+
+/** A prompt with inline code and a table. */
+function codeTablePrompt(rng: Random): string {
+  const command = rng.pick(["make lint", "cargo fmt --check", "bun run gen", "rg -n TODO src", "swift build -c release"]);
+  const flag = rng.pick(["--quiet", "-j 8", "--offline", "--frozen"]);
+  return `Compare \`${command}\` with and without \`${flag}\` and fill this in:\n\n${table(rng)}\n\nKeep \`${flag}\` in the last row.`;
+}
+
+/** A reply with code to colour and an equation to typeset: what the app asks the page for. */
+const asking = (rng: Random) =>
+  [words(rng, rng.int(4, 16)), fence(rng, true), `So $${rng.pick(TEX)}$ for every lot.`].join("\n\n");
+
+/** Chat `seed` past ``STRETCH``: the shapes the page's own rows took on since the first seeds, among the first seeds' own:
+ *  equations arriving late in a streamed paragraph, one the page cannot typeset, a prompt with inline code and a table, the
+ *  look changing in the middle of a reply, and the app losing the page's list while its asks for code colours, pictures and
+ *  equations are open. */
+function stretched(seed: number): Chat {
+  const rng = random(seed * 104729 + 3);
+  const family: Family = rng.chance(0.5) ? "codex" : "claude";
+  const turns: Turn[] = [];
+  const count = rng.int(1, 4);
+  let message = 0;
+  let looked = false;
+  for (let index = 0; index < count; index += 1) {
+    const images = rng.chance(0.35) ? [{ w: rng.int(40, 1600), h: rng.int(40, 1200) }] : undefined;
+    const text = rng.chance(0.4) ? codeTablePrompt(rng) : words(rng, rng.int(2, 40));
+    const steps: Step[] = [];
+    const say = (said: string, at = cuts(rng, said), same = false) => {
+      if (!same) message += 1;
+      steps.push({ k: "say", text: said, cuts: at, message });
+    };
+    for (let at = rng.int(1, 5); at > 0; at -= 1) {
+      const what = rng.int(0, 9);
+      if (what <= 2) {
+        const late = lateEquation(rng);
+        say(late.text, late.cuts);
+      } else if (what <= 4) steps.push(tool(rng));
+      else if (what === 5 && !looked) {
+        // The look changes between two chunks of one reply, and the reply goes on.
+        looked = true;
+        say(words(rng, rng.int(5, 30)));
+        steps.push({ k: "look", display: rng.pick(LOOKS) });
+        say(` ${reply(rng, false)}`, undefined, true);
+      } else if (what <= 7) {
+        // Code and an equation the app asks the page for, then the list lost before the answers are in.
+        say(asking(rng));
+        steps.push({ k: "resync" });
+        if (rng.chance(0.5)) say(reply(rng, false));
+      } else say(reply(rng, rng.chance(0.15)));
+    }
+    if (rng.chance(0.7)) {
+      const late = lateEquation(rng);
+      say(late.text, late.cuts);
+    }
+    const roll = rng.next();
+    const end: End = index === count - 1 && roll < 0.25 ? { k: "open" } : roll < 0.8 ? { k: "completed" } : { k: "cancelled" };
+    turns.push({ opener: { k: "prompt", text, images }, steps, end });
+  }
+  return { name: `stretch-${seed}`, family, turns };
+}
+
 /** A PNG of `w` x `h` (one grey channel), so both sides read its size from its header. */
 export function png(w: number, h: number): string {
   const crc = (bytes: Uint8Array) => {
@@ -271,8 +385,14 @@ const split = (text: string, at: readonly number[]) => {
 };
 
 /** The records acpmux writes for `chat`, on a virtual clock, with seq gaps where it writes records the pane skips. */
-export function records(chat: Chat): EventRecord[] {
+export const records = (chat: Chat): EventRecord[] => write(chat).records;
+
+/** What the box check does between `chat`'s records (its `look` and `resync` steps), in order. */
+export const pageActions = (chat: Chat): PageAction[] => write(chat).actions;
+
+function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
   const out: EventRecord[] = [];
+  const actions: PageAction[] = [];
   let seq = 0;
   let at = SIM_START;
   let calls = 0;
@@ -384,7 +504,8 @@ export function records(chat: Chat): EventRecord[] {
         }, 400);
       } else if (step.k === "picture") {
         add("in", "agent_message_chunk", update("agent_message_chunk", { content: { type: "image", data: png(step.w, step.h), mimeType: "image/png" } }), 200);
-      }
+      } else if (step.k === "look") actions.push({ after: seq, look: step.display });
+      else if (step.k === "resync") actions.push({ after: seq, resync: true });
     }
     if (pending) finish(pending.id, pending.step);
     if (turn.end.k === "open") return;
@@ -402,7 +523,7 @@ export function records(chat: Chat): EventRecord[] {
     }, 20);
     add("mux", "status", { status: "ready" }, 10);
   });
-  return out;
+  return { records: out, actions };
 }
 
 /** Smaller chats than `chat`, biggest cut first: whole turns, then steps, then shorter texts and fewer cuts. */

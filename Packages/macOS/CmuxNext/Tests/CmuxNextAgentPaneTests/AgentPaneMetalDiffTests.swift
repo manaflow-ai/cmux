@@ -116,6 +116,10 @@ enum MetalDiff {
                     case .append(let item): view.append([item])
                     case .appendText(let bytes): view.appendText(bytes)
                     case .replace(let index, let item): view.replaceItem(at: index, with: item)
+                    case .splice(let range, let items): view.splice(range, with: items)
+                    case .text(let index, let bytes): view.appendText(bytes, toItem: index)
+                    case .leaves(let index, let change): view.replaceLeaves(ofItem: index, change.range, with: change.text)
+                    case .ink(let index, let card, let ink): view.setInk(ink, ofItem: index, card: card)
                     case .image, .rebuild: break
                     }
                 }
@@ -280,6 +284,17 @@ struct AgentPaneMetalDiffSeedTestsD {
     @Test(.timeLimit(.minutes(3)), arguments: 0..<4)
     func metalDrawsWhatReactDraws(shard: Int) async throws {
         let run = try await MetalDiff.run(["--seeds", "\(240 + shard * 20)..<\(240 + shard * 20 + 20)"])
+        #expect(run.status == 0, "\(run.report)")
+    }
+}
+
+/// The stretched chats (`streams.ts` `stretched`, seeds 1000 on): equations arriving late in a streamed paragraph and some the
+/// page cannot typeset, prompts with inline code and a table, the look changing mid-reply, the list lost while asks are open.
+@Suite("Metal transcript against React: stretched seeds")
+struct AgentPaneMetalDiffStretchTests {
+    @Test(.timeLimit(.minutes(3)), arguments: 0..<4)
+    func metalDrawsWhatReactDraws(shard: Int) async throws {
+        let run = try await MetalDiff.run(["--seeds", "\(1000 + shard * 20)..<\(1000 + shard * 20 + 20)", "--owner", "\(shard)/4"])
         #expect(run.status == 0, "\(run.report)")
     }
 }

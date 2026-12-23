@@ -38,7 +38,7 @@ case "$mode" in
     # no other.
     jobs=()
     for suite in AgentPaneMetalDiffFixtureTests AgentPaneMetalDiffSeedTestsA AgentPaneMetalDiffSeedTestsB \
-      AgentPaneMetalDiffSeedTestsC AgentPaneMetalDiffSeedTestsD; do
+      AgentPaneMetalDiffSeedTestsC AgentPaneMetalDiffSeedTestsD AgentPaneMetalDiffStretchTests; do
       submitted="$(cmux-ci run --class light --script scripts/ci/run-swift-testing-suites.sh --ref "$sha" \
         --key "metal-diff-${sha:0:12}-${suite#AgentPaneMetalDiff}" --arg=Packages/macOS/CmuxNext \
         --env "CMUX_SWIFT_TEST_SUITES=$suite" --submit-only | tail -1)"
