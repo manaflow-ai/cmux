@@ -20,7 +20,7 @@ export type MetalActions = {
   reading: string | undefined;
   /** The look says when a message was sent. */
   times: boolean;
-  /** The prompt open for typing. */
+  /** What is laid over the rows. */
   editing: EditBox | undefined;
 };
 
@@ -42,9 +42,9 @@ export function sameActions(row: AcpmuxRow, was: MetalActions, now: MetalActions
     const seq = markSeq(row.id);
     if (isMarked(was, seq) !== isMarked(now, seq)) return false;
   }
-  if (row.kind === "turnSummary") return (was.reading === row.id) === (now.reading === row.id);
-  const [box, next] = [was, now].map(({ editing }) => (editing?.id === row.id ? editing.h : undefined));
+  const [box, next] = [was, now].map(({ editing }) => (editing?.of === row.id ? editing.h : undefined));
   if (box !== next) return false;
+  if (row.kind === "turnSummary") return (was.reading === row.id) === (now.reading === row.id);
   if (was.turns === now.turns) return true;
   const [before, after] = [promptActions(row, was.turns), promptActions(row, now.turns)];
   return OFFERS.every((key) => before[key] === after[key]);
@@ -112,7 +112,7 @@ export function promptButtons(row: AcpmuxRow, text: string, env: MetalEnv): Butt
   const { through, keepsEdit, forkThrough, forksLater, keepsFork } = promptActions(row, actions.turns);
   buttons.add({ id: "copy", icon: "action.copy", label: t("turn.copy") }, () => copyMarkdownResult(text));
   const edit = { id: "edit", icon: "action.edit", label: t("message.edit") };
-  if (through !== undefined) buttons.add(edit, () => env.edit?.(row));
+  if (through !== undefined) buttons.add(edit, () => env.lay("edit", row));
   else if (keepsEdit) buttons.add({ ...edit, disabled: true, tip: t("turn.afterTurnEnds") });
   if (!readOnly) {
     if (forkThrough !== undefined) addFork(buttons, env, forkThrough);

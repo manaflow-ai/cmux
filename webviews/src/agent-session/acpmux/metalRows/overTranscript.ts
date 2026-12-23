@@ -13,9 +13,9 @@ import { JUMP_LATEST_SHOWN } from "../transcriptSelectors";
 
 /// The popups Session Info steps behind, and what covers the transcript alone: the find bar, a subagent view's corner,
 /// the picture and diagram viewer, a file dragged over the pane, Jump to latest or its pill while it shows (AppJump.tsx),
-/// the Reply chip, a prompt open for typing (`visibility: hidden` while it does not show, for each is found as
-/// it mounts), the prompt rail's card.
-export const OVER_TRANSCRIPT = `${OVERLAY_SELECTOR}, .acpmux-find__bar, .acpmux-view-corner, .acpmux-image-viewer, .acpmux-drop-overlay, .cv-selection-reply, .metal-edit, .acpmux-minimap__card, ${JUMP_LATEST_SHOWN}`;
+/// the Reply chip, a prompt and a comment open for typing (`visibility: hidden` while they do not show, for they are found as
+/// they mount), the prompt rail's card.
+export const OVER_TRANSCRIPT = `${OVERLAY_SELECTOR}, .acpmux-find__bar, .acpmux-view-corner, .acpmux-image-viewer, .acpmux-drop-overlay, .cv-selection-reply, .metal-edit, .cv-annotation-editor, .acpmux-minimap__card, ${JUMP_LATEST_SHOWN}`;
 
 const RAIL = "acpmux-minimap__rail";
 
@@ -58,6 +58,7 @@ const STILL_OVER_TRANSCRIPT: StillOverlays = {
 export const metalOnly = () => globalThis.document?.documentElement.dataset.metalTranscript === "solo";
 
 function subscribe(listener: () => void): () => void {
+  if (typeof MutationObserver !== "function") return () => undefined;
   const observer = new MutationObserver(listener);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-metal-transcript"] });
   return () => observer.disconnect();

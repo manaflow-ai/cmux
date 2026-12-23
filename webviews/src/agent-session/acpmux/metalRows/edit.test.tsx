@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { metalRowsHarness, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
 import { editableTurns } from "../conversation/editPrompt";
 import { TurnActionsContext, type TurnActions } from "../conversation/turnActions";
-import { SimBuilder } from "../sim/script";
+import { SimBuilder, type SimScenario } from "../sim/script";
 
 let open: MetalRowsHarness | undefined;
 afterEach(async () => {
@@ -23,22 +23,11 @@ const boxed = <Node extends HTMLElement>(node: Node, box: () => Partial<typeof P
   return node;
 };
 
-/** A chat of three turns in the app alone, where an edited prompt is sent as `sent` says; `resized`: an element grew. */
-async function chat() {
-  const sent: unknown[][] = [];
-  const actions = (): TurnActions => ({
-    edit: {
-      seqs: editableTurns(open?.rows() ?? [], true),
-      send: async (...what) => sent.push(what) > 0,
-    },
-  });
+/** `scenario` in the app alone; `resized`: an element grew. */
+async function alone(scenario: SimScenario, actions: () => TurnActions) {
   const around = (transcript: ReactNode) => (
     <TurnActionsContext.Provider value={actions()}>{transcript}</TurnActionsContext.Provider>
   );
-  const b = new SimBuilder("edit", "a chat of three turns");
-  for (const plant of ["ferns", "beans", "moss"])
-    b.prompt(`Water the ${plant}.`).say(`The ${plant} are wet.`).turnEnd();
-  const scenario = b.build();
   open = await metalRowsHarness(scenario, { markdown: true, around });
   document.documentElement.dataset.metalTranscript = "solo";
   const shell = boxed(document.createElement("section"), () => PANE);
@@ -50,8 +39,8 @@ async function chat() {
   document.body.append(shell);
 
   const sizes = new Set<() => void>();
-  // 40 for its buttons and 20 for each of its lines.
-  const tall = () => 40 + 20 * (field()?.value.split("\n").length ?? 0);
+  // An editor is 40 for its buttons and 20 for each of its lines, anything else 90.
+  const tall = () => (field() ? 40 + 20 * field()!.value.split("\n").length : 90);
   globalThis.ResizeObserver = class {
     constructor(private readonly heard: () => void) {}
     observe(node: HTMLElement) {
@@ -63,16 +52,31 @@ async function chat() {
       sizes.delete(this.heard);
     }
   } as unknown as typeof ResizeObserver;
-  const resized = async () => {
+  await open.at(scenario.steps.length - 1);
+  // The page knows which prompts it can fork before once it has their rows.
+  await open.at(scenario.steps.length - 1);
+  return async () => {
     await act(async () => {
       for (const heard of sizes) heard();
     });
     await open!.settle();
   };
-  await open.at(scenario.steps.length - 1);
-  // The page knows which prompts it can fork before once it has their rows.
-  await open.at(scenario.steps.length - 1);
-  const prompts = open.app.rows.filter(({ k }) => k === "prompt").map(({ id }) => id);
+}
+
+/** A chat of three turns, where an edited prompt is sent as `sent` says. */
+async function chat() {
+  const sent: unknown[][] = [];
+  const actions = (): TurnActions => ({
+    edit: {
+      seqs: editableTurns(open?.rows() ?? [], true),
+      send: async (...what) => sent.push(what) > 0,
+    },
+  });
+  const b = new SimBuilder("edit", "a chat of three turns");
+  for (const plant of ["ferns", "beans", "moss"])
+    b.prompt(`Water the ${plant}.`).say(`The ${plant} are wet.`).turnEnd();
+  const resized = await alone(b.build(), actions);
+  const prompts = open!.app.rows.filter(({ k }) => k === "prompt").map(({ id }) => id);
   return { sent, resized, prompts };
 }
 
@@ -158,4 +162,44 @@ test("what was typed in a prompt is there again after another was opened, and Es
   await open!.press(one, "edit");
   expect(field()!.value).toBe("Water the beans.");
   expect(sent).toEqual([]);
+});
+
+/** The panel as the page lays it over the app's rows: the names in it. */
+const timeline = () => [...(editor()?.querySelectorAll(".cv-waterfall__name") ?? [])].map((name) => name.textContent);
+
+test("a turn's Timeline opens under its footer in the app, and one of its calls brings that call into view", async () => {
+  const shown: string[] = [];
+  const b = new SimBuilder("timed", "two turns of two calls, the second one stopped");
+  for (const plant of ["ferns", "beans"]) {
+    b.prompt(`Water the ${plant}.`).tool(`fill ${plant}`, { ms: 4_000 }).tool(`pour ${plant}`, { ms: 4_000 });
+    b.say(`The ${plant} are wet.`).turnEnd(plant === "ferns" ? "completed" : "cancelled");
+  }
+  const resized = await alone(b.build(), () => ({ showCall: (id) => shown.push(id) > 0 }));
+  const footers = open!.app.rows.filter((one) => one.k === "footer").map(({ id }) => id);
+  expect(footers).toHaveLength(2);
+  const button = (id: string) => row(id).buttons!.find(({ icon }) => icon === "time.waiting")!;
+  const under = (id: string) => open!.app.rows[open!.app.rows.indexOf(row(id)) + 1]!;
+
+  // A stopped turn's footer is read from its component, and opens the same.
+  for (const [at, id] of footers.entries()) {
+    const next = under(id);
+    await open!.press(id, button(id).id);
+    await resized();
+    const box = under(id);
+    expect(box).toMatchObject({ k: "note", editing: { h: 90 }, above: 0 });
+    expect(under(box.id).id).toBe(next.id);
+    expect(place()).toBeUndefined();
+    await open!.say({ editing: { id: box.id, x: 40, y: 300, w: 760 } });
+    expect(place()).toEqual({ left: "20px", top: "290px", width: "760px", height: "90px", marginTop: "0px" });
+    const names = timeline();
+    expect(names.some((name) => name?.includes(`fill ${["ferns", "beans"][at]}`))).toBe(true);
+    await act(async () => editor()!.querySelector<HTMLElement>("[data-tool-id]")!.click());
+    expect(shown).toHaveLength(at + 1);
+  }
+  expect(open!.app.rows.filter((one) => one.editing)).toHaveLength(1);
+  // The button closes it.
+  const [, second] = footers;
+  await open!.press(second!, button(second!).id);
+  expect(editor()).toBeNull();
+  expect(open!.app.rows.some((one) => one.editing)).toBe(false);
 });

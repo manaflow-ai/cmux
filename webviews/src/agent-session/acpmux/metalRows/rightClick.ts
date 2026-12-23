@@ -25,6 +25,8 @@ const SENDER = "sender";
 /** The card at `at` of what `drawn` draws, or the card it is. */
 function cardPart(row: AcpmuxRow, drawn: MetalRow, at: string | undefined): MenuPart | undefined {
   const block = at ? blockAt(drawn.md, at) : undefined;
+  // A chart is no code while its picture shows (conversation/DiagramBlock.tsx).
+  if (block?.b === "c" && block.chart && !block.chart.code && !block.chart.error) return undefined;
   if (block?.b === "c") return { code: block.code, ...(block.lang && { codeLanguage: block.lang }) };
   if (block?.b === "peek" || block?.b === "hits") return { path: block.path };
   switch (drawn.k) {

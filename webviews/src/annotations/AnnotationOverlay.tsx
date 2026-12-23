@@ -96,11 +96,16 @@ export type AnnotationSurface<A extends OverlayAnnotation, C extends OverlayCand
   watched(doc: Document): Watched;
   /** A press outside the editor here keeps a new annotation with no comment (else it is dropped). */
   keeps(target: Element): boolean;
+  /** Presses on the text and its markers where they are drawn outside this document, which hears none of them. */
+  presses?(run: (press: OutsidePress) => void): () => void;
   /** The element that scrolls the text at `node`. Markers are drawn inside it, so the compositor moves
    *  them with the words while it scrolls and no script runs per frame. Absent: markers are drawn fixed
    *  over the page and placed again on each scroll. */
   scroller?(doc: Document, node: Node): Element | null | undefined;
 };
+
+/** A press outside the open editor: on annotation `marker`'s marker, or, when `keeps`, where a new one with no comment stays. */
+export type OutsidePress = { marker?: string; keeps?: boolean };
 
 /** Where the annotations live: the chat's draft, or a viewer's copy of it. */
 export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends OverlayCandidate> = {
@@ -145,7 +150,7 @@ type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
 
 /** A marker's place in viewport px when measured; `shown`: its words were in the surface's band then.
  *  `scroller`: the scroller it is drawn in (anchored), where it stays while the scroller scrolls. */
-type Placed = {
+export type Placed = {
   id: string;
   number: number;
   x: number;
@@ -780,7 +785,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   );
 }
 
-function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidate>({
+export function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidate>({
   store,
   surface,
   focusTick,
@@ -793,7 +798,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   labels,
 }: {
   store: AnnotationOverlayStore<A, C>;
-  surface: AnnotationSurface<A, C>;
+  surface: Pick<AnnotationSurface<A, C>, "bounds" | "clip" | "keeps" | "presses">;
   focusTick: number | undefined;
   annotation: A;
   mode: "create" | "edit";
@@ -1050,41 +1055,44 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       if (mode === "create") discard();
       else close();
     };
+    const comment = () => {
+      const hasText = Boolean(valueRef.current.trim());
+      return { hasText, hasDraft: hasText || files.length > 0 || reading > 0 };
+    };
+    const pressed = ({ marker: other, keeps = false }: OutsidePress) => {
+      if (other === annotation.id) return;
+      if (mode === "edit") {
+        if (other === undefined) store.open(undefined);
+        return;
+      }
+      const { hasText, hasDraft } = comment();
+      if (hasText) store.setComment(annotation.id, valueRef.current);
+      if (other !== undefined) return;
+      if (hasDraft || keeps) store.open(undefined);
+      else store.remove(annotation.id);
+    };
     const pointerDown = (event: PointerEvent) => {
       const target = annotationElementOf(event.target as Node | null);
       if (!target || frame.current?.contains(target)) return;
-      const markerEl = target.closest(".cv-annotation-marker");
-      if (markerEl?.getAttribute("data-annotation-id") === annotation.id) return;
-      if (mode === "edit") {
-        if (!markerEl) store.open(undefined);
-        return;
-      }
-      const hasText = Boolean(valueRef.current.trim());
-      const hasDraft = hasText || files.length > 0 || reading > 0;
-      const onAnnotationControl = Boolean(target.closest(".cv-annotation-chip, .cv-annotation-list"));
-      if (onAnnotationControl) {
+      if (mode === "create" && target.closest(".cv-annotation-chip, .cv-annotation-list")) {
         const removeAll = Boolean(target.closest(".cv-annotation-chip__remove"));
         const deleteBtn = target.closest(".cv-annotation-list__action[data-action='delete']");
         const deletingSelf = removeAll || deleteBtn?.getAttribute("data-annotation-id") === annotation.id;
-        if (hasText && !deletingSelf) store.setComment(annotation.id, valueRef.current);
+        if (comment().hasText && !deletingSelf) store.setComment(annotation.id, valueRef.current);
         store.open(undefined);
         return;
       }
-      if (markerEl) {
-        if (hasText) store.setComment(annotation.id, valueRef.current);
-        return;
-      }
-      if (hasDraft) {
-        if (hasText) store.setComment(annotation.id, valueRef.current);
-        store.open(undefined);
-        return;
-      }
-      if (target.closest(".ui-popup") || surface.keeps(target)) store.open(undefined);
-      else store.remove(annotation.id);
+      const markerEl = target.closest(".cv-annotation-marker");
+      pressed({
+        marker: markerEl ? (markerEl.getAttribute("data-annotation-id") ?? "") : undefined,
+        keeps: Boolean(target.closest(".ui-popup")) || surface.keeps(target),
+      });
     };
+    const quiet = surface.presses?.(pressed);
     doc.addEventListener("keydown", keyDown, true);
     doc.addEventListener("pointerdown", pointerDown, true);
     return () => {
+      quiet?.();
       doc.removeEventListener("keydown", keyDown, true);
       doc.removeEventListener("pointerdown", pointerDown, true);
     };

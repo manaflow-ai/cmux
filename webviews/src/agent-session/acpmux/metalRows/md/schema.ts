@@ -1,6 +1,7 @@
 // A reply's Markdown as the page draws it, for the app's Metal transcript: the parsed blocks and, in them, the
 // words with their styles and chips. The app parses nothing. Its Swift reader is CmuxNextAgentPane
 // `MetalTranscript/AgentPaneMetalPageMarkdown.swift`.
+import type { MetalButton } from "../schema";
 
 /** Words in one style. A plain string is text in the block's own style; "\n" is a line break. */
 export type MetalSpan =
@@ -156,6 +157,23 @@ export type MetalBand = { look: "images" | "files" | "placed" | "picks"; pieces:
 /** The app a piece came from: its icon, asked for as a picture's bytes are, at the piece's top right corner. */
 export type MetalBadge = { id: string; title: string };
 
+/**
+ * A chart's or a diagram's card (conversation/DiagramBlock.tsx): `label` on its bar, and its picture under that, which the
+ * app asks for by `pic` as for a prompt's (`{pics}`): another id once its source or the theme is another. `w`, `h`: the box
+ * it is drawn in, in px, before the card makes it narrower; none while nobody knows. `code`: the source shows in its place.
+ * `error`: why there is no picture, over the source. `tools`: the bar's buttons (`block:PLACE:ID`); a click on the picture
+ * is `expand`'s.
+ */
+export type MetalChart = {
+  label: string;
+  pic: string;
+  w?: number;
+  h?: number;
+  code?: true;
+  error?: string;
+  tools?: MetalButton[];
+};
+
 export type MetalListItem = { i: MetalInline; task?: boolean; c?: MetalBlock[] };
 
 export type MetalBlock =
@@ -177,6 +195,8 @@ export type MetalBlock =
       wrap?: false;
       panel?: true;
       as?: "plain" | "tree" | "chart" | "preview" | "render" | "tour";
+      /** Of a `chart`: its card, whose source the block itself is (its `label` and `wrap` are the source's). */
+      chart?: MetalChart;
     }
   | { b: "m"; tex: string }
   | { b: "i"; items: MetalPicture[]; compare?: true }

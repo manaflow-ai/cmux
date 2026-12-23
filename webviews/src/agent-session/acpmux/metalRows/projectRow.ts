@@ -118,7 +118,7 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
   if (date && hasTimestamp(date.at)) bubble.date = dateText(date, env);
   const under = underBubble(row, env);
   const { editing } = env.actions;
-  if (editing?.id === row.id)
+  if (editing?.of === row.id)
     return { parts: [{ ...bubble, text: "", editing: { h: editing.h } }, ...under], press: new Map() };
   const words = env.markdown?.prompt(row);
   const buttons = hasPromptActions(row) ? promptButtons(row, words?.text ?? row.text ?? "", env) : undefined;
@@ -218,9 +218,9 @@ function footer(row: AcpmuxRow, env: MetalEnv): Drawn | undefined {
       addFork(buttons, env, seq, forks === "any" || forks === seq ? undefined : t("turn.forkLatestOnly"));
     addMark(buttons, env, row.id);
     if (row.turnWork?.length) {
-      const label = t("turn.timeline.show");
-      // Its panel opens in the row React drew.
-      buttons.add({ id: "timeline", icon: "time.waiting", label }, () => pressShown(row.id, label));
+      const open = env.actions.editing?.of === row.id;
+      const label = t(open ? "turn.timeline.hide" : "turn.timeline.show");
+      buttons.add({ id: "timeline", icon: "time.waiting", label }, () => env.lay("timeline", row));
     }
     if (text && canReadAloud()) {
       const on = env.actions.reading === row.id;

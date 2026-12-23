@@ -4,6 +4,7 @@
 import { findRowIndex, rowHolds } from "../conversation/chatFind";
 import { SINCE_DIVIDER, type AcpmuxRow } from "../model";
 import type { AppMove } from "./moveApp";
+import type { ShownNote } from "./notes";
 import type { MetalGo, MetalRow } from "./schema";
 
 /** VirtualTranscript.tsx `reveal`: another `key`, another reveal. */
@@ -11,7 +12,7 @@ export type Reveal = { rowId: string; key: number; toolId: string; land?: true }
 
 /** What the next batch says of `move` with `waiting` not said yet: a wheel's turns add up, and the reader's own scroll ends a
  * jump. */
-export const withMove = (waiting: Reveal | AppMove | undefined, move: AppMove): AppMove =>
+export const withMove = (waiting: Reveal | AppMove | ShownNote | undefined, move: AppMove): AppMove =>
   "by" in move && waiting && "by" in waiting ? { ...move, by: waiting.by + move.by } : move;
 
 /** What the app goes to for `reveal`; undefined while `rows` have it not, or it draws nothing yet (`laid`: a row's in the

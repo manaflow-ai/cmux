@@ -18,6 +18,7 @@ import { applyPaneTheme } from "../../src/agent-session/acpmux/paneTheme";
 import { defaultRegistry } from "../../src/agent-session/acpmux/rows/registry";
 import { SimBuilder } from "../../src/agent-session/acpmux/sim/script";
 import "../../src/pages/shared/desktop.css";
+import "../../src/ui/glass/glass.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "../../src/agent-session/acpmux/conversation/conversation.css";

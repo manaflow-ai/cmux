@@ -19,7 +19,7 @@ export const ANNOTATABLE_ROW = ".acpmux-row.acpmux-assistant[data-row-id]";
 /** Text that is never part of an annotation's offsets. A code block paints its lines in a shadow
  *  root once highlighted, so its light-DOM lines leave the count then: it counts never, and the
  *  words after it keep their offsets. */
-const SKIPPED = `${TRANSCRIPT_CHROME}, button, .cv-codeblock, .cv-code-header, [data-code-block-controls], [contenteditable]`;
+export const SKIPPED = `${TRANSCRIPT_CHROME}, button, .cv-codeblock, .cv-code-header, [data-code-block-controls], [contenteditable]`;
 /** Text the toolbar never offers: the composer and fields, a read-only transcript, the layer itself. */
 const EXCLUDED =
   '[contenteditable]:not([contenteditable="false"]), textarea, input, [data-read-only-transcript], .cv-annotation-layer';

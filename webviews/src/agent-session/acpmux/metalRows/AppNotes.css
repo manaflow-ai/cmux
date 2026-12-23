@@ -1,0 +1,26 @@
+/* The editor of a comment over the app's transcript (AppNotes.tsx): what shows of the transcript, by which it is cut off, and in
+   it the point its places are from, which moves with the words. Until the app has said where they are it does not show, but it
+   is in the page: the keyboard is in it from the press on. */
+.metal-note {
+  position: fixed;
+  right: 0;
+  left: 0;
+  z-index: var(--layer-raised);
+  overflow: clip;
+  opacity: 0;
+  pointer-events: none;
+}
+.metal-note[data-shown] {
+  opacity: 1;
+}
+.metal-note:not([data-shown]) .cv-annotation-editor {
+  pointer-events: none;
+}
+.metal-note__words {
+  position: absolute;
+  left: 0;
+}
+/* What is hidden cannot have the keyboard. */
+.metal-note textarea {
+  visibility: visible;
+}

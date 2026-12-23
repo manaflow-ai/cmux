@@ -12,6 +12,7 @@ import type { MarkdownEnv } from "./md/reading";
 import type { Words } from "./md/replies";
 import type { MetalRow } from "./schema";
 import type { Unread } from "./unread";
+import type { Laid } from "./useEditing";
 import type { Wraps } from "./wraps";
 
 export type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -75,8 +76,8 @@ export type MetalEnv = {
   turnOpen: (rowId: string) => boolean;
   toggleTurn: (rowId: string) => void;
   fork: ((throughSeq: number) => void) | undefined;
-  /** Opens a prompt for typing, in its place. */
-  edit: ((row: AcpmuxRow) => void) | undefined;
+  /** Opens a prompt for typing in its place, or a turn's Timeline under its footer, which a press closes too. */
+  lay: (what: Laid, row: AcpmuxRow) => void;
   /** The record transcript row `id` was made by (direct.ts `rowSeq`). */
   recordOf: (id: string) => number | undefined;
   /** Undefined while the app asks for a reply's source, not its Markdown as drawn. */

@@ -246,12 +246,23 @@ export async function drawThumb(
     canvas.width,
     canvas.height,
   );
+  return { url: await pngURL(canvas), width: bitmap.width, height: bitmap.height };
+}
+
+async function pngURL(canvas: OffscreenCanvas): Promise<string> {
   const blob = await canvas.convertToBlob({ type: "image/png" });
-  return {
-    url: `data:image/png;base64,${base64(new Uint8Array(await blob.arrayBuffer()))}`,
-    width: bitmap.width,
-    height: bitmap.height,
-  };
+  return `data:image/png;base64,${base64(new Uint8Array(await blob.arrayBuffer()))}`;
+}
+
+/// `bitmap` as a PNG of its own size, closed once drawn. Undefined where there is no OffscreenCanvas.
+export async function pngOf(bitmap: ImageBitmap): Promise<Thumb | undefined> {
+  if (!canDraw()) return undefined;
+  const { width, height } = bitmap;
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  context?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return context ? { url: await pngURL(canvas), width, height } : undefined;
 }
 
 /// The thumbnail of a staged image's base64 bytes (a chip restored from a draft has no thumbnail

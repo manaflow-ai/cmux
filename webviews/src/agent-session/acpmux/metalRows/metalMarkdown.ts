@@ -24,6 +24,7 @@ import { SubsessionContext } from "../subagents/subsessions";
 import { drawnReferences } from "../transcript/drawnReferences";
 import { metalMarkdownAsked, subscribeMetalRows } from "./asked";
 import type { MetalEnv, MetalMarkdown } from "./drawn";
+import type { Charts } from "./charts";
 import type { Clips } from "./clips";
 import type { Pictures } from "./pictures";
 import { promptWords } from "./promptWords";
@@ -58,6 +59,7 @@ export function useMetalMarkdown(
   props: Props,
   pictures: Pictures,
   clips: Clips,
+  charts: Charts,
 ): Pick<MetalEnv, "markdown" | "scopeAt" | "references" | "repositoryAt"> {
   const { rows, sessionId, githubRepository, fallbackRepository } = props;
   const asked = useSyncExternalStore(subscribeMetalRows, metalMarkdownAsked, () => false);
@@ -93,7 +95,7 @@ export function useMetalMarkdown(
       helpers: helpers === NO_HELPER_LINKS ? undefined : helpers,
     };
     return {
-      env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures, clips },
+      env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures, clips, charts },
       reply,
       prompt: (row) => promptWords(row, { t, language, added, skills, links: reply, view }),
     };
@@ -109,6 +111,7 @@ export function useMetalMarkdown(
     fileIcon,
     pictures,
     clips,
+    charts,
     started,
     helpers,
     skills,

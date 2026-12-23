@@ -1,8 +1,9 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // The page's transcript with the app's row source beside it, as App.tsx mounts them, for what the app asks of a real
-// browser (metal-ink.browser.test.ts): `show` draws a chat of some edits and replies, `press` is a press in the app,
-// `ink` asks for colours and waits for them, and `drawn` reads the colours the page's own cards have; `math` asks for
-// equations, and `sheet` shows one large, the page's own or as the app draws an answer.
+// browser (metal-ink.browser.test.ts, metal-charts.browser.test.ts): `show` draws a chat of some edits and replies,
+// `press` is a press in the app, `ink` asks for colours and waits for them, and `drawn` reads the colours the page's own
+// cards have; `math` asks for equations, and `sheet` shows one large, the page's own or as the app draws an answer;
+// `pictures` asks for charts, and `swap` puts one in the place of the page's own.
 import { useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
@@ -11,7 +12,13 @@ import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
 import { METAL_ROWS_EVENT, type InkAsk, type MathAsk } from "../../src/agent-session/acpmux/metalRows/asked";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import { MetalRowSource } from "../../src/agent-session/acpmux/metalRows/MetalRowSource";
-import type { MetalBatch, MetalInk, MetalMath, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type {
+  MetalBatch,
+  MetalInk,
+  MetalMath,
+  MetalPic,
+  MetalRow,
+} from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import { setNativeHost } from "../../src/agent-session/acpmux/native";
 import { defaultRegistry } from "../../src/agent-session/acpmux/rows/registry";
@@ -46,9 +53,13 @@ const answers = new Map<string, MetalInk>();
 const placeOf = ({ id, at }: InkAsk) => `${at} ${id}`;
 const equations = new Map<string, MetalMath>();
 const equationOf = ({ tex, block }: MathAsk) => `${block ? "block " : ""}${tex}`;
+const pictures = new Map<string, MetalPic>();
+/// The files the page had the host save.
+const files: Record<string, unknown>[] = [];
 /// The fonts the app was sent, once each can draw.
 const fonts = new Map<string, Promise<FontFace>>();
 setNativeHost((method, params) => {
+  if (method === "pane.saveFile") return Promise.resolve(files.push(params) > 0);
   if (method !== "pane.metalRows" || typeof params.batch !== "string") return Promise.resolve(undefined);
   const batch = JSON.parse(params.batch) as MetalBatch;
   if (batch.g !== app.list) Object.assign(app, { rows: [], held: [], list: batch.g });
@@ -58,6 +69,7 @@ setNativeHost((method, params) => {
   if (batch.ink) app.bytes += JSON.stringify(batch.ink).length;
   for (const ink of batch.ink ?? []) answers.set(placeOf(ink), ink);
   for (const math of batch.math ?? []) equations.set(equationOf(math), math);
+  for (const pic of batch.pics ?? []) pictures.set(pic.id, pic);
   for (const { name, data } of batch.fonts ?? []) {
     const font = new FontFace(appFont(name), `url(data:font/woff2;base64,${data})`);
     document.fonts.add(font);
@@ -150,6 +162,33 @@ async function math(asks: MathAsk[]): Promise<MetalMath[]> {
   return asks.map((ask) => equations.get(equationOf(ask))!);
 }
 
+/// The app's asks for charts, and the answers once each has come.
+async function chartsOf(pics: string[]): Promise<MetalPic[]> {
+  for (const pic of pics) pictures.delete(pic);
+  tell({ pics });
+  await until(() => pics.every((pic) => pictures.has(pic)));
+  return pics.map((pic) => pictures.get(pic)!);
+}
+
+/// Puts the app's picture of a chart where the page's own card `at` has its drawing, as large; again, puts that back.
+async function swap(at: number, pic?: MetalPic): Promise<void> {
+  const chart = document.querySelectorAll<HTMLElement>(".cv-diagram__chart[data-zoomable]")[at]!;
+  chart.querySelector("img")?.remove();
+  const own = chart.querySelector("svg")!;
+  own.style.display = "";
+  // A picture is drawn from a whole pixel on, and the page's own drawing from wherever it stands.
+  chart.style.translate = "";
+  const { x, y } = own.getBoundingClientRect();
+  chart.style.translate = `${Math.round(x) - x}px ${Math.round(y) - y}px`;
+  if (!pic) return;
+  own.style.display = "none";
+  const image = new Image();
+  image.src = pic.data!;
+  image.style.cssText = `width:${pic.w}px;height:${pic.h}px`;
+  chart.append(image);
+  await image.decode();
+}
+
 /// Shows one equation alone, in text of `size` px in a column of `width`: the page's own, or `answer` as the app draws it.
 async function sheet(ask: MathAsk, size: number, width: number, answer?: MetalMath): Promise<void> {
   document.getElementById("sheet")?.remove();
@@ -203,6 +242,10 @@ const page = {
   drawn,
   math,
   sheet,
+  tell,
+  pictures: chartsOf,
+  swap,
+  files: () => files,
   /// The equations the app was sent, asked for or not.
   equations: () => [...equations.values()],
   rows: () => app.rows,

@@ -118,6 +118,8 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   ["actionFill", "var(--transient-action-fill)", "card"],
   ["actionFillHover", "color-mix(in srgb, var(--transient-action-fill) 88%, var(--ds-color-fg))", "card"],
   ["actionInk", "var(--transient-action-ink)", "actionFill"],
+  // The sign-in link's own under the pointer (.cv-turn-auth-action:hover).
+  ["actionHover", share("var(--agent-accent)", 10), "card"],
   ["controlLine", "var(--ds-surface-control-line)", "card"],
   // Another agent's name chip (conversation.css --cv-chip-bg, --cv-chip-ink) and the five sender tones.
   ["agentTag", "var(--cv-chip-bg)", "page"],
@@ -127,6 +129,9 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   ["tone2", tone(3, "#d29922"), "page"], // colour-allow: the rule's own fallback
   ["tone3", tone(6, "#39c5cf"), "page"], // colour-allow: the rule's own fallback
   ["tone4", tone(13, "#db61a2"), "page"], // colour-allow: the rule's own fallback
+  // A sender's name under the pointer, where a click opens its chat (conversation.css .cv-agent-tag.is-open:hover).
+  ["senderHover", share(TEXT, 16), "page"],
+  ["senderRing", share(TEXT, 30), "page"],
   // An opened message's ring and its corner Copy at rest (AgentMessageRow.css card look, CardCopy.css), on the card.
   ["messageRing", share(TEXT, 12), "card"],
   ["messageCopy", share(MUTED, 45), "card"],
@@ -168,6 +173,18 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   // A clip's length on its still (conversation.css .cv-user__video-length: the rule's own black and white).
   ["scrim", "rgb(0 0 0 / 0.55)"], // colour-allow: the rule's own, over a picture
   ["scrimInk", "#fff", "scrim"], // colour-allow: the rule's own, over a picture
+  // The line over what came since the last visit (unread.css --unread-accent), and a chart's bar
+  // (conversation.css .cv-diagram__bar).
+  ["unread", "var(--cmux-app-accent, var(--agent-text))", "page"],
+  ["chartInk", share("var(--agent-text)", 70), "page"],
+  // A comment on a reply's words (annotations.css: its marker, the number on it, the words' wash; .cv-annotation-layer's
+  // hover) and the popover over a selection (surface.css's popover role).
+  ["noteMark", "var(--cmux-app-accent, var(--agent-text))"],
+  ["noteMarkInk", "var(--cmux-app-on-accent, var(--agent-on-accent, var(--cmux-surface-solid, Canvas)))"],
+  ["noteWash", "var(--cv-annotation-highlight)"],
+  ["popover", "var(--surface-popover-fill)"],
+  ["popoverLine", "var(--surface-popover-stroke)"],
+  ["popoverHover", `var(--acpmux-pill-hover, ${share("var(--agent-text)", 8)})`],
   // The theme's own selection colour, before the app fits it to what it sits on (ui/adaptiveSelection.ts).
   ["selection", SELECTION_BASE],
 ];
@@ -223,7 +240,7 @@ function firstOf(probe: HTMLElement, css: readonly string[]): RGBA | null {
 }
 
 /** Whether the host's theme is still moving to its new colours (WebTheme.swift's transition on the root). */
-function settling(doc: Document): boolean {
+export function settling(doc: Document): boolean {
   return (
     doc.documentElement.getAnimations?.().some((one) => Boolean((one as CSSTransition).transitionProperty)) ?? false
   );
