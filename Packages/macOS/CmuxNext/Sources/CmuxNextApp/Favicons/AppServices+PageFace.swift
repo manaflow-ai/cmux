@@ -36,7 +36,7 @@ extension AppServices {
     private func helperFace(_ helper: TabModel, tab: TabModel) -> SidebarMapping.PageFace {
         guard tab === helper else { return .init(favicon: nil) }
         let image = pages.shownKey(helper).flatMap { (pages.provider(.remoteLayer) as? RemoteLayerPageService)?.rowImage(for: $0) }
-        return image.map { .init(favicon: SidebarFavicon($0.cgImage)) } ?? .init(icon: .appGeneric)
+        return image.map { .init(favicon: SidebarFavicon($0.cgImage, isAppIcon: true)) } ?? .init(icon: .appGeneric)
     }
 
     /// The favicon `tab` shows in `workspace`'s sidebar row and band item; nil for a tab that is not a page, and while

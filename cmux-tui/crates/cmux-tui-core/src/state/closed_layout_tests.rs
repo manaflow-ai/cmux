@@ -678,3 +678,105 @@ fn a_reopened_screen_preserves_viewport_columns_with_inner_splits_and_band_dock(
     assert_eq!(layout_of(&mux, "multi"), before_layout);
     mux.shutdown();
 }
+
+/// A full-window helper named `name` (a page tab in the pinned dock Home's own
+/// page sits in, alone on its screen): its workspace and its tab.
+fn window_helper(mux: &Arc<Mux>, name: &str) -> (WorkspaceId, SurfaceId) {
+    use crate::state::conversation_tabs::ConversationTabTarget;
+    use crate::state::conversation_tabs_store::ConversationTabRecord;
+    let actor = crate::Actor::local_user();
+    let mutation = crate::WorkspaceMutation::local("test", actor.clone());
+    let workspace = mux
+        .create_empty_workspace_with_mutation(Some(name.into()), None, None, None, &mutation, true)
+        .unwrap()
+        .workspace;
+    let record = ConversationTabRecord::from_wire(
+        &json!({"page": "remote-layer", "route": "launch:/Applications/Helper.app"}),
+    )
+    .unwrap();
+    let helper = mux
+        .new_conversation_tab_as(
+            &actor,
+            ConversationTabTarget::Workspace(workspace),
+            record,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .surface
+        .id;
+    let pane = pane_of(mux, helper);
+    mux.move_tab_to_column(helper, pane, None, Some(0.5), Some(helper_dock()), None).unwrap();
+    (workspace, helper)
+}
+
+fn helper_dock() -> crate::model::ColumnDock {
+    crate::model::ColumnDock {
+        role: Some(crate::model::DockRole::AgentChat),
+        pinned: true,
+        ..crate::model::ColumnDock::new(
+            crate::model::DockEdge::Left,
+            crate::model::DockMode::Docked,
+        )
+    }
+}
+
+fn public_tabs_of(mux: &Mux, name: &str) -> Vec<String> {
+    mux.with_state(|state| {
+        let workspace =
+            state.workspaces.iter().find(|workspace| workspace.name == name).expect("reopened");
+        workspace
+            .screens
+            .iter()
+            .flat_map(|screen| screen.root.pane_ids_vec())
+            .flat_map(|pane| state.panes[&pane].tabs.clone())
+            .map(|tab| state.resource_indexes.tab_ids[&tab].to_string())
+            .collect()
+    })
+}
+
+/// A full-window helper is a workspace with one page tab in a pinned dock
+/// column alone. Closed and reopened it fills its window again: the same tab,
+/// still pinned, and no shell it never had beside it.
+#[test]
+fn a_reopened_full_window_helper_fills_its_workspace_again() {
+    let mux = Mux::new_for_test("closed-layout-window-helper", SurfaceOptions::default());
+    mux.new_workspace(Some("keeper".into()), None).unwrap();
+    let (workspace, helper) = window_helper(&mux, "helper");
+    let tab = tab_id(&mux, helper);
+    let before = viewport_columns_of(&mux, "helper");
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].1, Some(helper_dock()));
+    assert!(mux.close_workspace(workspace));
+
+    let reopened = mutate(&mux, "closed.reopen", json!({}), "reopen-window-helper");
+    assert_eq!(reopened["tab_ids"], json!([tab]), "{reopened}");
+    assert_eq!(viewport_columns_of(&mux, "helper"), before, "one pinned column, as it was");
+    assert_eq!(public_tabs_of(&mux, "helper"), vec![tab]);
+    mux.shutdown();
+}
+
+/// With a pane open beside it, both come back: the helper in its pinned dock,
+/// the terminal in its column.
+#[test]
+fn a_reopened_full_window_helper_keeps_the_pane_beside_it() {
+    let mux = Mux::new_for_test("closed-layout-window-helper-pane", SurfaceOptions::default());
+    mux.new_workspace(Some("keeper".into()), None).unwrap();
+    let (workspace, helper) = window_helper(&mux, "helper");
+    let shell = mux.new_pane_right(pane_of(&mux, helper), 0.5, Some((80, 24))).unwrap().id;
+    assert!(mux.rename_surface(shell, "shell".into()));
+    let tabs = vec![tab_id(&mux, helper), tab_id(&mux, shell)];
+    assert_eq!(public_tabs_of(&mux, "helper"), tabs);
+    let before = viewport_columns_of(&mux, "helper");
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].1, Some(helper_dock()));
+    assert!(mux.close_workspace(workspace));
+
+    mutate(&mux, "closed.reopen", json!({}), "reopen-window-helper-pane");
+    assert_eq!(viewport_columns_of(&mux, "helper"), before);
+    let after = public_tabs_of(&mux, "helper");
+    assert_eq!(after.len(), 2, "the helper and its terminal, nothing else: {after:?}");
+    assert_eq!(after[0], tabs[0], "the helper is first, under its own id");
+    mux.shutdown();
+}

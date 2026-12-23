@@ -70,9 +70,13 @@ public nonisolated enum WorkspaceIcon: Hashable, Sendable {
 // crash-allow: CGImage is immutable once created, so sharing it across actors is sound.
 public nonisolated struct SidebarFavicon: Hashable, @unchecked Sendable {
     public let image: CGImage
+    /// An app's own icon (a full-window helper's): always drawn in its own colours. A filled tile of one ink measures as
+    /// a monochrome mark (`SidebarFaviconInk`), and tinted it would be a blank square.
+    public let isAppIcon: Bool
 
-    public init(_ image: CGImage) {
+    public init(_ image: CGImage, isAppIcon: Bool = false) {
         self.image = image
+        self.isAppIcon = isAppIcon
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.image === rhs.image }

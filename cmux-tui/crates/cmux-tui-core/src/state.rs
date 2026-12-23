@@ -44,6 +44,7 @@ pub(crate) mod closed_history_store;
 mod closed_history_tests;
 #[cfg(test)]
 mod closed_layout_tests;
+mod closed_page_first;
 pub(crate) mod closed_pane_chain;
 #[cfg(test)]
 mod closed_pane_chain_tests;

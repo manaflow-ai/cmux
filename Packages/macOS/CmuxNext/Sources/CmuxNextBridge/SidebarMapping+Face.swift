@@ -251,7 +251,8 @@ extension SidebarMapping {
             row.agentFormerName = AgentTurnStateStore.shared.formerName(for: ref)
         }
         row.paneShape = Self.paneShape(workspace)
-        row.iconFromShownTab = ownIcon == nil && row.icon != nil
+        // A helper that fills the workspace is the workspace: a pinned row keeps its icon beside the pin.
+        row.iconFromShownTab = ownIcon == nil && row.icon != nil && workspace.windowHelperTab == nil
         row.activityFromProgram = indicator.primary?.source == .program
         row.presence = presence(tabs)
         row.audio = SidebarWorkspaceAudio.merge(tabs.lazy.map { browserFaces[$0.id]?.audio })
