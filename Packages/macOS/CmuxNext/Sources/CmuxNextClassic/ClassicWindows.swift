@@ -209,9 +209,9 @@ struct ClassicMenuParts {
         let editItem = host.items.first { $0.submenu?.items.contains { $0.action == #selector(NSText.copy(_:)) } ?? false }
         edit = editItem?.submenu.flatMap { $0.copy() as? NSMenu } ?? NSMenu()
         // This app's Zoom finds its own windows only: Classic's is the standard one, under the same title.
-        let rows = (windows?.items ?? []).prefix(2)
-        window = rows.prefix(1).map(Self.copy)
-            + rows.dropFirst().map { NSMenuItem(title: $0.title, action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "") }
+        let windowRows = (windows?.items ?? []).prefix(2)
+        window = windowRows.prefix(1).map(Self.copy)
+            + windowRows.dropFirst().map { NSMenuItem(title: $0.title, action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "") }
     }
 
     private static func copy(_ item: NSMenuItem) -> NSMenuItem { item.copy() as? NSMenuItem ?? item }
