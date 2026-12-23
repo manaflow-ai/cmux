@@ -2,8 +2,7 @@
 import Foundation
 
 /// A tab zoom is running (from its first frame to its settle): the app holds work that would land
-/// in its frames for the frame after it, as it holds costly drawings while a finger is down
-/// (`TabsKitTouchQuiet`).
+/// in its frames for the frame after it.
 @MainActor
 public struct TabsKitMotion {
     public init() {}

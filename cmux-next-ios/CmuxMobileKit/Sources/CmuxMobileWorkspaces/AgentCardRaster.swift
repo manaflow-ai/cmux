@@ -216,10 +216,6 @@ final class AgentCardRasterizer: NSObject {
     /// One display frame: draws the next card waiting (internal for tests).
     @objc func frame() {
         guard idle else { return stop() }
-        // A picture is 85 to 125 ms of the main thread: none starts while the person touches the
-        // screen or just did (`TabsKitTouchQuiet`), so a Done or a card tapped on the resting grid
-        // is not answered behind one. The link stays and draws once the screen is quiet.
-        guard TabsKitTouchQuiet.isQuiet else { return }
         let next: (AgentCardFeed, AgentCardRasterKey)?
         if let first = queue.first {
             next = first
