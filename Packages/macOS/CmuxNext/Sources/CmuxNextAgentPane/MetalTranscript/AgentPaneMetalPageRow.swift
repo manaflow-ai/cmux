@@ -176,6 +176,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var find: Find?
     /// The colours of the page's theme, with a list's first post and whenever they change.
     var colors: MacPageColors?
+    /// What of the page's look the app draws in, told as its colours are.
+    var look: MacPageLook?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {

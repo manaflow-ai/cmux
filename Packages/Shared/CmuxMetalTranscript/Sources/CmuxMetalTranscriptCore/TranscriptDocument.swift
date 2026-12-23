@@ -231,7 +231,8 @@ public final class TranscriptDocument {
         resetLayout()
     }
 
-    private func resetLayout() {
+    /// Every block is laid out again: at another width, or in other fonts.
+    func resetLayout() {
         epoch &+= 1
         cache.removeAll(keepingCapacity: true)
         exact = [Bool](repeating: false, count: blocks.count)

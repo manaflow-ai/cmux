@@ -32,11 +32,13 @@ extension MacAgentPanePresenter {
     }
 
     /// The fonts of what was sent with a prompt, made once.
-    struct PieceFaces: Sendable {
+    final class PieceFaces: Sendable {
         /// A file's size, 11 px; a pick's rows and its text, 12, 11 and 12 px; the notes' numbers, 13 px; a clip's length, 12 px.
         let size = MacAgentPanePresenter.system(11, bold: false), row = MacAgentPanePresenter.system(12, bold: false)
-        let name = MacAgentPanePresenter.system(12, bold: true), text = MacAgentPanePresenter.mono(12)
+        let name = MacAgentPanePresenter.system(12, bold: true), text: CTFont
         let notes = MacAgentPanePresenter.system(13, bold: true), time = MacAgentPanePresenter.tabular(12, bold: false)
+
+        init(in families: [String]) { text = MacAgentPanePresenter.mono(12, in: families) }
     }
 
     /// How large `piece` is in a line `width` wide.

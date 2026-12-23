@@ -266,10 +266,17 @@ public final class TranscriptViewport {
     /// A new width keeps the block at the top of the viewport, and how far into it the reader was (as a fraction).
     public func setWidth(_ width: CGFloat) {
         guard abs(width - document.context.width) > 0.5 else { return }
+        relayout { document.setWidth(width) }
+    }
+
+    /// Lays everything out again (the presenter's fonts or column changed), with the reader kept where they are.
+    public func relayout() { relayout { document.resetLayout() } }
+
+    private func relayout(_ change: () -> Void) {
         let anchor = document.heights.block(at: offset), entry = document.heights.entry(of: anchor.index)
         let fraction = document.blockCount > 0 ? anchor.within / max(1, document.heights.height(anchor.index)) : 0
         let inBox = document.blockCount > 0 ? offset - document.top(of: entry) : 0
-        document.setWidth(width)
+        change()
         if followsBottom {
             offset = maxOffset
         } else if document.blockCount > 0 {

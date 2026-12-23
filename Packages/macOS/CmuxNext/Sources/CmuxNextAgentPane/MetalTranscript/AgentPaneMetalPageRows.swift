@@ -110,8 +110,9 @@ final class AgentPaneMetalPageRows {
         guard asked == true, let feed else { return false }
         if let ready = AgentPaneTailCache.shared.metalRows.take(session) {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
+            let kept = AgentPaneTailCache.shared.metalRows
             draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images), icons: ready.icons,
-                        rows: AgentPaneMetalPageFeed.made(ready.rows), colors: AgentPaneTailCache.shared.metalRows.colors), how: "launch")
+                        rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look), how: "launch")
             return true
         }
         // Known to hold nothing: the records path draws the chat in this turn.
@@ -153,7 +154,7 @@ final class AgentPaneMetalPageRows {
         let began = ContinuousClock.now
         defer { note(ContinuousClock.now - began) }
         AgentPaneMetalSide.register(update.icons)
-        side.wear(update.colors)
+        side.wear(update.colors, look: update.look)
         switch change {
         case .reset(let items, _):
             let viewport = side.view.surface.viewport

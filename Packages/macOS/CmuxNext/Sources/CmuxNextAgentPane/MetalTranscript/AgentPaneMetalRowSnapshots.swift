@@ -22,6 +22,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         var session: String
         var rows: [Row]
         var colors: [MacPageColors]?
+        var look: MacPageLook?
     }
 
     /// A chat's rows as a launch read them, already made into items.
@@ -41,6 +42,8 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         var files: Set<String> = []
         /// The theme the pages told of last, by whether it is dark.
         var colors: [Bool: MacPageColors] = [:]
+        /// The look they told of last.
+        var look: MacPageLook?
     }
 
     // concurrency-allow: the kept rows by chat; no I/O under it.
@@ -67,6 +70,11 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
 
     func wear(_ colors: MacPageColors) { state.withLock { $0.colors[colors.dark] = colors } }
 
+    /// The look pages had last, for the same rows.
+    var look: MacPageLook? { state.withLock { $0.look } }
+
+    func wear(_ look: MacPageLook) { state.withLock { $0.look = look } }
+
     // MARK: Keeping
 
     /// Keeps the newest of `rows` for chat `session`. `streaming`: only text was added, kept at most once a second.
@@ -81,13 +89,14 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             return state.disk
         }
         disk?.write(for: session) { [self] in
-            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors) }
+            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look) }
         }
     }
 
     /// `rows` as a file, as many of the newest as fit, with their clocks stopped: a time counted from an old start would
     /// read as hours.
-    static func encoded(_ rows: [Row], session: String, colors: [MacPageColors] = [], now: Double = Date().timeIntervalSince1970 * 1000) -> Data? {
+    static func encoded(_ rows: [Row], session: String, colors: [MacPageColors] = [], look: MacPageLook? = nil,
+                        now: Double = Date().timeIntervalSince1970 * 1000) -> Data? {
         let encoder = JSONEncoder()
         var kept: [Row] = [], size = (try? encoder.encode(colors).count) ?? 0
         for row in rows.reversed() {
@@ -96,7 +105,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             size += bytes + 1
             kept.append(row)
         }
-        return kept.isEmpty ? nil : try? encoder.encode(File(v: version, session: session, rows: kept.reversed(), colors: colors))
+        return kept.isEmpty ? nil : try? encoder.encode(File(v: version, session: session, rows: kept.reversed(), colors: colors, look: look))
     }
 
     /// Forgets every chat's (sign-out).
@@ -153,6 +162,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
                     state.ready[kept.session] = ready
                     // The newest file's, which is read first; a page that runs already knows better.
                     for colors in kept.colors ?? [] where state.colors[colors.dark] == nil { state.colors[colors.dark] = colors }
+                    state.look = state.look ?? kept.look
                 }
             }
             state.withLock { $0.files.formUnion(files.map(\.lastPathComponent)) }

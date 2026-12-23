@@ -7,15 +7,21 @@ import Foundation
 /// and chips as the page draws them (``RichWords``). No Markdown is read here.
 extension MacAgentPanePresenter {
     /// The faces of each kind of leaf (`conversation.css` `.cv-md`, `.cv-h1` to `.cv-h4`, `.cv-table`, `.cv-footnotes`).
-    struct RichFaces: Sendable {
-        let prose = MacFaces(14, line: 22.75, code: 13)
-        let table = MacFaces(12.25, line: MacAgentPaneTable.line, code: 11.375, figures: true)
-        let notes = MacFaces(12.5, line: 19, code: 13, ink: .muted)
-        let headings = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75)].map { MacFaces($0.0, line: $0.1, code: 13, heavy: true) }
+    final class RichFaces: Sendable {
+        let prose: MacFaces, table: MacFaces, notes: MacFaces, headings: [MacFaces]
         /// A picture's caption and the words in its frame (`--text-detail`).
-        let captions = MacFaces(12, line: 16, code: 11)
+        let captions: MacFaces
         /// A quote's words in a prompt.
-        let quiet = MacFaces(14, line: 22.75, code: 13, ink: .muted)
+        let quiet: MacFaces
+
+        init(in families: [String]) {
+            prose = MacFaces(14, line: 22.75, code: 13, in: families)
+            table = MacFaces(12.25, line: MacAgentPaneTable.line, code: 11.375, in: families, figures: true)
+            notes = MacFaces(12.5, line: 19, code: 13, in: families, ink: .muted)
+            headings = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75)].map { MacFaces($0.0, line: $0.1, code: 13, in: families, heavy: true) }
+            captions = MacFaces(12, line: 16, code: 11, in: families)
+            quiet = MacFaces(14, line: 22.75, code: 13, in: families, ink: .muted)
+        }
     }
 
     /// Lays out `block`, a leaf or a line of its code card, from `top` in `col`. In a prompt a quote's words are muted.

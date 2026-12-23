@@ -85,9 +85,12 @@ extension AgentPaneMetalSide {
         return NSRect(x: frame.minX, y: frame.minY, width: (frame.width / 2).rounded(.down), height: frame.height)
     }
 
-    /// The pane's switch went off (`debug.metal_transcript` `live`): React's transcript shows again, and its rect is the
-    /// page's.
-    func showPageTranscript(_ pane: AgentPaneView) {
+    /// The pane's switch went off (`debug.metal_transcript` `live`), or its page has a look only it draws (``yields``): React's
+    /// transcript shows again, and its rect is the page's.
+    func leave(_ pane: AgentPaneView) {
+        view.removeFromSuperview()
+        cover.removeFromSuperview()
+        if !on { rows.ask(pane, on: false) }
         guard hidesPageTranscript else { return }
         mark(pane, solo: false)
         pane.applyNativeRects()
@@ -221,7 +224,7 @@ extension AgentPaneMetalSide {
     /// the Metal transcript steps to the prompt above or below the one at its top. False when the page should take it
     /// (side by side, or the bookmarked prompts, which only the page knows).
     func stepPrompt(_ step: AgentTranscriptStep) -> Bool {
-        guard on, isSolo else { return false }
+        guard on, isSolo, !yields else { return false }
         let surface = view.surface, document = surface.document
         let prompts = document.items.indices.filter { document.items[$0].role == .user }
             .map { document.top(of: document.firstBlock(ofItem: $0)) }

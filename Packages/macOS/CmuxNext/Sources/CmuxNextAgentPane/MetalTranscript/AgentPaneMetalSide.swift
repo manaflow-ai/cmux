@@ -24,6 +24,8 @@ final class AgentPaneMetalSide {
     let presenter: MacAgentPanePresenter
     /// This pane's switch: its view shows and its feed reads frames while it is on.
     var on = AgentPaneMetalSwitch.atLaunch
+    /// The page has a look only it draws: its transcript shows and not this view, though the switch is on (``wear(_:look:)``).
+    var yields = false
     /// Where it reads its layout and its rows' source (tests give their own, before the first layout).
     var picks = AgentPaneMetalPicks()
     /// Metal only, for this pane.
@@ -155,19 +157,16 @@ final class AgentPaneMetalSide {
     /// all of it with Metal over its transcript (``AgentPaneMetalLayout``).
     static func split(_ pane: AgentPaneView, _ frame: NSRect) -> NSRect {
         guard let side = side(of: pane, create: AgentPaneMetalSwitch.atLaunch), side.on else {
-            let off = side(of: pane, create: false)
-            off?.view.removeFromSuperview()
-            off?.cover.removeFromSuperview()
-            off?.showPageTranscript(pane)
-            off?.rows.ask(pane, on: false)
+            side(of: pane, create: false)?.leave(pane)
             return frame
         }
-        if side.view.superview !== pane { pane.addSubview(side.view) }
-        if side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
+        if !side.yields, side.view.superview !== pane { pane.addSubview(side.view) }
+        if !side.yields, side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
         if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
         side.pane = pane
         side.rows.ask(pane, on: true)
         side.seed(pane)
+        guard !side.yields else { side.leave(pane); return frame }
         if side.matchSelection(pane) { side.view.refreshPalette() }
         // Side by side the right half; Metal only the page's frame above its composer (``AgentPaneMetalSolo``).
         side.presenter.footRoom = side.footRoom

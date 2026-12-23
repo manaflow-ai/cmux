@@ -43,8 +43,20 @@ extension AgentPaneMetalSide {
         }
     }
 
-    /// Draws in the colours the page's theme has (``MacPageColors``).
-    func wear(_ colors: [MacPageColors]) {
+    /// Draws in the colours the page's theme has (``MacPageColors``), its code font and its column. The pane shows the page's own
+    /// transcript while the rest of its look is not the one drawn here (``MacPageLook/plain``); the rows go on being taken for when it is.
+    func wear(_ colors: [MacPageColors], look: MacPageLook?) {
+        if let look {
+            if presenter.setLook(look) {
+                view.surface.viewport.relayout()
+                view.setNeedsRedraw()
+            }
+            if yields == look.plain {
+                yields.toggle()
+                step(yields ? "yields" : "draws")
+                pane?.needsLayout = true
+            }
+        }
         guard colors.reduce(false, { presenter.setColors($1) || $0 }) else { return }
         view.refreshPalette()
         cover.match()

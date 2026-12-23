@@ -16,18 +16,19 @@ struct MacFaces: Sendable {
     let size: CGFloat
 
     /// `figures`: every digit as wide (`font-variant-numeric: tabular-nums`).
-    init(_ size: CGFloat, line: CGFloat, code codeSize: CGFloat, ink: MacColor = .text, heavy: Bool = false, figures: Bool = false) {
+    /// `families`: the page's code families (``MacAgentPanePresenter/mono(_:bold:in:)``).
+    init(_ size: CGFloat, line: CGFloat, code codeSize: CGFloat, in families: [String], ink: MacColor = .text, heavy: Bool = false, figures: Bool = false) {
         let face = figures ? MacAgentPanePresenter.tabular : MacAgentPanePresenter.system
         self.size = size; self.line = line; self.ink = ink; self.heavy = heavy
         regular = face(size, false)
         bold = face(size, true)
         italic = MacAgentPanePresenter.italic(regular)
         boldItalic = MacAgentPanePresenter.italic(bold)
-        code = MacAgentPanePresenter.mono(codeSize)
-        boldCode = MacAgentPanePresenter.mono(codeSize, bold: true)
+        code = MacAgentPanePresenter.mono(codeSize, in: families)
+        boldCode = MacAgentPanePresenter.mono(codeSize, bold: true, in: families)
         italicCode = MacAgentPanePresenter.italic(code)
-        mono = MacAgentPanePresenter.mono(size * 0.92)
-        tex = MacAgentPanePresenter.mono(size * 0.9)
+        mono = MacAgentPanePresenter.mono(size * 0.92, in: families)
+        tex = MacAgentPanePresenter.mono(size * 0.9, in: families)
         raised = face(size * 0.75, false)
         quiet = MacAgentPanePresenter.system(12, bold: false)
     }

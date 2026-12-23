@@ -26,31 +26,21 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public var trimsFences: Bool { true }
     public var snapsEdges: Bool { true }
 
-    // Fonts (cc:55-86, desktop.css:835): the system UI font, and code in Menlo (``mono(_:)``).
+    // Fonts (cc:55-86, desktop.css:835): the system UI font, and code in the page's family (``MacCodeFaces``).
     let body = MacAgentPanePresenter.system(14, bold: false)
     let bodyBold = MacAgentPanePresenter.system(14, bold: true)
     let row = MacAgentPanePresenter.system(13, bold: false)
     let label = MacAgentPanePresenter.system(14, bold: false)
-    private let inlineCode = MacAgentPanePresenter.mono(13)
-    let code = MacAgentPanePresenter.mono(12)
-    let codeItalic = MacAgentPanePresenter.italic(MacAgentPanePresenter.mono(12)), codeBold = MacAgentPanePresenter.mono(12, bold: true)
     // `.cv-table`: 0.875 of the chat font; its inline code 0.875 of prose code's 13.
     /// A table's digits are all one width (`font-variant-numeric: tabular-nums`).
     let tableFont = MacAgentPanePresenter.tabular(12.25, bold: false)
     private let tableBold = MacAgentPanePresenter.tabular(12.25, bold: true)
-    private let tableCode = MacAgentPanePresenter.mono(11.375)
-    private let tableBoldCode = MacAgentPanePresenter.mono(11.375, bold: true)
     private let headings: [(CTFont, CGFloat)] = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75), (14, 22.75), (14, 22.75)]
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
     let prose: LineHeight = .page(22.75)
-    /// The faces of a reply the page parsed (MacAgentPaneRich).
-    let faces = RichFaces()
-    let pieceFaces = PieceFaces()
     let caption = MacAgentPanePresenter.system(12, bold: false)
     /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
-    /// An argument's name, at the same size (MacAgentPaneToolDetail).
-    let keyFont = MacAgentPanePresenter.mono(11)
     /// A call's machine name, in the page's own mono face (`--font-mono`).
     let callFace = MacAgentPanePresenter.systemMono(11)
 
@@ -77,6 +67,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         set { zoomed.withLock { $0 = newValue } }
     }
     private let zoomed = OSAllocatedUnfairLock<CGFloat>(initialState: 1)
+
+    /// The code font and the column the page has (MacAgentPaneLook).
+    let worn = OSAllocatedUnfairLock(initialState: MacCodeFaces())
 
     /// `selectionBase` defaults to the default theme's (measured: #ACD9FF light, #3E6289 dark).
     public init(detail: Detail = .normal, selectionBase: (light: RGBA, dark: RGBA)? = nil) {
@@ -134,11 +127,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var proseWidth: CGFloat { right - left }
     }
 
-    /// conversation.css: --cv-column clamp(720px, 100%, 800px), both over the zoom; --cv-inset max(--cv-edge, (100% - column) / 2); a row
+    /// conversation.css: --cv-column clamp(720px, 100%, 800px), both over the zoom (chatDisplay.ts sets another width); --cv-inset max(--cv-edge, (100% - column) / 2); a row
     /// runs from inset + --cv-lead - --cv-lead-outset (8 under 297.5 px of content) to the far inset. --cv-edge is
     /// `--grid-icon-box` (16); --cv-lead puts a row's 16 px icon box under the composer's + (its center 22 in): 14.
     func column(_ width: CGFloat) -> Column {
-        let edge: CGFloat = 16, lead: CGFloat = 14, zoom = zoom, measure = max(720 / zoom, min(width, 800 / zoom))
+        let edge: CGFloat = 16, lead: CGFloat = 14, zoom = zoom, most = worn.withLockUnchecked { $0.most }, least = min(720, most)
+        let measure = most > 0 ? max(least / zoom, min(width, most / zoom)) : width
         let inset = max(edge, (width - measure) / 2), outset = min(8, max(0, (297.5 - (width - 2 * inset)) * 1000))
         return Column(left: inset + lead - outset, right: width - inset)
     }
@@ -556,13 +550,23 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         #endif
     }
 
-    /// The pane's code face (`--cv-mono`): the terminal's family the host sends, which is "Menlo" when it names none
-    /// (appearance.ts `codeFontFamily`); SF Mono is only a fallback there, so Menlo's advances set where lines wrap
+    /// The pane's code face (`--cv-mono`): the first of `families` there is, which is the terminal's own. The host sends "Menlo" when
+    /// that names none (appearance.ts `codeFontFamily`), and so does a page that told nothing: Menlo's advances set where lines wrap
     /// (verifier on 558bb23: SF Mono drew 61 characters 450 px wide where React drew 439).
-    static func mono(_ size: CGFloat, bold: Bool = false) -> CTFont {
-        let name = bold ? "Menlo-Bold" : "Menlo-Regular"
-        let menlo = CTFontCreateWithName(name as CFString, size, nil)
-        if (CTFontCopyPostScriptName(menlo) as String) == name { return menlo }
+    static func mono(_ size: CGFloat, bold: Bool = false, in families: [String] = []) -> CTFont {
+        for family in families + ["Menlo"] {
+            if family == "ui-monospace" { break }
+            if family == "Menlo" {
+                let menlo = CTFontCreateWithName((bold ? "Menlo-Bold" : "Menlo-Regular") as CFString, size, nil)
+                if (CTFontCopyFamilyName(menlo) as String) == family { return menlo }
+                continue
+            }
+            let weight = bold ? 0.3 : 0.0
+            let traits = [kCTFontWeightTrait: weight] as CFDictionary
+            let wanted = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family, kCTFontTraitsAttribute: traits] as [CFString: Any] as CFDictionary)
+            let font = CTFontCreateWithFontDescriptor(wanted, size, nil)
+            if (CTFontCopyFamilyName(font) as String).lowercased() == family.lowercased() { return font }
+        }
         return systemMono(size, bold: bold)
     }
 
