@@ -33,9 +33,12 @@ enum RemoteLayerAccessibilityRequests {
             if attribute == "AXValue", let text = (value as? String) ?? (value as? NSAttributedString)?.string,
                // main-proof: checked above
                MainActor.assumeIsolated({ setText(text, of: element) }) { return true }
+            guard attribute == "AXFocused", (value as? NSNumber)?.boolValue == true else { return original(accessor, selector, object, value) }
+            // main-proof: checked above
+            let before = MainActor.assumeIsolated { content(of: element)?.clientFocuses }
             let done = original(accessor, selector, object, value)
             // main-proof: checked above
-            if attribute == "AXFocused", (value as? NSNumber)?.boolValue == true { MainActor.assumeIsolated { focused(element) } }
+            MainActor.assumeIsolated { focused(element, since: before) }
             return done
         }
         method_setImplementation(method, imp_implementationWithBlock(listener))
@@ -61,8 +64,12 @@ enum RemoteLayerAccessibilityRequests {
         return field.replaceText(with: text)
     }
 
-    private static func focused(_ element: NSObject) {
-        guard let content = content(of: element), content.host != nil else { return }
+    /// A request to focus `element` was carried out. AppKit passes a text field's on, from its cell to the field, as a
+    /// second request inside the first: when that one asked for cmux's keyboard (`clientFocuses` is no longer `before`),
+    /// this one does not wait for it again.
+    private static func focused(_ element: NSObject, since before: Int?) {
+        guard let content = content(of: element), content.host != nil, before == nil || content.clientFocuses == before else { return }
+        content.clientFocuses += 1
         content.onClientFocus?()
     }
 }

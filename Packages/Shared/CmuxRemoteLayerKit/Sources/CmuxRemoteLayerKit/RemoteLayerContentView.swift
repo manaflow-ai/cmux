@@ -11,6 +11,8 @@ final class RemoteLayerContentView: NSView {
     /// cmux's pane, the parent of this element. Nil: the helper's elements are its own window's.
     var host: RemoteLayerRemoteElement?
     private var searching = false
+    /// How many focus requests of assistive apps asked for cmux's keyboard (``RemoteLayerAccessibilityRequests``).
+    var clientFocuses = 0
 
     override func layout() {
         super.layout()
