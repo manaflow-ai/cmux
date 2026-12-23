@@ -138,6 +138,7 @@ struct RemoteLayerAccessibilityHostTests {
             }
         }
         func add(_ title: String) { content.addSubview(NSButton(title: title, target: nil, action: nil)); surface.contentChanged() }
+        surface.trackingLoops = nil  // the flag is set by hand here; a press in another suite runs a real loop, whose end clears it
         surface.input.tracking = true
         add("first item")
         try await pane.until { shows("first item") }
@@ -331,6 +332,37 @@ struct RemoteLayerAccessibilityHostTests {
         surface.takeHostKeyboard()  // cmux does not answer here: the whole wait
         #expect(field.reads == 0)
         try await pane.until { field.reads > 0 }
+    }
+
+    @MainActor final class Belief { var menuOpen: [Bool] = [] }
+
+    /// A tool focused a field while a menu of the helper was open. The wait for cmux's keyboard ran the main run loop in
+    /// its default mode, which counts as the menu's end: cmux was told the field takes text (2026-12-23).
+    @Test func aMenuCountsAsOpenWhileTheKeyboardIsAsked() async throws {
+        let pane = try Pane(NSTextField(string: ""))
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        let surface = try #require(pane.surface), belief = Belief()
+        surface.pause(false)
+        // From here to the end nothing suspends, so no other suite's loop runs in between.
+        RemoteLayerTrackingLoopTests.pass(.eventTracking)  // the menu opened
+        let sampler = Timer(timeInterval: 0.01, repeats: true) { _ in
+            // main-proof: a timer on the main run loop
+            MainActor.assumeIsolated { belief.menuOpen.append(surface.input.tracking) }
+        }
+        RunLoop.main.add(sampler, forMode: .common)
+        RunLoop.main.perform(inModes: [.eventTracking]) {
+            // main-proof: blocks performed on RunLoop.main run on the main thread
+            MainActor.assumeIsolated { surface.takeHostKeyboard() }  // cmux does not answer here: the whole wait
+        }
+        RemoteLayerTrackingLoopTests.pass(.eventTracking)
+        sampler.invalidate()
+        #expect(belief.menuOpen.count > 5)
+        #expect(!belief.menuOpen.contains(false))
+        RemoteLayerTrackingLoopTests.pass(.default)  // the menu closed
+        #expect(!surface.input.tracking)
     }
 
     @MainActor final class Counting: NSTextField {
