@@ -2260,10 +2260,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // one, and the page then stood up to 11 rows short of the end for a frame.
         let drain = guarded || catchUp ? nil : readerDrainShare()
         // The newest rows move away under a page that does not go with them: fewer at a time than a
-        // frame holds above the page, so the frame that comes still covers it.
-        let nearEnd = !guarded && !catchUp && drain == nil && staysBehindOutput
-        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : drain != nil ? Self.readerDrainRows
-            : nearEnd ? max(8, frameSpareRows / 3) : nil
+        // frame holds above the page, so the frame that comes still covers it. (In a full copy and behind
+        // held output too, whose own pieces are larger.)
+        let nearEnd = !catchUp && staysBehindOutput
+        let rowLimit = nearEnd ? TerminalOutputQueue.RowLimit(columns: surface.grid.columns, most: max(8, frameSpareRows / 3),
+                                                              mostInOneChunk: frameSpareRows) : nil
+        let least = nearEnd ? 0 : drain ?? 0
+        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : drain == nil ? nil : Self.readerDrainRows
         let budget = guarded
             ? min(TerminalOutputQueue.interactingBudget, max(1024, prunePageLeast * max(1, surface.grid.columns) / 2))
             : drain != nil
@@ -2276,8 +2279,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || nearEnd || composerPull?.isPulling == true)
                                          && !Self.legacyInteraction && !replayGate.isReplaying)
         while !feedInFlight, !holdsAtGrid(),
-              let step = output.next(budget: max(budget, drain ?? 0), lineFeeds: lineFeeds, least: drain ?? 0,
-                                     wholeChunks: guarded || readerDraining || nearEnd) {
+              let step = output.next(budget: max(budget, least), lineFeeds: lineFeeds, least: least,
+                                     wholeChunks: guarded || readerDraining || nearEnd, rows: rowLimit) {
             switch step {
             case .alternateScreen(let on):
                 model.ingest(.alternateScreen(on))
@@ -2300,7 +2303,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             case .bytes(let data):
                 syncHostGrid()
                 viewportStaysWithReader()
-                if scroll.isFollowing, !gestureOwnsPage { followedFeedAt = CACurrentMediaTime() }
+                fedAt = CACurrentMediaTime()
+                if scroll.isFollowing, !gestureOwnsPage { followedFeedAt = fedAt }
                 outputCounts.batches += 1
                 pacer.started(frameEnd: outputLink?.targetTimestamp ?? CACurrentMediaTime() + frameInterval,
                               queueEmpty: output.isEmpty)
@@ -4166,11 +4170,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Ghostty's viewport as last reported; it may follow the output on its
         // own (a request inside the active area keeps it at the bottom).
         let current = scrollbar.total > 0 ? scrollbar.offset : viewportTop
-        // A row at the newest ones would have Ghostty follow the output again: not for a reader above them.
-        let lowest = staying || (readerIsAbove && !viewportFollows) ? maxTop - 1 : maxTop
+        // A row at the newest ones would have Ghostty follow the output again: not for a reader above them
+        // while output comes. (With none, the end's rows are asked for in time for a page on its way there.)
+        let lowest = staying || (readerIsAbove && !viewportFollows && CACurrentMediaTime() - fedAt < Self.outputPause) ? maxTop - 1 : maxTop
         let top = min(max(0, visibleTop - margin), lowest)
         // (Near the end a frame has few rows below the page until more output comes. A request takes
-        // Ghostty's lock: one for each few rows of it, not for each batch.)
+        // Ghostty's lock: one for each few rows of it, not for each batch, once the page is covered.)
         let uncovered = visibleBottom > current + surfaceRows
         let needsNew = current < 0 || staying
             || (visibleTop < current + margin / 2 && current > 0)
@@ -4226,6 +4231,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return glide?.edge == .bottom || (viewportFollows && !readerIsAbove && (!scroll.isFollowing || gestureOwnsPage))
     }
 
+    /// When output was last fed, and how long after it more is not expected.
+    private var fedAt: CFTimeInterval = 0
+    private static let outputPause: CFTimeInterval = 0.25
+    /// How far above the end a page has left it: from less, a scroll down is at the last row before a
+    /// viewport asked for then is drawn.
+    private static let leftEndRows: CGFloat = 4
+
     /// When output was last fed to a page that followed it, and the longest its frame is waited for.
     private var followedFeedAt: CFTimeInterval = 0
     private static let followedFeedTime: CFTimeInterval = 0.1
@@ -4238,10 +4250,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             && (followAwaitsPresent || CACurrentMediaTime() - followedFeedAt < Self.followedFeedTime)
     }
 
-    /// A person holds the page, or left it to read, a row or more above the newest rows.
+    /// A person holds the page, or left it to read, some rows above the newest ones.
     private var readerIsAbove: Bool {
-        (!scroll.isFollowing || gestureOwnsPage) && !followAwaitsPresent && glide == nil && !model.isTUI && cell.height > 0
-            && scrollbar.total > surfaceRows && scrollView.contentOffset.y <= maxOffsetY - cell.height
+        (!scroll.isFollowing || gestureOwnsPage) && !followAwaitsPresent && glide == nil && !dragPinsToComposer
+            && !model.isTUI && cell.height > 0 && scrollbar.total > surfaceRows
+            && scrollView.contentOffset.y <= maxOffsetY - Self.leftEndRows * cell.height
     }
 
     /// Output is about to be fed: Ghostty's viewport stays where the reader is. (It followed the output
@@ -4647,6 +4660,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var blankWatch = TerminalBlankWatch()
     private var blankToken: FrameClock.Token?
 
+    /// A finger was down on a page that follows, and no drag, on the last display frame.
+    private var fingerRested = false
+
     private func startBlankWatch() {
         guard blankToken == nil else { return }
         blankToken = FrameClock.shared.subscribe { [weak self] tick in self?.checkBlankPage(now: tick.timestamp) }
@@ -4669,6 +4685,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Every display frame: does the frame on screen cover the rows the page
     /// shows? A held frame (`freezeView`) covers the page by itself.
     private func checkBlankPage(now: CFTimeInterval) {
+        // A finger rested on a page that follows, and lifted with no drag: no gesture ended, and rows that
+        // came meanwhile are below the page.
+        let fingerRests = scroll.isFollowing && scrollView.isTracking && !scrollView.isDragging
+        if fingerRested, !fingerRests, scroll.isFollowing, !gestureOwnsPage { applyScroll() }
+        fingerRested = fingerRests
         guard !model.isTUI, cell.height > 0, surfaceRows > 0, let document, surface.surface != nil,
               view.window != nil, freezeView == nil else {
             _ = blankWatch.observe(covered: true, now: now)

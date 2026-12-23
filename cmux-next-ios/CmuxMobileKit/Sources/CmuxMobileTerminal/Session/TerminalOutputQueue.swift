@@ -20,6 +20,59 @@ public struct TerminalOutputQueue: Sendable {
         case hostGridOwner(String?)
     }
 
+    /// The rows a piece can add to a terminal of `columns`: its line feeds, and the rows its long lines
+    /// wrap to. (Moves of the cursor are not followed: a redraw of a live area counts its rows, and adds none.)
+    public struct RowLimit: Equatable, Sendable {
+        public var columns: Int
+        /// The piece ends after this many.
+        public var most: Int
+        /// The first chunk goes whole when it has no more than this many: a program's write mostly
+        /// comes as one chunk, and one cut in two shows a live area half drawn.
+        public var mostInOneChunk: Int
+
+        public init(columns: Int, most: Int, mostInOneChunk: Int) {
+            self.columns = max(1, columns)
+            self.most = max(1, most)
+            self.mostInOneChunk = mostInOneChunk
+        }
+
+        /// The bytes of a piece that starts `offset` into the first chunk, at most `limit`.
+        func bytes(in chunks: [Data], from offset: Int, limit: Int) -> Int {
+            enum Escape { case none, began, sequence, string, stringEnd }
+            var taken = 0, rows = 0, cells = 0, escape = Escape.none, end: Int?
+            for (number, chunk) in chunks.enumerated() {
+                for index in (chunk.startIndex + (number == 0 ? offset : 0))..<chunk.endIndex {
+                    let byte = chunk[index]
+                    taken += 1
+                    switch escape {
+                    case .began: escape = byte == 0x5B ? .sequence : [0x5D, 0x50, 0x58, 0x5E, 0x5F].contains(byte) ? .string : .none
+                    case .sequence: if (0x40...0x7E).contains(byte) { escape = .none }
+                    case .string: if byte == 0x07 { escape = .none } else if byte == 0x1B { escape = .stringEnd }
+                    case .stringEnd: escape = .none
+                    case .none:
+                        switch byte {
+                        case 0x1B: escape = .began
+                        case 0x0A: (rows, cells) = (rows + 1, 0)
+                        case 0x0D: cells = 0
+                        case 0x20..<0x7F, 0xC0...:
+                            // (Two cells from U+3000 on: near enough for text and emoji.)
+                            let width = byte >= 0xE3 ? 2 : 1
+                            if cells + width > columns { (rows, cells) = (rows + 1, 0) }
+                            cells += width
+                        default: break
+                        }
+                    }
+                    if rows >= most, end == nil { end = taken }
+                    if let end, number > 0 || rows > mostInOneChunk { return end }
+                    if taken >= limit { return end ?? limit }
+                }
+                // (The first chunk went whole, and has as many rows as a piece may.)
+                if end != nil { return taken }
+            }
+            return max(1, taken)
+        }
+    }
+
     private enum Item: Sendable {
         case bytes([Data])
         case alternateScreen(Bool)
@@ -120,13 +173,18 @@ public struct TerminalOutputQueue: Sendable {
     /// number of rows, for a mirror that drops its oldest rows as it takes new ones),
     /// but not before `least` bytes. `wholeChunks` ends it with the last chunk that fits, when one
     /// does (such a piece can be under `least`): a program's write mostly comes as one chunk, and a
-    /// piece cut inside one shows a frame of a screen half drawn.
-    public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil, least: Int = 0, wholeChunks: Bool = false) -> Step? {
+    /// piece cut inside one shows a frame of a screen half drawn. `rows` ends the piece by the rows it can
+    /// add (`RowLimit`).
+    public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil, least: Int = 0, wholeChunks: Bool = false,
+                              rows: RowLimit? = nil) -> Step? {
         guard let first = items.first else { return nil }
         defer { if items.isEmpty { clearsScrollback = false } }
         var budget = budget
         if let lineFeeds, least < budget, case .bytes(let chunks) = first {
             budget = max(least, Self.bytes(in: chunks, from: headOffset, through: max(1, lineFeeds), limit: max(1, budget)))
+        }
+        if let rows, case .bytes(let chunks) = first {
+            budget = min(budget, rows.bytes(in: chunks, from: headOffset, limit: max(1, budget)))
         }
         switch first {
         case .alternateScreen(let on):

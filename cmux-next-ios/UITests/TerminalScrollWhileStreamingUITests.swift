@@ -143,17 +143,29 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         }
     }
 
-    /// An agent prints a file or a long diff, 300 rows at once, and a finger has just dragged the page a
+    /// An agent prints a file or a long diff, 140 rows at once, and a finger has just dragged the page a
     /// few rows up from the newest ones. Ghostty followed the output until the page came near the frame's
     /// first row, and a burst like that is more rows than a frame holds above the page: the newest rows
-    /// were drawn in the place of the ones under the finger, once each time the end was left.
+    /// were drawn in the place of the ones under the finger, once each time the end was left. Three
+    /// bursts a second: one comes under the finger before it is a drag, and one in Jump to bottom's glide.
     @MainActor
     func testABurstOfOutputLeavesTheRowsAFingerHasJustScrolledTo() throws {
+        try burst(name: "burst", workload: ["-CmuxMobileFloodBenchAgentLines", "140"])
+    }
+
+    /// The same with lines that wrap to three rows each.
+    @MainActor
+    func testABurstOfLongLinesLeavesTheRowsAFingerHasJustScrolledTo() throws {
+        try burst(name: "burst-wide", workload: ["-CmuxMobileFloodBenchAgentLines", "47", "-CmuxMobileFloodBenchAgentStyle", "wide"])
+    }
+
+    @MainActor
+    private func burst(name: String, workload: [String]) throws {
         let app = XCUIApplication()
         app.launchArguments += [
-            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "40",
-            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "300", "-CmuxMobileFloodBenchAgentHz", "1",
-        ]
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "36",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentHz", "3",
+        ] + workload
         app.launch()
         defer { app.terminate() }
         let phase = app.staticTexts["flood-bench.phase"]
@@ -163,25 +175,25 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
         let jump = app.buttons["terminal.jumpToBottom"]
         for round in 1...4 {
-            hold(1.5)
-            // Seventeen rows up, and the finger stays down over the next bursts.
+            hold(1)
+            // Seventeen rows up after a third of a second at rest, and the finger stays down over the next bursts.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)),
-                       withVelocity: .slow, thenHoldForDuration: 2)
-            hold(1.5)
+                .press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)),
+                       withVelocity: .slow, thenHoldForDuration: 1)
+            hold(1)
             XCTAssertTrue(jump.waitForExistence(timeout: 5), "round \(round): no Jump to bottom after a scroll up")
             jump.tap()
         }
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
         let summary = XCTAttachment(string: result.label)
-        summary.name = "scroll-bench-result-burst"
+        summary.name = "scroll-bench-result-\(name)"
         summary.lifetime = .keepAlways
         add(summary)
         let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
         let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
         let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
-        // (A finger just down is not a drag yet: the page follows then. And Jump to bottom glides through a burst.)
+        // (A finger just down is not a drag yet: the page follows then.)
         for key in ["interacting+flood", "reading+flood", "following+flood"] {
             let stats = try XCTUnwrap(phases[key], "nothing measured in \(key)")
             XCTAssertGreaterThan(stats["frames"] as? Int ?? 0, 60, "frames measured in \(key)")
