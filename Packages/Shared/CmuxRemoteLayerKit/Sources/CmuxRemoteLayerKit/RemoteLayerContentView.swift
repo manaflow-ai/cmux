@@ -107,6 +107,9 @@ extension RemoteLayerSurface {
         }
         send(.accessibilityFocus)
         let deadline = Date(timeIntervalSinceNow: 0.3)
-        while !window.hostFocused, Date.now < deadline, RunLoop.main.run(mode: .default, before: deadline) {}
+        // With a menu open the request comes in the menu's loop, and the wait stays in its mode: a pass in the default one
+        // is the menu's end to ``RemoteLayerTrackingLoops``, and the person's keys went to the field under the menu.
+        let mode: RunLoop.Mode = RunLoop.main.currentMode == .eventTracking ? .eventTracking : .default
+        while !window.hostFocused, Date.now < deadline, RunLoop.main.run(mode: mode, before: deadline) {}
     }
 }
