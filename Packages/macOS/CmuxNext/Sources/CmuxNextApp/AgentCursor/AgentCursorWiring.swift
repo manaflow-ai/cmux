@@ -56,6 +56,6 @@ enum AgentCursorWiring {
     }
 
     /// Every window's cursor slot, for lease fan-out.
-    static var motionPolicy: AgentCursorMotionPolicy { AgentCursorMotionPolicy(animatesMovement: { Motion.cursor.animatesMovement }, animatesMovementInLayer: { Motion.cursor.animatesMovement(in: Motion.window(showing: $0)) }, cursorSpeed: { Motion.cursor.agentCursorSpeed(in: Motion.window(showing: $0)) }, glideSpeed: { Motion.cursor.agentCursorGlideSpeed($0, realTime: $1, in: Motion.window(showing: $2)) }, idleFade: { Motion.cursor.scheduledFade(.cursorHide, "opacity", from: 1, to: 0, after: $0, on: $1) }) }
+    static var motionPolicy: AgentCursorMotionPolicy { AgentCursorMotionPolicy(animatesMovementInLayer: { Motion.cursor.animatesMovement(in: Motion.window(showing: $0)) }, cursorSpeed: { Motion.cursor.agentCursorSpeed(in: Motion.window(showing: $0)) }, glideSpeed: { Motion.cursor.agentCursorGlideSpeed($0, realTime: $1, in: Motion.window(showing: $2)) }, idleFade: { Motion.cursor.scheduledFade(.cursorHide, "opacity", from: 1, to: 0, after: $0, on: $1) }) }
     static func slots(in services: AppServices) -> [AgentCursorWindowSlot] { services.windows.controllers.map(\.agentCursor) }
 }
