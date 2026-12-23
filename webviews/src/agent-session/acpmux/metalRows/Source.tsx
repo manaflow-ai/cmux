@@ -20,9 +20,10 @@ import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
-import { onMetalPress } from "./asked";
+import { onMetalInk, onMetalPress } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
+import { Ink } from "./ink";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
 import { pressCaptured } from "./press";
@@ -135,6 +136,19 @@ export default function Source(props: SourceProps) {
       }),
     [source, hosts, words, pressWords],
   );
+  useEffect(() => {
+    const ink = new Ink({
+      find: (id) => source.drawn(id),
+      later: laterPort(),
+      clock: () => performance.now(),
+      send: (colours) => source.coloured(colours),
+    });
+    const quiet = onMetalInk((wanted) => ink.ask(wanted));
+    return () => {
+      quiet();
+      ink.stop();
+    };
+  }, [source]);
   return (
     // A running line read here hears the chunks the transcript's own hears.
     <LiveLinePulseContext.Provider value={pulse}>
