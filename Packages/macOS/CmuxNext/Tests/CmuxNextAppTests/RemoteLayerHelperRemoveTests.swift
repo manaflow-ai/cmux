@@ -13,7 +13,7 @@ import Testing
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct RemoteLayerHelperRemoveTests {
     private typealias Scope = RemoteLayerStorageScope
-    private static let tab = "tab_0000000000000000000000000000000a"
+    private nonisolated static let tab = "tab_0000000000000000000000000000000a"
 
     private final class NoActions: ControlActionExecutor {
         func performAction(_ request: ControlActionRequest) -> ControlActionOutcome { .ran }
@@ -37,7 +37,7 @@ struct RemoteLayerHelperRemoveTests {
                 case .failure(let error): .refused(error.message)
                 }
             }, personOnly: "only a person")
-            func remove(_ helper: RemoteLayerAddedHelper, _ data: String) async throws -> JSONValue {
+            @MainActor func remove(_ helper: RemoteLayerAddedHelper, _ data: String) async throws -> JSONValue {
                 try await settings.call(SettingsHelperApps.runOp, params: ["action": "remove", "id": .string(helper.id), "data": .string(data)],
                                         context: PageCallContext(page: PageDescriptor.settings.id, userGesture: true))
             }
@@ -56,14 +56,14 @@ struct RemoteLayerHelperRemoveTests {
                     files[helper.name, default: []].append(file)
                 }
             }
-            func saved(_ helper: RemoteLayerAddedHelper) async throws -> [[String: RemoteLayerJSON]] {
+            @MainActor func saved(_ helper: RemoteLayerAddedHelper) async throws -> [[String: RemoteLayerJSON]] {
                 var values: [[String: RemoteLayerJSON]] = []
                 for tab in [Self.tab, nil] {
                     values.append(try await backend.open(Scope(helper: RemoteLayerHelperStanding.daemonKey(helper.storageKey), tab: tab)).values)
                 }
                 return values
             }
-            func onDisk(_ helper: RemoteLayerAddedHelper) -> [String?] {
+            @MainActor func onDisk(_ helper: RemoteLayerAddedHelper) -> [String?] {
                 files[helper.name, default: []].map { try? String(contentsOf: $0, encoding: .utf8) }
             }
 
