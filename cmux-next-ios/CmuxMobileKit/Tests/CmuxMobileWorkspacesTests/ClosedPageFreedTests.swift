@@ -264,6 +264,58 @@ import UIKit
         }
     }
 
+    /// A tab view whose window goes with no disappear from SwiftUI (its hosting controller dropped
+    /// as it shows): nothing the screen set up on appear may keep it, its state or its source.
+    @Test func aTabsViewDroppedWithoutDisappearingFreesItsSource() async throws {
+        let slot = ZoomSlot()
+        weak var weakSource: PageSource?
+        do {
+            let source = PageSource()
+            weakSource = source
+            slot.source = source
+        }
+        var window: UIWindow? = host(ZoomSlotted(slot: slot))
+        await settle(window!) { (weakSource?.contentCalls ?? 0) > 0 }
+        #expect((weakSource?.contentCalls ?? 0) > 0, "the tab view never rendered its page")
+        slot.source = nil
+        window!.isHidden = true
+        window!.rootViewController = nil
+        window = nil
+        for _ in 0 ..< 100 where weakSource != nil { try? await Task.sleep(for: .milliseconds(10)) } // test: lets teardown run
+        #expect(weakSource == nil, "a tab view dropped with its window still holds its source: \(TabsScreenTrace.alive())")
+    }
+
+    /// Shown, taken out, shown again, then dropped with its window: the second appear's set-up
+    /// must not keep the screen either.
+    @Test func aTabsViewShownAgainThenDroppedFreesItsSource() async throws {
+        let slot = ZoomSlot()
+        weak var weakSource: PageSource?
+        do {
+            let source = PageSource()
+            weakSource = source
+            slot.source = source
+        }
+        var window: UIWindow? = host(ZoomSlotted(slot: slot))
+        await settle(window!) { (weakSource?.contentCalls ?? 0) > 0 }
+        do {
+            let kept = weakSource
+            slot.source = nil
+            window!.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50)) // test: lets the disappear run
+            slot.source = kept
+        }
+        for _ in 0 ..< 30 {
+            window!.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10)) // test: lets the second appear run
+        }
+        window!.isHidden = true
+        window!.rootViewController = nil
+        window = nil
+        slot.source = nil
+        for _ in 0 ..< 100 where weakSource != nil { try? await Task.sleep(for: .milliseconds(10)) } // test: lets teardown run
+        #expect(weakSource == nil, "a tab view shown again then dropped still holds its source: \(TabsScreenTrace.alive())")
+    }
+
     /// A tab view taken out while its page zooms to the grid, a neighbour's page kept built beside
     /// it: the page stage lets go of every page and the flight, so the source is freed.
     @Test func aTabsViewRemovedMidZoomWithANeighbourFreesItsSource() async throws {
