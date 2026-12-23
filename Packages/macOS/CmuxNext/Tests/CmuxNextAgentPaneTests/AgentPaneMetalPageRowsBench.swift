@@ -21,7 +21,7 @@ struct AgentPaneMetalPageRowsBench {
     private nonisolated final class Updates: Sendable {
         private let held = Mutex<[AgentPaneMetalPageFeed.Update]>([])
         func add(_ update: AgentPaneMetalPageFeed.Update) { held.withLock { $0.append(update) } }
-        func take() -> [AgentPaneMetalPageFeed.Update] { held.withLock { defer { $0 = [] }; return $0 } }
+        func take() -> [AgentPaneMetalPageFeed.Update] { held.withLock { list in defer { list = [] }; return list } }
     }
 
     static let prose = """

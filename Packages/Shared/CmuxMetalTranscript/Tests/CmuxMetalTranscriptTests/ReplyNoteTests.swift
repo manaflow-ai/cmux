@@ -129,7 +129,10 @@ struct ReplyNoteTests {
         viewport.setOffset(0, byReader: true)
         viewport.setOffset(max(0, Double(try host.point(host.find("south")).y) - 20), byReader: true)
         try host.click(host.find("south", offset: 1), count: 2)
-        func place() throws -> CGRect { try #require(viewport.place(of: try #require(host.view.surface.selection), on: viewport.frame().blocks)).box }
+        func place() throws -> CGRect {
+            let selection = try #require(host.view.surface.selection)
+            return try #require(viewport.place(of: selection, on: viewport.frame().blocks)).box
+        }
         let under = try #require(button(host)), top = try place()
         #expect(near(under.minY, top.maxY + 8))
         viewport.setOffset(300, byReader: true)
