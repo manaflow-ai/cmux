@@ -4451,6 +4451,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         surface.frameOrder.forgetAsks()
         olderFrames = .none
         #if DEBUG
+        // (The rows an earlier rebuild's still showed have other numbers from here on.)
+        if heldRows == nil { probeHeldRows = nil }
         benchReportsFirst()
         #endif
     }
