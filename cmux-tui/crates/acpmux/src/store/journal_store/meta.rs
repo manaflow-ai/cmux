@@ -224,8 +224,7 @@ fn session_file(dir: &Path, journal: u64) -> std::io::Result<SessionFile> {
     })
 }
 
-/// The newest image of a chat that its `session.json` does not hold yet.
-#[derive(Clone, Clone)]
+#[derive(Clone)]
 pub(super) enum PendingParts {
     /// Already written to `session.parts.json` with this fingerprint.
     Written(String),
@@ -235,6 +234,8 @@ pub(super) enum PendingParts {
     UnsplitReplay,
 }
 
+/// The newest image of a chat that its `session.json` does not hold yet.
+#[derive(Clone)]
 pub(super) struct Pending {
     pub(super) lsn: Lsn,
     pub(super) meta: SessionMeta,
