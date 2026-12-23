@@ -1,6 +1,13 @@
 // A block's lines coloured as its card on the page is, by the pane's worker pool and under the card's own cache key,
 // with no card mounted. Loaded at the app's first ask (ink.ts), so the rows alone load none of Pierre.
-import { getFiletypeFromFileName, getSingularPatch, type ThemedDiffResult, type ThemedFileResult } from "@pierre/diffs";
+import {
+  getFiletypeFromFileName,
+  getSingularPatch,
+  type DiffRendererInstance,
+  type FileRendererInstance,
+  type ThemedDiffResult,
+  type ThemedFileResult,
+} from "@pierre/diffs";
 import { codeCacheKey } from "../conversation/codeCacheKey";
 import { paneHighlightPool, type HighlightLineDiffType } from "../conversation/highlightPool";
 import { highlightWorkerFailed } from "../conversation/highlightWorkerState";
@@ -10,17 +17,20 @@ import { isHighlighted } from "../shikiLanguages";
 export type Coloured = ThemedFileResult["code"][number] | undefined;
 type Pool = NonNullable<ReturnType<typeof paneHighlightPool>>;
 
+/** What the pool answers: a card, or one ask of the app's. */
+type Asker<Result> = {
+  readonly __id: string;
+  onHighlightSuccess: (item: unknown, result: Result) => void;
+  onHighlightError: () => void;
+};
+
 let jobs = 0;
 
 /** What `start` has the pool answer; undefined for no answer, or once `signal` ends the wait for one. */
 const answer = <Result>(
   pool: Pool,
   signal: AbortSignal,
-  start: (asker: {
-    readonly __id: string;
-    onHighlightSuccess: (item: unknown, result: Result) => void;
-    onHighlightError: () => void;
-  }) => void,
+  start: (asker: Asker<Result>) => void,
 ) =>
   new Promise<Result | undefined>((done) => {
     jobs += 1;
@@ -29,7 +39,11 @@ const answer = <Result>(
       onHighlightSuccess: (_item: unknown, result: Result) => done(result),
       onHighlightError: () => done(undefined),
     };
-    signal.addEventListener("abort", () => (pool.cleanUpTasks(asker), done(undefined)), { once: true });
+    const stop = () => {
+      done(undefined);
+      pool.cleanUpTasks(asker as unknown as FileRendererInstance & DiffRendererInstance);
+    };
+    signal.addEventListener("abort", stop, { once: true });
     start(asker);
   });
 

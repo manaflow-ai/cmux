@@ -27,8 +27,10 @@ const placeOf = ({ id, at }: InkAsk) => `${at} ${id}`;
 export class Ink {
   private wanted: InkAsk[] = [];
   private readonly inWork = new Set<string>();
-  private readonly gone = new AbortController();
+  /** The wait for each block in work. */
+  private readonly waits = new Set<AbortController>();
   private queued = false;
+  private stopped = false;
   private readonly styles = new Styles();
 
   constructor(private readonly ports: InkPorts) {}
@@ -40,8 +42,9 @@ export class Ink {
   }
 
   stop(): void {
+    this.stopped = true;
     this.wanted = [];
-    this.gone.abort();
+    for (const wait of this.waits) wait.abort();
   }
 
   private start(): void {
@@ -62,33 +65,37 @@ export class Ink {
     const code = codeOf(this.ports.find(ask.id), ask.at);
     let runs: number[] = [];
     if (code?.colour) {
+      const wait = new AbortController();
+      const limit = setTimeout(() => wait.abort(), GIVE_UP_MS);
+      this.waits.add(wait);
       this.inWork.add(place);
-      const lines = await code.colour(AbortSignal.any([this.gone.signal, AbortSignal.timeout(GIVE_UP_MS)])).catch(() => undefined);
-      if (lines) runs = await this.read(lines);
+      try {
+        runs = await this.read((await code.colour(wait.signal)) ?? []);
+      } catch {
+        // It stays plain, as its card on the page does.
+      }
+      clearTimeout(limit);
+      this.waits.delete(wait);
       this.inWork.delete(place);
     }
-    if (this.gone.signal.aborted) return;
+    if (this.stopped) return;
     this.ports.send({ ...ask, n: code?.text.length ?? 0, runs });
     this.start();
   }
 
   /** Each line's stretches of one style, a slice at a time. */
-  private read(lines: readonly Coloured[]): Promise<number[]> {
+  private async read(lines: readonly Coloured[]): Promise<number[]> {
     const { later, clock } = this.ports;
     const runs: number[] = [];
-    let at = 0;
-    return new Promise((done) => {
-      const slice = () => {
-        const until = clock() + SLICE_MS;
-        while (at < lines.length) {
-          this.styles.write(lines[at], runs);
-          at += 1;
-          if (at % 16 === 0 && clock() > until) return later(slice);
-        }
-        done(runs);
-      };
-      later(slice);
-    });
+    let until = 0;
+    for (const [at, line] of lines.entries()) {
+      if (at % 16 === 0 && clock() > until) {
+        await new Promise<void>(later);
+        until = clock() + SLICE_MS;
+      }
+      this.styles.write(line, runs);
+    }
+    return runs;
   }
 }
 

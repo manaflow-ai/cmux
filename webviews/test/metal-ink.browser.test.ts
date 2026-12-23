@@ -11,55 +11,63 @@ import { devHighlightWorker } from "./support/devHighlightWorker";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
-const FENCE = "```";
-const fence = (lang: string, ...lines: string[]) => [`${FENCE}${lang}`, ...lines, FENCE].join("\n");
-const REPLY = [
-  "The beds in code:",
-  fence("swift", "// Two rows, an arm apart.", "let beds = [4, 7]", "", "func water(_ bed: Int) -> String {", '  "wet"', "}"),
-  "- The same as data:",
-  fence("yaml", "north: # the shade", "  oaks: 4", "  name: 'Old 🌳 bed'").replace(/^/gm, "  "),
-  fence("markdown", "# Beds", "", "- **north**, *the shade*", "> with `oaks`"),
-  "No colours here:",
-  fence("", "water the beds"),
-].join("\n\n");
-const EDITS: InkEdit[] = [
-  {
-    path: "/garden/beds.ts",
-    from: 'const north = 2; // oaks\nconst south = "sun";\nexport { north };\n',
-    to: 'const north = 3; // oaks\nconst south = "sun";\nconst pond = null;\nexport { north };\n',
-  },
-];
-
-const PLAIN = "rgb(1, 2, 3)";
-const slot = (n: number) => `rgb(${100 + n}, 0, 0)`;
-
-/// The lines of `row`'s code at `at`, as the app draws them.
-const linesOf = (row: MetalRow, at: string): string[] => {
-  const block = blockAt(row.md, at);
-  if (block?.b === "c") return block.code.split("\n");
-  const drawn = row.text!.split("\n").filter((line) => /^[-+ ]/.test(line) && !/^(?:---|\+\+\+) /.test(line));
-  return drawn.map((line) => line.slice(1));
-};
-
-/// What the app draws of an answer, in the harness's `drawn` form.
-function painted(row: MetalRow, { at, runs }: MetalInk): string[] {
-  let next = 0;
-  return linesOf(row, at).map((line) => {
-    const chars: string[] = [];
-    let from = 0;
-    const put = (to: number, style: number) => {
-      const color = style % 32 ? slot((style % 32) - 1) : PLAIN;
-      const look = `${color}${style & 32 ? " italic" : ""}${style & 64 ? " bold" : ""}`;
-      for (const char of line.slice(from, to)) chars.push(`${char} ${look}`);
-      from = to;
-    };
-    for (let left = runs[next++] ?? 0; left > 0; left -= 1) put(from + runs[next++]!, runs[next++]!);
-    put(line.length, 0);
-    return chars.join("\n");
-  });
-}
-
 await requireBrowserLane("metal-ink.browser.test.ts", async () => {
+  const FENCE = "```";
+  const fence = (lang: string, ...lines: string[]) => [`${FENCE}${lang}`, ...lines, FENCE].join("\n");
+  const REPLY = [
+    "The beds in code:",
+    fence(
+      "swift",
+      "// Two rows, an arm apart.",
+      "let beds = [4, 7]",
+      "",
+      "func water(_ bed: Int) -> String {",
+      '  "wet"',
+      "}",
+    ),
+    "- The same as data:",
+    fence("yaml", "north: # the shade", "  oaks: 4", "  name: 'Old 🌳 bed'").replace(/^/gm, "  "),
+    fence("markdown", "# Beds", "", "- **north**, *the shade*", "> with `oaks`"),
+    "No colours here:",
+    fence("", "water the beds"),
+  ].join("\n\n");
+  const EDITS: InkEdit[] = [
+    {
+      path: "/garden/beds.ts",
+      from: 'const north = 2; // oaks\nconst south = "sun";\nexport { north };\n',
+      to: 'const north = 3; // oaks\nconst south = "sun";\nconst pond = null;\nexport { north };\n',
+    },
+  ];
+
+  const PLAIN = "rgb(1, 2, 3)";
+  const slot = (n: number) => `rgb(${100 + n}, 0, 0)`;
+
+  /// The lines of `row`'s code at `at`, as the app draws them.
+  const linesOf = (row: MetalRow, at: string): string[] => {
+    const block = blockAt(row.md, at);
+    if (block?.b === "c") return block.code.split("\n");
+    const drawn = row.text!.split("\n").filter((line) => /^[-+ ]/.test(line) && !/^(?:---|\+\+\+) /.test(line));
+    return drawn.map((line) => line.slice(1));
+  };
+
+  /// What the app draws of an answer, in the harness's `drawn` form.
+  function painted(row: MetalRow, { at, runs }: MetalInk): string[] {
+    let next = 0;
+    return linesOf(row, at).map((line) => {
+      const chars: string[] = [];
+      let from = 0;
+      const put = (to: number, style: number) => {
+        const color = style % 32 ? slot((style % 32) - 1) : PLAIN;
+        const look = `${color}${style & 32 ? " italic" : ""}${style & 64 ? " bold" : ""}`;
+        for (const char of line.slice(from, to)) chars.push(`${char} ${look}`);
+        from = to;
+      };
+      for (let left = runs[next++] ?? 0; left > 0; left -= 1) put(from + runs[next++]!, runs[next++]!);
+      put(line.length, 0);
+      return chars.join("\n");
+    });
+  }
+
   setDefaultTimeout(120_000);
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
@@ -96,7 +104,11 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
     }, theme);
     await page.evaluate(([edits, reply]) => (window as any).__metalInk.show(edits, reply), [EDITS, REPLY] as const);
     const shut = (rows: MetalRow[]) => rows.find((row) => /^(?:head|line)$/.test(row.k) && row.toggle && !row.open);
-    for (let row = shut(await inPage(page, (ink) => ink.rows())); row; row = shut(await inPage(page, (ink) => ink.rows())))
+    for (
+      let row = shut(await inPage(page, (ink) => ink.rows()));
+      row;
+      row = shut(await inPage(page, (ink) => ink.rows()))
+    )
       await page.evaluate((id) => (window as any).__metalInk.press(id), row.id);
 
     const rows = await inPage(page, (ink) => ink.rows());
@@ -122,11 +134,10 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
       const colored = "diffs-container [data-line] span[style]";
       await page.waitForFunction((cards) => document.querySelectorAll("diffs-container").length === cards, 5);
       await page.locator(colored).first().waitFor();
-      await page.waitForFunction(
-        () =>
-          [...document.querySelectorAll("diffs-container")]
-            .slice(0, 4)
-            .every((card) => card.shadowRoot!.querySelector("[data-line] span[style]")),
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("diffs-container")]
+          .slice(0, 4)
+          .every((card) => card.shadowRoot!.querySelector("[data-line] span[style]")),
       );
       expect((await inPage(page, (ink) => ink.drawn())).slice(0, 4), name).toEqual(app);
     }
