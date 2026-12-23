@@ -29,7 +29,10 @@ REL=Contents/PlugIns/CmuxClassic.bundle
 cache="${CMUX_NEXT_CLASSIC_CACHE:-$HOME/Library/Caches/cmux-next-build/classic}"
 
 die() { echo "error: classic/build: $*" >&2; exit 1; }
-plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
+plist_get() {
+  [[ -f "$1" ]] || return 0
+  /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
+}
 matches() { [[ "$(shasum -a 256 "$1" | awk '{print $1}')" == "$2" ]]; }
 
 # What the compiled program depends on: another pin, patch or Xcode is another build.

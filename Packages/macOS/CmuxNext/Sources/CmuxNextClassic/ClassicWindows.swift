@@ -1,4 +1,5 @@
 package import AppKit
+import CmuxNextCompat
 import os
 
 /// cmux Classic's windows beside this app's own (File > New Classic Window; plans/cmux-next/classic-side-by-side.md).
@@ -40,17 +41,23 @@ package final class ClassicWindows {
         self.keyWindow = keyWindow
         self.load = load
         let url = plugIns?.appendingPathComponent("CmuxClassic.bundle", isDirectory: true)
-        bundleURL = url.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        bundleURL = url.flatMap { FileManager.checked.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
     /// Whether this build carries Classic.
     package var isBundled: Bool { bundleURL != nil }
     package var unavailableReason: String? { isBundled ? nil : ClassicStrings.notBundled }
 
-    /// Opens a Classic window; the reason when it could not.
+    /// Opens a window of a Classic that already runs, on this turn; false when it does not run yet.
+    package func openAnotherWindow() -> Bool {
+        guard !isQuitting, let entry else { return false }
+        entry.openWindow()
+        return true
+    }
+
+    /// Opens a Classic window, starting Classic first when needed; the reason when it could not.
     package func openWindow() async -> String? {
-        guard !isQuitting else { return nil }
-        if let entry { entry.openWindow(); return nil }
+        guard !isQuitting, !openAnotherWindow() else { return nil }
         // A second press while Classic loads waits for the same start.
         if let opening { return await opening.value }
         guard let bundleURL else { return ClassicStrings.notBundled }
