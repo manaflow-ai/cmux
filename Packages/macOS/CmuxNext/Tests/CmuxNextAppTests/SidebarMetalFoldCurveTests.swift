@@ -58,6 +58,12 @@ struct SidebarMetalFoldCurveTests {
         run.list.reload(animated: true)
     }
 
+    /// Whether this run asked for a screen (`cmux-ci run --display` sets `CMUX_CI_DISPLAY_ROUTED`): a motion or parity
+    /// check that cannot run there fails instead of passing with nothing compared (verifier pass 1, item 7).
+    nonisolated static var displayRequired: Bool {
+        ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }
+    }
+
     /// `change` on the row views and on the Metal list, compared frame by frame.
     static func compare(_ name: String, _ change: (Run) throws -> Void) throws {
         let reduce = Motion.reduceMotionOverride
@@ -68,6 +74,8 @@ struct SidebarMetalFoldCurveTests {
         guard old.window.screen != nil else {
             // With no screen the row views never animate (`Motion.canAnimate`): nothing to compare against.
             print("METALFOLDCURVE \(name) skipped: the window has no screen, the row views do not animate")
+            // A step that asked for a screen (`cmux-ci run --display`) is the evidence: there a skip is a failure.
+            if Self.displayRequired { Issue.record("\(name): the display step's window has no screen") }
             return
         }
         let views = try rowViewFrames(old, change)

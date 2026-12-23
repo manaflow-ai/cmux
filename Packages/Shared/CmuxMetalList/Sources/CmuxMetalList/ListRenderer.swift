@@ -33,6 +33,11 @@ struct ListRenderJob {
     /// Whether the renderer records the frame's main-thread statistics. Off the main thread the surface records its
     /// own part (the frame made, handed over), which is what a bench compares.
     var recordsFrame = true
+    /// Presented inside the main thread's Core Animation transaction (`ListSurface.presentsWithTransaction`): the frame
+    /// shows in the same screen update as the views that transaction moves.
+    var inTransaction = false
+    /// When the main thread finished laying the frame out (`ListFrameSteps.layout`); 0: at `started`.
+    var laidOut: CFTimeInterval = 0
     /// The surface's serial of the frame (`ListSurface.frameSerial`), logged when it is presented (`ListPresentLog`).
     var serial = 0
 }
@@ -62,7 +67,7 @@ struct ListFramePictures {
 final class ListRenderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
+    let pipeline: MTLRenderPipelineState
     let atlas: ListGlyphAtlas
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
@@ -93,30 +98,32 @@ final class ListRenderer {
     private var cornerField: MTLTexture?
     private let noCornerField: MTLTexture
 
-    init?(fonts: ListFontRegistry, scale: CGFloat, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+    /// Keeps a frame's quads when only time moved in it (`ListRenderer+Build`'s still frames): on for iOS, where it
+    /// came from (msb-ios-metal); off on the Mac, which builds every frame whole in its items' order.
+    var keepsStillQuads = ListRenderer.keepsStillQuadsByDefault
+    #if os(iOS)
+    static let keepsStillQuadsByDefault = true
+    #else
+    static let keepsStillQuadsByDefault = false
+    #endif
+    /// The last still frame's key, its quads before its time-driven items, whether they drew a continuous corner, and
+    /// its time-driven items (`ListRenderer+Build`).
+    var still: Still?
+    var stillQuads: [ListQuad] = []
+    var stillDrawsContinuousCorners = false
+    var timed: [Timed] = []
+    /// Frames whose static quads were kept (tests).
+    var framesKeptStill = 0
+
+    init?(fonts: ListFontRegistry, scale: CGFloat, pipelines: ListPipelineCache,
+          device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue(),
               let placeholder = ListContinuousCorner.placeholder(device) else { return nil }
         self.device = device
         self.queue = queue
         noCornerField = placeholder
-        do {
-            let library = try device.makeLibrary(source: ListShaders.source, options: nil)
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "list_vertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "list_fragment")
-            guard let attachment = descriptor.colorAttachments[0] else { return nil }
-            attachment.pixelFormat = .bgra8Unorm
-            attachment.isBlendingEnabled = true
-            attachment.rgbBlendOperation = .add
-            attachment.alphaBlendOperation = .add
-            attachment.sourceRGBBlendFactor = .one
-            attachment.sourceAlphaBlendFactor = .one
-            attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        } catch {
-            return nil
-        }
+        guard let pipeline = try? pipelines.state(for: device) else { return nil }
+        self.pipeline = pipeline
         guard let atlas = ListGlyphAtlas(device: device, fonts: fonts, scale: scale) else { return nil }
         self.atlas = atlas
     }
@@ -128,8 +135,8 @@ final class ListRenderer {
         layer.framebufferOnly = true
         layer.isOpaque = background.map { $0.a >= 1 } ?? false
         layer.maximumDrawableCount = 3
-        // Presented by the command buffer, not inside a Core Animation transaction: a render queue presents frames
-        // (`ListSurface.rendersOffMain`), and a transaction's present would have to come from the main thread's commit.
+        // Presented by the command buffer unless the surface presents with the transaction
+        // (`ListSurface.presentsWithTransaction`, set per frame on the main thread).
         layer.presentsWithTransaction = false
         #if os(macOS)
         layer.displaySyncEnabled = true
@@ -154,10 +161,12 @@ final class ListRenderer {
         apply(job.settings)
         if job.scale != atlas.scale { atlas.reset(scale: job.scale) }
         build(job.frame, scale: Float(job.scale), pictures: job.pictures)
+        let built = CACurrentMediaTime()
         inFlight.wait()
         let asked = CACurrentMediaTime()
         let next = layer.nextDrawable()
-        drawables.waited((CACurrentMediaTime() - asked) * 1000)
+        let drew = CACurrentMediaTime()
+        drawables.waited((drew - asked) * 1000)
         guard let drawable = next, let commands = queue.makeCommandBuffer() else {
             inFlight.signal()
             return false
@@ -196,11 +205,24 @@ final class ListRenderer {
             drawables.shown()
         }
         #endif
-        commands.present(drawable)
-        commands.commit()
+        if job.inTransaction {
+            // The present joins the current transaction: commit, wait until the GPU work is scheduled, then present on
+            // this (main) thread, as `presentsWithTransaction` asks.
+            commands.commit()
+            commands.waitUntilScheduled()
+            drawable.present()
+        } else {
+            commands.present(drawable)
+            commands.commit()
+        }
         if job.recordsFrame {
+            // Where the frame's time went, from its start to its encode (`ListFrameSteps`).
+            let laidOut = job.laidOut > 0 ? job.laidOut : job.started
+            let steps = ListFrameSteps(layout: (laidOut - job.started) * 1000, build: (built - laidOut) * 1000,
+                                       gpuWait: (asked - built) * 1000, drawableWait: (drew - asked) * 1000,
+                                       encode: (encoded - drew) * 1000)
             stats.recordFrame(started: job.started, cpuMs: (encoded - job.started) * 1000, frame: job.frame,
-                              quads: quadCount)
+                              quads: quadCount, steps: steps)
         }
         return true
     }

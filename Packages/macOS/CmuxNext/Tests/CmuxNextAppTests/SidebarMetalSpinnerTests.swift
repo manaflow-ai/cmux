@@ -29,6 +29,7 @@ struct SidebarMetalSpinnerTests {
             // sight): no spinner turns to hand to its view. The bench on a GUI Mac counts the hand-offs
             // (`metal.spinnerRows`, `metal.spinnerChanges`).
             print("METALSPINNER skipped: the list cannot animate here (screen \(subject.hostView.window?.screen != nil))")
+            if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the display step's list cannot animate") }
             return
         }
         SidebarMetalList.force(subject.list, true)

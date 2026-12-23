@@ -64,8 +64,10 @@ final class SidebarMetalList {
     private var lastHidden: Set<SidebarRowKey> = []
     /// The held rows' hover and drop marks at the last flush (`rowMarks`).
     private(set) var lastMarks: [SidebarRowKey: UInt8] = [:]
-    /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
-    private(set) var realizesRows = false
+    /// An accessibility client read the list (`SidebarMetalAccessibilityHold`): it realizes its row views as today (drawing nothing).
+    var realizesRows = false
+    /// How long an accessibility client's read keeps the rows' views (`SidebarMetalAccessibilityHold`).
+    lazy var accessibilityHold = SidebarMetalAccessibilityHold(owner: self)
     private var hasRows = false
     /// The layout rows the last snapshot holds (`SidebarMetalWindow`).
     private(set) var held = SidebarMetalWindow(rows: 0..<0, top: 0, bottom: 0)
@@ -102,6 +104,7 @@ final class SidebarMetalList {
         self.list = list
         self.view = view
         view.surface.rendersOffMain = Self.rendersOffMain
+        view.surface.presentsWithTransaction = !Self.rendersOffMain
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
@@ -150,6 +153,8 @@ final class SidebarMetalList {
         canvas.autoresizingMask = [.width, .height]
         view.frame = canvas.bounds
         scroll.addSubview(canvas, positioned: .below, relativeTo: clip)
+        // A long list's row contents stay cached across passes while Metal draws it (`RowContentCache`).
+        list.model.rowContents.keepsTwoGenerations = true
         list.addSubview(shelf, positioned: .below, relativeTo: nil)
         // Once per run loop turn, ahead of AppKit's display pass and Core Animation's commit (order 2,000,000), so the
         // Metal rows and the list's own views (the card, the rename field) change in the same frame.
@@ -166,6 +171,7 @@ final class SidebarMetalList {
     private func detach(from list: SidebarListView) {
         flushObserver?.invalidate()
         flushObserver = nil
+        list.model.rowContents.keepsTwoGenerations = false
         canvas.removeFromSuperview()
         shelf.removeFromSuperview()
         for sub in list.subviews where sub is SidebarRowView || sub is GroupLineView { sub.layer?.isHidden = sub.isHidden }
@@ -257,14 +263,6 @@ final class SidebarMetalList {
         guard let clip = list?.enclosingScrollView?.contentView, canvas.frame != clip.frame else { return }
         canvas.frame = clip.frame
         clipMoved()
-    }
-
-    /// An accessibility client (VoiceOver, a UI test) read the list's children: from now on the list realizes its row
-    /// views as today, so it reads the same elements, labels and actions; they still draw nothing.
-    func accessibilityRead() {
-        guard !realizesRows, let list else { return }
-        realizesRows = true
-        list.realizeVisibleRows()
     }
 
     // MARK: Flush

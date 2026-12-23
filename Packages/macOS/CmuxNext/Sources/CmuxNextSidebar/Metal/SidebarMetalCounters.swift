@@ -14,6 +14,8 @@ extension SidebarMetalList {
         var flushMs = 0.0, flushMsMax = 0.0, drawMs = 0.0, drawMsMax = 0.0
         /// Rows drawn before the turn's commit (`drawAhead`), not in the display link's tick.
         var rowsDrawnAhead = 0
+        /// Frames drawn before the turn's commit and presented with it (`presentDueFrame`).
+        var framesWithCommit = 0
         /// Live rows drawn by their own views, and times a row turned live or stopped (`liveRows`).
         var spinnerRows = 0, spinnerChanges = 0
         /// The slowest row drawn (`drawMsMax`): its configure, settle and compile, milliseconds.

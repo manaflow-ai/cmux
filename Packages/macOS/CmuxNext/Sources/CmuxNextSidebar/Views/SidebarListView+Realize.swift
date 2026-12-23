@@ -47,9 +47,9 @@ extension SidebarListViewComponents {
         hoverHit(at: point) ?? displayed.row(at: point.y)
     }
     /// An accessibility client reading the rows: while the Metal list draws them, the list makes their views from now on
-    /// (`SidebarMetalList.accessibilityRead`), so it reads the same elements as without Metal.
+    /// (`SidebarMetalAccessibilityHold`), so it reads the same elements as without Metal.
     override func accessibilityChildren() -> [Any]? {
-        metal?.accessibilityRead()
+        metal?.accessibilityHold.read()
         return super.accessibilityChildren()
     }
 }

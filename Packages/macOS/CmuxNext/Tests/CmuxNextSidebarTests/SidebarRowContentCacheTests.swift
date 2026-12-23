@@ -37,6 +37,7 @@ struct SidebarRowContentCacheTests {
     @Test func aListLongerThanTheOldLimitStaysCachedAcrossPasses() {
         let options = SidebarLayoutOptions()
         let cache = options.rowContents
+        cache.keepsTwoGenerations = true
         _ = SidebarLayout.make(sections: Self.sections(5_000), metrics: .standard, options: options)
         let made = cache.makes
         #expect(made >= 5_000)
@@ -50,13 +51,27 @@ struct SidebarRowContentCacheTests {
     @Test func theCacheHoldsAtMostTwoGenerations() {
         let options = SidebarLayoutOptions()
         let cache = options.rowContents
+        cache.keepsTwoGenerations = true
         for pass in 0..<3 {
             let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-            let rows = (0..<RowContentCache.limit).map { index in
+            let rows = (0..<RowContentCache.generationLimit).map { index in
                 SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("gen-\(pass)-\(index)"), title: "pass \(pass) row \(index)"))
             }
             _ = SidebarLayout.make(sections: [SidebarSection(kind: .machine(machine), nodes: rows)], metrics: .standard, options: options)
         }
-        #expect(cache.held <= 2 * RowContentCache.limit)
+        #expect(cache.held <= 2 * RowContentCache.generationLimit)
+    }
+
+    /// With no Metal list the cache is today's: one generation of `limit`, started over when full (the row views' list
+    /// is untouched by the Metal work; verifier pass 1, item 13).
+    @Test func withoutAMetalListTheCacheIsOneGenerationAsBefore() {
+        let options = SidebarLayoutOptions()
+        let cache = options.rowContents
+        #expect(!cache.keepsTwoGenerations)
+        _ = SidebarLayout.make(sections: Self.sections(5_000), metrics: .standard, options: options)
+        #expect(cache.held <= RowContentCache.limit)
+        let made = cache.makes
+        _ = SidebarLayout.make(sections: Self.sections(5_000), metrics: .standard, options: options)
+        #expect(cache.makes > made, "the one-generation cache kept a list longer than its limit")
     }
 }

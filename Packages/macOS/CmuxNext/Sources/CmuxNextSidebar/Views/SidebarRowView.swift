@@ -8,7 +8,13 @@ import QuartzCore
 class SidebarRowView: NSView {
     /// The list this row draws for: its superview, or the list over the Metal list's shelf a template row sits on
     /// (`SidebarMetalShelf`). Read for the list's hover state (`hoverFollowsScroll`) when the hover changes.
-    var hostList: SidebarListView? { (superview as? SidebarListView) ?? (superview?.superview as? SidebarListView) }
+    /// The list the row belongs to: its superview, or for a Metal list's template the list that holds the shelf. A row
+    /// view anywhere else (the drag card) has none, as before the Metal list.
+    var hostList: SidebarListView? {
+        if let list = superview as? SidebarListView { return list }
+        if let list = superview?.superview as? SidebarListView, list.metal != nil { return list }
+        return nil
+    }
     var key: SidebarRowKey
     var isHovered = false { didSet { if isHovered != oldValue { hoverChanged() } } }
     /// Told whether a control of the row is lit (hovered, pressed, or its menu open): the Metal list shows the row's

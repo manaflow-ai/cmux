@@ -82,6 +82,8 @@ public struct ListEngineCounters: Sendable {
     public var rowsLaidOut = 0
     public var syncLayouts = 0
     public var backgroundLayouts = 0
+    /// Background landings below every drawn row, which drew no frame (`onGeometryChanged`).
+    public var landingsOffScreen = 0
     public var blankFrames = 0
     public var frames = 0
     public var snapshotsApplied = 0
@@ -148,6 +150,10 @@ public final class ListLayoutEngine {
     /// The background laid a row out, or something else changed while no frame was asked for: the host wakes its
     /// display link.
     public var onNeedsDisplay: (() -> Void)?
+    /// Rows laid out in the background landed below every drawn row, so nothing on screen moved and no frame is
+    /// drawn for them: the host follows the new content height (its scroll view) and drops what it cached of the
+    /// rows' frames. Nil: such a landing draws a frame, as any other does.
+    public var onGeometryChanged: (() -> Void)?
 
     // Motion state.
     private(set) var rowMotion: [String: RowMotion] = [:]
@@ -1021,6 +1027,9 @@ public final class ListLayoutEngine {
 
     private func landBackground(_ displays: [(row: ListRow, display: ListRowDisplay)]) {
         var landed = false
+        // A row at or above the last drawn one can move what is on screen; rows below it cannot.
+        let lastDrawnIndex = lastFrame.rows.compactMap(\.index).max()
+        var onScreen = false
         let anchor = anchorRow()
         defer { if landed { restoreAnchor(anchor) } }
         for (row, display) in displays {
@@ -1032,8 +1041,17 @@ public final class ListLayoutEngine {
             counters.backgroundLayouts += 1
             install(display, id: row.id, index: index, animated: false)
             landed = true
+            if lastDrawnIndex.map({ index <= $0 }) ?? true { onScreen = true }
         }
-        if landed { setNeedsDisplay() }
+        guard landed else { return }
+        // A frame for rows nobody sees costs a whole frame's build and present (the iPhone list's open: its
+        // second frame, about 1.5 ms of main thread, 2026-12-22).
+        if onScreen || onGeometryChanged == nil {
+            setNeedsDisplay()
+        } else {
+            counters.landingsOffScreen += 1
+            onGeometryChanged?()
+        }
     }
 
     // MARK: Scrolling
@@ -1054,19 +1072,24 @@ public final class ListLayoutEngine {
 
     public enum ScrollPosition: Sendable { case top, center, bottom, nearest }
 
-    /// Scrolls so `id` shows (nil: not in the list).
+    /// Scrolls so `id` shows (nil: not in the list), in the part of the viewport the content insets leave clear (the
+    /// bars over an iPhone list), as UIKit's scroll positions do: at `.top` the row sits under the top bar, not
+    /// behind it, and at `.bottom` over the bottom one.
     @discardableResult
     public func scrollToRow(_ id: String, position: ScrollPosition = .nearest, animated: Bool) -> Bool {
         guard let index = indexByID[id] else { return false }
         let top = geometry.top(index), height = geometry.heights.height(index)
+        let clearTop = contentInsetTop, clearHeight = max(0, viewportHeight - contentInsetTop - contentInsetBottom)
         let target: Double
         switch position {
-        case .top: target = top
-        case .center: target = top + height / 2 - viewportHeight / 2
-        case .bottom: target = top + height - viewportHeight
+        case .top: target = top - clearTop
+        case .center: target = top + height / 2 - clearTop - clearHeight / 2
+        case .bottom: target = top + height - clearTop - clearHeight
         case .nearest:
-            if top < scroller.offset { target = top } else if top + height > scroller.offset + viewportHeight {
-                target = top + height - viewportHeight
+            if top - clearTop < scroller.offset {
+                target = top - clearTop
+            } else if top + height > scroller.offset + clearTop + clearHeight {
+                target = top + height - clearTop - clearHeight
             } else { return true }
         }
         scroller.scroll(to: target, animated: animated && !motion.reducedOrNone, now: now, spring: motion.scroll)
@@ -1077,6 +1100,16 @@ public final class ListLayoutEngine {
     // MARK: Hit testing
 
     public func index(of id: String) -> Int? { indexByID[id] }
+
+    /// The rows from `above` points over the viewport's top to `below` points under its bottom, by index (a drag's
+    /// gap not counted): what a host makes ready ahead of the screen.
+    public func indices(above: Double, below: Double) -> Range<Int> {
+        guard !items.isEmpty else { return 0..<0 }
+        let top = scroller.offset - contentInsetTop
+        let first = geometry.heights.block(at: max(0, top - above)).index
+        let last = geometry.heights.block(at: max(0, top + viewportHeight + below)).index
+        return min(first, items.count - 1)..<min(items.count, last + 1)
+    }
     public func item(_ id: String) -> ListItem? { indexByID[id].map { items[$0] } }
 
     /// The row drawn at a viewport point (the lifted row and rows fading out are not hit).
