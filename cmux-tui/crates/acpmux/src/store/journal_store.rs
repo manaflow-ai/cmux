@@ -1341,7 +1341,7 @@ impl Store for JournalStore {
             let mut order = self.inner.order.lock_or_recover();
             if let Some(pending) = order.metas.get_mut(id) {
                 pending.evicted = true;
-                pending.parts.is_none()
+                !matches!(pending.parts, meta::PendingParts::Written(_))
             } else {
                 order.images.remove(id);
                 false

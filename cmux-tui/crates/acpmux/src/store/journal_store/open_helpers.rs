@@ -140,3 +140,33 @@ pub(super) fn journaled_image(dir: &Path, journal: u64) -> Option<(Lsn, Vec<u8>)
     (id.as_str() == Some(meta::journal_id_text(journal).as_str())).then_some(())?;
     Some((lsn, serde_json::to_vec(&object).ok()?))
 }
+
+/// The stamp of `dir`'s `session.json` for a save's record: one `lstat`, no read. `None` when
+/// there is none, or when it does not stat (a file there at the replay then counts as moved on).
+pub(super) fn saw_file(dir: &Path) -> Option<meta::FileStamp> {
+    crate::home_fs::symlink_metadata(dir.join("session.json"))
+        .ok()
+        .map(|meta| meta::FileStamp::of(&meta))
+}
+
+/// `session.json` for `meta`, written as `LocalStore::save` writes it (its large fields in the
+/// parts file, `parts` their fingerprint: `store/meta_parts.rs`), with the image's LSN and its
+/// journal's id.
+pub(super) fn session_json(
+    meta: &SessionMeta,
+    parts: &str,
+    lsn: Lsn,
+    journal: u64,
+) -> Result<Vec<u8>> {
+    let mut text = super::meta_parts::to_string_pretty(meta, parts)?;
+    // The struct's field order kept: the keys go before the closing brace of a non-empty object.
+    let Some(close) = text.rfind('}') else { anyhow::bail!("a chat's metadata is not an object") };
+    let body = text.get(..close).unwrap_or_default().trim_end().to_owned();
+    let id = meta::journal_id_text(journal);
+    text = format!(
+        "{body},\n  \"{}\": {lsn},\n  \"{}\": \"{id}\"\n}}",
+        meta::JOURNAL_LSN_KEY,
+        meta::JOURNAL_ID_KEY
+    );
+    Ok(text.into_bytes())
+}

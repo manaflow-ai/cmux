@@ -85,11 +85,6 @@ impl SharedValue {
     }
 
     #[cfg(test)]
-    pub(crate) fn strong_count(&self) -> usize {
-        Arc::strong_count(&self.0)
-    }
-
-    #[cfg(test)]
     pub(crate) fn downgrade(&self) -> Weak<Value> {
         Arc::downgrade(&self.0)
     }
@@ -128,11 +123,6 @@ impl SharedRows {
     /// Whether both are the one copy.
     pub(crate) fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn strong_count(&self) -> usize {
-        Arc::strong_count(&self.0)
     }
 
     #[cfg(test)]

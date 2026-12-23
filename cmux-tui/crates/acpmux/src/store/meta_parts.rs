@@ -390,11 +390,19 @@ impl PartsMemo {
     /// an older build's journal holds its parts inline): writes the parts file unless this run
     /// wrote or read this chat's already, which a newer save then owns. The mark's fingerprint.
     pub fn ensure(&self, dir: &Path, meta: &SessionMeta) -> Result<String> {
+        match self.get(&meta.id) {
+            Some(seen) => Ok(seen.fingerprint),
+            None => self.write_inner(dir, meta, false),
+        }
+    }
+
+    /// Like [`Self::ensure`], for a split save whose initial parts write failed or raced:
+    /// preserves any valid `session.parts.json` already on disk after a cache miss rather than
+    /// letting an older checkpoint snapshot overwrite a newer save's parts.
+    pub fn ensure_if_missing(&self, dir: &Path, meta: &SessionMeta) -> Result<String> {
         if let Some(seen) = self.get(&meta.id) {
             return Ok(seen.fingerprint);
         }
-        // A cache eviction or `forget_evicted` must never let an older checkpoint snapshot
-        // overwrite a newer `session.parts.json` already on disk.
         if let Some(fp) = read_fingerprint_on_disk(dir) {
             return Ok(fp);
         }
@@ -402,11 +410,13 @@ impl PartsMemo {
     }
 
     /// `meta` as read from `text` (a `session.json` or journal image) in `dir`: a split one gets
-    /// its parts from the parts file, and the memo learns them. One that is not split is as read.
-    pub fn merge(&self, dir: &Path, text: &[u8], meta: &mut SessionMeta) {
+    /// its parts from the parts file, and the memo learns them. Returns the merged parts
+    /// fingerprint when `text` was split and merged cleanly, or `None` when `text` held inline
+    /// parts (or its parts file was missing/unreadable).
+    pub fn merge(&self, dir: &Path, text: &[u8], meta: &mut SessionMeta) -> Option<String> {
         self.merge_with(dir, text, meta, || {
             crate::config::private_state_file(&dir.join(PARTS_FILE))
-        });
+        })
     }
 
     pub(super) fn merge_held(
@@ -415,7 +425,7 @@ impl PartsMemo {
         text: &[u8],
         meta: &mut SessionMeta,
     ) {
-        self.merge_with(dir.path(), text, meta, || {
+        let _ = self.merge_with(dir.path(), text, meta, || {
             dir.private_file(std::ffi::OsStr::new(PARTS_FILE))
         });
     }
@@ -426,7 +436,7 @@ impl PartsMemo {
         text: &[u8],
         meta: &mut SessionMeta,
         open: impl FnOnce() -> Result<std::fs::File>,
-    ) {
+    ) -> Option<String> {
         #[derive(Deserialize)]
         struct Mark {
             #[serde(default, rename = "metaParts")]
@@ -435,7 +445,7 @@ impl PartsMemo {
         let Ok(Mark { parts: Some(_) }) = serde_json::from_slice::<Mark>(text) else {
             // Written whole (an older build, an import): its next save writes the parts file.
             self.forget(&meta.id);
-            return;
+            return None;
         };
         let path = dir.join(PARTS_FILE);
         // The stamp and bytes belong to the same open file, even if its name is replaced.
@@ -448,17 +458,19 @@ impl PartsMemo {
         };
         let Some((bytes, at)) = read() else {
             self.forget(&meta.id);
-            return;
+            return None;
         };
         let Ok(parts) = serde_json::from_slice::<PartsIn>(&bytes) else {
             tracing::warn!(session = %meta.id, "{} does not read", path.display());
             self.forget(&meta.id);
-            return;
+            return None;
         };
+        let fp = parts.fingerprint.clone();
         meta.available_commands = parts.available_commands;
         meta.tools.rows = parts.tool_rows;
         // The file's own fingerprint; the next save hashes what it read once.
         self.set(&meta.id, Seen { fingerprint: parts.fingerprint, stamp: at, from: None, used: 0 });
+        Some(fp)
     }
 }
 

@@ -166,7 +166,7 @@ pub(super) struct FileStamp {
 }
 
 impl FileStamp {
-    fn of(meta: &std::fs::Metadata) -> Self {
+    pub(super) fn of(meta: &std::fs::Metadata) -> Self {
         Self { ino: file_id(meta), modified_ns: nanos(meta.modified()), len: meta.len() }
     }
 }
@@ -224,21 +224,23 @@ fn session_file(dir: &Path, journal: u64) -> std::io::Result<SessionFile> {
     })
 }
 
-/// The stamp of `dir`'s `session.json` for a save's record: one `lstat`, no read. `None` when
-/// there is none, or when it does not stat (a file there at the replay then counts as moved on).
-fn saw_file(dir: &Path) -> Option<FileStamp> {
-    crate::home_fs::symlink_metadata(dir.join("session.json")).ok().map(|meta| FileStamp::of(&meta))
+/// The newest image of a chat that its `session.json` does not hold yet.
+#[derive(Clone, Clone)]
+pub(super) enum PendingParts {
+    /// Already written to `session.parts.json` with this fingerprint.
+    Written(String),
+    /// New-folder parts write failed or raced; preserve any newer file on disk.
+    RetryWrite,
+    /// Replayed inline parts from an older build; must replace any stale pre-downgrade file.
+    UnsplitReplay,
 }
 
-/// The newest image of a chat that its `session.json` does not hold yet.
-#[derive(Clone)]
 pub(super) struct Pending {
     pub(super) lsn: Lsn,
     pub(super) meta: SessionMeta,
     /// The folder this image belongs to.
     folder: FolderId,
-    /// Fingerprint already written to `session.parts.json` for this save, if any.
-    pub(super) parts: Option<String>,
+    pub(super) parts: PendingParts,
     /// Chat was evicted while this checkpoint was pending; drop `order.images` on finish.
     pub(super) evicted: bool,
 }
@@ -574,20 +576,6 @@ fn decode_meta(payload: &[u8]) -> Option<Decoded<'_>> {
     Some(Decoded { chat, folder, saw, image })
 }
 
-/// `session.json` for `meta`, written as `LocalStore::save` writes it (its large fields in the
-/// parts file, `parts` their fingerprint: `store/meta_parts.rs`), with the image's LSN and its
-/// journal's id.
-fn session_json(meta: &SessionMeta, parts: &str, lsn: Lsn, journal: u64) -> Result<Vec<u8>> {
-    let mut text = meta_parts::to_string_pretty(meta, parts)?;
-    // The struct's field order kept: the keys go before the closing brace of a non-empty object.
-    let Some(close) = text.rfind('}') else { anyhow::bail!("a chat's metadata is not an object") };
-    let body = text.get(..close).unwrap_or_default().trim_end().to_owned();
-    let id = journal_id_text(journal);
-    text =
-        format!("{body},\n  \"{JOURNAL_LSN_KEY}\": {lsn},\n  \"{JOURNAL_ID_KEY}\": \"{id}\"\n}}");
-    Ok(text.into_bytes())
-}
-
 /// Writes `meta` (the image of LSN `lsn`) to `dir`'s `session.json`: whole under a temporary
 /// name (owner-only, never through a symlink), synced in write order, renamed into place, the
 /// folder synced in write order. The checkpoint that writes it (or recovery's, which ends the
@@ -621,7 +609,7 @@ fn write_session_json(
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)
             .with_context(|| format!("write {}", tmp.display()))?;
-        file.write_all(&session_json(meta, parts, lsn, journal)?)
+        file.write_all(&super::open_helpers::session_json(meta, parts, lsn, journal)?)
             .with_context(|| format!("write {}", tmp.display()))?;
         log_sync::sync_segment_ordered(&file)
             .map_err(SyncFailed)
@@ -651,7 +639,7 @@ fn write_session_json(
 ) -> Result<()> {
     crate::config::write_atomic(
         &dir.join("session.json"),
-        &session_json(meta, parts, lsn, journal)?,
+        &super::open_helpers::session_json(meta, parts, lsn, journal)?,
     )
 }
 
@@ -740,7 +728,7 @@ impl Inner {
         // The file there now, stamped before the appends' lock: only the store's own writes
         // change it meanwhile, and a stamp of a file the store wrote is harmless (the replay
         // compares such a file's `journalLsn`, never its stamp).
-        let saw = saw_file(&dir);
+        let saw = super::open_helpers::saw_file(&dir);
         let fields = raw_fields(&image)?;
         let hashes = field_hashes(&fields);
         let digest = image_digest(&fields, &hashes);
@@ -810,9 +798,10 @@ impl Inner {
         shown.fetch_max(lsn, std::sync::atomic::Ordering::SeqCst);
         order.applied = order.applied.max(lsn);
         order.bytes = order.bytes.saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
+        let pending_parts = parts.clone().map_or(PendingParts::RetryWrite, PendingParts::Written);
         order.metas.insert(
             meta.id.clone(),
-            Pending { lsn, meta: meta.clone(), folder, parts: parts.clone(), evicted: false },
+            Pending { lsn, meta: meta.clone(), folder, parts: pending_parts, evicted: false },
         );
         let (names, hashes) = shape(&fields, &hashes, order.images.get(&meta.id));
         order.images.insert(
@@ -827,7 +816,7 @@ impl Inner {
                     if let Some(pending) = self.order.lock_or_recover().metas.get_mut(&meta.id)
                         && pending.lsn == lsn
                     {
-                        pending.parts = Some(fp);
+                        pending.parts = PendingParts::Written(fp);
                     }
                 }
                 Err(error) => {
@@ -956,12 +945,27 @@ impl Inner {
             );
             if !held {
                 let parts = match &pending.parts {
-                    Some(fp) => fp.clone(),
-                    None => self
+                    PendingParts::Written(fp) => fp.clone(),
+                    PendingParts::RetryWrite => self
                         .local
                         .parts
-                        .ensure(&dir, &pending.meta)
+                        .ensure_if_missing(&dir, &pending.meta)
                         .with_context(|| format!("write the metadata parts of {id}"))?,
+                    PendingParts::UnsplitReplay => {
+                        if self
+                            .order
+                            .lock_or_recover()
+                            .metas
+                            .get(id)
+                            .is_some_and(|now| now.lsn != pending.lsn)
+                        {
+                            return Ok(());
+                        }
+                        self.local
+                            .parts
+                            .ensure(&dir, &pending.meta)
+                            .with_context(|| format!("write the metadata parts of {id}"))?
+                    }
                 };
                 // Counted, the checkpoint's own write too: a failed sync freezes the store (F3),
                 // and a checkpoint under way never writes an LSN past it.
@@ -978,7 +982,7 @@ impl Inner {
                 // A save that sees this file and changes nothing journals nothing (the file
                 // holds this chain's image); one that changes something journals a whole image,
                 // so no patch's base is this file ([module docs](self)).
-                let stamp = saw_file(&dir);
+                let stamp = super::open_helpers::saw_file(&dir);
                 let mut order = self.order.lock_or_recover();
                 if let Some(last) = order.images.get_mut(id)
                     && last.folder == pending.folder
@@ -1084,11 +1088,13 @@ impl Inner {
                     continue;
                 }
             };
-            let meta: SessionMeta = match serde_json::from_slice(&image) {
+            let (meta, merged_parts): (SessionMeta, Option<String>) = match serde_json::from_slice(
+                &image,
+            ) {
                 Ok(mut meta) => {
                     // A split image's large fields are in its folder's parts file.
-                    self.local.parts.merge(&dir, &image, &mut meta);
-                    meta
+                    let merged = self.local.parts.merge(&dir, &image, &mut meta);
+                    (meta, merged)
                 }
                 Err(error) => {
                     let kept = self.keep_aside_meta(&chat, replayed.lsn, &image)?;
@@ -1117,15 +1123,10 @@ impl Inner {
                 tracing::error!(session = %chat, kept = %kept.display(), "journaled metadata of a chat not written again: {why}");
                 continue;
             }
+            let parts = merged_parts.map_or(PendingParts::UnsplitReplay, PendingParts::Written);
             self.order.lock_or_recover().metas.insert(
                 chat,
-                Pending {
-                    lsn: replayed.lsn,
-                    meta,
-                    folder: replayed.folder,
-                    parts: None,
-                    evicted: false,
-                },
+                Pending { lsn: replayed.lsn, meta, folder: replayed.folder, parts, evicted: false },
             );
         }
         Ok(())

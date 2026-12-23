@@ -531,13 +531,26 @@ fn ensure_does_not_overwrite_newer_parts_after_cache_eviction() {
     // Simulate cache eviction before an older checkpoint snapshot calls `ensure`.
     memo.forget("race-chat");
 
-    let ensured = memo.ensure(&chat_dir, &older).unwrap();
-    assert_eq!(ensured, fp_b, "ensure must preserve newer on-disk parts fingerprint");
+    let ensured = memo.ensure_if_missing(&chat_dir, &older).unwrap();
+    assert_eq!(ensured, fp_b, "ensure_if_missing must preserve newer on-disk parts fingerprint");
 
     let on_disk: Value =
         serde_json::from_slice(&std::fs::read(chat_dir.join(PARTS_FILE)).unwrap()).unwrap();
     assert_eq!(
         on_disk["availableCommands"]["version"], "B",
         "older checkpoint must not overwrite newer session.parts.json"
+    );
+
+    // Conversely, an unsplit inline replay (`ensure`) after a downgrade must replace a stale
+    // leftover `session.parts.json` when no newer save is in `PartsMemo`.
+    let mut inline_newer = meta("race-chat");
+    inline_newer.available_commands = Some(json!({"version": "C-inline"}).into());
+    let fp_c = memo.ensure(&chat_dir, &inline_newer).unwrap();
+    assert_ne!(fp_c, fp_b);
+    let replaced: Value =
+        serde_json::from_slice(&std::fs::read(chat_dir.join(PARTS_FILE)).unwrap()).unwrap();
+    assert_eq!(
+        replaced["availableCommands"]["version"], "C-inline",
+        "unsplit replay must replace stale pre-downgrade session.parts.json"
     );
 }
