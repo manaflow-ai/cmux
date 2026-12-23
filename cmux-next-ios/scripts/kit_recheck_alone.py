@@ -158,8 +158,11 @@ def main(argv: list[str]) -> int:
         for ident in ids:
             result, texts = results.get(ident, ("did not run", []))
             if result == "Passed":
-                print(f"::warning title=kit test fails beside others::{ident} failed in the {name} and passed alone", flush=True)
-                say(f"- kit recheck: passed alone, so its neighbours failed it: {ident}")
+                title = "kit test fails beside others" if name == "main run" else "kit test fails now and then alone"
+                print(f"::warning title={title}::{ident} failed in the {name} and passed alone", flush=True)
+                # The measured pass runs one test at a time: no neighbour to name, only a test that does not repeat.
+                why = "passed alone, so its neighbours failed it" if name == "main run" else "passed on its second run alone"
+                say(f"- kit recheck: {why}: {ident}")
             else:
                 red += 1
                 say(f"- kit recheck: STILL FAILS ALONE ({result}): {ident}")

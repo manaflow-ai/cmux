@@ -121,6 +121,9 @@ json.dump(tree({{i: alone[i] for i in ids if i in alone}}), open(args[args.index
         self.assertEqual(code, 0, out)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["env"][VARIABLE], "1")
+        # It already ran alone: no neighbours to blame.
+        self.assertIn(f"passed on its second run alone: {failed}", out)
+        self.assertNotIn("neighbours", out)
         # One that never ran is not excused by the failed one passing.
         absent = next(i for i in ids if i != failed)
         code, out, calls = self.recheck((0, None), {failed: "Passed"},
