@@ -1,6 +1,8 @@
 #if os(iOS)
+import Observation
 import SwiftUI
 import Testing
+import UIKit
 @testable import CmuxMobileWorkspaces
 @testable import CmuxTabsKit
 
@@ -78,6 +80,60 @@ import Testing
         #expect(weakSource != nil)
         live.context = nil
         #expect(weakSource == nil)
+    }
+
+    /// Six tabs, counting how often a card is run.
+    @Observable @MainActor final class CardSource: TabsDataSource {
+        var tabs = (0 ..< 6).map { TabsKitTab(id: "t\($0)", kind: .web, title: "T\($0)", address: .title("T\($0)"), features: [.pageMenu]) }
+        var activeTabID: TabsKitTab.ID? = "t0"
+        var newTabOptions = [TabsKitNewTabOption(id: "web", title: "New Tab", systemImage: "plus", kind: .web)]
+        @ObservationIgnored var cardRuns: [String: Int] = [:]
+
+        func activate(_ id: TabsKitTab.ID) { activeTabID = id }
+        func close(_ id: TabsKitTab.ID) async -> Bool { false }
+        func createTab(_ option: TabsKitNewTabOption) async -> TabsKitTab.ID? { nil }
+        func content(for tab: TabsKitTab, context: TabsKitContentContext) -> some View { Color.clear }
+        func card(for tab: TabsKitTab) -> some View {
+            cardRuns[tab.id, default: 0] += 1
+            return Color.clear
+        }
+    }
+
+    @Observable @MainActor final class Grid { var shows = false }
+
+    struct Screen: View {
+        let source: CardSource
+        @Bindable var grid: Grid
+        var body: some View { TabsView(source: source, isShowingOverview: $grid.shows) }
+    }
+
+    /// The zoom to the grid fades the cards' titles and close buttons in, frame by frame: the
+    /// title row and the button draw that. A card, with its content, is not run for a frame of it.
+    @Test func theCardsAreNotRunForEachFrameOfTheirFade() async {
+        let source = CardSource(), grid = Grid()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIHostingController(rootView: Screen(source: source, grid: grid))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        // Runs until no card has run for 40 turns.
+        func rest() async {
+            var quiet = 0, last = -1
+            for _ in 0 ..< 1500 where quiet < 40 {
+                window.rootViewController?.view.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16)) // test: lets the zoom's frames run
+                let now = source.cardRuns.values.reduce(0, +)
+                quiet = now == last ? quiet + 1 : 0
+                last = now
+            }
+        }
+        await rest()
+        source.cardRuns = [:]
+        grid.shows = true
+        await rest()
+        // t0 is the page's own card. The others: built, and run again when the grid's own state
+        // changes for them (at most a few times), not for the fade's frames (about 25 of them).
+        let most = source.cardRuns.filter { $0.key != "t0" }.values.max() ?? 0
+        #expect(most <= 5, "a card ran \(most) times while the grid opened: \(source.cardRuns)")
     }
 }
 #endif
