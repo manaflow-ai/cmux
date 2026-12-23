@@ -105,14 +105,18 @@ struct AgentPaneMetalPageNotesTests {
         let first = try await said(), place = try #require(view.surface.notes.open)
         #expect(first.sel == AgentPaneMetalPageRows.onPage(place.place.box, of: view, in: chat.pane))
         #expect(first.mark == Array(AgentPaneMetalPageRows.onPage(CGRect(origin: place.mark, size: .zero), of: view, in: chat.pane).prefix(2)))
-        #expect(first.lines == place.place.lines.count && first.lines > 2 && abs(first.band[1] - first.band[0] - Double(viewport.height * view.zoom)) < 0.02)
+        #expect(first.lines == place.place.lines.count && first.lines > 2)
+        let tall = first.band[1] - first.band[0], own = Double(viewport.height) * Double(view.zoom)
+        #expect(abs(tall - own) < 0.02)
         viewport.setOffset(30, byReader: true)
         chat.frame()
         let later = try await said()
-        #expect(abs(first.sel[1] - later.sel[1] - 30) < 0.02 && abs(first.origin - later.origin - 30) < 0.02 && later.band == first.band)
+        let went = first.sel[1] - later.sel[1], under = first.origin - later.origin
+        #expect(abs(went - 30) < 0.02 && abs(under - 30) < 0.02 && later.band == first.band)
         viewport.setOffset(viewport.maxOffset, byReader: true)
         chat.frame()
-        #expect(try await chat.said("noted") is NSNull)
+        let gone = try await chat.said("noted")
+        #expect(gone is NSNull)
     }
 
     /// The page shows a comment from the composer: its words come to the middle, washed; a folded copy's too.

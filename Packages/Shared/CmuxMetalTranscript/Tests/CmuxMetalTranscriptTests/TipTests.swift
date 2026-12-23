@@ -27,7 +27,10 @@ struct TipTests {
     /// The buttons' boxes in the view, in their order.
     private func boxes(_ host: PaneHost) throws -> [CGRect] {
         let block = try #require(host.view.surface.viewport.frame().blocks.last { !$0.block.controls.isEmpty })
-        return try block.block.controls.map { try #require($0.plate).offsetBy(dx: 0, dy: CGFloat(block.y)) }
+        return try block.block.controls.map { control in
+            let plate = try #require(control.plate)
+            return plate.offsetBy(dx: 0, dy: CGFloat(block.y))
+        }
     }
 
     private func middle(_ box: CGRect) -> CGPoint { CGPoint(x: box.midX, y: box.midY) }
