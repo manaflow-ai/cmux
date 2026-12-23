@@ -10,6 +10,8 @@ struct FindSeek {
     var moves: Int
     /// When the match counts as shown; nil until it is drawn.
     var ends: Double?
+    /// Whether the view went to the match's row, which it does once: from there on only the match is kept in view.
+    var placed = false
 }
 
 extension TranscriptSurface {
@@ -33,8 +35,12 @@ extension TranscriptSurface {
     /// Before a frame: the match the reader stepped to is in it, wherever the rows around it went.
     func showMatch(now: Double = ProcessInfo.processInfo.systemUptime) {
         // Past its time the step is kept: rows that open for its match later than that start it again.
-        guard let seek = seeking, viewport.height > 0, viewport.readerMoves == seek.moves, seek.ends.map({ now < $0 }) ?? true,
-              let match = finder.match else { return }
+        guard let seek = seeking, viewport.height > 0, viewport.readerMoves == seek.moves, seek.ends.map({ now < $0 }) ?? true else { return }
+        if !seek.placed, let row = finder.row {
+            viewport.show(row: row)
+            seeking?.placed = true
+        }
+        guard let match = finder.match else { return }
         let rects = document.laidBlock(match.block).block.markRects(match.range)
         guard let first = rects.first else { return }
         let whole = rects.dropFirst().reduce(first) { $0.union($1) }

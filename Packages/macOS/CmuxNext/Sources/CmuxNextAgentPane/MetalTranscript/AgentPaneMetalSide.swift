@@ -21,7 +21,7 @@ final class AgentPaneMetalSide {
     private static var key: UInt8 = 0
 
     let view: MetalTranscriptNSView
-    private let presenter: MacAgentPanePresenter
+    let presenter: MacAgentPanePresenter
     /// This pane's switch: its view shows and its feed reads frames while it is on.
     var on = AgentPaneMetalSwitch.atLaunch
     /// Where it reads its layout and its rows' source (tests give their own, before the first layout).

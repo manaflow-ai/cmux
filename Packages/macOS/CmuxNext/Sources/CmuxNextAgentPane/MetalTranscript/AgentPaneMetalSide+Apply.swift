@@ -43,6 +43,13 @@ extension AgentPaneMetalSide {
         }
     }
 
+    /// Draws in the colours the page's theme has (``MacPageColors``).
+    func wear(_ colors: [MacPageColors]) {
+        guard colors.reduce(false, { presenter.setColors($1) || $0 }) else { return }
+        view.refreshPalette()
+        cover.match()
+    }
+
     /// The first item of the transcript row item `id` is in, as the page has it.
     private func firstOfRow(_ id: String) -> String? {
         let made = rows.drawnRows, items = view.surface.document.items

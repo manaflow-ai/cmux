@@ -12,7 +12,8 @@ struct FindTests {
 
     static let colors = TranscriptFind.Colors(match: RGBA(hex: 0xF5C542, alpha: 0.4), current: RGBA(hex: 0xF5C542), ink: RGBA(hex: 0x1D1D1F))
 
-    static func find(_ words: String, in item: String? = nil, to last: String? = nil, nth: Int = 0, step: String = "1") -> TranscriptFind {
+    static func find(_ words: String, in item: String? = nil, to last: String? = nil, nth: Int = 0, step: String = "1",
+                     colors: TranscriptFind.Colors = FindTests.colors) -> TranscriptFind {
         TranscriptFind(words: words, current: item.map { .init(first: $0, last: last ?? $0, nth: nth) }, step: step, colors: colors)
     }
 
@@ -48,6 +49,9 @@ struct FindTests {
     }
 
     static func offset(_ view: MetalTranscriptNSView) -> Double { view.surface.viewport.offset }
+
+    /// Where what item `index` shows begins in the view.
+    static func head(_ view: MetalTranscriptNSView, _ index: Int) -> Double { view.surface.document.head(ofItem: index) - offset(view) }
 
     static let filler = String(repeating: "Rake the beds before the frost comes, and water them after it.\n\n", count: 60)
 
@@ -86,6 +90,35 @@ struct FindTests {
         #expect(marks.count == 2 && Self.near(marks[0].color, 0xDECC98) && Self.near(marks[1].color, 0xE7D5A1), "\(marks)")
     }
 
+    /// The app's own theme in every font a chat has, against what React's page drew (a build's pages, measured): a match is as tall
+    /// as its letters' font, whatever its line's height, and keeps its colour over the page while a bubble, inline code and an output
+    /// each move it.
+    @Test(arguments: [
+        (false, [0x9CC3EA, 0x86AED5, 0x8FB7DE, 0xA8D0F8], [0x0869CB, 0x0869CB, 0x0869CB, 0x0869CB]),
+        (true, [0x153C63, 0x2B5279, 0x20476E, 0x1B4169], [0x0869CB, 0x3488ED, 0x2279DC, 0x146FD2]),
+    ] as [(Bool, [UInt32], [UInt32])])
+    func matchesAreAsThePageDrewThem(dark: Bool, others: [UInt32], currents: [UInt32]) throws {
+        let blue = RGBA(hex: 0x0869CB), colors = TranscriptFind.Colors(match: RGBA(blue.r, blue.g, blue.b, 0.4), current: blue, ink: RGBA(hex: 0xFFFFFF))
+        let words = "The maple, the **maple** and `maple`.\n\n## Maple care\n\n| Maple | When |\n| --- | --- |\n| rake | fall |\n"
+        let view = try Self.view([Self.text("u", "Where does the maple go?", role: .user), Self.text("a", words),
+                                  PageLineTests.line("call", "Ran a check", open: true, text: "one maple row")], dark: dark)
+        view.setFind(Self.find("maple", colors: colors))
+        let marks = Self.draw(view).marks
+        let heights: [CGFloat] = [17, 17, 17, 15, 21, 15, 14]
+        #expect(marks.map(\.rect.height) == heights, "\(marks.map(\.rect))")
+        let surfaces = [1, 0, 0, 2, 0, 0, 3]
+        for (mark, surface) in zip(marks, surfaces) { #expect(Self.near(mark.color, others[surface]), "\(mark) on \(surface)") }
+        // The reader on each in turn: the mark is stronger, the page's dark bubble and inline code take black letters on it.
+        for (nth, (item, of)) in [("u", 0), ("a", 0), ("a", 2), ("call", 0)].enumerated() {
+            view.setFind(Self.find("maple", in: item, nth: of, step: "s\(nth)", colors: colors))
+            let surface = [1, 0, 2, 3][nth], drawn = Self.draw(view, at: 200 + Double(nth))
+            let black = dark && (surface == 1 || surface == 2)
+            #expect(drawn.marks.filter { Self.near($0.color, currents[surface]) }.count == 1, "\(item) \(of): \(drawn.marks.map(\.color))")
+            let own = drawn.letters.filter { $0.color.w == 0.99 }
+            #expect(own.count == 5 && own.allSatisfy { Self.near($0.color, black ? 0x000000 : 0xFFFFFF) }, "\(item) \(of): \(own.map(\.color))")
+        }
+    }
+
     /// Letters match whatever their case, a match at a time, and across a line's end each line has its part.
     @Test func matchesAreFoundAsThePageFindsThem() throws {
         let view = try Self.view([Self.text("a", "OAKOAK \u{130}stanbul " + String(repeating: "winter barley oats rye ", count: 40))]), finder = view.surface.finder
@@ -115,8 +148,8 @@ struct FindTests {
 
     // MARK: Going there
 
-    /// A new match goes a third of the way down the view and the view stays; one that is whole in view moves nothing. Then the
-    /// reader's own scroll is theirs.
+    /// A match far down its row goes a third of the way down the view and the view stays there for the next one on the line. Then
+    /// the reader's own scroll is theirs.
     @Test func theViewGoesToTheMatch() throws {
         let view = try Self.view([Self.text("a", Self.filler + "The oak is here, and the oak again.\n\n" + Self.filler)]), viewport = view.surface.viewport
         #expect(viewport.followsBottom)
@@ -136,6 +169,31 @@ struct FindTests {
         #expect(Self.draw(view, at: 101).marks.count == 2)
     }
 
+    /// The page puts the row that holds the match a third of the way down its whole height, its composer's included, not the match
+    /// itself, under the room it keeps over a chat's first row (React: 340 of 924). A row that is not whole in view moves even with
+    /// its match in sight, as opening Find does in a long reply; one that is whole in view stays.
+    @Test func theViewGoesToTheMatchsRow() throws {
+        let view = try Self.view([Self.text("a", Self.filler), Self.text("b", "The oak is here.\n\n" + Self.filler),
+                                  Self.text("c", "One oak, then an oak."), Self.text("d", Self.filler)]), viewport = view.surface.viewport
+        viewport.setPageHeight(750)
+        view.setFind(Self.find("oak", in: "b"))
+        let mark = try #require(Self.draw(view).marks.first?.rect), third = 282.0, down = Double(mark.minY) - third
+        #expect(abs(Self.head(view, 1) - third) <= 1, "\(Self.head(view, 1))")
+        #expect(down > 0 && down < 5, "\(mark)")
+        viewport.scroll(by: 150)
+        view.setFind(Self.find("oak", in: "b", step: "2"))
+        _ = Self.draw(view, at: 101)
+        #expect(abs(Self.head(view, 1) - third) <= 1, "\(Self.head(view, 1))")
+        view.setFind(Self.find("oak", in: "c", step: "3"))
+        _ = Self.draw(view, at: 102)
+        #expect(abs(Self.head(view, 2) - third) <= 1, "\(Self.head(view, 2))")
+        viewport.scroll(by: -120)
+        let there = Self.offset(view)
+        view.setFind(Self.find("oak", in: "c", nth: 1, step: "4"))
+        _ = Self.draw(view, at: 103)
+        #expect(Self.offset(view) == there)
+    }
+
     /// What holds the match opens a moment after the step to it: the match is still brought into view, and stays there while rows
     /// over it grow, for a while. After that the rows are the reader's.
     @Test func theMatchStaysInViewWhileItsRowsOpen() throws {
@@ -148,7 +206,8 @@ struct FindTests {
         view.splice(1..<2, with: [PageLineTests.line("call", "Ran a check", open: true, text: "one\noak\nthree")])
         view.setFind(Self.find("oak", in: "call"))
         let mark = try #require(Self.draw(view, at: 103).marks.first?.rect)
-        #expect(abs(mark.minY - 200) <= 1, "\(mark)")
+        #expect(abs(Self.head(view, 1) - 232) <= 1, "\(Self.head(view, 1))")
+        #expect(mark.minY > 232 && mark.maxY <= 600, "\(mark)")
         // Rows come over it in the same moment.
         view.splice(0..<1, with: [Self.text("z", Self.filler), Self.text("a", Self.filler)])
         #expect(Self.draw(view, at: 103.1).marks.first.map { $0.rect.minY >= 0 && $0.rect.maxY <= 600 } == true)
@@ -166,7 +225,8 @@ struct FindTests {
         let mark = try #require(Self.draw(view).marks.first?.rect)
         let box = try #require(view.surface.document.heights.box("call")), top = box.top - Self.offset(view), bottom = box.bottom - Self.offset(view)
         #expect(box.offset > 0 && Double(mark.minY) > top && Double(mark.maxY) < bottom, "\(mark) in \(top)...\(bottom)")
-        #expect(abs(Double(mark.minY) - 200) <= 1)
+        // The box took the match into view: the view itself went to the row.
+        #expect(abs(Self.head(view, 1) - 232) <= 1, "\(Self.head(view, 1))")
     }
 
     /// A page finds more than draws (a link's address): the current match is then the last one drawn, and one in an item that is not

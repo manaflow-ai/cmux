@@ -73,7 +73,7 @@ extension TranscriptViewport {
     }
 
     /// Where item `item` ends in the page.
-    private func bottom(ofItem item: Int) -> Double {
+    func bottom(ofItem item: Int) -> Double {
         let end = document.itemRange(ofItem: item).upperBound
         return end < document.blockCount ? document.top(of: end) : document.totalHeight
     }

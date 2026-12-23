@@ -476,6 +476,13 @@ public final class TranscriptDocument {
         return blocks.isEmpty ? nil : presenter.foot(of: items[index], under: action, context: context(for: self.blocks[blocks.lowerBound]))
     }
 
+    /// Where what item `index` shows begins in the page, under the room over it (``TranscriptPresenter/head(of:context:)``).
+    func head(ofItem index: Int) -> Double {
+        let blocks = itemRange(ofItem: index)
+        guard !blocks.isEmpty else { return top(of: blocks.lowerBound) }
+        return top(of: blocks.lowerBound) + presenter.head(of: items[index], context: context(for: self.blocks[blocks.lowerBound]))
+    }
+
     /// The context block `index` is laid out in at `now`.
     private func context(of index: Int, now: Double) -> BlockLayoutContext {
         var context = context(for: blocks[index])

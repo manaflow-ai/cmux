@@ -87,7 +87,20 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     public func palette(dark: Bool) -> TranscriptPalette {
-        MacAgentPanePalette.palette(dark: dark, selection: dark ? selectionBase.dark : selectionBase.light)
+        MacAgentPanePalette.palette(dark: dark, selection: dark ? selectionBase.dark : selectionBase.light, theme: themes.withLock { $0[dark] })
+    }
+
+    /// The colours of the theme the pane's page has, one set for light and one for dark, once it told them.
+    private let themes = OSAllocatedUnfairLock<[Bool: MacPageColors]>(initialState: [:])
+
+    /// Whether they changed (the host then refreshes the palette).
+    @discardableResult
+    public func setColors(_ new: MacPageColors) -> Bool {
+        themes.withLock { themes in
+            guard themes[new.dark] != new else { return false }
+            themes[new.dark] = new
+            return true
+        }
     }
 
     /// The selection's fill for ends in these items and blocks, as the pane fits it to the surfaces under them: the
@@ -151,6 +164,16 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case (.line, .prose), (.prose, .line), (.card, .line), (.line, .card): return 16
         default: return 24
         }
+    }
+
+    /// The page's own room over its first row (RowFrame `THREAD_TOP`).
+    public var pageHead: Double { 32 }
+
+    public func head(of item: TranscriptItem, context: BlockLayoutContext) -> Double {
+        let title = MacAgentPaneMarks.split(item.title)
+        var plain = item
+        plain.title = title.title
+        return Double(gapAbove(plain, context)) + title.room
     }
 
     // MARK: Layout

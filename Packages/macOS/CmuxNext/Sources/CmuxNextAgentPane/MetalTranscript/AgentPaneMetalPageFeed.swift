@@ -26,6 +26,8 @@ actor AgentPaneMetalPageFeed {
         var sent = false
         /// The page's Find, with a change of it and with every whole list.
         var find: AgentPaneMetalPageBatch.Find?
+        /// The page's theme, when it told of another, and the one of the chat's last opening with its kept rows.
+        var colors: [MacPageColors] = []
         /// When it was made, off the main thread.
         var made = Date()
     }
@@ -43,6 +45,8 @@ actor AgentPaneMetalPageFeed {
     private var sent = false
     /// The page's Find in ``list``, and whether the view was not told of it yet.
     private var find = AgentPaneMetalPageBatch.Find.closed, finds = false
+    /// The page's colours the view was not told of yet.
+    private var colors: [MacPageColors] = []
 
     /// `pictures`: takes the ones the page was asked for, whatever list the view draws.
     init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void,
@@ -64,6 +68,7 @@ actor AgentPaneMetalPageFeed {
         if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
         if batch.g != list.number || batch.s != list.session { (given, find) = (false, .closed) }
         if let new = batch.find { (find, finds) = (new, true) }
+        if let new = batch.colors { colors.append(new); snapshots.wear(new) }
         if batch.s != list.session { wanted = nil; sent = false }
         if batch.sent == true { sent = true; wanted = nil }
         switch list.take(batch) {
@@ -71,7 +76,7 @@ actor AgentPaneMetalPageFeed {
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty || sent || finds { send(.ops(ops), rows: rows) }
+                if !ops.isEmpty || sent || finds || !colors.isEmpty { send(.ops(ops), rows: rows) }
             } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
@@ -92,6 +97,7 @@ actor AgentPaneMetalPageFeed {
         // The page's rows may have come while the file was read.
         if list.draws, AgentPaneMetalPageBatch.shows(list.session, session: session) { return giveWhole() }
         show(kept, of: session)
+        colors = snapshots.colors
         giveWhole()
     }
 
@@ -138,8 +144,8 @@ actor AgentPaneMetalPageFeed {
             for case .leaves(_, let change) in ops { icons.formUnion(MacAgentPaneMarks.packIcons(in: change.text)) }
         }
         apply(Update(session: list.session, number: list.number, change: change, icons: icons,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil))
-        (sent, finds) = (false, false)
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil, colors: colors))
+        (sent, finds, colors) = (false, false, [])
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {

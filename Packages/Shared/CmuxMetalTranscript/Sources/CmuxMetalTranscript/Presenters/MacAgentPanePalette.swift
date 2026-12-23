@@ -50,13 +50,29 @@ enum MacColor: UInt8, CaseIterable {
     var index: ColorIndex { rawValue }
 }
 
+/// The theme's colours as the agent page resolved them (webviews metalRows/colors.ts), by what each is for: the names of `MacColor`,
+/// `page` and `selection`, each red, green and blue to 255 and the alpha to 1. What it leaves out keeps the default themes' colour.
+public struct MacPageColors: Codable, Equatable, Sendable {
+    public var dark: Bool
+    public var roles: [String: [Double]]
+
+    public init(dark: Bool, roles: [String: [Double]]) {
+        self.dark = dark
+        self.roles = roles
+    }
+
+    subscript(role: String) -> RGBA? {
+        guard let color = roles[role], color.count == 4 else { return nil }
+        return RGBA(Float(color[0] / 255), Float(color[1] / 255), Float(color[2] / 255), Float(color[3]))
+    }
+}
+
 enum MacAgentPanePalette {
-    static func palette(dark: Bool, selection base: RGBA) -> TranscriptPalette {
+    static func palette(dark: Bool, selection base: RGBA, theme: MacPageColors? = nil) -> TranscriptPalette {
         let page = dark ? RGBA(hex: 0x1E1E1E) : RGBA(hex: 0xFEFFFF)
         var colors = [RGBA](repeating: RGBA(1, 0, 1), count: (MacColor.allCases.map { Int($0.rawValue) }.max() ?? 255) + 1)
         colors[Int(ColorRole.background.rawValue)] = page
         colors[Int(ColorRole.scrollIndicator.rawValue)] = dark ? RGBA(1, 1, 1, 0.38) : RGBA(0, 0, 0, 0.38)
-        colors[Int(ColorRole.imageFill.rawValue)] = dark ? RGBA(hex: 0x272727) : RGBA(hex: 0xF4F5F5)
         let table: [MacColor: UInt32] = dark ? [
             .text: 0xFFFFFF, .muted: 0xAAAAAA, .activity: 0xA1A1A1, .inlineCodeBackground: 0x303030, .card: 0x272727,
             .cardRing: 0x3D3D3D, .codeText: 0xE9E9E9, .codeActions: 0xCECECE, .bubble: 0x3E3E3E, .link: 0x53A0FF,
@@ -108,18 +124,26 @@ enum MacAgentPanePalette {
             colors[Int(MacColor.tone0.rawValue) + n] = RGBA(hex: mix(16) << 16 | mix(8) << 8 | mix(0))
         }
         colors[Int(MacColor.mediaOutline.rawValue)] = dark ? RGBA(1, 1, 1, 0.12) : RGBA(0, 0, 0, 0.12)
+        // The theme's own, over the default ones above.
+        var background = page
+        if let theme {
+            for color in MacColor.allCases { if let own = theme[String(describing: color)] { colors[Int(color.rawValue)] = own } }
+            if let own = theme["page"] { background = RGBA(own.r, own.g, own.b) }
+            colors[Int(ColorRole.background.rawValue)] = background
+        }
+        colors[Int(ColorRole.imageFill.rawValue)] = colors[Int(MacColor.card.rawValue)]
+        colors[Int(ColorRole.text.rawValue)] = colors[Int(MacColor.text.rawValue)]
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
-        let surfaces: [MacAgentPaneSelection.RGB] = [table[.bubble], table[.card]].map { MacAgentPaneSelection.rgb($0 ?? 0) }
-        let pageRGB = MacAgentPaneSelection.RGB(r: Double(page.r), g: Double(page.g), b: Double(page.b))
-        let ink = MacAgentPaneSelection.rgb(table[.text] ?? 0)
-        let baseRGB = MacAgentPaneSelection.RGB(r: Double(base.r), g: Double(base.g), b: Double(base.b))
+        let rgb = { (color: RGBA) in MacAgentPaneSelection.RGB(r: Double(color.r), g: Double(color.g), b: Double(color.b)) }
+        let surfaces = [MacColor.bubble, .card].map { rgb(colors[Int($0.rawValue)]) }, pageRGB = rgb(background)
+        let base = theme?["selection"] ?? base, ink = rgb(colors[Int(MacColor.text.rawValue)]), baseRGB = rgb(base)
         for set in 1...7 {
             let under = [pageRGB, surfaces[0], surfaces[1]].enumerated().filter { set & (1 << $0.offset) != 0 }.map(\.element)
             let fill = MacAgentPaneSelection.rgba(MacAgentPaneSelection.fit(base: baseRGB, alpha: Double(base.a),
                                                                             surfaces: under, ink: ink))
             colors[Int(selectionIndex(set))] = fill
         }
-        return TranscriptPalette(colors: colors, background: page)
+        return TranscriptPalette(colors: colors, background: background)
     }
 
     /// What a reply's words have around them, each a share of an ink (chips.css, startedSessions.css, conversation.css).

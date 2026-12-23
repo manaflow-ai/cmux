@@ -82,11 +82,16 @@ public final class TranscriptFinder {
         return found
     }
 
-    private func look() -> (block: Int, range: Range<Int>)? {
+    /// The items of the transcript row the current match is in, once they are there: what the row opens to may not be yet.
+    public var row: ClosedRange<Int>? {
         guard !needle.isEmpty, let current = find?.current, let first = document.items.firstIndex(where: { $0.id == current.first }) else { return nil }
-        let last = current.last == current.first ? first : document.items[first...].firstIndex { $0.id == current.last } ?? first
+        return first...(current.last == current.first ? first : document.items[first...].firstIndex { $0.id == current.last } ?? first)
+    }
+
+    private func look() -> (block: Int, range: Range<Int>)? {
+        guard let current = find?.current, let row else { return nil }
         var left = max(0, current.nth), latest: (block: Int, range: Range<Int>)?
-        for block in document.itemRange(ofItem: first).lowerBound..<document.itemRange(ofItem: last).upperBound {
+        for block in document.itemRange(ofItem: row.lowerBound).lowerBound..<document.itemRange(ofItem: row.upperBound).upperBound {
             for range in ranges(in: block) {
                 latest = (block, range)
                 if left == 0 { return latest }
