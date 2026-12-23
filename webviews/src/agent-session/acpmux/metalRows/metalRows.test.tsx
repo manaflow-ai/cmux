@@ -12,6 +12,7 @@ import {
 import { call, diff } from "../../../../test/support/metalCalls";
 import { answersAlone, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
 import { RunInBackgroundContext } from "../conversation/runInBackground";
+import { translate } from "../i18n";
 import type { MetalBatch, MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
@@ -491,6 +492,41 @@ test("an opened call has a card of its arguments and one of what came back, whoe
     open = undefined;
   }
   expect(copied).toEqual([1, 2].flatMap(() => ["Dry until Friday.\nThen rain.", "Dry until Friday."]));
+});
+
+test("the lines at an opened server call's cards say which they are, and Raw opens to the call as it came", async () => {
+  const b = new SimBuilder("served", "a server's call").prompt("Will it rain?");
+  const tool = "mcp__weather__forecast";
+  const first = { title: tool, kind: "other", rawInput: { bed: "north" }, _meta: { claude: { tool } } };
+  call(b, "ask", first, says("Dry until Friday."));
+  const scenario = b.say("Rain on Friday.").turnEnd().build();
+  for (const markdown of [false, true]) {
+    const pane = await chat(scenario, { markdown });
+    await pane.at(lastStep(scenario));
+    await openAll(pane);
+    const cards = () => {
+      const { rows } = pane.app;
+      const reply = rows.filter((row) => row.k === "text").at(-1)!;
+      const name = rows.findIndex((row) => row.look === "name");
+      return rows.slice(name, rows.indexOf(reply));
+    };
+    const kinds = () => cards().map((row) => row.k);
+    expect(kinds()).toEqual(["note", "field", "result", "note"]);
+    const [name, , , raw] = cards();
+    expect(name).toMatchObject({ k: "note", label: tool });
+    expect(name!.toggle).toBeUndefined();
+    expect(raw).toMatchObject({ look: "raw", icon: "code", label: translate("subsession.raw") });
+    expect(raw!.open).toBeUndefined();
+    await pane.press(raw!.id, raw!.toggle);
+    expect(kinds()).toEqual(["note", "field", "result", "note", "text"]);
+    expect(cards()[3]).toMatchObject({ id: raw!.id, look: "raw", open: true });
+    expect(cards()[4]!.text).toStartWith(`\`${tool}\`\n\n**${translate("tools.mcp.request")}**\n\n\`\`\`\n`);
+    await pane.press(raw!.id, raw!.toggle);
+    expect(kinds()).toEqual(["note", "field", "result", "note"]);
+    expect(cards()[3]!.open).toBeUndefined();
+    await pane.close();
+    open = undefined;
+  }
 });
 
 test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {

@@ -19,6 +19,12 @@ const SKIPPED = "[aria-hidden='true'], [inert], [hidden], svg, .cv-tool-error, .
 
 const LOOKS = ["value", "tree", "markdown"] as const;
 
+/** The lines of an opened server call (McpCallRows.tsx) that are drawn as no other `note` is. */
+const NOTES = {
+  name: ".cv-tool-detail .cv-mcp-call__name",
+  raw: ".cv-cmux-exec__raw .cv-subsession__toggle",
+} as const;
+
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 
 export const pressables = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(PRESSABLE)];
@@ -164,9 +170,12 @@ class Reader {
     const label = words(node);
     if (!label) return;
     const press = node.matches(PRESSABLE) ? this.action(node) : undefined;
+    const look = (["name", "raw"] as const).find((one) => node.matches(NOTES[one]));
     this.add({
       k: "note",
       label,
+      ...(look && { look }),
+      ...(look === "raw" && { icon: icon(node) }),
       ...(press && { toggle: press }),
       ...(press && isOpen(node) && { open: true as const }),
     });

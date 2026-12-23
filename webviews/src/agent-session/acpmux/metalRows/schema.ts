@@ -115,8 +115,10 @@ export type MetalRow = {
   /**
    * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
    * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
+   * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
+   * the call as it came, a `text`.
    */
-  look?: "prose" | "value" | "tree" | "markdown";
+  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw";
   /**
    * Whether an opened card (a `diff`, a shell card, a call's output) wraps its long lines now. With it the card has
    * a Wrap lines button, action `wrap`, which flips every card of its kind; without, none, and its lines wrap.
