@@ -22,7 +22,7 @@ struct AgentPaneMetalPictures {
             let url: String?
             if src.hasPrefix("data:") { url = src } else { url = await Self.address(pane.model.loadReplyImage(src, auto: !clicked)) }
             guard let url, let picture = await Self.decode(url) else { return }
-            view?.surface.setPicture(picture.image, size: picture.size, for: src)
+            view?.surface.setPicture(picture.pixels, size: picture.size, for: src)
             view?.setNeedsRedraw()
         }
     }
@@ -33,7 +33,7 @@ struct AgentPaneMetalPictures {
         Task { [weak view = view] in
             for picture in sent {
                 guard let url = picture.data, let made = await Self.decode(url) else { continue }
-                view?.surface.setPicture(made.image, size: CGSize(width: picture.w, height: picture.h), for: RichPicture.sent(picture.id))
+                view?.surface.setPicture(made.pixels, size: CGSize(width: picture.w, height: picture.h), for: RichPicture.sent(picture.id))
                 view?.setNeedsRedraw()
             }
         }
@@ -46,7 +46,7 @@ struct AgentPaneMetalPictures {
 
     /// The picture in a data URL, no larger than it draws, and its own size.
     @concurrent
-    nonisolated static func decode(_ url: String) async -> (image: CGImage, size: CGSize)? {
+    nonisolated static func decode(_ url: String) async -> (pixels: TranscriptPixels, size: CGSize)? {
         guard let comma = url.firstIndex(of: ","), url[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: String(url[url.index(after: comma)...])) else { return nil }
         // ImageIO reads no SVG (the host sends one without its scripts and links).
         if url.hasPrefix("data:image/svg+xml") { return drawing(data) }
@@ -56,14 +56,14 @@ struct AgentPaneMetalPictures {
               width * height <= Double(AgentPaneReplyImages.maximumPixels) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: mostPixels]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), let pixels = TranscriptPixels(image) else { return nil }
         // A photo's own turn (EXIF 5 to 8 lie on their side), as a browser's natural size has it.
         let turned = (facts[kCGImagePropertyOrientation] as? Int).map { $0 >= 5 } ?? false
-        return (image, turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height))
+        return (pixels, turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height))
     }
 
     /// An SVG drawn at 2x, no larger than any picture here.
-    private nonisolated static func drawing(_ data: Data) -> (image: CGImage, size: CGSize)? {
+    private nonisolated static func drawing(_ data: Data) -> (pixels: TranscriptPixels, size: CGSize)? {
         guard let drawing = NSImage(data: data), drawing.size.width > 0, drawing.size.height > 0 else { return nil }
         let size = drawing.size, scale = min(2, CGFloat(mostPixels) / max(size.width, size.height))
         guard let context = CGContext(data: nil, width: max(1, Int(size.width * scale)), height: max(1, Int(size.height * scale)), bitsPerComponent: 8,
@@ -72,7 +72,7 @@ struct AgentPaneMetalPictures {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         drawing.draw(in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
         NSGraphicsContext.restoreGraphicsState()
-        return context.makeImage().map { ($0, size) }
+        return context.makeImage().flatMap(TranscriptPixels.init).map { ($0, size) }
     }
 }
 #endif

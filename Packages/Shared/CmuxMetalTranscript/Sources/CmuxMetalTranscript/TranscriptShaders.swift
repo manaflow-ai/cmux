@@ -124,7 +124,7 @@ enum TranscriptShaders {
 
     float4 quad_ink(Fragment in, texture2d<float> mono, texture2d<float> colorAtlas, texture2d<float> image) {
         constexpr sampler nearest(coord::pixel, filter::nearest);
-        constexpr sampler linear(coord::normalized, filter::linear);
+        constexpr sampler linear(coord::normalized, filter::linear, mip_filter::nearest);
         float4 c = in.color;
         switch (in.kind) {
         case 0: {
@@ -156,7 +156,11 @@ enum TranscriptShaders {
             // An image's uv is the normalized part of the texture it shows (a crop that keeps its aspect); zero
             // means all of it.
             float2 st = in.size.x > 0 && in.size.y > 0 ? in.local / in.size : float2(0);
-            float4 texel = image.sample(linear, (in.uvSpan > 0) ? in.uv : st);
+            float2 at = (in.uvSpan > 0) ? in.uv : st;
+            // One shown smaller is drawn from the smallest of its copies that is not smaller than it shows, as a browser's is.
+            float2 texels = at * float2(image.get_width(), image.get_height());
+            float step = max(length(dfdx(texels)), length(dfdy(texels)));
+            float4 texel = image.sample(linear, at, level(floor(log2(max(step, 1.0)) + 0.01)));
             return texel * coverage;
         }
         }

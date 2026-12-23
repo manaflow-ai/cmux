@@ -71,7 +71,7 @@ extension AgentPaneMetalSide {
     }
 
     private func setImage(_ base64: String, _ id: String) {
-        guard let data = Data(base64Encoded: base64), let image = NSBitmapImageRep(data: data)?.cgImage else { return }
+        guard let data = Data(base64Encoded: base64), let image = NSBitmapImageRep(data: data)?.cgImage.flatMap(TranscriptPixels.init) else { return }
         imagesSet.insert(id)
         view.surface.setImage(image, forItemID: id)
         view.setNeedsRedraw()

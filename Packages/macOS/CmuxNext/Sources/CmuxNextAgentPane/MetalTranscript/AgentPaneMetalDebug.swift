@@ -76,7 +76,7 @@ public final class AgentPaneMetalDebug {
             let mapped = AgentPaneMetalInject.pictureRows(items)
             screen.view.setItems(mapped.items)
             for image in mapped.images {
-                guard let data = Data(base64Encoded: image.base64), let picture = NSBitmapImageRep(data: data)?.cgImage else { continue }
+                guard let data = Data(base64Encoded: image.base64), let picture = NSBitmapImageRep(data: data)?.cgImage.flatMap(TranscriptPixels.init) else { continue }
                 screen.view.surface.setImage(picture, forItemID: image.id)
             }
             if params["stream"]?.boolValue == true { Self.startStream(screen.view) }

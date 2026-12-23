@@ -150,16 +150,16 @@ public final class TranscriptSurface {
         for src in near where !renderer.hasPicture(src) && askedPictures.insert(src).inserted { onPicture(src) }
     }
 
-    /// Picture `src`, `size` large by itself, drawn as `image`; nil: it did not load, and is not asked for again.
-    public func setPicture(_ image: CGImage?, size: CGSize, for src: String) {
-        guard let image else { return }
-        renderer.setPicture(image, for: src)
+    /// Picture `src`, `size` large by itself, drawn as `picture`; nil: it did not load, and is not asked for again.
+    public func setPicture(_ picture: TranscriptPixels?, size: CGSize, for src: String) {
+        guard let picture else { return }
+        renderer.setPicture(picture, for: src)
         askedPictures.remove(src)
         document.setPicture(src, size: size)
         needsDraw = true
     }
 
-    public func setImage(_ image: CGImage?, forItemID id: String) {
+    public func setImage(_ image: TranscriptPixels?, forItemID id: String) {
         renderer.setImage(image, for: id)
         needsDraw = true
     }

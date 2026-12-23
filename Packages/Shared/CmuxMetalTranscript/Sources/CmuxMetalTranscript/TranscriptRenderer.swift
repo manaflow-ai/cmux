@@ -1,7 +1,6 @@
 import CmuxMetalTranscriptCore
 import CoreGraphics
 import Metal
-import MetalKit
 import QuartzCore
 import simd
 
@@ -46,10 +45,9 @@ final class TranscriptRenderer {
     /// The frame's boxes: a quad's kind carries its place here from bit 8 on. The first is no box.
     private(set) var bands = [QuadBand()]
     private let emptyTexture: MTLTexture
-    private let textureLoader: MTKTextureLoader
     private var imageTextures: [String: MTLTexture] = [:]
     /// A reply's pictures, by their source.
-    private var pictures: [String: MTLTexture] = [:]
+    private(set) var pictures: [String: MTLTexture] = [:]
 
     /// The normalized part of `texture` that fills `frame` keeping its aspect, centered (CSS `object-fit: cover`).
     static func coverCrop(texture: MTLTexture, frame: CGRect) -> SIMD4<Float> {
@@ -102,12 +100,13 @@ final class TranscriptRenderer {
               let emptyTexture = device.makeTexture(descriptor: emptyDescriptor) else { return nil }
         self.atlas = atlas
         self.emptyTexture = emptyTexture
-        textureLoader = MTKTextureLoader(device: device)
     }
 
     func configure(_ layer: CAMetalLayer) {
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
+        // Else a wide-gamut screen takes the numbers for its own, and every colour comes out stronger than a browser's.
+        layer.colorspace = TranscriptPixels.space
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
@@ -117,14 +116,9 @@ final class TranscriptRenderer {
     }
 
     /// Images by item id (the host's loader); a missing one draws as its placeholder.
-    func setImage(_ image: CGImage?, for id: String) {
-        guard let image else { imageTextures[id] = nil; return }
-        imageTextures[id] = try? textureLoader.newTexture(cgImage: image, options: [.SRGB: false])
-    }
+    func setImage(_ image: TranscriptPixels?, for id: String) { imageTextures[id] = image?.texture(on: queue) }
 
-    func setPicture(_ image: CGImage, for src: String) {
-        pictures[src] = try? textureLoader.newTexture(cgImage: image, options: [.SRGB: false])
-    }
+    func setPicture(_ picture: TranscriptPixels, for src: String) { pictures[src] = picture.texture(on: queue) }
 
     func hasPicture(_ src: String) -> Bool { pictures[src] != nil }
 

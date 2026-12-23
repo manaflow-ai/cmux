@@ -2,7 +2,9 @@
 import AppKit
 @testable import CmuxMetalTranscript
 @testable import CmuxMetalTranscriptCore
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 
 /// A reply's pictures as the page draws them (Markdown.tsx `Thumbs`, chips.css `.cv-thumb`). aed5b5f1 drew each as its name.
 @MainActor @Suite("Pictures in a reply")
@@ -20,10 +22,10 @@ struct ReplyPictureTests {
         return view
     }
 
-    static func picture(_ width: Int, _ height: Int) throws -> CGImage {
+    static func picture(_ width: Int, _ height: Int) throws -> TranscriptPixels {
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        return try #require(context.makeImage())
+        return try #require(TranscriptPixels(try #require(context.makeImage())))
     }
 
     static func placed(_ view: MetalTranscriptNSView) -> [PlacedPicture] {
@@ -86,6 +88,32 @@ struct ReplyPictureTests {
         viewport.setOffset(viewport.offset + 480, byReader: true)
         let after = try #require(viewport.frame().blocks.first { $0.index == before.index })
         #expect(abs(after.y - before.y) < 1)
+    }
+
+    /// A picture keeps its colours, on every screen. ImageIO's thumbnails have alpha first in memory, and 65217beb read them as
+    /// blue first: a green leaf (#4CA05A) drew pink. And its layer said no colour space, so a wide-gamut screen drew every
+    /// colour stronger than the page's.
+    @Test func aPictureKeepsItsColours() throws {
+        let context = try #require(CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: TranscriptPixels.space,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(try #require(CGColor(colorSpace: TranscriptPixels.space, components: [76 / 255, 160 / 255, 90 / 255, 1])))
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 40))
+        let file = NSMutableData()
+        let writer = try #require(CGImageDestinationCreateWithData(file, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(writer))
+        let source = try #require(CGImageSourceCreateWithData(file, nil))
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true] as CFDictionary
+        let thumbnail = try #require(CGImageSourceCreateThumbnailAtIndex(source, 0, options))
+
+        let view = try Self.view(#"[{"b":"i","items":[{"src":"leaf.png","alt":""}]}]"#)
+        view.surface.setPicture(TranscriptPixels(thumbnail), size: CGSize(width: 64, height: 40), for: "leaf.png")
+        let texture = try #require(view.surface.renderer.pictures["leaf.png"])
+        var pixel = [UInt8](repeating: 0, count: 4)
+        texture.getBytes(&pixel, bytesPerRow: 4, from: MTLRegionMake2D(30, 20, 1, 1), mipmapLevel: 0)
+        #expect(texture.pixelFormat == .bgra8Unorm && pixel == [90, 160, 76, 255])
+        let layer = try #require(view.layer as? CAMetalLayer)
+        #expect(layer.colorspace?.name == CGColorSpace.sRGB)
     }
 
     /// One that will not show says so, and its button sends the page's own action.
