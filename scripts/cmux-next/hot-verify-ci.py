@@ -435,7 +435,21 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     url = {rel: raw_url(repo, pr, media_name(head, rel)) for rel in look_media(out) if media_name(head, rel) in names}
     hw = receipt.get("host_world") if isinstance(receipt.get("host_world"), dict) else {}
     is_warm_web = receipt.get("backend") == "warm-web-daemon" or hw.get("backend") == "warm-web-daemon"
-    if is_warm_web:
+    is_swift_math = receipt.get("backend") == "swift-math-proof"
+    if is_swift_math:
+        mp = receipt.get("math_proof") if isinstance(receipt.get("math_proof"), dict) else {}
+        probes_txt = ", ".join(str(p) for p in (receipt.get("probes") or []) if p) or "swift-math"
+        checked = int(mp.get("checked") or 0)
+        failed = int(mp.get("failed") or 0)
+        passed = max(0, checked - failed)
+        status_word = "PASS" if mp.get("passed") is True and not receipt.get("errors") else "FAIL"
+        lines = [marker,
+                 f"**First look: app (swift-math-proof)** · Tier 0/1 offscreen render + math proof · layers: {layers.replace(',', ', ')}",
+                 "",
+                 f"- Tested version: PR head `{head}`",
+                 f"- Probes: `{probes_txt}` ({passed}/{checked} invariants passed, verdict: **{status_word}**; no macOS display pool required)",
+                 ""]
+    elif is_warm_web:
         suites_txt = ", ".join(str(s) for s in (hw.get("suites") or []) if s) or str(hw.get("suite") or "web")
         lines = [marker,
                  f"**First look: web (warm-web-daemon)** · direct before/after webview proof · layers: {layers.replace(',', ', ')}",

@@ -57,18 +57,79 @@ class PackWebviewsChunksTests(unittest.TestCase):
     def test_packs_root_pane_assets_and_keeps_other_root_files_raw(self) -> None:
         pane_js = b"export const row = { id: 1 };\n" * 4000
         pane_css = b".pane{color:red}\n" * 4000
+        pane_copy_css = b".copy{color:blue}\n" * 4000
+        worker_js = b"self.onmessage = () => {};\n" * 4000
+        main_mjs = b"export const boot = 1;\n" * 4000
         (self.app / "pane.js").write_bytes(pane_js)
         (self.app / "pane.css").write_bytes(pane_css)
+        (self.app / "pane-copy.css").write_bytes(pane_copy_css)
+        (self.app / "highlight-worker.js").write_bytes(worker_js)
+        (self.app / "main.mjs").write_bytes(main_mjs)
         (self.app / "index.html").write_bytes(b"<html>" + b" " * 100_000)
+        (self.app / "chat-snapshot.js").write_bytes(b"window.snap=1;\n" * 2000)
 
         done = self.pack.pack_folder(self.app)
 
-        self.assertEqual(sorted(item[0] for item in done), ["pane.css", "pane.js"])
+        self.assertEqual(
+            sorted(item[0] for item in done),
+            ["highlight-worker.js", "main.mjs", "pane-copy.css", "pane.css", "pane.js"],
+        )
         self.assertEqual(zlib.decompress((self.app / "pane.js.deflate").read_bytes(), -15), pane_js)
         self.assertEqual(zlib.decompress((self.app / "pane.css.deflate").read_bytes(), -15), pane_css)
-        self.assertFalse((self.app / "pane.js").exists())
-        self.assertFalse((self.app / "pane.css").exists())
+        self.assertEqual(zlib.decompress((self.app / "pane-copy.css.deflate").read_bytes(), -15), pane_copy_css)
+        self.assertEqual(zlib.decompress((self.app / "highlight-worker.js.deflate").read_bytes(), -15), worker_js)
+        self.assertEqual(zlib.decompress((self.app / "main.mjs.deflate").read_bytes(), -15), main_mjs)
+        for packed_name in ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs"):
+            self.assertFalse((self.app / packed_name).exists())
         self.assertTrue((self.app / "index.html").exists())
+        self.assertTrue((self.app / "chat-snapshot.js").exists())
+
+    def test_packs_assets_and_locale_dirs_while_leaving_fonts_and_page_docs_raw(self) -> None:
+        (self.app / "assets").mkdir()
+        (self.app / "locales").mkdir()
+        (self.app / "settings" / "locales").mkdir(parents=True)
+        (self.app / "home-channels" / "pane-locales").mkdir(parents=True)
+        (self.app / "__shared").mkdir()
+
+        view_css = b".view{display:grid}\n" * 4000
+        en_js = b"window.__strings={a:1};\n" * 4000
+        settings_en = b"window.__settings={a:1};\n" * 4000
+        pane_en = b"window.__pane={a:1};\n" * 4000
+        (self.app / "assets" / "view.css").write_bytes(view_css)
+        (self.app / "assets" / "codicon.ttf").write_bytes(b"\x00" * 100_000)
+        (self.app / "locales" / "en.js").write_bytes(en_js)
+        (self.app / "locales" / "loader.js").write_bytes(b"export {};\n")
+        (self.app / "settings" / "locales" / "en.js").write_bytes(settings_en)
+        (self.app / "settings" / "index.html").write_bytes(b"<html>" + b" " * 100_000)
+        (self.app / "home-channels" / "pane-locales" / "en.js").write_bytes(pane_en)
+        (self.app / "__shared" / "page-base.css").write_bytes(b".base{margin:0}\n" * 4000)
+
+        done = self.pack.pack_folder(self.app)
+
+        self.assertEqual(
+            sorted(item[0] for item in done),
+            [
+                "assets/view.css",
+                "home-channels/pane-locales/en.js",
+                "locales/en.js",
+                "settings/locales/en.js",
+            ],
+        )
+        self.assertEqual(zlib.decompress((self.app / "assets" / "view.css.deflate").read_bytes(), -15), view_css)
+        self.assertEqual(zlib.decompress((self.app / "locales" / "en.js.deflate").read_bytes(), -15), en_js)
+        self.assertEqual(
+            zlib.decompress((self.app / "settings" / "locales" / "en.js.deflate").read_bytes(), -15),
+            settings_en,
+        )
+        self.assertEqual(
+            zlib.decompress((self.app / "home-channels" / "pane-locales" / "en.js.deflate").read_bytes(), -15),
+            pane_en,
+        )
+        # Fonts, tiny 1-block loaders, HTML docs, and __shared/page-base.css stay raw.
+        self.assertTrue((self.app / "assets" / "codicon.ttf").exists())
+        self.assertTrue((self.app / "locales" / "loader.js").exists())
+        self.assertTrue((self.app / "settings" / "index.html").exists())
+        self.assertTrue((self.app / "__shared" / "page-base.css").exists())
 
     def test_second_run_packs_a_fresh_raw_copy_and_drops_a_stale_one(self) -> None:
         first = b"export const v = 1;\n" * 2000

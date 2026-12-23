@@ -563,19 +563,22 @@ export function NewTabScreen(props: Props) {
     () => undefined,
   );
   const [heldReady, setHeldReady] = useState<string>();
-  /// A place was picked on this page (machine, folder, New project, run mode): the last pick's machine
-  /// (`startMachine`) no longer replaces it, even if acpmux lists that machine later.
+  /// A place was picked on this page (machine, folder, New project, run mode): the last pick's or
+  /// daemon default's machine (`startMachine`) no longer replaces it, even if acpmux updates later.
   const placePicked = useRef(false);
+  const appliedStartMachine = useRef<string | undefined>(undefined);
   const pickPeerForCloud = (peer: string | undefined) =>
     props.onCloudMachinePicked?.(undefined, peer && snapshot.peerKinds?.[peer] === "ssh" ? null : peer);
   const pickInitialPeerForCloud = useEffectEvent(pickPeerForCloud);
   // A split from a chat starts where that chat runs (`startAs`), not on the last pick's machine.
   const startsAsPlaced = props.startAs?.place !== undefined;
   useEffect(() => {
-    if (!props.startMachine || placePicked.current || startsAsPlaced) return;
-    placePicked.current = true;
-    setMachine({ peer: props.startMachine });
-    pickInitialPeerForCloud(props.startMachine);
+    if (placePicked.current || startsAsPlaced) return;
+    const next = props.startMachine;
+    if (next === appliedStartMachine.current) return;
+    appliedStartMachine.current = next;
+    setMachine(next ? { peer: next } : undefined);
+    pickInitialPeerForCloud(next);
   }, [props.startMachine, startsAsPlaced]);
   const folderless = !props.cwd || props.cwd === home || isAgentHome(props.cwd);
   // A temporary folder (tab beside a scratch chat or terminal in /tmp, also proposed as start folder)

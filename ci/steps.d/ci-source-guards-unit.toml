@@ -1,0 +1,32 @@
+# cmux-next-tooling-tests-batch.yml (tooling-tests) source-guard unit suites:
+# runs test_ci_check_huge_files.py and test_ci_check_test_struct_literals.py
+# directly in the step-table linux job and land gates.
+[step.ci-source-guards-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites using isolated temp git repos; never reads the PR git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "CI huge-file and test-struct-literal guard unit tests"
+about = "run check_huge_files and check_test_struct_literals unit suites from cmux-next-tooling-tests-batch.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-source-guards-unit.toml",
+  "scripts/ci/check_huge_files.py",
+  "scripts/ci/check_test_struct_literals.py",
+  "scripts/ci/cmux_next_fast_gates.py",
+  "tests/git_fixture_env.py",
+  "tests/test_ci_check_huge_files.py",
+  "tests/test_ci_check_test_struct_literals.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_ci_check_huge_files.py
+python3 tests/test_ci_check_test_struct_literals.py
+'''
