@@ -387,6 +387,25 @@ fn w3h_resume_reruns_the_recorded_launcher_with_the_harness_session_and_takes_th
     assert_eq!(closed[0]["tab"], "tab_a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0");
 }
 
+#[test]
+fn w3h_throng_resume_recovers_only_explicit_session_ids() {
+    let mut launch = Launch {
+        shell: "/bin/sh".into(),
+        launcher: "/usr/local/bin/throng".into(),
+        args: strings(&["--resume", SESSION]),
+    };
+    assert_eq!(launch.throng_session_id(), Some(SESSION));
+    for args in [vec!["--resume"], vec!["--resume", "--yes"], vec!["-p", "--resume", SESSION]] {
+        launch.args = strings(&args);
+        assert_eq!(launch.throng_session_id(), None);
+    }
+    launch.args = strings(&["--resume", SESSION]);
+    for other in ["claude", "echo throng", "echo foo; /bin/throng"] {
+        launch.launcher = other.into();
+        assert_eq!(launch.throng_session_id(), None);
+    }
+}
+
 /// An agent that quit (its hooks reported the session's end) has no agent
 /// record left; resume reads the session id the daemon kept on the terminal.
 #[test]
@@ -420,6 +439,41 @@ fn w3h_resume_reads_the_session_id_kept_on_the_terminal_after_the_session_ended(
     assert_eq!(
         runs[0]["argv"],
         json!(["/bin/zsh", "-lc", "sr2 claude \"$@\"", "cmux-agent", "--resume", SESSION])
+    );
+}
+
+#[test]
+fn w3h_resume_relaunches_throng_with_the_explicit_id_when_hooks_are_absent() {
+    let original = Launch {
+        shell: "/bin/zsh".into(),
+        launcher: "throng".into(),
+        args: strings(&["--resume", SESSION]),
+    };
+    let daemon = Fake::new(|operation, _params, _count| match operation {
+        "session.snapshot" => snapshot(),
+        "agent.list" => json!([]),
+        "terminal.process.get" => json!({"argv": original.argv()}),
+        "pane.run" => created(
+            "pane_22222222222222222222222222222222",
+            "tab_e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+            NEW,
+        ),
+        "terminal.get" => json!({"id": NEW, "lifecycle": "running"}),
+        "terminal.screen.read" => json!({"text": COMPOSER}),
+        _ => json!({}),
+    });
+    let target = ResumeTarget::Agent("alpha".into());
+    let (report, exit) =
+        run_with_clock(|clock| resume(&daemon, &env(), clock, &target, &Options::default()))
+            .expect("resume");
+    assert_eq!(exit, 0, "{report}");
+    assert_eq!(report["resumed"]["agent_session_id"], SESSION);
+    assert_eq!(report["harness"], "throng");
+    let runs = daemon.sent("pane.run");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        runs[0]["argv"],
+        json!(["/bin/zsh", "-lc", "throng \"$@\"", "cmux-agent", "--resume", SESSION])
     );
 }
 

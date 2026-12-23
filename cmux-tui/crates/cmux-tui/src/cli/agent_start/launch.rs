@@ -21,7 +21,7 @@ pub(super) const DEFAULT_LAUNCHER: &str = "claude";
 /// Shells whose `-c SCRIPT NAME ARGS…` sets `$0` and `$@` the POSIX way.
 const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "mksh"];
 /// The harnesses `resume` knows, in the order a launcher is searched.
-const HARNESSES: &[&str] = &["claude", "codex", "opencode", "gemini", "amp"];
+const HARNESSES: &[&str] = &["claude", "codex", "opencode", "gemini", "amp", "throng"];
 
 /// One agent launch: the shell, the launcher line and its extra arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +42,20 @@ impl Launch {
         ];
         argv.extend(self.args.iter().cloned());
         argv
+    }
+
+    /// Throng can resume by id without a cmux hook. Only accept the explicit
+    /// two-word tail cmux kept as argv. Never infer an id from a prompt, a
+    /// shell command string, or a bare --resume (latest session).
+    pub(super) fn throng_session_id(&self) -> Option<&str> {
+        let [flag, id] = self.args.as_slice() else { return None };
+        (flag == "--resume"
+            && valid_session_id(id)
+            && shell_from(Some(&self.shell)) == self.shell
+            && self.shell.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+            && self.launcher.rsplit('/').next() == Some("throng")
+            && self.launcher.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)))
+        .then_some(id.as_str())
     }
 
     /// The launch an argv of [`Launch::argv`] came from; `None` for any
@@ -96,7 +110,7 @@ pub(in crate::cli) fn harness_of(launcher: &str) -> Option<String> {
 /// grammar; `None` for a harness `resume` does not know.
 pub(in crate::cli) fn resume_args(harness: &str, id: &str) -> Option<Vec<String>> {
     let words: &[&str] = match harness_name(harness).as_str() {
-        "claude" | "gemini" => &["--resume"],
+        "claude" | "gemini" | "throng" => &["--resume"],
         "codex" => &["resume"],
         "opencode" => &["--session"],
         "amp" => &["threads", "continue"],
