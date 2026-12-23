@@ -2,7 +2,8 @@
 // What the app's Metal rows cost the page's main thread in a real browser (src/agent-session/acpmux/metalRows,
 // test/browser/metal-rows.harness.tsx): a chat of about 1,000 and 10,000 transcript rows, folded and with every turn
 // open, then a reply streamed into it, without the app asking for the rows, asking for them with a reply's source, and
-// asking for them with its Markdown as drawn (`page md`).
+// asking for them with its Markdown as drawn (`page md`). `page md, bare`: the page has let go of its own rows by then, as a
+// hidden page does (transcript/useHiddenRelease.ts): what the rows under the app's cost it while they stay.
 //   open     the tasks from the ask until the app has the whole list;
 //   stream   the tasks while the reply streams (its commits and layout are the page's in both arms).
 // `task` is every task of the page's main thread (Chromium trace); `own` the source's own code in the tasks it ran in.
@@ -100,7 +101,8 @@ const browser = await chromium.launch({ headless: true });
 try {
   for (const turns of TURNS)
     for (const everyTurn of [false, true])
-      for (const asks of ["", "page", "page md"]) {
+      for (const arm of ["", "page", "page md", "page md, bare"]) {
+        const asks = arm.replace(", bare", "");
         const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
         await gotoBenchPage(page, served);
         await requireProductionReact(page, { dev: served.dev });
@@ -114,7 +116,7 @@ try {
         // fixed-wait: the page's own first work ends before the ask is measured.
         await page.waitForTimeout(3_000);
         const cdp = await page.context().newCDPSession(page);
-        const name = `${rows} rows, ${everyTurn ? "every turn open" : "turns folded"}, ${asks || "rows not asked"}`;
+        const name = `${rows} rows, ${everyTurn ? "every turn open" : "turns folded"}, ${arm || "rows not asked"}`;
         const take = () => page.evaluate(() => (window as unknown as Page).__metalRows.take());
         if (asks) {
           if (profiles) {
@@ -134,6 +136,13 @@ try {
           console.log(
             `${name}: open own: ${line(app.own)}; ${app.rows} drawn rows, ${app.posts} posts, ${app.bytes >> 10} KB`,
           );
+        }
+        if (arm !== asks) {
+          await page.evaluate(() => {
+            Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
+            document.dispatchEvent(new Event("visibilitychange"));
+          });
+          await page.locator(".acpmux-row").first().waitFor({ state: "detached" });
         }
         if (asks && profiles) await cdp.send("Profiler.start");
         const stream = await tasks(cdp, () =>
