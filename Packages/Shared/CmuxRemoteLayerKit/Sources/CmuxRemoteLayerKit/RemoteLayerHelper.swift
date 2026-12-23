@@ -67,6 +67,17 @@ public final class RemoteLayerHelper {
     public var onLiveResize: ((Bool) -> Void)? { didSet { legacy.onLiveResize = onLiveResize } }
     public var onPicture: (() -> CGImage?)? { didSet { legacy.onPicture = onPicture } }
     public var backgroundColor: NSColor? { didSet { legacy.backgroundColor = backgroundColor } }
+    /// Keeps this app's accessibility elements in its own window, for people who point an assistive app or a computer-use
+    /// tool at this app itself, by its name or process. Off by default. Set it before ``run()`` or ``start(listen:admitting:)``.
+    ///
+    /// An element can be in one window only. Normally that is cmux's: a tool pointed at cmux gets this app's real elements,
+    /// and one pointed at this app may find none.
+    ///
+    /// Turning it on costs every pane of this app its real elements in cmux. A tool pointed at cmux, VoiceOver included,
+    /// then gets cmux's copy: roles, labels, values, places and the actions the copy lists. Text selection, custom actions
+    /// and the elements' own notifications are missing, places go stale when a view scrolls by itself, and Peekaboo
+    /// (4.11.0), which presses a text field and then types, types into the terminal beside the pane.
+    public var keepsElementsInOwnWindow = false
     public private(set) var title: String?
     /// Whether the connected cmux opens this app's web links (`hello.links`): false with an older cmux and while
     /// disconnected, when ``open(_:background:)`` opens them itself (RemoteLayerHelper+Links.swift).
@@ -207,7 +218,7 @@ public final class RemoteLayerHelper {
                 RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
             }
             channel.send(.ready(.init(version: 1, pid: getpid(), name: name, fenceInbox: legacy.fenceInbox?.name)))
-            legacy.hostPID = { [weak channel] in channel?.peerPID }
+            legacy.hostPID = { [weak self, weak channel] in self?.keepsElementsInOwnWindow == false ? channel?.peerPID : nil }
             legacy.bind { [weak channel] in channel?.send($0) }
         } else {
             channel.send(.ready(.init(version: 2, pid: getpid(), name: name)))
@@ -293,7 +304,7 @@ public final class RemoteLayerHelper {
             surface.linkHelper = self
             if let title, surface.title == nil { surface.setTitle(title) }
             if badge > 0, surface.badge == 0 { surface.setBadge(badge) }
-            surface.hostPID = { [weak channel] in channel?.peerPID }
+            surface.hostPID = { [weak self, weak channel] in self?.keepsElementsInOwnWindow == false ? channel?.peerPID : nil }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
             surface.handle(.hello(.init(geometry: open.geometry, appearance: open.appearance,
                                         focused: open.focus.focused, active: isActive, canvas: true)))

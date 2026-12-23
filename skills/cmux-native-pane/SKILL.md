@@ -517,6 +517,8 @@ Views:
   outside. A password field's text can be set, never read. Setting a field's value does not focus it, as in any app: a
   tool that then presses Return must focus the field first, or the key goes to whatever has the keyboard, such as the terminal next to the pane. An app built with
   an older SDK shows a plainer copy: build it again with `build.sh`.
+  A tool pointed at the app's own name or process, not at cmux, may find no controls. Only if people need that, set
+  `helper.keepsElementsInOwnWindow = true` before `run()`: every pane then shows cmux that plainer copy.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
   `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show
   such content inside the view (an inline panel, a banner). Menus and pop-up
