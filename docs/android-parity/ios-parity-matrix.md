@@ -429,6 +429,7 @@ Several comparisons still need more than the linked tests cover.
 | `compose-open-recent-one-list` | CH-03 | `WorkspaceDialogsDeviceTest#openRecentExpandsInPlaceAndCollapsesWithoutMovingThePrimary` |
 | `compose-rows-move-as-one` | CH-03 | `WorkspaceDialogsDeviceTest#composeRowsKeepIconAndTitleTogether` |
 | `composer-back-swipe` | GE-09 | `ComposerBackSwipeDeviceTest#terminalPredictiveBackCancelKeepsDraftImeAndRigidComposer ComposerBackSwipeDeviceTest#standaloneAgentPredictiveBackCancelKeepsComposerAttached ComposerBackSwipeDeviceTest#pushedChiefPredictiveBackCancelKeepsDraftAndComposerAttached ComposerBackSwipeDeviceTest#terminalPredictiveBackCommitPopsTheRealWorkspacePage` |
+| `composer-device-picker` | WS-13 | Missing |
 | `composer-no-scroll-indicator` | GE-09 | `ChiefComposerDeviceTest#chiefComposerLongDraftHasNoScrollIndicatorSemantics TerminalComposerDeviceTest#terminalComposerLongDraftHasNoScrollIndicatorSemantics` |
 | `composer-pull-follows-finger` | GE-09 | `ChiefComposerDeviceTest#chiefComposerPullGestureKeepsBarWithinVisibleWindow ComposerBehaviorTest#composerPullFollowsMostlyDownwardFingerWhileKeyboardIsVisible` |
 | `feed-math-standin` | FE-02 | `FeedTimelineUiTest#feedEquationsReachASynchronizedWebViewPaint` |
