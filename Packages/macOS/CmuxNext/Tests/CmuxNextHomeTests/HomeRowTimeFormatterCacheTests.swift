@@ -74,7 +74,7 @@ struct HomeRowTimeFormatterCacheTests {
         // Yesterday returns early without inserting any formatter into the cache.
         let yesterday = now.addingTimeInterval(-86_400)
         #expect(yesterday.homeListTime(now: now, calendar: calendar, locale: locale, cache: cache) == HomeConversationStrings.yesterday)
-        #expect(cache.cachedCount == 0)
+        #expect(cache.cache.count == 0)
 
         // Repeated calls across 200 rows share at most 3 cached formatters (.time, .weekday, .shortDate).
         let todayFormatter = cache.formatter(calendar: calendar, locale: locale, style: .time)
@@ -90,13 +90,13 @@ struct HomeRowTimeFormatterCacheTests {
             }
             _ = now.addingTimeInterval(offset).homeListTime(now: now, calendar: calendar, locale: locale, cache: cache)
         }
-        #expect(cache.cachedCount == 3)
+        #expect(cache.cache.count == 3)
 
         // Cache stays bounded even across many distinct locales/styles.
         for i in 0..<(HomeListTimeFormatterCache.maxEntries + 10) {
             let distinct = Locale(identifier: "en_US_POSIX_\(i)")
             _ = cache.formatter(calendar: calendar, locale: distinct, style: .shortDate)
-            #expect(cache.cachedCount <= HomeListTimeFormatterCache.maxEntries)
+            #expect(cache.cache.count <= HomeListTimeFormatterCache.maxEntries)
         }
     }
 
@@ -125,10 +125,10 @@ struct HomeRowTimeFormatterCacheTests {
 
         let first = HomeSidebarModel(rows: rows, pins: HomePins(), me: me.id, now: now,
                                      calendar: calendar, locale: locale, timeFormatters: cache)
-        #expect(cache.cachedCount == 3)
+        #expect(cache.cache.count == 3)
         let second = HomeSidebarModel(rows: rows, pins: HomePins(), me: me.id, now: now,
                                       calendar: calendar, locale: locale, timeFormatters: cache)
-        #expect(cache.cachedCount == 3)
+        #expect(cache.cache.count == 3)
         #expect(first.rows.map(\.time) == second.rows.map(\.time))
     }
 

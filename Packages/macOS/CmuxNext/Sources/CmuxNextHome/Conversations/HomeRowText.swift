@@ -13,7 +13,7 @@ public final class HomeListTimeFormatterCache {
         case shortDate
     }
 
-    private struct Key: Hashable {
+    struct Key: Hashable {
         let calendar: Calendar
         let timeZone: TimeZone
         let timeZoneIdentifier: String
@@ -22,8 +22,8 @@ public final class HomeListTimeFormatterCache {
         let style: Style
     }
 
-    public static let maxEntries = 32
-    private var cache: [Key: DateFormatter] = [:]
+    static let maxEntries = 32
+    private(set) var cache: [Key: DateFormatter] = [:]
 
     public init() {}
 
@@ -57,7 +57,6 @@ public final class HomeListTimeFormatterCache {
         return formatter
     }
 
-    public var cachedCount: Int { cache.count }
 }
 
 extension Date {
