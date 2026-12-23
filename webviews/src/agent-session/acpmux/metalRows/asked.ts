@@ -2,10 +2,12 @@
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
-// or where its reader is, `{following}`.
+// where its reader is, `{following}`, or the blocks of code it wants the colours of, `{ink}`.
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
 export type MetalPress = { id: string; action: string };
+/** A block of code: row `id`'s at place `at` of its Markdown, "" for the whole of a `diff`. */
+export type InkAsk = { id: string; at: string };
 
 const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
 
@@ -28,12 +30,24 @@ export function subscribeMetalRows(listener: () => void): () => void {
   return () => window.removeEventListener(METAL_ROWS_EVENT, listener);
 }
 
-export function onMetalPress(run: (press: MetalPress) => void): () => void {
+const onAsk = (hear: (detail: Record<string, unknown>) => void) => {
   const listener = (event: Event) => {
-    const detail = (event as CustomEvent<unknown>).detail as Partial<MetalPress> | null | undefined;
-    if (typeof detail?.id === "string" && typeof detail.action === "string")
-      run({ id: detail.id, action: detail.action });
+    const { detail } = event as CustomEvent<unknown>;
+    if (typeof detail === "object" && detail !== null) hear(detail as Record<string, unknown>);
   };
   window.addEventListener(METAL_ROWS_EVENT, listener);
   return () => window.removeEventListener(METAL_ROWS_EVENT, listener);
-}
+};
+
+export const onMetalPress = (run: (press: MetalPress) => void): (() => void) =>
+  onAsk(({ id, action }) => {
+    if (typeof id === "string" && typeof action === "string") run({ id, action });
+  });
+
+/// The blocks the app wants the colours of now, the nearest to its reader first.
+export const onMetalInk = (run: (wanted: InkAsk[]) => void): (() => void) =>
+  onAsk(({ ink }) => {
+    if (!Array.isArray(ink)) return;
+    const asks = ink as Partial<InkAsk>[];
+    run(asks.flatMap(({ id, at }) => (typeof id === "string" && typeof at === "string" ? [{ id, at }] : [])));
+  });

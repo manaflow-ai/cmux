@@ -16,18 +16,16 @@ export const resultId = (line: string) => `${line}:out`;
 /** The rows under the line `id`. */
 export function detailRows(id: string, { input, output }: CallDetail): MetalRow[] {
   const fields = input?.fields ?? [];
-  const rows = fields.map(
-    ({ key, text, look }, at): MetalRow => ({
-      id: `${id}:in:${key}`,
-      v: 0,
-      k: "field",
-      ...(at === 0 ? { head: input!.head } : { joins: true as const }),
-      label: key,
-      text,
-      look,
-      ...(at + 1 < fields.length && { more: true as const }),
-    }),
-  );
+  const rows = fields.map(({ key, text, look }, at): MetalRow => ({
+    id: `${id}:in:${key}`,
+    v: 0,
+    k: "field",
+    ...(at === 0 ? { head: input!.head } : { joins: true as const }),
+    label: key,
+    text,
+    look,
+    ...(at + 1 < fields.length && { more: true as const }),
+  }));
   if (!output) return rows;
   const { head, text, look, wrap, copy } = output;
   const result: MetalRow = {

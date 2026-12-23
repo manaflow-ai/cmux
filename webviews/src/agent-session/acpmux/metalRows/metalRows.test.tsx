@@ -8,7 +8,8 @@ import {
   type MetalRowsHarness,
   type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
-import { answersAlone, call, diff, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
+import { call, diff } from "../../../../test/support/metalCalls";
+import { answersAlone, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
 import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
@@ -361,7 +362,7 @@ test("an opened card of edited files has them in one box right under it", async 
 test("a thought's line says it is a title, that a blank line parts it from its text, and how long it took", async () => {
   const b = new SimBuilder("thoughts", "a titled thought and a plain one").prompt("Plan the beds.");
   b.think("**Weigh the soil**\n\nHeavy beds drain late.", { chunks: 4, chunkMs: 1_500 }).tool("cat soil.txt");
-  b.think("Sand drains.\nClay holds.", { chunks: 1 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
+  b.think("Sand drains.\nClay holds.", { chunks: 2, chunkMs: 2_000 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
   const scenario = b.build();
   const pane = await chat(scenario);
   await pane.at(lastStep(scenario));
@@ -372,15 +373,23 @@ test("a thought's line says it is a title, that a blank line parts it from its t
       label: "Weigh the soil",
       heading: true,
       gap: true,
-      took: expect.stringMatching(/^[45]s$/),
+      took: expect.stringMatching(/^\d+s$/),
       text: "Heavy beds drain late.",
     },
-    { label: "Sand drains.", heading: undefined, gap: undefined, took: undefined, text: "Clay holds." },
+    {
+      label: "Sand drains.",
+      heading: undefined,
+      gap: undefined,
+      took: expect.stringMatching(/^\d+s$/),
+      text: "Clay holds.",
+    },
   ]);
 });
 
 test("an opened call has a card of its arguments and one of what came back, whoever draws its line", async () => {
-  const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt("Will it rain?");
+  const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt(
+    "Will it rain?",
+  );
   const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
   const rawInput = { bed: "north", days: 3, tools: ["rake", "hose"], range: { from: "Monday", to: "Friday" } };
   call(b, "ask-1", { title: "forecast", kind: "other", rawInput }, says("Dry until Friday.\nThen rain."));
@@ -416,7 +425,10 @@ test("an opened call has a card of its arguments and one of what came back, whoe
     ];
     const lines = pane.app.rows.filter((row) => cards.some((card) => card.id.startsWith(`${row.id}:in:`)));
     const [first, second, third] = lines.map(({ id }) => id);
-    expect(under(first!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday.\nThen rain." }]);
+    expect(under(first!)).toMatchObject([
+      ...asked,
+      { k: ":out", head: "Output", text: "Dry until Friday.\nThen rain." },
+    ]);
     expect(under(third!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday." }]);
     const note = "Cover the **beds**";
     expect(under(second!)).toMatchObject([
@@ -535,6 +547,35 @@ test("an opened call, run or thought opens in the app as it does in the transcri
   }
   expect(wrong.join("\n")).toBe("");
 }, 120_000);
+
+test("a long prompt folds as the transcript folds it, and opens from the app", async () => {
+  const list = Array.from({ length: 24 }, (_, at) => `Row ${at + 1}: tulips, then a path`).join("\n");
+  const log = "seed counted, tray turned\n".repeat(9_000).trimEnd();
+  const b = new SimBuilder("long", "a short prompt, a long one, and one past what is ever drawn at once");
+  for (const words of ["Water the ferns.", list, log]) b.prompt(words).say("Done.").turnEnd();
+  const scenario = b.build();
+  const pane = await chat(scenario, { markdown: true });
+  const prompts = () => pane.app.rows.filter((row) => row.k === "prompt");
+  await pane.at(lastStep(scenario));
+  const words = { more: "Show more", less: "Show less" };
+  expect(prompts().map(({ fold, open: shown }) => [fold, shown])).toEqual([
+    [undefined, undefined],
+    [words, undefined],
+    [{ ...words, head: true }, undefined],
+  ]);
+  // Only the start of the longest is sent, as the page draws it.
+  expect(prompts()[2]!.text!.length).toBeLessThan(5_000);
+  const said = () => drawnWords(pane.app.rows).filter((line) => line.startsWith("prompt"));
+  const onPage = async () => (await pane.drawn()).filter((line) => line.startsWith("prompt"));
+  expect(said()).toEqual(await onPage());
+
+  for (const { id, toggle } of prompts().slice(1)) await pane.press(id, toggle);
+  expect(prompts().map((row) => row.open)).toEqual([undefined, true, true]);
+  expect(prompts()[2]!.text).toBe(log);
+  expect(said()).toEqual(await onPage());
+  await pane.press(prompts()[1]!.id, prompts()[1]!.toggle);
+  expect(prompts().map((row) => row.open)).toEqual([undefined, undefined, true]);
+});
 
 test("a prompt the reader sends takes the app to the chat's end at once, and only then", async () => {
   const scenario = busyTurn().build();

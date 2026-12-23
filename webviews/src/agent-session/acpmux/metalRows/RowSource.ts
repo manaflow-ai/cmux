@@ -13,7 +13,7 @@ import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
-import type { MetalBatch, MetalOp, MetalReply, MetalRow } from "./schema";
+import type { MetalBatch, MetalInk, MetalOp, MetalReply, MetalRow } from "./schema";
 import { split } from "./split";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
@@ -25,6 +25,9 @@ const BACKLOG = 2;
 export const MOUNTED_CAPTURES = 12;
 /** Transcript rows from the end they are looked for in. */
 const MOUNTED_WITHIN = 200;
+
+/** Numbers of colours sent in one call, about. */
+const INK_AT_ONCE = 16_000;
 
 /** The action that says a row with `asks` is near the reader. */
 export const NEAR = "near";
@@ -103,6 +106,8 @@ export class RowSource {
   private open = false;
   /** The reader sent a prompt the app was not told of. */
   private sent = false;
+  /** Colours the app asked for and was not sent yet. */
+  private readonly ink: MetalInk[] = [];
 
   constructor(
     private readonly session: string,
@@ -198,6 +203,17 @@ export class RowSource {
   /** The Markdown row `id` shows. */
   words(id: string): Reply | undefined {
     return this.replies.of(id);
+  }
+
+  /** Row `id` of the list. */
+  drawn(id: string): MetalRow | undefined {
+    return this.list.find(id);
+  }
+
+  /** The colours of a block of a row go with the next call. */
+  coloured(ink: MetalInk): void {
+    this.ink.push(ink);
+    this.flushSoon();
   }
 
   /** Runs a press on a drawn row's button. A captured row's button is in its component: that row comes back. */
@@ -364,7 +380,9 @@ export class RowSource {
     );
     const all = [...piece.own, ...read];
     piece.words = all.length ? all : undefined;
-    return piece.words && new Map(all.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]));
+    return (
+      piece.words && new Map(all.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]))
+    );
   }
 
   /** Fills `piece.rows`, a row that reads the same as `before`'s keeping its object. */
@@ -589,15 +607,22 @@ export class RowSource {
     // The first list waits for the cards near its end; older ones go in as they are read.
     if (!this.started && this.pieces.slice(-MOUNTED_CAPTURES).some((piece) => piece.waits)) return;
     const ops = this.list.take();
-    if (!ops.length && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    if (!ops.length && !this.ink.length && !(this.open && this.whole) && !(this.sent && this.started)) return;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, this.list.length, this.open);
+    void this.deliver(ops, this.list.length, this.open, this.inkForOne());
+  }
+
+  /** The first of the colours to send, one block's at least. */
+  private inkForOne(): MetalInk[] {
+    let end = 0;
+    for (let size = 0; end < this.ink.length && size < INK_AT_ONCE; end += 1) size += this.ink[end]!.runs.length;
+    return this.ink.splice(0, end);
   }
 
   /** `open`: older rows follow (`work`), so the app waits to show these. */
-  private async deliver(ops: MetalOp[], count: number, open: boolean): Promise<void> {
+  private async deliver(ops: MetalOp[], count: number, open: boolean, ink: MetalInk[]): Promise<void> {
     const parts = split(ops);
     const sent = this.sent || undefined;
     this.sent = false;
@@ -613,6 +638,7 @@ export class RowSource {
           count,
           ops: part,
           ...(sent && at === 0 && { sent }),
+          ...(ink.length > 0 && at === parts.length - 1 && { ink }),
         });
       } catch {
         reply = { resync: true };

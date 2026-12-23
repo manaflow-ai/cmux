@@ -16,6 +16,7 @@ import { openAppLink } from "../links";
 import { openNeedsYou } from "../needsYou/links";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
+import { blockAt } from "./md/place";
 import type { Reply } from "./md/reply";
 import type { MetalBlock } from "./md/schema";
 import { openPicture } from "./openPicture";
@@ -95,19 +96,6 @@ const artifactOf = ({ lang, code }: Fence) => ({ kind: artifactKind(lang, code)!
 
 const childrenOf = (block: MetalBlock): readonly MetalBlock[] =>
   block.b === "q" ? block.c : block.b === "l" ? block.items.flatMap((item) => item.c ?? []) : [];
-
-/// The block at `place`: its indexes from the top, an item's before its child's.
-function blockAt(md: readonly MetalBlock[] | undefined, place: string): MetalBlock | undefined {
-  const indexes = place.split(".").map(Number);
-  let blocks = md;
-  let block: MetalBlock | undefined;
-  while (indexes.length) {
-    block = blocks?.[indexes.shift()!];
-    if (block?.b === "l" && indexes.length) blocks = block.items[indexes.shift()!]?.c;
-    else blocks = block?.b === "q" ? block.c : undefined;
-  }
-  return block;
-}
 
 /// The table `drawn` was read from, whose cells keep their source: the same one in the same order.
 function tableOf({ words }: Reply, drawn: MetalBlock) {

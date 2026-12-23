@@ -2,6 +2,7 @@
 // (CmuxNextAgentPaneTests `AgentPaneMetalPageRowsTests`): one fixture a chat, its steps in order, each
 // with the chat's records up to it, the posts the page made of them and, for a press in the app, the
 // press it answers.
+import { call, diff } from "./metalCalls";
 import { metalRowsHarness } from "./metalRowsHarness";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
@@ -99,24 +100,7 @@ const alone = (): [SimScenario, Go[]] => {
   ];
 };
 
-/** One call as the harness reports it, whole: what it is, then how it ended. */
-export const call = (b: SimBuilder, id: string, first: Record<string, unknown>, end: Record<string, unknown>) => {
-  const update = (sessionUpdate: string, fields: Record<string, unknown>) => ({
-    jsonrpc: "2.0",
-    method: "session/update",
-    params: { sessionId: "agent-1", update: { sessionUpdate, toolCallId: id, ...fields } },
-  });
-  b.record("in", "tool_call", update("tool_call", { status: "in_progress", ...first }), 200);
-  b.record("in", "tool_call_update", update("tool_call_update", { status: "completed", ...end }), 900);
-};
 const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
-export const diff = (path: string, oldText: string | null, newText: string) => ({
-  type: "diff",
-  path,
-  oldText,
-  newText,
-});
-
 /** A turn of every common kind of call: read, written, edited, searched, fetched, failed, an MCP server's. */
 export const workshop = (ends = true): SimScenario => {
   const b = new SimBuilder("workshop", "every common kind of call in one turn").prompt("Put up the bird boxes.");

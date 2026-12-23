@@ -20,7 +20,8 @@ export type MetalClock = {
 export type MetalButton = { id: string; label: string; icon?: string; primary?: true; disabled?: true };
 
 /**
- * - `prompt`: the person's bubble; `date` is the timestamp line over it.
+ * - `prompt`: the person's bubble; `date` is the timestamp line over it. With `fold`, one taller than 20 lines shows them,
+ *   the last one fading out, until it is open (`toggle`).
  * - `text`: Markdown (a reply). Its `md` is what is drawn; `text` is its source, for an app that asks no `md`.
  * - `line`: one quiet line (a call, a group, a run, a thought); opened, `text` is under it, or its
  *   shell card when it has a `cmd`; a call with arguments opens to `field` and `result` rows.
@@ -88,8 +89,13 @@ export type MetalRow = {
   /** The action that opens or closes it; none draws no chevron. */
   toggle?: string;
   open?: true;
-  /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, seen once it is
-   * open or under the pointer. */
+  /**
+   * Of a prompt that may be taller than 20 lines, which the app measures: the words of the line under it, closed and open.
+   * `head`: it is folded whatever it measures, and its `text` is the start of its words until it is open.
+   */
+  fold?: { more: string; less: string; head?: true };
+  /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, at the line's right
+   * end, open or closed. */
   heading?: true;
   gap?: true;
   cmd?: string;
@@ -138,6 +144,24 @@ export type MetalOp =
   /** The last block of that row, a fence still open, had `add` put on the end of its `code`. */
   | { op: "code"; at: number; id: string; add: string };
 
+/**
+ * The colours of a block of code, for an ask (`{ink: [{id, at}]}`): of row `id`, the block at place `at` of its `md`, or its
+ * `text` when it is a `diff` (`at` ""). It changes no row.
+ */
+export type MetalInk = {
+  id: string;
+  at: string;
+  /** The length of the text it is of: the app has another there when it changed since. */
+  n: number;
+  /**
+   * Empty: the block is drawn in one colour. Else for each line how many stretches it has, then each one's length and
+   * style; past them the line is plain. A `diff`'s
+   * lines are its removed, added and unchanged ones as `text` has them, without their marks. A style is 0 for plain, or 1 +
+   * the slot of the terminal's palette, + 32 for italic, + 64 for bold.
+   */
+  runs: number[];
+};
+
 export type MetalBatch = {
   /** The chat. */
   s: string;
@@ -152,6 +176,8 @@ export type MetalBatch = {
   ops: MetalOp[];
   /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
   sent?: true;
+  /** Colours the app asked for; a batch may have nothing else. */
+  ink?: MetalInk[];
 };
 
 export type MetalReply = { resync?: boolean };
