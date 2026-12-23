@@ -60,11 +60,23 @@ export function useAppKeys(): void {
     const press = (event: MouseEvent) => {
       if (event.button === 0 && !event.defaultPrevented) void postNative(METAL_ROWS_OP, { pressed: true });
     };
+    // The page's own transcript is there, unseen: words of it selected would be what a later Copy takes.
+    const unseen = (node: Node | null) => {
+      const at = node instanceof Element ? node : node?.parentElement;
+      return at?.closest(".acpmux-scroll") != null && !at.closest(".acpmux-find");
+    };
+    const select = (event: Event) => {
+      if (unseen(event.target as Node | null)) event.preventDefault();
+    };
+    const selected = document.getSelection();
+    if (selected && unseen(selected.anchorNode)) selected.removeAllRanges();
     window.addEventListener("copy", copy);
     window.addEventListener("mousedown", press);
+    window.addEventListener("selectstart", select);
     return () => {
       window.removeEventListener("copy", copy);
       window.removeEventListener("mousedown", press);
+      window.removeEventListener("selectstart", select);
     };
   }, [only]);
 }

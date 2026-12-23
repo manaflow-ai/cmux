@@ -78,6 +78,15 @@ function adopt(name: string, root: StyledRoot) {
 type PaintArgs = Parameters<typeof paintAdaptiveFind>;
 const lastPaint = new Map<string, PaintArgs>();
 const themeWatched = new WeakSet<Document>();
+/** What else fits Find's colors to the theme (the app's own transcript, metalRows/find.ts). */
+const repainted = new Set<() => void>();
+
+/** Calls `listener` when a document's matches would be painted again for a new theme. */
+export function onFindRepaint(doc: Document, listener: () => void): () => void {
+  watchTheme(doc);
+  repainted.add(listener);
+  return () => repainted.delete(listener);
+}
 
 /** Repaints every painter of `doc` once, on the next frame after the host's theme or the color
  * scheme changes. One listener pair per document; a paint with no painter left does nothing. */
@@ -89,9 +98,10 @@ function watchTheme(doc: Document): void {
   const repaint = () => {
     frame = 0;
     for (const args of lastPaint.values()) if (args[0] === doc) paintAdaptiveFind(...args);
+    for (const listener of repainted) listener();
   };
   const schedule = () => {
-    if (!frame && lastPaint.size) frame = view.requestAnimationFrame(repaint);
+    if (!frame && (lastPaint.size || repainted.size)) frame = view.requestAnimationFrame(repaint);
   };
   view.addEventListener("cmux-theme", schedule);
   view.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", schedule);

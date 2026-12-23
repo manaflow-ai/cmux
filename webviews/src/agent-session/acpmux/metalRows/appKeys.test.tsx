@@ -30,6 +30,10 @@ function Chat() {
   return (
     <main>
       <input aria-label="Rename" />
+      <div className="acpmux-scroll">
+        <p>Rake the beds.</p>
+        <div className="acpmux-find">2 of 3</div>
+      </div>
       <div className="acpmux-composer-box">
         <textarea aria-label="Prompt" />
       </div>
@@ -132,4 +136,14 @@ test("a press in the page takes the app's selection away, one on a control that 
   prompt().addEventListener("mousedown", (event) => event.preventDefault());
   down();
   expect(posts).toHaveLength(1);
+});
+
+test("a drag that reaches the page's own transcript, unseen under the app's, selects none of its words", () => {
+  const selects = (node: Node) =>
+    node.dispatchEvent(new dom.window.Event("selectstart", { bubbles: true, cancelable: true }));
+  const { document: page } = dom.window;
+  expect(selects(page.querySelector("p")!.firstChild!)).toBe(false);
+  expect(selects(page.querySelector(".acpmux-scroll")!)).toBe(false);
+  expect(selects(page.querySelector(".acpmux-find")!.firstChild!)).toBe(true);
+  expect(selects(prompt())).toBe(true);
 });

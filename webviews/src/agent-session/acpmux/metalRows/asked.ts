@@ -2,7 +2,7 @@
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
-// where its reader is, `{following}`, the blocks of code it wants the colours of, `{ink}`, or the pictures it wants, `{pics}`.
+// where its reader is, `{following}` and `{reader}`, the blocks of code it wants the colours of, `{ink}`, or the pictures it wants, `{pics}`.
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
 export type MetalPress = { id: string; action: string };
@@ -15,13 +15,23 @@ export const metalRowsAsked = (): boolean => asked().includes("page");
 export const metalMarkdownAsked = (): boolean => asked().includes("md");
 
 let following: boolean | undefined;
+let reader: string | undefined;
 const hear = (event: Event) => {
-  const said = ((event as CustomEvent<unknown>).detail as { following?: unknown } | null | undefined)?.following;
-  if (typeof said === "boolean") following = said;
+  const said = (event as CustomEvent<unknown>).detail as { following?: unknown; reader?: unknown } | null | undefined;
+  if (typeof said?.following === "boolean") following = said.following;
+  if (typeof said?.reader === "string") reader = said.reader;
 };
 
 /// Whether the app's transcript is at the chat's end and stays there; undefined until the app says.
 export const appFollowing = (): boolean | undefined => following;
+
+/// Where Find starts while the app alone draws the transcript, `null` at the chat's end, else by the transcript row its
+/// reader is on; undefined: the page's own transcript is what they read.
+export function appFindAnchor(): { rowId: string | null; visibleRowIds: null } | null | undefined {
+  const only = globalThis.document?.documentElement.dataset.metalTranscript === "solo";
+  if (!only || !metalRowsAsked() || following === undefined) return undefined;
+  return following ? null : { rowId: reader ?? null, visibleRowIds: null };
+}
 
 export function subscribeMetalRows(listener: () => void): () => void {
   // Adding it again is nothing: it is one function, heard before every listener after it.

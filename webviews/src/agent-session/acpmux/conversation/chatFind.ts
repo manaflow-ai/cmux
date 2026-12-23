@@ -72,7 +72,7 @@ export const FIND_ACTIVE_HIGHLIGHT = "acpmux-find-active";
 /// The theme's find highlight (conversation.css's fallback rules), fit to the surface under each
 /// match: a prompt's bubble, a card, a command's output, the transcript (ui/findPaint.ts; Leo
 /// 2026-11-07: "the inner highlight, I feel like needs to be a bit more, like distinguishable").
-const CHAT_FIND_COLORS: FindColors = {
+export const CHAT_FIND_COLORS: FindColors = {
   match: "color-mix(in srgb, var(--agent-highlight, #f5c542) 40%, transparent)",
   current: "var(--agent-highlight, #f5c542)",
   currentInk: "var(--agent-highlight-text, #1d1d1f)",

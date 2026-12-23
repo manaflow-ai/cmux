@@ -9,11 +9,12 @@ import type { AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
 import { sameRow } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
+import type { Looking } from "./find";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
-import type { MetalBatch, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
+import type { MetalBatch, MetalFind, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
 import { split } from "./split";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
@@ -110,6 +111,9 @@ export class RowSource {
   /** Colours and pictures the app asked for and was not sent yet. */
   private readonly ink: MetalInk[] = [];
   private readonly pics: MetalPic[] = [];
+  /** What Find looks for, and what the app was told of it. */
+  private looking: Looking | undefined;
+  private finds: MetalFind = CLOSED;
 
   constructor(
     private readonly session: string,
@@ -149,6 +153,12 @@ export class RowSource {
       `sendMoves`), so the app is told at once. */
   promptSent(): void {
     this.sent = true;
+    this.flushSoon();
+  }
+
+  /** Find looks for something else, or for nothing. */
+  look(looking: Looking | undefined): void {
+    this.looking = looking;
     this.flushSoon();
   }
 
@@ -625,12 +635,31 @@ export class RowSource {
     const extra: Extra = {
       ink: firstOf(this.ink, ({ runs }) => runs.length, INK_AT_ONCE),
       pics: settled ? firstOf(this.pics, ({ data = "" }) => data.length, PICS_AT_ONCE) : undefined,
+      find: this.started || ops.length ? this.found() : undefined,
     };
-    if (!ops.length && !extra.ink && !extra.pics && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    const none = !ops.length && !extra.ink && !extra.pics && !extra.find;
+    if (none && !(this.open && this.whole) && !(this.sent && this.started)) return;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
     void this.deliver(ops, this.list.length, this.open, extra);
+  }
+
+  /** The list's rows of transcript row `id`, or of the edited-files card that has its id. */
+  private laidFor(id: string, card: boolean): MetalRow[] | undefined {
+    const is = ({ row }: Piece) => row.id === id && Boolean(row.ended) === card;
+    const newest = this.byId.get(id);
+    return (newest && is(newest) ? newest : this.pieces.find(is))?.laid;
+  }
+
+  /** What to tell the app of Find; undefined when it knows. */
+  private found(): MetalFind | undefined {
+    const { row, ...looked } = this.looking ?? CLOSED_LOOK;
+    const rows = row && this.laidFor(row.id, row.card);
+    const find: MetalFind = { ...looked, ...(rows?.length && { rows: [rows[0]!.id, rows.at(-1)!.id] as const }) };
+    if (sameJson(find, this.finds)) return undefined;
+    this.finds = find;
+    return find;
   }
 
   /** `open`: older rows follow (`work`), so the app waits to show these. */
@@ -668,11 +697,14 @@ export class RowSource {
     this.generation += 1;
     this.batch = 0;
     this.list.restart();
+    this.finds = CLOSED;
     this.open = false;
   }
 }
 
-type Extra = Pick<MetalBatch, "ink" | "pics">;
+type Extra = Pick<MetalBatch, "ink" | "pics" | "find">;
+const CLOSED: MetalFind = { q: "" };
+const CLOSED_LOOK: Looking = CLOSED;
 
 /** Takes the first of `waiting` to send, one at least, `most` of them in all by their `size`; undefined when none waits. */
 function firstOf<One>(waiting: One[], size: (one: One) => number, most: number): One[] | undefined {

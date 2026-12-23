@@ -1,4 +1,5 @@
 // l10n-allow-file: test fixtures.
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { afterEach, expect, test } from "bun:test";
 import {
@@ -631,19 +632,35 @@ test("while the app draws over the transcript, it is told where the page's find 
     element.className = className;
     element.getBoundingClientRect = () =>
       ({ ...box, width: box.right - box.left, height: box.bottom - box.top }) as DOMRect;
-    page.body.append(element);
     return element;
   };
+  // The page's own rules for its unseen transcript, whose scroller Find's bar stands in.
+  const css = readFileSync(new URL("../conversation/conversation.css", import.meta.url), "utf8");
+  const style = page.createElement("style");
+  style.textContent = css.match(/^:root\[data-metal-transcript="solo"\][^{]*\{[^}]*\}/gm)!.join("\n");
+  page.head.append(style);
+  const scroller = page.createElement("div");
+  scroller.className = "acpmux-scroll";
+  scroller.innerHTML = '<div class="acpmux-find"></div><p>Rake the beds.</p>';
+  page.body.append(scroller);
   const until = async (count: number) =>
     (await pane.over(count)).map(({ left, top, right, bottom }) => [left, top, right, bottom]);
   const find = show("acpmux-find__bar", { left: 500, top: 10, right: 790, bottom: 44 });
+  scroller.firstElementChild!.append(find);
   // Side by side, the page's own transcript is there: nothing is over the app's.
   await pane.settle();
   expect(pane.app.over).toBeUndefined();
 
   page.documentElement.dataset.metalTranscript = "solo";
   expect(await until(1)).toEqual([[500, 10, 790, 44]]);
-  show("ui-popup", { left: 20, top: 300, right: 260, bottom: 480 });
+  const { getComputedStyle: styleOf } = pane.dom.window;
+  const drawn = [find, scroller.lastElementChild!].map((node) => {
+    let at: Element | null = node;
+    while (at && styleOf(at).opacity !== "0") at = at.parentElement;
+    return !at && styleOf(node).visibility !== "hidden";
+  });
+  expect(drawn).toEqual([true, false]);
+  page.body.append(show("ui-popup", { left: 20, top: 300, right: 260, bottom: 480 }));
   expect(await until(2)).toEqual([
     [500, 10, 790, 44],
     [20, 300, 260, 480],
@@ -652,4 +669,99 @@ test("while the app draws over the transcript, it is told where the page's find 
   expect(await until(1)).toEqual([[20, 300, 260, 480]]);
   page.documentElement.dataset.metalTranscript = "split";
   expect(await until(0)).toEqual([]);
+});
+
+/** What the app marks as the current match: the words Find reads of the rows its match is in, joined, from the match on. */
+function matched({ rows, find }: MetalRowsHarness["app"]): string | undefined {
+  const at = (id: string | undefined) => rows.findIndex((row) => row.id === id);
+  if (!find?.rows) return undefined;
+  const drawn = rows.slice(at(find.rows[0]), at(find.rows[1]) + 1).flatMap((row) => {
+    const said = row.find && row.label?.slice(...row.find);
+    return [said, row.cmd, row.text].filter((words) => words !== undefined);
+  });
+  const all = drawn.flatMap((words) =>
+    [...words.matchAll(new RegExp(find.q, "gi"))].map((match) => words.slice(match.index, match.index + 24)),
+  );
+  return all[Math.min(find.nth ?? 0, all.length - 1)];
+}
+
+test("Find names the match its reader is on by the rows it is drawn in, and a new one at each step", async () => {
+  const b = new SimBuilder("found", "matches in prompts, replies and calls").prompt("Where is the oak?");
+  b.tool("grep oak trees.txt", { ms: 400 }).say("The oak by the gate, and one oak more.").turnEnd();
+  const scenario = b.prompt("Any elms?").say("Not one.").turnEnd().build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  expect(pane.app.find).toBeUndefined();
+
+  const last = await pane.find((find) => find.show("OAK"));
+  expect(last).toMatchObject({ q: "OAK", nth: 1 });
+  expect(matched(pane.app)).toBe("oak more.");
+  const steps = [last!.step];
+  // The call is in the turn's closed fold, which Find opens.
+  expect(drawnWords(pane.app.rows).join("\n")).not.toContain("grep oak");
+  for (const said of ["oak by the gate, and one", "oak trees.txt", "oak?"]) {
+    steps.push((await pane.find((find) => find.previous()))!.step);
+    // The transcript opens the lines inside it (FindReveal), which no transcript here does.
+    await openAll(pane);
+    expect(matched(pane.app)).toBe(said);
+  }
+  expect(new Set(steps).size).toBe(4);
+  // What the app has no change to hear of is not said again; a new list has it all.
+  const before = pane.app.batches.length;
+  await pane.settle();
+  expect(pane.app.batches.slice(before)).toEqual([]);
+  const now = pane.app.find;
+  await pane.ask(false);
+  await pane.ask(true);
+  expect(pane.app.find).toEqual(now!);
+  expect(await pane.find((find) => find.hide())).toEqual({ q: "" });
+});
+
+test("Find reads of a call's line what it reads in the page, and nothing of a line that sums up others", async () => {
+  const b = new SimBuilder("labels", "commands, one described, and a call").prompt("Tidy the garden.");
+  const run = (id: string, command: string, description?: string) =>
+    call(b, id, { title: command, kind: "execute", rawInput: { command, ...(description && { description }) } }, {});
+  run("run-1", "prune roses");
+  run("run-2", "cd /garden && prune hedges");
+  run("run-3", "prune shed", "Tidy the shed");
+  call(b, "ask-1", { title: "forecast", kind: "other" }, {});
+  const scenario = b.say("All tidy.").turnEnd().build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  for (const kind of ["head", "line"])
+    await pane.press(pane.app.rows.find((row) => row.k === kind && row.toggle && !row.open)!.id);
+  const read = () =>
+    pane.app.rows.flatMap((row) =>
+      row.k === "line" ? [`${row.label} | ${row.find ? row.label!.slice(...row.find) : ""}`] : [],
+    );
+  const [, ...calls] = read();
+  expect(calls).toEqual([
+    "Ran prune roses | prune roses",
+    "Ran prune hedges | prune hedges",
+    // Its command is in its card, which Find opens.
+    "Tidy the shed | ",
+    expect.stringMatching(/^(.*forecast) \| \1$/),
+  ]);
+  expect(read()[0]).toEndWith(" | ");
+  await pane.press(pane.app.rows.find((row) => row.label === "Ran prune roses")!.id);
+  expect(read()[1]).toBe("Ran prune roses | ");
+});
+
+test("Find starts at the app's reader while the app alone draws the transcript", async () => {
+  const b = new SimBuilder("three", "one match a turn");
+  for (const place of ["gate", "pond", "wall"])
+    b.prompt(`What is by the ${place}?`).say(`An oak, by the ${place}.`).turnEnd();
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  const { dataset } = pane.dom.window.document.documentElement;
+  dataset.metalTranscript = "solo";
+  const [first] = pane.rows().filter((row) => row.kind === "assistant");
+  await pane.following(false, first!.id);
+  await pane.find((find) => find.show("oak"));
+  expect(matched(pane.app)).toBe("oak, by the gate.");
+  await pane.find((find) => find.hide());
+  await pane.following(true);
+  await pane.find((find) => find.show("oak"));
+  expect(matched(pane.app)).toBe("oak, by the wall.");
 });

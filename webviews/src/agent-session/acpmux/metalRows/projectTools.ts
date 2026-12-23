@@ -83,6 +83,21 @@ type Around = readonly string[];
 type Card = () => Partial<MetalRow> | Under | { found: Found };
 type Under = { under: CallDetail; copies?: string };
 
+/** A call's line but for its words: `find` is what Find reads of them, `closed` only while the line is. */
+type LineLook = {
+  image?: string;
+  changed?: string[];
+  hasDiff?: boolean;
+  find?: MetalRow["find"];
+  closed?: boolean;
+};
+
+/** Where `words` stand in `label`. */
+const place = (label: string, words: string): MetalRow["find"] => {
+  const at = words ? label.indexOf(words) : -1;
+  return at < 0 ? undefined : [at, at + words.length];
+};
+
 class ToolProjection {
   readonly drawn: Drawn = { parts: [], press: new Map() };
   constructor(
@@ -228,9 +243,10 @@ class ToolProjection {
     const failure = rowFailed(tool) ? toolFailure(tool) : undefined;
     const read = tool.description?.trim() || tool.background ? undefined : readPath(tool);
     const short = commandLine(tool.command ?? "", commandLook(), !foreground);
+    const said = read ? undefined : commandSaid(t, tool);
     const label = read
       ? readWords(this.env, read)
-      : (commandSaid(t, tool) ?? (running ? short : t("tools.ranCommand", { command: short })));
+      : (said ?? (running ? short : t("tools.ranCommand", { command: short })));
     const word = tool.background
       ? tool.background.state === "failed"
         ? t("tools.failed")
@@ -238,7 +254,11 @@ class ToolProjection {
       : failure && failureWord(t, failure, step);
     const icon = read ? "tool.read" : "tool.shell";
     const card = shellCard(this.env, tool, failure);
-    this.callLine(tool, `${label}${this.backgroundWord(tool)}`, icon, word, around, card);
+    // Find counts the line without its leading `cd`, so not one shortened past that, nor words that say what it did; open,
+    // its card has it (CommandRow.tsx).
+    const whole = short === commandFolder(tool.command ?? "").rest.trim();
+    const find = !read && !said && whole ? place(label, short) : undefined;
+    this.callLine(tool, `${label}${this.backgroundWord(tool)}`, icon, word, around, card, { find, closed: true });
   }
 
   private call(item: AcpmuxActivity, around: Around, step: boolean): void {
@@ -251,6 +271,7 @@ class ToolProjection {
     const write = description ? undefined : writeCall(tool);
     const read = description || write ? undefined : readPath(tool);
     const words = write ? writeWords(this.env, tool) : undefined;
+    const shown: { command?: string } = {};
     const label =
       words?.label ??
       (read
@@ -258,11 +279,16 @@ class ToolProjection {
         : toolLabel(
             tool,
             item.text,
-            (command) => (running ? command : t("tools.ranCommand", { command })),
+            (command) => {
+              shown.command = command;
+              return running ? command : t("tools.ranCommand", { command });
+            },
             cwd,
             running ? undefined : t("tools.ranUnnamed"),
           ));
     const shell = Boolean(tool.command) && (tool.kind === "execute" || tool.kind === "read");
+    // A shell is read as a command line is, any other call by its words (ToolRow.tsx).
+    const drawn = !shell || shown.command === tool.command?.trim();
     const images = toolImages(tool);
     const card = shell ? shellCard(this.env, tool, failure) : read ? undefined : callDetails(this.env, tool, failure);
     const icon = CALL_ICONS[(read ? "read" : toolKind(tool)) ?? ""] ?? "tool.group";
@@ -274,7 +300,13 @@ class ToolProjection {
       failure && failureWord(t, failure, step),
       around,
       card,
-      { image, changed: words?.counts, hasDiff: !shell && !read && Boolean(tool.diffs?.length) },
+      {
+        image,
+        changed: words?.counts,
+        hasDiff: !shell && !read && Boolean(tool.diffs?.length),
+        find: drawn ? [0, label.length] : undefined,
+        closed: shell,
+      },
     );
   }
 
@@ -286,7 +318,7 @@ class ToolProjection {
     word: string | undefined,
     around: Around,
     card: Card | undefined,
-    { image, changed, hasDiff = false }: { image?: string; changed?: string[]; hasDiff?: boolean } = {},
+    { image, changed, hasDiff = false, find, closed = false }: LineLook = {},
   ): void {
     const foreground = isRunning(tool);
     const running = foreground || tool.background?.state === "running";
@@ -309,12 +341,14 @@ class ToolProjection {
             ...(foreground && { from: RUNNING_TIME_FROM_MS }),
           },
         }),
+      ...(find && { find }),
     };
     if (!card && !image && !hasDiff) {
       this.drawn.parts.push(row);
       return;
     }
     if (!this.line(row, row.id, false, {}, around)) return;
+    if (closed) delete row.find;
     const files = hasDiff ? toolFiles([tool]) : [];
     if (!files.length && card) this.open(row, card());
     for (const file of files) this.drawn.parts.push(fileRow(this.env, row.id, file));
@@ -347,7 +381,7 @@ class ToolProjection {
   }
 
   private note(item: AcpmuxActivity, id: string): void {
-    this.drawn.parts.push({ id, v: 0, k: "note", label: item.text });
+    this.drawn.parts.push({ id, v: 0, k: "note", label: item.text, find: [0, item.text.length] });
   }
 
   /** A thought as its own line, or whole while it streams (ThoughtRow). */
@@ -372,6 +406,7 @@ class ToolProjection {
       ...(head.title && { heading: true as const }),
       ...(head.gap && { gap: true as const }),
       ...(took && { took }),
+      ...(head.line && { find: [0, head.line.length] as const }),
     };
     if (head.rest) {
       const key = this.env.view === "normal" ? id : `${this.env.view}:${id}`;

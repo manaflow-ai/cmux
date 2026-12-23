@@ -913,6 +913,7 @@ import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { appFindAnchor } from "./metalRows/asked";
 import { MetalRowSource } from "./metalRows/MetalRowSource";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
@@ -8433,6 +8434,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const transcriptAnchor = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
   /// Viewport anchor for Find in Chat: `null` at latest (most recent match), else the visible rows.
   const readFindAnchor = useCallback(() => {
+    const app = appFindAnchor();
+    if (app !== undefined) return app;
     const anchor = transcriptAnchor.current?.();
     if (anchor === null) return null;
     return {

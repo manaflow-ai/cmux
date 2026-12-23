@@ -6,7 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "./domTeardown";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
-import type { MetalBatch, MetalPic, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type { ChatFind } from "../../src/agent-session/acpmux/conversation/chatFind";
+import type { MetalBatch, MetalFind, MetalPic, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import type { OverlayRect } from "../../src/agent-session/acpmux/session-info/native/overlays";
 import type { SimScenario } from "../../src/agent-session/acpmux/sim/script";
@@ -93,6 +94,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { readRow } = await import("../../src/agent-session/acpmux/metalRows/readRow");
   const { isBubble } = await import("../../src/agent-session/acpmux/metalRows/projectRow");
   const { rowKind } = await import("../../src/agent-session/acpmux/virtualTranscriptModel");
+  const { ChatFindScope } = await import("../../src/agent-session/acpmux/conversation/ChatFindScope");
+  const { appFindAnchor } = await import("../../src/agent-session/acpmux/metalRows/asked");
 
   const app = {
     rows: [] as MetalRow[],
@@ -105,7 +108,10 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     jumps: 0,
     /** The pictures it was sent, each with the list it had then. */
     pics: [] as { pic: MetalPic; rows: MetalRow[] }[],
+    /** What the page's Find looks for, as its list says since it began. */
+    find: undefined as MetalFind | undefined,
   };
+  const findRef: { current: ChatFind | undefined } = { current: undefined };
   const overHeard: (() => void)[] = [];
   setNativeHost((method, params) => {
     if (method === "pane.sessionInfo.overlays") {
@@ -121,7 +127,9 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       app.generation = batch.g;
       app.rows = [];
       app.held = [];
+      app.find = undefined;
     }
+    app.find = batch.find ?? app.find;
     app.held.push(...batch.ops);
     if (batch.part) return Promise.resolve({});
     app.rows = applyOps(app.rows, app.held);
@@ -182,6 +190,15 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
             githubRepository={githubRepository}
           />,
         )}
+        <ChatFindScope
+          rows={snapshot?.rows ?? []}
+          shown={rows}
+          openFold={(fold) => folds.has(fold) || toggle(fold)}
+          readAnchor={appFindAnchor}
+          findRef={findRef}
+        >
+          {() => null}
+        </ChatFindScope>
       </SubagentClockContext.Provider>,
     );
   };
@@ -232,11 +249,18 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await settle();
       return app.rows;
     },
-    /** The app says whether its transcript is at the chat's end. */
-    async following(following: boolean) {
-      await act(async () => {
-        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { following } }));
-      });
+    /** The app says whether its transcript is at the chat's end, and which row its reader is on. */
+    async following(following: boolean, reader?: string) {
+      for (const detail of [{ following }, ...(reader === undefined ? [] : [{ reader }])])
+        await act(async () => {
+          dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail }));
+        });
+    },
+    /** The reader does `act` in Find's bar. */
+    async find(does: (find: ChatFind) => void) {
+      await act(async () => does(findRef.current!));
+      await settle();
+      return app.find;
     },
     /** The app asks for the pictures `ids`, and has an answer for each. */
     async pictures(ids: readonly string[]) {

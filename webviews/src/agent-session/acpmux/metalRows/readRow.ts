@@ -39,6 +39,13 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
   return out.replace(/\s+/g, " ").trim();
 }
 
+/** The part of `label` that Find reads in `node`, whose words it is (`data-find-skip`). */
+function findIn(node: Element, label: string, without = SKIPPED): Pick<MetalRow, "find"> {
+  const read = node.closest("[data-find-skip]") ? "" : words(node, `${without}, [data-find-skip]`);
+  const at = read ? label.indexOf(read) : -1;
+  return at < 0 ? {} : { find: [at, at + read.length] };
+}
+
 const counts = (node: Element) =>
   [...node.querySelectorAll(".acpmux-diff-add, .acpmux-diff-del, .cv-edit-diff__add, .cv-edit-diff__del")].map(
     (count) => count.textContent?.trim() ?? "",
@@ -167,6 +174,7 @@ class Reader {
     this.add({
       k: "note",
       label,
+      ...findIn(node, label),
       ...(press && { toggle: press }),
       ...(press && isOpen(node) && { open: true as const }),
     });
@@ -174,7 +182,8 @@ class Reader {
 
   private line(node: Element): void {
     const text = node.querySelector(".cv-tool__text") ?? node;
-    const label = words(text, `${SKIPPED}, .cv-tool__failed, .cv-command__failed, .cv-tool__counts`);
+    const without = `${SKIPPED}, .cv-tool__failed, .cv-command__failed, .cv-tool__counts`;
+    const label = words(text, without);
     if (!label) return;
     const pressed = node.matches(".is-toggle") ? node : node.querySelector(".is-toggle, [aria-expanded]");
     const toggle = this.action(pressed);
@@ -184,6 +193,7 @@ class Reader {
       k: "line",
       icon: icon(node.querySelector(".cv-tool__icon")) ?? "tool.group",
       label,
+      ...findIn(text, label, without),
       ...(node.matches(".is-live") && { state: "running" as const }),
       ...(word && { word }),
       ...(changed.length > 0 && { counts: changed }),

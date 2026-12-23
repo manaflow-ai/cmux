@@ -24,6 +24,7 @@ import { useAppKeys } from "./appKeys";
 import { onMetalPress, onMetalInk, onMetalPics } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
+import { useLooking } from "./find";
 import { Ink } from "./ink";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
@@ -114,6 +115,8 @@ export default function Source(props: SourceProps) {
   useLayoutEffect(() => {
     if (sends > opened.sends) source.promptSent();
   }, [source, sends, opened]);
+  const looking = useLooking(rows);
+  useLayoutEffect(() => source.look(looking), [source, looking]);
   useOverTranscriptReport();
   useAppKeys();
   useEffect(() => {

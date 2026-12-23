@@ -140,6 +140,9 @@ export type MetalRow = {
   shown?: true;
   tone?: number;
   at?: number;
+  /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
+   * under it in short, which Find leaves out (`data-find-skip`). */
+  find?: readonly [from: number, to: number];
 };
 
 export type MetalOp =
@@ -178,6 +181,21 @@ export type MetalPic = {
   data?: string;
 };
 
+/** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
+export type MetalFind = {
+  /** "": Find is closed. */
+  q: string;
+  /** Names the step the reader took to the current match. */
+  step?: string;
+  /** The first and the last row of the list that the match's transcript row is drawn as, once it is. */
+  rows?: readonly [first: string, last: string];
+  /** Which of the matches drawn in them it is, from 0. */
+  nth?: number;
+  /** The theme's colours of a match, of the current match and of its letters: red, green and blue to 255, alpha to 1. The app
+   * fits them to what each match stands on, as the page does (ui/highlightContrast.ts). */
+  colors?: number[][];
+};
+
 export type MetalBatch = {
   /** The chat. */
   s: string;
@@ -195,6 +213,8 @@ export type MetalBatch = {
   /** Colours and pictures the app asked for; a batch may have nothing else. */
   ink?: MetalInk[];
   pics?: MetalPic[];
+  /** Find in Chat from this batch on, when it changed; a new list starts with it closed. */
+  find?: MetalFind;
 };
 
 export type MetalReply = { resync?: boolean };
