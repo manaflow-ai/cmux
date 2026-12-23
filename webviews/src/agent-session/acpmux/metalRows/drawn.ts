@@ -105,8 +105,11 @@ const BASE = [
 export const sameBase = (a: MetalEnv | undefined, b: MetalEnv): boolean =>
   a !== undefined && BASE.every((key) => a[key] === b[key]);
 
+/** Whether the clipboard took what a press copies. */
+export type Copying = Promise<boolean>;
+
 /** Runs what pressing button `action` of row `id` runs in the page; `from`: where the app has it, for what opens under it. */
-export type Press = (action: string, from?: AppRect) => void;
+export type Press = (action: string, from?: AppRect) => Copying | void;
 
 /** Presses the button named `label` in the row React has on screen. */
 export function pressShown(rowId: string, label: string): void {

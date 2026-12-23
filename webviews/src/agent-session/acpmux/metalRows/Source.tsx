@@ -31,6 +31,7 @@ import { Clips, type Playing } from "./clips";
 import { readPageColors, watchPageColors } from "./colors";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
+import type { Reveal } from "./go";
 import { Ink } from "./ink";
 import { readLook, watchLook } from "./look";
 import { useRightClick } from "./rightClick";
@@ -61,6 +62,8 @@ export type SourceProps = {
   sends?: number;
   /// The chat goes on after `rows` (VirtualTranscript's `canLoadNewer`).
   goesOn?: boolean;
+  /// The row the pane brings into view (VirtualTranscript's `reveal`).
+  reveal?: Reveal;
   /// What a bare `#N` is of in a chat whose folder has no GitHub remote, until it names one.
   fallbackRepository?: string;
   /// The chat's client, which knows the record each row was made by.
@@ -155,11 +158,12 @@ export default function Source(props: SourceProps) {
   useLayoutEffect(() => update(), [source, rows, env, expanded, onToggleActivity]);
   useLayoutEffect(() => subscribeDrawnNow(() => update()), []);
   const pulse = useSyncExternalStore(subscribeDrawnNow, drawnPulse);
-  const { sends = 0 } = props;
+  const { sends = 0, reveal } = props;
   const [opened] = useState({ sends });
   useLayoutEffect(() => {
     if (sends > opened.sends) source.promptSent();
   }, [source, sends, opened]);
+  useLayoutEffect(() => source.go(reveal), [source, reveal]);
   const looking = useLooking(rows);
   useLayoutEffect(() => source.look(looking), [source, looking]);
   useOverTranscriptReport();
@@ -176,6 +180,7 @@ export default function Source(props: SourceProps) {
   useEffect(() => watchPageColors(document, () => source.recolor()), [source]);
   useEffect(() => watchLook(window, () => source.relook()), [source]);
   useEffect(() => subscribeChatDisplay(() => source.spread()), [source]);
+  const { t } = env;
   const words = env.markdown?.env;
   const pressWords = useWordPress(pictures, clips);
   const annotations = useSentAnnotationsVersion();
@@ -195,11 +200,12 @@ export default function Source(props: SourceProps) {
   useEffect(
     () =>
       onMetalPress(({ id, action, from }) => {
-        if (words && pressWords(action, source.words(id))) return;
-        const capture = source.press(id, action, from);
-        if (capture) pressCaptured(capture, action, hosts.get(capture.capture), from);
+        const copied = () => void postNative(METAL_ROWS_OP, { copied: { id, action, word: t("code.copied") } });
+        const did = (words && pressWords(action, source.words(id))) || source.press(id, action, from);
+        if (did instanceof Promise) void did.then((took) => took && copied());
+        else if (did && did !== true) pressCaptured(did, action, hosts.get(did.capture), copied, from);
       }),
-    [source, hosts, words, pressWords],
+    [source, hosts, words, pressWords, t],
   );
   const rightClick = useRightClick(source, pictures);
   useEffect(() => onMetalMenu(rightClick), [rightClick]);

@@ -5,7 +5,9 @@
 
 import type { MetalBand, MetalBlock } from "./md/schema";
 
-/** The page's one call of the native host for these rows (`postNative`). */
+/** The page's one call of the native host for these rows (`postNative`): a `batch` of them, or one of what the page tells the
+ * app besides: `jump`, `gaveUp` (`MetalReply`), or `copied: {id, action, word}`, once the clipboard took what that press
+ * copies, for the button to say `word` a moment. */
 export const METAL_ROWS_OP = "pane.metalRows";
 
 /** Words around a time that ticks: the app counts it from `base` (epoch ms, this Mac's clock). */
@@ -26,8 +28,10 @@ export type MetalButton = {
   icon?: string;
   primary?: true;
   disabled?: true;
-  /** Its tooltip: a second line under `label`, and of a `disabled` one why it cannot be pressed, in place of `label`. */
+  /** The words of its tooltip where they are not its `label`: of a `disabled` one why it cannot be pressed. */
   tip?: string;
+  /** What only a screen reader says of it, after its `label`. */
+  help?: string;
   /** It is set now: a bookmark, a pin, the message being read aloud. */
   on?: true;
   /** It opens a menu: its press says where the app has it. */
@@ -110,8 +114,13 @@ export type MetalRow = {
   state?: "running" | "failed";
   /** After the label in the failure red: "Failed", "(2 failed)". */
   word?: string;
+  /** Its tooltip: of an `edit` of one file the file's whole path, of a `live` line that tries again what failed, of a `received`
+   * who wrote it. */
+  tip?: string;
   /** Lines added and removed: ["+12", "-3"]. */
   counts?: string[];
+  /** Of a closed `edit`: the words that stand in the place of its counts under the pointer. */
+  view?: string;
   clock?: MetalClock;
   /** The action that opens or closes it; none draws no chevron. */
   toggle?: string;
@@ -231,6 +240,13 @@ export type MetalPic = {
   data?: string;
 };
 
+/**
+ * What the page brings into view, once the rows of its batch are in the list: a row of the list, or every one of the transcript
+ * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end. `land`:
+ * the chat was opened with news, for a reader who is at its end only.
+ */
+export type MetalGo = { row: string; land?: true };
+
 /** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
 export type MetalFind = {
   /** "": Find is closed. */
@@ -311,6 +327,8 @@ export type MetalBatch = {
   pics?: MetalPic[];
   /** Find in Chat from this batch on, when it changed; a new list starts with it closed. */
   find?: MetalFind;
+  /** Said once; a batch may have nothing else. */
+  go?: MetalGo;
   math?: MetalMath[];
   fonts?: MetalFont[];
   /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */

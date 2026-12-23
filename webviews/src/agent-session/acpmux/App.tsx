@@ -7136,6 +7136,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     child?: true;
     land?: true;
   }>();
+  const shownReveal = (revealRow?.child === true) === Boolean(childRows) ? revealRow : undefined;
   // The tray's lines (subagents/runningTray.ts): subagents, background commands (session-info/processes.ts
   // `backgroundCommands`, registry's merged with transcript's) and running started chats. A new list only
   // when what it shows changes, so streamed text never redraws the tray.
@@ -12057,11 +12058,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     }
                                                                     expanded={folds}
                                                                     showMinimap={minimapVisible}
-                                                                    reveal={
-                                                                      (revealRow?.child === true) === Boolean(childRows)
-                                                                        ? revealRow
-                                                                        : undefined
-                                                                    }
+                                                                    reveal={shownReveal}
                                                                     sinceKey={childRows ? undefined : sinceKey}
                                                                     promptAuthor={directClient.current?.presence.selfId}
                                                                     onJumpToSince={jumpToSince}
@@ -12141,6 +12138,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   snapshot.canLoadNewer === true
                                                                 }
                                                                 sends={childRows ? undefined : sends}
+                                                                reveal={shownReveal}
                                                                 expanded={folds}
                                                                 sessionId={
                                                                   childRows

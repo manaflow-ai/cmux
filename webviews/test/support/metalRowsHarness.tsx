@@ -7,7 +7,14 @@ import { JSDOM } from "jsdom";
 import { teardownDom } from "./domTeardown";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import type { ChatFind } from "../../src/agent-session/acpmux/conversation/chatFind";
-import type { MetalBatch, MetalFind, MetalPic, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type { Reveal } from "../../src/agent-session/acpmux/metalRows/go";
+import type {
+  MetalBatch,
+  MetalFind,
+  MetalPic,
+  MetalRow,
+  MetalGo,
+} from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import type { OverlayRect } from "../../src/agent-session/acpmux/session-info/native/overlays";
 import type { SimScenario } from "../../src/agent-session/acpmux/sim/script";
@@ -122,6 +129,10 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     pics: [] as { pic: MetalPic; rows: MetalRow[] }[],
     /** What the page's Find looks for, as its list says since it began. */
     find: undefined as MetalFind | undefined,
+    /** The presses whose words the clipboard took, and what the button says then. */
+    copied: [] as { id: string; action: string; word: string }[],
+    /** What the page brought into view, each with the list it had then. */
+    went: [] as { go: MetalGo; rows: MetalRow[] }[],
   };
   const findRef: { current: ChatFind | undefined } = { current: undefined };
   const overHeard: (() => void)[] = [];
@@ -133,6 +144,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     if (method !== "pane.metalRows") return Promise.resolve(host?.(method, params));
     if (params.jump) app.jumps += 1;
     if (params.gaveUp) app.gaveUp += 1;
+    if (params.copied) app.copied.push(params.copied as (typeof app.copied)[number]);
     if (params.batch === undefined) return Promise.resolve({});
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
@@ -151,6 +163,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     if (app.rows.length !== batch.count)
       throw new Error(`the app has ${app.rows.length} rows, the page ${batch.count}`);
     for (const pic of batch.pics ?? []) app.pics.push({ pic, rows: app.rows });
+    if (batch.go) app.went.push({ go: batch.go, rows: app.rows });
     return Promise.resolve({});
   });
 
@@ -159,6 +172,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   let folds = new Set<string>();
   let sends = 0;
   let goesOn = false;
+  let reveal: Reveal | undefined;
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
   let found: string[][] = [];
@@ -200,6 +214,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
             rows={rows}
             sends={sends}
             goesOn={goesOn}
+            reveal={reveal}
             expanded={folds}
             sessionId={scenario.sessionId}
             registry={defaultRegistry}
@@ -318,6 +333,14 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       sends += 1;
       await act(async () => draw());
       await settle();
+    },
+    /** The pane brings row `rowId` into view, opening `fold` over it, or no longer does. */
+    async reveal(rowId: string | undefined, does: { toolId?: string; land?: true; fold?: string } = {}) {
+      const { toolId = "", land, fold } = does;
+      reveal = rowId === undefined ? undefined : { rowId, key: (reveal?.key ?? 0) + 1, toolId, ...(land && { land }) };
+      await act(async () => (fold ? toggle(fold) : draw()));
+      await settle();
+      return app.went;
     },
     /** The components last drawn (`drawn`), as `drawnShape` says the app's rows. */
     shape: () => shape,
